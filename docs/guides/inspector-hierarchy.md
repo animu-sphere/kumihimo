@@ -18,6 +18,7 @@ Use `Release` for the other configuration. Without arguments the executable runs
 
 ## Operate
 
+- Press Control+Shift+P or F1 to open the command palette, type part of a command's name and press Enter to run it. See [Command palette](#command-palette).
 - Type in the search box above the Hierarchy, or press Control+F, to show only matching rows; Escape or its clear part shows every row again. See [Search the Hierarchy](#search-the-hierarchy).
 - Drag a Hierarchy row other than Scene up or down to reorder Scene's children; a blue line marks the insertion point and Escape cancels. With a row focused, Alt+Up/Down moves it one place. See [Reorder the Hierarchy](#reorder-the-hierarchy).
 - Select Cube or another row in the [TreeView](tree-list.md). Arrows move focus, Enter/Space selects, and Left/Right collapses/expands Scene. Disclosure never changes controlled selection. The selected row casts a small shadow onto the next row, even while that row is hovered; see [Selection elevation](#selection-elevation).
@@ -103,6 +104,40 @@ A [SearchBox](search-box.md) (`search`) sits above the Hierarchy tree in the lef
 Typing runs `hierarchy.search` with each edit request. Clearing runs the node-free `hierarchy.clear_search` command, labelled Clear search, which is disabled with "The search is empty." when there is nothing to clear; an agent can find it in the [capability manifest](#capability-manifest).
 
 The window-free smoke checks the empty box with its placeholder and the pane geometry, Control+F, case-insensitive filtering without history entries, Down to the first match, selection of a filtered row, the disabled reorder by Alt+Down and by dragging, collapsing and expanding Scene, Control+F replacing the query, Control+A over the visible rows with hidden selections kept, the empty result and Down staying in the box, Escape and a repeated Escape, the clear part, Scene expanded by a new search, Undo keeping the query, a preedit that does not filter until committed, and paste. The [`search` snapshot](#snapshot-bundles) shows a filtered tree. The injected native smoke types into the box after Control+F and clears it with Escape.
+
+## Command palette
+
+Control+Shift+P or F1 opens a [CommandPalette](command-palette.md) (`palette`) over the window, unless a popup is open or a pointer is pressed. It lists 20 commands, ranked by [`search_palette`](command-palette.md#declare-and-rank-commands) from the current command snapshot. An empty query lists them in this order:
+
+| Category | Commands |
+| --- | --- |
+| Edit | Undo (`edit.undo`, Ctrl+Z), Redo (`edit.redo`, Ctrl+Y) |
+| Item | Rename, Toggle enabled, Toggle cast shadows, Reset properties |
+| Hierarchy | Select all (Ctrl+A), Clear search, Expand or collapse Scene |
+| View | Show General, Show Display |
+| Visibility | Inherited, Visible, Hidden |
+| Purpose | Default, Render, Proxy, Guide |
+| Help | Toggle Items help, Toggle Text editing help |
+
+These descriptors now carry these labels, categories and descriptions, so the [capability manifest](#capability-manifest) names them too. Commands that need a gesture or a typed value, such as `item.move`, `item.color` and the text and number fields, are not listed.
+
+- Focus moves to the palette's search box, which starts empty. Typing filters and ranks the rows; the first enabled match is active, shown with a light blue fill, and the line below the list describes it.
+- Up and Down move the active row, wrapping; gamepad Navigate does the same. Enter or gamepad Activate runs it, and so does a click on a row. The palette then closes and focus returns to the control that had it, except that Rename focuses the name editor.
+- A disabled command stays listed but dimmed; the line below the list gives its reason, such as `Nothing to undo.` or `The search is empty.`, and Enter or a click runs nothing.
+- Escape closes the palette without running anything. The `×` part empties the query. With no match the list reads `No matching commands.`
+- While it is open, the rest of the window ignores the pointer, Tab stays in the search box, and Control+F and Control+Z do nothing; Undo and Redo are available as rows.
+
+Opening, typing and moving the active row are view state, so they record no [history](#undo-and-redo); a command run from the palette records its entry as usual. Opening runs the node-free `palette.open` command (Show all commands), disabled with "The command palette is open." while it is. Typing runs `palette.search`. Each row requests its own command as an ordinary action, so a disabled command disables its row in the same generation.
+
+An agent runs the same rows. `--invoke <scenario> <command> <directory>` runs a [snapshot scenario](#snapshot-bundles), opens the palette, requests the row for `<command>` with the agent source, closes the palette and writes the resulting screen as a bundle:
+
+```powershell
+& .\build\Release\tessera_inspector_hierarchy.exe --invoke edit-name edit.undo build\snapshots\edit-name-undo
+```
+
+A command the palette does not list, or lists as disabled, prints why, such as `command_disabled at /palette: The search is empty.`, writes nothing and exits with status 1. An unknown scenario exits with status 2.
+
+The window-free smoke checks the closed palette and the `palette.open` descriptor, opening with focus on the search box, every declared command in order with Rename active, row names, actions, shortcut and category parts, rows without focus, a blocked Hierarchy press, Control+F and Tab, ranking and wrapping Up/Down, Enter with focus restored and one history entry, F1 with Undo, a disabled row with its reason that neither Enter nor a press runs, the empty message, the clear part, Escape without a command, a click, Rename, gamepad Navigate and Activate, and an agent running, and refusing, commands. The [`palette` snapshot](#snapshot-bundles) shows a filtered list. The injected native smoke opens it with F1, types, moves with Down, runs with Return and closes with Escape.
 
 ## Undo and Redo
 
@@ -402,6 +437,7 @@ An unknown name prints the scenario list. The scenarios are:
 | `ime` | Japanese preedit `にほんご` open at the end of the name editor |
 | `multi-select` | Cube through Light selected with Shift+click, then Extra 1 added with Control+click and shown as `Selected: extra1 +3` |
 | `search` | `extra 1` typed after Control+F, leaving Scene, Extra 1, Extra 10 and Extra 11 in the Hierarchy |
+| `palette` | The command palette opened with Control+Shift+P and filtered by `toggle`, with Toggle cast shadows active |
 | `display` | Display tab with the Visibility choices |
 | `color-drag` | Cube's tinted Display color dragged from its swatch and held over the Light row, with the ring and preview |
 | `narrow` | The 492×360 minimum window: header tools without the heading and the narrow Inspector pane |
@@ -428,7 +464,7 @@ The exit status is 0 when nothing changed and 1 when something did. The one-line
 & .\build\Release\tessera_inspector_hierarchy.exe --capabilities edit-name build\snapshots\edit-name.capabilities.json
 ```
 
-- `operations` lists every operation. `inspect_tree` and `capture_frame` are supported through `--snapshot`, and `compare_snapshots` through `tessera_snapshot diff`. The others, including `invoke_command` and `semantic_action`, are `not_declared`: this window-free adapter only runs the named scenarios.
+- `operations` lists every operation. `inspect_tree` and `capture_frame` are supported through `--snapshot`, `invoke_command` through [`--invoke`](#command-palette), which runs a palette command after a scenario, and `compare_snapshots` through `tessera_snapshot diff`. The others, including `semantic_action`, are `not_declared`: this window-free adapter only runs the named scenarios and palette commands.
 - `commands` lists every production command, such as `edit.undo` with `"enabled": false` and `"disabled_reason": "Nothing to undo."` at launch, and the typed `item.move` with its `item` and `target` object IDs and `before`/`after` placement. `objects` lists the item IDs those arguments accept.
 - `targets` lists each control that can be focused or activated, with its preorder node, ID, role, name and the command its action requests, for example `hierarchy-item-sphere` selecting with `select.sphere`. Disabled controls, such as Redo with no history, are not targets.
 

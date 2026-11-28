@@ -381,6 +381,99 @@ Element Dialog(Value<std::string> title, std::vector<Element> children, DialogPr
     data->properties["labelled_by"] = NodeReference{prefix + "-title"};
     return Element(std::move(data));
 }
+Element CommandPalette(Value<std::string> title, Value<TextEditState> query, std::string query_action,
+                       std::vector<CommandPaletteItem> items, std::optional<std::string> active,
+                       CommandPaletteProps props) {
+    const auto prefix = props.node.id.value_or("");
+    const auto source = props.node.source;
+    constexpr Color muted{.42f, .48f, .58f, 1};
+    std::vector<ListItem> rows;
+    rows.reserve(std::min(items.size(), max_document_nodes + 1));
+    for (const auto& item : items) {
+        if (rows.size() > max_document_nodes) break;
+        rows.push_back({item.key, item.label, item.action, item.disabled});
+    }
+    const bool empty = items.empty();
+    auto list = ListView(props.list_label, active, std::move(rows),
+                         {.node = {.id = prefix + "-list",
+                                   .style = {.max_height = props.list_height, .gap = 2.f, .shrink = 1.f},
+                                   .source = source}});
+    // Rows keep their ListView roles, actions and names; they take no focus, drop the selection marker
+    // for the active style and gain the category and shortcut parts.
+    auto collection = std::make_shared<detail::ElementData>(*list.data_);
+    if (!collection->children.empty()) {
+        auto heading = std::make_shared<detail::ElementData>(*collection->children.front().data_);
+        heading->props.style.display = Display::none;
+        collection->children.front() = Element(std::move(heading));
+    }
+    for (std::size_t i = 0; i < items.size() && i + 1 < collection->children.size(); ++i) {
+        const auto& item = items[i];
+        auto row = std::make_shared<detail::ElementData>(*collection->children[i + 1].data_);
+        row->properties["focusable"] = false;
+        auto label = row->children.back();
+        row->children.clear();
+        if (!item.category.empty())
+            row->children.push_back(
+                Text(item.category + ":",
+                     {.id = prefix + "-list-category-" + item.key, .style = {.color = muted}, .source = source}));
+        row->children.push_back(std::move(label));
+        if (!item.shortcut.empty()) {
+            row->children.push_back(Spacer({.source = source}));
+            row->children.push_back(Text(item.shortcut, {.id = prefix + "-list-shortcut-" + item.key,
+                                                         .style = {.text = {.size = 12.f}, .color = muted},
+                                                         .source = source}));
+        }
+        auto generated = row->props.style;
+        generated.align = Align::center;
+        generated.padding = Edges{4, 8, 4, 8};
+        generated.gap = 6.f;
+        if (active == item.key) {
+            auto style = props.active;
+            if (!style.direction) style.direction = generated.direction;
+            if (!style.align) style.align = generated.align;
+            if (!style.padding) style.padding = generated.padding;
+            if (!style.gap) style.gap = generated.gap;
+            generated = std::move(style);
+        }
+        row->props.style = std::move(generated);
+        collection->children[i + 1] = Element(std::move(row));
+    }
+    if (!props.search.id) props.search.id = prefix + "-search";
+    if (!props.search.source) props.search.source = source;
+    std::vector<Element> content{
+        Text(title, {.id = prefix + "-title", .style = {.display = Display::none}, .source = source}),
+        SearchBox(title, std::move(query), std::move(query_action),
+                  {.node = std::move(props.search), .placeholder = std::move(props.placeholder)}),
+        Element(std::move(collection))};
+    if (empty)
+        content.push_back(
+            Text(std::move(props.empty), {.id = prefix + "-empty", .style = {.color = muted}, .source = source}));
+    if (!props.detail.empty())
+        content.push_back(
+            Text(std::move(props.detail),
+                 {.id = prefix + "-detail", .style = {.text = {.size = 12.f}, .color = muted}, .source = source}));
+    if (!props.panel.id) props.panel.id = prefix + "-panel";
+    if (!props.panel.source) props.panel.source = source;
+    auto& style = props.panel.style;
+    if (!style.width) style.width = Dimension::points(480);
+    if (!style.max_width) style.max_width = 480.f;
+    if (!style.stack_horizontal) style.stack_horizontal = Align::center;
+    if (!style.stack_vertical) style.stack_vertical = Align::start;
+    if (!style.overflow) style.overflow = Overflow::scroll;
+    if (!style.padding) style.padding = Edges{8, 8, 8, 8};
+    if (!style.gap) style.gap = 6.f;
+    if (!style.background) style.background = Color{1, 1, 1, 1};
+    if (!style.corner_radius) style.corner_radius = 8.f;
+    if (!props.node.style.padding) props.node.style.padding = Edges{24, 6, 6, 6};
+    auto layer = Modal({Column(std::move(content), std::move(props.panel))},
+                       {.node = std::move(props.node), .open = props.open});
+    auto data = std::make_shared<detail::ElementData>(*layer.data_);
+    if (prefix.empty())
+        data->diagnostics.push_back(
+            {"palette_id", Severity::error, {}, "Give the CommandPalette a stable nonempty author ID."});
+    data->properties["labelled_by"] = NodeReference{prefix + "-title"};
+    return Element(std::move(data));
+}
 Element Button(Value<std::string> label, std::string action, ButtonProps props) {
     auto data = std::make_shared<detail::ElementData>();
     data->props = std::move(props.node);

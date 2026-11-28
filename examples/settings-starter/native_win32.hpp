@@ -378,6 +378,9 @@ private:
             case 'F':
                 mapped = tessera::Key::f;
                 break;
+            case 'P':
+                mapped = tessera::Key::p;
+                break;
             case 'V':
                 mapped = tessera::Key::v;
                 break;
@@ -422,6 +425,9 @@ private:
                 break;
             case VK_SPACE: // Control+Space and Shift+Space outside an editor; editors keep the character.
                 if (!editing() && (mods.control || mods.shift)) mapped = tessera::Key::space;
+                break;
+            case VK_F1:
+                mapped = tessera::Key::f1;
                 break;
             case VK_F10:
                 mapped = tessera::Key::f10;

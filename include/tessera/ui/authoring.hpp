@@ -155,6 +155,31 @@ struct ListItem {
     std::string action;
     bool disabled = false;
 };
+// One CommandPalette row. The key is unique within the palette and forms generated IDs; the action is
+// the command the row requests, mapped to its descriptor like any other action.
+struct CommandPaletteItem {
+    std::string key;
+    std::string label;
+    std::string category; // Muted text before the label; empty composes none.
+    std::string shortcut; // Muted text at the row's end; empty composes none.
+    std::string action;
+    bool disabled = false;
+};
+struct CommandPaletteProps {
+    Props node;   // Required stable ID of the Modal layer; generated parts use it as a prefix.
+    Props panel;  // Classes, styles and source for the <id>-panel Column; its ID is generated.
+    Props search; // Classes, styles and source for the <id>-search SearchBox; its ID is generated.
+    bool open = false;
+    std::string list_label = "Commands";
+    std::string placeholder = "Type a command";
+    std::string empty = "No matching commands."; // <id>-empty Text while there are no items.
+    float list_height = 220;                     // The list's maximum height in logical units; it scrolls beyond it.
+    // <id>-detail Text below the list, such as the active command's description or disabled reason;
+    // empty composes none.
+    std::string detail;
+    // Instance style of the active row, after its generated layout. Pass {} to style it from a sheet.
+    StyleDeclarations active{.background = Color{.88f, .93f, 1, 1}};
+};
 using MenuItem = ListItem;
 using RadioOption = ListItem;
 using TabOption = ListItem;
@@ -279,6 +304,8 @@ private:
     friend Element ContextMenu(std::string, std::string, Point, std::vector<MenuItem>, PopupProps);
     friend Element Modal(std::vector<Element>, ModalProps);
     friend Element Dialog(Value<std::string>, std::vector<Element>, DialogProps);
+    friend Element CommandPalette(Value<std::string>, Value<TextEditState>, std::string,
+                                  std::vector<CommandPaletteItem>, std::optional<std::string>, CommandPaletteProps);
     friend Element ListView(std::string, std::optional<std::string>, std::vector<ListItem>, CollectionProps);
     friend Element TreeView(std::string, std::optional<std::string>, std::vector<TreeItem>, CollectionProps);
     friend Element VirtualListView(std::string, std::optional<std::string>, std::vector<ListItem>,
@@ -408,6 +435,21 @@ Element ContextMenu(std::string label, std::string target, Point position, std::
 Element Modal(std::vector<Element> children, ModalProps = {});
 // Title-labelled Modal; generated IDs are <id>-panel and <id>-title.
 Element Dialog(Value<std::string> title, std::vector<Element> children, DialogProps = {});
+// Controlled searchable command list: a Modal named by the display-none <id>-title, holding the
+// <id>-panel Column near the top with the <id>-search SearchBox (named by the title, showing the
+// placeholder), the <id>-list ListView named by the display-none <id>-list-title, the <id>-empty Text
+// while there are no items and the optional <id>-detail Text. Rows are <id>-list-item-<key> list items
+// named by their <id>-list-label-<key> Text, after an optional muted <id>-list-category-<key> Text and
+// before an optional muted <id>-list-shortcut-<key> Text at the row's end. Rows take no focus, so focus
+// stays in the search box; the active row is the list's selected item and takes the active style.
+// The list scrolls beyond list_height. The host owns the query, the items and their order (for
+// example from search_palette), the active key and the open state: it moves the active key with
+// Up/Down, requests the active row's activate action on Enter, closes on Escape through
+// ModalDispatcher and reveals the active row. Compose it directly under the root, last, like a Modal.
+// Requires a stable ID.
+Element CommandPalette(Value<std::string> title, Value<TextEditState> query, std::string query_action,
+                       std::vector<CommandPaletteItem> items, std::optional<std::string> active,
+                       CommandPaletteProps = {});
 // A Column with scroll overflow. Constrain its size through Props::style;
 // the host owns offsets and routes wheel input/focus reveal through input/scroll.
 Element ScrollView(std::vector<Element> children, Props = {});

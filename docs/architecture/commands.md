@@ -102,6 +102,14 @@ The gamepad `dispatch` overload accepts this normalized chord with host generati
 
 Hosts own device selection, physical-label mapping, trigger thresholds, press-edge detection, held-state reset on focus/device loss, repeat timing and request ordering. Buttons held on connection/refocus must be suppressed until released. Route a normalized press through shortcuts before translating an unconsumed press to ordinary navigation/activation/cancellation; a consumed press or resolution error ends that routing. The [input host boundary](input.md#host-boundary) owns normalization and the [tool panel](../../examples/tool-panel/main.cpp) demonstrates synthetic left-shoulder + west inspection with the same owner/arguments as Control+I. The [shortcut checks](../../tests/commands/shortcuts_tests.cpp) verify matching, conflicts, bounds, eligibility, stale identity and shared execution sequences. Physical-device adapters and shortcut serialization follow the proposals below.
 
+## Implemented command palette
+
+[palette.hpp](../../include/tessera/commands/palette.hpp) defines `PaletteCommand`, `PaletteEntry`, `PaletteMatch` and `search_palette`. A host declares the commands a palette offers as exact command IDs with presentation-only shortcut text. `search_palette` borrows a published `CommandSnapshot` and returns owned entries pairing each matching declared command's `CommandInfo` with its shortcut, its match tier and whether a required parameter lacks a default (`needs_arguments`). It runs no callback and reads only the settled snapshot, so a person typing and an agent searching get the same entries for the same snapshot, declarations and query.
+
+Declarations the snapshot cannot discover, because they are unknown or unavailable in its mode, are left out with the same indistinguishability as `discover()`. Matching trims the query's ASCII whitespace, folds ASCII letters only and tiers label prefix, later-word prefix, label substring, `<category> <label>` substring, description or ID substring and, last, an in-order character match within the label. Entries order by tier, then declaration order; disabled entries keep their place and carry their disabled reason, and ranking keeps no history. More than 1,024 declarations, malformed or repeated IDs, shortcut text that is not valid UTF-8 within 128 bytes and a query that is not valid UTF-8 within 4,096 bytes reject atomically with located diagnostics.
+
+[`authoring::CommandPalette`](ui-model.md#implemented-c-form-authoring) composes the presentation from ordinary Modal, SearchBox and ListView parts; it is not a runtime special case. Each row requests its item's action, so a host maps rows to commands with explicit action bindings and [`apply_eligibility`](#implemented-in-process-command-boundary) disables the rows of disabled commands in the same generation. Enter on the active row, a pointer click and an agent's semantic activation all resolve through `resolve_action` against the live row and execute through the [execution adapter](#implemented-host-execution-and-result-boundary). Argument prompts, persisted recent commands and serialized palette requests are not included. The [guide](../guides/command-palette.md) owns host wiring; the [Inspector](../guides/inspector-hierarchy.md#command-palette) is the reference consumer, and its window-free `--invoke` adapter runs a palette command with the agent source.
+
 ## Proposed command registry
 
 Commands are the semantic operations an application exposes, such as `file.open`, `edit.undo`, `view.frame_selection`, or `node.delete`. They decouple widgets from application functions: a menu item, toolbar button, shortcut, gamepad binding, accessibility client, agent, or replay step requests a command instead of calling the application directly. This proposal extends the in-process boundary above; it does not change [JSON v1](../../formats/tessera-ui/README.md) or the implemented [action request](input.md#action-registration-and-lifetime) contract.
@@ -146,9 +154,7 @@ Commands evaluated or invoked from outside the UI tree, such as a palette or an 
 
 ## Proposed command palette
 
-A palette composes ordinary components and uses the same registry, argument validation and eligibility as other command requesters. Search ranking and history stay application-owned.
-
-Possible mechanisms: [command palette](../proposals/command-palette.md#proposed-command-palette). This direction is not an implementation task; only the active roadmap can require a bounded part.
+The [implemented palette](#implemented-command-palette) lists, ranks and runs action-mapped commands that need no arguments. Argument prompts generated from parameter schemas, application-owned recent-command history and reuse with a filtered command set, such as graph node creation, remain possible mechanisms in the [command palette proposal](../proposals/command-palette.md#proposed-command-palette). This direction is not an implementation task; only the active roadmap can require a bounded part.
 
 ## Proposed transaction boundary
 
