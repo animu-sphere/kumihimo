@@ -79,7 +79,7 @@ tessera::UiDocument document(tessera::NodeKind kind, std::string_view except) {
 
 void descriptor_table() {
     const auto descriptors = tessera::property_descriptors();
-    check(descriptors.size() == 25, "Descriptor vocabulary size differs");
+    check(descriptors.size() == 27, "Descriptor vocabulary size differs");
     std::set<std::string_view> names;
     for (const auto& descriptor : descriptors) {
         check(!descriptor.name.empty() && names.insert(descriptor.name).second, "Descriptor names must be unique");
@@ -116,6 +116,14 @@ void descriptor_table() {
     check(label_for.type == tessera::PropertyType::reference && label_for.accepted == tessera::NodeKinds::text &&
               label_for.stages == tessera::PropertyStages::input,
           "label_for must be a Text-only reference affecting input");
+    const auto& texture = *tessera::find_property_descriptor(tessera::property_names::external_texture);
+    check(texture.type == tessera::PropertyType::string && texture.accepted == tessera::NodeKinds::box &&
+              tessera::affects(texture.stages, tessera::PropertyStages::paint) &&
+              tessera::affects(texture.stages, tessera::PropertyStages::semantics) && !texture.absent_value,
+          "external_texture must be a Box-only slot affecting paint and semantics");
+    const auto& fit = *tessera::find_property_descriptor(tessera::property_names::external_texture_fit);
+    check(fit.absent_value == tessera::Property{std::string("fill")} && fit.stages == tessera::PropertyStages::paint,
+          "external_texture_fit defaults to fill and affects paint only");
     const auto& focusable = *tessera::find_property_descriptor(tessera::property_names::focusable);
     check(tessera::affects(focusable.stages, tessera::PropertyStages::input),
           "Focusable must invalidate focus eligibility");
@@ -141,6 +149,10 @@ void validation_and_encoding_agreement() {
                 if (descriptor.name == "collection_role" && type == tessera::PropertyType::string) {
                     value = std::string("tree_item");
                     encoding = "\"tree_item\"";
+                }
+                if (descriptor.name == "external_texture_fit" && type == tessera::PropertyType::string) {
+                    value = std::string("cover");
+                    encoding = "\"cover\"";
                 }
                 if (descriptor.name == "toggle_role" && type == tessera::PropertyType::string) {
                     // A valid toggle also needs its checked state and command.

@@ -1,0 +1,82 @@
+# Show a host-rendered texture in the UI
+
+An external texture lets an application put content that another renderer produces, such as a 3D viewport, a Hydra render delegate's frame, a game engine view or a decoded video, inside Tessera layout, under ordinary overlay controls. The producer keeps its own device work, images and frame size; Tessera keeps layout, input routing, semantics and composition. The document names only a slot, so no GPU object enters a document, style or draw list.
+
+[external_texture.hpp](../../include/tessera/render/external_texture.hpp) holds the host-facing calls; the [rendering contract](../architecture/rendering.md#implemented-external-textures) states the rules. The window-free [external texture example](../../examples/external-texture/main.cpp) runs every step below with a small software renderer standing in for the producer.
+
+## Place the view
+
+```cpp
+namespace ui = tessera::authoring;
+
+ui::ExternalTextureView(
+    "Scene view", "scene",
+    {ui::Toolbar("View tools", {ui::Button("Zoom in", "view.zoom", {.node = {.id = "zoom-in"}})},
+                 {.id = "tools", .style = {.stack_horizontal = Align::end, .stack_vertical = Align::start}})},
+    {.node = {.id = "view", .style = {.grow = 1.f, .background = Color{0.1f, 0.1f, 0.12f, 1}}},
+     .fit = ExternalTextureFit::fill});
+```
+
+`ExternalTextureView(label, texture, overlay, props)` is a [Stack](stack.md) whose content box shows the image bound to slot `texture`; the overlay children stack above it. It needs a stable ID, because the label becomes a display-none `<id>-title` that names the view. The view projects an `image` semantic entry; overlay controls keep their own entries under it, so people, assistive technology and agents reach them as usual.
+
+`fit` places the image in the content box:
+
+| Fit | Result |
+| --- | --- |
+| `fill` (default) | Stretched to the content box. With the producer sized from the request below, one texel lands on one physical pixel. |
+| `contain` | Whole image, aspect ratio kept and centered; the view's background shows around it. |
+| `cover` | Content box covered, aspect ratio kept and centered; the image is cropped through its source region, not clipped. |
+
+The image paints above the view's background and below its inset shadow, border, outline and overlay, faded by the view's opacity. Until the host binds a frame for the slot, the view shows its background only. The image is not clipped by `corner_radius`; keep the view's corners square, or cover them with the overlay.
+
+In a UI JSON document the view is an ordinary Box with the string properties `external_texture` (the slot) and `external_texture_fit`; see the [format](../../formats/tessera-ui/README.md).
+
+## Produce frames at the requested size
+
+After layout, ask what each slot needs:
+
+```cpp
+const auto requests = take(external_texture_requests({tree.get(), styles, &layout, device_scale}));
+for (const auto& request : requests) {
+    // request.name, request.content (logical), request.extent (physical texels), request.fit, request.visible
+    producer.resize_if_needed(request.extent);
+    if (request.visible) producer.render();
+}
+```
+
+`extent` is `ceil(content size * device_scale)` per axis, the rule the backends use for their targets, so a producer sized from it renders exactly the pixels the view covers. It changes with window resizes, layout changes and DPI changes; there is no separate notification. `visible` is false when the view is hidden, at zero cumulative opacity, without area or clipped out, so the producer can skip work. Several views may show one slot; each gets its own request.
+
+Reallocate only when the extent changes. The old image stays referenced by frames in flight: unbind it from the backend after the host retires the last frame that drew it, as for any bound image.
+
+## Bind the frame for paint
+
+```cpp
+const tessera::ExternalTexture binding{"scene", producer.handle(), producer.extent()};
+tessera::PaintInput input{tree.get(), styles, &layout, &text};
+input.external_textures = {&binding, 1};
+const auto paint = take(build_paint_list(input));
+```
+
+`image` is the handle the host bound with the backend: `VulkanRenderer::bind_image` with the producer's `VkImageView` and sampler, or `CpuRenderer::bind_image` / `CpuFrameCapture::bind_image` with its pixels. The binding fixes the alpha convention, so a premultiplied producer binds with `ImageAlpha::premultiplied`. `size` is the image's texel extent. When the producer renders into part of a larger, pooled image, set `source` to that normalized region and `size` to the whole image; fit and texel mapping then use the region only.
+
+Each slot takes at most one binding per paint (`duplicate_texture`), and bindings for slots that no view shows are ignored.
+
+On Vulkan the producer records its pass before the UI in the same submission, or on another queue with a semaphore the host waits on, and leaves the image in `SHADER_READ_ONLY_OPTIMAL`, visible to fragment-shader reads. A producer that writes a new frame while an earlier one is in flight uses one image per frame in flight: an image is a frame reference until `retire` covers its last frame, and rebinding or unbinding it before that returns `resource_in_use`. The [GPU fixture](../../tests/render/vulkan_tests.cpp) records such a producer pass at four scales and compares the result with the CPU reference.
+
+## Forward input to the producer
+
+Overlay controls take their pixels first: a press on the toolbar hits the toolbar, never the view. When `hit_test` returns the view itself, the press belongs to the producer. Convert the position into the producer's coordinates:
+
+```cpp
+if (take(hit_test(hit, position)).target == view_node)
+    if (const auto texel = external_texture_texel(request, binding, position))
+        camera.drag_to(*texel); // Content texels: (0, 0) is the top left of the source region.
+```
+
+`external_texture_texel` applies the same placement as paint, so it agrees with what is drawn: `contain` letterboxing maps to nothing, and `cover` maps through the cropped region. The view has no actions of its own; a host that wants a semantic operation on the scene adds an overlay control for it.
+
+## Limits
+
+- Replay, snapshot bundles and the offscreen runner paint without host bindings, so recorded or replayed frames show the view's background and overlay, not the producer's image.
+- Images are sampled at level 0 through the binding's sampler; there are no mipmaps, and the producer owns color management up to the bound view (an sRGB view decodes to linear light).
+- The core does not import shared memory, external semaphores or images from other APIs or processes; the host creates the backend image or view that `bind_image` borrows.

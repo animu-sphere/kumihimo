@@ -56,6 +56,8 @@ Follow the application/host work with an independent scripting/tooling consumer 
 
 Use the common [UI model](../architecture/ui-model.md); compatibility commitments follow downstream evidence.
 
+[External texture](../architecture/rendering.md#implemented-external-textures) follow-ups, each selected by a concrete producer such as the hydra-toon viewport: importing images, memory or semaphores from another API or process (Vulkan external memory/semaphores, D3D11/D3D12 or OpenGL shared handles), a producer viewport in the [Win32 Vulkan host](../architecture/rendering.md#implemented-win32-vulkan-example-host), corner-radius clipping of the image, and recorded bindings for Replay and snapshot bundles.
+
 ## Later — Broader Application Model
 
 Consumer-driven application shells, [command palette](../proposals/command-palette.md), docking, TreeTable/DataGrid and editable/resizable/sortable columns; larger collections and drag and drop beyond [moves within one collection](../architecture/input.md#implemented-collection-item-dragging) and [typed pointer drags between nodes](../architecture/input.md#implemented-typed-drag-and-drop): keyboard and semantic drags, external OS drags, clipboard types and drag scrolling. Add resources, async patterns, context, localization, accessibility or extension boundaries as the application needs them.

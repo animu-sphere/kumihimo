@@ -34,6 +34,19 @@ std::vector<Diagnostic> validate(const PaintInput& input) {
     if (!std::isfinite(input.host_time))
         check.error("invalid_number", "/host_time", "Use a finite host time in seconds.");
     if (!input.tree) return errors;
+    for (std::size_t i = 0; i < input.external_textures.size(); ++i) {
+        const auto& texture = input.external_textures[i];
+        const auto path = "/external_textures/" + std::to_string(i);
+        for (auto diagnostic : validate(texture)) {
+            diagnostic.path = path + diagnostic.path;
+            errors.push_back(std::move(diagnostic));
+        }
+        for (std::size_t j = 0; j < i; ++j)
+            if (input.external_textures[j].name == texture.name) {
+                check.error("duplicate_texture", path + "/name", "Bind each external texture slot at most once.");
+                break;
+            }
+    }
     std::vector<bool> edited(input.tree->size());
     for (std::size_t i = 0; i < input.text_editing.size(); ++i) {
         const auto& editing = input.text_editing[i];
@@ -209,6 +222,17 @@ Result<UiDrawList> build_paint_list(const PaintInput& input) {
                 fill_visible = false;
         }
         if (fill_visible) commands.commands.push_back(std::move(fill));
+        const auto& node = *input.tree->get(box.node);
+        if (const auto slot = node.properties.find(property_names::external_texture);
+            slot != node.properties.end() && opacity > 0) {
+            const auto& name = std::get<std::string>(slot->second);
+            const auto binding = std::find_if(input.external_textures.begin(), input.external_textures.end(),
+                                              [&](const ExternalTexture& texture) { return texture.name == name; });
+            if (binding != input.external_textures.end())
+                if (const auto placed = place_external_texture(box.content_box(), external_texture_fit(node), *binding))
+                    commands.commands.push_back(
+                        DrawImage{placed->destination, binding->image, placed->source, Color{1, 1, 1, opacity}});
+        }
         if (style.box_shadow && style.box_shadow->inset && style.box_shadow->color.a > 0) {
             const auto& shadow = *style.box_shadow;
             commands.commands.push_back(DrawShadow{box.border_box, faded(shadow.color, opacity), style.corner_radius,
@@ -238,7 +262,6 @@ Result<UiDrawList> build_paint_list(const PaintInput& input) {
                                                        float(radius), outline.dash_length, outline.gap_length,
                                                        outline.dash_offset});
         }
-        const auto& node = *input.tree->get(box.node);
         const auto color = faded(style.color, opacity);
         const auto path = "/nodes/" + std::to_string(box.node.index);
         const auto* edit = editing[box.node.index];

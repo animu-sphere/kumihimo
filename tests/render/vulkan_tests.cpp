@@ -3,6 +3,7 @@
 #include <tessera/render/glyph_atlas.hpp>
 #include <tessera/render/paint.hpp>
 #include <tessera/render/cpu_renderer.hpp>
+#include <tessera/render/external_texture.hpp>
 #include <tessera/replay/replay_serialization.hpp>
 #include <tessera/ui/serialization.hpp>
 #ifdef TESSERA_UI_FIXTURES
@@ -2680,6 +2681,216 @@ void custom_shape_fixtures(Host& host) {
         gpu.retire(frame++);
     }
 }
+// A host-owned producer renders each frame into its own image, at the extent external_texture_requests reports,
+// with its own render pass recorded before the UI in the same submission. The UI samples it through an ordinary
+// external_texture slot under an overlay, and must match the CPU reference given the producer's texels.
+void external_texture_fixtures(Host& host) {
+    using namespace tessera;
+    UiDocument document;
+    UiNode view;
+    view.id = "view";
+    view.properties["external_texture"] = std::string("scene");
+    view.children.emplace_back().id = "badge";
+    document.root.children.push_back(std::move(view));
+    const auto tree = std::move(*UiTree::create(document).value);
+    std::vector<ResolvedStyle> styles(tree->size());
+    styles[0].padding = {8, 8, 8, 8};
+    styles[0].align = Align::start;
+    styles[0].background = {1, 1, 1, 1};
+    styles[1].display = Display::stack;
+    styles[1].width = Dimension::points(32);
+    styles[1].height = Dimension::points(16);
+    styles[1].background = {0, 0, 0, 1};
+    styles[2].width = styles[2].height = Dimension::points(4);
+    styles[2].stack_horizontal = Align::end;
+    styles[2].stack_vertical = Align::start;
+    styles[2].background = {1, 0, 0, 1};
+    PlaceholderTextShaper text;
+    const Size size{48, 32};
+    const auto layout = std::move(*compute_layout({tree.get(), styles, size, &text}).value);
+
+    VkAttachmentDescription attachment{};
+    attachment.format = VK_FORMAT_R8G8B8A8_SRGB;
+    attachment.samples = VK_SAMPLE_COUNT_1_BIT;
+    attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    attachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    attachment.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    VkAttachmentReference reference{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription subpass{};
+    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass.colorAttachmentCount = 1;
+    subpass.pColorAttachments = &reference;
+    // The previous frame's sampling finished before the clear; the frame is visible to the UI's fragment shader.
+    VkSubpassDependency dependencies[2]{};
+    dependencies[0] = {VK_SUBPASS_EXTERNAL,
+                       0,
+                       VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                       VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                       0,
+                       VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                       0};
+    dependencies[1] = {0,
+                       VK_SUBPASS_EXTERNAL,
+                       VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                       VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                       VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                       VK_ACCESS_SHADER_READ_BIT,
+                       0};
+    VkRenderPassCreateInfo pass_info{};
+    pass_info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+    pass_info.attachmentCount = 1;
+    pass_info.pAttachments = &attachment;
+    pass_info.subpassCount = 1;
+    pass_info.pSubpasses = &subpass;
+    pass_info.dependencyCount = 2;
+    pass_info.pDependencies = dependencies;
+    using Texel = std::array<std::uint8_t, 4>;
+    struct Producer {
+        Host& host;
+        VkRenderPass pass = VK_NULL_HANDLE;
+        VkFramebuffer framebuffer = VK_NULL_HANDLE;
+        Image image;
+        VkExtent2D extent{};
+        void release() {
+            if (framebuffer) vkDestroyFramebuffer(host.device, framebuffer, nullptr);
+            framebuffer = VK_NULL_HANDLE;
+            host.destroy(image);
+        }
+        ~Producer() {
+            vkDeviceWaitIdle(host.device);
+            release();
+            if (pass) vkDestroyRenderPass(host.device, pass, nullptr);
+        }
+        void resize(VkExtent2D size) {
+            release();
+            extent = size;
+            host.make_image(image, extent, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+            VkFramebufferCreateInfo info{};
+            info.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+            info.renderPass = pass;
+            info.attachmentCount = 1;
+            info.pAttachments = &image.view;
+            info.width = extent.width;
+            info.height = extent.height;
+            info.layers = 1;
+            require(vkCreateFramebuffer(host.device, &info, nullptr, &framebuffer), "create producer framebuffer");
+        }
+        // The producer's scene: blue sky, a green ground band and a yellow object that moves with `step`.
+        VkRect2D object(unsigned step) const {
+            return {{std::int32_t(extent.width / 8 * (1 + step)), std::int32_t(extent.height / 4)},
+                    {extent.width / 4, extent.height / 2}};
+        }
+        VkRect2D ground() const {
+            return {{0, std::int32_t(extent.height * 3 / 4)}, {extent.width, extent.height - extent.height * 3 / 4}};
+        }
+        void record(VkCommandBuffer commands, unsigned step) const {
+            VkClearValue sky{};
+            sky.color.float32[2] = sky.color.float32[3] = 1;
+            VkRenderPassBeginInfo info{};
+            info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+            info.renderPass = pass;
+            info.framebuffer = framebuffer;
+            info.renderArea = {{0, 0}, extent};
+            info.clearValueCount = 1;
+            info.pClearValues = &sky;
+            vkCmdBeginRenderPass(commands, &info, VK_SUBPASS_CONTENTS_INLINE);
+            VkClearAttachment green{VK_IMAGE_ASPECT_COLOR_BIT, 0, {}};
+            VkClearAttachment yellow = green;
+            green.clearValue.color.float32[1] = green.clearValue.color.float32[3] = 1;
+            yellow.clearValue.color.float32[0] = yellow.clearValue.color.float32[1] = 1;
+            yellow.clearValue.color.float32[3] = 1;
+            const VkClearRect band{ground(), 0, 1};
+            const VkClearRect mark{object(step), 0, 1};
+            vkCmdClearAttachments(commands, 1, &green, 1, &band);
+            vkCmdClearAttachments(commands, 1, &yellow, 1, &mark);
+            vkCmdEndRenderPass(commands);
+        }
+        // The same texels on the CPU, sRGB-encoded with straight alpha.
+        std::vector<std::uint8_t> texels(unsigned step) const {
+            std::vector<std::uint8_t> bytes(std::size_t(extent.width) * extent.height * 4);
+            const auto inside = [](VkRect2D r, unsigned x, unsigned y) {
+                return x >= unsigned(r.offset.x) && x < r.offset.x + r.extent.width && y >= unsigned(r.offset.y) &&
+                       y < r.offset.y + r.extent.height;
+            };
+            for (unsigned y = 0; y < extent.height; ++y)
+                for (unsigned x = 0; x < extent.width; ++x) {
+                    Texel color{0, 0, 255, 255};
+                    if (inside(ground(), x, y)) color = {0, 255, 0, 255};
+                    if (inside(object(step), x, y)) color = {255, 255, 0, 255};
+                    std::memcpy(&bytes[(std::size_t(y) * extent.width + x) * 4], color.data(), 4);
+                }
+            return bytes;
+        }
+    } producer{host};
+    require(vkCreateRenderPass(host.device, &pass_info, nullptr, &producer.pass), "create producer render pass");
+
+    const auto vertex = shader("primitive.vertex.spv"), fragment = shader("primitive.fragment.spv"),
+               image = shader("primitive.image.spv");
+    VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB, vertex, fragment, image, 8};
+    VulkanRenderer gpu(context);
+    std::uint64_t frame = 0, handle = 40;
+    for (float scale : {1.0f, 1.25f, 1.5f, 2.0f}) {
+        const auto requests = external_texture_requests({tree.get(), styles, &layout, scale});
+        check(requests && requests.value->size() == 1 && requests.value->front().visible, "Producer request missing");
+        const auto& request = requests.value->front();
+        check(request.extent.width == std::uint32_t(std::ceil(32 * scale)) &&
+                  request.extent.height == std::uint32_t(std::ceil(16 * scale)),
+              "Producer extent follows the content box at this scale");
+        // A new extent needs a new image: the old handle is released only after its last frame retired.
+        if (handle != 40) check(gpu.unbind_image({handle}).empty(), "Retired producer image unbinds");
+        producer.resize({request.extent.width, request.extent.height});
+        check(gpu.bind_image({++handle}, producer.image.view, host.sampler).empty(), "Producer image binds");
+        const ExternalTexture binding{"scene", {handle}, request.extent};
+        PaintInput input{tree.get(), styles, &layout, &text};
+        input.external_textures = {&binding, 1};
+        const auto list = build_paint_list(input);
+        check(bool(list), "External texture paint rejected");
+        const auto extent = *capture_extent(size, scale).value;
+        std::vector<std::uint8_t> previous;
+        for (unsigned step : {0u, 2u}) {
+            const auto texels = producer.texels(step);
+            CpuFrameCapture cpu;
+            check(cpu.bind_image({handle}, {{request.extent.width, request.extent.height}, texels}).empty(),
+                  "CPU producer image binds");
+            const auto expected = cpu.capture({0, size, scale, extent, &*list.value});
+            check(bool(expected), "CPU external texture capture rejected");
+            host.resize({extent.width, extent.height});
+            host.begin(gpu);
+            producer.record(host.layer_commands, step);
+            const auto diagnostics = gpu.submit({++frame, size, scale}, *list.value);
+            for (const auto& d : diagnostics) std::cerr << d.code << ' ' << d.path << ' ' << d.message << '\n';
+            check(diagnostics.empty(), "GPU external texture submission rejected");
+            check(has(gpu.bind_image({handle}, producer.image.view, host.sampler), "resource_in_use", "/image"),
+                  "A producer image in flight cannot be rebound");
+            const auto name = "external-texture-" + std::to_string(extent.width) + "-" + std::to_string(step);
+            const auto actual = host.finish((name + ".ppm").c_str());
+            gpu.retire(frame);
+            check(actual.size() == expected.value->pixels.size(), "External texture capture extent differs");
+            int error = 0;
+            for (std::size_t i = 0; i < actual.size(); ++i)
+                error = std::max(error, std::abs(int(actual[i]) - int(expected.value->pixels[i])));
+            std::cout << name << ": CPU encoded error=" << error << '\n';
+            check(error <= 2, "GPU producer frame differs from the CPU reference");
+            const auto at = [&](float x, float y) {
+                const auto index = (std::size_t(y * scale) * extent.width + std::size_t(x * scale)) * 4;
+                return std::array<int, 3>{actual[index], actual[index + 1], actual[index + 2]};
+            };
+            const auto object = producer.object(step);
+            const float object_x = 8 + (object.offset.x + object.extent.width / 2.f) / scale;
+            check(at(object_x, 16) == std::array<int, 3>{255, 255, 0}, "The producer's object shows in the view");
+            check(at(10, 22.5f) == std::array<int, 3>{0, 255, 0}, "The producer's ground shows in the view");
+            check(at(38.5f, 9.5f) == std::array<int, 3>{255, 0, 0}, "The overlay paints above the producer frame");
+            check(at(4, 4) == std::array<int, 3>{255, 255, 255}, "Outside the view keeps the UI background");
+            check(previous.empty() || previous != actual, "A new producer frame changes the view");
+            previous = actual;
+        }
+    }
+    check(gpu.unbind_image({handle}).empty(), "Final producer image unbinds");
+    std::cout << "External texture producer frames passed at four scales (RGBA8 sRGB, tolerance 2/255).\n";
+}
 #ifdef TESSERA_UI_FIXTURES
 template<class T> T ui_take(tessera::Result<T> result) {
     if (!result) {
@@ -3011,6 +3222,7 @@ int main(int argc, char** argv) {
                 texture_fill_fixtures(host);
                 custom_shape_fixtures(host);
                 layer_fixtures(host);
+                external_texture_fixtures(host);
 #ifdef TESSERA_REAL_GLYPH_FIXTURES
                 real_glyph_fixtures(host);
                 real_runner_fixtures(host);

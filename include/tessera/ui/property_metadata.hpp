@@ -35,6 +35,8 @@ inline constexpr std::string_view scrollbar = "scrollbar";
 inline constexpr std::string_view toggle_role = "toggle_role";
 inline constexpr std::string_view edit_role = "edit_role";
 inline constexpr std::string_view edit_value = "edit_value";
+inline constexpr std::string_view external_texture = "external_texture";
+inline constexpr std::string_view external_texture_fit = "external_texture_fit";
 } // namespace property_names
 
 // Mirrors the `Property` alternatives; no coercion between types.
