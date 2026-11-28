@@ -375,6 +375,9 @@ private:
             case 'C':
                 mapped = tessera::Key::c;
                 break;
+            case 'F':
+                mapped = tessera::Key::f;
+                break;
             case 'V':
                 mapped = tessera::Key::v;
                 break;

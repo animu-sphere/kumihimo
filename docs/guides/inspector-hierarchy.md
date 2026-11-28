@@ -18,6 +18,7 @@ Use `Release` for the other configuration. Without arguments the executable runs
 
 ## Operate
 
+- Type in the search box above the Hierarchy, or press Control+F, to show only matching rows; Escape or its clear part shows every row again. See [Search the Hierarchy](#search-the-hierarchy).
 - Drag a Hierarchy row other than Scene up or down to reorder Scene's children; a blue line marks the insertion point and Escape cancels. With a row focused, Alt+Up/Down moves it one place. See [Reorder the Hierarchy](#reorder-the-hierarchy).
 - Select Cube or another row in the [TreeView](tree-list.md). Arrows move focus, Enter/Space selects, and Left/Right collapses/expands Scene. Disclosure never changes controlled selection. The selected row casts a small shadow onto the next row, even while that row is hovered; see [Selection elevation](#selection-elevation).
 - Control+click, Shift+click or Shift+arrows to select several rows; Enabled and Reset then apply to all of them. See [Multiple selection](#multiple-selection).
@@ -87,6 +88,21 @@ The host publishes every item ID as a command object, so stale or unknown IDs fa
 - With a Scene child focused, Alt+Up and Alt+Down run the same command one place up or down, keeping focus on the row; at the ends they do nothing.
 
 The window-free smoke checks the typed descriptor and published IDs, the threshold, dimming and insertion bands without a command, the dragged row's single layer and its pixels against the row without its shadow and against per-command alpha, no-op positions, one command per drop with data, selection and feedback retained or cleared, the first-child position below Scene, Escape and `PointerCancel`, the immovable Scene, click selection, Alt+Up/Down with retained focus and an empty move at the top, and direct rejection of moving Scene. The injected native smoke drags Light below Camera with Windows mouse messages under OS capture. Automatic scrolling while dragging, reparenting and dragging between panes are not included.
+
+## Search the Hierarchy
+
+A [SearchBox](search-box.md) (`search`) sits above the Hierarchy tree in the left pane, with the placeholder `Filter items`. Its query is view state shared by every item: it is not recorded in [history](#undo-and-redo) and Undo does not change it. While the committed query is not empty, the tree shows only the rows whose names contain it, ignoring ASCII case, together with Scene. Typing filters at once; an IME preedit shows in the box but filters only when committed. A query that matches nothing leaves an empty tree with the text `No items match.`.
+
+- Tab reaches the search box after the header toolbar and before the Hierarchy. Control+F focuses it from anywhere outside a popup and selects the query, so typing replaces it.
+- In the search box, Escape clears the query and Down moves focus to the first matching row. Copy, cut, paste, the IME, pointer caret placement and the editing keys work as in Display name.
+- A press on the `×` clear part, shown while the query is not empty, focuses the box and clears the query.
+- Starting a search expands Scene so its matching children show. Scene can still be collapsed and expanded while searching.
+- Selection is kept: hidden selected items stay selected, and the Inspector keeps showing the shown item even when its row is hidden. Bulk commands still apply to every selected item. Shift ranges and Control+A use the visible rows.
+- Reordering waits for the search to be cleared, because the filtered tree hides rows between the visible ones. Dragging a row selects it as a click does, Alt+Up/Down do nothing, and `item.move` is disabled with the reason "Clear the search to reorder items.". Dropping a Display color onto a visible row still works.
+
+Typing runs `hierarchy.search` with each edit request. Clearing runs the node-free `hierarchy.clear_search` command, labelled Clear search, which is disabled with "The search is empty." when there is nothing to clear; an agent can find it in the [capability manifest](#capability-manifest).
+
+The window-free smoke checks the empty box with its placeholder and the pane geometry, Control+F, case-insensitive filtering without history entries, Down to the first match, selection of a filtered row, the disabled reorder by Alt+Down and by dragging, collapsing and expanding Scene, Control+F replacing the query, Control+A over the visible rows with hidden selections kept, the empty result and Down staying in the box, Escape and a repeated Escape, the clear part, Scene expanded by a new search, Undo keeping the query, a preedit that does not filter until committed, and paste. The [`search` snapshot](#snapshot-bundles) shows a filtered tree. The injected native smoke types into the box after Control+F and clears it with Escape.
 
 ## Undo and Redo
 
@@ -385,6 +401,7 @@ An unknown name prints the scenario list. The scenarios are:
 | `edit-name` | Sphere selected from the Hierarchy and renamed `Edited sphere`, with the name editor focused |
 | `ime` | Japanese preedit `にほんご` open at the end of the name editor |
 | `multi-select` | Cube through Light selected with Shift+click, then Extra 1 added with Control+click and shown as `Selected: extra1 +3` |
+| `search` | `extra 1` typed after Control+F, leaving Scene, Extra 1, Extra 10 and Extra 11 in the Hierarchy |
 | `display` | Display tab with the Visibility choices |
 | `color-drag` | Cube's tinted Display color dragged from its swatch and held over the Light row, with the ring and preview |
 | `narrow` | The 492×360 minimum window: header tools without the heading and the narrow Inspector pane |

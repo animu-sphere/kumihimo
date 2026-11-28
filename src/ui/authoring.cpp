@@ -20,10 +20,12 @@ struct ElementData {
     std::optional<std::array<std::string, 2>> checked_text;
     std::optional<std::array<StyleDeclarations, 2>> checked_styles;
     std::optional<Value<bool>> disabled;
-    // Controlled editing observation, presented as the value Text, the selection Text, or
-    // the input owner's semantic edit_value.
+    // Controlled editing observation, presented as the value Text, the selection Text, the input
+    // owner's semantic edit_value, or, for a presence part, only the choice of presence_styles.
     std::optional<Value<TextEditState>> editing;
-    enum class EditPart : std::uint8_t { value, selection, owner } edit_part = EditPart::value;
+    enum class EditPart : std::uint8_t { value, selection, owner, presence } edit_part = EditPart::value;
+    // A presence part's styles while the presented text is [empty, not empty].
+    std::optional<std::array<StyleDeclarations, 2>> presence_styles;
     // The line mode the generated value/selection parts require of the observation.
     TextLines edit_lines = TextLines::single;
     std::optional<std::string> action;
@@ -72,6 +74,7 @@ struct Lowerer {
                                        std::optional<Overflow> overflow = {});
     static void add_edit_column_parts(ElementData& owner, Value<std::string> label, const Value<TextEditState>& value,
                                       TextLines lines);
+    static Element presence_part(std::shared_ptr<ElementData> part, const Value<TextEditState>& query, bool when_empty);
     static Element split_pane(Element, Element, float, std::string, SplitPaneProps, FlexDirection);
     static Element scrollbar(bool horizontal, std::string, float, ScrollGeometry, std::string, ScrollbarProps);
     static Element collection(std::string, ChosenKeys, std::vector<TreeItem>, CollectionProps, std::string_view);
@@ -87,10 +90,18 @@ struct Lowerer {
     std::vector<const ElementData*> elements;
     std::vector<Diagnostic> errors;
 
+    // Whether a presence part shows its [empty, not empty] style; an invalid state, which the
+    // generated value Text reports, presents as empty.
+    static bool presented(const TextEditState& state) {
+        const auto display = display_text_edit(state);
+        return display && !display.value->text.empty();
+    }
+
     bool editing_value(const ElementData& data, const TextEditState& state, UiNode& node, const std::string& path) {
         // Reuse the logical editor's complete observation validation. Lowering
         // never mutates editing state; an open composition presents its preedit.
         using Part = ElementData::EditPart;
+        if (data.edit_part == Part::presence) return true;
         auto display = display_text_edit(state);
         if (!display) {
             // The generated value/selection Text report the failure once each; the owner is silent.
@@ -105,7 +116,7 @@ struct Lowerer {
             errors.push_back({"edit_lines", Severity::error, path + "/properties/text",
                               data.edit_lines == TextLines::multiple
                                   ? "TextEditor presents a multiple-line editing state."
-                                  : "TextInput and NumberInput present a single-line editing state."});
+                                  : "TextInput, NumberInput and SearchBox present a single-line editing state."});
             return false;
         }
         const auto& shown = *display.value;
@@ -155,10 +166,11 @@ struct Lowerer {
             node.properties["selected"] = *checked;
         }
         if (data.checked_text) node.properties["text"] = (*data.checked_text)[checked.value_or(false)];
-        if (data.editing) {
+        const TextEditState* literal_editing =
+            data.editing ? std::get_if<TextEditState>(&data.editing->value_) : nullptr;
+        if (data.editing && data.edit_part != ElementData::EditPart::presence) {
             node.properties[data.edit_part == ElementData::EditPart::owner ? "edit_value" : "text"] = std::string{};
-            if (const auto* literal = std::get_if<TextEditState>(&data.editing->value_))
-                (void)editing_value(data, *literal, node, path);
+            if (literal_editing) (void)editing_value(data, *literal_editing, node, path);
         }
         if (data.action) {
             node.events["activate"] = *data.action;
@@ -183,7 +195,10 @@ struct Lowerer {
                 source.event_arguments[event] = *data.props.source;
             }
         result.sources.nodes.push_back(std::move(source));
-        const auto& style = data.checked_styles ? (*data.checked_styles)[checked.value_or(false)] : data.props.style;
+        const auto& style = data.presence_styles
+                                ? (*data.presence_styles)[literal_editing && presented(*literal_editing)]
+                            : data.checked_styles ? (*data.checked_styles)[checked.value_or(false)]
+                                                  : data.props.style;
         result.styles.push_back(style);
         auto style_errors = validate(style, path + "/style");
         for (auto& error : style_errors) {
@@ -220,7 +235,10 @@ struct Lowerer {
                 property = "disabled";
                 node.properties["disabled"] = data.disabled->snapshot(runtime);
             }
-            if (data.editing && data.edit_part != ElementData::EditPart::owner) {
+            if (data.presence_styles && data.editing) {
+                property = "text";
+                result.styles[current] = (*data.presence_styles)[presented(data.editing->snapshot(runtime))];
+            } else if (data.editing && data.edit_part != ElementData::EditPart::owner) {
                 property = "text";
                 if (!editing_value(data, data.editing->snapshot(runtime), node, result.sources.nodes[current].pointer))
                     return false;
@@ -529,6 +547,54 @@ Element NumberInput(Value<std::string> label, Value<TextEditState> draft, std::s
                                                                                       .width = Dimension::points(20),
                                                                                       .shrink = 0.f},
                                                                             .source = source}));
+    return Element(std::move(data));
+}
+
+// A generated part shown only while the observed query is empty (`when_empty`) or only while it is not.
+Element detail::Lowerer::presence_part(std::shared_ptr<ElementData> part, const Value<TextEditState>& query,
+                                       bool when_empty) {
+    auto hidden = part->props.style;
+    hidden.display = Display::none;
+    part->editing = query;
+    part->edit_part = ElementData::EditPart::presence;
+    part->presence_styles = when_empty ? std::array{part->props.style, std::move(hidden)}
+                                       : std::array{std::move(hidden), part->props.style};
+    return Element(std::move(part));
+}
+
+Element SearchBox(Value<std::string> label, Value<TextEditState> query, std::string action, SearchBoxProps props) {
+    auto placeholder = std::move(props.placeholder);
+    auto data = edit_owner("search_input", "SearchBox", query, std::move(action), std::move(props.node),
+                           std::move(props.disabled));
+    auto& style = data->props.style;
+    style.direction = FlexDirection::row;
+    if (!style.align) style.align = Align::center;
+    if (!style.gap) style.gap = 4.f;
+    const auto prefix = data->props.id.value_or("");
+    const auto source = data->props.source;
+    // The label names the box without taking space; the placeholder carries the visible hint.
+    data->children.push_back(
+        Text(std::move(label), {.id = prefix + "-label", .style = {.display = Display::none}, .source = source}));
+    std::vector<Element> field{
+        Element(edit_part_text(query, detail::ElementData::EditPart::value, prefix + "-value", source))};
+    if (!placeholder.empty()) {
+        auto hint = std::make_shared<detail::ElementData>();
+        hint->kind = NodeKind::text;
+        hint->props = {.id = prefix + "-placeholder", .style = {.color = Color{.5f, .55f, .62f, 1}}, .source = source};
+        hint->text = Value<std::string>(std::move(placeholder));
+        field.push_back(detail::Lowerer::presence_part(std::move(hint), query, true));
+    }
+    data->children.push_back(Row(
+        std::move(field), {.id = prefix + "-field",
+                           .style = {.align = Align::center, .overflow = Overflow::clip, .grow = 1.f, .shrink = 1.f},
+                           .source = source}));
+    auto clear = std::make_shared<detail::ElementData>();
+    clear->props = {
+        .id = prefix + "-clear",
+        .style = {.justify = Justify::center, .align = Align::center, .width = Dimension::points(20), .shrink = 0.f},
+        .source = source};
+    clear->children.push_back(Text("\xc3\x97", {.source = source})); // U+00D7 MULTIPLICATION SIGN
+    data->children.push_back(detail::Lowerer::presence_part(std::move(clear), query, false));
     return Element(std::move(data));
 }
 
@@ -1070,6 +1136,58 @@ std::vector<std::string> selectable_keys(const std::vector<TreeItem>& items) {
     };
     walk(items, 1);
     return keys;
+}
+
+namespace {
+char fold_ascii(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
+bool ascii_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r'; }
+std::string_view trimmed(std::string_view query) {
+    while (!query.empty() && ascii_space(query.front())) query.remove_prefix(1);
+    while (!query.empty() && ascii_space(query.back())) query.remove_suffix(1);
+    return query;
+}
+// Keeps matching items and their ancestors, with only the children that stay.
+void filter_level(std::vector<TreeItem>& level, std::string_view query, std::size_t depth) {
+    std::vector<TreeItem> kept;
+    for (auto& item : level) {
+        if (depth < max_document_depth)
+            filter_level(item.children, query, depth + 1);
+        else
+            item.children.clear();
+        if (item.children.empty()) {
+            if (!search_matches(query, item.label)) continue;
+            item.expanded = false;
+            item.toggle_action.clear();
+        } else {
+            item.expanded = true;
+        }
+        kept.push_back(std::move(item));
+    }
+    level = std::move(kept);
+}
+} // namespace
+
+bool search_matches(std::string_view query, std::string_view text) {
+    query = trimmed(query);
+    if (query.empty()) return true;
+    if (query.size() > text.size()) return false;
+    for (std::size_t at = 0; at + query.size() <= text.size(); ++at) {
+        std::size_t i = 0;
+        while (i < query.size() && fold_ascii(text[at + i]) == fold_ascii(query[i])) ++i;
+        if (i == query.size()) return true;
+    }
+    return false;
+}
+
+std::vector<ListItem> filter_items(std::vector<ListItem> items, std::string_view query) {
+    std::erase_if(items, [&](const ListItem& item) { return !search_matches(query, item.label); });
+    return items;
+}
+
+std::vector<TreeItem> filter_items(std::vector<TreeItem> items, std::string_view query) {
+    if (trimmed(query).empty()) return items;
+    filter_level(items, query, 1);
+    return items;
 }
 
 VirtualRange virtual_range(std::size_t count, const VirtualWindow& window) {

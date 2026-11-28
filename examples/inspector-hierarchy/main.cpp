@@ -58,6 +58,9 @@ constexpr std::uint64_t scale_owner_base = 1000;
 constexpr ui::NumberRange position_range{-1000, 1000, 0.1};
 constexpr std::uint64_t position_owner_base = 2000; // + 3 * item + axis
 constexpr std::uint64_t notes_owner_base = 3000;
+constexpr std::uint64_t search_owner = 4000;
+constexpr float search_height = 32; // The Hierarchy search box above the tree.
+constexpr float search_gap = 8;
 constexpr ui::SplitPaneLimits pane_limits{140, 320, 8};
 constexpr float heading_min_width = 640; // Narrower windows show the header tools without the heading.
 const std::vector<std::pair<std::string, std::string>> visibility_choices{
@@ -95,21 +98,21 @@ struct Item {
     TextEditState notes;            // Multiple-line documentation; like the name, Reset keeps it.
     bool operator==(const Item&) const = default;
 };
-// Host-edited strings: the single-line display name and the multiple-line notes. Each has
-// its own editor ID, command and feedback subject; both share copy/paste and IME routing.
-enum class TextField : std::uint8_t { name, notes };
+// Host-edited strings: the shown item's single-line display name and multiple-line notes, and the
+// Hierarchy search query, which is view state shared by every item. Each has its own editor ID,
+// command and feedback subject; all share copy/paste and IME routing.
+enum class TextField : std::uint8_t { name, notes, search };
+constexpr std::array all_text_fields{TextField::name, TextField::notes, TextField::search};
 struct TextFieldInfo {
     const char* id;
     const char* command;
     const char* subject; // Feedback label.
 };
-constexpr std::array<TextFieldInfo, 2> text_fields{{{"name", "item.name", "Name"}, {"notes", "item.notes", "Notes"}}};
-template<class I> auto& text_field(I& item, TextField field) {
-    return field == TextField::name ? item.name : item.notes;
-}
+constexpr std::array<TextFieldInfo, 3> text_fields{
+    {{"name", "item.name", "Name"}, {"notes", "item.notes", "Notes"}, {"search", "hierarchy.search", "Search"}}};
 const TextFieldInfo& info(TextField field) { return text_fields[static_cast<std::size_t>(field)]; }
 std::optional<TextField> text_command(std::string_view command) {
-    for (const auto field : {TextField::name, TextField::notes})
+    for (const auto field : all_text_fields)
         if (command == info(field).command) return field;
     return std::nullopt;
 }
@@ -236,6 +239,9 @@ struct State {
     // Hierarchy item whose color a drop would replace.
     std::optional<Point> color_drag;
     std::optional<std::string> color_drop;
+    // The Hierarchy search query; view state, so it is never recorded in history. While its committed
+    // text is not empty, the Hierarchy shows only matching rows and their ancestors.
+    TextEditState search;
     History history;
     const Item& item() const {
         const auto found =
@@ -258,15 +264,43 @@ struct State {
         return result;
     }
 };
-// Scene and its children as TreeView items.
+template<class S> auto& text_field(S& state, TextField field) {
+    return field == TextField::search ? state.search
+           : field == TextField::name ? state.item().name
+                                      : state.item().notes;
+}
+// Whether the committed query filters the Hierarchy; an open preedit does not filter until committed.
+// Only an empty (or all-whitespace) query matches the empty text.
+bool searching(const State& state) { return !ui::search_matches(state.search.text, ""); }
+// Scene and its children as TreeView items, filtered by the search query: matching rows and their
+// ancestors. Starting a search expands Scene; Scene's disclosure still follows the host's flag, so
+// it can be collapsed while a search keeps matching children under it.
 std::vector<ui::TreeItem> hierarchy_items(const State& state) {
     std::vector<ui::TreeItem> children;
     for (std::size_t i = 1; i < state.items.size(); ++i) {
         const auto& item = state.items[i];
         children.push_back({item.id, item.name.text, "select." + item.id});
     }
-    return {{"scene", state.items.front().name.text, "select.scene", "scene.toggle", state.expanded, false,
-             std::move(children)}};
+    auto rows = ui::filter_items({{"scene", state.items.front().name.text, "select.scene", "scene.toggle",
+                                   state.expanded, false, std::move(children)}},
+                                 state.search.text);
+    if (!rows.empty() && !rows.front().children.empty()) rows.front().expanded = state.expanded;
+    return rows;
+}
+// The selected keys the filtered Hierarchy shows; hidden selected items stay selected.
+std::vector<std::string> shown_selection(const State& state, const std::vector<ui::TreeItem>& items) {
+    std::set<std::string, std::less<>> shown;
+    std::function<void(const std::vector<ui::TreeItem>&)> walk = [&](const auto& level) {
+        for (const auto& item : level) {
+            shown.insert(item.key);
+            walk(item.children);
+        }
+    };
+    walk(items);
+    std::vector<std::string> keys;
+    for (const auto& key : state.selection.keys)
+        if (shown.contains(key)) keys.push_back(key);
+    return keys;
 }
 State initial_state() {
     State state;
@@ -286,6 +320,7 @@ State initial_state() {
                                                           : "";
         state.items[i].notes = take(make_text_edit_state(notes_owner_base + i, notes, TextLines::multiple));
     }
+    state.search = take(make_text_edit_state(search_owner, ""));
     return state;
 }
 // Scene is items[0] and every other item is its child, in Hierarchy order. Returns the source's
@@ -404,6 +439,7 @@ ValidationContext action_context(const State& state) {
                                "item.position.y", "item.position.z",     "color.toggle",   "color.area",
                                "color.hue",       "item.notes",          "edit.undo",      "edit.redo",
                                "selection.show",  "hierarchy.select_all"}};
+    context.actions.insert("hierarchy.search");
     for (const auto& item : state.items) context.actions.insert("select." + item.id);
     for (const auto& [key, label] : visibility_choices) context.actions.insert("visibility." + key);
     for (const auto& [key, label] : purpose_choices) context.actions.insert("purpose." + key);
@@ -431,6 +467,8 @@ CommandRegistry command_registry(const ValidationContext& context) {
                            .label = "Copy display color",
                            .parameters = {{.name = "item", .type = CommandParameterType::object_id},
                                           {.name = "from", .type = CommandParameterType::object_id}}});
+    // Node-free: empty the Hierarchy search query, as Escape in the search box or its clear part does.
+    descriptors.push_back({.id = "hierarchy.clear_search", .label = "Clear search"});
     return take(CommandRegistry::create(std::move(descriptors), std::move(bindings)));
 }
 CommandStates command_states(const ValidationContext& context) {
@@ -438,12 +476,17 @@ CommandStates command_states(const ValidationContext& context) {
     for (const auto& action : context.actions) states.emplace(action, CommandState{true});
     states.emplace("item.move", CommandState{true});
     states.emplace("item.color", CommandState{true});
+    states.emplace("hierarchy.clear_search", CommandState{true});
     return states;
 }
-// Undo and Redo are enabled by the candidate's own history.
-CommandStates history_states(CommandStates states, const History& history) {
+// Undo and Redo are enabled by the candidate's own history. A filtered Hierarchy hides rows between
+// the visible ones, so reordering waits for Clear search.
+CommandStates view_states(CommandStates states, const State& state) {
+    const auto& history = state.history;
     states["edit.undo"] = history.can_undo() ? CommandState{true} : CommandState{false, false, "Nothing to undo."};
     states["edit.redo"] = history.can_redo() ? CommandState{true} : CommandState{false, false, "Nothing to redo."};
+    if (searching(state)) states["item.move"] = {false, false, "Clear the search to reorder items."};
+    if (state.search.text.empty()) states["hierarchy.clear_search"] = {false, false, "The search is empty."};
     return states;
 }
 // Feedback fades instead of flipping. Hover, press and focus feedback eases out quickly; rows and tabs also
@@ -484,6 +527,14 @@ StyleSheet appearance(const State& state) {
          {StyleSelector::of_id("enabled"),
           {.background = state.item().enabled ? Color{.88f, .94f, 1, 1} : Color{1, 1, 1, 1}}},
          {StyleSelector::of_id("hierarchy-title"), {.text = {.size = 14.f}, .color = Color{.32f, .4f, .54f, 1}}},
+         // The search box keeps a fixed height, so the tree below takes the rest of the pane.
+         {StyleSelector::of_id("search"),
+          {.height = Dimension::points(search_height), .padding = Edges{5, 6, 5, 10}, .corner_radius = 16.f}},
+         {StyleSelector::of_id("search-clear"),
+          {.height = Dimension::points(20),
+           .background = Color{.9f, .94f, 1, 1},
+           .corner_radius = 10.f,
+           .color = Color{.32f, .4f, .54f, 1}}},
          {StyleSelector::of_id("amount-track"), {.corner_radius = 4.f}},
          {StyleSelector::of_id("scale-decrease"),
           {.height = Dimension::points(20), .background = Color{.9f, .94f, 1, 1}, .corner_radius = 4.f}},
@@ -756,18 +807,36 @@ ui::Element Form(const State& state, Size viewport) {
                                   ui::Button("Undo", "edit.undo", {.node = control("tool-undo")}),
                                   ui::Button("Redo", "edit.redo", {.node = control("tool-redo")})},
                                  {.id = "item-tools", .style = {.align = Align::stretch}}));
+    // The search box filters the Hierarchy below it; hidden selected items stay selected.
+    auto rows = hierarchy_items(state);
+    auto shown = shown_selection(state, rows);
+    const bool empty = rows.empty();
+    std::vector<ui::Element> tree{ui::TreeView(
+        "Hierarchy", ui::MultipleSelection{std::move(shown)}, std::move(rows),
+        {.node = {.id = "hierarchy",
+                  .style = {.height = Dimension::points(std::max(0.f, height - search_height - search_gap)),
+                            .border = Edges{1, 1, 1, 1},
+                            .padding = Edges{8, 8, 8, 8},
+                            .gap = 4.f,
+                            .background = Color{1, 1, 1, 1},
+                            .border_color = Color{.8f, .85f, .93f, 1},
+                            .corner_radius = 10.f}}})};
+    std::vector<ui::Element> pane{
+        ui::SearchBox("Search hierarchy", state.search, "hierarchy.search",
+                      {.node = {.id = "search", .classes = {"control"}}, .placeholder = "Filter items"})};
+    // Without matches the empty tree box shows why, over the place the rows would take.
+    if (empty)
+        tree.push_back(ui::Text("No items match.", {.id = "hierarchy-empty",
+                                                    .classes = {"muted"},
+                                                    .style = {.padding = Edges{40, 9, 9, 9},
+                                                              .stack_horizontal = Align::start,
+                                                              .stack_vertical = Align::start}}));
+    pane.push_back(ui::Stack(std::move(tree), {.id = "hierarchy-area"}));
     std::vector<ui::Element> content{
         ui::Row(std::move(header), {.style = {.align = Align::center, .gap = 16.f}}),
         ui::HorizontalSplitPane(
-            ui::TreeView("Hierarchy", ui::MultipleSelection{state.selection.keys}, hierarchy_items(state),
-                         {.node = {.id = "hierarchy",
-                                   .style = {.height = Dimension::points(height),
-                                             .border = Edges{1, 1, 1, 1},
-                                             .padding = Edges{8, 8, 8, 8},
-                                             .gap = 4.f,
-                                             .background = Color{1, 1, 1, 1},
-                                             .border_color = Color{.8f, .85f, .93f, 1},
-                                             .corner_radius = 10.f}}}),
+            ui::Column(std::move(pane),
+                       {.id = "hierarchy-pane", .style = {.height = Dimension::points(height), .gap = search_gap}}),
             ui::ScrollView({ui::Text("Inspector", {.id = "inspector-title", .classes = {"section-title"}}),
                             ui::Column(
                                 std::move(card),
@@ -858,16 +927,16 @@ struct View {
 // The focused text field's selection under its presented text and its caret above it, or, while a
 // composition is open, the preedit underlined with the caret at the preedit caret. Fields without
 // focus present no editing state.
-std::vector<TextEditingPaint> editing_paint(const View& view, std::span<const ResolvedStyle> styles, const Item& item,
+std::vector<TextEditingPaint> editing_paint(const View& view, std::span<const ResolvedStyle> styles, const State& state,
                                             std::optional<NodeHandle> focused, TextShaper& text) {
-    for (const auto field : {TextField::name, TextField::notes}) {
+    for (const auto field : all_text_fields) {
         if (!focused || focused != view.tree->find(info(field).id)) continue;
         const auto value = view.tree->find(std::string(info(field).id) + "-value");
         if (!value) return {};
         const auto found = std::find_if(view.layout.boxes.begin(), view.layout.boxes.end(),
                                         [&](const LayoutBox& box) { return box.node == *value; });
         if (found == view.layout.boxes.end() || !found->visible) return {};
-        const auto shown = take(display_text_edit(text_field(item, field)));
+        const auto shown = take(display_text_edit(text_field(state, field)));
         auto carets =
             layout_text_carets(text, shown.text, styles[value->index].text, {found->content_box().size.width});
         if (!carets) return {};
@@ -895,10 +964,10 @@ struct Visuals {
     UiDrawList paint;
     std::vector<TextEditingPaint> editing;
 };
-Result<Visuals> prepare_visuals(const View& view, const InteractionState& state, const Item& item, TextShaper& text) {
+Result<Visuals> prepare_visuals(const View& view, const InteractionState& state, const State& shown, TextShaper& text) {
     auto styles = resolve_styles({view.tree.get(), &view.sheet, state, view.overrides});
     if (!styles) return {std::nullopt, std::move(styles.diagnostics)};
-    auto editing = editing_paint(view, *styles.value, item, state.focused, text);
+    auto editing = editing_paint(view, *styles.value, shown, state.focused, text);
     auto paint = build_paint_list({view.tree.get(), *styles.value, &view.layout, &text, 0, editing});
     if (!paint) return {std::nullopt, std::move(paint.diagnostics)};
     auto inspection = capture_inspection({view.tree.get(), *styles.value, &view.layout, nullptr, state.focused});
@@ -1088,10 +1157,12 @@ public:
             candidate.expanded = !candidate.expanded;
         else if (const auto edited = text_command(command)) {
             require(edit.has_value(), "Text editing needs an owned request");
-            auto& field = text_field(candidate.item(), *edited);
+            auto& field = text_field(candidate, *edited);
             auto next = edit_text(field, *edit);
             if (!next) return {CommandOutcomeStatus::error, {}, std::move(next.diagnostics)};
             field = std::move(*next.value);
+            // Starting a search reveals Scene's matching children.
+            if (*edited == TextField::search && !searching(state) && searching(candidate)) candidate.expanded = true;
         } else if (command == "item.enabled") {
             // Every selected item takes the opposite of the shown item's value.
             const bool enabled = !candidate.item().enabled;
@@ -1195,6 +1266,13 @@ public:
             candidate.menu = OpenMenu::none;
             history.cursor = redo ? history.cursor + 1 : history.cursor - 1;
             history.open.reset();
+        } else if (command == "hierarchy.clear_search") {
+            // A new revision, so requests against the replaced query reject.
+            auto& search = candidate.search;
+            search.text.clear();
+            search.anchor = search.caret = 0;
+            search.composition.reset();
+            ++search.revision;
         } else if (command != "item.rename")
             throw std::runtime_error("Unknown Inspector command");
         if (command != "edit.undo" && command != "edit.redo") record(state, candidate, command, merge_key(command));
@@ -1283,6 +1361,47 @@ public:
             {view.commands.generation(), undo ? "edit.undo" : "edit.redo", {}, source, ++sequence})));
         report(undo ? "Undo" : "Redo", state.selected, outcome.diagnostics);
         return true;
+    }
+    // Runs the node-free Clear search command; false when the query is already empty.
+    bool clear_search(CommandSource source) {
+        if (state.search.text.empty()) return false;
+        ++gesture_serial;
+        checked(run(take(
+            view.commands.resolve({view.commands.generation(), "hierarchy.clear_search", {}, source, ++sequence}))));
+        return true;
+    }
+    // Control+F focuses the Hierarchy search box with its query selected, so typing replaces it. In the
+    // focused search box, Escape clears a query and Down moves focus to the first matching row, or the
+    // first row without a query. Returns true when consumed.
+    bool search_key(const KeyDown& key, std::optional<NodeHandle> focused, CommandSource source) {
+        const auto box = view.tree->find("search");
+        if (key.key == Key::f && key.modifiers == Modifiers{.control = true}) {
+            if (key.repeat || state.menu != OpenMenu::none || !box) return true;
+            focus_id("search");
+            const auto& query = state.search;
+            if (query.anchor != 0 || query.caret != query.text.size())
+                checked(try_text(TextField::search,
+                                 {query.owner, query.revision, TextEditSelection{0, query.text.size()}}, source));
+            return true;
+        }
+        if (!focused || focused != box || key.modifiers != Modifiers{}) return false;
+        if (key.key == Key::escape) return !key.repeat && clear_search(source);
+        if (key.key != Key::down) return false;
+        const auto keys = ui::virtual_keys(hierarchy_items(state));
+        if (keys.empty()) return true;
+        auto target = keys.front();
+        for (const auto& row : keys)
+            if (const auto* item = find_item(row); item && ui::search_matches(state.search.text, item->name.text)) {
+                target = row;
+                break;
+            }
+        focus_id("hierarchy-item-" + target);
+        return true;
+    }
+    const Item* find_item(std::string_view id) const {
+        const auto found =
+            std::find_if(state.items.begin(), state.items.end(), [&](const Item& item) { return item.id == id; });
+        return found == state.items.end() ? nullptr : &*found;
     }
     std::optional<std::string> focused_id() {
         const auto node = take(focus.refresh(view.hit())).focused;
@@ -1423,6 +1542,13 @@ public:
         }
         if (const auto* down = std::get_if<PointerDown>(&event.data); down && down->button == PointerButton::primary) {
             const auto target = take(hit_test(view.hit(), down->position)).target;
+            if (const auto clear = view.tree->find("search-clear"); target && clear && view.contains(*clear, *target)) {
+                // The clear part focuses the search box and empties the query on press.
+                pointer.reset();
+                (void)take(focus.focus(view.hit(), *view.tree->find("search")));
+                if (!clear_search(source)) refresh(true);
+                return;
+            }
             for (const auto& [part, steps] : {std::pair{"scale-decrease", -1}, std::pair{"scale-increase", 1}}) {
                 const auto node = view.tree->find(part);
                 if (!target || !node || !view.contains(*node, *target)) continue;
@@ -1486,12 +1612,13 @@ public:
         }
         slider_pointer.reset();
         focused = take(focus.refresh(view.hit())).focused;
+        if (const auto* key = std::get_if<KeyDown>(&event.data); key && search_key(*key, focused, source)) return;
         if (const auto* key = std::get_if<KeyDown>(&event.data); key && history_key(*key, source)) return;
         if (const auto* key = std::get_if<KeyDown>(&event.data); key && clipboard_key(*key, source)) return;
         if (const auto field = focused_text(focused)) {
             std::optional<float> goal;
-            auto request =
-                *field == TextField::notes ? notes_request(event, goal) : text_edit_request(event, state.item().name);
+            auto request = *field == TextField::notes ? notes_request(event, goal)
+                                                      : text_edit_request(event, text_field(state, *field));
             if (request) {
                 typing = true;
                 const auto outcome = try_text(*field, std::move(*request), source);
@@ -1549,7 +1676,9 @@ public:
         if (const auto* key = std::get_if<KeyDown>(&event.data);
             key && key->modifiers == Modifiers{.alt = true} && (key->key == Key::up || key->key == Key::down)) {
             if (const auto moved = focused_item(focused)) {
-                // Alt+Up/Down move the focused Scene child one place; the ends stay put.
+                // Alt+Up/Down move the focused Scene child one place; the ends stay put. A filtered
+                // Hierarchy hides neighbors, so reordering waits for Clear search.
+                if (searching(state)) return;
                 const auto& items = state.items;
                 const auto at =
                     std::find_if(items.begin() + 1, items.end(), [&](const Item& item) { return item.id == *moved; });
@@ -1622,7 +1751,7 @@ public:
     // The text field whose editor holds focus, if any; absent on the Display tab.
     std::optional<TextField> focused_text(std::optional<NodeHandle> focused) const {
         if (!focused) return std::nullopt;
-        for (const auto field : {TextField::name, TextField::notes})
+        for (const auto field : all_text_fields)
             if (focused == view.tree->find(info(field).id)) return field;
         return std::nullopt;
     }
@@ -1766,8 +1895,8 @@ public:
         return {};
     }
     bool composing() const {
-        const auto& item = state.item();
-        return item.name.composition.has_value() || item.notes.composition.has_value();
+        return std::any_of(all_text_fields.begin(), all_text_fields.end(),
+                           [&](TextField field) { return text_field(state, field).composition.has_value(); });
     }
     // Platform sessions address only the focused, eligible text editor that started them.
     void ime(ImeStep step, CommandSource source = CommandSource::keyboard) {
@@ -1788,7 +1917,7 @@ public:
             return;
         }
         if (step.kind == Kind::cancel) return cancel_composition(source);
-        const auto edited = text_field(state.item(), ime_field);
+        const auto edited = text_field(state, ime_field);
         const auto id = edited.composition ? edited.composition->id : 0;
         std::optional<decltype(TextEditRequest::operation)> operation;
         if (state.selected != ime_item || !eligible_text(ime_field)) {
@@ -1817,14 +1946,12 @@ public:
     // Logical caret rectangle in the composing, else the focused, text editor's presented text,
     // for platform candidate placement. Multiple-line notes place it on the caret's visual row.
     std::optional<Rect> caret_rect() {
-        const auto& item = state.item();
         std::optional<TextField> field;
-        if (item.name.composition || item.notes.composition)
-            field = item.name.composition ? TextField::name : TextField::notes;
-        else
-            field = focused_text(take(focus.refresh(view.hit())).focused);
+        for (const auto composing : all_text_fields)
+            if (text_field(state, composing).composition) field = composing;
+        if (!field) field = focused_text(take(focus.refresh(view.hit())).focused);
         if (!field) return {};
-        const auto shown = take(display_text_edit(text_field(item, *field)));
+        const auto shown = take(display_text_edit(text_field(state, *field)));
         const auto layout = caret_layout(*field, shown.text);
         if (!layout) return {};
         auto caret = layout->first.caret(shown.caret);
@@ -1840,15 +1967,15 @@ private:
                    request_semantic_action(view.semantic(), *view.tree->find(info(field).id), "activate"));
     }
     void cancel_composition(CommandSource source) {
-        for (const auto field : {TextField::name, TextField::notes}) {
-            const auto edited = text_field(state.item(), field);
+        for (const auto field : all_text_fields) {
+            const auto edited = text_field(state, field);
             if (!edited.composition) continue;
             const auto outcome =
                 try_text(field, {edited.owner, edited.revision, TextCompositionCancel{edited.composition->id}}, source);
             if (outcome.status != CommandOutcomeStatus::success) {
                 // Presentation failed; drop preedit anyway so no stale session survives,
                 // and replace the view once a presentation succeeds.
-                auto& retained = text_field(state.item(), field);
+                auto& retained = text_field(state, field);
                 retained.composition.reset();
                 ++retained.revision;
                 auto next = state;
@@ -1909,7 +2036,7 @@ private:
         std::optional<TextField> field;
         if (result.input) field = text_command(view.tree->get(*result.input)->events.at("activate"));
         if (field && result.point && !composing()) {
-            const auto& current = text_field(state.item(), *field);
+            const auto& current = text_field(state, *field);
             if (const auto layout = caret_layout(*field, current.text)) {
                 const auto& [carets, origin] = *layout;
                 const auto offset = carets.offset_at({result.point->x - origin.x, result.point->y - origin.y});
@@ -1936,8 +2063,9 @@ private:
     // Hierarchy reordering by pointer. The press stays an ordinary row press until the drag
     // starts; a drop requests item.move. Returns true when the event was consumed.
     bool drag(const CollectionDragDispatchResult& result, CommandSource source) {
-        if (result.started && result.source == state.items.front().id) {
-            // The Scene root cannot move: leave the press to ordinary click routing.
+        if (result.started && (result.source == state.items.front().id || searching(state))) {
+            // The Scene root cannot move, and a filtered Hierarchy hides neighbors: leave the press to
+            // ordinary click routing.
             hierarchy_drag.reset();
             return false;
         }
@@ -2021,9 +2149,9 @@ private:
         const auto eligible = [&] { return eligible_text(*field); };
         if (!eligible()) return true;
         const auto selected = state.selected;
-        const auto edited = text_field(state.item(), *field);
+        const auto edited = text_field(state, *field);
         const auto target_unchanged = [&] {
-            return state.selected == selected && text_field(state.item(), *field) == edited && eligible();
+            return state.selected == selected && text_field(state, *field) == edited && eligible();
         };
         if (key.key == Key::c || key.key == Key::x) {
             const auto begin = std::min(edited.anchor, edited.caret), end = std::max(edited.anchor, edited.caret);
@@ -2187,9 +2315,8 @@ private:
     }
     Result<View> stage(State& candidate, Size viewport, Offsets requested, FocusDispatcher& candidate_focus,
                        bool reveal) {
-        const auto commands =
-            take(CommandSnapshot::publish(registry, ++generation, CommandMode::production,
-                                          history_states(eligibility, candidate.history), item_ids(candidate)));
+        const auto commands = take(CommandSnapshot::publish(registry, ++generation, CommandMode::production,
+                                                            view_states(eligibility, candidate), item_ids(candidate)));
         auto result = prepare(candidate, viewport, requested, commands);
         if (!result) return result;
         const auto geometry = take(split_pane_geometry(result.value->hit(), "panes"));
@@ -2210,8 +2337,8 @@ private:
         }
         const auto target = take(candidate_focus.refresh(result.value->hit())).focused;
         auto candidate_pointer = pointer;
-        auto visuals = prepare_visuals(*result.value, interaction(*result.value, candidate_pointer, target),
-                                       candidate.item(), text);
+        auto visuals =
+            prepare_visuals(*result.value, interaction(*result.value, candidate_pointer, target), candidate, text);
         if (!visuals) return {std::nullopt, std::move(visuals.diagnostics)};
         accept_visuals(*result.value, std::move(*visuals.value));
         return result;
@@ -2266,7 +2393,7 @@ private:
     void observe() {
         accept_visuals(view,
                        take(prepare_visuals(view, interaction(view, pointer, take(focus.refresh(view.hit())).focused),
-                                            state.item(), text)));
+                                            state, text)));
     }
     int amount_at(Point point) const {
         const auto& track = view.box("amount-track").border_box;
@@ -2282,6 +2409,145 @@ private:
         checked(outcome);
     }
 };
+
+void search_smoke() {
+    App app;
+    std::chrono::microseconds time{};
+    auto input = [&](auto event, CommandSource source = CommandSource::keyboard) {
+        app.input({++time, event}, source);
+    };
+    const auto press = [&](std::string_view id) {
+        const auto point = app.view.reachable(id);
+        input(PointerDown{{1}, point}, CommandSource::pointer);
+        input(PointerUp{{1}, point}, CommandSource::pointer);
+    };
+    const auto rows = [&] {
+        std::vector<std::string> shown;
+        for (const auto& item : app.state.items)
+            if (const auto node = app.view.tree->find("hierarchy-item-" + item.id);
+                node && app.view.styles[node->index].display != Display::none)
+                shown.push_back(item.id);
+        return shown;
+    };
+    const auto shown = [&](std::string_view id) {
+        const auto node = app.view.tree->find(id);
+        return node && app.view.styles[node->index].display != Display::none;
+    };
+    using Rows = std::vector<std::string>;
+    const auto all = rows();
+    const auto& box = app.observed("search");
+    require(box.role == SemanticRole::search_input && box.name == "Search hierarchy" && box.value == "" &&
+                box.actions == std::vector<SemanticAction>{{"activate", "hierarchy.search"}} &&
+                shown("search-placeholder") && !shown("search-clear") && all.size() == app.state.items.size(),
+            "The Hierarchy search box must start empty with its placeholder and every row");
+    const auto search = app.view.box("search").border_box, tree = app.view.box("hierarchy").border_box;
+    require(search.size.height == search_height && tree.origin.y == search.origin.y + search_height + search_gap &&
+                search.size.width == tree.size.width,
+            "The search box must sit above the tree across the pane");
+
+    // Control+F reaches the box from a row; typing filters without an edit history entry.
+    app.focus_id("hierarchy-item-camera");
+    input(KeyDown{Key::f, {.control = true}});
+    require(app.focused_on("search"), "Control+F must focus the search box");
+    input(tessera::TextInput{"SPH"});
+    require(rows() == Rows{"scene", "sphere"} && app.observed_value("search") == "SPH" &&
+                !shown("search-placeholder") && shown("search-clear") &&
+                app.observed("hierarchy-item-scene").expanded == true && !app.state.history.can_undo() &&
+                app.state.selected == "cube" && app.state.selection.keys == std::vector<std::string>{"cube"} &&
+                app.view.tree->find("name"),
+            "Typing must filter rows case-insensitively, keep the selection and record no history");
+    input(KeyDown{Key::down});
+    require(app.focused_on("hierarchy-item-sphere"), "Down must move from the search box to the first match");
+    input(Activate{});
+    require(app.state.selected == "sphere" && rows() == Rows{"scene", "sphere"}, "A filtered row must select as usual");
+
+    // Disclosure follows Scene's flag; reordering waits for Clear search.
+    const auto order = [&] {
+        Rows ids;
+        for (const auto& item : app.state.items) ids.push_back(item.id);
+        return ids;
+    };
+    const auto before = order();
+    const auto executions = app.executions;
+    input(KeyDown{Key::down, {.alt = true}});
+    const auto from = app.view.reachable("hierarchy-item-sphere");
+    input(PointerDown{{1}, from}, CommandSource::pointer);
+    input(PointerMove{{1}, {from.x, from.y + 40}}, CommandSource::pointer);
+    require(!app.state.drag_source && !app.reordering(), "A filtered Hierarchy must not start a reorder drag");
+    input(PointerUp{{1}, {from.x, from.y + 40}}, CommandSource::pointer);
+    require(order() == before && app.executions == executions, "Alt+Down and dragging must not reorder while filtered");
+    app.focus_id("hierarchy-item-scene");
+    input(KeyDown{Key::left});
+    require(!app.state.expanded && rows() == Rows{"scene"} && !shown("hierarchy-item-sphere"),
+            "Left must collapse Scene while filtered");
+    input(KeyDown{Key::right});
+    require(app.state.expanded && shown("hierarchy-item-sphere"), "Right must expand Scene again");
+
+    // Control+F selects the query, so typing replaces it; Control+A then adds the visible rows.
+    input(KeyDown{Key::f, {.control = true}});
+    require(app.state.search.anchor == 0 && app.state.search.caret == 3, "Control+F must select the query");
+    input(tessera::TextInput{"light"});
+    require(rows() == Rows{"scene", "light"}, "Typing must replace the selected query");
+    app.focus_id("hierarchy-item-light");
+    input(KeyDown{Key::a, {.control = true}});
+    require(app.state.selection.keys == std::vector<std::string>{"scene", "light", "sphere"} &&
+                app.observed("hierarchy-item-light").selected == true,
+            "Control+A must add only the visible rows and keep hidden selected items");
+
+    // A query that matches nothing leaves an empty tree with a message; Down stays in the box.
+    app.focus_id("search");
+    input(KeyDown{Key::a, {.control = true}});
+    input(tessera::TextInput{"zzz"});
+    require(rows().empty() && shown("hierarchy-empty") && app.observed("hierarchy").role == SemanticRole::tree,
+            "No match must leave an empty tree and say so");
+    input(KeyDown{Key::down});
+    require(app.focused_on("search"), "Down without rows must keep focus in the search box");
+
+    // Escape clears; a second Escape does nothing.
+    input(KeyDown{Key::escape});
+    require(rows() == all && app.state.search.text.empty() && app.focused_on("search") && !shown("search-clear") &&
+                !app.view.tree->find("hierarchy-empty"),
+            "Escape must clear the query and restore every row");
+    const auto cleared = app.executions;
+    input(KeyDown{Key::escape});
+    require(app.executions == cleared, "Escape on an empty query must do nothing");
+
+    // The clear part empties the query from the pointer and focuses the box.
+    input(tessera::TextInput{"cam"});
+    app.focus_id("hierarchy-item-camera");
+    press("search-clear");
+    require(rows() == all && app.state.search.text.empty() && app.focused_on("search"),
+            "A press on the clear part must empty the query and focus the box");
+
+    // Starting a search expands a collapsed Scene; Undo leaves the query alone.
+    app.action("hierarchy-item-cube");
+    app.focus_id("name");
+    input(KeyDown{Key::end});
+    input(tessera::TextInput{"y"});
+    app.focus_id("hierarchy-item-scene");
+    input(KeyDown{Key::left});
+    require(!app.state.expanded, "Scene must collapse");
+    app.focus_id("search");
+    input(tessera::TextInput{"cube"});
+    require(app.state.expanded && rows() == Rows{"scene", "cube"}, "Starting a search must reveal matching children");
+    input(KeyDown{Key::z, {.control = true}});
+    require(app.state.item().name.text == "Cube" && app.state.search.text == "cube" && rows() == Rows{"scene", "cube"},
+            "Undo must restore item data and keep the query");
+    input(KeyDown{Key::escape});
+
+    // The IME filters only once its result is committed; paste joins the query.
+    app.ime({ImeStep::Kind::start});
+    app.ime({ImeStep::Kind::update, "\xe3\x81\x8b", 3}); // ka
+    require(app.observed_value("search") == "\xe3\x81\x8b" && rows() == all && !shown("search-placeholder"),
+            "Preedit must show in the box without filtering");
+    app.ime({ImeStep::Kind::commit, "\xe3\x82\xab"}); // katakana ka
+    require(app.state.search.text == "\xe3\x82\xab" && rows().empty(), "A committed result must filter");
+    input(KeyDown{Key::escape});
+    app.clipboard_read = []() -> Result<std::string> { return {std::string("Extra 1"), {}}; };
+    input(KeyDown{Key::v, {.control = true}});
+    require(rows() == Rows{"scene", "extra1", "extra10", "extra11"} && app.clipboard_diagnostics.empty(),
+            "Paste must edit the query");
+}
 
 void composition_smoke() {
     using Kind = ImeStep::Kind;
@@ -4137,9 +4403,13 @@ void toolbar_smoke() {
     separator_checks(app);
     app.focus_id("hierarchy-item-scene");
     input(KeyDown{Key::tab, {.shift = true}});
+    require(focused("search"), "Shift+Tab from the Hierarchy must reach the search box above it");
+    input(KeyDown{Key::tab, {.shift = true}});
     require(focused("actions"), "Shift+Tab must enter the toolbar at its first control");
     input(KeyDown{Key::tab});
-    require(focused("hierarchy-item-scene"), "Tab must leave the toolbar after one stop");
+    require(focused("search"), "Tab must leave the toolbar after one stop");
+    input(KeyDown{Key::tab});
+    require(focused("hierarchy-item-scene"), "Tab must continue from the search box into the Hierarchy");
     app.focus_id("actions");
     const auto executions = app.executions;
     input(KeyDown{Key::right});
@@ -4994,6 +5264,7 @@ void smoke() {
     reorder_smoke();
     color_drop_smoke();
     multiple_selection_smoke();
+    search_smoke();
     visibility_smoke();
     shadows_smoke();
     purpose_smoke();
@@ -5230,6 +5501,11 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
      [](App&, SnapshotRecorder& recorder) {
          recorder.click("hierarchy-item-light", {.shift = true});
          recorder.click("hierarchy-item-extra1", {.control = true});
+     }},
+    {"search", "Hierarchy filtered by typing 'extra 1' into the focused search box",
+     [](App&, SnapshotRecorder& recorder) {
+         recorder.input(KeyDown{Key::f, {.control = true}});
+         recorder.input(tessera::TextInput{"extra 1"});
      }},
     {"display", "Display section tab with the Visibility choices",
      [](App& app, SnapshotRecorder&) { app.action("sections-tab-display"); }},
@@ -5865,6 +6141,16 @@ int native(bool smoke) {
         control_key('Z');
         require(app.state.item().amount == cube.amount && app.state.item().purpose == cube.purpose,
                 "Native Control+Z must undo Reset again");
+        // Control+F reaches the Hierarchy search box; typed characters filter the rows and Escape clears them.
+        control_key('F');
+        require(app.focused_on("search") && window.editing(), "Native Control+F must focus the editing search box");
+        for (const auto character : {'L', 'i', 'g'}) host.message(WM_CHAR, character);
+        require(app.state.search.text == "Lig" && app.view.tree->find("hierarchy-item-light") &&
+                    !app.view.tree->find("hierarchy-item-cube"),
+                "Native typing must filter the Hierarchy");
+        host.message(WM_KEYDOWN, VK_ESCAPE, 1);
+        require(app.state.search.text.empty() && app.view.tree->find("hierarchy-item-cube") && app.focused_on("search"),
+                "Native Escape must clear the search");
         std::cout << "Inspector native injected-message smoke passed: " << host.presentations << " presentations.\n";
     };
     if (smoke) return window.run(verify);

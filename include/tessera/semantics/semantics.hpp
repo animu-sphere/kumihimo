@@ -42,6 +42,7 @@ enum class SemanticRole : std::uint8_t {
     group,        // A Box with collection_role=group naming related ordinary controls, such as VectorInput components.
     color_picker, // A color trigger; `value` is its #RRGGBB color, `expanded` its panel state.
     text_editor,  // A Box with edit_role=text_editor; `value` is its presented multiple-line text.
+    search_input, // A Box with edit_role=search_input; `value` is its presented query text.
 };
 enum class NameSource : std::uint8_t { none, relationship, content };
 

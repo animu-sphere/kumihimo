@@ -248,13 +248,13 @@ void png_decoding() {
 // Every semantic role spelled by the bundle's tree must equal Semantic JSON v1.
 void role_names() {
     using tessera::SemanticRole;
-    for (unsigned r = 1; r <= unsigned(SemanticRole::text_editor); ++r) {
+    for (unsigned r = 1; r <= unsigned(SemanticRole::search_input); ++r) {
         const auto role = SemanticRole(r);
         tessera::SemanticRecord root{.node = 0, .role = SemanticRole::root};
         tessera::SemanticRecord entry{
             .node = 1, .parent = 0, .role = role, .name = "n", .name_source = tessera::NameSource::content};
-        const bool edit =
-            role == SemanticRole::text_input || role == SemanticRole::number_input || role == SemanticRole::text_editor;
+        const bool edit = role == SemanticRole::text_input || role == SemanticRole::number_input ||
+                          role == SemanticRole::text_editor || role == SemanticRole::search_input;
         const bool combobox = role == SemanticRole::combobox || role == SemanticRole::color_picker;
         if (edit || combobox) entry.value = "v";
         if (combobox) entry.expanded = false;

@@ -60,6 +60,12 @@ struct TextInputProps {
 };
 using NumberInputProps = TextInputProps;
 using TextEditorProps = TextInputProps;
+struct SearchBoxProps {
+    Props node; // Required stable ID; generated parts use it as a prefix.
+    Value<bool> disabled = false;
+    // Muted <id>-placeholder Text shown while the presented query is empty; empty composes none.
+    std::string placeholder;
+};
 // One VectorInput component: a compact number_input named by its own label, with its own
 // host-owned draft and command. The key is unique within the vector and forms generated IDs.
 struct VectorComponent {
@@ -260,6 +266,7 @@ private:
     friend Element TextInput(Value<std::string>, Value<TextEditState>, std::string, TextInputProps);
     friend Element TextEditor(Value<std::string>, Value<TextEditState>, std::string, TextEditorProps);
     friend Element NumberInput(Value<std::string>, Value<TextEditState>, std::string, NumberInputProps);
+    friend Element SearchBox(Value<std::string>, Value<TextEditState>, std::string, SearchBoxProps);
     friend Element VectorInput(Value<std::string>, std::vector<VectorComponent>, VectorInputProps);
     friend Element Row(std::vector<Element>, Props);
     friend Element Column(std::vector<Element>, Props);
@@ -334,6 +341,14 @@ Element TextEditor(Value<std::string> label, Value<TextEditState> value, std::st
 // editing, parsing (parse_number), Enter/Escape and Up/Down or step-part adjustment
 // (step_number), and the accepted number. Requires a stable ID.
 Element NumberInput(Value<std::string> label, Value<TextEditState> draft, std::string action, NumberInputProps = {});
+// Controlled single-line search query: a row with the display-none <id>-label Text naming it, an
+// <id>-field Row that grows and clips, holding the <id>-value query Text and, while the presented
+// query is empty, the <id>-placeholder Text, then a presentational 20-unit <id>-clear part shown
+// while the presented query is not empty. Projects a search_input named by its label whose value is
+// the presented query, including any preedit. The host owns editing as for TextInput, maps Escape
+// and presses on <id>-clear to clearing the query, and applies the query, for example with
+// filter_items. Requires a single-line state and a stable ID.
+Element SearchBox(Value<std::string> label, Value<TextEditState> query, std::string action, SearchBoxProps = {});
 // Controlled 2-4 component numeric vector (vec2/vec3/vec4): a row with the <id>-label Text and an
 // <id>-fields row of components. Each component <id>-<key> holds <id>-<key>-label and an
 // <id>-<key>-field with the <id>-<key>-value draft Text, shares the fields row equally and is
@@ -435,6 +450,17 @@ std::vector<std::string> virtual_keys(const std::vector<TreeItem>&);
 // disabled branch. Pass them to select_items as the selection order.
 std::vector<std::string> selectable_keys(const std::vector<ListItem>&);
 std::vector<std::string> selectable_keys(const std::vector<TreeItem>&);
+// Whether `text` contains `query`, comparing ASCII letters case-insensitively and every other byte,
+// including UTF-8 sequences, exactly. Leading and trailing ASCII whitespace of the query is ignored;
+// an empty query matches every text. No Unicode case folding, normalization or fuzzy ranking.
+bool search_matches(std::string_view query, std::string_view text);
+// The items whose label matches `query`, in order, with their keys, actions and disabled state.
+// For a tree, an item stays when its label or a descendant's label matches, keeping only the
+// children that stay: a branch with remaining children is expanded so every match is visible, and
+// an item without remaining children becomes a leaf without expanded state or toggle action. An
+// empty query returns the items unchanged.
+std::vector<ListItem> filter_items(std::vector<ListItem>, std::string_view query);
+std::vector<TreeItem> filter_items(std::vector<TreeItem>, std::string_view query);
 // Rows intersecting the clamped viewport, extended by overscan. Empty for zero rows or an invalid window;
 // a zero viewport still realizes the leading row.
 VirtualRange virtual_range(std::size_t count, const VirtualWindow&);
