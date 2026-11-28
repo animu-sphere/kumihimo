@@ -1,4 +1,5 @@
 #include <tessera/ui/authoring.hpp>
+#include <tessera/ui/property_reflection.hpp>
 #include <tessera/commands/execution.hpp>
 #include <tessera/commands/palette.hpp>
 #include <tessera/input/collection_drag.hpp>
@@ -66,12 +67,87 @@ constexpr float search_height = 32; // The Hierarchy search box above the tree.
 constexpr float search_gap = 8;
 constexpr ui::SplitPaneLimits pane_limits{140, 320, 8};
 constexpr float heading_min_width = 640; // Narrower windows show the header tools without the heading.
-const std::vector<std::pair<std::string, std::string>> visibility_choices{
-    {"inherited", "Inherited"}, {"visible", "Visible"}, {"hidden", "Hidden"}};
-// USD imageable purpose tokens, chosen through the Display tab's ComboBox.
-const std::vector<std::pair<std::string, std::string>> purpose_choices{
-    {"default", "Default"}, {"render", "Render"}, {"proxy", "Proxy"}, {"guide", "Guide"}};
-const std::vector<std::pair<std::string, std::string>> sections{{"general", "General"}, {"display", "Display"}};
+// USD's fallback display color, 50% gray, chosen through the Display tab's ColorPicker.
+constexpr HsvColor default_color{0, 0, 0.5};
+// The reflected item properties: the one table of editors, captions, ranges, choices, reset values and
+// commands. The property card, its captions, the Modified badge, Reset and the action list derive from it.
+const ui::PropertySchema item_schema = take(ui::PropertySchema::create(
+    {{"general", "General"}, {"display", "Display"}},
+    {{.id = "name", .caption = "Display name", .name = "Name", .section = "general", .command = "item.name"},
+     {.id = "enabled",
+      .caption = "Enabled",
+      .section = "general",
+      .editor = ui::PropertyEditor::checkbox,
+      .command = "item.enabled",
+      .reset = true},
+     {.id = "amount",
+      .caption = "Amount",
+      .section = "general",
+      .editor = ui::PropertyEditor::slider,
+      .command = "item.amount",
+      .slider = amount_range,
+      .reset = 50},
+     {.id = "scale",
+      .caption = "Scale",
+      .section = "general",
+      .editor = ui::PropertyEditor::number,
+      .command = "item.scale",
+      .number = scale_range,
+      .reset = 1.0},
+     {.id = "position",
+      .caption = "Position",
+      .section = "general",
+      .editor = ui::PropertyEditor::vector,
+      .command = "item.position",
+      .number = position_range,
+      .components = {{"x", "X"}, {"y", "Y"}, {"z", "Z"}},
+      .reset = std::vector<double>{0, 0, 0},
+      // Contextual help spans the caption and control columns below Scale and Position.
+      .hint = "Enter applies, Esc reverts, Up/Down or drag step."},
+     // Multiple-line documentation; Enter starts a line and the field grows with its wrapped rows.
+     {.id = "notes",
+      .caption = "Notes",
+      .section = "general",
+      .editor = ui::PropertyEditor::multiline,
+      .command = "item.notes"},
+     {.id = "visibility",
+      .caption = "Visibility",
+      .section = "display",
+      .editor = ui::PropertyEditor::choice,
+      .command = "visibility",
+      .choices = {{"inherited", "Inherited"}, {"visible", "Visible"}, {"hidden", "Hidden"}},
+      .reset = std::string("inherited")},
+     {.id = "shadows",
+      .caption = "Shadows",
+      .name = "Cast shadows",
+      .section = "display",
+      .editor = ui::PropertyEditor::toggle,
+      .command = "item.shadows",
+      .reset = true},
+     // USD imageable purpose tokens.
+     {.id = "purpose",
+      .caption = "Purpose",
+      .section = "display",
+      .editor = ui::PropertyEditor::combo,
+      .command = "purpose",
+      .choices = {{"default", "Default"}, {"render", "Render"}, {"proxy", "Proxy"}, {"guide", "Guide"}},
+      .reset = std::string("default")},
+     {.id = "display-color",
+      .caption = "Color",
+      .name = "Display color",
+      .section = "display",
+      .editor = ui::PropertyEditor::color,
+      .command = "color",
+      .reset = default_color}}));
+const ui::ReflectedProperty& reflected(std::string_view id) {
+    const auto* property = item_schema.find(id);
+    require(property != nullptr, "Inspector property is not reflected");
+    return *property;
+}
+const std::vector<ui::PropertyChoice>& visibility_choices = reflected("visibility").choices;
+const std::vector<ui::PropertyChoice>& purpose_choices = reflected("purpose").choices;
+const std::span<const ui::PropertySection> sections = item_schema.sections();
+template<class T> const T& reset_value(std::string_view id) { return std::get<T>(*reflected(id).reset); }
 // Collapsible help topics below the property card, each with its own `help.<key>` toggle.
 struct HelpTopic {
     std::string key;
@@ -81,8 +157,6 @@ struct HelpTopic {
 const std::vector<HelpTopic> help_topics{
     {"items", "Items", {"Edits are kept per item.", "Drag rows or Alt+Up/Down to reorder."}},
     {"editing", "Text editing", {"Ctrl+A/C/X/V: select/copy/cut/paste.", "Arrows, Home/End, Backspace/Delete."}}};
-// USD's fallback display color, 50% gray, chosen through the Display tab's ColorPicker.
-constexpr HsvColor default_color{0, 0, 0.5};
 // The payload type of a Display color dragged from its swatch onto Hierarchy rows.
 constexpr std::string_view color_payload = "application/x-hsv-color";
 struct Item {
@@ -122,18 +196,20 @@ std::optional<TextField> text_command(std::string_view command) {
     return std::nullopt;
 }
 // Host-edited numeric drafts: Scale's NumberInput, then the Position VectorInput components. Each
-// field has its own accepted value, draft, command, range and reset value.
+// field has its own accepted value, draft, command and range; reset values come from the schema.
 struct NumberField {
     const char* id;
     const char* command;
     const char* name; // Feedback label.
     ui::NumberRange range;
-    double reset;
 };
-constexpr std::array<NumberField, 4> number_fields{{{"scale", "item.scale", "Scale", scale_range, 1},
-                                                    {"position-x", "item.position.x", "Position", position_range, 0},
-                                                    {"position-y", "item.position.y", "Position", position_range, 0},
-                                                    {"position-z", "item.position.z", "Position", position_range, 0}}};
+constexpr std::array<NumberField, 4> number_fields{{{"scale", "item.scale", "Scale", scale_range},
+                                                    {"position-x", "item.position.x", "Position", position_range},
+                                                    {"position-y", "item.position.y", "Position", position_range},
+                                                    {"position-z", "item.position.z", "Position", position_range}}};
+double number_reset(std::size_t field) {
+    return field == 0 ? reset_value<double>("scale") : reset_value<std::vector<double>>("position")[field - 1];
+}
 template<class I> auto& number_value(I& item, std::size_t field) {
     return field == 0 ? item.scale : item.position[field - 1];
 }
@@ -149,15 +225,23 @@ std::optional<std::size_t> number_command(std::string_view command) {
 bool pending(const Item& item, std::size_t field) {
     return number_draft(item, field).text != ui::format_number(number_value(item, field));
 }
-// True when Reset would change a property; the display name is not reset.
-bool modified(const Item& item) {
-    for (std::size_t i = 0; i < number_fields.size(); ++i)
-        if (number_value(item, i) != number_fields[i].reset ||
-            number_draft(item, i).text != ui::format_number(number_fields[i].reset))
-            return true;
-    return !item.enabled || item.amount != 50 || item.visibility != "inherited" || !item.shadows ||
-           item.purpose != "default" || item.color != default_color;
+// One generation's observation of an item's reflected properties.
+ui::PropertyObservations observe(const Item& item) {
+    std::vector<ui::NumberObservation> position;
+    for (std::size_t axis = 0; axis < 3; ++axis) position.push_back({item.position[axis], item.position_draft[axis]});
+    return {{"name", item.name},
+            {"enabled", item.enabled},
+            {"amount", item.amount},
+            {"scale", ui::NumberObservation{item.scale, item.scale_draft}},
+            {"position", std::move(position)},
+            {"notes", item.notes},
+            {"visibility", item.visibility},
+            {"shadows", item.shadows},
+            {"purpose", item.purpose},
+            {"display-color", item.color}};
 }
+// True when Reset would change a property; the display name and notes have no reset value.
+bool modified(const Item& item) { return ui::modified(item_schema, observe(item)); }
 // Application edit history. The host owns it: an entry records the accepted item data before and
 // after one edit, never view state such as selection, tabs, popups, panes or pending numeric drafts.
 struct TextData {
@@ -452,19 +536,15 @@ CommandObjectIds item_ids(const State& state) {
     return ids;
 }
 ValidationContext action_context(const State& state) {
-    ValidationContext context{{"scene.toggle",    "item.name",           "item.enabled",   "item.amount",
-                               "item.scale",      "item.shadows",        "item.rename",    "item.reset",
-                               "menu.open",       "panes.resize",        "purpose.toggle", "item.position.x",
-                               "item.position.y", "item.position.z",     "color.toggle",   "color.area",
-                               "color.hue",       "item.notes",          "edit.undo",      "edit.redo",
-                               "selection.show",  "hierarchy.select_all"}};
+    ValidationContext context{{"scene.toggle", "item.rename", "item.reset", "menu.open", "panes.resize", "edit.undo",
+                               "edit.redo", "selection.show", "hierarchy.select_all"}};
+    // Every editor the reflected properties generate requests one of the schema's actions.
+    for (const auto& action : item_schema.actions()) context.actions.insert(action);
     context.actions.insert("hierarchy.search");
     // Palette rows request their command directly, so Clear search is also an action.
     context.actions.insert("hierarchy.clear_search");
     context.actions.insert("palette.search");
     for (const auto& item : state.items) context.actions.insert("select." + item.id);
-    for (const auto& [key, label] : visibility_choices) context.actions.insert("visibility." + key);
-    for (const auto& [key, label] : purpose_choices) context.actions.insert("purpose." + key);
     for (const auto& [key, label] : sections) context.actions.insert("section." + key);
     for (const auto& topic : help_topics) context.actions.insert("help." + topic.key);
     return context;
@@ -825,8 +905,6 @@ ui::Element Palette(const State& state, const CommandSnapshot& commands) {
 ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snapshot) {
     const float height = std::max(100.f, viewport.height - 72);
     const auto& item = state.item();
-    std::vector<ui::RadioOption> visibility;
-    for (const auto& [key, label] : visibility_choices) visibility.push_back({key, label, "visibility." + key});
     const auto control = [](const char* id) { return ui::Props{.id = id, .classes = {"control"}}; };
     const std::vector<ui::MenuItem> commands{{"rename", "Edit display name", "item.rename"},
                                              {"enabled", "Toggle enabled", "item.enabled"}};
@@ -834,69 +912,36 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
         return ui::PopupProps{.node = {.id = id, .classes = {"popup"}, .style = {.width = Dimension::points(220)}},
                               .open = state.menu == kind};
     };
-    std::vector<ui::InspectorRow> properties;
-    // Composed under the root, after the item menus.
-    std::optional<ui::Element> purpose_list, color_panel;
-    if (state.section == "general") {
-        properties = {
-            {"Display name", "name", ui::TextInput("Name", item.name, "item.name", {.node = control("name")})},
-            // The caption carries a status mark beside its Label.
-            {ui::Row({ui::Column({}, {.id = "enabled-indicator",
-                                      .style = {.width = Dimension::points(8),
-                                                .height = Dimension::points(8),
-                                                .background =
-                                                    item.enabled ? Color{.15f, .6f, .4f, 1} : Color{.55f, .6f, .68f, 1},
-                                                .background_shape = FillShape::ellipse,
-                                                .background_antialias = true,
-                                                .transition = toggle_motion}}),
-                      ui::Label("Enabled", "enabled", {.id = "enabled-caption", .classes = {"muted"}})},
-                     {.style = {.align = Align::center, .gap = 4.f}}),
-             ui::Checkbox("Enabled", item.enabled, "item.enabled", {.node = control("enabled")})},
-            {"Amount", "amount",
-             ui::Slider("Amount", item.amount, amount_range, "item.amount",
-                        {.node = {.id = "amount", .classes = {"control"}, .style = {.padding = Edges{6, 0, 6, 0}}}})},
-            {item.scale_draft.text == ui::format_number(item.scale) ? "Scale" : "Scale *", "scale",
-             ui::NumberInput("Scale", item.scale_draft, "item.scale", {.node = control("scale")})},
-            // The group itself takes no focus; its caption names the first component.
-            {pending(item, 1) || pending(item, 2) || pending(item, 3) ? "Position *" : "Position",
-             "position-x",
-             ui::VectorInput("Position",
-                             {{"x", "X", item.position_draft[0], "item.position.x"},
-                              {"y", "Y", item.position_draft[1], "item.position.y"},
-                              {"z", "Z", item.position_draft[2], "item.position.z"}},
-                             {.node = {.id = "position"}}),
-             {.id = "position-caption"}},
-            // Contextual help spans the caption and control columns below Scale and Position.
-            ui::InspectorRow(ui::Text("Enter applies, Esc reverts, Up/Down or drag step.",
-                                      {.id = "scale-hint", .classes = {"muted"}})),
-            // Multiple-line documentation; Enter starts a line and the field grows with its wrapped rows.
-            {"Notes", "notes", ui::TextEditor("Notes", item.notes, "item.notes", {.node = control("notes")})}};
-    } else {
-        std::vector<ui::ComboBoxOption> purposes;
-        for (const auto& [key, label] : purpose_choices) purposes.push_back({key, label, "purpose." + key});
-        auto purpose = ui::ComboBox(
-            "Purpose", item.purpose, std::move(purposes), "purpose.toggle",
-            {.node = control("purpose"), .list = {.classes = {"popup"}}, .open = state.menu == OpenMenu::purpose});
-        auto color = ui::ColorPicker(
-            "Display color", item.color, {.toggle = "color.toggle", .area = "color.area", .hue = "color.hue"},
-            {.node = control("display-color"), .panel = {.classes = {"popup"}}, .open = state.menu == OpenMenu::color});
-        properties = {
-            // Like Tab entry, the caption reaches the checked choice.
-            {"Visibility",
-             "visibility-option-" + item.visibility,
-             // Choices share a line when the control column allows and wrap in narrow panes.
-             ui::RadioGroup(
-                 "Visibility", item.visibility, std::move(visibility),
-                 {.node = {.id = "visibility",
-                           .style = {.direction = FlexDirection::row, .flex_wrap = FlexWrap::wrap, .gap = 4.f}}}),
-             {.id = "visibility-caption"}},
-            {"Shadows", "shadows",
-             ui::Switch("Cast shadows", item.shadows, "item.shadows", {.node = control("shadows")})},
-            {"Purpose", "purpose", purpose.field},
-            {"Color", "display-color", color.field, {.id = "color-caption"}}};
-        purpose_list = std::move(purpose.list);
-        color_panel = std::move(color.panel);
-    }
+    // The property card is generated from the reflected schema. Only the Enabled caption is authored:
+    // it carries a status mark beside its Label.
+    std::map<std::string, ui::Element, std::less<>> captions;
+    captions.emplace("enabled",
+                     ui::Row({ui::Column({}, {.id = "enabled-indicator",
+                                              .style = {.width = Dimension::points(8),
+                                                        .height = Dimension::points(8),
+                                                        .background = item.enabled ? Color{.15f, .6f, .4f, 1}
+                                                                                   : Color{.55f, .6f, .68f, 1},
+                                                        .background_shape = FillShape::ellipse,
+                                                        .background_antialias = true,
+                                                        .transition = toggle_motion}}),
+                              ui::Label("Enabled", "enabled", {.id = "enabled-caption", .classes = {"muted"}})},
+                             {.style = {.align = Align::center, .gap = 4.f}}));
+    const auto open = state.menu == OpenMenu::purpose ? std::optional<std::string>("purpose")
+                      : state.menu == OpenMenu::color ? std::optional<std::string>("display-color")
+                                                      : std::nullopt;
+    // Popup layers are composed under the root, after the item menus.
+    auto fields = take(ui::PropertyFields(
+        item_schema, observe(item),
+        {.section = state.section,
+         .control_classes = {"control"},
+         .popup = {.classes = {"popup"}},
+         .open = open,
+         .hint_classes = {"muted"},
+         .captions = std::move(captions),
+         // The Slider track spans the control column; Visibility choices
+         // share a line when the column allows and wrap in narrow panes.
+         .styles = {{"amount", {.padding = Edges{6, 0, 6, 0}}},
+                    {"visibility", {.direction = FlexDirection::row, .flex_wrap = FlexWrap::wrap, .gap = 4.f}}}}));
     std::vector<ui::TabOption> tabs;
     for (const auto& [key, label] : sections) tabs.push_back({key, label, "section." + key});
     std::vector<ui::Element> card{
@@ -905,10 +950,10 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
                        (state.selection.keys.size() > 1 ? " +" + std::to_string(state.selection.keys.size() - 1) : ""),
                    "selection.show", {.node = control("selected")}),
         ui::Tabs("Property sections", state.section, std::move(tabs),
-                 {ui::PropertyGrid(std::move(properties), {.node = {.id = "properties", .style = {.row_gap = 12.f}},
-                                                           .caption_column = GridTrack{.maximum = 72},
-                                                           .control_column = GridTrack::fraction(1, 202),
-                                                           .caption_classes = {"muted"}})},
+                 {ui::PropertyGrid(std::move(fields.rows), {.node = {.id = "properties", .style = {.row_gap = 12.f}},
+                                                            .caption_column = GridTrack{.maximum = 72},
+                                                            .control_column = GridTrack::fraction(1, 202),
+                                                            .caption_classes = {"muted"}})},
                  {.node = {.id = "sections", .style = {.gap = 12.f}}})};
     // Straddles the card's top edge without moving the card's flow content; painted last, above it.
     if (modified(item))
@@ -931,8 +976,7 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
     std::vector<ui::Element> layers{
         ui::Menu("Item actions", "actions", commands, popup("actions-menu", OpenMenu::actions)),
         ui::ContextMenu("Item actions", "selected", state.position, commands, popup("item-menu", OpenMenu::context))};
-    if (purpose_list) layers.push_back(std::move(*purpose_list));
-    if (color_panel) layers.push_back(std::move(*color_panel));
+    for (auto& layer : fields.layers) layers.push_back(std::move(layer));
     // The Spacer keeps the item tools at the trailing edge of the header. The tools stretch so the
     // Separators between the menu trigger, the item commands and the history commands span their height.
     // Narrow windows leave out the heading, which the window title repeats, so every tool stays visible.
@@ -1323,23 +1367,23 @@ public:
             const auto topic = command.substr(5);
             if (!candidate.help_open.erase(topic)) candidate.help_open.insert(topic);
         } else if (command == "item.reset") {
-            // Restore every property of each selected item except the display name; pending numeric
-            // drafts are discarded.
+            // Restore every property of each selected item that the schema gives a reset value, which
+            // keeps the display name and notes; pending numeric drafts are discarded.
             for (auto* chosen : candidate.chosen()) {
                 auto& item = *chosen;
-                item.enabled = true;
-                item.amount = 50;
+                item.enabled = reset_value<bool>("enabled");
+                item.amount = reset_value<int>("amount");
                 for (std::size_t i = 0; i < number_fields.size(); ++i) {
                     auto& draft = number_draft(item, i);
-                    number_value(item, i) = number_fields[i].reset;
-                    draft.text = ui::format_number(number_fields[i].reset);
+                    number_value(item, i) = number_reset(i);
+                    draft.text = ui::format_number(number_reset(i));
                     draft.anchor = draft.caret = draft.text.size();
                     ++draft.revision;
                 }
-                item.visibility = "inherited";
-                item.shadows = true;
-                item.purpose = "default";
-                item.color = default_color;
+                item.visibility = reset_value<std::string>("visibility");
+                item.shadows = reset_value<bool>("shadows");
+                item.purpose = reset_value<std::string>("purpose");
+                item.color = reset_value<HsvColor>("display-color");
             }
         } else if (command == "item.move") {
             // Arguments are validated against the descriptor and the published item IDs.
@@ -4938,7 +4982,7 @@ void placement_smoke() {
     app.resize({960, 540});
     const auto spans = [&](const char* when) {
         const auto grid = app.view.box("properties").content_box();
-        const auto hint = app.view.box("scale-hint").border_box;
+        const auto hint = app.view.box("position-hint").border_box;
         const auto scale = app.view.box("scale").border_box;
         const auto name = app.view.box("name").border_box;
         // Starts in the label column and ends with the control column.
@@ -5557,7 +5601,7 @@ void label_smoke() {
     app.action("sections-tab-display");
     for (const auto& [caption, target] :
          {std::pair{"visibility-caption", "visibility-option-inherited"}, std::pair{"shadows-caption", "shadows"},
-          std::pair{"purpose-caption", "purpose"}, std::pair{"color-caption", "display-color"}}) {
+          std::pair{"purpose-caption", "purpose"}, std::pair{"display-color-caption", "display-color"}}) {
         app.focus_id("actions");
         click(caption);
         require(focused(target) && app.state.menu == OpenMenu::none,
