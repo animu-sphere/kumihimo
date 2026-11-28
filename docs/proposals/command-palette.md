@@ -1,6 +1,6 @@
 # Command palette
 
-> Proposed design, not yet implemented. Active scope is in [current work](../roadmap/current.md).
+> Partly implemented: declared-command search and ranking, the CommandPalette composition and its Inspector consumer are described under [commands](../architecture/commands.md#implemented-command-palette). Argument prompts, recent-command history and filtered reuse are still proposed. Active scope is in [current work](../roadmap/current.md).
 
 ## Proposed command palette
 

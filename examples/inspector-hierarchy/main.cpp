@@ -1,9 +1,11 @@
 #include <tessera/ui/authoring.hpp>
 #include <tessera/commands/execution.hpp>
+#include <tessera/commands/palette.hpp>
 #include <tessera/input/collection_drag.hpp>
 #include <tessera/input/collection_selection.hpp>
 #include <tessera/input/drag_drop.hpp>
 #include <tessera/input/focus.hpp>
+#include <tessera/input/modal.hpp>
 #include <tessera/input/number_drag.hpp>
 #include <tessera/input/popup.hpp>
 #include <tessera/input/scroll.hpp>
@@ -59,6 +61,7 @@ constexpr ui::NumberRange position_range{-1000, 1000, 0.1};
 constexpr std::uint64_t position_owner_base = 2000; // + 3 * item + axis
 constexpr std::uint64_t notes_owner_base = 3000;
 constexpr std::uint64_t search_owner = 4000;
+constexpr std::uint64_t palette_owner = 5000;
 constexpr float search_height = 32; // The Hierarchy search box above the tree.
 constexpr float search_gap = 8;
 constexpr ui::SplitPaneLimits pane_limits{140, 320, 8};
@@ -99,17 +102,19 @@ struct Item {
     bool operator==(const Item&) const = default;
 };
 // Host-edited strings: the shown item's single-line display name and multiple-line notes, and the
-// Hierarchy search query, which is view state shared by every item. Each has its own editor ID,
-// command and feedback subject; all share copy/paste and IME routing.
-enum class TextField : std::uint8_t { name, notes, search };
-constexpr std::array all_text_fields{TextField::name, TextField::notes, TextField::search};
+// Hierarchy search and command palette queries, which are view state shared by every item. Each has
+// its own editor ID, command and feedback subject; all share copy/paste and IME routing.
+enum class TextField : std::uint8_t { name, notes, search, palette };
+constexpr std::array all_text_fields{TextField::name, TextField::notes, TextField::search, TextField::palette};
 struct TextFieldInfo {
     const char* id;
     const char* command;
     const char* subject; // Feedback label.
 };
-constexpr std::array<TextFieldInfo, 3> text_fields{
-    {{"name", "item.name", "Name"}, {"notes", "item.notes", "Notes"}, {"search", "hierarchy.search", "Search"}}};
+constexpr std::array<TextFieldInfo, 4> text_fields{{{"name", "item.name", "Name"},
+                                                    {"notes", "item.notes", "Notes"},
+                                                    {"search", "hierarchy.search", "Search"},
+                                                    {"palette-search", "palette.search", "Command search"}}};
 const TextFieldInfo& info(TextField field) { return text_fields[static_cast<std::size_t>(field)]; }
 std::optional<TextField> text_command(std::string_view command) {
     for (const auto field : all_text_fields)
@@ -196,6 +201,13 @@ bool same_content(const Document& a, const Document& b) {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(),
                       [](const ItemData& x, const ItemData& y) { return same_content(x, y); });
 }
+// Empties a query with a new revision, so requests against the replaced query reject.
+void clear_text(TextEditState& state) {
+    state.text.clear();
+    state.anchor = state.caret = 0;
+    state.composition.reset();
+    ++state.revision;
+}
 // Replaces a restored text with a new revision, so requests against the replaced text reject.
 void restore_text(TextEditState& state, const TextData& data) {
     if (state.text == data.text) return;
@@ -242,6 +254,11 @@ struct State {
     // The Hierarchy search query; view state, so it is never recorded in history. While its committed
     // text is not empty, the Hierarchy shows only matching rows and their ancestors.
     TextEditState search;
+    // The command palette: view state, so opening, typing and moving its active row record no history.
+    // While it is open it is the only interactive layer; running a command from it closes it.
+    bool palette = false;
+    TextEditState palette_query;
+    std::optional<std::string> palette_active; // The highlighted command; absent means the first enabled match.
     History history;
     const Item& item() const {
         const auto found =
@@ -265,9 +282,10 @@ struct State {
     }
 };
 template<class S> auto& text_field(S& state, TextField field) {
-    return field == TextField::search ? state.search
-           : field == TextField::name ? state.item().name
-                                      : state.item().notes;
+    return field == TextField::search    ? state.search
+           : field == TextField::palette ? state.palette_query
+           : field == TextField::name    ? state.item().name
+                                         : state.item().notes;
 }
 // Whether the committed query filters the Hierarchy; an open preedit does not filter until committed.
 // Only an empty (or all-whitespace) query matches the empty text.
@@ -321,6 +339,7 @@ State initial_state() {
         state.items[i].notes = take(make_text_edit_state(notes_owner_base + i, notes, TextLines::multiple));
     }
     state.search = take(make_text_edit_state(search_owner, ""));
+    state.palette_query = take(make_text_edit_state(palette_owner, ""));
     return state;
 }
 // Scene is items[0] and every other item is its child, in Hierarchy order. Returns the source's
@@ -440,6 +459,9 @@ ValidationContext action_context(const State& state) {
                                "color.hue",       "item.notes",          "edit.undo",      "edit.redo",
                                "selection.show",  "hierarchy.select_all"}};
     context.actions.insert("hierarchy.search");
+    // Palette rows request their command directly, so Clear search is also an action.
+    context.actions.insert("hierarchy.clear_search");
+    context.actions.insert("palette.search");
     for (const auto& item : state.items) context.actions.insert("select." + item.id);
     for (const auto& [key, label] : visibility_choices) context.actions.insert("visibility." + key);
     for (const auto& [key, label] : purpose_choices) context.actions.insert("purpose." + key);
@@ -447,11 +469,69 @@ ValidationContext action_context(const State& state) {
     for (const auto& topic : help_topics) context.actions.insert("help." + topic.key);
     return context;
 }
+// Presentation of the commands people and agents find by name, in the palette and the capability
+// manifest. Other commands keep their ID as their label.
+struct CommandText {
+    const char* label;
+    const char* category;
+    const char* description;
+};
+const std::map<std::string, CommandText, std::less<>> command_texts{
+    {"edit.undo", {"Undo", "Edit", "Undo the last edit."}},
+    {"edit.redo", {"Redo", "Edit", "Redo the last undone edit."}},
+    {"item.rename", {"Rename", "Item", "Show General and edit the shown item's display name."}},
+    {"item.enabled", {"Toggle enabled", "Item", "Turn every selected item on or off."}},
+    {"item.shadows", {"Toggle cast shadows", "Item", "Turn cast shadows on or off for the shown item."}},
+    {"item.reset", {"Reset properties", "Item", "Restore every selected item's properties except its name."}},
+    {"hierarchy.select_all", {"Select all", "Hierarchy", "Add every visible row to the selection."}},
+    {"hierarchy.clear_search", {"Clear search", "Hierarchy", "Empty the search box and show every row."}},
+    {"scene.toggle", {"Expand or collapse Scene", "Hierarchy", "Show or hide Scene's children."}},
+    {"section.general", {"Show General", "View", "Show the General property section."}},
+    {"section.display", {"Show Display", "View", "Show the Display property section."}},
+    {"help.items", {"Toggle Items help", "Help", "Open or close the Items help topic."}},
+    {"help.editing", {"Toggle Text editing help", "Help", "Open or close the Text editing help topic."}},
+    {"visibility.inherited", {"Inherited", "Visibility", "Set the shown item's visibility."}},
+    {"visibility.visible", {"Visible", "Visibility", "Set the shown item's visibility."}},
+    {"visibility.hidden", {"Hidden", "Visibility", "Set the shown item's visibility."}},
+    {"purpose.default", {"Default", "Purpose", "Set the shown item's purpose."}},
+    {"purpose.render", {"Render", "Purpose", "Set the shown item's purpose."}},
+    {"purpose.proxy", {"Proxy", "Purpose", "Set the shown item's purpose."}},
+    {"purpose.guide", {"Guide", "Purpose", "Set the shown item's purpose."}},
+    {"palette.open", {"Show all commands", "View", "Open the command palette."}},
+    {"palette.search", {"Search commands", "View", "Edit the command palette's query."}},
+};
+// The commands the palette offers, in the order an empty query lists them, with the shortcut text it
+// shows. Commands that need a gesture or a typed value, such as item.move or the text fields, stay out.
+const std::vector<PaletteCommand> palette_commands{
+    {"edit.undo", "Ctrl+Z"},
+    {"edit.redo", "Ctrl+Y"},
+    {"item.rename"},
+    {"item.enabled"},
+    {"item.shadows"},
+    {"item.reset"},
+    {"hierarchy.select_all", "Ctrl+A"},
+    {"hierarchy.clear_search"},
+    {"scene.toggle"},
+    {"section.general"},
+    {"section.display"},
+    {"visibility.inherited"},
+    {"visibility.visible"},
+    {"visibility.hidden"},
+    {"purpose.default"},
+    {"purpose.render"},
+    {"purpose.proxy"},
+    {"purpose.guide"},
+    {"help.items"},
+    {"help.editing"},
+};
 CommandRegistry command_registry(const ValidationContext& context) {
     std::vector<CommandDescriptor> descriptors;
     CommandBindings bindings;
     for (const auto& action : context.actions) {
-        descriptors.push_back({action, action});
+        CommandDescriptor descriptor{action, action};
+        if (const auto text = command_texts.find(action); text != command_texts.end())
+            descriptor = {action, text->second.label, text->second.description, text->second.category};
+        descriptors.push_back(std::move(descriptor));
         bindings.emplace(action, action);
     }
     // Node-free typed drop command: move a Scene child before or after another Hierarchy row.
@@ -467,8 +547,9 @@ CommandRegistry command_registry(const ValidationContext& context) {
                            .label = "Copy display color",
                            .parameters = {{.name = "item", .type = CommandParameterType::object_id},
                                           {.name = "from", .type = CommandParameterType::object_id}}});
-    // Node-free: empty the Hierarchy search query, as Escape in the search box or its clear part does.
-    descriptors.push_back({.id = "hierarchy.clear_search", .label = "Clear search"});
+    // Node-free: open the command palette, as Ctrl+Shift+P or F1 does.
+    const auto& open = command_texts.at("palette.open");
+    descriptors.push_back({"palette.open", open.label, open.description, open.category});
     return take(CommandRegistry::create(std::move(descriptors), std::move(bindings)));
 }
 CommandStates command_states(const ValidationContext& context) {
@@ -476,7 +557,7 @@ CommandStates command_states(const ValidationContext& context) {
     for (const auto& action : context.actions) states.emplace(action, CommandState{true});
     states.emplace("item.move", CommandState{true});
     states.emplace("item.color", CommandState{true});
-    states.emplace("hierarchy.clear_search", CommandState{true});
+    states.emplace("palette.open", CommandState{true});
     return states;
 }
 // Undo and Redo are enabled by the candidate's own history. A filtered Hierarchy hides rows between
@@ -487,7 +568,31 @@ CommandStates view_states(CommandStates states, const State& state) {
     states["edit.redo"] = history.can_redo() ? CommandState{true} : CommandState{false, false, "Nothing to redo."};
     if (searching(state)) states["item.move"] = {false, false, "Clear the search to reorder items."};
     if (state.search.text.empty()) states["hierarchy.clear_search"] = {false, false, "The search is empty."};
+    if (state.palette) states["palette.open"] = {false, false, "The command palette is open."};
     return states;
+}
+// The palette's rows for the committed query, ranked by search_palette, and its active row: the
+// remembered command while it still matches, otherwise the first enabled match, otherwise the first.
+struct PaletteView {
+    std::vector<PaletteEntry> entries;
+    std::optional<std::string> active;
+    const PaletteEntry* entry(std::string_view id) const {
+        const auto found = std::find_if(entries.begin(), entries.end(),
+                                        [&](const PaletteEntry& entry) { return entry.command.descriptor.id == id; });
+        return found == entries.end() ? nullptr : &*found;
+    }
+};
+bool runnable(const PaletteEntry& entry) { return entry.command.state.enabled && !entry.needs_arguments; }
+PaletteView palette_view(const State& state, const CommandSnapshot& commands) {
+    PaletteView view{take(search_palette(commands, palette_commands, state.palette_query.text)), {}};
+    if (state.palette_active && view.entry(*state.palette_active))
+        view.active = state.palette_active;
+    else if (const auto first = std::find_if(view.entries.begin(), view.entries.end(), runnable);
+             first != view.entries.end())
+        view.active = first->command.descriptor.id;
+    else if (!view.entries.empty())
+        view.active = view.entries.front().command.descriptor.id;
+    return view;
 }
 // Feedback fades instead of flipping. Hover, press and focus feedback eases out quickly; rows and tabs also
 // ease their text color, selection elevation and drag fade; toggles move their fill a little more slowly.
@@ -677,9 +782,47 @@ StyleSheet appearance(const State& state) {
                                {.text = {.size = 12.f}, .color = Color{.32f, .4f, .54f, 1}}});
         for (const auto* command : {"rename", "enabled"}) row(std::string(menu) + "-item-" + command);
     }
+    // Palette rows: the active row's fill comes from the palette itself; others show hover feedback and
+    // disabled rows dim their label.
+    sheet.rules.push_back({StyleSelector::of_id("palette-panel"),
+                           {.border = Edges{1, 1, 1, 1},
+                            .border_color = Color{.65f, .72f, .83f, 1},
+                            .box_shadow = BoxShadow{{0, 6}, 12, {.12f, .16f, .3f, .3f}}}});
+    for (const auto& declared : palette_commands) {
+        const auto id = "palette-list-item-" + declared.command;
+        sheet.rules.push_back(
+            {StyleSelector::of_id(id), {.min_height = 28.f, .corner_radius = 6.f, .transition = row_motion}});
+        sheet.rules.push_back({StyleSelector::of_id(id, {.hover = true}), {.background = Color{.94f, .96f, 1, 1}}});
+        sheet.rules.push_back({StyleSelector::of_id(id, {.disabled = true}), {.color = Color{.55f, .6f, .68f, 1}}});
+    }
     return sheet;
 }
-ui::Element Form(const State& state, Size viewport) {
+// The command palette's rows and detail line. A row is disabled while its command is, or when it
+// needs arguments the palette does not collect; the detail names the active command's description or
+// why it cannot run.
+ui::Element Palette(const State& state, const CommandSnapshot& commands) {
+    const auto shown = palette_view(state, commands);
+    std::vector<ui::CommandPaletteItem> items;
+    for (const auto& entry : shown.entries) {
+        const auto& descriptor = entry.command.descriptor;
+        items.push_back(
+            {descriptor.id, descriptor.label, descriptor.category, entry.shortcut, descriptor.id, !runnable(entry)});
+    }
+    std::string detail;
+    if (const auto* active = shown.active ? shown.entry(*shown.active) : nullptr) {
+        const auto& state = active->command.state;
+        detail = runnable(*active)               ? active->command.descriptor.description
+                 : active->needs_arguments       ? "This command needs arguments."
+                 : state.disabled_reason.empty() ? "This command is not available now."
+                                                 : state.disabled_reason;
+    }
+    return ui::CommandPalette("Command palette", state.palette_query, "palette.search", std::move(items), shown.active,
+                              {.node = {.id = "palette"},
+                               .search = {.classes = {"control"}},
+                               .open = state.palette,
+                               .detail = std::move(detail)});
+}
+ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snapshot) {
     const float height = std::max(100.f, viewport.height - 72);
     const auto& item = state.item();
     std::vector<ui::RadioOption> visibility;
@@ -877,6 +1020,8 @@ ui::Element Form(const State& state, Size viewport) {
                                                 .top = std::optional<float>{state.color_drag->y + 14},
                                                 .box_shadow = BoxShadow{{0, 2}, 6, {.12f, .22f, .46f, .35f}}}}));
     for (auto& layer : layers) content.push_back(std::move(layer));
+    // The palette is the root's only Modal, after every popup.
+    content.push_back(Palette(state, snapshot));
     return ui::Column(std::move(content), {.id = "application",
                                            .style = {.overflow = Overflow::clip,
                                                      .height = Dimension::points(viewport.height),
@@ -1160,9 +1305,12 @@ public:
             auto& field = text_field(candidate, *edited);
             auto next = edit_text(field, *edit);
             if (!next) return {CommandOutcomeStatus::error, {}, std::move(next.diagnostics)};
+            const bool changed = field.text != next.value->text;
             field = std::move(*next.value);
             // Starting a search reveals Scene's matching children.
             if (*edited == TextField::search && !searching(state) && searching(candidate)) candidate.expanded = true;
+            // A changed palette query highlights its first enabled match again.
+            if (*edited == TextField::palette && changed) candidate.palette_active.reset();
         } else if (command == "item.enabled") {
             // Every selected item takes the opposite of the shown item's value.
             const bool enabled = !candidate.item().enabled;
@@ -1267,20 +1415,29 @@ public:
             history.cursor = redo ? history.cursor + 1 : history.cursor - 1;
             history.open.reset();
         } else if (command == "hierarchy.clear_search") {
-            // A new revision, so requests against the replaced query reject.
-            auto& search = candidate.search;
-            search.text.clear();
-            search.anchor = search.caret = 0;
-            search.composition.reset();
-            ++search.revision;
+            clear_text(candidate.search);
+        } else if (command == "palette.open") {
+            // Opening starts from an empty query and closes any popup; the palette takes focus.
+            candidate.palette = true;
+            candidate.menu = OpenMenu::none;
+            candidate.palette_active.reset();
+            clear_text(candidate.palette_query);
         } else if (command != "item.rename")
             throw std::runtime_error("Unknown Inspector command");
         if (command != "edit.undo" && command != "edit.redo") record(state, candidate, command, merge_key(command));
         if (command == "item.rename" || command == "item.enabled") candidate.menu = OpenMenu::none;
+        // Every command other than its own query runs from the palette's rows, and closes it.
+        const bool from_palette = state.palette && command != "palette.search";
+        if (from_palette) {
+            candidate.palette = false;
+            candidate.palette_active.reset();
+            clear_text(candidate.palette_query);
+        }
         // The name editor lives on the General tab; accepting Rename focuses it in the new view.
         if (command == "item.rename") candidate.section = "general";
         auto candidate_focus = focus;
-        if (const auto name = view.tree->find("name"); command == "item.rename" && name)
+        // Behind the open palette the name editor cannot take focus; run() focuses it once the palette closes.
+        if (const auto name = view.tree->find("name"); command == "item.rename" && name && !from_palette)
             (void)take(candidate_focus.focus(view.hit(), *name));
         auto prepared = stage(candidate, viewport, offsets, candidate_focus, true);
         if (prepared && prepare_paint) {
@@ -1354,7 +1511,8 @@ public:
         const bool undo = key.key == Key::z && key.modifiers == Modifiers{.control = true};
         const bool redo = (key.key == Key::y && key.modifiers == Modifiers{.control = true}) ||
                           (key.key == Key::z && key.modifiers == Modifiers{.shift = true, .control = true});
-        if (!undo && !redo) return false;
+        // Behind the open palette, history runs only from its rows.
+        if ((!undo && !redo) || state.palette) return false;
         // An unfinished pointer gesture keeps its edit open; history waits for its release.
         if (!pressed_pointers.empty() || !(undo ? state.history.can_undo() : state.history.can_redo())) return true;
         const auto outcome = run(take(view.commands.resolve(
@@ -1370,13 +1528,110 @@ public:
             view.commands.resolve({view.commands.generation(), "hierarchy.clear_search", {}, source, ++sequence}))));
         return true;
     }
+    // Opens the command palette through the node-free palette.open command, as Ctrl+Shift+P and F1 do.
+    // False while it is already open or a popup is.
+    bool open_palette(CommandSource source) {
+        if (state.palette || state.menu != OpenMenu::none) return false;
+        // Remember the opener, so closing returns focus to it.
+        (void)take(palette_modal.refresh(view.hit(), take(focus.refresh(view.hit())).focused));
+        ++gesture_serial;
+        checked(run(take(view.commands.resolve({view.commands.generation(), "palette.open", {}, source, ++sequence}))));
+        return true;
+    }
+    // Escape, Cancel and the agent entry close the palette without running a command; focus returns to
+    // the opener through the Modal dispatcher.
+    void close_palette() {
+        state.palette = false;
+        state.palette_active.reset();
+        clear_text(state.palette_query);
+        pointer.reset();
+        slider_pointer.reset();
+        refresh(true);
+    }
+    // Runs the palette row for `command` through its own activate action, as Enter on the active row and a
+    // click on the row do; an agent uses the same path. A missing or disabled row runs nothing and says why.
+    CommandOutcome run_palette(std::string_view command, CommandSource source) {
+        const auto error = [](std::string code, std::string message) {
+            return CommandOutcome{
+                CommandOutcomeStatus::error, {}, {{std::move(code), Severity::error, "/palette", std::move(message)}}};
+        };
+        const auto shown = palette_view(state, view.commands);
+        const auto* entry = state.palette ? shown.entry(command) : nullptr;
+        const auto row = view.tree->find("palette-list-item-" + std::string(command));
+        if (!entry || !row)
+            return error("palette_command", "The command palette does not list '" + std::string(command) + "'.");
+        if (!runnable(*entry))
+            return error("command_disabled", entry->needs_arguments ? "This command needs arguments."
+                                             : entry->command.state.disabled_reason.empty()
+                                                 ? "This command is not available now."
+                                                 : entry->command.state.disabled_reason);
+        auto request = request_semantic_action(view.semantic(), *row, "activate");
+        if (!request) return {CommandOutcomeStatus::error, {}, std::move(request.diagnostics)};
+        ++gesture_serial;
+        return operate(*request.value, source);
+    }
+    // An agent's request for one palette command: open the palette, then run the command's row as a
+    // person would. A rejected request leaves the palette closed and the items unchanged.
+    CommandOutcome invoke(std::string_view command, CommandSource source = CommandSource::agent) {
+        if (!state.palette && !open_palette(source))
+            return {CommandOutcomeStatus::error,
+                    {},
+                    {{"palette_unavailable", Severity::error, "/palette", "Close the open popup first."}}};
+        auto outcome = run_palette(command, source);
+        if (state.palette) close_palette();
+        return outcome;
+    }
+    // Ctrl+Shift+P and F1 open the palette. While it is open, Up/Down move the active row, wrapping, and
+    // Enter runs it; gamepad Navigate and Activate do the same. Returns true when consumed.
+    bool palette_input(const InputEvent& event, CommandSource source) {
+        const auto* key = std::get_if<KeyDown>(&event.data);
+        const bool opener =
+            key && ((key->key == Key::p && key->modifiers == Modifiers{.shift = true, .control = true}) ||
+                    (key->key == Key::f1 && key->modifiers == Modifiers{}));
+        if (!state.palette) {
+            if (!opener) return false;
+            if (!key->repeat && pressed_pointers.empty()) open_palette(source);
+            return true;
+        }
+        if (opener) return true;
+        std::optional<int> step;
+        bool enter = false;
+        if (key && key->modifiers == Modifiers{}) {
+            if (key->key == Key::up) step = -1;
+            if (key->key == Key::down) step = 1;
+            enter = key->key == Key::enter;
+            if (enter && key->repeat) return true;
+        }
+        if (const auto* navigation = std::get_if<Navigate>(&event.data)) {
+            if (navigation->direction == Direction::up) step = -1;
+            if (navigation->direction == Direction::down) step = 1;
+        }
+        enter = enter || std::holds_alternative<Activate>(event.data);
+        if (!step && !enter) return false;
+        const auto shown = palette_view(state, view.commands);
+        if (!shown.active) return true;
+        if (enter) {
+            // A disabled active row keeps the palette open; its detail line says why.
+            if (runnable(*shown.entry(*shown.active))) checked(run_palette(*shown.active, source));
+            return true;
+        }
+        const auto count = static_cast<std::ptrdiff_t>(shown.entries.size());
+        const auto at =
+            std::find_if(shown.entries.begin(), shown.entries.end(),
+                         [&](const PaletteEntry& entry) { return entry.command.descriptor.id == *shown.active; }) -
+            shown.entries.begin();
+        state.palette_active =
+            shown.entries[static_cast<std::size_t>((at + *step + count) % count)].command.descriptor.id;
+        refresh();
+        return true;
+    }
     // Control+F focuses the Hierarchy search box with its query selected, so typing replaces it. In the
     // focused search box, Escape clears a query and Down moves focus to the first matching row, or the
     // first row without a query. Returns true when consumed.
     bool search_key(const KeyDown& key, std::optional<NodeHandle> focused, CommandSource source) {
         const auto box = view.tree->find("search");
         if (key.key == Key::f && key.modifiers == Modifiers{.control = true}) {
-            if (key.repeat || state.menu != OpenMenu::none || !box) return true;
+            if (key.repeat || state.menu != OpenMenu::none || state.palette || !box) return true;
             focus_id("search");
             const auto& query = state.search;
             if (query.anchor != 0 || query.caret != query.text.size())
@@ -1455,6 +1710,19 @@ public:
             !std::holds_alternative<PointerCancel>(event.data) && !std::holds_alternative<Scroll>(event.data))
             cancel_composition(source);
         auto focused = take(focus.refresh(view.hit())).focused;
+        // The open palette is a Modal: its keys come first, Escape and Cancel dismiss it, and background
+        // controls are ineligible for the ordinary routing below.
+        if (palette_input(event, source)) return;
+        if (state.palette) {
+            const auto layer = take(palette_modal.dispatch(view.hit(), event, focused));
+            if (layer.reset_pointer) {
+                pointer.reset();
+                slider_pointer.reset();
+            }
+            if (layer.focus) (void)take(focus.focus(view.hit(), *layer.focus));
+            if (layer.dismiss) return close_palette();
+            if (layer.consumed) return observe();
+        }
         auto transition = take(context_menu.dispatch(view.hit(), event, focused));
         if (!transition.consumed && !transition.dismiss) transition = take(menu.dispatch(view.hit(), event, focused));
         if (transition.focus) (void)take(focus.focus(view.hit(), *transition.focus));
@@ -1549,6 +1817,16 @@ public:
                 if (!clear_search(source)) refresh(true);
                 return;
             }
+            if (const auto clear = view.tree->find("palette-search-clear");
+                state.palette && target && clear && view.contains(*clear, *target)) {
+                // The palette query is view state: its clear part empties it without a command.
+                pointer.reset();
+                (void)take(focus.focus(view.hit(), *view.tree->find("palette-search")));
+                clear_text(state.palette_query);
+                state.palette_active.reset();
+                refresh(true);
+                return;
+            }
             for (const auto& [part, steps] : {std::pair{"scale-decrease", -1}, std::pair{"scale-increase", 1}}) {
                 const auto node = view.tree->find(part);
                 if (!target || !node || !view.contains(*node, *target)) continue;
@@ -1593,7 +1871,11 @@ public:
                         const auto& id = *view.tree->get(owner)->id;
                         if (id.starts_with("hierarchy-toggle-"))
                             owner = *view.tree->find("hierarchy-item-" + id.substr(17));
-                        (void)take(focus.focus(view.hit(), owner));
+                        // Palette rows take no focus; it stays in the palette's search box.
+                        const auto& properties = view.tree->get(owner)->properties;
+                        if (const auto focusable = properties.find("focusable");
+                            focusable == properties.end() || std::get<bool>(focusable->second))
+                            (void)take(focus.focus(view.hit(), owner));
                     }
             // A primary press on a property caption focuses the control it labels, without a command.
             // An ineligible target, such as a disabled control, leaves focus unchanged.
@@ -2235,6 +2517,7 @@ private:
     PointerDispatcher pointer{PointerSnapshotPolicy::compatible_author_ids};
     SplitPaneDispatcher splitter{"panes"};
     MenuDispatcher menu{"actions-menu"}, context_menu{"item-menu"};
+    ModalDispatcher palette_modal{"palette"};
     ComboBoxDispatcher purpose{"purpose"};
     ColorPickerDispatcher display_color{"display-color"};
     NumberDragDispatcher number_drag;
@@ -2286,7 +2569,7 @@ private:
         }
     }
     Result<View> prepare(const State& state, Size viewport, const Offsets& offsets, const CommandSnapshot& commands) {
-        auto authored = session.lower(Form(state, viewport), context);
+        auto authored = session.lower(Form(state, viewport, commands), context);
         if (!authored) return {std::nullopt, std::move(authored.diagnostics)};
         auto document = commands.apply_eligibility(authored.value->document, context);
         if (!document) return {std::nullopt, std::move(document.diagnostics)};
@@ -2335,6 +2618,16 @@ private:
                 if (!result) return result;
             }
         }
+        // The palette keeps its active row in view while focus stays in its search box.
+        if (const auto active = candidate.palette ? palette_view(candidate, commands).active : std::nullopt)
+            if (const auto row = result.value->tree->find("palette-list-item-" + *active)) {
+                const auto updates = take(scroll_into_view(result.value->hit(), *row));
+                if (!updates.empty()) {
+                    store_offsets(requested, *result.value, updates);
+                    result = prepare(candidate, viewport, requested, commands);
+                    if (!result) return result;
+                }
+            }
         const auto target = take(candidate_focus.refresh(result.value->hit())).focused;
         auto candidate_pointer = pointer;
         auto visuals =
@@ -2351,7 +2644,14 @@ private:
         (void)take(splitter.refresh(view.hit()));
         if (take(number_drag.refresh(view.hit())).ended) scrub_origin.reset();
         (void)take(text_pointer.refresh(view.hit()));
-        (void)take(focus.refresh(view.hit()));
+        // Refreshed on closed views too, so it remembers the opener; opening focuses the palette's search
+        // box and closing returns focus to the opener.
+        const auto layer = take(palette_modal.refresh(view.hit(), take(focus.refresh(view.hit())).focused));
+        if (layer.focus) (void)take(focus.focus(view.hit(), *layer.focus));
+        if (layer.reset_pointer) {
+            pointer.reset();
+            slider_pointer.reset();
+        }
         bool dismissed = false;
         for (const auto& transition : {take(menu.refresh(view.hit())), take(context_menu.refresh(view.hit()))}) {
             if (transition.focus) (void)take(focus.focus(view.hit(), *transition.focus));
@@ -2547,6 +2847,176 @@ void search_smoke() {
     input(KeyDown{Key::v, {.control = true}});
     require(rows() == Rows{"scene", "extra1", "extra10", "extra11"} && app.clipboard_diagnostics.empty(),
             "Paste must edit the query");
+}
+
+void palette_smoke() {
+    App app;
+    std::chrono::microseconds time{};
+    auto input = [&](auto event, CommandSource source = CommandSource::keyboard) {
+        app.input({++time, event}, source);
+    };
+    const auto press = [&](std::string_view id) {
+        const auto point = app.view.reachable(id);
+        input(PointerDown{{1}, point}, CommandSource::pointer);
+        input(PointerUp{{1}, point}, CommandSource::pointer);
+    };
+    using Rows = std::vector<std::string>;
+    // The listed commands, in row order.
+    const auto rows = [&] {
+        Rows ids;
+        const std::string prefix = "palette-list-item-";
+        for (const auto child : app.view.tree->children(*app.view.tree->find("palette-list")))
+            if (const auto& id = app.view.tree->get(child)->id; id && id->starts_with(prefix))
+                ids.push_back(id->substr(prefix.size()));
+        return ids;
+    };
+    const auto active = [&] {
+        for (const auto& id : rows())
+            if (app.observed("palette-list-item-" + id).selected == true) return id;
+        return std::string();
+    };
+    const auto shown = [&](std::string_view id) {
+        const auto node = app.view.tree->find(id);
+        return node && app.view.styles[node->index].display != Display::none;
+    };
+    // Presentational parts inside a row have no semantic entry of their own.
+    const auto text = [&](std::string_view id) {
+        return std::get<std::string>(app.view.tree->get(*app.view.tree->find(id))->properties.at("text"));
+    };
+    Rows declared;
+    for (const auto& command : palette_commands) declared.push_back(command.command);
+
+    // Closed, the palette is a hidden Modal; palette.open is an ordinary node-free command.
+    const auto open = take(app.view.commands.lookup("palette.open"));
+    require(!shown("palette") && open.state.enabled && open.descriptor.label == "Show all commands" &&
+                open.descriptor.category == "View",
+            "The palette must start closed with an enabled, named palette.open command");
+
+    // Ctrl+Shift+P opens it from a Hierarchy row: focus moves to its search box and every declared command is
+    // listed in declaration order. With no history, Undo and Redo are disabled, so Rename is active.
+    app.focus_id("hierarchy-item-sphere");
+    const auto executions = app.executions;
+    input(KeyDown{Key::p, {.shift = true, .control = true}});
+    const auto& dialog = app.observed("palette");
+    require(app.state.palette && shown("palette") && dialog.role == SemanticRole::dialog &&
+                dialog.name == "Command palette" && app.focused_on("palette-search") &&
+                app.observed("palette-search").role == SemanticRole::search_input &&
+                app.observed("palette-list").role == SemanticRole::list && rows() == declared &&
+                active() == "item.rename" && app.executions == executions + 1 && !app.state.history.can_undo(),
+            "Ctrl+Shift+P must open the palette, focused, listing every declared command");
+    const auto& undo = app.observed("palette-list-item-edit.undo");
+    require(!undo.enabled && undo.name == "Undo" && app.observed("palette-list-item-item.rename").enabled &&
+                app.observed("palette-list-item-item.rename").actions ==
+                    std::vector<SemanticAction>{{"activate", "item.rename"}} &&
+                !app.observed("palette-list-item-item.rename").focusable &&
+                text("palette-list-shortcut-edit.undo") == "Ctrl+Z" &&
+                text("palette-list-category-edit.undo") == "Edit:" &&
+                app.observed("palette-detail").name == "Show General and edit the shown item's display name." &&
+                !take(app.view.commands.lookup("palette.open")).state.enabled,
+            "Rows must carry their command's name, shortcut, category, state and action without taking focus");
+
+    // The background is inert: a Hierarchy press, Ctrl+F, Ctrl+Z and Tab stay inside the palette.
+    press("palette-search");
+    const auto light = app.view.center("hierarchy-item-light");
+    input(PointerDown{{1}, light}, CommandSource::pointer);
+    input(PointerUp{{1}, light}, CommandSource::pointer);
+    input(KeyDown{Key::f, {.control = true}});
+    input(KeyDown{Key::tab});
+    require(app.state.palette && app.state.selected == "cube" && app.focused_on("palette-search"),
+            "Background presses, Ctrl+F and Tab must not leave the palette");
+
+    // Typing ranks matches: a label prefix, then category matches, then Select all, whose description
+    // mentions visible rows. Up/Down move the active row, wrapping, and record nothing; Enter runs it,
+    // closes the palette and returns focus to the opener.
+    input(tessera::TextInput{"vis"});
+    require(rows() == Rows{"visibility.visible", "visibility.inherited", "visibility.hidden", "hierarchy.select_all"} &&
+                active() == "visibility.visible" && app.observed_value("palette-search") == "vis",
+            "Typing must rank the matching commands");
+    input(KeyDown{Key::down});
+    input(KeyDown{Key::down});
+    require(active() == "visibility.hidden" &&
+                app.observed("palette-detail").name == "Set the shown item's visibility.",
+            "Down must move the active row");
+    input(KeyDown{Key::down});
+    input(KeyDown{Key::down});
+    require(active() == "visibility.visible", "Down must wrap to the first row");
+    input(KeyDown{Key::up});
+    input(KeyDown{Key::up});
+    require(active() == "visibility.hidden" && !app.state.history.can_undo(), "Up must wrap to the last row");
+    input(KeyDown{Key::enter});
+    require(!app.state.palette && app.state.item().visibility == "hidden" && app.state.history.can_undo() &&
+                app.focused_on("hierarchy-item-sphere") && !shown("palette"),
+            "Enter must run the active command, close the palette and restore focus");
+
+    // F1 reopens it with an empty query; Undo runs from its row like Ctrl+Z.
+    input(KeyDown{Key::f1});
+    require(app.state.palette && app.state.palette_query.text.empty() && rows() == declared &&
+                active() == "edit.undo" && app.observed("palette-list-item-edit.undo").enabled,
+            "F1 must reopen the palette with an empty query and Undo enabled");
+    input(tessera::TextInput{"undo"});
+    input(KeyDown{Key::enter});
+    require(!app.state.palette && app.state.item().visibility == "inherited" && app.state.history.can_redo(),
+            "Undo must run from the palette");
+
+    // A disabled command stays listed with its reason; Enter and a click run nothing.
+    input(KeyDown{Key::f1});
+    input(tessera::TextInput{"clear"});
+    const auto before = app.executions;
+    require(rows() == Rows{"hierarchy.clear_search"} && active() == "hierarchy.clear_search" &&
+                app.observed("palette-detail").name == "The search is empty.",
+            "A disabled command must show why it cannot run");
+    input(KeyDown{Key::enter});
+    // A disabled row is not a pointer target; a press on it reaches nothing that runs.
+    const auto row = app.view.center("palette-list-item-hierarchy.clear_search");
+    input(PointerDown{{1}, row}, CommandSource::pointer);
+    input(PointerUp{{1}, row}, CommandSource::pointer);
+    require(app.state.palette && app.executions == before, "A disabled row must not run");
+
+    // No match shows a message; the clear part empties the query; Escape closes without a command.
+    input(KeyDown{Key::a, {.control = true}});
+    input(tessera::TextInput{"zzz"});
+    require(rows().empty() && shown("palette-empty") && !app.view.tree->find("palette-detail"),
+            "No match must leave an empty list and say so");
+    input(KeyDown{Key::enter});
+    press("palette-search-clear");
+    require(app.state.palette_query.text.empty() && rows() == declared && app.focused_on("palette-search"),
+            "The clear part must empty the query");
+    const auto escaped = app.executions;
+    input(KeyDown{Key::escape});
+    require(!app.state.palette && app.executions == escaped && app.focused_on("hierarchy-item-sphere"),
+            "Escape must close the palette without a command and restore focus");
+
+    // A pointer click runs a row; Rename then focuses the name editor on General.
+    app.action("sections-tab-display");
+    input(KeyDown{Key::f1});
+    input(tessera::TextInput{"shadow"});
+    press("palette-list-item-item.shadows");
+    require(!app.state.palette && !app.state.item().shadows, "A click must run the row's command");
+    input(KeyDown{Key::f1});
+    input(tessera::TextInput{"rename"});
+    input(KeyDown{Key::enter});
+    require(!app.state.palette && app.state.section == "general" && app.focused_on("name"),
+            "Rename from the palette must show General and focus the name editor");
+
+    // Gamepad Navigate and Activate move and run the active row.
+    input(KeyDown{Key::f1});
+    input(tessera::TextInput{"help"});
+    require(rows() == Rows{"help.items", "help.editing"}, "Help commands must match");
+    input(Navigate{Direction::down}, CommandSource::gamepad);
+    input(Activate{}, CommandSource::gamepad);
+    require(!app.state.palette && app.state.help_open.contains("editing"), "Gamepad must run the active row");
+
+    // An agent uses the same rows: success closes the palette, and an unlisted or disabled command runs nothing.
+    const auto reset = app.invoke("item.reset");
+    require(reset.status == CommandOutcomeStatus::success && !app.state.palette && app.state.item().shadows,
+            "An agent must run a palette command");
+    const auto moved = app.invoke("item.move");
+    const auto cleared = app.invoke("hierarchy.clear_search");
+    require(moved.status == CommandOutcomeStatus::error && moved.diagnostics.front().code == "palette_command" &&
+                cleared.status == CommandOutcomeStatus::error &&
+                cleared.diagnostics.front().code == "command_disabled" &&
+                cleared.diagnostics.front().message == "The search is empty." && !app.state.palette,
+            "An agent must not run unlisted or disabled commands");
 }
 
 void composition_smoke() {
@@ -5265,6 +5735,7 @@ void smoke() {
     color_drop_smoke();
     multiple_selection_smoke();
     search_smoke();
+    palette_smoke();
     visibility_smoke();
     shadows_smoke();
     purpose_smoke();
@@ -5507,6 +5978,12 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
          recorder.input(KeyDown{Key::f, {.control = true}});
          recorder.input(tessera::TextInput{"extra 1"});
      }},
+    {"palette", "Command palette opened with Ctrl+Shift+P, filtered by 'toggle', with the second match active",
+     [](App&, SnapshotRecorder& recorder) {
+         recorder.input(KeyDown{Key::p, {.shift = true, .control = true}});
+         recorder.input(tessera::TextInput{"toggle"});
+         recorder.input(KeyDown{Key::down});
+     }},
     {"display", "Display section tab with the Visibility choices",
      [](App& app, SnapshotRecorder&) { app.action("sections-tab-display"); }},
     {"color-drag", "Cube's tinted Display color dragged from its swatch and held over the Light row",
@@ -5527,7 +6004,8 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
 std::string snapshot_usage() {
     std::string usage =
         "Usage: tessera_inspector_hierarchy [--native | --native-smoke | --snapshot <scenario> <directory> |\n"
-        "                                    --capabilities <scenario> <file> | --semantic-diff <scenario> <file>]\n"
+        "                                    --capabilities <scenario> <file> | --semantic-diff <scenario> <file> |\n"
+        "                                    --invoke <scenario> <command> <directory>]\n"
         "Snapshot scenarios:\n";
     for (const auto& scenario : snapshot_scenarios)
         usage += "  " + std::string(scenario.name) + ": " + std::string(scenario.summary) + "\n";
@@ -5553,12 +6031,8 @@ const SnapshotScenario* find_scenario(std::string_view name) {
     return nullptr;
 }
 
-int snapshot(std::string_view name, const std::string& directory) {
-    const auto* scenario = find_scenario(name);
-    if (!scenario) return 2;
-    App app;
-    SnapshotRecorder recorder(app);
-    scenario->run(app, recorder);
+void write_bundle(App& app, const SnapshotScenario& scenario, SnapshotRecorder& recorder,
+                  const std::string& directory) {
     recorder.record();
     const auto& recording = recorder.session().recording();
 #ifdef _WIN32
@@ -5574,21 +6048,56 @@ int snapshot(std::string_view name, const std::string& directory) {
     CpuFrameCapture frames(&cache);
     auto run = take(run_offscreen({&recording, &app.text, frames.backend(), &frames}));
     SnapshotOptions options{.producer = "tessera_inspector_hierarchy",
-                            .scenario = std::string(scenario->name),
+                            .scenario = std::string(scenario.name),
                             .text_service = "inspector-cell-text",
                             .glyphs = glyph_identity};
     const auto bundle = take(build_snapshot_bundle(recording, run, options));
     if (const auto written = write_snapshot_bundle(bundle, directory); !written.empty())
         (void)take(Result<int>{std::nullopt, written});
-    std::cout << "Inspector snapshot '" << scenario->name << "' written to " << directory << ":\n";
+    std::cout << "Inspector snapshot '" << scenario.name << "' written to " << directory << ":\n";
     for (const auto& file : bundle.files) std::cout << "  " << file.path << '\n';
+}
+
+int snapshot(std::string_view name, const std::string& directory) {
+    const auto* scenario = find_scenario(name);
+    if (!scenario) return 2;
+    App app;
+    SnapshotRecorder recorder(app);
+    scenario->run(app, recorder);
+    write_bundle(app, *scenario, recorder, directory);
     return 0;
 }
 
-// What this window-free adapter offers an agent: scenario bundles for the tree and frames, and bundle
-// comparison through tessera_snapshot. It neither invokes commands nor injects input, so those operations
-// are reported as not declared; the commands and targets describe the scenario's final generation.
+// An agent's command request: run the scenario, then the command through the palette with the agent
+// source, as a person choosing its row does, and write the resulting screen as a bundle. A command the
+// palette does not list, or lists as disabled, prints why and writes nothing.
+int invoke(std::string_view name, std::string_view command, const std::string& directory) {
+    const auto* scenario = find_scenario(name);
+    if (!scenario) return 2;
+    App app;
+    SnapshotRecorder recorder(app);
+    scenario->run(app, recorder);
+    const auto outcome = app.invoke(command);
+    if (outcome.status != CommandOutcomeStatus::success) {
+        std::cerr << "Inspector command '" << command << "' was not run after '" << scenario->name << "':\n";
+        for (const auto& diagnostic : outcome.diagnostics)
+            std::cerr << "  " << diagnostic.code << " at " << diagnostic.path << ": " << diagnostic.message << '\n';
+        return 1;
+    }
+    std::cout << "Inspector command '" << command << "' ran from the palette after '" << scenario->name << "'.\n";
+    write_bundle(app, *scenario, recorder, directory);
+    return 0;
+}
+
+// What this window-free adapter offers an agent: scenario bundles for the tree and frames, palette
+// commands run after a scenario, and bundle comparison through tessera_snapshot. It injects no other
+// input, so those operations are reported as not declared; the commands and targets describe the
+// scenario's final generation.
 const CapabilityDeclaration snapshot_operations[] = {
+    {.operation = CapabilityOperation::invoke_command,
+     .entry_point = "tessera_inspector_hierarchy --invoke <scenario> <command> <directory>",
+     .request = "inspector-palette-command",
+     .result = "tessera-snapshot-bundle/1"},
     {.operation = CapabilityOperation::inspect_tree,
      .entry_point = "tessera_inspector_hierarchy --snapshot <scenario> <directory>",
      .request = "inspector-scenario",
@@ -6151,6 +6660,21 @@ int native(bool smoke) {
         host.message(WM_KEYDOWN, VK_ESCAPE, 1);
         require(app.state.search.text.empty() && app.view.tree->find("hierarchy-item-cube") && app.focused_on("search"),
                 "Native Escape must clear the search");
+        // F1 opens the command palette; typed characters filter it, Down moves the active row and Return runs
+        // it, returning focus to the search box. Escape closes a reopened palette without a command.
+        const bool editing_help = app.state.help_open.contains("editing");
+        host.message(WM_KEYDOWN, VK_F1, 1);
+        require(app.state.palette && app.focused_on("palette-search") && window.editing(),
+                "Native F1 must open the command palette with its editing search box focused");
+        for (const auto character : {'h', 'e', 'l', 'p'}) host.message(WM_CHAR, character);
+        host.message(WM_KEYDOWN, VK_DOWN, 1);
+        host.message(WM_KEYDOWN, VK_RETURN, 1);
+        require(!app.state.palette && app.state.help_open.contains("editing") != editing_help &&
+                    app.focused_on("search"),
+                "Native Return must run the active palette command and restore focus");
+        host.message(WM_KEYDOWN, VK_F1, 1);
+        host.message(WM_KEYDOWN, VK_ESCAPE, 1);
+        require(!app.state.palette && app.focused_on("search"), "Native Escape must close the command palette");
         std::cout << "Inspector native injected-message smoke passed: " << host.presentations << " presentations.\n";
     };
     if (smoke) return window.run(verify);
@@ -6168,6 +6692,7 @@ int main(int argc, char** argv) {
         if (argc == 4 && std::string_view(argv[1]) == "--snapshot") return snapshot(argv[2], argv[3]);
         if (argc == 4 && std::string_view(argv[1]) == "--capabilities") return capabilities(argv[2], argv[3]);
         if (argc == 4 && std::string_view(argv[1]) == "--semantic-diff") return semantic_diff(argv[2], argv[3]);
+        if (argc == 5 && std::string_view(argv[1]) == "--invoke") return invoke(argv[2], argv[3], argv[4]);
         require(argc == 2 && (std::string_view(argv[1]) == "--native" || std::string_view(argv[1]) == "--native-smoke"),
                 snapshot_usage().c_str());
 #ifdef _WIN32

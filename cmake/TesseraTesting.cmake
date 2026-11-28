@@ -34,7 +34,7 @@ tessera_add_contract_test(z_index tests/layout/z_index_tests.cpp)
 tessera_add_contract_test(document tests/serialization/document_tests.cpp)
 target_compile_definitions(tessera_document_tests PRIVATE
     TESSERA_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/serialization/fixtures")
-foreach(contract IN ITEMS reactive/reactive ui/keyed ui/bindings ui/component ui/component_mount ui/component_tree_mount ui/component_cleanup ui/component_effect ui/component_async ui/component_event ui/component_style ui/component_invocation ui/component_source ui/source_diagnostic ui/async ui/async_allocation ui/property_metadata style/style_sheet style/theme style/transition style/shader_parameters layout/layout_contract layout/layout text/text text/text_caret text/glyph_cache input/event input/text_edit input/pointer input/focus input/scroll commands/commands commands/transactions commands/gestures commands/shortcuts render/draw_list render/paint render/glyph_atlas render/cpu_renderer replay/replay replay/replay_serialization replay/replay_host semantics/semantics semantics/semantic_snapshot inspection/inspection inspection/capabilities inspection/semantic_diff inspection/invariants inspection/offscreen_runner)
+foreach(contract IN ITEMS reactive/reactive ui/keyed ui/bindings ui/component ui/component_mount ui/component_tree_mount ui/component_cleanup ui/component_effect ui/component_async ui/component_event ui/component_style ui/component_invocation ui/component_source ui/source_diagnostic ui/async ui/async_allocation ui/property_metadata style/style_sheet style/theme style/transition style/shader_parameters layout/layout_contract layout/layout text/text text/text_caret text/glyph_cache input/event input/text_edit input/pointer input/focus input/scroll commands/commands commands/transactions commands/gestures commands/shortcuts commands/palette render/draw_list render/paint render/glyph_atlas render/cpu_renderer replay/replay replay/replay_serialization replay/replay_host semantics/semantics semantics/semantic_snapshot inspection/inspection inspection/capabilities inspection/semantic_diff inspection/invariants inspection/offscreen_runner)
     get_filename_component(name ${contract} NAME)
     tessera_add_contract_test(${name} tests/${contract}_tests.cpp)
 endforeach()
@@ -59,6 +59,7 @@ tessera_add_contract_test(toggle tests/input/toggle_tests.cpp)
 tessera_add_contract_test(edit_input tests/input/edit_input_tests.cpp)
 tessera_add_contract_test(text_editor tests/input/text_editor_tests.cpp)
 tessera_add_contract_test(search_box tests/input/search_box_tests.cpp)
+tessera_add_contract_test(command_palette tests/input/command_palette_tests.cpp)
 tessera_add_contract_test(vector_input tests/input/vector_input_tests.cpp)
 tessera_add_contract_test(color_picker tests/input/color_picker_tests.cpp)
 if(TESSERA_BUILD_TOOLS)
@@ -112,7 +113,7 @@ if(TESSERA_BUILD_EXAMPLES)
     tessera_add_check(grid_inspector tessera_grid_inspector smoke)
     tessera_add_check(inspector_hierarchy tessera_inspector_hierarchy smoke)
     # Names match the Inspector's snapshot scenario table, which rejects unknown ones.
-    foreach(scenario IN ITEMS initial edit-name ime search display color-drag narrow)
+    foreach(scenario IN ITEMS initial edit-name ime search palette display color-drag narrow)
         tessera_add_check(inspector_hierarchy_snapshot.${scenario} tessera_inspector_hierarchy smoke
             --snapshot ${scenario} ${CMAKE_CURRENT_BINARY_DIR}/inspector-snapshots/${scenario})
         tessera_add_check(inspector_hierarchy_capabilities.${scenario} tessera_inspector_hierarchy smoke
@@ -120,6 +121,9 @@ if(TESSERA_BUILD_EXAMPLES)
         tessera_add_check(inspector_hierarchy_semantic_diff.${scenario} tessera_inspector_hierarchy smoke
             --semantic-diff ${scenario} ${CMAKE_CURRENT_BINARY_DIR}/inspector-semantic-diff/${scenario}.json)
     endforeach()
+    # An agent's palette command after a scenario writes the resulting screen as a bundle.
+    tessera_add_check(inspector_hierarchy_invoke tessera_inspector_hierarchy smoke
+        --invoke edit-name edit.undo ${CMAKE_CURRENT_BINARY_DIR}/inspector-invoke/edit-name-undo)
     tessera_add_check(popup_tooltip tessera_popup_tooltip smoke)
     tessera_add_check(modal_dialog tessera_modal_dialog smoke)
     tessera_add_check(tree_list tessera_tree_list smoke)

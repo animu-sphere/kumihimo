@@ -42,6 +42,7 @@ add_library(tessera_core
     src/commands/transactions.cpp
     src/commands/gestures.cpp
     src/commands/shortcuts.cpp
+    src/commands/palette.cpp
     src/reactive/runtime.cpp
     src/render/draw_list.cpp
     src/render/paint.cpp
