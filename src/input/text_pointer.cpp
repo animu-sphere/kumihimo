@@ -10,7 +10,7 @@ bool text_field(const UiNode& node) {
     const auto* role = effective_property(node, property_names::edit_role);
     if (!role || !std::holds_alternative<std::string>(*role)) return false;
     const auto& name = std::get<std::string>(*role);
-    return name == "text_input" || name == "text_editor";
+    return name == "text_input" || name == "text_editor" || name == "search_input";
 }
 
 // An eligible, focusable text field with a stable ID, an activate command and its value part.
@@ -35,8 +35,10 @@ std::optional<NodeHandle> target_at(const HitTestInput& input, const detail::Tar
         }
         if (!usable(input, targeting, node)) return {};
         if (!part) return node;
+        // Labels and a SearchBox's clear part keep their own press meaning.
         const auto& child = input.tree->get(*part)->id;
-        return child && *child == *input.tree->get(node)->id + "-label" ? std::nullopt : std::optional{node};
+        const auto& owner = *input.tree->get(node)->id;
+        return child && (*child == owner + "-label" || *child == owner + "-clear") ? std::nullopt : std::optional{node};
     }
     return {};
 }
