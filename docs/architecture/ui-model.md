@@ -487,9 +487,20 @@ A subtree can receive shared services through an explicit context: theme, locale
 
 [Property metadata checks](../../tests/ui/property_metadata_tests.cpp) validate every descriptor, node kind, and value type against validation, absence handling, and canonical encoded names, and [pointer checks](../../tests/input/pointer_tests.cpp) compare absent and explicit `disabled`.
 
+## Implemented host property reflection
+
+[property_reflection.hpp](../../include/tessera/ui/property_reflection.hpp) reflects a host object's editable properties for Inspector generation, above the authoring widgets and without an editor SDK. It keeps the static schema apart from one generation's observations.
+
+- **Schema.** `PropertySchema::create(sections, properties)` validates an ordered list of `ReflectedProperty` records and optional `PropertySection`s, and the schema stays immutable. A property declares its stable `id` (the editor's author ID), display `caption` and optional accessible `name`, `section`, `PropertyEditor` (`text`, `multiline`, `checkbox`, `toggle`, `slider`, `number`, `vector`, `choice`, `combo`, `color`), base `command`, slider stops or number bounds, choices or two to four components where the editor uses them, an optional `reset` value of the editor's alternative and an optional `hint`. Rejections use `property_schema_*` codes at `/sections/<i>` or `/properties/<i>`. `find` performs exact lookup.
+- **Actions.** `property_actions` forms each editor's requests from the base command: the command itself, `command.<key>` per vector component or choice, plus `command.toggle` for a combo and `command.toggle`/`.area`/`.hue` for a color. A schema rejects an action two properties would request, and `actions()` lists them all in declaration order for the validation context and command registry.
+- **Observations.** `PropertyObservations` map property IDs to a `PropertyValue`, whose alternative follows the editor: `TextEditState`, `bool`, `int`, `NumberObservation` (accepted value and draft), one `NumberObservation` per component, the chosen key or `HsvColor`. `check_observations` reports missing, unknown, mistyped and wrongly sized observations as `property_observation_*` at `/observations/<id>`. `pending` compares a number's draft with its value's canonical text; `modified` compares observations with reset values, including number drafts, and ignores properties without one.
+- **Generation.** `PropertyFields(schema, observations, props)` returns `InspectorRow`s and root popup layers in declaration order, for one section or all. Each row composes the widget the editor names with the property ID, name and actions, and a `<id>-caption` Label naming the editor's Tab stop, the first vector component or the chosen option, marked ` *` while pending. A hint adds a wide `<id>-hint` Text. `PropertyFieldsProps` supplies control classes for single-control editors, popup props and the open popup, hint classes, authored captions and editor instance styles. Invalid observations or props reject before composition with `property_fields_*` codes. Values are validated by the composed widgets at lowering.
+
+The generated rows are ordinary widgets: the [owner checks](../../tests/ui/property_reflection_tests.cpp) lower them to the same document and instance styles as the same widgets composed by hand for every editor, and the [Inspector](../guides/inspector-hierarchy.md#reflected-properties) generates both property sections, its Modified badge, Reset values and property actions from one schema. The [guide](../guides/property-reflection.md) owns host wiring. Node property descriptors above stay separate: they describe document properties, not host objects.
+
 ## Proposed property reflection
 
-Inspector metadata must reuse the runtime schema and validation rules, distinguish schema from generation observations, and avoid a second editor-owned default/type table.
+Inspector metadata for document nodes and read-only or derived values must reuse the runtime schema and validation rules, distinguish schema from generation observations, and avoid a second editor-owned default/type table.
 
 Possible mechanisms: [property reflection](../proposals/property-reflection.md#proposed-property-reflection). This direction is not an implementation task; only the active roadmap can require a bounded part.
 

@@ -206,19 +206,40 @@ Below the help Separator, the help text is an [Accordion](accordion.md) with sta
 
 The window-free smoke checks the headers' `button` role, names and `expanded` state, panels composed only while open, Tab from one header to the next, keyboard and pointer toggling through one command each with focus kept on the header, independent topics and retention across item selection.
 
+## Reflected properties
+
+The property card is generated from one [property schema](property-reflection.md), `item_schema`, instead of rows written out per property. It declares the General and Display sections and ten properties in order, each with the ID its editor keeps:
+
+| ID | Caption | Editor | Base command | Range, choices or components | Reset |
+| --- | --- | --- | --- | --- | --- |
+| `name` | Display name (named Name) | text | `item.name` | | none |
+| `enabled` | Enabled | checkbox | `item.enabled` | | on |
+| `amount` | Amount | slider | `item.amount` | 0–100, step 5 | 50 |
+| `scale` | Scale | number | `item.scale` | 0–10, step 0.1 | 1 |
+| `position` | Position | vector | `item.position` | X, Y, Z; -1000–1000, step 0.1 | 0, 0, 0 |
+| `notes` | Notes | multiline | `item.notes` | | none |
+| `visibility` | Visibility | choice | `visibility` | Inherited, Visible, Hidden | Inherited |
+| `shadows` | Shadows (named Cast shadows) | toggle | `item.shadows` | | on |
+| `purpose` | Purpose | combo | `purpose` | Default, Render, Proxy, Guide | Default |
+| `display-color` | Color (named Display color) | color | `color` | | 50% gray |
+
+Each frame, `observe(item)` reads the shown item's values and drafts, and `PropertyFields` composes the shown section's rows with the `control` class, the `popup` class on the Purpose list and Color panel, the open popup and the `muted` hint class. Only the Enabled caption is authored, because it carries a status mark; the Amount padding and the Visibility row layout are editor instance styles. Position's hint becomes the wide `position-hint` row. The schema also supplies the property actions in the validation context and command registry, the values Reset restores and the [Modified badge](#scale-hint-and-modified-badge) test. Editing still goes through the host commands described in the sections below.
+
+The generated card has the same document as the hand-written one it replaces, apart from two IDs that now follow the generated pattern: the Display color caption is `display-color-caption` (was `color-caption`) and the hint is `position-hint` (was `scale-hint`). Snapshot bundles of every scenario differ from the earlier ones only in those two IDs, with the same geometry, actions, paint and pixels, and capability manifests are unchanged.
+
 ## Property captions
 
-Each property caption in the label column is a [Label](../architecture/ui-model.md#implemented-c-form-authoring) naming the control beside it: `name-caption`, `enabled-caption`, `amount-caption`, `scale-caption`, `position-caption`, `notes-caption` on General and `visibility-caption`, `shadows-caption`, `purpose-caption`, `color-caption` on Display. A primary press on a caption focuses its control through [label press focus](../architecture/input.md#implemented-label-press-focus), as a press on the control's own field would, without running a command, opening a popup or revealing it. Position's caption names its X component, since the group itself takes no focus, and Visibility's names the checked choice, where Tab also enters. The captions keep their muted style and `text` role, and the controls keep their own names.
+Each property caption in the label column is a [Label](../architecture/ui-model.md#implemented-c-form-authoring) naming the control beside it: `name-caption`, `enabled-caption`, `amount-caption`, `scale-caption`, `position-caption`, `notes-caption` on General and `visibility-caption`, `shadows-caption`, `purpose-caption`, `display-color-caption` on Display. A primary press on a caption focuses its control through [label press focus](../architecture/input.md#implemented-label-press-focus), as a press on the control's own field would, without running a command, opening a popup or revealing it. Position's caption names its X component, since the group itself takes no focus, and Visibility's names the checked choice, where Tab also enters. The captions keep their muted style and `text` role, and the controls keep their own names.
 
-Both sections compose the `properties` Grid with a [PropertyGrid](grid.md#compose-property-rows) of InspectorRows: a 72-unit-maximum caption column, a control column with a 202-unit minimum, a 12-unit row gap and the `muted` caption class. Captioned rows generate their Labels, Position, Visibility and Color set their caption IDs, Enabled passes its status-mark Row as an authored caption and the scale hint is a wide row. The generated Grid has the same children, IDs, tracks and geometry as before, so the existing caption, spanning-hint and narrow-window checks of the window-free smoke cover it unchanged.
+Both sections compose the `properties` Grid with a [PropertyGrid](grid.md#compose-property-rows) of the [reflected](#reflected-properties) InspectorRows: a 72-unit-maximum caption column, a control column with a 202-unit minimum, a 12-unit row gap and the `muted` caption class. Generated captions are `<id>-caption`, Enabled passes its status-mark Row as an authored caption and the Position hint is a wide row.
 
 The window-free smoke checks the header Spacer's geometry against the application content box and its pointer transparency, focus after a press on every caption in both sections, no command or item change and unchanged control names.
 
 ## Scale hint and Modified badge
 
-Below Scale and Position, the General section's `properties` Grid has a sixth row holding the `scale-hint` text, "Enter applies, Esc reverts, Up/Down or drag step.", with `grid_column_span` 2. It starts in the label column and ends with the control column, so it uses the full card width instead of wrapping inside the 72-unit label column, and its row keeps the shared 12-unit row gap. The bottom help no longer repeats it.
+Below Scale and Position, the General section's `properties` Grid has a sixth row holding the `position-hint` text, "Enter applies, Esc reverts, Up/Down or drag step.", with `grid_column_span` 2. It starts in the label column and ends with the control column, so it uses the full card width instead of wrapping inside the 72-unit label column, and its row keeps the shared 12-unit row gap. The bottom help no longer repeats it.
 
-When the selected item differs from the values Reset restores (Enabled on, Amount 50, Scale 1 and Position 0, 0, 0 with no pending drafts, Visibility Inherited, Cast shadows on, Purpose Default, Display color 50% gray), the card's last child is a `modified-badge` Text with `position: absolute`, `top: -9` and `right: 12`. It straddles the card's top border against the card's padding box, painted after and therefore above the card's own content, without changing the card's size or moving Selected, the tabs or the Grid. It is static text: it requests no command and carries no focus stop. The badge follows the selected item's own values and survives section changes.
+When the selected item differs from the values Reset restores, which the [schema](#reflected-properties) declares (Enabled on, Amount 50, Scale 1 and Position 0, 0, 0 with no pending drafts, Visibility Inherited, Cast shadows on, Purpose Default, Display color 50% gray), the card's last child is a `modified-badge` Text with `position: absolute`, `top: -9` and `right: 12`. It straddles the card's top border against the card's padding box, painted after and therefore above the card's own content, without changing the card's size or moving Selected, the tabs or the Grid. It is static text: it requests no command and carries no focus stop. The badge follows the selected item's own values and survives section changes.
 
 The window-free smoke checks the spanning hint's bounds against the label and control columns at the 960 and 492-unit windows, the badge's absence at reset values, its exact padding-box offsets, unchanged card/Selected/tab geometry, CPU pixels where it covers the card border, hit testing to the badge, per-item retention across selection and removal by Reset.
 

@@ -4,6 +4,7 @@ add_library(tessera_core
     src/ui/serialization.cpp
     src/ui/source_map.cpp
     src/ui/property_metadata.cpp
+    src/ui/property_reflection.cpp
     src/ui/keyed.cpp
     src/ui/bindings.cpp
     src/ui/authoring.cpp
