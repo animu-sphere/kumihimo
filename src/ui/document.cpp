@@ -322,10 +322,29 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             if (node.properties.contains(property_names::collection_role) ||
                 node.properties.contains(property_names::toggle_role) ||
                 node.properties.contains(property_names::edit_role) || marked(property_names::modal) ||
-                marked(property_names::separator) || marked(property_names::scrollbar))
+                marked(property_names::separator) || marked(property_names::scrollbar) ||
+                marked(property_names::progress_bar))
                 error("external_texture", location,
                       "Do not combine an external texture with a collection, toggle or edit role or another "
                       "semantic role marker.");
+        }
+        if (marked(property_names::progress_bar) &&
+            (node.properties.contains(property_names::collection_role) ||
+             node.properties.contains(property_names::toggle_role) ||
+             node.properties.contains(property_names::edit_role) ||
+             node.properties.contains(property_names::edit_value) || !node.events.empty() ||
+             marked(property_names::focusable) || marked(property_names::modal) || marked(property_names::separator) ||
+             marked(property_names::scrollbar)))
+            error("progress_bar", path + "/properties/progress_bar",
+                  "Keep a progress bar a presentational indicator: no bindings, focus, collection, toggle or edit "
+                  "role, or another semantic role marker.");
+        if (const auto found = node.properties.find(property_names::progress_value); found != node.properties.end()) {
+            const auto location = path + "/properties/progress_value";
+            const auto* fraction = std::get_if<double>(&found->second);
+            if (!marked(property_names::progress_bar))
+                error("progress_value", location, "Give a progress value only to a progress_bar Box.");
+            else if (fraction && (!std::isfinite(*fraction) || *fraction < 0 || *fraction > 1))
+                error("progress_value", location, "Use a finite completed fraction in [0, 1].");
         }
         if (const auto found = node.properties.find(property_names::external_texture_fit);
             found != node.properties.end()) {

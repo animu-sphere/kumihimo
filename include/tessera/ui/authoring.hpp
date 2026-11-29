@@ -113,6 +113,10 @@ struct SliderProps {
     Props node;
     bool disabled = false;
 };
+struct ProgressBarProps {
+    Props node;             // Required stable ID; generated parts use it as a prefix.
+    bool show_value = true; // Show the <id>-value percentage beside the label while determinate.
+};
 // Clamp a finite normalized position to [0,1], then round to the nearest stop
 // (ties toward maximum). Invalid ranges/positions return actionable diagnostics.
 Result<int> slider_value_at(SliderRange, double position);
@@ -342,6 +346,7 @@ private:
     friend ComboBoxParts ComboBox(std::string, std::string, std::vector<ComboBoxOption>, std::string, ComboBoxProps);
     friend ColorPickerParts ColorPicker(std::string, HsvColor, ColorPickerActions, ColorPickerProps);
     friend Element Slider(std::string, int, SliderRange, std::string, SliderProps);
+    friend Element ProgressBar(std::string, std::optional<double>, ProgressBarProps);
     friend Element HorizontalSplitPane(Element, Element, float, std::string, SplitPaneProps);
     friend Element VerticalSplitPane(Element, Element, float, std::string, SplitPaneProps);
     friend Element DockSpace(std::string, const DockLayout&, std::vector<DockPanel>, DockSpaceProps);
@@ -624,6 +629,14 @@ ColorPickerParts ColorPicker(std::string label, HsvColor value, ColorPickerActio
 // Generated IDs: <id>-track, <id>-fill, <id>-thumb. The host owns input,
 // commands and values; map thumb centers over track width minus 8 units.
 Element Slider(std::string label, int value, SliderRange, std::string action, SliderProps = {});
+// Controlled indicator of host-run work: `progress` is the completed fraction in [0, 1], or nullopt while
+// the amount is unknown. A Column <id> projected as a progress_bar named by its <id>-label Text, whose value
+// is progress_percent_text(progress), absent while indeterminate. It holds the <id>-header Row (the label
+// and, while determinate with show_value, the <id>-value percentage Text at its trailing edge, both
+// presentational) and the clipping <id>-track Row: <id>-fill covers the completed share of the track and
+// <id>-rest the remainder. While indeterminate, <id>-fill is a centered 40% segment between <id>-lead and
+// <id>-rest. No focus, actions or animation; the host recomposes as its work advances.
+Element ProgressBar(std::string label, std::optional<double> progress, ProgressBarProps = {});
 // Controlled first-pane border-box size in logical units. Flex clamps it to the
 // parent; the host retains the resolved size and routes adjustment commands.
 // Horizontal places panes left/right; Vertical places them top/bottom. Nest to

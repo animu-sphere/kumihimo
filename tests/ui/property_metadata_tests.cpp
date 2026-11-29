@@ -79,7 +79,7 @@ tessera::UiDocument document(tessera::NodeKind kind, std::string_view except) {
 
 void descriptor_table() {
     const auto descriptors = tessera::property_descriptors();
-    check(descriptors.size() == 30, "Descriptor vocabulary size differs");
+    check(descriptors.size() == 32, "Descriptor vocabulary size differs");
     std::set<std::string_view> names;
     for (const auto& descriptor : descriptors) {
         check(!descriptor.name.empty() && names.insert(descriptor.name).second, "Descriptor names must be unique");
@@ -124,6 +124,14 @@ void descriptor_table() {
     const auto& fit = *tessera::find_property_descriptor(tessera::property_names::external_texture_fit);
     check(fit.absent_value == tessera::Property{std::string("fill")} && fit.stages == tessera::PropertyStages::paint,
           "external_texture_fit defaults to fill and affects paint only");
+    const auto& progress = *tessera::find_property_descriptor(tessera::property_names::progress_bar);
+    const auto& fraction = *tessera::find_property_descriptor(tessera::property_names::progress_value);
+    check(progress.type == tessera::PropertyType::boolean && progress.accepted == tessera::NodeKinds::box &&
+              progress.absent_value == tessera::Property{false} &&
+              progress.stages == tessera::PropertyStages::semantics && fraction.type == tessera::PropertyType::number &&
+              fraction.accepted == tessera::NodeKinds::box && !fraction.absent_value &&
+              fraction.stages == tessera::PropertyStages::semantics,
+          "progress_bar is a Box marker and progress_value its optional fraction, both affecting semantics");
     const auto& focusable = *tessera::find_property_descriptor(tessera::property_names::focusable);
     check(tessera::affects(focusable.stages, tessera::PropertyStages::input),
           "Focusable must invalidate focus eligibility");
@@ -159,6 +167,12 @@ void validation_and_encoding_agreement() {
                 if (descriptor.name == "external_texture_fit" && type == tessera::PropertyType::string) {
                     value = std::string("cover");
                     encoding = "\"cover\"";
+                }
+                if (descriptor.name == "progress_value" && type == tessera::PropertyType::number) {
+                    // A completed fraction lies in [0, 1] on a progress_bar Box.
+                    value = 0.5;
+                    encoding = "0.5";
+                    candidate.root.children[child_index].properties["progress_bar"] = true;
                 }
                 if (descriptor.name == "toggle_role" && type == tessera::PropertyType::string) {
                     // A valid toggle also needs its checked state and command.

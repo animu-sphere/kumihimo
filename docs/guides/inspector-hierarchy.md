@@ -19,6 +19,7 @@ Use `Release` for the other configuration. Without arguments the executable runs
 ## Operate
 
 - Press Control+Shift+P or F1 to open the command palette, type part of a command's name and press Enter to run it. See [Command palette](#command-palette).
+- Run Check items from the command palette to check every item for likely mistakes. Its progress shows below the Hierarchy while the rest of the window stays usable; Cancel stops it, and each finding selects its item. See [Check items](#check-items).
 - Type in the search box above the Hierarchy, or press Control+F, to show only matching rows; Escape or its clear part shows every row again. See [Search the Hierarchy](#search-the-hierarchy).
 - Drag a Hierarchy row other than Scene up or down to reorder Scene's children; a blue line marks the insertion point, the row's name follows the pointer and Escape cancels. With a row focused, Alt+Up/Down moves it one place. See [Reorder the Hierarchy](#reorder-the-hierarchy).
 - Select Cube or another row in the [TreeView](tree-list.md). Arrows move focus, Enter/Space selects, and Left/Right collapses/expands Scene. Disclosure never changes controlled selection. The selected row casts a small shadow onto the next row, even while that row is hovered; see [Selection elevation](#selection-elevation).
@@ -106,6 +107,16 @@ A [SearchBox](search-box.md) (`search`) sits above the Hierarchy tree in the lef
 Typing runs `hierarchy.search` with each edit request. Clearing runs the node-free `hierarchy.clear_search` command, labelled Clear search, which is disabled with "The search is empty." when there is nothing to clear; an agent can find it in the [capability manifest](#capability-manifest).
 
 The window-free smoke checks the empty box with its placeholder and the pane geometry, Control+F, case-insensitive filtering without history entries, Down to the first match, selection of a filtered row, the disabled reorder by Alt+Down and by dragging, collapsing and expanding Scene, Control+F replacing the query, Control+A over the visible rows with hidden selections kept, the empty result and Down staying in the box, Escape and a repeated Escape, the clear part, Scene expanded by a new search, Undo keeping the query, a preedit that does not filter until committed, and paste. The [`search` snapshot](#snapshot-bundles) shows a filtered tree. The injected native smoke types into the box after Control+F and clears it with Escape.
+
+## Check items
+
+Check items (`check.start`, in the palette's Hierarchy category) looks for item settings that are probably mistakes: an item that casts shadows while hidden, and an item with zero scale. It is host-run work with a [ProgressBar](progress-bar.md): a white `check-status` box appears below the Hierarchy tree, which gives it room. For 0.3 seconds the `check-progress` bar is named Collecting items and is indeterminate, with Cancel beside it. Then it is named Checking items and one item is checked every 0.08 seconds, in the Hierarchy order the check started with; the bar shows the percentage and `check-count` reads, for example, `8 of 17 items`. Other controls keep working meanwhile; for example, selecting a row does not stop the check.
+
+When every item is checked, the box shows a summary such as `Checked 17 items: 2 issues` (`check-result`) with Close (`check-close`), and up to three `check-issue-<n>` buttons, such as `Cube casts shadows while hidden`, then a `+<n> more` line. A finding's button requests `select.<item>`, so the Inspector shows the setting to fix. Cancel (`check.cancel`) stops the check and shows `Cancelled after <n> of 17 items`. Close (`check.close`) hides the results. The commands are disabled with reasons when they do not apply: `Items are being checked.`, `No item check is running.` and `No item check results are shown.`. If Cancel had focus when the check stops, Close takes it, and closing the results focuses the shown item's row. The check is view state: it never changes item data or records history.
+
+Tessera reads no clock. `App::advance(now)` does the work due by host time `now`, starting the check's clock on its first call, and replaces the view only when the presented progress changes; `App::working()` reports whether work remains. The Windows host calls `advance` before each frame and keeps its frame timer running while `working()` is true, even with Windows animation effects switched off. A real application would run the work on a worker and report progress the same way.
+
+The window-free smoke checks the commands' states and reasons, indeterminate collecting without a count, the switch to `0%`, `47%` after eight items with the fill covering 8/17 of the track, no publication between steps, selection during the check, the summary and findings, a finding selecting Light, Close and its focus, Cancel after three items, focus moving to Close when the check finishes and no history. The injected native smoke runs a check on the frame timer until its results show.
 
 ## Command palette
 
@@ -489,6 +500,8 @@ An unknown name prints the scenario list. The scenarios are:
 | `dock-drag` | The Inspector tab dragged near the bottom of the Hierarchy, with the blue rectangle over its lower half and the title chip flipped above the pointer |
 | `docked` | The Inspector dropped below the Hierarchy, with its tab focused |
 | `tabbed` | The Hierarchy dropped onto the Inspector's tabs, so one group shows both tabs and the Hierarchy |
+| `check` | Check items run from the palette and advanced to 8 of 17 items, with the progress bar at `47%` below the Hierarchy |
+| `check-done` | Cube hidden from the palette, then a finished check listing `Cube casts shadows while hidden` |
 | `narrow` | The 492×360 minimum window: header tools without the heading and the narrow Inspector pane |
 
 Start with `g<n>/tree.txt` for roles, IDs, names, geometry and state, then open `g<n>/frame.png` for the pixels; `manifest.json` says which generation `<n>` is.

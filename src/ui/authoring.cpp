@@ -1,5 +1,6 @@
 #include <tessera/ui/authoring.hpp>
 #include <tessera/ui/property_metadata.hpp>
+#include <tessera/semantics/semantics.hpp>
 #include <array>
 #include <charconv>
 #include <set>
@@ -1921,6 +1922,63 @@ Element Slider(std::string label, int value, SliderRange range, std::string acti
     if (!data->props.style.gap) data->props.style.gap = 4.f;
     data->disabled = props.disabled;
     data->action = std::move(action);
+    return Element(std::move(data));
+}
+
+Element ProgressBar(std::string label, std::optional<double> progress, ProgressBarProps props) {
+    auto data = std::make_shared<detail::ElementData>();
+    const auto prefix = props.node.id.value_or("");
+    if (prefix.empty())
+        data->diagnostics.push_back(
+            {"progress_bar_id", Severity::error, {}, "Give the ProgressBar a stable nonempty author ID."});
+    if (label.empty())
+        data->diagnostics.push_back(
+            {"progress_bar_label", Severity::error, {}, "Give the ProgressBar a nonempty label."});
+    if (progress && (!std::isfinite(*progress) || *progress < 0 || *progress > 1)) {
+        data->diagnostics.push_back({"progress_value",
+                                     Severity::error,
+                                     {},
+                                     "Supply a finite completed fraction in [0, 1], or no progress while the amount "
+                                     "is unknown."});
+        progress = 0.;
+    }
+    constexpr Color track{0.85f, 0.87f, 0.9f, 1};
+    constexpr Color accent{0.25f, 0.5f, 0.85f, 1};
+    auto part = [&](const char* suffix, StyleDeclarations style = {}) {
+        return Props{.id = prefix + suffix, .style = std::move(style), .source = props.node.source};
+    };
+    // Zero-width shares grow in proportion to their weights, so they divide the track at any width.
+    auto share = [&](const char* suffix, double weight, StyleDeclarations style = {}) {
+        style.width = Dimension::points(0);
+        style.grow = static_cast<float>(weight);
+        return Column({}, part(suffix, std::move(style)));
+    };
+    std::vector<Element> header;
+    // The label wraps before it pushes the percentage out of a narrow bar.
+    header.push_back(Text(label, part("-label", {.min_width = 0.f, .shrink = 1.f})));
+    if (progress && props.show_value) header.push_back(Text(progress_percent_text(*progress), part("-value")));
+    std::vector<Element> shares;
+    if (progress) {
+        shares.push_back(share("-fill", *progress, {.background = accent, .corner_radius = 3.f}));
+        shares.push_back(share("-rest", 1 - *progress));
+    } else {
+        LinearGradient sweep{.start = {0, .5f}, .end = {1, .5f}};
+        sweep.stops = {{0, {accent.r, accent.g, accent.b, 0}}, {.5f, accent}, {1, {accent.r, accent.g, accent.b, 0}}};
+        shares.push_back(share("-lead", .3));
+        shares.push_back(share("-fill", .4, {.corner_radius = 3.f, .background_gradient = Gradient{std::move(sweep)}}));
+        shares.push_back(share("-rest", .3));
+    }
+    data->children.push_back(Row(std::move(header), part("-header", {.justify = Justify::space_between, .gap = 8.f})));
+    data->children.push_back(Row(
+        std::move(shares),
+        part("-track",
+             {.overflow = Overflow::clip, .height = Dimension::points(6), .background = track, .corner_radius = 3.f})));
+    data->props = std::move(props.node);
+    data->props.style.direction = FlexDirection::column;
+    if (!data->props.style.gap) data->props.style.gap = 4.f;
+    data->properties[std::string(property_names::progress_bar)] = true;
+    if (progress) data->properties[std::string(property_names::progress_value)] = *progress;
+    data->properties[std::string(property_names::labelled_by)] = NodeReference{prefix + "-label"};
     return Element(std::move(data));
 }
 

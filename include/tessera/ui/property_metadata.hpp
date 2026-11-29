@@ -40,6 +40,8 @@ inline constexpr std::string_view edit_role = "edit_role";
 inline constexpr std::string_view edit_value = "edit_value";
 inline constexpr std::string_view external_texture = "external_texture";
 inline constexpr std::string_view external_texture_fit = "external_texture_fit";
+inline constexpr std::string_view progress_bar = "progress_bar";
+inline constexpr std::string_view progress_value = "progress_value";
 } // namespace property_names
 
 // Mirrors the `Property` alternatives; no coercion between types.

@@ -44,6 +44,7 @@ enum class SemanticRole : std::uint8_t {
     text_editor,  // A Box with edit_role=text_editor; `value` is its presented multiple-line text.
     search_input, // A Box with edit_role=search_input; `value` is its presented query text.
     image,        // A Box with an external_texture; labelled_by names it and its children are separate entries.
+    progress_bar, // A Box with progress_bar=true; `value` is its completed percentage, absent while indeterminate.
 };
 enum class NameSource : std::uint8_t { none, relationship, content };
 
@@ -81,6 +82,10 @@ struct SemanticNode {
     std::optional<bool> multiselectable;
     bool operator==(const SemanticNode&) const = default;
 };
+
+// The presented text of a completed fraction in [0, 1]: whole percent rounded down, so "100%" means done,
+// for example "42%". A progress_bar entry's `value`. Other inputs yield "".
+std::string progress_percent_text(double fraction);
 
 // Entries in tree preorder; non-semantic Boxes are flattened into their nearest included ancestor.
 struct SemanticTree {

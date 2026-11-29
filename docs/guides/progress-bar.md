@@ -1,0 +1,52 @@
+# ProgressBar
+
+`authoring::ProgressBar` shows how far host-run work has come: an import, a check or an export. It shows a label, a percentage and a filled track, or a moving-looking segment while the amount is still unknown. The [Inspector](inspector-hierarchy.md#check-items) shows an item check with it.
+
+## Compose a progress bar
+
+```cpp
+namespace ui = tessera::authoring;
+// Determinate: 8 of 17 items done.
+auto bar = ui::ProgressBar("Checking items", 8.0 / 17.0, {.node = {.id = "check-progress"}});
+// Indeterminate: the amount is not known yet.
+auto busy = ui::ProgressBar("Collecting items", std::nullopt, {.node = {.id = "check-progress"}});
+```
+
+`progress` is the completed fraction in [0, 1], or `std::nullopt` while the amount is unknown. The host owns the work and its progress, and composes the bar again whenever the progress changes. The bar has no focus, actions or input of its own, and Tessera reads no clock: put Cancel and other controls beside it.
+
+`ProgressBarProps` holds the node props and `show_value`, which is true by default. With `show_value = false` the percentage Text is left out and the bar shows only its label and track.
+
+The bar requires a stable nonempty ID (`progress_bar_id`) and a nonempty label (`progress_bar_label`). A fraction outside [0, 1], or one that is not finite, fails with `progress_value`. Reserve the generated IDs:
+
+- `<id>`: a Column (default gap 4) holding the header and the track.
+- `<id>-header`: a Row with its children at both ends (gap 8).
+- `<id>-label`: the label Text. It wraps before it pushes the percentage out of a narrow bar.
+- `<id>-value`: the percentage Text, such as `47%`, at the header's trailing edge. It is present only while the bar is determinate and `show_value` is true.
+- `<id>-track`: a 6-unit-high Row filling the bar's width. It clips, with a light background and 3-unit corners.
+- `<id>-fill`: while determinate, the completed share of the track in blue; while indeterminate, a 40% segment in the middle of the track that fades out toward both ends.
+- `<id>-lead`: while indeterminate, the space before the segment.
+- `<id>-rest`: the space after the fill.
+
+The fill and its neighbors have zero width and grow in proportion to their shares, so the fill covers the completed share of the track at any width. Style the parts by ID, for example to change the fill color or the track height.
+
+The percentage is `progress_percent_text(fraction)`: the whole percent rounded down, so a bar shows `100%` only when the work is complete. For example, 0.999 shows `99%`.
+
+## Semantics and document vocabulary
+
+The bar projects the additive `progress_bar` role. It is named by its label through `labelled_by`. While determinate it carries `value`, the same percentage text the bar shows; while indeterminate it has no value. It is never focusable and has no actions. The label and percentage Text are presentational.
+
+In UI JSON v1 the bar is a Box with the boolean `progress_bar` marker and, while determinate, the number `progress_value` in [0, 1]. A progress value needs the marker. The marker cannot combine with bindings, `focusable`, a collection, toggle or edit role, `edit_value`, an external texture, or the `modal`, `separator` and `scrollbar` markers. The role round trips in Semantic JSON v1, Replay v1/v2, snapshot bundles, capability manifests and semantic diffs, and is accepted by inspection/invariant targets. Older readers reject it.
+
+A semantic diff reports each change of the percentage as `value_changed` on the bar, including the switch from indeterminate to determinate, which changes it from no value. An agent can therefore follow host-run work without reading pixels.
+
+## Drive progress from host time
+
+Advance the work from the host's frame clock or from a worker's progress reports, and compose the bar again only when the presented progress changes. Keep the host's frame timer running while work remains: the [Inspector](inspector-hierarchy.md#check-items) does the work due by each frame in `App::advance(now)` and reports `working()` to its window so frames continue until the work finishes. With the [typed async view observations](../architecture/ui-model.md#implemented-typed-async-view-observations), a loading attempt's `progress` is a fraction in [0, 1] that can feed the bar directly, and an absent progress is indeterminate.
+
+## Limits
+
+The indeterminate segment does not move by itself: Tessera reads no clock, and the bar adds no animation. The bar has no vertical or circular form, buffered or segmented progress, minimum/maximum other than 0 and 1, numeric range semantics, live-region announcements or native accessibility.
+
+## Check it
+
+`tessera_progress_bar_tests` checks the percentage text, the parts and their widths, indeterminate presentation, diagnostics, the role and value, Semantic JSON, inspection targets, UI JSON validation and encoding, and a CPU frame. The Inspector's window-free smoke and its `check` and `check-done` snapshot scenarios use it in an application.
