@@ -353,10 +353,10 @@ struct History {
 // At most one popup is open: an item menu, the Purpose list or the Display color panel.
 enum class OpenMenu { none, actions, context, purpose, color };
 // Check items: host-run work that looks for item settings that are probably mistakes. It first
-// collects the items to check, showing indeterminate progress, then checks one item per step, showing
-// how much is done. Real work would run on a worker and report progress; this example paces it by the
-// host clock that App::advance receives, so window-free checks drive it exactly.
-constexpr double check_collect_seconds = .3;
+// collects the items to check, showing a Spinner while the amount is unknown, then checks one item per
+// step, showing how much is done with a ProgressBar. Real work would run on a worker and report progress;
+// this example paces it by the host clock that App::advance receives, so window-free checks drive it exactly.
+constexpr double check_collect_seconds = .8; // One Spinner turn.
 constexpr double check_step_seconds = .08;
 constexpr std::size_t check_shown_issues = 3; // Result rows; the summary counts the rest.
 struct CheckIssue {
@@ -367,6 +367,7 @@ struct ItemCheck {
     std::vector<std::string> order; // The item IDs to check, in Hierarchy order when the check started.
     std::optional<double> started;  // Host time of the first advance after Check items.
     bool collecting = true;         // Until check_collect_seconds have passed: the amount is unknown.
+    std::uint32_t spin = 0;         // The Spinner's step while collecting.
     std::size_t checked = 0;        // Items checked so far, in `order`.
     bool cancelled = false;
     std::vector<CheckIssue> issues;
@@ -1195,17 +1196,20 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
         std::vector<ui::Element> status;
         const auto total = std::to_string(check->order.size());
         if (check->running()) {
-            status.push_back(ui::ProgressBar(check->collecting ? "Collecting items" : "Checking items",
-                                             check->progress(), {.node = {.id = "check-progress"}}));
-            // The count wraps in narrow panes; while collecting there is nothing to count yet.
+            // While the amount is unknown a Spinner turns; then a ProgressBar with the same ID shows how much
+            // is done. Cancel stays on the row below, after the count, which wraps in narrow panes.
             std::vector<ui::Element> row;
-            if (check->collecting)
+            if (check->collecting) {
+                status.push_back(ui::Spinner("Collecting items", check->spin, {.node = {.id = "check-progress"}}));
                 row.push_back(ui::Spacer({}));
-            else
+            } else {
+                status.push_back(
+                    ui::ProgressBar("Checking items", check->progress(), {.node = {.id = "check-progress"}}));
                 row.push_back(ui::Text(std::to_string(check->checked) + " of " + total + " items",
                                        {.id = "check-count",
                                         .classes = {"muted"},
                                         .style = {.min_width = 0.f, .grow = 1.f, .shrink = 1.f}}));
+            }
             row.push_back(ui::Button("Cancel", "check.cancel", {.node = control("check-cancel")}));
             status.push_back(ui::Row(std::move(row), {.style = {.align = Align::center, .gap = 8.f}}));
         } else {
@@ -1547,6 +1551,7 @@ public:
         if (!next.started) next.started = now;
         const double elapsed = now - *next.started;
         next.collecting = elapsed < check_collect_seconds;
+        if (next.collecting) next.spin = ui::spinner_step(elapsed);
         if (!next.collecting) {
             const auto steps = std::floor((elapsed - check_collect_seconds) / check_step_seconds + 1e-9);
             const auto due = std::min(next.order.size(), static_cast<std::size_t>(steps));
@@ -1557,7 +1562,8 @@ public:
                 for (auto& message : check_item(*item)) next.issues.push_back({item->id, std::move(message)});
             }
         }
-        const bool changed = next.collecting != state.check->collecting || next.checked != state.check->checked;
+        const bool changed = next.collecting != state.check->collecting || next.checked != state.check->checked ||
+                             next.spin != state.check->spin;
         const bool cancel_focused = focused_id() == "check-cancel";
         state.check = std::move(next);
         if (!changed) return false;
@@ -3286,9 +3292,11 @@ void search_smoke() {
             "Paste must edit the query");
 }
 
-// Check items: host-run work shows indeterminate, then determinate progress below the Hierarchy while
-// the rest of the application stays usable, lists its findings as rows that select their item, cancels
-// and closes. Progress follows host time only through App::advance.
+SemanticSnapshot accepted_semantics(App& app);
+
+// Check items: host-run work shows a Spinner, then determinate progress below the Hierarchy while the
+// rest of the application stays usable, lists its findings as rows that select their item, cancels and
+// closes. Progress and the Spinner's steps follow host time only through App::advance.
 void check_smoke() {
     App app;
     const auto shown = [&](std::string_view id) { return app.view.tree->find(id).has_value(); };
@@ -3298,6 +3306,10 @@ void check_smoke() {
     const auto command = [&](std::string_view id) { return take(app.view.commands.lookup(id)).state; };
     const auto started = [&] {
         require(app.invoke("check.start").status == CommandOutcomeStatus::success, "Check items must run");
+    };
+    // The opacity of a Spinner dot; the head is opaque.
+    const auto dot = [&](int index) {
+        return app.view.styles[app.view.tree->find("check-progress-dot-" + std::to_string(index))->index].background.a;
     };
     require(!shown("check-status") && !app.working() && command("check.start").enabled &&
                 !command("check.cancel").enabled &&
@@ -3320,9 +3332,14 @@ void check_smoke() {
                 collecting.name == "Collecting items" && !collecting.value && !collecting.focusable &&
                 !shown("check-count") && !command("check.start").enabled &&
                 command("check.start").disabled_reason == "Items are being checked." &&
-                command("check.cancel").enabled && !command("check.close").enabled && shown("check-progress-lead") &&
-                !shown("check-progress-value"),
-            "Check items first collects its items with indeterminate progress and a Cancel button");
+                command("check.cancel").enabled && !command("check.close").enabled && shown("check-progress-ring") &&
+                !shown("check-progress-track") && !shown("check-progress-value") && dot(0) == 1 && dot(1) < 1,
+            "Check items first collects its items with a Spinner and a Cancel button");
+    const auto spinner = app.view.box("check-progress").border_box;
+    const auto label = app.view.box("check-progress-label").border_box;
+    require(app.view.box("check-cancel").border_box.origin.y >= spinner.origin.y + spinner.size.height &&
+                label.size.height < 1.5f * app.view.box("check-progress-ring").border_box.size.height,
+            "The Spinner's label fits on one line above Cancel");
     require(app.view.box("check-status").border_box.origin.y >=
                 app.view.box("hierarchy-area").border_box.origin.y +
                     app.view.box("hierarchy-area").border_box.size.height,
@@ -3330,9 +3347,18 @@ void check_smoke() {
 
     const double start = 5;
     const auto generation = app.view.commands.generation();
-    require(!app.advance(start) && !app.advance(start + .2) && app.view.commands.generation() == generation,
-            "The first frame starts the check's clock; collecting publishes nothing new");
-    require(app.advance(start + check_collect_seconds + .01) &&
+    const auto collecting_semantics = accepted_semantics(app);
+    require(!app.advance(start) && !app.advance(start + .05) && app.view.commands.generation() == generation,
+            "The first frame starts the check's clock; nothing is new before the Spinner's next step");
+    require(app.advance(start + .2) && app.view.commands.generation() > generation && dot(2) == 1 && dot(0) < 1 &&
+                app.observed("check-progress").name == "Collecting items" && !app.observed("check-progress").value &&
+                take(diff_semantics(collecting_semantics, accepted_semantics(app))).empty() &&
+                !app.advance(start + .25),
+            "Each Spinner step publishes a view that turns its head and changes no semantics");
+    // Cancel keeps focus when the amount becomes known and the ProgressBar takes the Spinner's place.
+    app.focus_id("check-cancel");
+    require(app.advance(start + check_collect_seconds + .01) && app.focused_on("check-cancel") &&
+                !shown("check-progress-ring") && shown("check-progress-track") &&
                 app.observed("check-progress").name == "Checking items" &&
                 app.observed("check-progress").value == "0%" && text("check-count") == "0 of 17 items" &&
                 app.view.box("check-progress-fill").border_box.size.width == 0,
@@ -3384,7 +3410,7 @@ void check_smoke() {
     require(app.advance(600) && !app.working() && app.focused_on("check-close"),
             "Finishing removes Cancel and focuses Close");
     require(!app.state.history.can_undo(), "Checks change no item data and record no history");
-    std::cout << "Inspector item check: indeterminate and determinate progress, findings, Cancel and Close.\n";
+    std::cout << "Inspector item check: Spinner and determinate progress, findings, Cancel and Close.\n";
 }
 
 void palette_smoke() {
@@ -6783,6 +6809,12 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
          recorder.input(PointerDown{{1}, app.view.reachable("dock-stack-left-tab-hierarchy")}, CommandSource::pointer);
          recorder.input(PointerMove{{1}, tabs}, CommandSource::pointer);
          recorder.input(PointerUp{{1}, tabs}, CommandSource::pointer);
+     }},
+    {"check-collecting", "Check items collecting its items, with a Spinner on its fourth step above Cancel",
+     [](App& app, SnapshotRecorder&) {
+         (void)app.invoke("check.start");
+         app.advance(0);
+         app.advance(3 * ui::spinner_step_seconds + .05);
      }},
     {"check", "Check items run from the palette and advanced to 8 of 17 items, with progress below the Hierarchy",
      [](App& app, SnapshotRecorder&) {

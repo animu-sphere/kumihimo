@@ -1982,6 +1982,60 @@ Element ProgressBar(std::string label, std::optional<double> progress, ProgressB
     return Element(std::move(data));
 }
 
+std::uint32_t spinner_step(double elapsed) {
+    if (!std::isfinite(elapsed) || elapsed < 0) return 0;
+    // The tolerance keeps a frame at exactly n steps, such as 0.3 seconds, on step n.
+    return static_cast<std::uint32_t>(std::fmod(std::floor(elapsed / spinner_step_seconds + 1e-9), spinner_dots));
+}
+
+Element Spinner(std::string label, std::uint32_t step, SpinnerProps props) {
+    auto data = std::make_shared<detail::ElementData>();
+    const auto prefix = props.node.id.value_or("");
+    if (prefix.empty())
+        data->diagnostics.push_back(
+            {"spinner_id", Severity::error, {}, "Give the Spinner a stable nonempty author ID."});
+    if (label.empty())
+        data->diagnostics.push_back({"spinner_label", Severity::error, {}, "Give the Spinner a nonempty label."});
+    constexpr Color accent{0.25f, 0.5f, 0.85f, 1};
+    constexpr float ring = 16, dot = 4, radius = 6;
+    constexpr double turn = 6.283185307179586;
+    auto part = [&](std::string suffix, StyleDeclarations style = {}) {
+        return Props{.id = prefix + suffix, .style = std::move(style), .source = props.node.source};
+    };
+    const auto head = step % spinner_dots;
+    std::vector<Element> dots;
+    for (std::uint32_t i = 0; i < spinner_dots; ++i) {
+        // Clockwise from the top; the dots behind the head fade to a faint trail.
+        const double angle = turn * i / spinner_dots;
+        const auto behind = (head + spinner_dots - i) % spinner_dots;
+        const float alpha = std::max(.2f, 1 - .15f * static_cast<float>(behind));
+        dots.push_back(Column(
+            {}, part("-dot-" + std::to_string(i),
+                     {.width = Dimension::points(dot),
+                      .height = Dimension::points(dot),
+                      .background = Color{accent.r, accent.g, accent.b, alpha},
+                      .position = Position::absolute,
+                      .left = std::optional<float>{static_cast<float>(ring / 2 + radius * std::sin(angle) - dot / 2)},
+                      .top = std::optional<float>{static_cast<float>(ring / 2 - radius * std::cos(angle) - dot / 2)},
+                      .background_shape = FillShape::ellipse,
+                      .background_antialias = true})));
+    }
+    data->children.push_back(Column(std::move(dots), part("-ring", {.width = Dimension::points(ring),
+                                                                    .height = Dimension::points(ring),
+                                                                    .min_width = ring,
+                                                                    .min_height = ring,
+                                                                    .shrink = 0.f})));
+    // The label wraps before it pushes the ring out of a narrow row.
+    data->children.push_back(Text(std::move(label), part("-label", {.min_width = 0.f, .shrink = 1.f})));
+    data->props = std::move(props.node);
+    data->props.style.direction = FlexDirection::row;
+    if (!data->props.style.align) data->props.style.align = Align::center;
+    if (!data->props.style.gap) data->props.style.gap = 8.f;
+    data->properties[std::string(property_names::progress_bar)] = true;
+    data->properties[std::string(property_names::labelled_by)] = NodeReference{prefix + "-label"};
+    return Element(std::move(data));
+}
+
 namespace {
 std::vector<Diagnostic> split_limits_errors(SplitPaneLimits limits) {
     if (!std::isfinite(limits.minimum_first) || limits.minimum_first < 0 || !std::isfinite(limits.minimum_second) ||
