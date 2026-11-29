@@ -28,7 +28,7 @@ The [PR Core / main Integration split](../guides/development.md#ci-scopes-and-re
 - Positioned-ancestor containing boxes; percentage sizing, aspect ratio and responsive rules.
 - Grid explicit child cell selection, implicit tracks or advanced allocation.
 - Additional intrinsic sizing, column/reverse Flex wrapping, align-content, align-self and baseline alignment.
-- Anchor nesting extensions for nested menus or submenus.
+- Anchor nesting beyond [MenuBar submenus](../guides/menu-bar.md#submenus), such as submenus in a Menu or ContextMenu.
 - Virtualized layouts for larger workspaces; [docking](../guides/docking.md) follow-ups: floating windows, closing and reopening panels, keyboard docking and saved layouts.
 
 Contracts: [layout](../architecture/layout.md), [input](../architecture/input.md); mechanisms: [overlays](../proposals/overlays-and-portals.md), [virtualization](../proposals/virtualization.md).
@@ -37,7 +37,7 @@ Contracts: [layout](../architecture/layout.md), [input](../architecture/input.md
 
 - Broader composition support.
 - [TextEditor](../guides/text-editor.md) follow-ups: double-click word selection, scrolling inside the editor and while drag-selecting, caret blinking and editing presentation in Replay and snapshot bundles.
-- Submenus, richer menu items, [MenuBar](../guides/menu-bar.md) access keys and shortcut text, additional dialogs/Inspector controls, multiple selection beyond ListView/TreeView (such as editing shared Inspector properties with mixed values or dragging several rows) and extra focus scopes.
+- Richer menu items, a submenu hover delay and pointer path, [MenuBar](../guides/menu-bar.md) access keys and shortcut text, additional dialogs/Inspector controls, multiple selection beyond ListView/TreeView (such as editing shared Inspector properties with mixed values or dragging several rows) and extra focus scopes.
 - [ColorPicker](../guides/color-picker.md) follow-ups: hex or numeric channel entry, alpha, revert on Escape and numeric range semantics for its area and strip.
 - Shared Portal behavior or nested/stacked modal lifetimes when an overlay operation needs them.
 - A practical DevTools/inspection UI.

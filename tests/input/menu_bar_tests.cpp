@@ -24,8 +24,8 @@ template<class T> T take(Result<T> result) {
     }
     return std::move(*result.value);
 }
-const ValidationContext actions{
-    {"file.toggle", "edit.toggle", "help.toggle", "new", "open", "undo", "cut", "paste", "about", "edit"}};
+const ValidationContext actions{{"file.toggle", "edit.toggle", "help.toggle", "new", "open", "undo", "cut", "paste",
+                                 "about", "edit", "recent.toggle", "more.toggle", "one", "two", "three"}};
 struct Options {
     std::optional<std::string> open;
     bool editor = true; // The control focused before the bar.
@@ -34,9 +34,22 @@ struct Options {
     bool modal = false; // Shows a Modal over the window.
     bool bar = true;    // Composes the bar.
     bool file = true;   // Enables the File menu.
+    std::vector<std::string> submenus; // The open File submenu path.
+    bool recent = true;                // Enables the Recent submenu item.
+    bool open_file = true;             // Enables Open.
 };
 std::vector<ui::MenuBarMenu> menus(const Options& options) {
-    return {{"file", "File", "file.toggle", {{"new", "New", "new"}, {"open", "Open", "open"}}, !options.file},
+    // File > Recent > More is two submenus deep.
+    std::vector<ui::MenuBarItem> recent{{"one", "One", "one"},
+                                        {"more", "More", "more.toggle", false, {{"two", "Two", "two"}}},
+                                        {"three", "Three", "three"}};
+    return {{"file",
+             "File",
+             "file.toggle",
+             {{"new", "New", "new"},
+              {"open", "Open", "open", !options.open_file},
+              {"recent", "Recent", "recent.toggle", !options.recent, std::move(recent)}},
+             !options.file},
             {"edit",
              "Edit",
              "edit.toggle",
@@ -55,7 +68,8 @@ struct Fixture {
         auto parts = ui::MenuBar("Application", menus(options),
                                  {.node = {.id = "bar", .style = {.height = Dimension::points(24)}},
                                   .menu = {.style = {.background = Color{0, 0, 1, 1}}},
-                                  .open = options.open});
+                                  .open = options.open,
+                                  .submenus = options.submenus});
         std::vector<ui::Element> children;
         if (options.bar) children.push_back(std::move(parts.bar));
         if (options.editor) children.push_back(ui::Button("Editor", "edit", {.node = {.id = "editor"}}));
@@ -69,11 +83,17 @@ struct Fixture {
         auto authored = take(session.lower(
             ui::Column(std::move(children), {.id = "root", .style = {.overflow = Overflow::clip}}), actions));
         document = authored.document;
+        presentation = std::move(authored);
+        reload();
+    }
+    // Rebuilds the snapshot from `document`, as after a host edit to the lowered document.
+    void reload() {
         tree = take(UiTree::create(document, actions));
         const StyleSheet sheet;
-        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles}));
+        styles = take(resolve_styles({tree.get(), &sheet, {}, presentation.styles}));
         layout = take(compute_layout({tree.get(), styles, viewport, &text, {}}));
     }
+    ui::Presentation presentation;
     HitTestInput hit() const { return {tree.get(), styles, &layout}; }
     SemanticInput semantic(std::optional<NodeHandle> focused = {}) const {
         return {tree.get(), styles, &layout, focused};
@@ -408,6 +428,260 @@ void rejection() {
     check(has(validate(malformed, actions), "menu_bar_child", "/root/children/0/children/1"),
           "A menu bar holds no nested collections");
 }
+UiNode* find_node(UiNode& node, std::string_view id) {
+    if (node.id == id) return &node;
+    for (auto& child : node.children)
+        if (auto* found = find_node(child, id)) return found;
+    return nullptr;
+}
+
+// File > Recent > More: composition, semantics, documents and placement.
+void submenu_composition() {
+    Fixture f;
+    f.build({.open = "file"});
+    auto semantics = take(build_semantic_tree(f.semantic()));
+    const auto& recent = entry(semantics, "bar-file-menu-item-recent");
+    check(recent.role == SemanticRole::menu_item && recent.name == "Recent" && recent.expanded == false &&
+              recent.actions.size() == 1 && recent.actions[0].action == "recent.toggle",
+          "A submenu item must be a named menu item with its closed state and its open/close action");
+    check(!listed(semantics, "bar-file-menu-item-recent-menu") && !listed(semantics, "bar-file-menu-arrow-recent") &&
+              !f.box("bar-file-menu-item-recent-menu"),
+          "A closed submenu takes no layout or entry, and the arrow only presents its item");
+    check(!entry(semantics, "bar-file-menu-item-new").expanded, "Commands have no expansion state");
+
+    f.build({.open = "file", .submenus = {"recent", "more"}});
+    semantics = take(build_semantic_tree(f.semantic()));
+    check(entry(semantics, "bar-file-menu-item-recent").expanded == true, "An open submenu's item is expanded");
+    const auto& menu = entry(semantics, "bar-file-menu-item-recent-menu");
+    check(menu.role == SemanticRole::menu && menu.name == "Recent" && semantics.nodes[menu.parent].id == "root",
+          "The submenu must be a root-level menu named by its item's label");
+    const auto& more = entry(semantics, "bar-file-menu-item-recent-menu-item-more");
+    check(more.expanded == true && more.name == "More" &&
+              semantics.nodes[more.parent].id == "bar-file-menu-item-recent-menu" &&
+              entry(semantics, "bar-file-menu-item-recent-menu-item-more-menu").name == "More" &&
+              entry(semantics, "bar-file-menu-item-recent-menu-item-more-menu-item-two").role ==
+                  SemanticRole::menu_item,
+          "A nested submenu must open from its item in the submenu before it");
+    check(take(load_document(take(save_document(f.document, actions)), actions)) == f.document,
+          "Submenu items' expansion state must survive UI JSON v1");
+    const auto snapshot = take(capture_semantics(f.semantic(), 3));
+    check(take(load_semantics(take(save_semantics(snapshot)))) == snapshot,
+          "Submenus must round trip in Semantic JSON v1");
+
+    const auto item = f.box("bar-file-menu-item-recent")->border_box;
+    const auto submenu = f.box("bar-file-menu-item-recent-menu")->border_box;
+    check(submenu.origin.x == item.origin.x + item.size.width && submenu.origin.y == item.origin.y,
+          "A submenu must open beside its item, on the right, level with its top");
+    const auto nested = f.box("bar-file-menu-item-recent-menu-item-more-menu")->border_box;
+    const auto nested_item = f.box("bar-file-menu-item-recent-menu-item-more")->border_box;
+    check(nested.origin.x == nested_item.origin.x + nested_item.size.width && nested.origin.y == nested_item.origin.y,
+          "A nested submenu must open beside its own item");
+    const auto arrow = f.box("bar-file-menu-arrow-recent")->border_box;
+    const auto label = f.box("bar-file-menu-label-recent")->border_box;
+    check(arrow.origin.x >= label.origin.x + label.size.width &&
+              arrow.origin.x + arrow.size.width == item.origin.x + item.size.width - 4,
+          "The arrow must end the submenu item's row after its growing label");
+    const auto two = f.center("bar-file-menu-item-recent-menu-item-more-menu-item-two");
+    const auto hit = take(hit_test(f.hit(), two)).target;
+    check(hit && hit->index >= f.node("bar-file-menu-item-recent-menu-item-more-menu").index,
+          "The innermost submenu must be the topmost hit");
+
+    // With more room on neither side, a submenu shifts inside the window over its menu.
+    f.viewport = {100, 200};
+    f.build({.open = "file", .submenus = {"recent"}});
+    const auto shifted = f.box("bar-file-menu-item-recent-menu")->border_box;
+    check(shifted.origin.x == 100 - shifted.size.width &&
+              shifted.origin.y == f.box("bar-file-menu-item-recent")->border_box.origin.y,
+          "A submenu without room on its right must shift inside the window");
+}
+
+void submenu_keyboard() {
+    Fixture f;
+    MenuBarDispatcher bar("bar");
+    std::chrono::microseconds now{0};
+    const auto event = [&](auto data) { return InputEvent{++now, data}; };
+    f.build();
+    (void)take(bar.refresh(f.hit()));
+    (void)take(bar.dispatch(f.hit(), event(Cancel{}), f.node("editor")));
+    f.build({.open = "file"});
+    (void)take(bar.refresh(f.hit()));
+    const auto recent = [&] { return f.node("bar-file-menu-item-recent"); };
+    auto result = take(bar.dispatch(f.hit(), event(Navigate{Direction::right}), recent()));
+    check(result.consumed && !result.open && !result.dismiss && result.action &&
+              *result.action == ActionRequest{"activate", "recent.toggle", recent()},
+          "Right on a submenu item must request its submenu through the item's action");
+    f.build({.open = "file", .submenus = {"recent"}});
+    result = take(bar.refresh(f.hit()));
+    check(result.focus == f.node("bar-file-menu-item-recent-menu-item-one") && !result.dismiss,
+          "Opening a submenu from the keyboard must focus its first command");
+    check(take(bar.refresh(f.hit())) == MenuBarDispatchResult{}, "Refresh must not repeatedly move focus");
+    FocusDispatcher focus;
+    (void)take(focus.focus(f.hit(), f.node("bar-file-menu-item-recent-menu-item-one")));
+    check(take(focus.dispatch(f.hit(), event(Navigate{Direction::down}))).focused ==
+              f.node("bar-file-menu-item-recent-menu-item-more"),
+          "Up/Down must move within the submenu");
+    result = take(
+        bar.dispatch(f.hit(), event(Navigate{Direction::right}), f.node("bar-file-menu-item-recent-menu-item-one")));
+    check(result.consumed && result.open == "edit", "Right on a command in a submenu must move to the next menu");
+    const auto more = [&] { return f.node("bar-file-menu-item-recent-menu-item-more"); };
+    result = take(bar.dispatch(f.hit(), event(KeyDown{Key::right}), more()));
+    check(result.consumed && result.action && result.action->action == "more.toggle",
+          "The Right key must open a nested submenu");
+    f.build({.open = "file", .submenus = {"recent", "more"}});
+    check(take(bar.refresh(f.hit())).focus == f.node("bar-file-menu-item-recent-menu-item-more-menu-item-two"),
+          "Opening a nested submenu must focus its first command");
+    result = take(bar.dispatch(f.hit(), event(Navigate{Direction::left}),
+                               f.node("bar-file-menu-item-recent-menu-item-more-menu-item-two")));
+    check(result.consumed && !result.open && !result.dismiss && result.action->action == "more.toggle",
+          "Left in a submenu must close it through its item's action");
+    f.build({.open = "file", .submenus = {"recent"}});
+    check(take(bar.refresh(f.hit())).focus == more(), "Closing a submenu from the keyboard must focus its item");
+    result = take(bar.dispatch(f.hit(), event(KeyDown{Key::escape}), more()));
+    check(result.consumed && !result.dismiss && result.action->action == "recent.toggle",
+          "Escape must close the innermost submenu first");
+    f.build({.open = "file"});
+    check(take(bar.refresh(f.hit())).focus == recent(), "Escape from a submenu must return to its item");
+    result = take(bar.dispatch(f.hit(), event(Navigate{Direction::left}), recent()));
+    check(result.consumed && result.open == "edit", "Left in the bar menu must still move to the previous menu");
+    result = take(bar.dispatch(f.hit(), event(Activate{}), recent()));
+    check(result.consumed && result.action->action == "recent.toggle",
+          "Activating a closed submenu item must open its submenu");
+    f.build({.open = "file", .submenus = {"recent"}});
+    (void)take(bar.refresh(f.hit()));
+    result = take(bar.dispatch(f.hit(), event(Activate{}), recent()));
+    check(result.consumed && !result.action && result.focus == f.node("bar-file-menu-item-recent-menu-item-one"),
+          "Activating an open submenu's item must enter it");
+    result = take(bar.dispatch(f.hit(), event(KeyDown{Key::right}), recent()));
+    check(result.consumed && !result.action && result.focus == f.node("bar-file-menu-item-recent-menu-item-one"),
+          "Right on an open submenu's item must enter it");
+    result = take(bar.dispatch(f.hit(), event(KeyDown{Key::up}), recent()));
+    check(!result.consumed && result.action->action == "recent.toggle",
+          "Moving away from an open submenu's item must close it before the movement is routed");
+    f.build({.open = "file"});
+    check(!take(bar.refresh(f.hit())).focus, "A submenu closed by movement leaves focus to the movement");
+    result = take(bar.dispatch(f.hit(), event(Activate{}), f.node("bar-file-menu-item-new")));
+    check(!result.consumed && !result.action, "Commands keep the ordinary activation path");
+    // An accepted command in a submenu closes every menu and returns to the origin.
+    f.build({.open = "file", .submenus = {"recent"}});
+    (void)take(bar.refresh(f.hit()));
+    f.build();
+    check(take(bar.refresh(f.hit())).focus == f.node("editor"), "Closing from a submenu must return to the origin");
+    f.build({.open = "file", .submenus = {"recent"}});
+    (void)take(bar.refresh(f.hit()));
+    result = take(bar.dispatch(f.hit(), event(FocusNext{}), f.node("bar-file-menu-item-recent-menu-item-one")));
+    check(result.dismiss && !result.consumed && result.focus == f.node("bar-file"),
+          "Tab from a submenu must close every menu before it is forwarded");
+}
+
+void submenu_pointer() {
+    Fixture f;
+    MenuBarDispatcher bar("bar");
+    std::chrono::microseconds now{0};
+    const auto event = [&](auto data) { return InputEvent{++now, data}; };
+    const auto hover = [&](std::string_view id) {
+        return take(bar.dispatch(f.hit(), event(PointerMove{{1}, f.center(id)})));
+    };
+    f.build();
+    (void)take(bar.refresh(f.hit()));
+    (void)take(bar.dispatch(f.hit(), event(Cancel{}), f.node("editor")));
+    f.build({.open = "file"});
+    (void)take(bar.refresh(f.hit()));
+    const auto recent = [&] { return f.node("bar-file-menu-item-recent"); };
+    auto result = hover("bar-file-menu-item-recent");
+    check(!result.consumed && result.focus == recent() && result.action->action == "recent.toggle",
+          "Hovering a submenu item must focus it and show its submenu");
+    f.build({.open = "file", .submenus = {"recent"}});
+    check(take(bar.refresh(f.hit())) == MenuBarDispatchResult{}, "A submenu shown by hovering keeps the item's focus");
+    result = hover("bar-file-menu-item-recent");
+    check(result.focus == recent() && !result.action, "Hovering the open submenu's item changes nothing");
+    result = hover("bar-file-menu-item-recent-menu-item-one");
+    check(result.focus == f.node("bar-file-menu-item-recent-menu-item-one") && !result.action,
+          "Hovering a submenu command must focus it");
+    result = hover("bar-file-menu-item-recent-menu-item-more");
+    check(result.action->action == "more.toggle", "Hovering a nested submenu item must show its submenu");
+    f.build({.open = "file", .submenus = {"recent", "more"}});
+    check(!take(bar.refresh(f.hit())).focus, "Nested submenus shown by hovering keep focus");
+    result = hover("bar-file-menu-item-recent");
+    check(result.focus == recent() && result.action->action == "more.toggle",
+          "Hovering back over a submenu item must close the submenus below its own");
+    result = hover("bar-file-menu-item-new");
+    check(result.focus == f.node("bar-file-menu-item-new") && result.action->action == "recent.toggle",
+          "Hovering another command must close the submenu open at its level");
+    f.build({.open = "file", .submenus = {"recent"}});
+    check(!take(bar.refresh(f.hit())).focus, "A submenu closed by hovering keeps the hovered item's focus");
+    f.build({.open = "file", .submenus = {"recent"}, .open_file = false});
+    (void)take(bar.refresh(f.hit()));
+    result = hover("bar-file-menu-item-open");
+    check(!result.focus && result.action->action == "recent.toggle",
+          "Hovering a disabled command must close the submenu at its level without focusing it");
+    f.build({.open = "file", .submenus = {"recent"}});
+    (void)take(bar.refresh(f.hit()));
+    result = take(bar.dispatch(f.hit(), event(PointerDown{{1}, f.center("bar-file-menu-item-recent")})));
+    check(result.consumed && !result.action && !result.dismiss, "A press on an open submenu's item keeps it open");
+    result = take(bar.dispatch(f.hit(), event(PointerDown{{1}, f.center("bar-file-menu-item-recent-menu-item-one")})));
+    check(!result.consumed && !result.dismiss, "A press on a submenu command stays ordinary input");
+    result = take(bar.dispatch(f.hit(), event(PointerDown{{1}, f.center("bar-edit")})));
+    check(result.consumed && result.open == "edit", "A press on another trigger must switch menus");
+    result = take(bar.dispatch(f.hit(), event(PointerDown{{1}, {310, 190}})));
+    check(result.dismiss && result.consumed && result.focus == f.node("editor"),
+          "A press outside every open menu must close them all");
+    f.build({.open = "file"});
+    (void)take(bar.refresh(f.hit()));
+    result = take(bar.dispatch(f.hit(), event(PointerDown{{1}, f.center("bar-file-menu-item-recent")})));
+    check(result.consumed && result.action->action == "recent.toggle", "A press on a submenu item must open it");
+    f.build({.open = "file", .modal = true, .submenus = {"recent"}});
+    check(take(bar.refresh(f.hit())).dismiss, "Submenus behind a Modal must be dismissed");
+    // A host edit that disables an open submenu's item leaves it unusable: refresh dismisses the menus.
+    f.build({.open = "file", .submenus = {"recent"}});
+    (void)take(bar.refresh(f.hit()));
+    find_node(f.document.root, "bar-file-menu-item-recent")->properties["disabled"] = true;
+    f.reload();
+    check(take(bar.refresh(f.hit())).dismiss, "An open submenu whose item became disabled must be dismissed");
+}
+
+void submenu_rejection() {
+    ui::Session session;
+    const auto rejects = [&](std::vector<ui::MenuBarMenu> menus, ui::MenuBarProps props, std::string_view code) {
+        props.node.id = "bar";
+        auto parts = ui::MenuBar("Application", std::move(menus), std::move(props));
+        std::vector<ui::Element> children{std::move(parts.bar)};
+        for (auto& menu : parts.menus) children.push_back(std::move(menu));
+        const auto lowered = session.lower(ui::Column(std::move(children)), actions);
+        return std::any_of(lowered.diagnostics.begin(), lowered.diagnostics.end(),
+                           [&](const Diagnostic& diagnostic) { return diagnostic.code == code; });
+    };
+    const ui::MenuBarMenu file{
+        "file",
+        "File",
+        "file.toggle",
+        {{"new", "New", "new"}, {"recent", "Recent", "recent.toggle", false, {{"one", "One", "one"}}}}};
+    check(!rejects({file}, {.open = "file", .submenus = {"recent"}}, "menu_bar_submenu"), "A valid path is accepted");
+    check(rejects({file}, {.submenus = {"recent"}}, "menu_bar_submenu"), "Submenus need an open menu");
+    check(rejects({file}, {.open = "file", .submenus = {"new"}}, "menu_bar_submenu"),
+          "The path must name submenu items");
+    check(rejects({file}, {.open = "file", .submenus = {"missing"}}, "menu_bar_submenu"),
+          "The path must name items of the open menu");
+    check(rejects({file}, {.open = "file", .submenus = {"recent", "one"}}, "menu_bar_submenu"),
+          "The path cannot continue past a command");
+    auto disabled = file;
+    disabled.items[1].disabled = true;
+    check(rejects({disabled}, {.open = "file", .submenus = {"recent"}}, "menu_bar_submenu"),
+          "A disabled submenu item cannot be open");
+    auto duplicate = file;
+    duplicate.items[1].items.push_back({"one", "Again", "one"});
+    check(rejects({duplicate}, {}, "collection_keys"), "Submenu keys must be unique within their submenu");
+    ui::MenuBarItem deep{"deep", "Deep", "more.toggle", false, {{"one", "One", "one"}}};
+    for (int level = 0; level < 8; ++level) deep = ui::MenuBarItem{"deep", "Deep", "more.toggle", false, {deep}};
+    check(rejects({{"file", "File", "file.toggle", {deep}}}, {}, "menu_bar_depth"), "Submenus are limited to 8 levels");
+
+    Fixture f;
+    f.build({.open = "file", .submenus = {"recent"}});
+    check(validate(f.document, actions).empty(), "A submenu item's expansion state is valid UI JSON");
+    auto malformed = f.document;
+    find_node(malformed.root, "bar-file-menu-item-recent")->events["expand"] = "recent.toggle";
+    check(has(validate(malformed, actions), "collection_event", "/root/children/4/children/3/events/expand"),
+          "Submenu items take no expand binding");
+}
 } // namespace
 
 int main() {
@@ -419,8 +693,12 @@ int main() {
         open_menu();
         dismissal();
         rejection();
-        std::cout << "MenuBar composition, placement, trigger focus, menu switching, dismissal, semantics and "
-                     "rejection checks passed.\n";
+        submenu_composition();
+        submenu_keyboard();
+        submenu_pointer();
+        submenu_rejection();
+        std::cout << "MenuBar composition, placement, trigger focus, menu switching, dismissal, semantics, submenu "
+                     "and rejection checks passed.\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

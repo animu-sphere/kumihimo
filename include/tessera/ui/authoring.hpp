@@ -201,19 +201,30 @@ struct CommandPaletteProps {
     StyleDeclarations active{.background = Color{.88f, .93f, 1, 1}};
 };
 using MenuItem = ListItem;
-// One menu of a MenuBar: its trigger and its single-level commands.
+// One command of a MenuBar menu, or, with `items`, a submenu item that opens a nested menu beside it.
+struct MenuBarItem {
+    std::string key;       // Unique and nonempty within its menu; forms <menu>-item-<key>.
+    std::string label;     // The row's text, which also names its submenu.
+    std::string action;    // The command; for a submenu item, the host opens its submenu, or closes it while open.
+    bool disabled = false; // Disables the row and, for a submenu item, every nested item.
+    std::vector<MenuBarItem> items; // Nonempty makes a submenu item; its submenu is <menu>-item-<key>-menu.
+};
+// One menu of a MenuBar: its trigger and its commands and submenu items.
 struct MenuBarMenu {
     std::string key;    // Unique and nonempty within the bar; forms <id>-<key> and <id>-<key>-menu.
     std::string label;  // The trigger's text, which also names the menu.
     std::string action; // The trigger's activate command: the host opens this menu, or closes it while open.
-    std::vector<MenuItem> items;
+    std::vector<MenuBarItem> items;
     bool disabled = false; // Disables the trigger and every item.
 };
 struct MenuBarProps {
     Props node;                      // Required stable bar ID; generated parts use it as a prefix.
     Props trigger;                   // Classes, styles and source for every trigger; their IDs are generated.
-    Props menu;                      // Classes, styles and source for every menu popup; their IDs are generated.
+    Props menu;                      // Classes, styles and source for every menu and submenu popup.
     std::optional<std::string> open; // The key of the open menu, or nullopt while every menu is closed.
+    // Keys of the open submenu items, outermost first: the first names an item of the open menu and each
+    // later one an item of the submenu before it. Empty while no submenu is open.
+    std::vector<std::string> submenus;
     // Instance style of the open menu's trigger, after its generated layout. Pass {} to style it from a sheet.
     StyleDeclarations open_style{.background = Color{.88f, .93f, 1, 1}};
 };
@@ -517,12 +528,18 @@ Element ContextMenu(std::string label, std::string target, Point position, std::
 // label, whose `expanded` is the menu's open state and whose activate action is the menu's action. `menus`
 // are the root-sibling <id>-<key>-menu popups, one per menu in the same order, each an ordinary Menu named
 // by the trigger label, below its trigger and at least as wide, with <id>-<key>-menu-item-<item> items.
-// Only the menu whose key is `open` is shown, and its trigger takes open_style. Compose `bar` in place,
-// usually first in the window, and `menus` directly under the root after ordinary content. The host owns
-// the open key: a trigger's action opens its menu, closing any other, and closes it while it is open; an
-// accepted item command closes the menu. Route input through MenuBarDispatcher. Rejects an empty menu list,
-// an empty menu, duplicate or empty keys and labels, a missing action and an open key that names no enabled
-// menu.
+// Each menu is followed by its submenus, depth first: a submenu item <menu>-item-<item> is a menu item
+// whose `expanded` is its submenu's open state, ending in a <menu>-arrow-<item> Text, and its submenu is the
+// Menu <menu>-item-<item>-menu named by the item's label, beside the item on its right. Only the menu whose
+// key is `open` and the submenus along `submenus` are shown, and the open trigger takes open_style. Compose
+// `bar` in place, usually first in the window, and `menus` directly under the root after ordinary content.
+// The host owns the open key and the submenu path: a trigger's action opens its menu, closing any other
+// menu and every submenu, and closes it while it is open; a submenu item's action opens its submenu,
+// closing any other at its level and every deeper one, and closes it and every deeper one while it is open;
+// an accepted command closes the menu. Route input through MenuBarDispatcher. Rejects an empty menu list, an
+// empty menu, duplicate or empty keys and labels, a missing action, an open key that names no enabled menu,
+// submenus nested more than 8 levels and a submenu path that does not follow enabled submenu items of the
+// open menu.
 struct MenuBarParts {
     Element bar;
     std::vector<Element> menus;

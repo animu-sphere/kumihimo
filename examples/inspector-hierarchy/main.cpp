@@ -391,18 +391,39 @@ struct History {
 // color panel.
 enum class OpenMenu { none, actions, context, purpose, color, material, bar };
 // The window's menu bar. Each menu lists commands the palette also offers; its key forms the trigger's
-// menubar.<key> command, which opens the menu or closes it while it is open.
+// menubar.<key> command, which opens the menu or closes it while it is open. An entry naming a submenu.<key>
+// command is a submenu item: that command opens its submenu of further commands, or closes it while open.
 struct BarMenu {
     const char* key;
+    const char* label;
+    std::vector<const char*> commands;
+};
+struct BarSubmenu {
+    const char* command; // submenu.<key>
     const char* label;
     std::vector<const char*> commands;
 };
 const std::vector<BarMenu> bar_menus{
     {"edit", "Edit", {"edit.undo", "edit.redo", "hierarchy.select_all", "hierarchy.clear_search"}},
     {"item", "Item", {"item.rename", "item.enabled", "item.shadows", "item.reset", "check.start"}},
-    {"view", "View", {"section.general", "section.display", "dock.reset"}},
+    {"view", "View", {"section.general", "section.display", "submenu.panels", "dock.reset"}},
     {"help", "Help", {"help.items", "help.editing"}},
 };
+const std::vector<BarSubmenu> bar_submenus{
+    {"submenu.panels", "Panels", {"dock.show.hierarchy", "dock.show.inspector"}},
+};
+const BarSubmenu* bar_submenu(std::string_view command) {
+    const auto found = std::find_if(bar_submenus.begin(), bar_submenus.end(),
+                                    [&](const BarSubmenu& submenu) { return submenu.command == command; });
+    return found == bar_submenus.end() ? nullptr : &*found;
+}
+// The key of the bar menu that lists a command.
+std::string bar_menu_of(std::string_view command) {
+    for (const auto& menu : bar_menus)
+        for (const auto* entry : menu.commands)
+            if (entry == command) return menu.key;
+    return {};
+}
 constexpr float menu_bar_height = 28;
 // Check items: host-run work that looks for item settings that are probably mistakes. It first
 // collects the items to check, showing a Spinner while the amount is unknown, then checks one item per
@@ -452,7 +473,8 @@ struct State {
     std::optional<Point> dock_drag;
     std::optional<DockDropTarget> dock_drop;
     OpenMenu menu = OpenMenu::none;
-    std::string bar_menu; // The open menu bar menu's key while `menu` is OpenMenu::bar.
+    std::string bar_menu;    // The open menu bar menu's key while `menu` is OpenMenu::bar.
+    std::string bar_submenu; // The submenu.<key> command of its open submenu, or empty.
     Point position;
     // Presentation of an active Hierarchy drag: the dimmed source row, the pointer for its preview and
     // a valid insertion point.
@@ -711,6 +733,7 @@ ValidationContext action_context(const State& state) {
     context.actions.insert("dock.reset");
     context.actions.insert("palette.search");
     for (const auto& menu : bar_menus) context.actions.insert(std::string("menubar.") + menu.key);
+    for (const auto& submenu : bar_submenus) context.actions.insert(submenu.command);
     for (const auto* action : {"check.start", "check.cancel", "check.close"}) context.actions.insert(action);
     for (const auto& item : state.items) context.actions.insert("select." + item.id);
     for (const auto& [key, label] : sections) context.actions.insert("section." + key);
@@ -750,6 +773,7 @@ const std::map<std::string, CommandText, std::less<>> command_texts{
     {"menubar.item", {"Item menu", "View", "Open or close the menu bar's Item menu."}},
     {"menubar.view", {"View menu", "View", "Open or close the menu bar's View menu."}},
     {"menubar.help", {"Help menu", "View", "Open or close the menu bar's Help menu."}},
+    {"submenu.panels", {"Panels menu", "View", "Open or close the View menu's Panels submenu."}},
     {"dock.reset", {"Reset panel layout", "View", "Put the Hierarchy back beside the Inspector."}},
     {"dock.show.hierarchy", {"Show Hierarchy panel", "View", "Show the Hierarchy tab of its panel group."}},
     {"dock.show.inspector", {"Show Inspector panel", "View", "Show the Inspector tab of its panel group."}},
@@ -1097,11 +1121,21 @@ StyleSheet appearance(const State& state) {
         {StyleSelector::of_class("menu-trigger", {.hover = true}), {.background = Color{.9f, .94f, 1, 1}}});
     sheet.rules.push_back({StyleSelector::of_class("menu-trigger", {.focus = true}),
                            {.outline = Outline{1.5f, 1.f, {.2f, .4f, .85f, 1}}}});
+    const auto bar_row = [&](const std::string& id) {
+        row(id);
+        sheet.rules.push_back({StyleSelector::of_id(id, {.disabled = true}), {.color = Color{.55f, .6f, .68f, 1}}});
+    };
     for (const auto& menu : bar_menus)
         for (const auto* command : menu.commands) {
             const auto id = std::string("menubar-") + menu.key + "-menu-item-" + command;
-            row(id);
-            sheet.rules.push_back({StyleSelector::of_id(id, {.disabled = true}), {.color = Color{.55f, .6f, .68f, 1}}});
+            bar_row(id);
+            // A submenu item's rows share the style; its arrow is muted like other secondary text.
+            if (const auto* submenu = bar_submenu(command)) {
+                sheet.rules.push_back(
+                    {StyleSelector::of_id(std::string("menubar-") + menu.key + "-menu-arrow-" + command),
+                     {.color = Color{.32f, .4f, .54f, 1}}});
+                for (const auto* nested : submenu->commands) bar_row(id + "-menu-item-" + nested);
+            }
         }
     // Palette rows: the active row's fill comes from the palette itself; others show hover feedback and
     // disabled rows dim their label.
@@ -1260,10 +1294,22 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
     // The menu bar spans the top of the window; its menus are the first popup layers.
     std::vector<ui::MenuBarMenu> menus;
     for (const auto& menu : bar_menus) {
-        std::vector<ui::MenuItem> items;
-        for (const auto* command : menu.commands) items.push_back({command, command_texts.at(command).label, command});
+        std::vector<ui::MenuBarItem> items;
+        for (const auto* command : menu.commands) {
+            const auto* submenu = bar_submenu(command);
+            if (!submenu) {
+                items.push_back({command, command_texts.at(command).label, command});
+                continue;
+            }
+            std::vector<ui::MenuBarItem> nested;
+            for (const auto* entry : submenu->commands) nested.push_back({entry, command_texts.at(entry).label, entry});
+            items.push_back({command, submenu->label, command, false, std::move(nested)});
+        }
         menus.push_back({menu.key, menu.label, std::string("menubar.") + menu.key, std::move(items)});
     }
+    const bool bar_open = state.menu == OpenMenu::bar;
+    std::vector<std::string> open_submenus;
+    if (bar_open && !state.bar_submenu.empty()) open_submenus.push_back(state.bar_submenu);
     auto bar = ui::MenuBar("Application menu", std::move(menus),
                            {.node = {.id = "menubar",
                                      .style = {.height = Dimension::points(menu_bar_height),
@@ -1274,7 +1320,8 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
                                                .border_color = Color{.8f, .85f, .93f, 1}}},
                             .trigger = {.classes = {"menu-trigger"}},
                             .menu = {.classes = {"popup"}, .style = {.min_width = 200.f}},
-                            .open = state.menu == OpenMenu::bar ? std::optional(state.bar_menu) : std::nullopt});
+                            .open = bar_open ? std::optional(state.bar_menu) : std::nullopt,
+                            .submenus = std::move(open_submenus)});
     std::vector<ui::Element> layers = std::move(bar.menus);
     layers.push_back(ui::Menu("Item actions", "actions", commands, popup("actions-menu", OpenMenu::actions)));
     layers.push_back(
@@ -1850,6 +1897,16 @@ public:
             const bool open = candidate.menu == OpenMenu::bar && candidate.bar_menu == key;
             candidate.menu = open ? OpenMenu::none : OpenMenu::bar;
             candidate.bar_menu = open ? std::string() : std::string(key);
+            candidate.bar_submenu.clear();
+        } else if (command.starts_with("submenu.")) {
+            // A submenu item opens its submenu, or closes it while it is open. Run elsewhere, such as by an
+            // agent, it first opens the menu that lists it.
+            const auto key = bar_menu_of(command);
+            const bool open =
+                candidate.menu == OpenMenu::bar && candidate.bar_menu == key && candidate.bar_submenu == command;
+            candidate.menu = OpenMenu::bar;
+            candidate.bar_menu = key;
+            candidate.bar_submenu = open ? std::string() : std::string(command);
         } else if (command == "purpose.toggle")
             candidate.menu = candidate.menu == OpenMenu::purpose ? OpenMenu::none : OpenMenu::purpose;
         else if (command == "color.toggle")
@@ -1915,9 +1972,10 @@ public:
         if (command != "edit.undo" && command != "edit.redo") record(state, candidate, command, merge_key(command));
         if (command == "item.rename" || command == "item.enabled") candidate.menu = OpenMenu::none;
         // A command run from a menu bar menu closes it; refresh then returns focus to where it was.
-        if (candidate.menu == OpenMenu::bar && !command.starts_with("menubar.")) {
+        if (candidate.menu == OpenMenu::bar && !command.starts_with("menubar.") && !command.starts_with("submenu.")) {
             candidate.menu = OpenMenu::none;
             candidate.bar_menu.clear();
+            candidate.bar_submenu.clear();
         }
         // Every command other than its own query runs from the palette's rows, and closes it.
         const bool from_palette = state.palette && command != "palette.search";
@@ -6016,6 +6074,39 @@ void menu_bar_smoke() {
     input(PointerUp{{1}, outside}, CommandSource::pointer);
     require(app.state.menu == OpenMenu::none && app.executions == before + 2 && focused("hierarchy-item-cube"),
             "An outside press must close without clicking through to Reset");
+
+    // Submenus: View > Panels opens beside its item on hover, Right or Activate, and Left or Escape closes it.
+    const std::string panels = "menubar-view-menu-item-submenu.panels";
+    const auto submenu_open = [&] {
+        return open("view") && app.state.bar_submenu == "submenu.panels" && app.observed(panels).expanded == true;
+    };
+    click("menubar-view");
+    input(PointerMove{{1}, app.view.center(panels)}, CommandSource::pointer);
+    const auto item = app.view.box(panels).border_box;
+    require(submenu_open() && focused(panels) && app.observed(panels + "-menu").name == "Panels" &&
+                app.observed(panels).name == "Panels" &&
+                app.view.box(panels + "-menu").border_box.origin ==
+                    Point{item.origin.x + item.size.width, item.origin.y},
+            "Hovering Panels must show its submenu beside it and keep focus on the item");
+    input(PointerMove{{1}, app.view.center("menubar-view-menu-item-dock.reset")}, CommandSource::pointer);
+    require(open("view") && !submenu_open() && focused(panels),
+            "Hovering the disabled Reset panel layout must close the submenu without taking focus");
+    input(KeyDown{Key::right});
+    require(submenu_open() && focused(panels + "-menu-item-dock.show.hierarchy"),
+            "Right must open Panels at its first command");
+    input(KeyDown{Key::left});
+    require(open("view") && !submenu_open() && focused(panels), "Left must close the submenu back to its item");
+    input(Activate{});
+    require(submenu_open() && focused(panels + "-menu-item-dock.show.hierarchy"), "Activate must open Panels");
+    input(KeyDown{Key::escape});
+    require(open("view") && !submenu_open() && focused(panels), "Escape must close only the submenu");
+    input(KeyDown{Key::right});
+    input(KeyDown{Key::down});
+    const auto runs = app.executions;
+    input(Activate{});
+    require(app.state.menu == OpenMenu::none && app.state.bar_submenu.empty() && focused("hierarchy-item-cube") &&
+                app.executions == runs + 1,
+            "A submenu command must run once, close every menu and return focus to the Hierarchy row");
     input(KeyDown{Key::p, {.shift = true, .control = true}});
     require(app.state.palette, "The palette must open once the menu is closed");
     require(!app.observed("menubar-edit").enabled, "The palette's Modal must block the menu bar");
@@ -6029,7 +6120,7 @@ void menu_bar_smoke() {
     app.resize({492, 360});
     require(app.view.box("menubar").border_box.size.width == 492 && app.view.reachable("menubar-help").x < 492,
             "Every trigger must stay reachable in the smallest window");
-    std::cout << "Inspector menu bar: projection, F10, triggers, switching, commands, dismissal, pointer and "
+    std::cout << "Inspector menu bar: projection, F10, triggers, switching, commands, dismissal, pointer, submenu and "
                  "narrow window passed.\n";
 }
 void placement_smoke() {
@@ -7259,6 +7350,17 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
          recorder.input(KeyDown{Key::right});
          recorder.input(KeyDown{Key::down});
          recorder.input(KeyDown{Key::down});
+     }},
+    {"submenu",
+     "View > Panels submenu opened with F10, Right, Right, Down, Down, Down and Right, Show Hierarchy panel focused",
+     [](App&, SnapshotRecorder& recorder) {
+         recorder.input(KeyDown{Key::f10});
+         recorder.input(KeyDown{Key::right});
+         recorder.input(KeyDown{Key::right});
+         recorder.input(KeyDown{Key::down});
+         recorder.input(KeyDown{Key::down});
+         recorder.input(KeyDown{Key::down});
+         recorder.input(KeyDown{Key::right});
      }},
     {"display", "Display section tab with the Visibility choices",
      [](App& app, SnapshotRecorder&) { app.action("sections-tab-display"); }},

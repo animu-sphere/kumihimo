@@ -6,6 +6,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <set>
 #include <type_traits>
 #include <utility>
 
@@ -186,6 +187,9 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
     std::vector<std::pair<std::string, std::string>> references;
     std::vector<std::pair<std::string, std::string>> anchors;
     std::vector<std::string> popups;
+    // Menu popups, and the menu items with expansion state directly inside them: a submenu anchors to one.
+    std::set<std::string> menu_popups;
+    std::set<std::string> submenu_items;
     std::size_t modal_count = 0;
     struct TreeEntry {
         const UiNode* node;
@@ -259,6 +263,7 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
                 anchors.emplace_back(*anchor, path);
             }
             popups.push_back(path);
+            if (detail::collection_role(node) == "menu") menu_popups.insert(path);
             if (depth != 2)
                 error("popup_parent", path, "Place popups directly under the document root, after ordinary content.");
         }
@@ -411,6 +416,8 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
         check_tabs_toolbar(node, path, role, parent_role, toolbars > 0, errors);
         if (role == "menu" && (!node.id || !node.properties.contains(property_names::popup_anchor)))
             error("menu_popup", path, "Give the root-sibling Menu a stable ID and popup_anchor.");
+        if (role == "menu_item" && parent_role == "menu" && node.properties.contains(property_names::expanded))
+            submenu_items.insert(path);
         if (((parent_role == "menu" && role != "menu_item") || parent_role == "menu_item") &&
             (node.kind != NodeKind::text || !node.events.empty() || marked(property_names::focusable)))
             error("menu_child", path,
@@ -431,10 +438,12 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
         const auto* edit = effective_property(node, property_names::edit_role);
         const bool editable_combobox =
             edit && std::get_if<std::string>(edit) && std::get<std::string>(*edit) == "combobox";
-        if (node.properties.contains(property_names::expanded) && role != "tree_item" && role != "combobox" &&
-            role != "color_picker" && !editable_combobox && !disclosure)
+        // A menu item with expansion state opens a submenu.
+        if (node.properties.contains(property_names::expanded) && role != "tree_item" && role != "menu_item" &&
+            role != "combobox" && role != "color_picker" && !editable_combobox && !disclosure)
             error("collection_state", path + "/properties/expanded",
-                  "Only tree items, comboboxes, color pickers and disclosure buttons have expansion state.");
+                  "Only tree items, submenu items, comboboxes, color pickers and disclosure buttons have expansion "
+                  "state.");
         // A multiselectable list or tree may select any number of its items.
         if (const auto found = node.properties.find(property_names::multiselectable);
             found != node.properties.end() && role != "list" && role != "tree")
@@ -550,13 +559,22 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
                   "Place ordinary content before all root popup children so paint and hit order agree.");
         popup_seen = popup_seen || popup;
     }
+    // The root child index of a layer path /root/children/<n>.
+    const auto layer_index = [](std::string_view path) {
+        return std::stoul(std::string(path.substr(std::string_view("/root/children/").size())));
+    };
     for (const auto& [anchor, path] : anchors) {
         const auto target = ids.find(anchor);
         if (target == ids.end()) continue; // An unmounted anchor suppresses its popup during layout.
         for (const auto& popup : popups) {
+            // A submenu anchors to a submenu item of an earlier menu popup, which is placed before it.
+            if (target->second.starts_with(popup + "/") && menu_popups.contains(path) && menu_popups.contains(popup) &&
+                submenu_items.contains(target->second) && layer_index(popup) < layer_index(path))
+                continue;
             if (target->second == popup || target->second.starts_with(popup + "/"))
                 error("popup_anchor", path + "/properties/popup_anchor",
-                      "Anchor to ordinary content, not a popup/modal layer or its descendants.");
+                      "Anchor to ordinary content or a submenu item of an earlier Menu, not a popup/modal layer or "
+                      "its other descendants.");
         }
     }
     return errors;

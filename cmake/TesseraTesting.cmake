@@ -120,7 +120,7 @@ if(TESSERA_BUILD_EXAMPLES)
     tessera_add_check(grid_inspector tessera_grid_inspector smoke)
     tessera_add_check(inspector_hierarchy tessera_inspector_hierarchy smoke)
     # Names match the Inspector's snapshot scenario table, which rejects unknown ones.
-    foreach(scenario IN ITEMS initial edit-name ime search palette menu-bar display material row-drag color-drag dock-drag docked tabbed check-collecting check check-done narrow)
+    foreach(scenario IN ITEMS initial edit-name ime search palette menu-bar submenu display material row-drag color-drag dock-drag docked tabbed check-collecting check check-done narrow)
         tessera_add_check(inspector_hierarchy_snapshot.${scenario} tessera_inspector_hierarchy smoke
             --snapshot ${scenario} ${CMAKE_CURRENT_BINARY_DIR}/inspector-snapshots/${scenario})
         tessera_add_check(inspector_hierarchy_capabilities.${scenario} tessera_inspector_hierarchy smoke

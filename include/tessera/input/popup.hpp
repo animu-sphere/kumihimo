@@ -51,32 +51,44 @@ private:
 };
 
 struct MenuBarDispatchResult {
-    bool dismiss = false; // Host closes the open menu and publishes the closed view.
+    bool dismiss = false; // Host closes the open menu and its submenus, and publishes the closed view.
     bool consumed = false;
     std::optional<NodeHandle> focus;     // Apply through FocusDispatcher in this snapshot.
     std::optional<std::string> open;     // Host opens this menu, closing any other: execute `action`.
-    std::optional<ActionRequest> action; // The activate action of the `open` menu's trigger.
+    // The activate action of the `open` menu's trigger or, without `open`, of a submenu item: execute it to
+    // open that item's submenu, or to close it while it is open.
+    std::optional<ActionRequest> action;
     bool operator==(const MenuBarDispatchResult&) const = default;
 };
 
 // One MenuBar, identified by its bar's stable author ID; menu <key> has the trigger <id>-<key> and the
-// popup <id>-<key>-menu. Refresh on every accepted snapshot, including closed ones, and dispatch before
-// ordinary pointer/focus routing, passing current-snapshot focus. The dispatcher remembers the last
-// focused control outside the bar and its menus that has an author ID, its origin.
+// popup <id>-<key>-menu, and a submenu item <menu>-item-<item> has the popup <menu>-item-<item>-menu.
+// Refresh on every accepted snapshot, including closed ones, and dispatch before ordinary pointer/focus
+// routing, passing current-snapshot focus. The dispatcher remembers the last focused control outside the bar
+// and its menus that has an author ID, its origin.
 // - Refresh: opening a menu, or switching to another, requests its first eligible item's focus. Closing
-//   requests the origin's focus, or the trigger's when the origin is gone or after Escape. An open menu
-//   whose trigger became ineligible, or a bar that vanished while open, returns dismissal.
+//   requests the origin's focus, or the trigger's when the origin is gone or after Escape. A submenu opened
+//   from the keyboard requests its first eligible item's focus, and closing one from the keyboard requests
+//   its item's; submenus opened or closed by the pointer keep the hovered item's focus. An open menu whose
+//   trigger became ineligible, an open submenu whose item or popup became ineligible, or a bar that
+//   vanished while open, returns dismissal.
 // - Closed: nonrepeating unmodified F10 focuses the first eligible trigger, or returns to the origin from
 //   the bar. On a focused trigger, Down (key or Navigate) returns `open` for it; Escape and Cancel return
 //   to the origin. Left/Right, Home/End and Tab move as in a toolbar; Enter, Space and Activate request the
 //   trigger's ordinary command, and so does a press on a trigger.
-// - Open: Left/Right (keys or Navigate) on the open menu or a trigger return the previous or next eligible
-//   menu as `open`, wrapping. Hovering another eligible trigger, or a primary press on it, returns it as
-//   `open`; hovering an item requests its focus. Escape and Cancel return consumed dismissal with the
-//   trigger's focus. A press on the open trigger, a press outside the bar and the menu, and F10 return
-//   consumed dismissal with the origin's focus. Tab/Shift-Tab, FocusNext and FocusPrevious return
-//   unconsumed dismissal with the trigger's focus: publish the closed view, then forward the command.
-//   Up/Down, Home/End and item activation stay on the ordinary path; close after an accepted command.
+// - Open: Right and Activate on a submenu item return its `action` to open its submenu, or focus its first
+//   item while it is open. Left in a submenu returns the action that closes it. Otherwise Left/Right (keys
+//   or Navigate) on the open menu, its submenus or a trigger return the previous or next eligible menu as
+//   `open`, wrapping. Hovering another eligible trigger, or a primary press on it, returns it as `open`.
+//   Hovering an item requests its focus and returns the action that shows its submenu, or closes the
+//   submenu open at its level; a primary press on a submenu item opens its submenu and is consumed.
+//   Escape and Cancel close the innermost submenu, or return consumed dismissal with the trigger's focus.
+//   A press on the open trigger, a press outside the bar and the open menus, and F10 return consumed
+//   dismissal with the origin's focus. Tab/Shift-Tab, FocusNext and FocusPrevious return unconsumed
+//   dismissal with the trigger's focus: publish the closed view, then forward the command. Up/Down and
+//   Home/End stay on the ordinary path; beside an open submenu they first return its unconsumed closing
+//   action: run it, then forward the movement. Command activation stays on the ordinary path; close after
+//   an accepted command.
 class MenuBarDispatcher final {
 public:
     explicit MenuBarDispatcher(std::string id) : id_(std::move(id)) {}
@@ -88,8 +100,10 @@ private:
     MenuBarDispatchResult update(const HitTestInput&);
     std::string id_;
     std::optional<std::string> open_;   // Key of the menu shown in the last accepted snapshot.
+    std::vector<std::string> path_;     // Item keys of its open submenus, outermost first.
     std::optional<std::string> origin_; // Author ID of the last focused control outside the bar.
     bool to_trigger_ = false;           // The next closure focuses the trigger instead of the origin.
+    bool quiet_ = false;                // The pointer requested the next submenu change: keep focus.
     bool present_ = false;              // The bar was in the last accepted snapshot.
     std::optional<std::chrono::microseconds> timestamp_;
 };

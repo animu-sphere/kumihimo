@@ -310,6 +310,54 @@ std::optional<Direction> arrow(const InputEvent& event) {
     }
 }
 
+// The submenu items of a shown menu popup: its <popup>-item-<key> menu items with expansion state, each
+// opening the popup <popup>-item-<key>-menu.
+std::vector<BarMenu> submenu_items(const HitTestInput& input, const detail::Targeting& targeting, NodeHandle popup) {
+    std::vector<BarMenu> items;
+    const auto& owner = input.tree->get(popup)->id;
+    if (!owner) return items;
+    const auto prefix = *owner + "-item-";
+    for (const auto child : input.tree->children(popup)) {
+        const auto& node = *input.tree->get(child);
+        const auto found = node.properties.find(property_names::expanded);
+        if (detail::collection_role(node) != "menu_item" || !node.id || !node.id->starts_with(prefix) ||
+            found == node.properties.end())
+            continue;
+        BarMenu item{node.id->substr(prefix.size()), child, input.tree->find(*node.id + "-menu")};
+        const auto at = targeting.box(child);
+        item.usable = at != no_layout_parent && targeting.focusable(at) && node.events.contains("activate");
+        item.expanded = std::get<bool>(found->second);
+        item.shown = item.menu && targeting.box(*item.menu) != no_layout_parent && targeting.eligible(*item.menu) &&
+                     detail::popup_anchor_box(*input.tree, *input.layout, *input.tree->get(*item.menu));
+        items.push_back(std::move(item));
+    }
+    return items;
+}
+
+// The open submenus below a shown bar menu, outermost first. `broken` reports a submenu item that presents
+// its submenu as open although the item or the submenu can no longer be used.
+struct Submenus {
+    std::vector<BarMenu> path;
+    bool broken = false;
+};
+Submenus open_submenus(const HitTestInput& input, const detail::Targeting& targeting, NodeHandle menu) {
+    Submenus open;
+    for (auto popup = menu; open.path.size() < max_document_depth;) {
+        std::optional<BarMenu> next;
+        for (auto& item : submenu_items(input, targeting, popup)) {
+            if (!item.expanded) continue;
+            if (!next && item.shown && item.usable)
+                next = std::move(item);
+            else
+                open.broken = true;
+        }
+        if (!next) break;
+        popup = *next->menu;
+        open.path.push_back(std::move(*next));
+    }
+    return open;
+}
+
 } // namespace
 
 MenuBarDispatchResult MenuBarDispatcher::update(const HitTestInput& input) {
@@ -326,10 +374,15 @@ MenuBarDispatchResult MenuBarDispatcher::update(const HitTestInput& input) {
     }
     if (!bar && present_ && open_) result.dismiss = true;
     present_ = bar.has_value();
+    const auto menu =
+        std::find_if(menus.begin(), menus.end(), [&](const BarMenu& entry) { return entry.key == shown; });
+    Submenus submenus;
+    if (shown) submenus = open_submenus(input, targeting, *menu->menu);
+    if (submenus.broken) result.dismiss = true; // An open submenu's item or popup can no longer be used.
+    std::vector<std::string> path;
+    for (const auto& item : submenus.path) path.push_back(item.key);
     if (shown != open_) {
         if (shown) {
-            const auto menu =
-                std::find_if(menus.begin(), menus.end(), [&](const BarMenu& entry) { return entry.key == *shown; });
             result.focus = first_focusable(input, targeting, *menu->menu);
         } else {
             const auto trigger = focusable_id(input, targeting, id_ + "-" + *open_);
@@ -337,8 +390,22 @@ MenuBarDispatchResult MenuBarDispatcher::update(const HitTestInput& input) {
             result.focus = to_trigger_ ? (trigger ? trigger : origin) : (origin ? origin : trigger);
         }
         to_trigger_ = false;
+        quiet_ = false;
+    } else if (shown && path != path_) {
+        // Opening a submenu from the keyboard focuses its first item; closing one focuses its item. A change
+        // the pointer requested keeps the focus that hovering gave.
+        std::size_t common = 0;
+        while (common < path.size() && common < path_.size() && path[common] == path_[common]) ++common;
+        if (!quiet_ && path.size() > common) {
+            result.focus = first_focusable(input, targeting, *submenus.path.back().menu);
+        } else if (!quiet_) {
+            const auto popup = common == 0 ? *menu->menu : *submenus.path[common - 1].menu;
+            result.focus = focusable_id(input, targeting, *input.tree->get(popup)->id + "-item-" + path_[common]);
+        }
+        quiet_ = false;
     }
     open_ = shown;
+    path_ = std::move(path);
     return result;
 }
 
@@ -363,8 +430,19 @@ Result<MenuBarDispatchResult> MenuBarDispatcher::dispatch(const HitTestInput& in
     const auto menus = bar_menus(input, targeting, id_, *bar);
     const auto open =
         std::find_if(menus.begin(), menus.end(), [&](const BarMenu& entry) { return entry.key == open_; });
+    // The open menu's popups by level: the bar menu, then each open submenu.
+    const auto submenus = open == menus.end() ? Submenus{} : open_submenus(input, targeting, *open->menu);
+    std::vector<NodeHandle> levels;
+    if (open != menus.end()) levels.push_back(*open->menu);
+    for (const auto& item : submenus.path) levels.push_back(*item.menu);
+    // The deepest open level holding a node.
+    const auto level_of = [&](std::optional<NodeHandle> node) -> std::optional<std::size_t> {
+        for (std::size_t at = levels.size(); node && at-- > 0;)
+            if (descendant(input, *node, levels[at])) return at;
+        return std::nullopt;
+    };
     const auto inside = [&](std::optional<NodeHandle> node) {
-        return node && (descendant(input, *node, *bar) ||
+        return node && (descendant(input, *node, *bar) || level_of(node) ||
                         std::any_of(menus.begin(), menus.end(),
                                     [&](const BarMenu& m) { return m.menu && descendant(input, *node, *m.menu); }));
     };
@@ -403,20 +481,53 @@ Result<MenuBarDispatchResult> MenuBarDispatcher::dispatch(const HitTestInput& in
         return {result, {}};
     }
     // A menu is open.
-    const auto menu = *open->menu;
+    quiet_ = false;
     const auto dismiss = [&](bool to_trigger) {
         result.dismiss = result.consumed = true;
         to_trigger_ = to_trigger;
         result.focus = to_trigger || !origin ? std::optional(open->trigger) : origin;
     };
+    // Requests a submenu item's action, which opens its submenu or closes it while open. A request the pointer
+    // makes keeps the focus hovering gave once the host publishes it.
+    const auto toggle = [&](const BarMenu& item, bool pointer) {
+        result.action = ActionRequest{"activate", input.tree->get(item.trigger)->events.at("activate"), item.trigger};
+        quiet_ = pointer;
+    };
+    // The usable submenu item that is `node`, at the given level.
+    const auto submenu_item = [&](std::optional<NodeHandle> node, std::size_t level) -> std::optional<BarMenu> {
+        for (auto& item : submenu_items(input, targeting, levels[level]))
+            if (node && item.trigger == *node && item.usable) return item;
+        return std::nullopt;
+    };
+    const auto level = level_of(focused);
+    const auto focused_submenu = level ? submenu_item(focused, *level) : std::nullopt;
+    const bool vertical = direction == Direction::up || direction == Direction::down ||
+                          (key && (key->key == Key::home || key->key == Key::end) && key->modifiers == Modifiers{});
     if (cancel(event)) {
-        dismiss(true);
+        // Escape closes the innermost submenu first, then the menu.
+        if (!submenus.path.empty()) {
+            result.consumed = true;
+            toggle(submenus.path.back(), false);
+        } else {
+            dismiss(true);
+        }
     } else if (f10) {
         dismiss(false);
     } else if (sequential(event)) {
         dismiss(true);
         // Publish the closed view before forwarding the sequential focus command.
         result.consumed = false;
+    } else if (direction == Direction::right && focused_submenu) {
+        // Right on a submenu item opens its submenu, or enters it while open.
+        result.consumed = true;
+        if (focused_submenu->expanded)
+            result.focus = first_focusable(input, targeting, *focused_submenu->menu);
+        else
+            toggle(*focused_submenu, false);
+    } else if (direction == Direction::left && level && *level > 0) {
+        // Left in a submenu closes it.
+        result.consumed = true;
+        toggle(submenus.path[*level - 1], false);
     } else if ((direction == Direction::left || direction == Direction::right) && (!focused || inside(focused))) {
         result.consumed = true;
         const auto at = static_cast<std::size_t>(open - menus.begin());
@@ -428,21 +539,66 @@ Result<MenuBarDispatchResult> MenuBarDispatcher::dispatch(const HitTestInput& in
                 break;
             }
         }
+    } else if (vertical && level && submenus.path.size() > *level) {
+        // Moving within a level closes the submenu open beside it; the host publishes the closed view first,
+        // then routes the movement.
+        toggle(submenus.path[*level], true);
+    } else if (std::holds_alternative<Activate>(event.data) && focused_submenu) {
+        // Activating a submenu item opens its submenu, or enters it while open.
+        result.consumed = true;
+        if (focused_submenu->expanded)
+            result.focus = first_focusable(input, targeting, *focused_submenu->menu);
+        else
+            toggle(*focused_submenu, false);
     } else if (const auto* press = std::get_if<PointerDown>(&event.data)) {
         const auto hit = targeting.hit(press->position);
         const auto trigger = trigger_at(hit);
-        if (trigger == open)
+        const auto at = level_of(hit);
+        if (trigger == open) {
             dismiss(false);
-        else if (trigger != menus.end() && press->button == PointerButton::primary) {
+        } else if (trigger != menus.end() && press->button == PointerButton::primary) {
             result.consumed = true;
             request(*trigger);
-        } else if (!hit || !descendant(input, *hit, menu))
+        } else if (!at) {
             dismiss(false);
+        } else if (const auto item = submenu_item(targeting.binding_owner(hit), *at);
+                   item && press->button == PointerButton::primary) {
+            // A press on a submenu item opens its submenu and keeps it open.
+            result.consumed = true;
+            if (!item->expanded) toggle(*item, true);
+        }
     } else if (const auto* move = std::get_if<PointerMove>(&event.data)) {
-        if (const auto trigger = trigger_at(targeting.hit(move->position)); trigger != menus.end() && trigger != open)
+        if (const auto trigger = trigger_at(targeting.hit(move->position)); trigger != menus.end() && trigger != open) {
             request(*trigger);
-        else if (const auto item = hovered_item(input, event, menu, "menu_item"))
-            result.focus = item;
+        } else {
+            const auto hit = targeting.hit(move->position);
+            for (std::size_t at = levels.size(); at-- > 0;) {
+                if (!hit || !descendant(input, *hit, levels[at])) continue;
+                // The row under the pointer, eligible or not: hit testing skips disabled rows.
+                std::optional<NodeHandle> row;
+                for (const auto child : input.tree->children(levels[at])) {
+                    const auto box = targeting.box(child);
+                    if (detail::collection_role(*input.tree->get(child)) != "menu_item" || box == no_layout_parent)
+                        continue;
+                    const auto& placed = input.layout->boxes[box];
+                    if (placed.visible && detail::inside(placed.border_box, move->position) &&
+                        (!placed.clip || detail::inside(*placed.clip, move->position)))
+                        row = child;
+                }
+                if (!row) break;
+                result.focus = hovered_item(input, event, levels[at], "menu_item");
+                // Hovering a row shows its submenu, if it has one, and closes every other at and below its level;
+                // a disabled row closes the submenu at its level without taking focus.
+                const auto item = submenu_item(row, at);
+                if (item && !item->expanded)
+                    toggle(*item, true);
+                else if (item && submenus.path.size() > at + 1)
+                    toggle(submenus.path[at + 1], true);
+                else if (!item && submenus.path.size() > at)
+                    toggle(submenus.path[at], true);
+                break;
+            }
+        }
     }
     return {result, {}};
 }
