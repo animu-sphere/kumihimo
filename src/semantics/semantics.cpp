@@ -96,6 +96,8 @@ public:
                 role = SemanticRole::toolbar;
             else if (collection == "menu_bar")
                 role = SemanticRole::menu_bar;
+            else if (collection == "status_bar")
+                role = SemanticRole::status_bar;
             else if (collection == "combobox")
                 role = SemanticRole::combobox;
             else if (collection == "listbox")
@@ -260,7 +262,8 @@ Result<SemanticTree> build_semantic_tree(const SemanticInput& input) {
              entry.role == SemanticRole::group || entry.role == SemanticRole::color_picker ||
              entry.role == SemanticRole::text_editor || entry.role == SemanticRole::search_input ||
              entry.role == SemanticRole::progress_bar || entry.role == SemanticRole::menu_bar ||
-             entry.role == SemanticRole::status || entry.role == SemanticRole::alert) &&
+             entry.role == SemanticRole::status || entry.role == SemanticRole::alert ||
+             entry.role == SemanticRole::status_bar) &&
             !static_separator && entry.name.empty())
             warnings.push_back({"missing_name",
                                 Severity::warning,

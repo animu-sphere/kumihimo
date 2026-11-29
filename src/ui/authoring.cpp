@@ -2405,6 +2405,67 @@ Element ToastStack(std::vector<Toast> toasts, ToastStackProps props) {
     return Element(std::move(data));
 }
 
+Element StatusBar(std::string label, std::vector<StatusItem> items, StatusBarProps props) {
+    auto data = std::make_shared<detail::ElementData>();
+    const auto prefix = props.node.id.value_or("");
+    const auto source = props.node.source;
+    auto error = [&](const char* code, const char* message) {
+        data->diagnostics.push_back({code, Severity::error, {}, message});
+    };
+    if (prefix.empty()) error("status_bar_id", "Give the StatusBar a stable nonempty author ID.");
+    if (label.empty()) error("status_bar_label", "Give the StatusBar a nonempty label.");
+    if (props.item.id) error("status_item_id", "Leave the item ID unset; it is always generated.");
+    if (items.size() > max_document_nodes) error("status_bar_limit", "Keep the status items within document limits.");
+    // The generated parts' suffixes are reserved, so no item ID can repeat one of them.
+    std::set<std::string, std::less<>> keys{"title", "leading", "trailing"};
+    std::vector<Element> leading, trailing;
+    for (std::size_t i = 0; i < items.size() && i < max_document_nodes; ++i) {
+        auto& item = items[i];
+        if (item.key.empty() || !keys.insert(item.key).second)
+            error("status_item_keys", "Supply unique nonempty item keys other than title, leading and trailing.");
+        if (item.text.empty()) error("status_item_text", "Give each status item nonempty text.");
+        if (item.placement != StatusPlacement::leading && item.placement != StatusPlacement::trailing)
+            error("status_item_placement", "Place each status item at the leading or trailing end.");
+        auto text = props.item;
+        text.id = prefix + "-" + item.key;
+        if (!text.source) text.source = source;
+        // Items keep their width and never wrap; the leading Row clips them instead.
+        if (!text.style.shrink) text.style.shrink = 0.f;
+        (item.placement == StatusPlacement::trailing ? trailing : leading)
+            .push_back(Text(std::move(item.text), std::move(text)));
+    }
+    auto part = [&](const char* suffix, StyleDeclarations style) {
+        return Props{.id = prefix + suffix, .style = std::move(style), .source = source};
+    };
+    Props title = part("-title", {.display = Display::none});
+    data->children.push_back(Text(std::move(label), std::move(title)));
+    data->children.push_back(Row(std::move(leading), part("-leading", {.align = Align::center,
+                                                                       .overflow = Overflow::clip,
+                                                                       .min_width = 0.f,
+                                                                       .gap = 16.f,
+                                                                       .grow = 1.f,
+                                                                       .shrink = 1.f})));
+    data->children.push_back(
+        Row(std::move(trailing), part("-trailing", {.align = Align::center, .gap = 16.f, .shrink = 0.f})));
+    data->props = std::move(props.node);
+    auto& style = data->props.style;
+    style.direction = FlexDirection::row;
+    if (!style.align) style.align = Align::center;
+    if (!style.overflow) style.overflow = Overflow::clip;
+    if (!style.height) style.height = Dimension::points(24);
+    if (!style.shrink) style.shrink = 0.f;
+    if (!style.border) style.border = Edges{1, 0, 0, 0};
+    if (!style.padding) style.padding = Edges{0, 8, 0, 8};
+    if (!style.gap) style.gap = 16.f;
+    if (!style.background) style.background = Color{.97f, .98f, 1, 1};
+    if (!style.border_color) style.border_color = Color{.8f, .84f, .9f, 1};
+    if (!style.text.size) style.text.size = 12.f;
+    if (!style.text.line_height) style.text.line_height = std::optional<float>{16.f};
+    data->properties[std::string(property_names::collection_role)] = std::string("status_bar");
+    data->properties[std::string(property_names::labelled_by)] = NodeReference{prefix + "-title"};
+    return Element(std::move(data));
+}
+
 namespace {
 std::vector<Diagnostic> split_limits_errors(SplitPaneLimits limits) {
     if (!std::isfinite(limits.minimum_first) || limits.minimum_first < 0 || !std::isfinite(limits.minimum_second) ||

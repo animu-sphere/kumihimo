@@ -149,6 +149,19 @@ struct ToastStackProps {
 // none for warning and error, which stay until the host dismisses or replaces them. Tessera reads no clock.
 inline constexpr double toast_seconds = 5;
 std::optional<double> toast_duration(ToastSeverity);
+// Which end of a StatusBar an item sits at: leading items follow one another from the left edge and give way
+// first when the bar is too narrow; trailing items keep the right edge.
+enum class StatusPlacement : std::uint8_t { leading, trailing };
+// One piece of application state a StatusBar shows, such as "3 items selected".
+struct StatusItem {
+    std::string key;  // Unique and nonempty within the bar, other than title, leading and trailing; forms <bar>-<key>.
+    std::string text; // Nonempty; say what it reports, such as "17 items", not only a bare number.
+    StatusPlacement placement = StatusPlacement::leading;
+};
+struct StatusBarProps {
+    Props node; // Required stable ID; generated parts use it as a prefix.
+    Props item; // Classes, styles and source for every item Text; IDs are generated.
+};
 // Clamp a finite normalized position to [0,1], then round to the nearest stop
 // (ties toward maximum). Invalid ranges/positions return actionable diagnostics.
 Result<int> slider_value_at(SliderRange, double position);
@@ -435,6 +448,7 @@ private:
     friend Element ProgressBar(std::string, std::optional<double>, ProgressBarProps);
     friend Element Spinner(std::string, std::uint32_t, SpinnerProps);
     friend Element ToastStack(std::vector<Toast>, ToastStackProps);
+    friend Element StatusBar(std::string, std::vector<StatusItem>, StatusBarProps);
     friend Element HorizontalSplitPane(Element, Element, float, std::string, SplitPaneProps);
     friend Element VerticalSplitPane(Element, Element, float, std::string, SplitPaneProps);
     friend Element DockSpace(std::string, const DockLayout&, std::vector<DockPanel>, DockSpaceProps);
@@ -791,6 +805,13 @@ Element Spinner(std::string label, std::uint32_t step, SpinnerProps = {});
 // named by its hidden <id>-<key>-dismiss-label Text, Dismiss. The
 // host owns the list, its order, expiry and every command; toasts take no focus by themselves.
 Element ToastStack(std::vector<Toast> toasts, ToastStackProps = {});
+// Controlled application state along the bottom of a window: a 24-unit Row <id> with a top border, projected as
+// a status_bar named by the display-none <id>-title Text. It holds the clipping <id>-leading Row, which takes the
+// remaining width, and the <id>-trailing Row at the right edge; each holds its items' <id>-<key> Texts in order,
+// 16 units apart, and each item is a text entry. Items never wrap: in a narrow bar the leading Row clips its end.
+// Compose it as the root Column's last ordinary child, below the content it reports on. The host owns every
+// item and recomposes when the state it reports changes; the bar takes no focus and has no actions.
+Element StatusBar(std::string label, std::vector<StatusItem> items, StatusBarProps = {});
 // Controlled first-pane border-box size in logical units. Flex clamps it to the
 // parent; the host retains the resolved size and routes adjustment commands.
 // Horizontal places panes left/right; Vertical places them top/bottom. Nest to

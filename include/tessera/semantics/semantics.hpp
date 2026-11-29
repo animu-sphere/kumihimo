@@ -49,6 +49,7 @@ enum class SemanticRole : std::uint8_t {
     menu_bar,     // A Box with collection_role=menu_bar holding menu triggers: buttons with `expanded`.
     status,       // A Box with live_region=status: a polite notice, such as an operation's result.
     alert,        // A Box with live_region=alert: an assertive notice, such as an error.
+    status_bar,   // A Box with collection_role=status_bar: an application's state along the bottom of its window.
 };
 enum class NameSource : std::uint8_t { none, relationship, content };
 
