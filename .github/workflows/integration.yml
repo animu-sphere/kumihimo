@@ -34,7 +34,8 @@ jobs:
       - name: Check release metadata
         run: cmake -P cmake/release.cmake
       - name: Configure, build and test full core
-        run: ./scripts/measure-core-ci.ps1 -BuildDirectory build -Configuration ${{ matrix.config }} -Suite full
+        # Every registered check except the source imports, which run below.
+        run: ./scripts/measure-core-ci.ps1 -BuildDirectory build -Configuration ${{ matrix.config }} -Suite integration
       - name: Upload measurements and failures
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -45,6 +46,47 @@ jobs:
             build/ci-*/**
             build/CMakeCache.txt
             build/Testing/Temporary/*.log
+
+  # Each independent host project configures, builds and tests Tessera itself
+  # through add_subdirectory, without configuring the parent repository.
+  consumer:
+    name: Source consumer / ${{ matrix.consumer }} / windows-x64 / ${{ matrix.config }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        consumer: [core, first-app, settings-starter, renderer-diagnostics]
+        config: [Debug, Release]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Configure, build and test ${{ matrix.consumer }}
+        env:
+          CONSUMER: ${{ matrix.consumer }}
+          CONFIG: ${{ matrix.config }}
+        run: |
+          cmake "-DCONSUMER=$env:CONSUMER" "-DCONFIG=$env:CONFIG" -DPLATFORM=x64 -DPARALLEL=2 `
+            -DCONSUMER_ROOT=build/source-consumers -P tests/cmake/run-consumer.cmake
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Summarize phases
+        if: always()
+        run: |
+          $record = Get-ChildItem build/source-consumers -Recurse -Filter phases.json -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $record) { "No consumer phases were recorded." >> $env:GITHUB_STEP_SUMMARY; exit 0 }
+          $data = Get-Content -Raw $record.FullName | ConvertFrom-Json
+          "### Consumer $($data.consumer) / $($data.configuration)`n`nGenerator: $($data.generator); build parallelism: $($data.build_parallelism).`n`n| Phase | Status | Seconds |`n| --- | --- | ---: |" >> $env:GITHUB_STEP_SUMMARY
+          foreach ($phase in $data.phases) {
+            $seconds = if ($phase.PSObject.Properties['seconds']) { $phase.seconds } else { '' }
+            "| $($phase.name) | $($phase.status) | $seconds |" >> $env:GITHUB_STEP_SUMMARY
+          }
+      - name: Upload consumer logs
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: integration-consumer-${{ matrix.consumer }}-windows-x64-${{ matrix.config }}
+          if-no-files-found: warn
+          path: |
+            build/source-consumers/**/phases.json
             build/source-consumers/**/configure.log
             build/source-consumers/**/build.log
             build/source-consumers/**/test.log
