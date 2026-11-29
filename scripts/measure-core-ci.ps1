@@ -3,7 +3,7 @@
 param(
     [string]$BuildDirectory = 'build-ci',
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
-    [ValidateSet('core', 'consumer', 'pr', 'fixtures', 'imports', 'wide', 'full')][string]$Suite = 'full',
+    [ValidateSet('core', 'consumer', 'pr', 'fixtures', 'imports', 'wide', 'integration', 'full')][string]$Suite = 'full',
     [ValidateRange(1, 64)][int]$BuildParallelism = 2,
     [ValidateRange(1, 64)][int]$TestParallelism = 2
 )
@@ -23,6 +23,7 @@ $buildTargets = @(switch ($Suite) {
     'fixtures' { @('tessera_fixture_tests') }
     'imports' { @('tessera_pr_tests') }
     'wide' { @('tessera_wide_tests') }
+    'integration' { @() }
     'full' { @() }
 })
 $context = [ordered]@{
@@ -68,13 +69,14 @@ $buildArguments = @('--build', $build, '--config', $Configuration, '--parallel',
 if ($buildTargets) { $buildArguments += @('--target') + $buildTargets }
 Invoke-Phase 'build' 'cmake' ($buildArguments + @('--', '/nodeReuse:false'))
 # Legacy suites retain their selections. Imports build isolated hosts serially;
-# FetchContent is manual only.
+# integration leaves them to its consumer matrix. FetchContent is manual only.
 $selection = switch ($Suite) {
     'core' { @('-L', '^contract$') }
     'consumer' { @('-R', '^source_consumer_add_subdirectory$') }
     'pr' { @('-L', '^(contract|smoke)$') }
     'fixtures' { @('-L', '^(contract|smoke|fixture)$') }
     'imports' { @('-L', '^(contract|smoke|import)$') }
+    'integration' { @('-LE', '^import$') }
     default { @() }
 }
 & ctest --test-dir $build -C $Configuration --show-only=json-v1 @selection |

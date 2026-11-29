@@ -100,7 +100,7 @@ Public headers under `include/`, CMake/build/consumer files, scripts/workflows, 
 
 There is no example-specific change detection or PR example build/run, even when examples or their fixtures change. Example compilation, all smokes and Diagnostics/Settings fixtures belong to main integration; regressions specific to those applications may therefore first appear after merge. The [selector regression checks](../../scripts/test-select-ci.ps1) cover ordinary/mixed changes, missing input and conservative core-consumer fallback. Optional Vulkan/font/native-host changes still require their dedicated checks; a core-only run does not validate those modules. FetchContent remains manual only.
 
-The [integration workflow](../../.github/workflows/integration.yml) runs the complete registered core suite in Debug and Release on main pushes or manual dispatch, including add_subdirectory source imports. The [release workflow](../../.github/workflows/release.yml) retains tag/manual release verification and publication. Neither workflow runs FetchContent; automatic coverage no longer detects regressions specific to that import branch. Optional GPU/font/native evidence follows its separate procedures. Cancel superseded PR/integration runs; do not cancel tag publication through their concurrency groups.
+The [integration workflow](../../.github/workflows/integration.yml) runs every registered check in Debug and Release on main pushes or manual dispatch. Its `Full core` jobs run the `integration` suite, everything except the `import` label; each add_subdirectory source consumer (`core`, `first-app`, `settings-starter`, `renderer-diagnostics`) runs as its own `Source consumer / <consumer> / windows-x64 / <configuration>` job through the [driver](../../tests/cmake/run-consumer.cmake) directly, without configuring the parent repository, and uploads its own phase record and logs. The [release workflow](../../.github/workflows/release.yml) retains tag/manual release verification and publication. Neither workflow runs FetchContent; automatic coverage no longer detects regressions specific to that import branch. Optional GPU/font/native evidence follows its separate procedures. Cancel superseded PR/integration runs; do not cancel tag publication through their concurrency groups.
 
 Run the same measured phases locally from PowerShell:
 
@@ -114,7 +114,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/measure-core-ci.ps1 
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/measure-core-ci.ps1 -BuildDirectory build-ci -Configuration Debug -Suite fixtures
 ```
 
-The measurement script configures Windows x64 Visual Studio with testing ON and Vulkan/fonts OFF. Examples are OFF for both PR suites (`core` and `consumer`), ON otherwise. Existing `pr`/`fixtures`/`imports`/`wide`/`full` meanings remain available for manual use. Build selection and CTest selection correspond as follows:
+The measurement script configures Windows x64 Visual Studio with testing ON and Vulkan/fonts OFF. Examples are OFF for both PR suites (`core` and `consumer`), ON otherwise. Existing `pr`/`fixtures`/`imports`/`wide`/`full` meanings remain available for manual use; `integration` is `full` without the source imports, which Integration runs as separate consumer jobs. Build selection and CTest selection correspond as follows:
 
 | Suite | Examples | Parent build target | CTest selection |
 | --- | --- | --- | --- |
@@ -124,6 +124,7 @@ The measurement script configures Windows x64 Visual Studio with testing ON and 
 | `fixtures` | ON | `tessera_fixture_tests` | `pr` + `fixture` |
 | `imports` | ON | `tessera_pr_tests` | `pr` + `import` |
 | `wide` | ON | `tessera_wide_tests` | No filter |
+| `integration` | ON | Default build (all enabled targets) | Everything except `import` |
 | `full` | ON | Default build (all enabled targets) | No filter |
 
 [Test registration](../../cmake/TesseraTesting.cmake) associates each runtime test's executable and label with its build group in one place. With examples OFF, the PR group depends only on contracts. Fixture targets depend on the PR group; the wide group also covers an opted-in native host. Imports configure/build their own isolated hosts during CTest. The PR `consumer` suite selects only the minimal core host; copied application imports remain in the legacy `imports`/`wide`/`full` selections, not PR CI. Selecting a narrow suite does not delete executables left by an earlier wide build; use a fresh directory to verify that no examples were built or to measure avoided compilation.
@@ -215,7 +216,13 @@ Automatic CTest imports use add_subdirectory only, including when Vulkan is enab
 | `renderer_diagnostics_consumer` | Copied panel/host/sample sources and synthetic telemetry/settings smoke |
 | `source_consumer_vulkan` (optional) | Backend alias linkage and empty-context rejection without a GPU/window |
 
-The [driver](../../tests/cmake/run-consumer.cmake) forwards the configured generator, platform, toolset, toolchain and optional SDK paths into isolated host builds. Per-phase logs, executables and libraries are under `<build>/source-consumers/<import>[-vulkan]/<configuration>` (copied applications add their starter name before the import); fixture tests are separate from runtime GPU tests. Imports remain `RUN_SERIAL`; this change does not establish safe concurrency.
+The [driver](../../tests/cmake/run-consumer.cmake) forwards the configured generator, platform, toolset, toolchain and optional SDK paths into isolated host builds. Per-phase logs, executables and libraries are under `<build>/source-consumers/<import>[-vulkan]/<configuration>` (copied applications add their starter name before the import); fixture tests are separate from runtime GPU tests. Imports remain `RUN_SERIAL`; this change does not establish safe concurrency. Each run writes `phases.json` beside its logs when each phase starts and ends, with consumer, configuration, generator, build parallelism and each phase's status, whole seconds and result, so a timed-out run still shows the phase that was running.
+
+Run one consumer without configuring the parent repository, as Integration does. `CONSUMER` is `core` (the default), `first-app`, `settings-starter` or `renderer-diagnostics`; `PARALLEL` sets the nested build parallelism (default 2); `CONSUMER_ROOT` defaults to `build/source-consumers`; `GENERATOR`, `PLATFORM`, `TOOLSET` and `TOOLCHAIN` are optional and otherwise follow CMake's defaults. The Vulkan consumer still needs the registered CTest entry from a Vulkan-enabled configure.
+
+```powershell
+cmake -DCONSUMER=first-app -DCONFIG=Debug -DPLATFORM=x64 -DPARALLEL=2 -P tests/cmake/run-consumer.cmake
+```
 
 FetchContent support, its local-source project options and the manual configure/build/test commands above remain available, but no default, PR, integration or release CTest run exercises it. Run the affected consumer manually when changing or certifying that import path, including copied applications through their own guides. Removing those automatic checks reduces repeated independent builds; it is not evidence that FetchContent itself is intrinsically slower. Historical configuration evidence and current limits belong to [support](https://github.com/animu-sphere/tessera/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#source-consumption-evidence--2026-10-11).
 
