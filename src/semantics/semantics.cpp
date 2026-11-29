@@ -115,6 +115,8 @@ public:
                 role = SemanticRole::text_editor;
             else if (edit && std::get<std::string>(*edit) == "search_input")
                 role = SemanticRole::search_input;
+            else if (node.properties.contains(property_names::external_texture))
+                role = SemanticRole::image;
             else if (activate)
                 role = SemanticRole::button;
             else if (text &&

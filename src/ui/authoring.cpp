@@ -1490,6 +1490,31 @@ Element Toolbar(std::string label, std::vector<Element> controls, Props props) {
     return Element(std::move(data));
 }
 
+Element ExternalTextureView(std::string label, std::string texture, std::vector<Element> overlay,
+                            ExternalTextureProps props) {
+    auto data = std::make_shared<detail::ElementData>();
+    const auto prefix = props.node.id.value_or("");
+    if (prefix.empty())
+        data->diagnostics.push_back(
+            {"external_texture_id", Severity::error, {}, "Give the ExternalTextureView a stable nonempty author ID."});
+    if (label.empty())
+        data->diagnostics.push_back(
+            {"external_texture_label", Severity::error, {}, "Give the ExternalTextureView a nonempty label."});
+    Props title{.id = prefix + "-title", .source = props.node.source};
+    title.style.display = Display::none;
+    data->children.push_back(Text(std::move(label), std::move(title)));
+    for (auto& child : overlay) data->children.push_back(std::move(child));
+    data->props = std::move(props.node);
+    if (data->props.style.display != Display::none) data->props.style.display = Display::stack;
+    data->properties[std::string(property_names::external_texture)] = std::move(texture);
+    if (props.fit == ExternalTextureFit::contain)
+        data->properties[std::string(property_names::external_texture_fit)] = std::string("contain");
+    else if (props.fit == ExternalTextureFit::cover)
+        data->properties[std::string(property_names::external_texture_fit)] = std::string("cover");
+    data->properties[std::string(property_names::labelled_by)] = NodeReference{prefix + "-title"};
+    return Element(std::move(data));
+}
+
 Element Grid(std::vector<Element> children, Props props) {
     if (props.style.display != Display::none) props.style.display = Display::grid;
     auto data = std::make_shared<detail::ElementData>();

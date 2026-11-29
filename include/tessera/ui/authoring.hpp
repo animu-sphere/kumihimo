@@ -5,6 +5,7 @@
 #include <tessera/style/style_sheet.hpp>
 #include <tessera/ui/serialization.hpp>
 #include <tessera/layout/layout_box.hpp>
+#include <tessera/render/external_texture.hpp>
 #include <span>
 
 namespace tessera::authoring {
@@ -230,6 +231,10 @@ struct VirtualAnchor {
     bool operator==(const VirtualAnchor&) const = default;
 };
 using ComboBoxOption = ListItem;
+struct ExternalTextureProps {
+    Props node;
+    ExternalTextureFit fit = ExternalTextureFit::fill;
+};
 struct ComboBoxProps {
     Props node; // Required stable trigger ID; generated parts use it as a prefix.
     Props list; // Classes, styles and source for the <id>-list popup; its ID is generated.
@@ -315,6 +320,7 @@ private:
     friend Element RadioGroup(std::string, std::optional<std::string>, std::vector<RadioOption>, CollectionProps);
     friend Element Tabs(std::string, std::string, std::vector<TabOption>, std::vector<Element>, CollectionProps);
     friend Element Toolbar(std::string, std::vector<Element>, Props);
+    friend Element ExternalTextureView(std::string, std::string, std::vector<Element>, ExternalTextureProps);
     friend Element Accordion(std::vector<AccordionSection>, CollectionProps);
     friend Element Dropdown(std::string, std::string, std::vector<DropdownOption>, std::string, DropdownProps);
     friend ComboBoxParts ComboBox(std::string, std::string, std::vector<ComboBoxOption>, std::string, ComboBoxProps);
@@ -532,6 +538,13 @@ Element Tabs(std::string label, std::string selected, std::vector<TabOption> tab
 // Requires a stable ID. Tab enters once at the first eligible control; Left/Right (wrapping)
 // and Home/End move focus without requesting actions. No collections or nested toolbars.
 Element Toolbar(std::string label, std::vector<Element> controls, Props = {});
+// A Stack showing the host image bound to slot `texture` for each frame (PaintInput::external_textures) in its
+// content box, under `overlay`, which stacks above it like any Stack's children. It projects an `image` entry named
+// by the display-none <id>-title, so it requires a stable ID. Before the host binds a frame it shows its own
+// background. Hosts size their producer from external_texture_requests() and map pointer positions with
+// external_texture_texel(); see docs/guides/external-texture.md.
+Element ExternalTextureView(std::string label, std::string texture, std::vector<Element> overlay = {},
+                            ExternalTextureProps = {});
 // One Accordion section: a disclosure header and, only while expanded, its content.
 struct AccordionSection {
     std::string key; // Unique nonempty key within the Accordion; forms generated IDs.

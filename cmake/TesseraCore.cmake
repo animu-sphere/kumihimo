@@ -47,6 +47,7 @@ add_library(tessera_core
     src/reactive/runtime.cpp
     src/render/draw_list.cpp
     src/render/paint.cpp
+    src/render/external_texture.cpp
     src/render/glyph_atlas.cpp
     src/render/capture.cpp
     src/render/cpu_renderer.cpp

@@ -86,6 +86,8 @@ void capture_joins_one_generation() {
         {"edit_role", std::nullopt, false},
         {"edit_value", std::nullopt, false},
         {"expanded", std::nullopt, false},
+        {"external_texture", std::nullopt, false},
+        {"external_texture_fit", tessera::Property{std::string("fill")}, false},
         {"focusable", tessera::Property{true}, true},
         {"item_count", std::nullopt, false},
         {"item_position", std::nullopt, false},

@@ -43,6 +43,7 @@ enum class SemanticRole : std::uint8_t {
     color_picker, // A color trigger; `value` is its #RRGGBB color, `expanded` its panel state.
     text_editor,  // A Box with edit_role=text_editor; `value` is its presented multiple-line text.
     search_input, // A Box with edit_role=search_input; `value` is its presented query text.
+    image,        // A Box with an external_texture; labelled_by names it and its children are separate entries.
 };
 enum class NameSource : std::uint8_t { none, relationship, content };
 

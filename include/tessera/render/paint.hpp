@@ -2,6 +2,7 @@
 
 #include <tessera/layout/layout_box.hpp>
 #include <tessera/render/draw_list.hpp>
+#include <tessera/render/external_texture.hpp>
 #include <span>
 
 namespace tessera {
@@ -31,6 +32,9 @@ struct PaintInput {
     double host_time = 0;
     // At most one entry per Text node of this tree.
     std::span<const TextEditingPaint> text_editing;
+    // This frame's host images for `external_texture` slots, at most one per name. A slot without a binding paints
+    // only its Box's own background, border and children, for example while its producer has no frame yet.
+    std::span<const ExternalTexture> external_textures;
 };
 
 std::vector<Diagnostic> validate(const PaintInput&);
@@ -41,6 +45,8 @@ std::vector<Diagnostic> validate(const PaintInput&);
 // descendants' commands in PushLayer/PopLayer under its recorded clip: they paint relative to it, and the layer
 // composes once with the opacity accumulated through that node. A layer that paints nothing is omitted; zero
 // cumulative opacity omits the whole subtree. More than max_draw_layer_depth nested layers is a `layer_limit` error.
+// A Box with a bound `external_texture` adds a DrawImage placed in its content box by `external_texture_fit`,
+// above its background and below its inset shadow, border, outline and children, tinted white at its opacity.
 // Hidden boxes suppress only their own commands. Recorded layout clips become PushClip/PopClip
 // around each box's commands; other overflow is not clipped.
 // Invalid input or shaping failure returns diagnostics and no partial draw list.

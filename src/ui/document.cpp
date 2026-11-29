@@ -279,6 +279,24 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             return flag && *flag;
         };
         const auto role = detail::collection_role(node);
+        if (const auto found = node.properties.find(property_names::external_texture); found != node.properties.end()) {
+            const auto location = path + "/properties/external_texture";
+            if (const auto* name = std::get_if<std::string>(&found->second)) check_string(*name, location, true);
+            if (node.properties.contains(property_names::collection_role) ||
+                node.properties.contains(property_names::toggle_role) ||
+                node.properties.contains(property_names::edit_role) || marked(property_names::modal) ||
+                marked(property_names::separator) || marked(property_names::scrollbar))
+                error("external_texture", location,
+                      "Do not combine an external texture with a collection, toggle or edit role or another "
+                      "semantic role marker.");
+        }
+        if (const auto found = node.properties.find(property_names::external_texture_fit);
+            found != node.properties.end()) {
+            if (const auto* fit = std::get_if<std::string>(&found->second);
+                fit && *fit != "fill" && *fit != "contain" && *fit != "cover")
+                error("external_texture_fit", path + "/properties/external_texture_fit",
+                      "Choose fill, contain or cover.");
+        }
         if (node.properties.contains(property_names::collection_role) && !detail::collection_owner_role(role) &&
             !detail::collection_item(role) && role != "toolbar" && role != "combobox" && role != "group" &&
             role != "color_picker")
