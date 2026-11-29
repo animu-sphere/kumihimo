@@ -30,9 +30,13 @@ enum class PropertyEditor : std::uint8_t {
     choice,    // RadioGroup over the chosen key; each choice requests `command.<key>`.
     combo,     // ComboBox over the chosen key; the trigger requests `command.toggle`, choices `command.<key>`.
     color,     // ColorPicker over an HsvColor; requests `command.toggle`, `command.area` and `command.hue`.
+    // SearchableComboBox over the chosen key, showing search_options of its query; the field requests
+    // `command.search` for query edits and `command.toggle`, choices `command.<key>`.
+    searchable_combo,
 };
 
-// One choice of a choice or combo property; the key forms the requested action and generated IDs.
+// One choice of a choice, combo or searchable combo property; the key forms the requested action and
+// generated IDs.
 struct PropertyChoice {
     std::string key;
     std::string label;
@@ -43,8 +47,8 @@ struct PropertyComponent {
     std::string label;
 };
 
-// The value Reset restores. Its alternative follows the editor: string for text, multiline, choice
-// and combo; bool for checkbox and toggle; int for slider; double for number; one double per component
+// The value Reset restores. Its alternative follows the editor: string for text, multiline, choice,
+// combo and searchable combo; bool for checkbox and toggle; int for slider; double for number; one double per component
 // for vector; HsvColor for color.
 using PropertyDefault = std::variant<bool, int, double, std::vector<double>, std::string, HsvColor>;
 
@@ -58,7 +62,7 @@ struct ReflectedProperty {
     std::string command;                       // Base command; see PropertyEditor for the actions it forms.
     SliderRange slider{};                      // Slider stops; slider only.
     NumberRange number{};                      // Bounds and step; number and vector only.
-    std::vector<PropertyChoice> choices;       // Choice and combo only; at least one.
+    std::vector<PropertyChoice> choices;       // Choice, combo and searchable combo only; at least one.
     std::vector<PropertyComponent> components; // Vector only; two to four.
     std::optional<PropertyDefault> reset;      // What Reset restores; absent means Reset keeps the value.
     std::string hint;                          // Contextual help spanning both columns after the row.
@@ -102,7 +106,8 @@ struct NumberObservation {
 };
 // One property's value in one generation. Its alternative follows the editor: TextEditState for text
 // and multiline; bool for checkbox and toggle; int for slider; NumberObservation for number; one
-// NumberObservation per component for vector; the chosen key for choice and combo; HsvColor for color.
+// NumberObservation per component for vector; the chosen key for choice, combo and searchable combo;
+// HsvColor for color.
 using PropertyValue =
     std::variant<TextEditState, bool, int, NumberObservation, std::vector<NumberObservation>, std::string, HsvColor>;
 // Observations keyed by property ID.
@@ -126,8 +131,13 @@ struct PropertyFieldsProps {
     // Appended to every editor that is one control box. Vector and choice editors are groups whose
     // components and options keep their own generated IDs, so they receive none.
     std::vector<std::string> control_classes;
-    Props popup;                           // Classes, styles and source of ComboBox lists and ColorPicker panels.
-    std::optional<std::string> open;       // The combo or color property whose popup is open.
+    Props popup; // Classes, styles and source of ComboBox and SearchableComboBox lists and ColorPicker panels.
+    std::optional<std::string> open; // The combo, searchable combo or color property whose popup is open.
+    // The presented query of every composed searchable combo property, by property ID: view state the host
+    // edits through `command.search`, such as the chosen label while nobody is searching.
+    std::map<std::string, TextEditState, std::less<>> queries;
+    // The active option of the open searchable combo property; nullopt for none.
+    std::optional<std::string> active;
     std::vector<std::string> hint_classes; // Classes of the generated <id>-hint Text.
     // An authored caption replacing a property's generated Label, such as a Row holding a status mark
     // and a Label for the same editor. It is composed unchanged.
@@ -139,7 +149,7 @@ struct PropertyFieldsProps {
 // after ordinary content.
 struct PropertyFieldParts {
     std::vector<InspectorRow> rows;
-    std::vector<Element> layers; // ComboBox lists and ColorPicker panels, in declaration order.
+    std::vector<Element> layers; // ComboBox and SearchableComboBox lists and ColorPicker panels, in declaration order.
 };
 // Generates one InspectorRow per property in declaration order, choosing each editor from the schema:
 // its ID is the property ID, its name the property's name or caption, and its actions those of
@@ -147,8 +157,9 @@ struct PropertyFieldParts {
 // pending; a vector's caption names its first component and a choice's caption its chosen option. A
 // property with a hint is followed by a wide <id>-hint Text. Rejects invalid observations, an
 // undeclared section (`property_fields_section`), a caption or style for an unknown property
-// (`property_fields_caption`, `property_fields_style`) and an open property without a popup
-// (`property_fields_open`).
+// (`property_fields_caption`, `property_fields_style`), an open property without a popup
+// (`property_fields_open`), and a composed searchable combo property without a query or a query for any
+// other property (`property_fields_query`).
 Result<PropertyFieldParts> PropertyFields(const PropertySchema&, const PropertyObservations&, PropertyFieldsProps = {});
 
 } // namespace tessera::authoring

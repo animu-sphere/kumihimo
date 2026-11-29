@@ -5,14 +5,14 @@
 
 namespace tessera {
 
-// Pointer caret placement and drag selection over TextInput, TextEditor and SearchBox fields. The dispatcher
+// Pointer caret placement and drag selection over TextInput, TextEditor, SearchBox and SearchableComboBox fields. The dispatcher
 // owns pointer capture only; the host maps each reported point to a caret offset with the caret
 // layout of the field's <id>-value Text and executes the selection through the field's command.
 
-// The eligible, focusable text_input, text_editor or search_input owner under `position` when the
-// topmost pointer hit is the owner or one of its generated parts other than <id>-label, whose press
-// keeps ordinary label focusing, and a SearchBox's <id>-clear, which the host maps to clearing the
-// query. Other controls and misses return no target.
+// The eligible, focusable text_input, text_editor, search_input or editable combobox owner under `position`
+// when the topmost pointer hit is the owner or one of its generated parts other than <id>-label, whose press
+// keeps ordinary label focusing, a SearchBox's <id>-clear, which the host maps to clearing the query, and a
+// SearchableComboBox's <id>-arrow, which opens or closes its list. Other controls and misses return no target.
 Result<std::optional<NodeHandle>> text_pointer_target(const HitTestInput&, Point position);
 
 struct TextPointerDispatchResult {

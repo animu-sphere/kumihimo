@@ -36,7 +36,8 @@ enum class SemanticRole : std::uint8_t {
     tab_list,
     tab,          // A tab_list entry; `selected` marks the tab whose panel is shown.
     toolbar,      // A Box with collection_role=toolbar grouping ordinary controls.
-    combobox,     // A select-only trigger; `value` is the selected option label, `expanded` its list state.
+    combobox,     // A select-only trigger (collection_role) or an editable query field (edit_role); `value` is the
+                  // selected option label or the presented query, `expanded` its list state.
     listbox,      // The root-sibling option list of a combobox.
     option,       // A listbox entry; `selected` marks the accepted choice.
     group,        // A Box with collection_role=group naming related ordinary controls, such as VectorInput components.
@@ -73,7 +74,8 @@ struct SemanticNode {
     std::optional<bool> selected;          // Collection items, radios, tabs and toggles only; independent of focus.
     std::optional<bool> expanded; // Tree branches, comboboxes, color pickers and disclosure buttons; absent for leaves.
     std::optional<std::string> value; // Text inputs/editors and number inputs: presented text, never a parsed number;
-                                      // comboboxes: the selected option label; color pickers: #RRGGBB.
+                                      // comboboxes: the selected option label, or an editable one's presented
+                                      // query; color pickers: #RRGGBB.
     // Virtual collections only: a list/tree's logical item count and each realized item's 1-based
     // logical position, so unrealized items remain observable as a count, never as entries.
     std::optional<std::uint64_t> item_count;

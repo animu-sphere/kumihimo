@@ -65,6 +65,7 @@ constexpr std::uint64_t position_owner_base = 2000; // + 3 * item + axis
 constexpr std::uint64_t notes_owner_base = 3000;
 constexpr std::uint64_t search_owner = 4000;
 constexpr std::uint64_t palette_owner = 5000;
+constexpr std::uint64_t material_owner = 6000;
 constexpr float search_height = 32; // The Hierarchy search box above the tree.
 constexpr float search_gap = 8;
 constexpr ui::SplitPaneLimits pane_limits{140, 320, 8};
@@ -172,7 +173,30 @@ const ui::PropertySchema item_schema = take(ui::PropertySchema::create(
       .section = "display",
       .editor = ui::PropertyEditor::color,
       .command = "color",
-      .reset = default_color}}));
+      .reset = default_color},
+     // A material binding, searched by name among the scene's materials.
+     {.id = "material",
+      .caption = "Material",
+      .section = "display",
+      .editor = ui::PropertyEditor::searchable_combo,
+      .command = "material",
+      .choices = {{"none", "None"},
+                  {"brick", "Brick"},
+                  {"brushed_metal", "Brushed metal"},
+                  {"ceramic", "Ceramic"},
+                  {"chrome", "Chrome"},
+                  {"concrete", "Concrete"},
+                  {"copper", "Copper"},
+                  {"fabric", "Fabric"},
+                  {"glass", "Glass"},
+                  {"gold", "Gold"},
+                  {"leather", "Leather"},
+                  {"marble", "Marble"},
+                  {"painted_metal", "Painted metal"},
+                  {"plastic", "Plastic"},
+                  {"rubber", "Rubber"},
+                  {"wood", "Wood"}},
+      .reset = std::string("none")}}));
 const ui::ReflectedProperty& reflected(std::string_view id) {
     const auto* property = item_schema.find(id);
     require(property != nullptr, "Inspector property is not reflected");
@@ -180,6 +204,13 @@ const ui::ReflectedProperty& reflected(std::string_view id) {
 }
 const std::vector<ui::PropertyChoice>& visibility_choices = reflected("visibility").choices;
 const std::vector<ui::PropertyChoice>& purpose_choices = reflected("purpose").choices;
+const std::vector<ui::PropertyChoice>& material_choices = reflected("material").choices;
+const std::string& material_label(std::string_view key) {
+    const auto found = std::find_if(material_choices.begin(), material_choices.end(),
+                                    [&](const ui::PropertyChoice& choice) { return choice.key == key; });
+    require(found != material_choices.end(), "Unknown Inspector material");
+    return found->label;
+}
 const std::span<const ui::PropertySection> sections = item_schema.sections();
 template<class T> const T& reset_value(std::string_view id) { return std::get<T>(*reflected(id).reset); }
 // Collapsible help topics below the property card, each with its own `help.<key>` toggle.
@@ -206,23 +237,26 @@ struct Item {
     bool shadows = true;
     std::string purpose = "default";
     HsvColor color = default_color; // Accepted HSV, keeping its hue while gray.
-    TextEditState notes;            // Multiple-line documentation; like the name, Reset keeps it.
+    std::string material = "none";
+    TextEditState notes; // Multiple-line documentation; like the name, Reset keeps it.
     bool operator==(const Item&) const = default;
 };
 // Host-edited strings: the shown item's single-line display name and multiple-line notes, and the
-// Hierarchy search and command palette queries, which are view state shared by every item. Each has
+// Hierarchy search, command palette and Material queries, which are view state shared by every item. Each has
 // its own editor ID, command and feedback subject; all share copy/paste and IME routing.
-enum class TextField : std::uint8_t { name, notes, search, palette };
-constexpr std::array all_text_fields{TextField::name, TextField::notes, TextField::search, TextField::palette};
+enum class TextField : std::uint8_t { name, notes, search, palette, material };
+constexpr std::array all_text_fields{TextField::name, TextField::notes, TextField::search, TextField::palette,
+                                     TextField::material};
 struct TextFieldInfo {
     const char* id;
     const char* command;
     const char* subject; // Feedback label.
 };
-constexpr std::array<TextFieldInfo, 4> text_fields{{{"name", "item.name", "Name"},
+constexpr std::array<TextFieldInfo, 5> text_fields{{{"name", "item.name", "Name"},
                                                     {"notes", "item.notes", "Notes"},
                                                     {"search", "hierarchy.search", "Search"},
-                                                    {"palette-search", "palette.search", "Command search"}}};
+                                                    {"palette-search", "palette.search", "Command search"},
+                                                    {"material", "material.search", "Material search"}}};
 const TextFieldInfo& info(TextField field) { return text_fields[static_cast<std::size_t>(field)]; }
 std::optional<TextField> text_command(std::string_view command) {
     for (const auto field : all_text_fields)
@@ -272,7 +306,8 @@ ui::PropertyObservations observe(const Item& item) {
             {"visibility", item.visibility},
             {"shadows", item.shadows},
             {"purpose", item.purpose},
-            {"display-color", item.color}};
+            {"display-color", item.color},
+            {"material", item.material}};
 }
 // True when Reset would change a property; the display name and notes have no reset value.
 bool modified(const Item& item) { return ui::modified(item_schema, observe(item)); }
@@ -292,6 +327,7 @@ struct ItemData {
     std::string visibility, purpose;
     bool shadows = true;
     HsvColor color;
+    std::string material;
 };
 using Document = std::vector<ItemData>; // In Hierarchy order.
 Document document(const std::vector<Item>& items) {
@@ -307,13 +343,14 @@ Document document(const std::vector<Item>& items) {
                           item.visibility,
                           item.purpose,
                           item.shadows,
-                          item.color});
+                          item.color,
+                          item.material});
     return result;
 }
 bool same_content(const ItemData& a, const ItemData& b) {
     return a.id == b.id && a.name.text == b.name.text && a.notes.text == b.notes.text && a.enabled == b.enabled &&
            a.amount == b.amount && a.scale == b.scale && a.position == b.position && a.visibility == b.visibility &&
-           a.purpose == b.purpose && a.shadows == b.shadows && a.color == b.color;
+           a.purpose == b.purpose && a.shadows == b.shadows && a.color == b.color && a.material == b.material;
 }
 bool same_content(const Document& a, const Document& b) {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(),
@@ -350,8 +387,8 @@ struct History {
     bool can_undo() const { return cursor > 0; }
     bool can_redo() const { return cursor < entries.size(); }
 };
-// At most one popup is open: an item menu, the Purpose list or the Display color panel.
-enum class OpenMenu { none, actions, context, purpose, color };
+// At most one popup is open: an item menu, the Purpose or Material list or the Display color panel.
+enum class OpenMenu { none, actions, context, purpose, color, material };
 // Check items: host-run work that looks for item settings that are probably mistakes. It first
 // collects the items to check, showing a Spinner while the amount is unknown, then checks one item per
 // step, showing how much is done with a ProgressBar. Real work would run on a worker and report progress;
@@ -419,6 +456,11 @@ struct State {
     bool palette = false;
     TextEditState palette_query;
     std::optional<std::string> palette_active; // The highlighted command; absent means the first enabled match.
+    // The Material field's query: view state, so typing and moving its active option record no history. While
+    // its list is closed it shows the shown item's material, selected so typing replaces it; typing opens the
+    // list, which shows the matching materials. Choosing one stores it on the shown item.
+    TextEditState material_query;
+    std::optional<std::string> material_active; // The highlighted material; absent means the first enabled match.
     // The running or finished item check whose progress or results show below the Hierarchy; view state,
     // so it is never recorded in history.
     std::optional<ItemCheck> check;
@@ -445,10 +487,11 @@ struct State {
     }
 };
 template<class S> auto& text_field(S& state, TextField field) {
-    return field == TextField::search    ? state.search
-           : field == TextField::palette ? state.palette_query
-           : field == TextField::name    ? state.item().name
-                                         : state.item().notes;
+    return field == TextField::search     ? state.search
+           : field == TextField::palette  ? state.palette_query
+           : field == TextField::material ? state.material_query
+           : field == TextField::name     ? state.item().name
+                                          : state.item().notes;
 }
 // Whether the committed query filters the Hierarchy; an open preedit does not filter until committed.
 // Only an empty (or all-whitespace) query matches the empty text.
@@ -503,7 +546,31 @@ State initial_state() {
     }
     state.search = take(make_text_edit_state(search_owner, ""));
     state.palette_query = take(make_text_edit_state(palette_owner, ""));
+    state.material_query = take(make_text_edit_state(material_owner, ""));
     return state;
+}
+// The materials the Material list shows for its query: every one until the person types.
+std::vector<ui::ComboBoxOption> material_options(const State& state) {
+    std::vector<ui::ComboBoxOption> options;
+    for (const auto& [key, label] : material_choices) options.push_back({key, label, "material." + key});
+    return ui::search_options(std::move(options), state.material_query.text, state.item().material);
+}
+// Keeps the Material field consistent with the shown item before every presentation. While the list is
+// closed the query shows the item's material, all selected, with a new revision whenever it changes, so
+// requests against a replaced query reject. While it is open the active option stays among the matches.
+void present_material(State& state) {
+    if (state.menu != OpenMenu::material) {
+        state.material_active.reset();
+        auto& query = state.material_query;
+        const auto& label = material_label(state.item().material);
+        if (query.text == label || query.composition) return;
+        query.text = label;
+        query.anchor = 0;
+        query.caret = label.size();
+        ++query.revision;
+        return;
+    }
+    state.material_active = ui::active_option(material_options(state), state.material_active);
 }
 // Scene is items[0] and every other item is its child, in Hierarchy order. Returns the source's
 // index among the children after a move to `target`, or nothing when the drop is not a move.
@@ -578,6 +645,7 @@ void restore(State& state, const Document& target) {
         item.shadows = data.shadows;
         item.purpose = data.purpose;
         item.color = data.color;
+        item.material = data.material;
         items.push_back(std::move(item));
     }
     require(items.size() == state.items.size(), "History must name every Inspector item");
@@ -665,6 +733,8 @@ const std::map<std::string, CommandText, std::less<>> command_texts{
     {"dock.show.hierarchy", {"Show Hierarchy panel", "View", "Show the Hierarchy tab of its panel group."}},
     {"dock.show.inspector", {"Show Inspector panel", "View", "Show the Inspector tab of its panel group."}},
     {"palette.search", {"Search commands", "View", "Edit the command palette's query."}},
+    {"material.search", {"Search materials", "Material", "Edit the Material field's query."}},
+    {"material.toggle", {"Open or close materials", "Material", "Show or hide the Material list."}},
     {"check.start",
      {"Check items", "Hierarchy", "Check every item for likely mistakes, showing progress below the Hierarchy."}},
     {"check.cancel", {"Cancel item check", "Hierarchy", "Stop the running item check."}},
@@ -973,12 +1043,14 @@ StyleSheet appearance(const State& state) {
     }
     sheet.rules.push_back(
         {StyleSelector::of_id("sections-tab-" + state.section), {.color = Color{.12f, .26f, .6f, 1}}});
-    sheet.rules.push_back({StyleSelector::of_id("purpose-arrow"), {.color = Color{.32f, .4f, .54f, 1}}});
+    for (const auto* arrow : {"purpose-arrow", "material-arrow"})
+        sheet.rules.push_back({StyleSelector::of_id(arrow), {.color = Color{.32f, .4f, .54f, 1}}});
     // The Display color panel controls carry the shared solid focus outline; their fills stay unchanged.
     for (const auto* id : {"display-color-area", "display-color-hue"})
         sheet.rules.push_back(
             {StyleSelector::of_id(id, {.focus = true}), {.outline = Outline{1.5f, 1.f, {.2f, .4f, .85f, 1}}}});
     for (const auto& [key, label] : purpose_choices) row("purpose-option-" + key);
+    for (const auto& [key, label] : material_choices) row("material-option-" + key);
     // Help headers share the row feedback; markers are muted and open topics keep their lines compact.
     for (const auto& topic : help_topics) {
         row("help-header-" + topic.key);
@@ -990,6 +1062,8 @@ StyleSheet appearance(const State& state) {
     }
     sheet.rules.push_back(
         {StyleSelector::of_id("purpose-label-" + state.item().purpose), {.color = Color{.12f, .26f, .6f, 1}}});
+    sheet.rules.push_back(
+        {StyleSelector::of_id("material-label-" + state.item().material), {.color = Color{.12f, .26f, .6f, 1}}});
     for (const auto* menu : {"actions-menu", "item-menu"}) {
         sheet.rules.push_back({StyleSelector::of_id(std::string(menu) + "-title"),
                                {.text = {.size = 12.f}, .color = Color{.32f, .4f, .54f, 1}}});
@@ -1099,9 +1173,10 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
                                                         .transition = toggle_motion}}),
                               ui::Label("Enabled", "enabled", {.id = "enabled-caption", .classes = {"muted"}})},
                              {.style = {.align = Align::center, .gap = 4.f}}));
-    const auto open = state.menu == OpenMenu::purpose ? std::optional<std::string>("purpose")
-                      : state.menu == OpenMenu::color ? std::optional<std::string>("display-color")
-                                                      : std::nullopt;
+    const auto open = state.menu == OpenMenu::purpose    ? std::optional<std::string>("purpose")
+                      : state.menu == OpenMenu::color    ? std::optional<std::string>("display-color")
+                      : state.menu == OpenMenu::material ? std::optional<std::string>("material")
+                                                         : std::nullopt;
     // Popup layers are composed under the root, after the item menus.
     auto fields = take(ui::PropertyFields(
         item_schema, observe(item),
@@ -1109,6 +1184,8 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
          .control_classes = {"control"},
          .popup = {.classes = {"popup"}},
          .open = open,
+         .queries = {{"material", state.material_query}},
+         .active = state.material_active,
          .hint_classes = {"muted"},
          .captions = std::move(captions),
          // The Slider track spans the control column; Visibility choices
@@ -1615,6 +1692,11 @@ public:
             if (*edited == TextField::search && !searching(state) && searching(candidate)) candidate.expanded = true;
             // A changed palette query highlights its first enabled match again.
             if (*edited == TextField::palette && changed) candidate.palette_active.reset();
+            // Typing a Material query opens its list at the first match; any other popup closes.
+            if (*edited == TextField::material && changed) {
+                candidate.menu = OpenMenu::material;
+                candidate.material_active.reset();
+            }
         } else if (command == "item.enabled") {
             // Every selected item takes the opposite of the shown item's value.
             const bool enabled = !candidate.item().enabled;
@@ -1644,6 +1726,7 @@ public:
                 item.shadows = reset_value<bool>("shadows");
                 item.purpose = reset_value<std::string>("purpose");
                 item.color = reset_value<HsvColor>("display-color");
+                item.material = reset_value<std::string>("material");
             }
         } else if (command == "item.move") {
             // Arguments are validated against the descriptor and the published item IDs.
@@ -1709,7 +1792,16 @@ public:
             candidate.menu = candidate.menu == OpenMenu::purpose ? OpenMenu::none : OpenMenu::purpose;
         else if (command == "color.toggle")
             candidate.menu = candidate.menu == OpenMenu::color ? OpenMenu::none : OpenMenu::color;
-        else if (command == "color.area" || command == "color.hue") {
+        else if (command == "material.toggle") {
+            // Opening lists every material at the shown one; closing restores the query.
+            const bool opening = candidate.menu != OpenMenu::material;
+            candidate.menu = opening ? OpenMenu::material : OpenMenu::none;
+            candidate.material_active = candidate.item().material;
+        } else if (command.starts_with("material.")) {
+            // An accepted choice closes the list and shows the chosen material in the field.
+            candidate.item().material = command.substr(9);
+            candidate.menu = OpenMenu::none;
+        } else if (command == "color.area" || command == "color.hue") {
             // Each accepted adjustment applies at once; the panel stays open.
             require(picked_color.has_value(), "Color adjustment needs a requested color");
             candidate.item().color = *picked_color;
@@ -2095,6 +2187,26 @@ public:
             checked(operate(take(request_semantic_action(view.semantic(), *view.tree->find("purpose"), "activate")),
                             source));
         if (choice.consumed) {
+            observe();
+            return;
+        }
+        const auto searched = take(material.dispatch(view.hit(), event, take(focus.refresh(view.hit())).focused));
+        if (searched.focus) (void)take(focus.focus(view.hit(), *searched.focus));
+        if (searched.dismiss) {
+            state.menu = OpenMenu::none;
+            pointer.reset();
+            slider_pointer.reset();
+            refresh();
+        }
+        if (searched.open)
+            checked(operate(take(request_semantic_action(view.semantic(), *view.tree->find("material"), "expand")),
+                            source));
+        if (searched.active) {
+            state.material_active = searched.active;
+            refresh();
+        }
+        if (searched.action) checked(operate(*searched.action, source));
+        if (searched.consumed) {
             observe();
             return;
         }
@@ -2619,7 +2731,9 @@ public:
 private:
     UiDrawList presented; // The last eased frame returned by present().
     bool eligible_text(TextField field) {
-        return state.menu == OpenMenu::none && focused_on(info(field).id) &&
+        // The Material field keeps editing while its own list is open.
+        const bool open = field == TextField::material && state.menu == OpenMenu::material;
+        return (state.menu == OpenMenu::none || open) && focused_on(info(field).id) &&
                static_cast<bool>(
                    request_semantic_action(view.semantic(), *view.tree->find(info(field).id), "activate"));
     }
@@ -2943,6 +3057,7 @@ private:
     ModalDispatcher palette_modal{"palette"};
     ComboBoxDispatcher purpose{"purpose"};
     ColorPickerDispatcher display_color{"display-color"};
+    SearchableComboBoxDispatcher material{"material"};
     NumberDragDispatcher number_drag;
     TextPointerDispatcher text_pointer;
     std::optional<std::pair<std::size_t, double>> scrub_origin; // Field and value the active scrub started at.
@@ -3021,6 +3136,7 @@ private:
     }
     Result<View> stage(State& candidate, Size viewport, Offsets requested, FocusDispatcher& candidate_focus,
                        bool reveal) {
+        present_material(candidate);
         const auto commands = take(CommandSnapshot::publish(registry, ++generation, CommandMode::production,
                                                             view_states(eligibility, candidate), item_ids(candidate)));
         auto result = prepare(candidate, viewport, requested, commands);
@@ -3048,6 +3164,16 @@ private:
         // The palette keeps its active row in view while focus stays in its search box.
         if (const auto active = candidate.palette ? palette_view(candidate, commands).active : std::nullopt)
             if (const auto row = result.value->tree->find("palette-list-item-" + *active)) {
+                const auto updates = take(scroll_into_view(result.value->hit(), *row));
+                if (!updates.empty()) {
+                    store_offsets(requested, *result.value, updates);
+                    result = prepare(candidate, viewport, requested, commands);
+                    if (!result) return result;
+                }
+            }
+        // The Material list keeps its active option in view while focus stays in the field.
+        if (const auto active = candidate.material_active)
+            if (const auto row = result.value->tree->find("material-option-" + *active)) {
                 const auto updates = take(scroll_into_view(result.value->hit(), *row));
                 if (!updates.empty()) {
                     store_offsets(requested, *result.value, updates);
@@ -3096,7 +3222,9 @@ private:
         if (choice.focus) (void)take(focus.focus(view.hit(), *choice.focus));
         const auto picker = take(display_color.refresh(view.hit()));
         if (picker.focus) (void)take(focus.focus(view.hit(), *picker.focus));
-        dismissed = dismissed || choice.dismiss || picker.dismiss;
+        const auto searched = take(material.refresh(view.hit()));
+        if (searched.focus) (void)take(focus.focus(view.hit(), *searched.focus));
+        dismissed = dismissed || choice.dismiss || picker.dismiss || searched.dismiss;
         if (dismissed) {
             state.menu = OpenMenu::none;
             pointer.reset();
@@ -4533,6 +4661,159 @@ void purpose_smoke() {
     require(app.state.item().purpose == "guide", "Returning to an item must retain its Purpose");
     app.action("tool-reset");
     require(app.state.item().purpose == "default", "Reset must restore Purpose");
+}
+void material_smoke() {
+    App app;
+    std::chrono::microseconds time{};
+    auto input = [&](auto event, CommandSource source = CommandSource::keyboard) {
+        app.input({++time, event}, source);
+    };
+    const auto shown = [&](std::string_view id) {
+        const auto node = app.view.tree->find(id);
+        return node && std::any_of(app.view.layout.boxes.begin(), app.view.layout.boxes.end(),
+                                   [&](const LayoutBox& box) { return box.node == *node && box.visible; });
+    };
+    using Keys = std::vector<std::string>;
+    const auto options = [&] {
+        Keys keys;
+        for (const auto& entry : app.view.inspection.semantics.nodes)
+            if (entry.role == SemanticRole::option && entry.id && entry.id->starts_with("material-option-"))
+                keys.push_back(entry.id->substr(16));
+        return keys;
+    };
+    const auto active = [&]() -> std::optional<std::string> {
+        for (const auto& entry : app.view.inspection.semantics.nodes)
+            if (entry.role == SemanticRole::option && entry.selected == true && entry.id &&
+                entry.id->starts_with("material-option-"))
+                return entry.id->substr(16);
+        return std::nullopt;
+    };
+    app.action("sections-tab-display");
+    const auto field = app.observed("material");
+    require(field.role == SemanticRole::combobox && field.name == "Material" && field.value == "None" &&
+                field.expanded == false &&
+                field.actions ==
+                    std::vector<SemanticAction>{{"activate", "material.search"}, {"expand", "material.toggle"}},
+            "Material must expose a named editable combobox showing the accepted material");
+    require(!shown("material-list"), "A closed Material list must not be shown");
+    app.focus_id("display-color");
+    input(KeyDown{Key::tab});
+    require(app.focused_on("material"), "Tab must reach Material after Display color");
+    require(app.state.material_query.anchor == 0 && app.state.material_query.caret == 4,
+            "The closed field selects the material so typing replaces it");
+    auto executions = app.executions;
+    input(KeyDown{Key::down});
+    require(app.state.menu == OpenMenu::material && app.executions == executions + 1 && app.focused_on("material") &&
+                app.observed("material").expanded == true && options().size() == material_choices.size() &&
+                active() == "none",
+            "Down must open every material at the accepted one and keep focus in the field");
+    const auto box = app.view.box("material").border_box;
+    const auto list = app.view.box("material-list").border_box;
+    require(list.size.width >= box.size.width && list.origin.x == box.origin.x &&
+                (list.origin.y >= box.origin.y + box.size.height || list.origin.y + list.size.height <= box.origin.y),
+            "The Material list must sit beside the field and be at least as wide");
+    input(KeyDown{Key::escape});
+    require(app.state.menu == OpenMenu::none && app.focused_on("material") && app.state.item().material == "none",
+            "Escape must close the list without choosing");
+
+    executions = app.executions;
+    input(tessera::TextInput{"metal"});
+    require(app.state.menu == OpenMenu::material && options() == Keys{"brushed_metal", "painted_metal"} &&
+                active() == "brushed_metal" && app.observed_value("material") == "metal" &&
+                app.state.item().material == "none" && !app.state.history.can_undo(),
+            "Typing must replace the shown material, open the list at the first match and record nothing");
+    input(KeyDown{Key::down});
+    require(active() == "painted_metal" && app.state.item().material == "none" && app.focused_on("material"),
+            "Down must move the active match without choosing");
+    input(KeyDown{Key::down});
+    require(active() == "painted_metal", "Down must stop at the last match");
+    input(KeyDown{Key::enter});
+    require(app.state.item().material == "painted_metal" && app.state.menu == OpenMenu::none &&
+                app.focused_on("material") && app.observed_value("material") == "Painted metal" &&
+                app.view.tree->find("modified-badge") && app.state.history.can_undo(),
+            "Enter must choose the active match, close the list and show the chosen material");
+    input(KeyDown{Key::down, {.alt = true}});
+    require(app.state.menu == OpenMenu::material && active() == "painted_metal" &&
+                options().size() == material_choices.size(),
+            "Alt+Down must reopen every material at the chosen one");
+    input(KeyDown{Key::backspace});
+    input(tessera::TextInput{"zz"});
+    require(options().empty() && shown("material-empty") && !active(), "A query without matches shows the empty text");
+    input(KeyDown{Key::enter});
+    require(app.state.menu == OpenMenu::material && app.state.item().material == "painted_metal",
+            "Enter without a match must choose nothing");
+    input(KeyDown{Key::tab});
+    require(app.state.menu == OpenMenu::none && !app.focused_on("material") &&
+                app.state.item().material == "painted_metal" && app.observed_value("material") == "Painted metal",
+            "Tab must close the list, restore the shown material and continue from the field");
+
+    const auto press = [&](std::string_view id) {
+        const auto point = app.view.reachable(id);
+        input(PointerDown{{1}, point}, CommandSource::pointer);
+        input(PointerUp{{1}, point}, CommandSource::pointer);
+    };
+    press("material-arrow");
+    require(app.state.menu == OpenMenu::material && app.focused_on("material"),
+            "A press on the arrow must open the list and focus the field");
+    input(PointerMove{{1}, app.view.reachable("material-option-glass")}, CommandSource::pointer);
+    require(active() == "glass" && app.focused_on("material"), "Hover must make a material active");
+    press("material-option-glass");
+    require(app.state.item().material == "glass" && app.state.menu == OpenMenu::none && app.focused_on("material") &&
+                app.observed_value("material") == "Glass",
+            "A press on a material must choose it and close the list");
+    press("material-arrow");
+    press("material-arrow");
+    require(app.state.menu == OpenMenu::none, "A second press on the arrow must close the list");
+    press("material-value");
+    require(app.state.menu == OpenMenu::none && app.focused_on("material"),
+            "A press on the query must place the caret without opening");
+    press("material-arrow");
+    executions = app.executions;
+    press("hierarchy-item-sphere");
+    require(app.state.menu == OpenMenu::none && app.state.item().material == "glass" && app.executions == executions &&
+                app.state.selected == "cube",
+            "An outside press must close the list without clicking through");
+    const auto label = [&](std::string_view key) {
+        return app.view.styles[app.view.tree->find("material-label-" + std::string(key))->index].color;
+    };
+    press("material-arrow");
+    require(label("glass") != label("none"), "The chosen material label must be emphasized");
+    input(KeyDown{Key::escape});
+
+    // IME composition stays in the field while its list is open.
+    app.focus_id("material");
+    input(KeyDown{Key::a, {.control = true}});
+    input(tessera::TextInput{"g"});
+    app.ime({ImeStep::Kind::start});
+    app.ime({ImeStep::Kind::update, "\xe3\x81\x8b", 3});
+    require(app.state.menu == OpenMenu::material && app.observed_value("material") == "g\xe3\x81\x8b",
+            "Composition must present its preedit in the open field");
+    app.ime({ImeStep::Kind::commit, "l"});
+    require(app.state.material_query.text == "gl" && options() == Keys{"glass"},
+            "A committed composition must filter the materials");
+    input(KeyDown{Key::escape});
+    require(app.observed_value("material") == "Glass", "Closing must restore the chosen material");
+
+    // Agents open the list and choose through the same semantic actions.
+    executions = app.executions;
+    app.operate(take(request_semantic_action(app.view.semantic(), *app.view.tree->find("material"), "expand")),
+                CommandSource::keyboard);
+    require(app.state.menu == OpenMenu::material && app.executions == executions + 1,
+            "The expand action must open the list");
+    app.action("material-option-wood");
+    require(app.state.item().material == "wood" && app.state.menu == OpenMenu::none,
+            "Activating an option must choose it");
+    app.action("tool-undo");
+    require(app.state.item().material == "glass" && app.observed_value("material") == "Glass",
+            "Undo must restore the material and the shown query");
+    app.action("hierarchy-item-sphere");
+    require(app.state.item().material == "none" && app.observed_value("material") == "None",
+            "Another item must show its own material");
+    app.action("hierarchy-item-cube");
+    require(app.state.item().material == "glass", "Returning to an item must retain its material");
+    app.action("tool-reset");
+    require(app.state.item().material == "none" && app.observed_value("material") == "None",
+            "Reset must restore the material");
 }
 void color_smoke() {
     App app;
@@ -6521,6 +6802,7 @@ void smoke() {
     visibility_smoke();
     shadows_smoke();
     purpose_smoke();
+    material_smoke();
     color_smoke();
     appearance_smoke();
     gradient_card_smoke();
@@ -6768,6 +7050,15 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
      }},
     {"display", "Display section tab with the Visibility choices",
      [](App& app, SnapshotRecorder&) { app.action("sections-tab-display"); }},
+    {"material", "Material field in a 960x600 window filtered by typing 'metal', with Painted metal active",
+     [](App& app, SnapshotRecorder& recorder) {
+         // A taller window shows the whole Display card and the list below it; bundles carry no scroll offsets.
+         recorder.resize({960, 600});
+         app.action("sections-tab-display");
+         app.focus_id("material");
+         recorder.input(tessera::TextInput{"metal"});
+         recorder.input(KeyDown{Key::down});
+     }},
     {"row-drag", "Cube's row dragged and held over the lower half of the Light row, with its name beside the pointer",
      [](App& app, SnapshotRecorder& recorder) {
          const auto light = app.view.box("hierarchy-item-light").border_box;
@@ -7440,9 +7731,19 @@ int native(bool smoke) {
         require(app.state.item().color == HsvColor{5, 0.05, 0.55} && app.state.menu == OpenMenu::none &&
                     app.focused_on("display-color"),
                 "Native arrows and Return must adjust the Display color and close its panel");
+        seek("material");
+        require(window.editing() && host.ime_attached(), "Native Material must accept text and attach the IME");
+        for (const auto unit : {L'g', L'l'}) host.message(WM_CHAR, unit);
+        require(app.state.menu == OpenMenu::material && app.state.material_active == "glass",
+                "Native characters must open the Material list at the first match");
+        host.message(WM_KEYDOWN, VK_RETURN, 1);
+        require(app.state.item().material == "glass" && app.state.menu == OpenMenu::none &&
+                    app.focused_on("material") && app.observed_value("material") == "Glass",
+                "Native Return must choose the matching Material");
         const auto cube = app.state.item();
         require(cube.name.text == "Cube!" && !cube.enabled && cube.amount == 55 && cube.visibility == "hidden" &&
-                    !cube.shadows && cube.purpose == "render" && cube.color == HsvColor{5, 0.05, 0.55},
+                    !cube.shadows && cube.purpose == "render" && cube.color == HsvColor{5, 0.05, 0.55} &&
+                    cube.material == "glass",
                 "Native fields must accept edits");
         // Tab traversal revealed the last Hierarchy row and the Visibility choices; wheel both back.
         wheel_top("hierarchy");

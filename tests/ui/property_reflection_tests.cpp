@@ -88,6 +88,13 @@ std::vector<ReflectedProperty> declared() {
          .editor = PropertyEditor::color,
          .command = "color",
          .reset = gray},
+        {.id = "material",
+         .caption = "Material",
+         .section = "display",
+         .editor = PropertyEditor::searchable_combo,
+         .command = "material",
+         .choices = {{"none", "None"}, {"brick", "Brick"}, {"brushed", "Brushed metal"}, {"painted", "Painted metal"}},
+         .reset = std::string("none")},
     };
 }
 
@@ -106,7 +113,8 @@ PropertyObservations observed() {
             {"visibility", std::string("inherited")},
             {"shadows", true},
             {"purpose", std::string("default")},
-            {"color", gray}};
+            {"color", gray},
+            {"material", std::string("none")}};
 }
 
 const UiNode* find(const UiNode& node, std::string_view id) {
@@ -118,14 +126,15 @@ const UiNode* find(const UiNode& node, std::string_view id) {
 
 void schema_contract() {
     const auto schema = take(PropertySchema::create(sections, declared()));
-    check(schema.properties().size() == 10 && schema.sections().size() == 2 && schema.find("scale") &&
+    check(schema.properties().size() == 11 && schema.sections().size() == 2 && schema.find("scale") &&
               schema.find("scale")->editor == PropertyEditor::number && !schema.find("Scale"),
           "A schema must keep its sections and properties and find properties by exact ID");
     const std::vector<std::string> expected{
-        "item.name",         "item.enabled",    "item.amount",    "item.scale",
-        "item.position.x",   "item.position.y", "item.notes",     "visibility.inherited",
-        "visibility.hidden", "item.shadows",    "purpose.toggle", "purpose.default",
-        "purpose.render",    "color.toggle",    "color.area",     "color.hue"};
+        "item.name",        "item.enabled",    "item.amount",          "item.scale",        "item.position.x",
+        "item.position.y",  "item.notes",      "visibility.inherited", "visibility.hidden", "item.shadows",
+        "purpose.toggle",   "purpose.default", "purpose.render",       "color.toggle",      "color.area",
+        "color.hue",        "material.search", "material.toggle",      "material.none",     "material.brick",
+        "material.brushed", "material.painted"};
     check(schema.actions() == expected, "Every editor must form its actions from the base command in order");
     check(take(PropertySchema::create({}, {{.id = "a", .caption = "A", .command = "a"}})).sections().empty(),
           "A schema without sections must accept properties without one");
@@ -170,6 +179,11 @@ void schema_rejection() {
             "/properties/6/choices/1", "Duplicate choice keys must reject");
     rejects([](Properties& p, Sections&) { p[8].choices[1].key = "toggle"; }, "property_schema_choices",
             "/properties/8/choices/1", "A combo must reserve the toggle key");
+    for (const auto* reserved : {"toggle", "search"})
+        rejects([&](Properties& p, Sections&) { p[10].choices[1].key = reserved; }, "property_schema_choices",
+                "/properties/10/choices/1", "A searchable combo must reserve the toggle and search keys");
+    rejects([](Properties& p, Sections&) { p[10].reset = std::string("wood"); }, "property_schema_reset",
+            "/properties/10/reset", "A searchable combo reset outside the choices must reject");
     rejects([](Properties& p, Sections&) { p[2].choices = {{"a", "A"}}; }, "property_schema_metadata",
             "/properties/2/choices", "Choices on a slider must reject");
     rejects([](Properties& p, Sections&) { p[3].components = {{"x", "X"}, {"y", "Y"}}; }, "property_schema_metadata",
@@ -233,6 +247,7 @@ void observation_contract() {
                                                             {"visibility", std::string("hidden")},
                                                             {"shadows", false},
                                                             {"purpose", std::string("render")},
+                                                            {"material", std::string("brick")},
                                                             {"color", HsvColor{0, 0, 0.6}}}) {
         values = observed();
         values[id] = value;
@@ -241,7 +256,8 @@ void observation_contract() {
 }
 
 // The same rows written out by hand with the ordinary widgets.
-PropertyFieldParts handwritten(const PropertyObservations& values, std::string_view section, bool open) {
+PropertyFieldParts handwritten(const PropertyObservations& values, std::string_view section,
+                               std::optional<std::string_view> open, const TextEditState& query) {
     const auto control = [](const char* id) { return Props{.id = id, .classes = {"control"}}; };
     const auto& position = std::get<std::vector<NumberObservation>>(values.at("position"));
     if (section == "general")
@@ -278,7 +294,16 @@ PropertyFieldParts handwritten(const PropertyObservations& values, std::string_v
             {}};
     auto purpose = ComboBox(
         "Purpose", "default", {{"default", "Default", "purpose.default"}, {"render", "Render", "purpose.render"}},
-        "purpose.toggle", {.node = control("purpose"), .list = {.classes = {"popup"}}, .open = open});
+        "purpose.toggle", {.node = control("purpose"), .list = {.classes = {"popup"}}, .open = open == "purpose"});
+    const bool searching = open == "material";
+    auto material = SearchableComboBox(
+        "Material", query, "none",
+        {{"brushed", "Brushed metal", "material.brushed"}, {"painted", "Painted metal", "material.painted"}},
+        {"material.search", "material.toggle"},
+        {.node = control("material"),
+         .list = {.classes = {"popup"}},
+         .open = searching,
+         .active = searching ? std::optional<std::string>("painted") : std::nullopt});
     auto color = ColorPicker("Display color", gray, {"color.toggle", "color.area", "color.hue"},
                              {.node = control("color"), .panel = {.classes = {"popup"}}});
     return {
@@ -293,8 +318,9 @@ PropertyFieldParts handwritten(const PropertyObservations& values, std::string_v
           Switch("Cast shadows", true, "item.shadows", {.node = control("shadows")}),
           {.id = "shadows-caption"}},
          {"Purpose", "purpose", purpose.field, {.id = "purpose-caption"}},
-         {"Color", "color", color.field, {.id = "color-caption"}}},
-        {purpose.list, color.panel}};
+         {"Color", "color", color.field, {.id = "color-caption"}},
+         {"Material", "material", material.field, {.id = "material-caption"}}},
+        {purpose.list, color.panel, material.list}};
 }
 
 void generated_fields() {
@@ -308,29 +334,35 @@ void generated_fields() {
     values["visibility"] = std::string("hidden");
     std::map<std::string, Element, std::less<>> captions;
     captions.emplace("enabled", Row({Label("Enabled", "enabled")}, {.id = "enabled-caption"}));
+    // A typed query: the list shows only its matches.
+    const auto query = text(6, "metal");
     const PropertyFieldsProps common{.control_classes = {"control"},
                                      .popup = {.classes = {"popup"}},
+                                     .queries = {{"material", query}},
                                      .hint_classes = {"muted"},
                                      .captions = captions,
                                      .styles = {{"visibility", {.direction = FlexDirection::row}}}};
     const PropertyGridProps grid{.node = {.id = "properties"}, .caption_classes = {"muted"}};
     Session ui;
-    for (const bool open : {false, true}) {
+    for (const std::optional<std::string_view> open :
+         {std::optional<std::string_view>{}, std::optional<std::string_view>{"purpose"},
+          std::optional<std::string_view>{"material"}}) {
         for (const auto* section : {"general", "display"}) {
             auto props = common;
             props.section = section;
-            if (open) props.open = "purpose";
+            if (open) props.open = std::string(*open);
+            if (open == "material") props.active = "painted";
             const auto compose = [&](PropertyFieldParts parts) {
                 std::vector<Element> root{PropertyGrid(std::move(parts.rows), grid)};
                 for (auto& layer : parts.layers) root.push_back(std::move(layer));
                 return take(ui.lower(Column(std::move(root)), context));
             };
             auto parts = take(PropertyFields(schema, values, props));
-            check(std::string_view(section) == "display" ? parts.layers.size() == 2
+            check(std::string_view(section) == "display" ? parts.layers.size() == 3
                                                          : parts.layers.empty() && parts.rows.size() == 7,
                   "Every property must generate one row, a hint its own row, and popups their layers");
             const auto generated = compose(std::move(parts));
-            const auto expected = compose(handwritten(values, section, open));
+            const auto expected = compose(handwritten(values, section, open, query));
             check(generated.document == expected.document && generated.styles == expected.styles,
                   "Generated fields must equal the same widgets composed by hand");
         }
@@ -338,6 +370,11 @@ void generated_fields() {
 
     const auto lowered =
         take(ui.lower(PropertyGrid(take(PropertyFields(schema, values, {.section = "general"})).rows, grid), context));
+    const auto closed =
+        take(PropertyFields(schema, values, {.section = "display", .queries = {{"material", text(6, "None")}}}));
+    const auto shown = take(ui.lower(Column({PropertyGrid(closed.rows, grid), closed.layers.back()}), context));
+    check(find(shown.document.root, "material-list")->children.size() == 5,
+          "A query equal to the chosen label shows every choice");
     const auto& root = lowered.document.root;
     const auto* caption = find(root, "scale-caption");
     const auto* position = find(root, "position-caption");
@@ -348,8 +385,8 @@ void generated_fields() {
     check(find(root, "name")->classes.empty() && find(root, "amount-track") && find(root, "position-y") &&
               find(root, "position-y")->events.at("activate") == "item.position.y" && !find(root, "visibility"),
           "Without control classes, editors keep only their own IDs and a section composes only its properties");
-    const auto every = take(PropertyFields(schema, values));
-    check(every.rows.size() == 11 && every.layers.size() == 2, "An empty section must compose every property");
+    const auto every = take(PropertyFields(schema, values, {.queries = {{"material", query}}}));
+    check(every.rows.size() == 12 && every.layers.size() == 3, "An empty section must compose every property");
 }
 
 void fields_rejection() {
@@ -375,8 +412,17 @@ void fields_rejection() {
     for (const auto* open : {"scale", "absent"}) {
         const auto result = PropertyFields(schema, observed(), {.open = std::string(open)});
         check(!result && has(result.diagnostics, "property_fields_open", "/open"),
-              "Fields must open only a combo or color popup");
+              "Fields must open only a combo, searchable combo or color popup");
     }
+    const auto unqueried = PropertyFields(schema, observed(), {.section = "display"});
+    check(!unqueried && has(unqueried.diagnostics, "property_fields_query", "/queries/material"),
+          "Fields must reject a composed searchable combo without a query");
+    check(PropertyFields(schema, observed(), {.section = "general"}).value.has_value(),
+          "A section without the searchable combo needs no query");
+    const auto stray =
+        PropertyFields(schema, observed(), {.queries = {{"material", text(6, "")}, {"purpose", text(7, "")}}});
+    check(!stray && has(stray.diagnostics, "property_fields_query", "/queries/purpose"),
+          "Fields must reject a query for another property");
 }
 
 } // namespace

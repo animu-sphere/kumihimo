@@ -74,6 +74,39 @@ private:
     PopupDispatcher popup_;
 };
 
+struct SearchableComboBoxDispatchResult {
+    bool dismiss = false; // Host closes the list and publishes the closed view.
+    bool consumed = false;
+    std::optional<NodeHandle> focus;     // Apply through FocusDispatcher in this snapshot.
+    bool open = false;                   // Host opens the list, as its toggle command would.
+    std::optional<std::string> active;   // Host makes this option key active and publishes.
+    std::optional<ActionRequest> action; // The active option's selection; execute it to choose.
+    bool operator==(const SearchableComboBoxDispatchResult&) const = default;
+};
+
+// One SearchableComboBox, identified by its field's stable author ID; its list is <id>-list. Refresh on
+// every accepted snapshot and dispatch before ordinary pointer, text and focus routing, passing
+// current-snapshot focus. Focus stays in the field: options take none, and the active option is the
+// listbox's selected option. While the list is closed, Down or Alt+Down on the focused field and a
+// primary press on <id>-arrow return `open`. While it is open, Up/Down (and gamepad Navigate up/down) on
+// the focused field return the next or previous enabled option as `active` without wrapping, starting from
+// the first or last; Enter or Activate returns the active option's activate `action`; pointer hover over an
+// enabled option returns it as `active`. Escape, Cancel, Alt+Up, a press on <id>-arrow and presses outside
+// the field and list return consumed dismissal; Tab/Shift-Tab, FocusNext and FocusPrevious return
+// unconsumed dismissal. Presses elsewhere on the field stay ordinary input, so the host places the caret.
+// Text editing and Home/End stay with the field's ordinary editing.
+class SearchableComboBoxDispatcher final {
+public:
+    explicit SearchableComboBoxDispatcher(std::string id) : id_(std::move(id)), popup_(id_ + "-list") {}
+    Result<SearchableComboBoxDispatchResult> refresh(const HitTestInput&);
+    Result<SearchableComboBoxDispatchResult> dispatch(const HitTestInput&, const InputEvent&,
+                                                      std::optional<NodeHandle> focused = {});
+
+private:
+    std::string id_;
+    PopupDispatcher popup_;
+};
+
 // Keyboard and gamepad adjustment per press inside a ColorPicker panel.
 struct ColorPickerSteps {
     double hue = 5;           // Degrees, on the hue strip.

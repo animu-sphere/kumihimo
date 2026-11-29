@@ -285,6 +285,146 @@ Result<ComboBoxDispatchResult> ComboBoxDispatcher::dispatch(const HitTestInput& 
 
 namespace {
 
+void check_searchable_combobox(std::vector<Diagnostic>& errors, const HitTestInput& input, const std::string& id) {
+    check_id(errors, id);
+    if (!input.tree) return;
+    if (const auto node = input.tree->find(id)) {
+        const auto* role = effective_property(*input.tree->get(*node), property_names::edit_role);
+        if (!role || !std::holds_alternative<std::string>(*role) || std::get<std::string>(*role) != "combobox")
+            errors.push_back(
+                {"searchable_combobox_target", Severity::error, "/id", "Identify a SearchableComboBox field."});
+    }
+    check_popup(errors, input, id + "-list");
+    if (const auto node = input.tree->find(id + "-list");
+        node && detail::collection_role(*input.tree->get(*node)) != "listbox")
+        errors.push_back(
+            {"searchable_combobox_target", Severity::error, "/id", "The SearchableComboBox list must be a listbox."});
+}
+
+// Whether a press lands on `ancestor` or one of its descendants.
+bool pressed_in(const HitTestInput& input, const PointerDown& press, std::optional<NodeHandle> ancestor) {
+    if (!ancestor) return false;
+    const auto target = detail::Targeting(input).hit(press.position);
+    return target && descendant(input, *target, *ancestor);
+}
+
+} // namespace
+
+Result<SearchableComboBoxDispatchResult> SearchableComboBoxDispatcher::refresh(const HitTestInput& input) {
+    auto errors = validate(input);
+    check_searchable_combobox(errors, input, id_);
+    if (!errors.empty()) return {std::nullopt, std::move(errors)};
+    auto result = popup_.refresh(input);
+    if (!result) return {std::nullopt, std::move(result.diagnostics)};
+    return {SearchableComboBoxDispatchResult{result.value->dismiss, result.value->consumed, result.value->focus}, {}};
+}
+
+Result<SearchableComboBoxDispatchResult> SearchableComboBoxDispatcher::dispatch(const HitTestInput& input,
+                                                                                const InputEvent& event,
+                                                                                std::optional<NodeHandle> focused) {
+    auto errors = validate(input);
+    check_searchable_combobox(errors, input, id_);
+    check_focus(errors, input, focused);
+    if (!errors.empty()) return {std::nullopt, std::move(errors)};
+    auto popup = popup_.dispatch(input, event);
+    if (!popup) return {std::nullopt, std::move(popup.diagnostics)};
+    SearchableComboBoxDispatchResult result{popup.value->dismiss, popup.value->consumed, popup.value->focus};
+    const auto list = input.tree->find(id_ + "-list");
+    const auto field = input.tree->find(id_);
+    const auto arrow = input.tree->find(id_ + "-arrow");
+    const detail::Targeting targeting(input);
+    const bool shown = list && targeting.box(*list) != no_layout_parent && targeting.eligible(*list) &&
+                       detail::popup_anchor_box(*input.tree, *input.layout, *input.tree->get(*list));
+    const bool usable =
+        field && targeting.box(*field) != no_layout_parent && targeting.focusable(targeting.box(*field));
+    const bool in_field = usable && focused == field;
+    const auto* key = std::get_if<KeyDown>(&event.data);
+    const auto* press = std::get_if<PointerDown>(&event.data);
+    const bool on_arrow = press && press->button == PointerButton::primary && pressed_in(input, *press, arrow);
+    if (!shown) {
+        const bool down = key && key->key == Key::down && !key->repeat &&
+                          (key->modifiers == Modifiers{} || key->modifiers == Modifiers{.alt = true});
+        if (usable && (on_arrow || (in_field && down))) {
+            result.open = result.consumed = true;
+            if (on_arrow) result.focus = field;
+        }
+        return {result, {}};
+    }
+    if (press && pressed_in(input, *press, field)) {
+        // The list's popup counts the field as outside; there a press edits the query and the arrow closes.
+        result = {};
+        if (on_arrow) {
+            result.dismiss = result.consumed = true;
+            result.focus = anchor_focus(input, id_);
+        }
+        return {result, {}};
+    }
+    if (result.dismiss) return {result, {}};
+    // Enabled options in list order, and the active one.
+    const auto prefix = id_ + "-option-";
+    std::vector<NodeHandle> options;
+    std::optional<std::size_t> current;
+    for (std::size_t i = 0; i < input.layout->boxes.size(); ++i) {
+        const auto node = input.layout->boxes[i].node;
+        const auto& item = *input.tree->get(node);
+        if (detail::collection_role(item) != "option" || !item.id || !item.id->starts_with(prefix) ||
+            !descendant(input, node, *list))
+            continue;
+        const auto* selected = effective_property(item, property_names::selected);
+        const bool active = selected && std::get<bool>(*selected);
+        if (!targeting.eligible(i)) continue;
+        if (active) current = options.size();
+        options.push_back(node);
+    }
+    const auto key_of = [&](NodeHandle option) { return input.tree->get(option)->id->substr(prefix.size()); };
+    const auto activate = [&](std::size_t index) {
+        if (index != current) result.active = key_of(options[index]);
+    };
+    const bool alt = key && key->modifiers == Modifiers{.alt = true} && !key->repeat;
+    std::optional<Direction> direction;
+    if (key && key->modifiers == Modifiers{} && (key->key == Key::up || key->key == Key::down))
+        direction = key->key == Key::up ? Direction::up : Direction::down;
+    if (const auto* navigate = std::get_if<Navigate>(&event.data);
+        navigate && (navigate->direction == Direction::up || navigate->direction == Direction::down))
+        direction = navigate->direction;
+    if (alt && key->key == Key::up) {
+        result.dismiss = result.consumed = true;
+        result.focus = anchor_focus(input, id_);
+    } else if (sequential(event)) {
+        result.dismiss = true;
+        result.focus = anchor_focus(input, id_);
+        // Publish the closed view before forwarding the sequential focus command.
+        result.consumed = false;
+    } else if (in_field && direction) {
+        result.consumed = true;
+        if (!options.empty()) {
+            const bool down = *direction == Direction::down;
+            if (!current)
+                activate(down ? 0 : options.size() - 1);
+            else if (down && *current + 1 < options.size())
+                activate(*current + 1);
+            else if (!down && *current > 0)
+                activate(*current - 1);
+        }
+    } else if (in_field && (std::holds_alternative<Activate>(event.data) ||
+                            (key && key->key == Key::enter && key->modifiers == Modifiers{} && !key->repeat))) {
+        result.consumed = true;
+        if (current) {
+            auto action =
+                request_semantic_action({input.tree, input.styles, input.layout}, options[*current], "activate");
+            if (!action) return {std::nullopt, std::move(action.diagnostics)};
+            result.action = std::move(*action.value);
+        }
+    } else if (const auto* move = std::get_if<PointerMove>(&event.data)) {
+        const auto owner = targeting.binding_owner(targeting.hit(move->position));
+        const auto found = owner ? std::find(options.begin(), options.end(), *owner) : options.end();
+        if (found != options.end()) activate(static_cast<std::size_t>(found - options.begin()));
+    }
+    return {result, {}};
+}
+
+namespace {
+
 void check_color_picker(std::vector<Diagnostic>& errors, const HitTestInput& input, const std::string& id) {
     check_id(errors, id);
     if (!input.tree) return;
