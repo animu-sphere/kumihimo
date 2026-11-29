@@ -103,9 +103,9 @@ bool check_control_roles(const UiNode& node, const std::string& path, std::strin
         edit_found == node.properties.end() ? nullptr : std::get_if<std::string>(&edit_found->second);
     const bool edit = edit_found != node.properties.end();
     if (edit_name && *edit_name != "text_input" && *edit_name != "number_input" && *edit_name != "text_editor" &&
-        *edit_name != "search_input")
+        *edit_name != "search_input" && *edit_name != "combobox")
         error("edit_role", path + "/properties/edit_role",
-              "Choose text_input, number_input, text_editor or search_input.");
+              "Choose text_input, number_input, text_editor, search_input or combobox.");
     if (edit && (toggle || other))
         error("edit_role", path + "/properties/edit_role",
               "Do not combine an edit role with a toggle, collection role or another semantic role marker.");
@@ -115,7 +115,10 @@ bool check_control_roles(const UiNode& node, const std::string& path, std::strin
               "value, and values only to them.");
     if (edit && !node.events.contains("activate"))
         error("edit_action", path + "/events/activate",
-              "Give each text input or editor and number or search input a registered command.");
+              "Give each text input or editor, number or search input and editable combobox a registered command.");
+    // An editable combobox is a query field whose listbox popup it opens and closes.
+    if (edit_name && *edit_name == "combobox" && !node.properties.contains(property_names::expanded))
+        error("combobox_state", path + "/properties/expanded", "Give the combobox its list expansion state.");
     return toggle;
 }
 
@@ -418,8 +421,11 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
                                 !node.properties.contains(property_names::edit_role) &&
                                 !marked(property_names::modal) && !marked(property_names::separator) &&
                                 !marked(property_names::scrollbar);
+        const auto* edit = effective_property(node, property_names::edit_role);
+        const bool editable_combobox =
+            edit && std::get_if<std::string>(edit) && std::get<std::string>(*edit) == "combobox";
         if (node.properties.contains(property_names::expanded) && role != "tree_item" && role != "combobox" &&
-            role != "color_picker" && !disclosure)
+            role != "color_picker" && !editable_combobox && !disclosure)
             error("collection_state", path + "/properties/expanded",
                   "Only tree items, comboboxes, color pickers and disclosure buttons have expansion state.");
         // A multiselectable list or tree may select any number of its items.
@@ -457,8 +463,9 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             if (event != "activate" && event != "cancel" && event != "expand" && event != "collapse")
                 error("unknown_event", location, "Supported bindings are activate, cancel, expand, and collapse.");
             if ((event == "expand" || event == "collapse") &&
-                (role != "tree_item" || !node.properties.contains(property_names::expanded)))
-                error("collection_event", location, "Expansion bindings require a tree item with expanded state.");
+                ((role != "tree_item" && !editable_combobox) || !node.properties.contains(property_names::expanded)))
+                error("collection_event", location,
+                      "Expansion bindings require a tree item or editable combobox with expanded state.");
             check_string(action, location, true);
             if (!context.actions.contains(action))
                 error("unknown_action", location,

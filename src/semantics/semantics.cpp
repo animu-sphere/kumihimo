@@ -120,6 +120,8 @@ public:
                 role = SemanticRole::text_editor;
             else if (edit && std::get<std::string>(*edit) == "search_input")
                 role = SemanticRole::search_input;
+            else if (edit && std::get<std::string>(*edit) == "combobox")
+                role = SemanticRole::combobox;
             else if (node.properties.contains(property_names::external_texture))
                 role = SemanticRole::image;
             else if (const auto* progress = effective_property(node, property_names::progress_bar);

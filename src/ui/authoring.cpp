@@ -1704,6 +1704,142 @@ ComboBoxParts ComboBox(std::string label, std::string selected, std::vector<Comb
     return {Element(std::move(field)), Element(std::move(data))};
 }
 
+SearchableComboBoxParts SearchableComboBox(std::string label, Value<TextEditState> query,
+                                           std::optional<std::string> chosen, std::vector<ComboBoxOption> options,
+                                           SearchableComboBoxActions actions, SearchableComboBoxProps props) {
+    auto placeholder = std::move(props.placeholder);
+    const auto toggle = actions.toggle;
+    auto field =
+        edit_owner("combobox", "SearchableComboBox", query, std::move(actions.query), props.node, props.disabled);
+    // edit_owner reports a missing ID as combobox_id; this widget keeps its own code.
+    field->diagnostics.clear();
+    const auto prefix = props.node.id.value_or("");
+    const auto source = props.node.source;
+    auto error = [&](const char* code, const char* message) {
+        field->diagnostics.push_back({code, Severity::error, {}, message});
+    };
+    if (prefix.empty()) error("searchable_combobox_id", "Give the SearchableComboBox a stable nonempty author ID.");
+    if (label.empty()) error("searchable_combobox_label", "Give the SearchableComboBox a nonempty label.");
+    if (toggle.empty()) error("searchable_combobox_toggle", "Give the SearchableComboBox a toggle action.");
+    if (options.size() > max_document_nodes)
+        error("searchable_combobox_limit", "Keep SearchableComboBox options within document limits.");
+    auto part = [&](std::string id) { return Props{.id = std::move(id), .source = source}; };
+
+    auto& style = field->props.style;
+    style.direction = FlexDirection::row;
+    if (!style.align) style.align = Align::center;
+    if (!style.gap) style.gap = 4.f;
+    field->properties["expanded"] = props.open;
+    field->events["expand"] = toggle;
+    field->events["collapse"] = toggle;
+    auto title = part(prefix + "-label");
+    title.style.display = Display::none;
+    field->children.push_back(Text(label, std::move(title)));
+    std::vector<Element> text{
+        Element(edit_part_text(query, detail::ElementData::EditPart::value, prefix + "-value", source))};
+    if (!placeholder.empty()) {
+        auto hint = std::make_shared<detail::ElementData>();
+        hint->kind = NodeKind::text;
+        hint->props = {.id = prefix + "-placeholder", .style = {.color = Color{.5f, .55f, .62f, 1}}, .source = source};
+        hint->text = Value<std::string>(std::move(placeholder));
+        text.push_back(detail::Lowerer::presence_part(std::move(hint), query, true));
+    }
+    field->children.push_back(
+        Row(std::move(text), {.id = prefix + "-field",
+                              .style = {.align = Align::center, .overflow = Overflow::clip, .grow = 1.f, .shrink = 1.f},
+                              .source = source}));
+    field->children.push_back(Column(
+        {Text(props.open ? "^" : "v", {.source = source})},
+        {.id = prefix + "-arrow",
+         .style = {.justify = Justify::center, .align = Align::center, .width = Dimension::points(20), .shrink = 0.f},
+         .source = source}));
+
+    std::vector<Diagnostic> list_errors;
+    if (props.list.id)
+        list_errors.push_back({"searchable_combobox_list_id",
+                               Severity::error,
+                               {},
+                               "Leave the SearchableComboBox list ID unset; it is always <id>-list."});
+    std::vector<Element> rows;
+    auto list_title = part(prefix + "-list-title");
+    list_title.style.display = Display::none;
+    rows.push_back(Text(label, std::move(list_title)));
+    std::set<std::string> keys;
+    bool active_found = !props.active;
+    for (std::size_t i = 0; i < options.size() && i < max_document_nodes; ++i) {
+        auto& option = options[i];
+        if (option.key.empty() || !keys.insert(option.key).second)
+            error("searchable_combobox_keys", "Supply unique nonempty SearchableComboBox option keys.");
+        if (option.label.empty())
+            error("searchable_combobox_option_label", "Give each SearchableComboBox option a nonempty label.");
+        const bool active = props.active == option.key;
+        if (active) active_found = !option.disabled && !props.disabled;
+        auto entry = std::make_shared<detail::ElementData>();
+        entry->props = part(prefix + "-option-" + option.key);
+        StyleDeclarations generated{.direction = FlexDirection::row, .padding = Edges{2, 4, 2, 4}, .gap = 4.f};
+        if (active) {
+            auto highlighted = props.active_style;
+            if (!highlighted.direction) highlighted.direction = generated.direction;
+            if (!highlighted.padding) highlighted.padding = generated.padding;
+            if (!highlighted.gap) highlighted.gap = generated.gap;
+            generated = std::move(highlighted);
+        }
+        entry->props.style = std::move(generated);
+        entry->action = option.action;
+        entry->disabled = props.disabled || option.disabled;
+        // Focus stays in the field; the active option is the listbox's selected option.
+        entry->properties["focusable"] = false;
+        entry->properties["collection_role"] = std::string("option");
+        entry->properties["selected"] = active;
+        entry->properties["labelled_by"] = NodeReference{prefix + "-label-" + option.key};
+        entry->children.push_back(Text(chosen == option.key ? "*" : " ", {.source = source}));
+        entry->children.push_back(Text(option.label, part(prefix + "-label-" + option.key)));
+        rows.push_back(Element(std::move(entry)));
+    }
+    if (!active_found)
+        error("searchable_combobox_active", "Make an enabled shown option active, or pass nullopt for none.");
+    if (options.empty()) {
+        auto empty = part(prefix + "-empty");
+        empty.style.color = Color{.42f, .48f, .58f, 1};
+        rows.push_back(Text(std::move(props.empty), std::move(empty)));
+    }
+
+    auto list_props = std::move(props.list);
+    list_props.id = prefix + "-list";
+    if (!list_props.source) list_props.source = source;
+    if (!list_props.style.overflow) list_props.style.overflow = Overflow::scroll;
+    if (!list_props.style.max_height) list_props.style.max_height = props.list_height;
+    auto popup = Popup(prefix, std::move(rows),
+                       {.node = std::move(list_props), .open = props.open, .side = props.side, .gap = props.gap});
+    auto data = std::make_shared<detail::ElementData>(*popup.data_);
+    data->disabled = props.disabled;
+    data->properties["collection_role"] = std::string("listbox");
+    data->properties["labelled_by"] = NodeReference{prefix + "-list-title"};
+    data->properties["popup_match_width"] = true;
+    data->diagnostics = std::move(list_errors);
+    return {Element(std::move(field)), Element(std::move(data))};
+}
+
+std::vector<ComboBoxOption> search_options(std::vector<ComboBoxOption> options, std::string_view query,
+                                           std::optional<std::string_view> chosen) {
+    if (chosen) {
+        const auto found = std::find_if(options.begin(), options.end(),
+                                        [&](const ComboBoxOption& option) { return option.key == *chosen; });
+        if (found != options.end() && found->label == query) return options;
+    }
+    return filter_items(std::move(options), query);
+}
+
+std::optional<std::string> active_option(const std::vector<ComboBoxOption>& shown,
+                                         std::optional<std::string_view> preferred) {
+    if (preferred)
+        for (const auto& option : shown)
+            if (option.key == *preferred && !option.disabled) return option.key;
+    for (const auto& option : shown)
+        if (!option.disabled) return option.key;
+    return std::nullopt;
+}
+
 namespace {
 // sRGB transfer function decoding one encoded component to linear light.
 float linear_component(double encoded) {

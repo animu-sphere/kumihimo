@@ -290,21 +290,23 @@ std::vector<Diagnostic> validate(const SemanticSnapshot& snapshot) {
                         "Only list and tree items report a 1-based logical position, within 2^53 - 1.");
         if (entry.multiselectable && entry.role != SemanticRole::list && entry.role != SemanticRole::tree)
             check.error("invalid_state", at + "/multiselectable", "Only lists and trees allow multiple selection.");
-        if (entry.actions.size() > (entry.role == SemanticRole::tree_item ? 2u : 1u) ||
+        // Tree branches and editable comboboxes also expose the expansion action of their current state.
+        const bool expandable = entry.role == SemanticRole::tree_item || entry.role == SemanticRole::combobox;
+        if (entry.actions.size() > (expandable ? 2u : 1u) ||
             (!entry.actions.empty() &&
              (!entry.enabled ||
               (!item && entry.role != SemanticRole::button && entry.role != SemanticRole::separator &&
                entry.role != SemanticRole::menu_item && entry.role != SemanticRole::scrollbar && !edit && !combobox))))
             check.error("invalid_action", at + "/actions",
-                        "Only enabled controls expose activation or tree expansion actions.");
+                        "Only enabled controls expose activation or tree and combobox expansion actions.");
         std::set<std::string> bindings;
         for (std::size_t a = 0; a < entry.actions.size(); ++a) {
             const auto path = at + "/actions/" + std::to_string(a);
             const auto& binding = entry.actions[a].binding;
-            if (binding != "activate" && !(entry.role == SemanticRole::tree_item && entry.expanded &&
-                                           binding == (*entry.expanded ? "collapse" : "expand")))
+            if (binding != "activate" &&
+                !(expandable && entry.expanded && binding == (*entry.expanded ? "collapse" : "expand")))
                 check.error("unsupported_action", path + "/binding",
-                            "Use activate or the applicable tree expansion action.");
+                            "Use activate or the applicable tree or combobox expansion action.");
             if (!bindings.insert(binding).second)
                 check.error("invalid_action", path + "/binding", "Expose each binding at most once.");
             if (!identifier(entry.actions[a].action))

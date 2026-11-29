@@ -262,6 +262,27 @@ struct ComboBoxProps {
     PopupSide side = PopupSide::bottom;
     float gap = 4;
 };
+// Commands requested by a SearchableComboBox's field.
+struct SearchableComboBoxActions {
+    std::string query;  // The field's edit command: the host applies TextEditRequests to the query.
+    std::string toggle; // Opens or closes the list: the field's expand/collapse action and the arrow's press.
+};
+struct SearchableComboBoxProps {
+    Props node; // Required stable field ID; generated parts use it as a prefix.
+    Props list; // Classes, styles and source for the <id>-list popup; its ID is generated.
+    bool open = false;
+    bool disabled = false; // Disables the field and every option.
+    // The option the list highlights and Enter would choose, projected as the listbox's selected option. It
+    // names one of the supplied enabled options, or nullopt for none.
+    std::optional<std::string> active;
+    std::string placeholder;          // Muted <id>-placeholder Text while the presented query is empty; empty: none.
+    std::string empty = "No matches"; // <id>-empty Text in the list while there are no options.
+    float list_height = 200;          // The list's maximum height in logical units; it scrolls beyond it.
+    PopupSide side = PopupSide::bottom;
+    float gap = 4;
+    // Instance style of the active option, after its generated layout. Pass {} to style it from a sheet.
+    StyleDeclarations active_style{.background = Color{.88f, .93f, 1, 1}};
+};
 // Commands requested by a ColorPicker's trigger and panel controls. The host executes the area
 // and hue commands with the color ColorPickerDispatcher requests.
 struct ColorPickerActions {
@@ -292,6 +313,7 @@ struct DockSpaceProps {
 class InspectorRow;
 struct AccordionSection;
 struct ComboBoxParts;
+struct SearchableComboBoxParts;
 struct ColorPickerParts;
 struct PropertyGridProps {
     Props node;                 // Grid ID, classes, style and source; grid_columns and grid_rows are generated.
@@ -354,6 +376,9 @@ private:
     friend Element Accordion(std::vector<AccordionSection>, CollectionProps);
     friend Element Dropdown(std::string, std::string, std::vector<DropdownOption>, std::string, DropdownProps);
     friend ComboBoxParts ComboBox(std::string, std::string, std::vector<ComboBoxOption>, std::string, ComboBoxProps);
+    friend SearchableComboBoxParts SearchableComboBox(std::string, Value<TextEditState>, std::optional<std::string>,
+                                                      std::vector<ComboBoxOption>, SearchableComboBoxActions,
+                                                      SearchableComboBoxProps);
     friend ColorPickerParts ColorPicker(std::string, HsvColor, ColorPickerActions, ColorPickerProps);
     friend Element Slider(std::string, int, SliderRange, std::string, SliderProps);
     friend Element ProgressBar(std::string, std::optional<double>, ProgressBarProps);
@@ -620,6 +645,35 @@ struct ComboBoxParts {
 };
 ComboBoxParts ComboBox(std::string label, std::string selected, std::vector<ComboBoxOption> options,
                        std::string toggle_action, ComboBoxProps = {});
+// Controlled searchable combobox: an editable query field whose list shows the options matching the query.
+// `field` is the inline <id> owner, projected as a combobox named by the display-none <id>-label whose value
+// is the presented query and whose `expanded` is the open state. It holds the <id>-field Row (the <id>-value
+// query Text and, while the query is empty, the muted <id>-placeholder) and the presentational 20-unit
+// <id>-arrow part (`v` closed, `^` open). It requests actions.query for edits and actions.toggle as its
+// expand/collapse actions. `list` is the root-sibling <id>-list listbox popup, at least as wide as the
+// field and scrolling beyond list_height, holding <id>-option-<key> options named by their <id>-label-<key>
+// Text after a `*` marker on the chosen option, or the <id>-empty Text without options. Options take no
+// focus, so focus stays in the field: the active option is the listbox's selected option and takes the
+// active style. Compose `field` in place and `list` directly under the root after ordinary content. The host
+// owns the query, the chosen key, the shown options (for example from search_options), the active key and
+// the open state; route input through SearchableComboBoxDispatcher. A chosen key the shown options leave
+// out marks nothing.
+struct SearchableComboBoxParts {
+    Element field;
+    Element list;
+};
+SearchableComboBoxParts SearchableComboBox(std::string label, Value<TextEditState> query,
+                                           std::optional<std::string> chosen, std::vector<ComboBoxOption> options,
+                                           SearchableComboBoxActions actions, SearchableComboBoxProps = {});
+// The options a SearchableComboBox shows for `query`: every option while the query is exactly the chosen
+// option's label, as it is before the person types, and otherwise those whose label search_matches the query,
+// in order.
+std::vector<ComboBoxOption> search_options(std::vector<ComboBoxOption> options, std::string_view query,
+                                           std::optional<std::string_view> chosen = {});
+// The key to make active among the shown options: `preferred` while it is shown and enabled, otherwise the
+// first enabled option, or nullopt when none is enabled.
+std::optional<std::string> active_option(const std::vector<ComboBoxOption>& shown,
+                                         std::optional<std::string_view> preferred = {});
 // Controlled HSV color picker. `field` is the inline <id> trigger, projected as a color_picker named
 // by the display-none <id>-title whose value is the #RRGGBB color; it holds the <id>-swatch Box
 // filled with the color and the <id>-value Text, and requests actions.toggle. `panel` is the
