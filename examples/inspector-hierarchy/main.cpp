@@ -451,6 +451,17 @@ struct ItemCheck {
         return static_cast<double>(checked) / static_cast<double>(order.size());
     }
 };
+// A toast in the window's bottom-right corner. The `result` notice reports an edit and offers Undo while that
+// edit is still the last one done; the `feedback` notice reports why the last edit could not finish.
+struct Notice {
+    std::string key;
+    ui::ToastSeverity severity = ui::ToastSeverity::info;
+    std::string message;
+    std::shared_ptr<const HistoryEntry> entry; // The reported edit; while set, the notice offers Undo.
+    std::optional<double> shown;               // Host time of the first advance that showed it.
+    bool operator==(const Notice&) const = default;
+};
+constexpr std::array<const char*, 2> notice_keys{"result", "feedback"};
 // What one item's check finds, named by its display name at the time it is checked.
 std::vector<std::string> check_item(const Item& item) {
     std::vector<std::string> found;
@@ -502,7 +513,19 @@ struct State {
     // The running or finished item check whose progress or results show below the Hierarchy; view state,
     // so it is never recorded in history.
     std::optional<ItemCheck> check;
+    // Toasts in the order they appeared, newest last; view state, so they are never recorded in history.
+    std::vector<Notice> notices;
     History history;
+    const Notice* notice(std::string_view key) const {
+        const auto found =
+            std::find_if(notices.begin(), notices.end(), [&](const Notice& notice) { return notice.key == key; });
+        return found == notices.end() ? nullptr : &*found;
+    }
+    // Shows `notice` in place of one with the same key, or removes that key's notice when `notice` is empty.
+    void notify(std::string_view key, std::optional<Notice> notice) {
+        std::erase_if(notices, [&](const Notice& shown) { return shown.key == key; });
+        if (notice) notices.push_back(std::move(*notice));
+    }
     const Item& item() const {
         const auto found =
             std::find_if(items.begin(), items.end(), [&](const Item& item) { return item.id == selected; });
@@ -738,6 +761,7 @@ ValidationContext action_context(const State& state) {
     for (const auto& item : state.items) context.actions.insert("select." + item.id);
     for (const auto& [key, label] : sections) context.actions.insert("section." + key);
     for (const auto& topic : help_topics) context.actions.insert("help." + topic.key);
+    for (const auto* key : notice_keys) context.actions.insert(std::string("notice.dismiss.") + key);
     return context;
 }
 // Presentation of the commands people and agents find by name, in the palette and the capability
@@ -761,6 +785,8 @@ const std::map<std::string, CommandText, std::less<>> command_texts{
     {"section.display", {"Show Display", "View", "Show the Display property section."}},
     {"help.items", {"Toggle Items help", "Help", "Open or close the Items help topic."}},
     {"help.editing", {"Toggle Text editing help", "Help", "Open or close the Text editing help topic."}},
+    {"notice.dismiss.result", {"Dismiss result notice", "View", "Close the notice about the last edit."}},
+    {"notice.dismiss.feedback", {"Dismiss error notice", "View", "Close the notice about an edit that failed."}},
     {"visibility.inherited", {"Inherited", "Visibility", "Set the shown item's visibility."}},
     {"visibility.visible", {"Visible", "Visibility", "Set the shown item's visibility."}},
     {"visibility.hidden", {"Hidden", "Visibility", "Set the shown item's visibility."}},
@@ -875,6 +901,9 @@ CommandStates view_states(CommandStates states, const State& state) {
     if (running) states["check.start"] = {false, false, "Items are being checked."};
     if (!running) states["check.cancel"] = {false, false, "No item check is running."};
     if (!state.check || running) states["check.close"] = {false, false, "No item check results are shown."};
+    for (const auto* key : notice_keys)
+        if (!state.notice(key))
+            states[std::string("notice.dismiss.") + key] = {false, false, "No such notice is shown."};
     return states;
 }
 // The palette's rows for the committed query, ranked by search_palette, and its active row: the
@@ -926,6 +955,16 @@ StyleSheet appearance(const State& state) {
           {.border_color = Color{.2f, .4f, .85f, 1}, .outline = Outline{1.5f, 1.f, {.2f, .4f, .85f, 1}}}},
          {StyleSelector::of_class("control", {.disabled = true}),
           {.background = Color{.94f, .95f, .97f, 1}, .color = Color{.45f, .49f, .56f, 1}}},
+         // Toast buttons reserve a transparent border for their focus color.
+         {StyleSelector::of_class("notice-button"),
+          {.min_height = 24.f,
+           .border = Edges{1, 1, 1, 1},
+           .border_color = Color{0, 0, 0, 0},
+           .transition = control_motion}},
+         {StyleSelector::of_class("notice-button", {.hover = true}), {.background = Color{.9f, .94f, 1, 1}}},
+         {StyleSelector::of_class("notice-button", {.active = true}), {.background = Color{.8f, .87f, .98f, 1}}},
+         {StyleSelector::of_class("notice-button", {.focus = true}),
+          {.border_color = Color{.2f, .4f, .85f, 1}, .outline = Outline{1.5f, 1.f, {.2f, .4f, .85f, 1}}}},
          {StyleSelector::of_class("section-title"), {.text = {.size = 14.f}, .color = Color{.32f, .4f, .54f, 1}}},
          {StyleSelector::of_class("muted"), {.text = {.size = 12.f}, .color = Color{.32f, .4f, .54f, 1}}},
          {StyleSelector::of_id("name"), {.box_shadow = BoxShadow{{0, 1}, 4, {.18f, .22f, .38f, .2f}, true}}},
@@ -1462,6 +1501,15 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
                             .resize_action = "dock.resize",
                             .indicator = state.dock_drop ? std::optional{state.dock_drop->indicator} : std::nullopt})},
             {.id = "workspace", .style = {.padding = Edges{12, 12, 12, 12}, .gap = 16.f}})};
+    // Notices sit in the bottom-right corner above the workspace; popups and the palette cover them.
+    if (!state.notices.empty()) {
+        std::vector<ui::Toast> toasts;
+        for (const auto& notice : state.notices)
+            toasts.push_back({notice.key, notice.message, notice.severity, notice.entry ? "Undo" : "",
+                              notice.entry ? "edit.undo" : "", "notice.dismiss." + notice.key});
+        content.push_back(
+            ui::ToastStack(std::move(toasts), {.node = {.id = "notices"}, .button = {.classes = {"notice-button"}}}));
+    }
     for (auto& layer : layers) content.push_back(std::move(layer));
     // The active drag's preview follows the pointer beside it, out of the way of the targets, and above
     // the popups: a dragged Hierarchy row or panel tab shows its name, a dragged Display color a swatch.
@@ -1675,6 +1723,22 @@ std::vector<Diagnostic> apply_number(Item& item, std::size_t field, const Number
     ++draft.revision;
     return {};
 }
+// What an accepted Reset or Display color drop changed, by the items' display names.
+std::string result_message(const State& state, const CommandInvocationRecord& invocation) {
+    const auto name = [&](std::string_view id) {
+        const auto found =
+            std::find_if(state.items.begin(), state.items.end(), [&](const Item& item) { return item.id == id; });
+        return found == state.items.end() ? std::string(id) : found->name.text;
+    };
+    if (invocation.command == "item.color") {
+        const auto& arguments = invocation.arguments;
+        return "Copied " + name(std::get<CommandObjectId>(arguments.at("from")).value) + "'s Display color to " +
+               name(std::get<CommandObjectId>(arguments.at("item")).value) + ".";
+    }
+    const auto count = state.selection.keys.size();
+    if (count <= 1) return "Reset " + name(state.selected) + "'s properties.";
+    return "Reset " + std::to_string(count) + " items' properties.";
+}
 class App final : public CommandHost {
 public:
     State state = initial_state();
@@ -1698,6 +1762,14 @@ public:
     std::vector<Diagnostic> edit_diagnostics;
     // Host feedback must not depend on successfully laying out the rejected edit.
     std::string feedback;
+    // Whether the current feedback is on screen as the error notice.
+    bool feedback_shown() const {
+        const auto message = view.tree->find("notices-feedback-message");
+        if (feedback.empty() || !message) return false;
+        const auto& properties = view.tree->get(*message)->properties;
+        const auto text = properties.find("text");
+        return text != properties.end() && text->second == Property{feedback};
+    }
     // Optional host resource preparation, before a command publishes its candidate.
     std::function<std::vector<Diagnostic>(const UiDrawList&)> prepare_paint;
     // Host-clock presentation: the paint-only fields a style's transition names ease between accepted views.
@@ -1722,11 +1794,33 @@ public:
     bool animating(double now) const { return transitions.running(now); }
     // Whether host-run work is due on later frames, so the host keeps advancing it.
     bool working() const { return state.check && state.check->running(); }
+    // Whether a shown notice will expire, so the host keeps advancing until it does.
+    bool waiting() const {
+        return std::any_of(state.notices.begin(), state.notices.end(),
+                           [](const Notice& notice) { return ui::toast_duration(notice.severity).has_value(); });
+    }
+    // Removes the notices whose time is up at host time `now`. A notice's time starts with the first advance
+    // that shows it and starts again while focus is on one of its buttons, so it never leaves under the
+    // keyboard. Returns whether any expired.
+    bool expire(double now) {
+        const auto focused = focused_id();
+        return std::erase_if(state.notices, [&](Notice& notice) {
+                   const auto duration = ui::toast_duration(notice.severity);
+                   if (!duration) return false;
+                   if (!notice.shown || (focused && focused->starts_with("notices-" + notice.key + "-")))
+                       notice.shown = now;
+                   return now - *notice.shown >= *duration;
+               }) > 0;
+    }
     // Does the item check's work due by host time `now`, in nondecreasing seconds, and publishes its progress
     // as an ordinary view replacement. The first call after Check items starts its clock. Returns whether the
     // view changed. Items reordered meanwhile are still checked once each, in the order the check started with.
     bool advance(double now) {
-        if (!working()) return false;
+        const bool expired = expire(now);
+        if (!working()) {
+            if (expired) refresh();
+            return expired;
+        }
         auto next = *state.check;
         if (!next.started) next.started = now;
         const double elapsed = now - *next.started;
@@ -1742,8 +1836,8 @@ public:
                 for (auto& message : check_item(*item)) next.issues.push_back({item->id, std::move(message)});
             }
         }
-        const bool changed = next.collecting != state.check->collecting || next.checked != state.check->checked ||
-                             next.spin != state.check->spin;
+        const bool changed = expired || next.collecting != state.check->collecting ||
+                             next.checked != state.check->checked || next.spin != state.check->spin;
         const bool cancel_focused = focused_id() == "check-cancel";
         state.check = std::move(next);
         if (!changed) return false;
@@ -1967,9 +2061,19 @@ public:
             candidate.menu = OpenMenu::none;
             candidate.palette_active.reset();
             clear_text(candidate.palette_query);
+        } else if (command.starts_with("notice.dismiss.")) {
+            candidate.notify(command.substr(15), std::nullopt);
         } else if (command != "item.rename")
             throw std::runtime_error("Unknown Inspector command");
+        const auto* before = state.history.can_undo() ? state.history.entries[state.history.cursor - 1].get() : nullptr;
         if (command != "edit.undo" && command != "edit.redo") record(state, candidate, command, merge_key(command));
+        const auto& done = candidate.history;
+        const auto last = done.can_undo() ? done.entries[done.cursor - 1] : nullptr;
+        // Reset and a Display color drop report what they changed, with Undo while that edit is the last one.
+        if (last && last.get() != before && (command == "item.reset" || command == "item.color"))
+            candidate.notify("result",
+                             Notice{"result", ui::ToastSeverity::success, result_message(candidate, invocation), last});
+        std::erase_if(candidate.notices, [&](const Notice& notice) { return notice.entry && notice.entry != last; });
         if (command == "item.rename" || command == "item.enabled") candidate.menu = OpenMenu::none;
         // A command run from a menu bar menu closes it; refresh then returns focus to where it was.
         if (candidate.menu == OpenMenu::bar && !command.starts_with("menubar.") && !command.starts_with("submenu.")) {
@@ -2054,6 +2158,7 @@ public:
             state = std::move(*pending_state);
             focus = std::move(*pending_focus);
             accept(std::move(*pending_view));
+            if (!state.notice("feedback")) feedback.clear();
             pending_state.reset();
             pending_focus.reset();
             pending_view.reset();
@@ -2066,6 +2171,8 @@ public:
             // Cancel and Close leave with their status, so focus moves to Close, then to the shown item's row.
             if (command == "check.cancel" && pressed == "check-cancel") focus_id("check-close");
             if (command == "check.close" && pressed == "check-close") focus_row();
+            // A notice's buttons leave with it; focus moves to the shown item's row.
+            if (pressed && pressed->starts_with("notices-") && !view.tree->find(*pressed)) focus_row();
         }
         return result.outcome;
     }
@@ -3166,8 +3273,11 @@ private:
     // `range` names the bounds of a rejected numeric field.
     void report(std::string_view operation, std::string_view item, const std::vector<Diagnostic>& diagnostics,
                 std::optional<ui::NumberRange> range = {}) {
-        feedback.clear();
-        if (diagnostics.empty()) return;
+        const auto previous = std::exchange(feedback, std::string());
+        if (diagnostics.empty()) {
+            if (!previous.empty()) show_feedback();
+            return;
+        }
         feedback = std::string(operation) + " could not finish. ";
         const auto& code = diagnostics.front().code;
         if (code == "text_too_long")
@@ -3181,9 +3291,29 @@ private:
             feedback += "Use valid Unicode text.";
         else
             feedback += "Try again.";
+        if (feedback != previous) show_feedback();
         for (const auto& diagnostic : diagnostics)
             std::cerr << operation << " for " << item << ": " << diagnostic.code << " at " << diagnostic.path << ": "
                       << diagnostic.message << '\n';
+    }
+    // Shows the feedback as the error notice, or removes that notice once the feedback is clear. Presenting
+    // it publishes the accepted state again with the notice; when even that cannot be presented, such as while
+    // text measurement fails, the view stays as it was and the notice appears with the next view. The native
+    // host then shows the feedback in the window title instead.
+    void show_feedback() {
+        state.notify("feedback", feedback.empty()
+                                     ? std::nullopt
+                                     : std::optional(Notice{"feedback", ui::ToastSeverity::error, feedback}));
+        auto next = state;
+        auto candidate_focus = focus;
+        auto candidate = stage(next, viewport, offsets, candidate_focus, false);
+        if (candidate && prepare_paint)
+            if (auto diagnostics = prepare_paint(candidate.value->paint); !diagnostics.empty())
+                candidate = {std::nullopt, std::move(diagnostics)};
+        if (!candidate) return;
+        state = std::move(next);
+        focus = std::move(candidate_focus);
+        accept(std::move(*candidate.value));
     }
     void clipboard_error(std::string code, std::string message) {
         clipboard_diagnostics = {{std::move(code), Severity::error, "/clipboard", std::move(message)}};
@@ -3571,6 +3701,124 @@ SemanticSnapshot accepted_semantics(App& app);
 // Check items: host-run work shows a Spinner, then determinate progress below the Hierarchy while the
 // rest of the application stays usable, lists its findings as rows that select their item, cancels and
 // closes. Progress and the Spinner's steps follow host time only through App::advance.
+void notice_smoke() {
+    App app;
+    const auto shown = [&](std::string_view id) { return app.view.tree->find(id).has_value(); };
+    const auto command = [&](std::string_view id) { return take(app.view.commands.lookup(id)).state; };
+    require(!shown("notices") && !app.waiting() && !command("notice.dismiss.result").enabled &&
+                command("notice.dismiss.result").disabled_reason == "No such notice is shown." && !app.advance(1),
+            "Launch shows no notice and offers no dismissal");
+
+    // Reset reports what it changed as a status notice with Undo, without taking focus.
+    app.action("enabled");
+    require(!app.state.item().enabled, "Notice fixture must turn Cube off");
+    app.focus_id("tool-reset");
+    app.action("tool-reset");
+    const auto& result = app.observed("notices-result");
+    require(result.role == SemanticRole::status && result.name == "Reset Cube's properties." && !result.focusable &&
+                result.actions.empty() && app.observed("notices-result-action").name == "Undo" &&
+                app.observed("notices-result-dismiss").name == "Dismiss" && command("notice.dismiss.result").enabled &&
+                app.focused_id() == "tool-reset" && app.waiting(),
+            "Reset must show a status notice with Undo and Dismiss and keep focus where it was");
+    const auto stack = app.view.box("notices").border_box;
+    const auto window = app.view.box("application").border_box;
+    require(std::abs(stack.origin.x + stack.size.width - (window.origin.x + window.size.width - 16)) < .01f &&
+                std::abs(stack.origin.y + stack.size.height - (window.origin.y + window.size.height - 16)) < .01f &&
+                std::abs(stack.size.width - 320) < .01f && app.view.box("menubar").border_box.size.height > 0,
+            "The notices sit 16 units inside the window's bottom-right corner");
+    (void)app.view.reachable("notices-result-message");
+    (void)app.view.reachable("notices-result-action");
+
+    // Undo from the notice undoes the reported edit; the notice leaves with it and focus moves to the row.
+    const auto point = app.view.reachable("notices-result-action");
+    app.input({0us, PointerDown{{1}, point}}, CommandSource::pointer);
+    app.input({0us, PointerUp{{1}, point}}, CommandSource::pointer);
+    require(!app.state.item().enabled && !shown("notices") && app.focused_id() == "hierarchy-item-cube" &&
+                app.state.history.can_redo(),
+            "Undo in the notice must undo Reset, remove the notice and focus the shown row");
+
+    // A later edit replaces the edit the notice reports, so the notice and its Undo leave.
+    app.action("tool-reset");
+    require(shown("notices-result"), "Reset again must report again");
+    app.action("enabled");
+    require(!shown("notices"), "A later edit must remove the result notice");
+
+    // Result notices expire toast_seconds after the first advance that shows them.
+    app.action("tool-reset");
+    const auto reset = app.state.items;
+    require(!app.advance(10) && !app.advance(14.9) && shown("notices-result"), "A result notice must stay 5 seconds");
+    require(app.advance(15) && !shown("notices") && !app.waiting() && app.state.items == reset,
+            "An expired result notice must leave without changing items");
+
+    // While focus is on one of its buttons, the notice's time starts again.
+    app.action("enabled");
+    app.action("tool-reset");
+    (void)app.advance(20);
+    app.focus_id("notices-result-dismiss");
+    require(!app.advance(26) && shown("notices-result"), "A focused notice must not expire");
+    app.focus_id("tool-reset");
+    require(!app.advance(30.9) && app.advance(31) && !shown("notices"),
+            "Its time must start again from the last advance while it was focused");
+
+    // Dismiss removes the notice without changing history.
+    app.action("enabled");
+    app.action("tool-reset");
+    const auto cursor = app.state.history.cursor;
+    const auto dismissed = app.state.items;
+    app.action("notices-result-dismiss");
+    require(!shown("notices") && app.state.history.cursor == cursor && app.state.items == dismissed,
+            "Dismiss must remove the notice and keep history");
+
+    // An edit that cannot finish shows an alert notice below the result, which stays until fixed or dismissed.
+    app.action("enabled");
+    app.action("tool-reset");
+    app.focus_id("scale");
+    app.input({0us, KeyDown{Key::a, {.control = true}}});
+    app.input({0us, tessera::TextInput{"2,5"}});
+    app.input({0us, KeyDown{Key::enter}});
+    const auto& error = app.observed("notices-feedback");
+    require(error.role == SemanticRole::alert && error.name == "Scale could not finish. Enter a number from 0 to 10." &&
+                app.observed("notices-feedback-dismiss").name == "Dismiss" && !shown("notices-feedback-action") &&
+                app.feedback_shown() && app.focused_id() == "scale",
+            "A rejected edit must show an alert notice and keep focus in the field");
+    require(app.view.box("notices-feedback").border_box.origin.y > app.view.box("notices-result").border_box.origin.y,
+            "Newer notices appear below older ones");
+    (void)app.advance(100);
+    require(app.advance(106) && shown("notices-feedback") && !shown("notices-result"),
+            "The result expires while the error notice stays");
+    app.action("notices-feedback-dismiss");
+    require(!shown("notices") && app.feedback.empty() && app.state.item().scale_draft.text == "2,5",
+            "Dismissing the error notice must clear its feedback and keep the draft");
+    app.focus_id("scale");
+    app.input({0us, KeyDown{Key::enter}});
+    require(app.feedback_shown(), "Another rejection shows the notice again");
+    app.input({0us, KeyDown{Key::escape}});
+    require(!shown("notices") && app.feedback.empty(), "Fixing the draft must remove the error notice");
+
+    // A Display color drop reports both items.
+    for (auto& item : app.state.items)
+        if (item.id == "cube") item.color = HsvColor{200, .5, .8};
+    app.refresh();
+    require(app.copy_color("light", "cube").status == CommandOutcomeStatus::success &&
+                app.observed("notices-result").name == "Copied Cube's Display color to Light.",
+            "A Display color drop must report both items");
+
+    // Popups and the palette cover the notices.
+    require(app.open_palette(CommandSource::keyboard) && app.state.palette, "The palette must open");
+    const auto covered = take(hit_test(app.view.hit(), app.view.center("notices-result-action"))).target;
+    require(!covered || !app.view.contains(*app.view.tree->find("notices"), *covered),
+            "The palette must cover the notices");
+    app.input({0us, KeyDown{Key::escape}});
+
+    // In the narrow window the notices keep their width inside it.
+    app.resize({492, 388});
+    const auto narrow = app.view.box("notices").border_box;
+    require(narrow.origin.x >= 0 && std::abs(narrow.origin.x + narrow.size.width - (492 - 16)) < .01f,
+            "The notices must fit the narrow window");
+    (void)app.view.reachable("notices-result-dismiss");
+    std::cout << "Inspector notices: Reset and color results, Undo, later edits, expiry, focus, Dismiss, errors, "
+                 "palette coverage and narrow window passed.\n";
+}
 void check_smoke() {
     App app;
     const auto shown = [&](std::string_view id) { return app.view.tree->find(id).has_value(); };
@@ -3974,16 +4222,10 @@ void edit_rejection_smoke() {
     const auto accepted = app.state.items;
     const auto name = app.state.item().name;
     require(name.anchor == 8 && name.caret == 1, "Rejection fixture needs a reversed Unicode selection");
-    const auto generation = app.view.commands.generation(), executions = app.executions;
-    const auto inspection_generation = app.view.inspection.generation;
-    const auto* tree = app.view.tree.get();
-    const auto focused = take(app.focus.refresh(app.view.hit())).focused;
+    const auto executions = app.executions;
     const auto unchanged = [&] {
-        require(app.state.items == accepted && app.state.selected == "cube" && app.view.tree.get() == tree &&
-                    app.view.commands.generation() == generation && app.executions == executions &&
-                    app.view.inspection.generation == inspection_generation &&
-                    take(app.focus.refresh(app.view.hit())).focused == focused &&
-                    app.observed_name("hierarchy-item-cube") == name.text,
+        require(app.state.items == accepted && app.state.selected == "cube" && app.executions == executions &&
+                    app.focused_id() == "name" && app.observed_name("hierarchy-item-cube") == name.text,
                 "Rejected input must retain items, selection, focus and the accepted presentation");
     };
     for (const auto& text : {std::string("two\nlines"), std::string("two\rlines"), std::string(4097, 'x')}) {
@@ -3991,7 +4233,14 @@ void edit_rejection_smoke() {
         require(!app.edit_diagnostics.empty() && app.feedback.starts_with("Name edit could not finish."),
                 "Rejected committed text needs recoverable host feedback");
         unchanged();
+        // The accepted state is presented again with the error notice.
+        const auto& notice = app.observed("notices-feedback");
+        require(app.feedback_shown() && notice.role == SemanticRole::alert && notice.name == app.feedback,
+                "Rejected input must show its feedback as an alert notice");
     }
+    // Feedback that cannot be presented keeps the accepted presentation; the native title shows it instead.
+    const auto generation = app.view.commands.generation();
+    const auto* tree = app.view.tree.get();
     app.text.reject = true;
     for (const auto& event : std::vector<InputEvent>{
              {0us, tessera::TextInput{"retry"}}, {0us, KeyDown{Key::backspace}}, {0us, KeyDown{Key::right}}}) {
@@ -3999,12 +4248,15 @@ void edit_rejection_smoke() {
         require(app.edit_diagnostics.front().code == "inspector_measurement" && !app.feedback.empty(),
                 "Rejected text, deletion and selection staging must preserve the original diagnostic");
         unchanged();
+        require(app.view.tree.get() == tree && app.view.commands.generation() == generation && !app.feedback_shown(),
+                "Unpresentable feedback must keep the accepted view");
     }
     app.text.reject = false;
     app.input({0us, tessera::TextInput{"retry"}});
     require(app.state.item().name.text == "AretryZ" && app.state.item().name.revision == name.revision + 1 &&
-                app.executions == executions + 1 && app.edit_diagnostics.empty() && app.feedback.empty(),
-            "A successful retry must replace the retained selection once and clear feedback");
+                app.executions == executions + 1 && app.edit_diagnostics.empty() && app.feedback.empty() &&
+                !app.view.tree->find("notices"),
+            "A successful retry must replace the retained selection once and clear feedback and its notice");
     const auto cube = app.state.item();
     app.action("hierarchy-item-sphere");
     app.focus_id("name");
@@ -4053,8 +4305,9 @@ void clipboard_smoke() {
     fail_write = true;
     shortcut(Key::c);
     require(app.clipboard_diagnostics.front().code == "clipboard_unavailable" && app.state.item().name == selected &&
-                app.view.commands.generation() == generation,
-            "Failed copy must retain the editor and view");
+                app.executions == executions && app.feedback_shown() &&
+                app.observed("notices-feedback").name == "Copy could not finish. Try again.",
+            "Failed copy must retain the editor and show an error notice");
     fail_write = false;
     clipboard = "\xe6\x97\xa5\xe6\x9c\xac\xf0\x9f\x98\x80"; // Japanese plus a supplementary scalar.
     const auto before_items = app.state.items;
@@ -4093,11 +4346,11 @@ void clipboard_smoke() {
     app.focus_id("name");
     edit(TextEditSelection{1, 11});
     const auto accepted = app.state.item();
-    const auto accepted_generation = app.view.commands.generation(), accepted_executions = app.executions;
+    const auto accepted_executions = app.executions;
+    // Rejections publish the accepted state again only to show their notice; they run no command.
     auto unchanged = [&] {
-        require(app.state.item() == accepted && app.view.commands.generation() == accepted_generation &&
-                    app.executions == accepted_executions,
-                "Rejected paste must preserve accepted state and generation");
+        require(app.state.item() == accepted && app.executions == accepted_executions,
+                "Rejected paste must preserve accepted state and run no command");
     };
     for (const auto& text : std::vector<std::string>{"two\nlines", "two\rlines", std::string(4097, 'x'),
                                                      std::string("\xc0\xaf", 2), std::string("a\0b", 3)}) {
@@ -4181,11 +4434,10 @@ void cut_smoke() {
     edit(TextEditSelection{8, 1});
     const auto selected = app.state.item().name;
     const auto items = app.state.items;
-    const auto generation = app.view.commands.generation(), executions = app.executions;
+    const auto executions = app.executions;
     auto unchanged = [&] {
-        require(app.state.items == items && app.view.commands.generation() == generation &&
-                    app.executions == executions,
-                "Rejected cut must preserve accepted items, selection and presentation");
+        require(app.state.items == items && app.executions == executions,
+                "Rejected cut must preserve accepted items and selection and run no command");
     };
     for (const auto modifiers : {Modifiers{}, Modifiers{.shift = true, .control = true},
                                  Modifiers{.control = true, .alt = true}, Modifiers{.control = true, .super = true}})
@@ -4247,7 +4499,6 @@ void cut_smoke() {
                     CommandOutcomeStatus::success,
                 "Reentrant cut fixture selection failed");
         auto accepted = reentrant.state.items;
-        auto accepted_generation = reentrant.view.commands.generation();
         auto accepted_executions = reentrant.executions;
         reentrant.clipboard_write = [&](std::string_view text) {
             if (change == 0)
@@ -4263,13 +4514,11 @@ void cut_smoke() {
                 reentrant.action("actions");
             require(text == "Cube", "Cut callback must borrow captured bytes even after changing the target");
             accepted = reentrant.state.items;
-            accepted_generation = reentrant.view.commands.generation();
             accepted_executions = reentrant.executions;
             return std::vector<Diagnostic>{};
         };
         reentrant.input({0us, KeyDown{Key::x, {.control = true}}});
-        require(reentrant.state.items == accepted && reentrant.view.commands.generation() == accepted_generation &&
-                    reentrant.executions == accepted_executions &&
+        require(reentrant.state.items == accepted && reentrant.executions == accepted_executions &&
                     reentrant.clipboard_diagnostics.front().code == "stale_clipboard_target",
                 "Changed item, revision, focus or menu must reject deletion after the clipboard write");
     }
@@ -7093,6 +7342,7 @@ void smoke() {
     multiple_selection_smoke();
     search_smoke();
     check_smoke();
+    notice_smoke();
     palette_smoke();
     dock_smoke();
     visibility_smoke();
@@ -7434,6 +7684,15 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
          app.advance(0);
          app.advance(10);
      }},
+    {"notices", "Reset after Cube was turned off, then a rejected Scale draft: a result notice above an error notice",
+     [](App& app, SnapshotRecorder&) {
+         (void)app.invoke("item.enabled");
+         (void)app.invoke("item.reset");
+         app.focus_id("scale");
+         app.input({0us, KeyDown{Key::a, {.control = true}}});
+         app.input({0us, tessera::TextInput{"2,5"}});
+         app.input({0us, KeyDown{Key::enter}});
+     }},
     {"narrow", "Smallest supported 492x360 window with wrapped Inspector controls",
      [](App&, SnapshotRecorder& recorder) { recorder.resize({492, 360}); }},
 };
@@ -7616,12 +7875,16 @@ int native(bool smoke) {
     window.title = L"Tessera Hierarchy / Inspector - select an item, edit its properties";
     window.size = app.viewport;
     glyphs.cells = inspector_text::cells;
-    const auto feedback = [&](const std::string& previous) {
-        if (app.feedback == previous) return;
-        // Feedback uses fixed ASCII phrases and remains available if text measurement failed.
-        const auto title = app.feedback.empty() ? std::wstring(window.title)
-                                                : L"Tessera Hierarchy / Inspector - " +
-                                                      std::wstring(app.feedback.begin(), app.feedback.end());
+    // The error notice shows feedback in the window. Feedback uses fixed ASCII phrases, so the title shows it
+    // instead while the window cannot, such as after text measurement failed.
+    std::wstring shown_title;
+    const auto feedback = [&](const std::string&) {
+        const auto title =
+            app.feedback.empty() || app.feedback_shown()
+                ? std::wstring(window.title)
+                : L"Tessera Hierarchy / Inspector - " + std::wstring(app.feedback.begin(), app.feedback.end());
+        if (title == shown_title) return;
+        shown_title = title;
         SetWindowTextW(window.handle, title.c_str());
     };
     window.input = [&](InputEvent event, CommandSource source) {
@@ -7656,7 +7919,7 @@ int native(bool smoke) {
         return take(frames.capture(
             {app.view.commands.generation(), app.viewport, 1, take(capture_extent(app.viewport, 1)), &paint, 0us}));
     };
-    window.animating = [&] { return app.working() || (motion && app.animating(clock())); };
+    window.animating = [&] { return app.working() || app.waiting() || (motion && app.animating(clock())); };
     window.focused = [&]() -> std::optional<Rect> {
         const auto focused = take(app.focus.refresh(app.view.hit())).focused;
         if (!focused || !take(scroll_into_view(app.view.hit(), *focused)).empty()) return {};
@@ -7806,6 +8069,12 @@ int native(bool smoke) {
             require(GetWindowTextW(host.handle, title, 256) > 0, "Cannot read Inspector feedback");
             return std::wstring(title);
         };
+        // Feedback shows in the error notice, or in the title while the window cannot present the notice.
+        const auto shows_feedback = [&](std::string_view text) {
+            if (app.feedback.find(text) == std::string::npos) return false;
+            if (app.feedback_shown()) return caption() == window.title;
+            return caption().find(std::wstring(text.begin(), text.end())) != std::wstring::npos;
+        };
         require(host.presentations > 0, "Inspector window must present");
         click("hierarchy-item-cube");
         host.message(WM_KEYDOWN, VK_DOWN, 1);
@@ -7856,16 +8125,16 @@ int native(bool smoke) {
         const auto before_rejection = app.state.item().name;
         control_key('V');
         require(app.state.item().name == before_rejection && !app.clipboard_diagnostics.empty() &&
-                    caption().find(L"Use a single line") != std::wstring::npos,
-                "Rejected native paste must leave the application usable");
+                    shows_feedback("Use a single line") && app.feedback_shown(),
+                "Rejected native paste must leave the application usable and show an error notice");
         control_key('A');
         const auto before_atlas_rejection = app.state.item().name;
-        const auto atlas_generation = app.view.commands.generation();
+        const auto atlas_executions = app.executions;
         clipboard = std::string(4096, 'n');
         control_key('V');
-        require(app.state.item().name == before_atlas_rejection && app.view.commands.generation() == atlas_generation &&
+        require(app.state.item().name == before_atlas_rejection && app.executions == atlas_executions &&
                     app.clipboard_diagnostics.front().code == "glyph_limit" &&
-                    caption().find(L"Paste could not finish.") != std::wstring::npos,
+                    shows_feedback("Paste could not finish."),
                 "Native atlas rejection must retain the accepted presentation before publication");
         // A full UTF-8 buffer whose scalar count fits the native frame's atlas budget.
         std::string full_unicode;
@@ -7875,10 +8144,10 @@ int native(bool smoke) {
                     .status == CommandOutcomeStatus::success,
             "Native rejection fixture must fill the name buffer");
         const auto full_name = app.state.item().name;
-        const auto full_generation = app.view.commands.generation();
+        const auto full_executions = app.executions;
         host.message(WM_CHAR, '!');
-        require(app.state.item().name == full_name && app.view.commands.generation() == full_generation &&
-                    caption().find(L"4096 UTF-8 bytes") != std::wstring::npos && window.editing(),
+        require(app.state.item().name == full_name && app.executions == full_executions &&
+                    shows_feedback("4096 UTF-8 bytes") && window.editing(),
                 "Typing beyond the name limit must show feedback and retain accepted text");
         host.message(WM_KEYDOWN, VK_BACK, 1);
         require(app.state.item().name.text.size() == 4092 && app.edit_diagnostics.empty() && caption() == window.title,
@@ -7985,11 +8254,19 @@ int native(bool smoke) {
         require(app.state.item().scale == 2.6, "Native Return must apply and Up must step Scale");
         host.message(WM_CHAR, L'x');
         host.message(WM_KEYDOWN, VK_RETURN, 1);
-        require(app.state.item().scale == 2.6 && caption().find(L"Scale could not finish.") != std::wstring::npos,
-                "A native invalid Scale draft must be rejected with caption feedback");
+        require(app.state.item().scale == 2.6 && shows_feedback("Scale could not finish.") && app.feedback_shown(),
+                "A native invalid Scale draft must be rejected with an error notice");
         host.message(WM_KEYDOWN, VK_ESCAPE, 1);
         require(app.state.item().scale_draft.text == "2.6" && caption() == window.title,
                 "Native Escape must revert the Scale draft and clear feedback");
+        // Reset reports its result in a notice whose Undo restores the edit.
+        click("tool-reset");
+        require(app.state.item().scale == 1 && app.view.tree->find("notices-result"),
+                "Native Reset must show a result notice");
+        click("notices-result-action");
+        require(app.state.item().scale == 2.6 && !app.view.tree->find("notices"),
+                "Native Undo in the notice must restore the edit and remove the notice");
+        seek("scale");
         click("scale-decrease");
         require(app.state.item().scale == 2.5, "A native step-part press must step Scale");
         seek("position-y");

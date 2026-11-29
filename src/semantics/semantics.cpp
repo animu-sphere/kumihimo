@@ -129,6 +129,8 @@ public:
             else if (const auto* progress = effective_property(node, property_names::progress_bar);
                      progress && std::get<bool>(*progress))
                 role = SemanticRole::progress_bar;
+            else if (const auto* live = effective_property(node, property_names::live_region))
+                role = std::get<std::string>(*live) == "alert" ? SemanticRole::alert : SemanticRole::status;
             else if (activate)
                 role = SemanticRole::button;
             else if (text &&
@@ -149,7 +151,9 @@ public:
                                                            tree_.nodes[inherited].role == SemanticRole::combobox ||
                                                            tree_.nodes[inherited].role == SemanticRole::color_picker ||
                                                            tree_.nodes[inherited].role == SemanticRole::option ||
-                                                           tree_.nodes[inherited].role == SemanticRole::progress_bar)))
+                                                           tree_.nodes[inherited].role == SemanticRole::progress_bar ||
+                                                           tree_.nodes[inherited].role == SemanticRole::status ||
+                                                           tree_.nodes[inherited].role == SemanticRole::alert)))
                 role = SemanticRole::text;
             else if (box.parent == no_layout_parent && node.kind == NodeKind::box)
                 role = SemanticRole::root;
@@ -255,7 +259,8 @@ Result<SemanticTree> build_semantic_tree(const SemanticInput& input) {
              entry.role == SemanticRole::listbox || entry.role == SemanticRole::option ||
              entry.role == SemanticRole::group || entry.role == SemanticRole::color_picker ||
              entry.role == SemanticRole::text_editor || entry.role == SemanticRole::search_input ||
-             entry.role == SemanticRole::progress_bar || entry.role == SemanticRole::menu_bar) &&
+             entry.role == SemanticRole::progress_bar || entry.role == SemanticRole::menu_bar ||
+             entry.role == SemanticRole::status || entry.role == SemanticRole::alert) &&
             !static_separator && entry.name.empty())
             warnings.push_back({"missing_name",
                                 Severity::warning,

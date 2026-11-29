@@ -79,7 +79,7 @@ tessera::UiDocument document(tessera::NodeKind kind, std::string_view except) {
 
 void descriptor_table() {
     const auto descriptors = tessera::property_descriptors();
-    check(descriptors.size() == 32, "Descriptor vocabulary size differs");
+    check(descriptors.size() == 33, "Descriptor vocabulary size differs");
     std::set<std::string_view> names;
     for (const auto& descriptor : descriptors) {
         check(!descriptor.name.empty() && names.insert(descriptor.name).second, "Descriptor names must be unique");
@@ -132,6 +132,10 @@ void descriptor_table() {
               fraction.accepted == tessera::NodeKinds::box && !fraction.absent_value &&
               fraction.stages == tessera::PropertyStages::semantics,
           "progress_bar is a Box marker and progress_value its optional fraction, both affecting semantics");
+    const auto& live = *tessera::find_property_descriptor(tessera::property_names::live_region);
+    check(live.type == tessera::PropertyType::string && live.accepted == tessera::NodeKinds::box &&
+              !live.absent_value && live.stages == tessera::PropertyStages::semantics,
+          "live_region is an optional Box string affecting semantics only");
     const auto& focusable = *tessera::find_property_descriptor(tessera::property_names::focusable);
     check(tessera::affects(focusable.stages, tessera::PropertyStages::input),
           "Focusable must invalidate focus eligibility");
@@ -167,6 +171,10 @@ void validation_and_encoding_agreement() {
                 if (descriptor.name == "external_texture_fit" && type == tessera::PropertyType::string) {
                     value = std::string("cover");
                     encoding = "\"cover\"";
+                }
+                if (descriptor.name == "live_region" && type == tessera::PropertyType::string) {
+                    value = std::string("alert");
+                    encoding = "\"alert\"";
                 }
                 if (descriptor.name == "progress_value" && type == tessera::PropertyType::number) {
                     // A completed fraction lies in [0, 1] on a progress_bar Box.

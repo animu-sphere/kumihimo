@@ -1,0 +1,63 @@
+# Toast
+
+`authoring::ToastStack` shows short notifications in a corner of the window: the result of an operation, such as `Reset Cube's properties.` with an Undo button, or an error the person should notice, such as `Scale could not finish. Enter a number from 0 to 10.` Toasts do not take focus or block other input, so people keep working while they read them. The [Inspector](inspector-hierarchy.md#notices) shows Reset and Display color results and rejected edits this way.
+
+## Compose a stack
+
+```cpp
+namespace ui = tessera::authoring;
+std::vector<ui::Toast> toasts{
+    {.key = "result", .message = "Reset Cube's properties.", .severity = ui::ToastSeverity::success,
+     .action_label = "Undo", .action = "edit.undo", .dismiss_action = "notice.dismiss.result"},
+    {.key = "feedback", .message = "Scale could not finish. Enter a number from 0 to 10.",
+     .severity = ui::ToastSeverity::error, .dismiss_action = "notice.dismiss.feedback"}};
+std::vector<ui::Element> content{Toolbar(), Workspace()};
+if (!toasts.empty()) content.push_back(ui::ToastStack(std::move(toasts), {.node = {.id = "notices"}}));
+for (auto& popup : popups) content.push_back(std::move(popup));
+auto form = ui::Column(std::move(content), {.id = "application", .style = {.overflow = tessera::Overflow::clip}});
+```
+
+Put the stack directly under the root, after ordinary content and before popups, drag previews and a Modal. Popups and dialogs then cover the toasts, and the toasts cover the content below them. The stack is an absolute Column placed against the root's padding box, so it takes no space from the content.
+
+Each `Toast` has:
+
+- `key`: unique and nonempty within the stack; it forms the toast's IDs.
+- `message`: nonempty text that names the toast. Say what happened, such as `Copied Cube's Display color to Light.`, not only that something did.
+- `severity`: `info`, `success`, `warning` or `error`. It picks the color of the toast's mark and its role.
+- `action_label` and `action`: an optional button, such as Undo, and the command it requests. Give both or neither.
+- `dismiss_action`: the command the Dismiss button requests. Leave it empty to leave the button out.
+
+`ToastStackProps` holds the node props, the toast `width` (default 320), the `inset` from the parent's right and bottom padding edges (default 16) and `button`, the classes, styles and source of every action and Dismiss button. Toasts appear in the order given, from top to bottom, 8 units apart: append new ones so the newest sits nearest the corner.
+
+The stack fails with `toast_stack_id` without a stable nonempty ID, `toast_keys` for an empty or repeated key, `toast_message` for an empty message, `toast_action` for an action with only its text or only its command, `toast_severity` for an unknown severity, `toast_stack_geometry` for a width that is not positive and finite or an inset that is negative or not finite, `toast_button_id` when `button` has an ID, and `toast_limit` past the document's node limit. Reserve the generated IDs:
+
+- `<id>`: the absolute Column holding the toasts.
+- `<id>-<key>`: a toast, a white Row with a light border, 8-unit corners and a soft shadow that clips its mark.
+- `<id>-<key>-mark`: a 4-unit strip along the toast's leading edge, blue for info, green for success, amber for warnings and red for errors.
+- `<id>-<key>-body`: a Row holding the message and the buttons, centered on the cross axis.
+- `<id>-<key>-message`: the message Text. It wraps before it pushes the buttons out of the toast.
+- `<id>-<key>-action`: the action Button, in blue text.
+- `<id>-<key>-dismiss`: the Dismiss Button. It shows a multiplication sign (U+00D7) and is named by `<id>-<key>-dismiss-label`, a hidden `Dismiss` Text.
+
+## Own the list in the host
+
+Tessera reads no clock and keeps no list of toasts: the host decides which toasts show, replaces them and removes them, and composes the stack again after each change. A few rules keep toasts useful:
+
+- **Replace instead of piling up.** Give each kind of notice its own key, such as `result` and `feedback`, and replace the toast with that key when a new one comes.
+- **Let results expire.** `toast_duration(severity)` returns `toast_seconds` (5) for info and success toasts, and nothing for warnings and errors, which stay until the host dismisses or replaces them. Start the time when the toast is first shown, for example on the next frame, and keep the frame timer running while a toast is waiting to expire. Start it again while focus is on one of the toast's buttons, so it never leaves under the keyboard.
+- **Keep actions valid.** An Undo button undoes the last edit, so remove a result toast once a later edit replaces the one it reports.
+- **Move focus when a toast leaves.** A toast's buttons are ordinary Tab stops after the content declared before the stack. When a button that had focus leaves with its toast, focus a sensible control, such as the item the operation changed.
+
+## Semantics and document vocabulary
+
+A toast projects the additive `status` role for info and success, a polite notice, or the `alert` role for warnings and errors, an assertive one. It is named by its message through `labelled_by`, is never focusable and has no actions of its own. Its message is presentational; its action and Dismiss buttons are ordinary buttons inside it, so an agent can find a notice by its role and name and press its buttons. The stack, mark and body have no entries.
+
+In UI JSON v1 a toast is a Box with the string `live_region`, `status` or `alert`. A live region cannot combine with bindings, `focusable`, a collection, toggle or edit role, `edit_value`, an external texture, or the `modal`, `separator`, `scrollbar` and `progress_bar` markers; put its controls inside it. Both roles round trip in Semantic JSON v1, Replay v1/v2, snapshot bundles, capability manifests and semantic diffs, and are accepted by inspection/invariant targets. Older readers reject them. A semantic diff reports a toast that appears or leaves as an added or removed entry.
+
+## Limits
+
+There is no clock, animation, enter or exit transition, swipe or pointer-hover pause. The stack has one placement, the bottom-right corner, and a fixed width: in a parent narrower than the width plus the inset, it overflows the parent's leading edge. Toasts are not announced to native accessibility: the roles are exposed to Tessera's semantic tree, inspection and agents only. There are no progress, icon or title parts, and no queue or count limit: the host chooses how many to show.
+
+## Check it
+
+`tessera_toast_tests` checks the durations, the parts, their placement and order, wrapping in a narrow stack, author classes and inset, diagnostics, the roles, names and buttons, Semantic JSON, inspection targets, UI JSON validation and encoding, and a CPU frame with hit testing. The Inspector's window-free smoke, its injected native step and its `notices` snapshot scenario use it in an application.

@@ -127,6 +127,28 @@ inline constexpr double spinner_step_seconds = .1;
 // The step a Spinner shows `elapsed` host seconds after its work started, in [0, spinner_dots): the
 // dot its head is on. Negative or non-finite times show step 0. Tessera reads no clock.
 std::uint32_t spinner_step(double elapsed);
+// How urgent a toast is. Info and success toasts project the polite `status` role; warning and error toasts
+// project the assertive `alert` role. Each severity has its own mark color.
+enum class ToastSeverity : std::uint8_t { info, success, warning, error };
+// One notification of a ToastStack: an operation's result or an error the person should notice.
+struct Toast {
+    std::string key;     // Unique and nonempty within the stack; forms <stack>-<key>.
+    std::string message; // Nonempty; names the toast. Say what happened, not only that something did.
+    ToastSeverity severity = ToastSeverity::info;
+    std::string action_label;   // Optional button text, such as "Undo"; requires `action`.
+    std::string action;         // The command the action button requests; requires `action_label`.
+    std::string dismiss_action; // The command the Dismiss button requests; empty leaves the button out.
+};
+struct ToastStackProps {
+    Props node;        // Required stable ID; generated parts use it as a prefix.
+    float width = 320; // Logical width of every toast.
+    float inset = 16;  // Distance from the parent's padding box at the right and bottom.
+    Props button;      // Classes, styles and source for every action and Dismiss button; IDs are generated.
+};
+// Seconds a toast of this severity stays without being dismissed: toast_seconds for info and success, and
+// none for warning and error, which stay until the host dismisses or replaces them. Tessera reads no clock.
+inline constexpr double toast_seconds = 5;
+std::optional<double> toast_duration(ToastSeverity);
 // Clamp a finite normalized position to [0,1], then round to the nearest stop
 // (ties toward maximum). Invalid ranges/positions return actionable diagnostics.
 Result<int> slider_value_at(SliderRange, double position);
@@ -412,6 +434,7 @@ private:
     friend Element Slider(std::string, int, SliderRange, std::string, SliderProps);
     friend Element ProgressBar(std::string, std::optional<double>, ProgressBarProps);
     friend Element Spinner(std::string, std::uint32_t, SpinnerProps);
+    friend Element ToastStack(std::vector<Toast>, ToastStackProps);
     friend Element HorizontalSplitPane(Element, Element, float, std::string, SplitPaneProps);
     friend Element VerticalSplitPane(Element, Element, float, std::string, SplitPaneProps);
     friend Element DockSpace(std::string, const DockLayout&, std::vector<DockPanel>, DockSpaceProps);
@@ -759,6 +782,15 @@ Element ProgressBar(std::string label, std::optional<double> progress, ProgressB
 // at `step` modulo spinner_dots is the opaque head and the dots behind it fade, so recomposing with
 // spinner_step(elapsed) turns it. No focus, actions or clock; the step changes no semantics.
 Element Spinner(std::string label, std::uint32_t step, SpinnerProps = {});
+// Controlled notifications in a corner: an absolute Column <id>, `inset` units from its parent's right and
+// bottom padding edges and `width` units wide, holding the toasts in order from top to bottom, 8 units apart.
+// Compose it directly under the root after ordinary content and before popups, so popups and a Modal cover
+// it. Each toast is a Row <id>-<key> projected as `status` or `alert` by its severity and named by its
+// <id>-<key>-message Text: an <id>-<key>-mark color strip, then the <id>-<key>-body Row with the message,
+// the optional <id>-<key>-action Button and the optional <id>-<key>-dismiss Button, which shows U+00D7 and is
+// named by its hidden <id>-<key>-dismiss-label Text, Dismiss. The
+// host owns the list, its order, expiry and every command; toasts take no focus by themselves.
+Element ToastStack(std::vector<Toast> toasts, ToastStackProps = {});
 // Controlled first-pane border-box size in logical units. Flex clamps it to the
 // parent; the host retains the resolved size and routes adjustment commands.
 // Horizontal places panes left/right; Vertical places them top/bottom. Nest to

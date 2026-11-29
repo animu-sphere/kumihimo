@@ -248,7 +248,7 @@ void png_decoding() {
 // Every semantic role spelled by the bundle's tree must equal Semantic JSON v1.
 void role_names() {
     using tessera::SemanticRole;
-    for (unsigned r = 1; r <= unsigned(SemanticRole::menu_bar); ++r) {
+    for (unsigned r = 1; r <= unsigned(SemanticRole::alert); ++r) {
         const auto role = SemanticRole(r);
         tessera::SemanticRecord root{.node = 0, .role = SemanticRole::root};
         tessera::SemanticRecord entry{
