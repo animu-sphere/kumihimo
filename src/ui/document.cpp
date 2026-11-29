@@ -361,6 +361,23 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             else if (fraction && (!std::isfinite(*fraction) || *fraction < 0 || *fraction > 1))
                 error("progress_value", location, "Use a finite completed fraction in [0, 1].");
         }
+        if (const auto found = node.properties.find(property_names::live_region); found != node.properties.end()) {
+            const auto location = path + "/properties/live_region";
+            if (const auto* kind = std::get_if<std::string>(&found->second);
+                kind && *kind != "status" && *kind != "alert")
+                error("live_region", location, "Choose status or alert.");
+            if (node.properties.contains(property_names::collection_role) ||
+                node.properties.contains(property_names::toggle_role) ||
+                node.properties.contains(property_names::edit_role) ||
+                node.properties.contains(property_names::edit_value) ||
+                node.properties.contains(property_names::external_texture) || !node.events.empty() ||
+                marked(property_names::focusable) || marked(property_names::modal) ||
+                marked(property_names::separator) || marked(property_names::scrollbar) ||
+                marked(property_names::progress_bar))
+                error("live_region", location,
+                      "Keep a live region a container of notice content: no bindings, focus, collection, toggle or "
+                      "edit role, external texture or another semantic role marker. Put its controls inside it.");
+        }
         if (const auto found = node.properties.find(property_names::external_texture_fit);
             found != node.properties.end()) {
             if (const auto* fit = std::get_if<std::string>(&found->second);

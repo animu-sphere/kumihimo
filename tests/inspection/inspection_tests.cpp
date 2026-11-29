@@ -95,6 +95,7 @@ void capture_joins_one_generation() {
         {"item_count", std::nullopt, false},
         {"item_position", std::nullopt, false},
         {"labelled_by", std::nullopt, false},
+        {"live_region", std::nullopt, false},
         {"modal", tessera::Property{false}, false},
         {"multiselectable", std::nullopt, false},
         {"pointer_events", tessera::Property{true}, false},

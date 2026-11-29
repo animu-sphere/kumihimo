@@ -16,12 +16,13 @@ namespace {
 using snapshot_detail::quote;
 using snapshot_detail::identity;
 
-constexpr std::array<std::string_view, 31> role_names{
-    "root",       "button",       "text",        "separator",    "dialog",      "list",         "tree",     "list_item",
-    "tree_item",  "menu",         "menu_item",   "scrollbar",    "radio_group", "radio",        "checkbox", "switch",
-    "text_input", "number_input", "tab_list",    "tab",          "toolbar",     "combobox",     "listbox",  "option",
-    "group",      "color_picker", "text_editor", "search_input", "image",       "progress_bar", "menu_bar"};
-static_assert(role_names.size() == std::size_t(SemanticRole::menu_bar) + 1, "Every role needs a bundle name");
+constexpr std::array<std::string_view, 33> role_names{
+    "root",      "button",       "text",       "separator",    "dialog",       "list",        "tree",
+    "list_item", "tree_item",    "menu",       "menu_item",    "scrollbar",    "radio_group", "radio",
+    "checkbox",  "switch",       "text_input", "number_input", "tab_list",     "tab",         "toolbar",
+    "combobox",  "listbox",      "option",     "group",        "color_picker", "text_editor", "search_input",
+    "image",     "progress_bar", "menu_bar",   "status",       "alert"};
+static_assert(role_names.size() == std::size_t(SemanticRole::alert) + 1, "Every role needs a bundle name");
 
 constexpr std::array<std::string_view, 5> member_files{"semantics.json", "layout.json", "paint.json", "tree.txt",
                                                        "frame.png"};

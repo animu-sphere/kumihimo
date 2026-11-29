@@ -2300,6 +2300,111 @@ Element Spinner(std::string label, std::uint32_t step, SpinnerProps props) {
     return Element(std::move(data));
 }
 
+std::optional<double> toast_duration(ToastSeverity severity) {
+    if (severity == ToastSeverity::info || severity == ToastSeverity::success) return toast_seconds;
+    return std::nullopt;
+}
+
+Element ToastStack(std::vector<Toast> toasts, ToastStackProps props) {
+    auto data = std::make_shared<detail::ElementData>();
+    const auto prefix = props.node.id.value_or("");
+    const auto source = props.node.source;
+    auto error = [&](const char* code, const char* message) {
+        data->diagnostics.push_back({code, Severity::error, {}, message});
+    };
+    if (prefix.empty()) error("toast_stack_id", "Give the ToastStack a stable nonempty author ID.");
+    if (!std::isfinite(props.width) || props.width <= 0 || !std::isfinite(props.inset) || props.inset < 0)
+        error("toast_stack_geometry", "Supply a finite positive toast width and a finite nonnegative inset.");
+    if (props.button.id) error("toast_button_id", "Leave the button ID unset; it is always generated.");
+    if (toasts.size() > max_document_nodes) error("toast_limit", "Keep the toasts within document limits.");
+    // Mark colors by severity: blue, green, amber and red.
+    constexpr std::array<Color, 4> marks{Color{.25f, .5f, .85f, 1}, Color{.2f, .6f, .35f, 1}, Color{.85f, .6f, .1f, 1},
+                                         Color{.8f, .25f, .25f, 1}};
+    std::set<std::string> keys;
+    for (std::size_t i = 0; i < toasts.size() && i < max_document_nodes; ++i) {
+        auto& toast = toasts[i];
+        if (toast.key.empty() || !keys.insert(toast.key).second)
+            error("toast_keys", "Supply unique nonempty toast keys.");
+        if (toast.message.empty()) error("toast_message", "Give each toast a nonempty message.");
+        if (toast.action_label.empty() != toast.action.empty())
+            error("toast_action", "Give a toast action both its button text and its command, or neither.");
+        const auto severity = static_cast<std::size_t>(toast.severity);
+        if (severity >= marks.size()) error("toast_severity", "Choose info, success, warning or error.");
+        const auto id = prefix + "-" + toast.key;
+        auto part = [&](const std::string& suffix, StyleDeclarations style = {}) {
+            return Props{.id = id + suffix, .style = std::move(style), .source = source};
+        };
+        auto button = [&](const std::string& suffix) {
+            auto result = std::make_shared<detail::ElementData>();
+            result->props = props.button;
+            result->props.id = id + suffix;
+            if (!result->props.source) result->props.source = source;
+            auto& style = result->props.style;
+            if (!style.direction) style.direction = FlexDirection::row;
+            if (!style.justify) style.justify = Justify::center;
+            if (!style.align) style.align = Align::center;
+            if (!style.padding) style.padding = Edges{2, 8, 2, 8};
+            if (!style.corner_radius) style.corner_radius = 4.f;
+            if (!style.shrink) style.shrink = 0.f;
+            return result;
+        };
+        std::vector<Element> body;
+        // The message wraps before it pushes the buttons out of the toast.
+        body.push_back(Text(toast.message, part("-message", {.min_width = 0.f, .grow = 1.f, .shrink = 1.f})));
+        if (!toast.action.empty()) {
+            auto action = button("-action");
+            if (!action->props.style.color) action->props.style.color = Color{.18f, .4f, .75f, 1};
+            action->action = std::move(toast.action);
+            action->children.push_back(Text(std::move(toast.action_label), {.source = action->props.source}));
+            body.push_back(Element(std::move(action)));
+        }
+        if (!toast.dismiss_action.empty()) {
+            // The button shows a multiplication sign and is named by its hidden Dismiss Text.
+            auto dismiss = button("-dismiss");
+            dismiss->action = std::move(toast.dismiss_action);
+            dismiss->children.push_back(Text("\xc3\x97", {.source = dismiss->props.source})); // U+00D7
+            dismiss->children.push_back(Text(
+                "Dismiss",
+                {.id = id + "-dismiss-label", .style = {.display = Display::none}, .source = dismiss->props.source}));
+            dismiss->properties[std::string(property_names::labelled_by)] = NodeReference{id + "-dismiss-label"};
+            body.push_back(Element(std::move(dismiss)));
+        }
+        std::vector<Element> card;
+        card.push_back(Column({}, part("-mark", {.width = Dimension::points(4),
+                                                 .shrink = 0.f,
+                                                 .background = marks[std::min(severity, marks.size() - 1)]})));
+        card.push_back(Row(std::move(body), part("-body", {.align = Align::center,
+                                                           .min_width = 0.f,
+                                                           .padding = Edges{8, 8, 8, 12},
+                                                           .gap = 8.f,
+                                                           .grow = 1.f,
+                                                           .shrink = 1.f})));
+        auto element = std::make_shared<detail::ElementData>();
+        element->props = part("", {.direction = FlexDirection::row,
+                                   .align = Align::stretch,
+                                   .overflow = Overflow::clip,
+                                   .border = Edges{1, 1, 1, 1},
+                                   .background = Color{1, 1, 1, 1},
+                                   .border_color = Color{.8f, .84f, .9f, 1},
+                                   .corner_radius = 8.f,
+                                   .box_shadow = BoxShadow{{0, 4}, 12, {.1f, .14f, .25f, .2f}}});
+        element->children = std::move(card);
+        const bool alert = toast.severity == ToastSeverity::warning || toast.severity == ToastSeverity::error;
+        element->properties[std::string(property_names::live_region)] = std::string(alert ? "alert" : "status");
+        element->properties[std::string(property_names::labelled_by)] = NodeReference{id + "-message"};
+        data->children.push_back(Element(std::move(element)));
+    }
+    data->props = std::move(props.node);
+    auto& style = data->props.style;
+    style.direction = FlexDirection::column;
+    style.position = Position::absolute;
+    if (!style.right) style.right = std::optional<float>{props.inset};
+    if (!style.bottom) style.bottom = std::optional<float>{props.inset};
+    if (!style.width) style.width = Dimension::points(props.width);
+    if (!style.gap) style.gap = 8.f;
+    return Element(std::move(data));
+}
+
 namespace {
 std::vector<Diagnostic> split_limits_errors(SplitPaneLimits limits) {
     if (!std::isfinite(limits.minimum_first) || limits.minimum_first < 0 || !std::isfinite(limits.minimum_second) ||

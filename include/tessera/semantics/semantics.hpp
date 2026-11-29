@@ -47,6 +47,8 @@ enum class SemanticRole : std::uint8_t {
     image,        // A Box with an external_texture; labelled_by names it and its children are separate entries.
     progress_bar, // A Box with progress_bar=true; `value` is its completed percentage, absent while indeterminate.
     menu_bar,     // A Box with collection_role=menu_bar holding menu triggers: buttons with `expanded`.
+    status,       // A Box with live_region=status: a polite notice, such as an operation's result.
+    alert,        // A Box with live_region=alert: an assertive notice, such as an error.
 };
 enum class NameSource : std::uint8_t { none, relationship, content };
 
