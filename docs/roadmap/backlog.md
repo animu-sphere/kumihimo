@@ -37,7 +37,7 @@ Contracts: [layout](../architecture/layout.md), [input](../architecture/input.md
 
 - Broader composition support.
 - [TextEditor](../guides/text-editor.md) follow-ups: double-click word selection, scrolling inside the editor and while drag-selecting, caret blinking and editing presentation in Replay and snapshot bundles.
-- Submenus, menu bars, richer menu items, additional dialogs/Inspector controls, multiple selection beyond ListView/TreeView (such as editing shared Inspector properties with mixed values or dragging several rows) and extra focus scopes.
+- Submenus, richer menu items, [MenuBar](../guides/menu-bar.md) access keys and shortcut text, additional dialogs/Inspector controls, multiple selection beyond ListView/TreeView (such as editing shared Inspector properties with mixed values or dragging several rows) and extra focus scopes.
 - [ColorPicker](../guides/color-picker.md) follow-ups: hex or numeric channel entry, alpha, revert on Escape and numeric range semantics for its area and strip.
 - Shared Portal behavior or nested/stacked modal lifetimes when an overlay operation needs them.
 - A practical DevTools/inspection UI.

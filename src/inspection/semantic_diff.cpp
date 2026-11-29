@@ -18,11 +18,11 @@ constexpr std::array<std::string_view, semantic_change_kind_count> kind_names{
     "value_changed",     "item_count_changed", "item_position_changed", "multiselectable_changed",
     "action_added",      "action_removed"};
 // Semantic JSON v1 spellings, in SemanticRole and NameSource order.
-constexpr std::array<std::string_view, 30> role_names{
-    "root",       "button",       "text",        "separator",    "dialog",      "list",        "tree",     "list_item",
-    "tree_item",  "menu",         "menu_item",   "scrollbar",    "radio_group", "radio",       "checkbox", "switch",
-    "text_input", "number_input", "tab_list",    "tab",          "toolbar",     "combobox",    "listbox",  "option",
-    "group",      "color_picker", "text_editor", "search_input", "image",       "progress_bar"};
+constexpr std::array<std::string_view, 31> role_names{
+    "root",       "button",       "text",        "separator",    "dialog",      "list",         "tree",     "list_item",
+    "tree_item",  "menu",         "menu_item",   "scrollbar",    "radio_group", "radio",        "checkbox", "switch",
+    "text_input", "number_input", "tab_list",    "tab",          "toolbar",     "combobox",     "listbox",  "option",
+    "group",      "color_picker", "text_editor", "search_input", "image",       "progress_bar", "menu_bar"};
 constexpr std::array<std::string_view, 3> source_names{"none", "relationship", "content"};
 
 void error(std::vector<Diagnostic>& out, std::string code, std::string path, std::string message) {

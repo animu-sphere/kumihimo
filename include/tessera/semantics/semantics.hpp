@@ -46,6 +46,7 @@ enum class SemanticRole : std::uint8_t {
     search_input, // A Box with edit_role=search_input; `value` is its presented query text.
     image,        // A Box with an external_texture; labelled_by names it and its children are separate entries.
     progress_bar, // A Box with progress_bar=true; `value` is its completed percentage, absent while indeterminate.
+    menu_bar,     // A Box with collection_role=menu_bar holding menu triggers: buttons with `expanded`.
 };
 enum class NameSource : std::uint8_t { none, relationship, content };
 

@@ -41,7 +41,7 @@ Include [popup.hpp](../../include/tessera/input/popup.hpp) and retain a `MenuDis
 
 Do not rebuild between an ordinary primary press/release pair unless intentionally cancelling it: tree replacement resets ordinary pointer state. Refresh returns new-snapshot handles; never retain an old handle across replacement. Dispatch rejects stale focus, malformed events, wrong target kinds and decreasing timestamps without advancing accepted state.
 
-The menus are non-modal, not a general focus trap. Hosts arbitrate other overlays, external focus changes, window-focus loss and owner-free shortcuts. Menu scopes do not block unrelated semantic commands. There is no submenu, menu bar, separator/check/radio item, typeahead, touch long-press, generalized Portal, native accessibility adapter or native/device validation in this slice.
+The menus are non-modal, not a general focus trap. Hosts arbitrate other overlays, external focus changes, window-focus loss and owner-free shortcuts. Menu scopes do not block unrelated semantic commands. A [MenuBar](menu-bar.md) composes these menus along the top of a window, with its own dispatcher. There is no submenu, separator/check/radio item, typeahead, touch long-press, generalized Portal, native accessibility adapter or native/device validation in this slice.
 
 ## Build and run
 

@@ -236,6 +236,217 @@ Result<MenuDispatchResult> MenuDispatcher::dispatch(const HitTestInput& input, c
     return {result, {}};
 }
 
+namespace {
+
+void check_menu_bar(std::vector<Diagnostic>& errors, const HitTestInput& input, const std::string& id) {
+    check_id(errors, id);
+    if (!input.tree) return;
+    if (const auto node = input.tree->find(id); node && detail::collection_role(*input.tree->get(*node)) != "menu_bar")
+        errors.push_back({"menu_bar_target", Severity::error, "/id", "Identify a MenuBar."});
+}
+
+// One menu of a bar in the snapshot.
+struct BarMenu {
+    std::string key;
+    NodeHandle trigger;
+    std::optional<NodeHandle> menu;
+    bool usable = false;   // The trigger can take focus.
+    bool expanded = false; // The trigger presents its menu as open.
+    bool shown = false;    // The popup is displayed and eligible beside its visible trigger.
+};
+
+// The bar's triggers in order: its <id>-<key> children with expansion state.
+std::vector<BarMenu> bar_menus(const HitTestInput& input, const detail::Targeting& targeting, const std::string& id,
+                               NodeHandle bar) {
+    std::vector<BarMenu> menus;
+    const auto prefix = id + "-";
+    for (const auto child : input.tree->children(bar)) {
+        const auto& node = *input.tree->get(child);
+        const auto found = node.properties.find(property_names::expanded);
+        if (!node.id || !node.id->starts_with(prefix) || found == node.properties.end()) continue;
+        BarMenu menu{node.id->substr(prefix.size()), child, input.tree->find(*node.id + "-menu")};
+        const auto at = targeting.box(child);
+        menu.usable = at != no_layout_parent && targeting.focusable(at);
+        menu.expanded = std::get<bool>(found->second);
+        menu.shown = menu.menu && targeting.box(*menu.menu) != no_layout_parent && targeting.eligible(*menu.menu) &&
+                     detail::popup_anchor_box(*input.tree, *input.layout, *input.tree->get(*menu.menu));
+        menus.push_back(std::move(menu));
+    }
+    return menus;
+}
+
+std::optional<NodeHandle> first_focusable(const HitTestInput& input, const detail::Targeting& targeting,
+                                          NodeHandle ancestor) {
+    for (std::size_t i = 0; i < input.layout->boxes.size(); ++i)
+        if (targeting.focusable(i) && descendant(input, input.layout->boxes[i].node, ancestor))
+            return input.layout->boxes[i].node;
+    return {};
+}
+
+std::optional<NodeHandle> focusable_id(const HitTestInput& input, const detail::Targeting& targeting,
+                                       const std::optional<std::string>& id) {
+    const auto node = id ? input.tree->find(*id) : std::nullopt;
+    if (!node) return {};
+    const auto at = targeting.box(*node);
+    return at != no_layout_parent && targeting.focusable(at) ? node : std::nullopt;
+}
+
+// An unmodified arrow key or a logical Navigate command.
+std::optional<Direction> arrow(const InputEvent& event) {
+    if (const auto* navigate = std::get_if<Navigate>(&event.data)) return navigate->direction;
+    const auto* key = std::get_if<KeyDown>(&event.data);
+    if (!key || key->modifiers != Modifiers{}) return {};
+    switch (key->key) {
+        case Key::left:
+            return Direction::left;
+        case Key::right:
+            return Direction::right;
+        case Key::up:
+            return Direction::up;
+        case Key::down:
+            return Direction::down;
+        default:
+            return {};
+    }
+}
+
+} // namespace
+
+MenuBarDispatchResult MenuBarDispatcher::update(const HitTestInput& input) {
+    MenuBarDispatchResult result;
+    const detail::Targeting targeting(input);
+    const auto bar = input.tree->find(id_);
+    const auto menus = bar ? bar_menus(input, targeting, id_, *bar) : std::vector<BarMenu>{};
+    std::optional<std::string> shown;
+    for (const auto& menu : menus) {
+        if (menu.expanded && menu.shown && menu.usable && !shown)
+            shown = menu.key;
+        else if (menu.expanded)
+            result.dismiss = true; // Its trigger or popup can no longer be used.
+    }
+    if (!bar && present_ && open_) result.dismiss = true;
+    present_ = bar.has_value();
+    if (shown != open_) {
+        if (shown) {
+            const auto menu =
+                std::find_if(menus.begin(), menus.end(), [&](const BarMenu& entry) { return entry.key == *shown; });
+            result.focus = first_focusable(input, targeting, *menu->menu);
+        } else {
+            const auto trigger = focusable_id(input, targeting, id_ + "-" + *open_);
+            const auto origin = focusable_id(input, targeting, origin_);
+            result.focus = to_trigger_ ? (trigger ? trigger : origin) : (origin ? origin : trigger);
+        }
+        to_trigger_ = false;
+    }
+    open_ = shown;
+    return result;
+}
+
+Result<MenuBarDispatchResult> MenuBarDispatcher::refresh(const HitTestInput& input) {
+    auto errors = validate(input);
+    check_menu_bar(errors, input, id_);
+    if (!errors.empty()) return {std::nullopt, std::move(errors)};
+    return {update(input), {}};
+}
+
+Result<MenuBarDispatchResult> MenuBarDispatcher::dispatch(const HitTestInput& input, const InputEvent& event,
+                                                          std::optional<NodeHandle> focused) {
+    auto errors = event_errors(input, event, timestamp_);
+    check_menu_bar(errors, input, id_);
+    check_focus(errors, input, focused);
+    if (!errors.empty()) return {std::nullopt, std::move(errors)};
+    auto result = update(input);
+    timestamp_ = event.timestamp;
+    const auto bar = input.tree->find(id_);
+    if (!bar || result.dismiss) return {result, {}};
+    const detail::Targeting targeting(input);
+    const auto menus = bar_menus(input, targeting, id_, *bar);
+    const auto open =
+        std::find_if(menus.begin(), menus.end(), [&](const BarMenu& entry) { return entry.key == open_; });
+    const auto inside = [&](std::optional<NodeHandle> node) {
+        return node && (descendant(input, *node, *bar) ||
+                        std::any_of(menus.begin(), menus.end(),
+                                    [&](const BarMenu& m) { return m.menu && descendant(input, *node, *m.menu); }));
+    };
+    // The origin is the last focused control outside the bar and its menus.
+    if (focused && targeting.eligible(*focused) && !inside(focused)) origin_ = input.tree->get(*focused)->id;
+    const auto origin = focusable_id(input, targeting, origin_);
+    const auto trigger_at = [&](std::optional<NodeHandle> node) {
+        return std::find_if(menus.begin(), menus.end(), [&](const BarMenu& entry) {
+            return entry.usable && node && descendant(input, *node, entry.trigger);
+        });
+    };
+    const auto request = [&](const BarMenu& menu) {
+        result.open = menu.key;
+        result.action = ActionRequest{"activate", input.tree->get(menu.trigger)->events.at("activate"), menu.trigger};
+    };
+    const auto* key = std::get_if<KeyDown>(&event.data);
+    const bool f10 = key && key->key == Key::f10 && key->modifiers == Modifiers{} && !key->repeat;
+    const auto direction = arrow(event);
+    if (open == menus.end()) {
+        const auto trigger = trigger_at(focused);
+        const bool on_trigger = trigger != menus.end() && focused == trigger->trigger;
+        if (f10) {
+            const auto first =
+                std::find_if(menus.begin(), menus.end(), [](const BarMenu& entry) { return entry.usable; });
+            result.focus = trigger != menus.end() ? origin
+                           : first != menus.end() ? std::optional(first->trigger)
+                                                  : std::nullopt;
+            result.consumed = trigger != menus.end() || first != menus.end();
+        } else if (on_trigger && direction == Direction::down) {
+            result.consumed = true;
+            request(*trigger);
+        } else if (on_trigger && cancel(event)) {
+            result.consumed = true;
+            result.focus = origin;
+        }
+        return {result, {}};
+    }
+    // A menu is open.
+    const auto menu = *open->menu;
+    const auto dismiss = [&](bool to_trigger) {
+        result.dismiss = result.consumed = true;
+        to_trigger_ = to_trigger;
+        result.focus = to_trigger || !origin ? std::optional(open->trigger) : origin;
+    };
+    if (cancel(event)) {
+        dismiss(true);
+    } else if (f10) {
+        dismiss(false);
+    } else if (sequential(event)) {
+        dismiss(true);
+        // Publish the closed view before forwarding the sequential focus command.
+        result.consumed = false;
+    } else if ((direction == Direction::left || direction == Direction::right) && (!focused || inside(focused))) {
+        result.consumed = true;
+        const auto at = static_cast<std::size_t>(open - menus.begin());
+        const auto count = menus.size();
+        for (std::size_t step = 1; step < count; ++step) {
+            const auto next = direction == Direction::right ? (at + step) % count : (at + count - step) % count;
+            if (menus[next].usable) {
+                request(menus[next]);
+                break;
+            }
+        }
+    } else if (const auto* press = std::get_if<PointerDown>(&event.data)) {
+        const auto hit = targeting.hit(press->position);
+        const auto trigger = trigger_at(hit);
+        if (trigger == open)
+            dismiss(false);
+        else if (trigger != menus.end() && press->button == PointerButton::primary) {
+            result.consumed = true;
+            request(*trigger);
+        } else if (!hit || !descendant(input, *hit, menu))
+            dismiss(false);
+    } else if (const auto* move = std::get_if<PointerMove>(&event.data)) {
+        if (const auto trigger = trigger_at(targeting.hit(move->position)); trigger != menus.end() && trigger != open)
+            request(*trigger);
+        else if (const auto item = hovered_item(input, event, menu, "menu_item"))
+            result.focus = item;
+    }
+    return {result, {}};
+}
+
 Result<ComboBoxDispatchResult> ComboBoxDispatcher::refresh(const HitTestInput& input) {
     auto errors = validate(input);
     check_combobox(errors, input, id_);

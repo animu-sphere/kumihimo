@@ -50,6 +50,50 @@ private:
     PopupDispatcher popup_;
 };
 
+struct MenuBarDispatchResult {
+    bool dismiss = false; // Host closes the open menu and publishes the closed view.
+    bool consumed = false;
+    std::optional<NodeHandle> focus;     // Apply through FocusDispatcher in this snapshot.
+    std::optional<std::string> open;     // Host opens this menu, closing any other: execute `action`.
+    std::optional<ActionRequest> action; // The activate action of the `open` menu's trigger.
+    bool operator==(const MenuBarDispatchResult&) const = default;
+};
+
+// One MenuBar, identified by its bar's stable author ID; menu <key> has the trigger <id>-<key> and the
+// popup <id>-<key>-menu. Refresh on every accepted snapshot, including closed ones, and dispatch before
+// ordinary pointer/focus routing, passing current-snapshot focus. The dispatcher remembers the last
+// focused control outside the bar and its menus that has an author ID, its origin.
+// - Refresh: opening a menu, or switching to another, requests its first eligible item's focus. Closing
+//   requests the origin's focus, or the trigger's when the origin is gone or after Escape. An open menu
+//   whose trigger became ineligible, or a bar that vanished while open, returns dismissal.
+// - Closed: nonrepeating unmodified F10 focuses the first eligible trigger, or returns to the origin from
+//   the bar. On a focused trigger, Down (key or Navigate) returns `open` for it; Escape and Cancel return
+//   to the origin. Left/Right, Home/End and Tab move as in a toolbar; Enter, Space and Activate request the
+//   trigger's ordinary command, and so does a press on a trigger.
+// - Open: Left/Right (keys or Navigate) on the open menu or a trigger return the previous or next eligible
+//   menu as `open`, wrapping. Hovering another eligible trigger, or a primary press on it, returns it as
+//   `open`; hovering an item requests its focus. Escape and Cancel return consumed dismissal with the
+//   trigger's focus. A press on the open trigger, a press outside the bar and the menu, and F10 return
+//   consumed dismissal with the origin's focus. Tab/Shift-Tab, FocusNext and FocusPrevious return
+//   unconsumed dismissal with the trigger's focus: publish the closed view, then forward the command.
+//   Up/Down, Home/End and item activation stay on the ordinary path; close after an accepted command.
+class MenuBarDispatcher final {
+public:
+    explicit MenuBarDispatcher(std::string id) : id_(std::move(id)) {}
+    Result<MenuBarDispatchResult> refresh(const HitTestInput&);
+    Result<MenuBarDispatchResult> dispatch(const HitTestInput&, const InputEvent&,
+                                           std::optional<NodeHandle> focused = {});
+
+private:
+    MenuBarDispatchResult update(const HitTestInput&);
+    std::string id_;
+    std::optional<std::string> open_;   // Key of the menu shown in the last accepted snapshot.
+    std::optional<std::string> origin_; // Author ID of the last focused control outside the bar.
+    bool to_trigger_ = false;           // The next closure focuses the trigger instead of the origin.
+    bool present_ = false;              // The bar was in the last accepted snapshot.
+    std::optional<std::chrono::microseconds> timestamp_;
+};
+
 struct ComboBoxDispatchResult {
     bool dismiss = false; // Host closes the list and publishes the closed view.
     bool consumed = false;

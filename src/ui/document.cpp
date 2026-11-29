@@ -44,6 +44,13 @@ void check_tabs_toolbar(const UiNode& node, const std::string& path, std::string
     if (in_toolbar && !role.empty() && role != "combobox" && role != "color_picker")
         error("toolbar_child", path + "/properties/collection_role",
               "Toolbars contain ordinary controls, not collections or nested toolbars.");
+    // A menu bar holds its triggers: activate Boxes with expansion state, beside noninteractive Text.
+    if (parent_role == "menu_bar" &&
+        (node.kind == NodeKind::text ? interactive
+                                     : !role.empty() || !node.events.contains("activate") ||
+                                           !node.properties.contains(property_names::expanded)))
+        error("menu_bar_child", path,
+              "Menu bars contain menu triggers, activate Boxes with expanded state, and noninteractive Text.");
     if (parent_role == "combobox" && (node.kind != NodeKind::text || interactive))
         error("combobox_child", path, "A combobox contains only noninteractive Text.");
     if (role == "combobox") {
@@ -189,9 +196,9 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
     std::map<const UiNode*, std::size_t> selected_counts;
     std::map<const UiNode*, double> item_positions;
     std::size_t count = 0;
-    std::size_t toolbars = 0; // Toolbar ancestors of the visited node.
+    std::size_t toolbars = 0; // Toolbar and menu bar ancestors of the visited node.
     std::size_t previews = 0; // Drag previews holding the visited node, including itself.
-    // Checks one node and returns whether it is a toolbar. It runs in its own frame, which returns before
+    // Checks one node and returns whether it is a toolbar or menu bar. It runs in its own frame, which returns before
     // visit() descends, so deep documents stay within the stack in unoptimized builds.
     const auto check_node = [&](const UiNode& node, const std::string& path, std::size_t depth,
                                 const UiNode* parent) -> bool {
@@ -358,10 +365,10 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
         }
         if (node.properties.contains(property_names::collection_role) && !detail::collection_owner_role(role) &&
             !detail::collection_item(role) && role != "toolbar" && role != "combobox" && role != "group" &&
-            role != "color_picker")
+            role != "color_picker" && role != "menu_bar")
             error("collection_role", path + "/properties/collection_role",
                   "Choose list, tree, menu, radio_group, tab_list, listbox, toolbar, combobox, group, color_picker, "
-                  "list_item, tree_item, menu_item, radio, tab or option.");
+                  "menu_bar, list_item, tree_item, menu_item, radio, tab or option.");
         const auto parent_role = parent ? detail::collection_role(*parent) : std::string_view{};
         if ((role == "list_item" && parent_role != "list") || (role == "tree_item" && parent_role != "tree") ||
             (role == "menu_item" && parent_role != "menu") || (role == "radio" && parent_role != "radio_group") ||
@@ -444,7 +451,7 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             ++selected_counts[parent] > 1 && !multiple(parent))
             error("collection_selection", path + "/properties/selected",
                   "Select at most one item in each collection unless it is a multiselectable list or tree.");
-        if ((detail::collection_owner_role(role) || role == "toolbar" || role == "group") &&
+        if ((detail::collection_owner_role(role) || role == "toolbar" || role == "group" || role == "menu_bar") &&
             node.events.contains("activate"))
             error("collection_action", path + "/events/activate", "Put actions on collection items.");
         if (role == "menu_item" && !node.events.contains("activate"))
@@ -472,7 +479,7 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
                       "Register host action '" + action + "' in ValidationContext before loading.");
         }
         extensions(node.extensions, path + "/extensions", depth * 2);
-        return role == "toolbar";
+        return role == "toolbar" || role == "menu_bar";
     };
     // Only this small frame recurses.
     std::function<void(const UiNode&, const std::string&, std::size_t, const UiNode*)> visit;

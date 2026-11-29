@@ -126,6 +126,7 @@ public:
     HWND handle = nullptr;
     unsigned presentations = 0;
     const wchar_t* title = L"Tessera Settings - drag boundary: resize, Tab: focus, wheel: scroll";
+    tessera::Size size{960, 360}; // Initial client size in logical units.
 
     ~Window() {
         if (handle) DestroyWindow(handle);
@@ -140,7 +141,8 @@ public:
         check(RegisterClassW(&type) != 0, "Cannot register Settings window");
         const auto style = WS_OVERLAPPEDWINDOW;
         const UINT dpi = GetDpiForSystem();
-        RECT bounds{0, 0, MulDiv(960, dpi, 96), MulDiv(360, dpi, 96)};
+        RECT bounds{0, 0, MulDiv(static_cast<int>(size.width), dpi, 96),
+                    MulDiv(static_cast<int>(size.height), dpi, 96)};
         AdjustWindowRectExForDpi(&bounds, style, FALSE, 0, dpi);
         handle = CreateWindowExW(0, type.lpszClassName, title, style, CW_USEDEFAULT, CW_USEDEFAULT,
                                  bounds.right - bounds.left, bounds.bottom - bounds.top, nullptr, nullptr,

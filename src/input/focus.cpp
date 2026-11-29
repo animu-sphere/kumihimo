@@ -106,10 +106,13 @@ bool navigate_collection(const HitTestInput& input, const detail::Targeting& tar
     return true;
 }
 
-// The nearest toolbar ancestor of a focusable control, or no_layout_parent.
+// The nearest toolbar or menu bar ancestor of a focusable control, or no_layout_parent. A menu bar's
+// triggers move like toolbar controls.
 std::uint32_t toolbar_owner(const HitTestInput& input, std::uint32_t box) {
     for (box = input.layout->boxes[box].parent; box != no_layout_parent; box = input.layout->boxes[box].parent)
-        if (detail::collection_role(*input.tree->get(input.layout->boxes[box].node)) == "toolbar") return box;
+        if (const auto role = detail::collection_role(*input.tree->get(input.layout->boxes[box].node));
+            role == "toolbar" || role == "menu_bar")
+            return box;
     return no_layout_parent;
 }
 

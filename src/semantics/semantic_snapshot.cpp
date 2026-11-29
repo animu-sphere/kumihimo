@@ -12,11 +12,11 @@ namespace tessera {
 namespace {
 using Object = JsonValue::Object;
 using Array = JsonValue::Array;
-constexpr std::array<std::string_view, 30> roles{
-    "root",       "button",       "text",        "separator",    "dialog",      "list",        "tree",     "list_item",
-    "tree_item",  "menu",         "menu_item",   "scrollbar",    "radio_group", "radio",       "checkbox", "switch",
-    "text_input", "number_input", "tab_list",    "tab",          "toolbar",     "combobox",    "listbox",  "option",
-    "group",      "color_picker", "text_editor", "search_input", "image",       "progress_bar"};
+constexpr std::array<std::string_view, 31> roles{
+    "root",       "button",       "text",        "separator",    "dialog",      "list",         "tree",     "list_item",
+    "tree_item",  "menu",         "menu_item",   "scrollbar",    "radio_group", "radio",        "checkbox", "switch",
+    "text_input", "number_input", "tab_list",    "tab",          "toolbar",     "combobox",     "listbox",  "option",
+    "group",      "color_picker", "text_editor", "search_input", "image",       "progress_bar", "menu_bar"};
 constexpr std::array<std::string_view, 3> sources{"none", "relationship", "content"};
 struct Failure {
     std::vector<Diagnostic> diagnostics;
@@ -233,7 +233,7 @@ std::vector<Diagnostic> validate(const SemanticSnapshot& snapshot) {
                 check.error("invalid_parent", at + "/parent", "Keep each semantic subtree contiguous in preorder.");
             ancestors.push_back(static_cast<std::uint32_t>(i));
         }
-        check.enumeration(entry.role, SemanticRole::progress_bar, at + "/role");
+        check.enumeration(entry.role, SemanticRole::menu_bar, at + "/role");
         check.enumeration(entry.name_source, NameSource::content, at + "/name_source");
         if (entry.role == SemanticRole::root && (entry.node != 0 || entry.parent != no_semantic_parent))
             check.error("invalid_role", at + "/role", "Only the authored root may have the root role.");

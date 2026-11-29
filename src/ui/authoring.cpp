@@ -359,6 +359,80 @@ Element ContextMenu(std::string label, std::string target, Point position, std::
     data->properties["popup_y"] = static_cast<double>(position.y);
     return Element(std::move(data));
 }
+MenuBarParts MenuBar(std::string label, std::vector<MenuBarMenu> menus, MenuBarProps props) {
+    auto bar = std::make_shared<detail::ElementData>();
+    const auto prefix = props.node.id.value_or("");
+    const auto source = props.node.source;
+    auto error = [&](const char* code, const char* message) {
+        bar->diagnostics.push_back({code, Severity::error, {}, message});
+    };
+    if (prefix.empty()) error("menu_bar_id", "Give the MenuBar a stable nonempty author ID.");
+    if (label.empty()) error("menu_bar_label", "Give the MenuBar a nonempty label.");
+    if (menus.empty()) error("menu_bar_empty", "Supply at least one MenuBar menu.");
+    if (menus.size() > max_document_nodes) error("menu_bar_limit", "Keep MenuBar menus within document limits.");
+    if (props.trigger.id) error("menu_bar_trigger_id", "Leave the trigger ID unset; it is always <id>-<key>.");
+    if (props.menu.id) error("menu_bar_menu_id", "Leave the menu ID unset; it is always <id>-<key>-menu.");
+    Props title{.id = prefix + "-title", .source = source};
+    title.style.display = Display::none;
+    bar->children.push_back(Text(std::move(label), std::move(title)));
+    std::set<std::string> keys;
+    bool open_found = !props.open;
+    std::vector<Element> layers;
+    for (std::size_t i = 0; i < menus.size() && i < max_document_nodes; ++i) {
+        auto& menu = menus[i];
+        if (menu.key.empty() || !keys.insert(menu.key).second)
+            error("menu_bar_keys", "Supply unique nonempty MenuBar menu keys.");
+        if (menu.label.empty()) error("menu_bar_menu_label", "Give each MenuBar menu a nonempty label.");
+        if (menu.action.empty()) error("menu_bar_action", "Give each MenuBar menu a host open/close action.");
+        if (menu.items.empty()) error("menu_bar_items", "Give each MenuBar menu at least one command.");
+        const bool open = props.open == menu.key;
+        if (open) open_found = !menu.disabled;
+        const auto id = prefix + "-" + menu.key;
+
+        auto trigger = std::make_shared<detail::ElementData>();
+        trigger->props = props.trigger;
+        trigger->props.id = id;
+        if (!trigger->props.source) trigger->props.source = source;
+        auto& generated = trigger->props.style;
+        if (!generated.align) generated.align = Align::center;
+        if (!generated.padding) generated.padding = Edges{4, 10, 4, 10};
+        if (!generated.corner_radius) generated.corner_radius = 4.f;
+        if (open) {
+            auto style = props.open_style;
+            if (!style.direction) style.direction = generated.direction;
+            if (!style.align) style.align = generated.align;
+            if (!style.padding) style.padding = generated.padding;
+            if (!style.corner_radius) style.corner_radius = generated.corner_radius;
+            generated = std::move(style);
+        }
+        trigger->action = menu.action;
+        trigger->disabled = menu.disabled;
+        trigger->properties["expanded"] = open;
+        trigger->children.push_back(Text(menu.label, {.source = trigger->props.source}));
+        bar->children.push_back(Element(std::move(trigger)));
+
+        for (auto& item : menu.items) item.disabled = item.disabled || menu.disabled;
+        auto menu_props = props.menu;
+        menu_props.id = id + "-menu";
+        if (!menu_props.source) menu_props.source = source;
+        auto popup =
+            Menu(menu.label, id, std::move(menu.items), {.node = std::move(menu_props), .open = open, .gap = 2});
+        auto data = std::make_shared<detail::ElementData>(*popup.data_);
+        // The trigger shows the menu's name, so the menu's own title only names it.
+        data->children.front() = Text(
+            std::move(menu.label), {.id = id + "-menu-title", .style = {.display = Display::none}, .source = source});
+        data->disabled = menu.disabled;
+        data->properties["popup_match_width"] = true;
+        layers.push_back(Element(std::move(data)));
+    }
+    if (!open_found) error("menu_bar_open", "Open an enabled menu of the bar, or pass nullopt for none.");
+    bar->props = std::move(props.node);
+    bar->props.style.direction = FlexDirection::row;
+    if (!bar->props.style.align) bar->props.style.align = Align::center;
+    bar->properties["collection_role"] = std::string("menu_bar");
+    bar->properties["labelled_by"] = NodeReference{prefix + "-title"};
+    return {Element(std::move(bar)), std::move(layers)};
+}
 Element DragPreview(Point pointer, std::vector<Element> children, DragPreviewProps props) {
     auto data = std::make_shared<detail::ElementData>();
     data->props = std::move(props.node);
