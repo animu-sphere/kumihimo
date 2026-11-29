@@ -293,6 +293,7 @@ Element Spacer(Props props) {
     return Element(std::move(data));
 }
 namespace {
+constexpr std::size_t max_submenu_depth = 8; // Nested MenuBar submenu levels below a bar menu.
 std::shared_ptr<detail::ElementData> separator(Props props, bool vertical) {
     auto& style = props.style;
     if (auto& thickness = vertical ? style.width : style.height; !thickness) thickness = Dimension::points(1);
@@ -378,6 +379,70 @@ MenuBarParts MenuBar(std::string label, std::vector<MenuBarMenu> menus, MenuBarP
     std::set<std::string> keys;
     bool open_found = !props.open;
     std::vector<Element> layers;
+    std::size_t reached = 0; // Leading submenu path keys that name an enabled submenu item of a shown menu.
+    std::size_t count = 0;   // Items across every menu and submenu.
+    // Appends the menu popup `id` and then, depth first, its submenus. A bar menu (depth 0) sits 2 units
+    // below its trigger and at least as wide; a submenu sits beside its item, on the right unless it flips.
+    std::function<void(std::string, std::string, std::string, std::vector<MenuBarItem>, bool, bool, std::size_t)>
+        lower = [&](std::string id, std::string name, std::string anchor, std::vector<MenuBarItem> items, bool open,
+                    bool disabled, std::size_t depth) {
+            if (depth > max_submenu_depth) {
+                error("menu_bar_depth", "Keep MenuBar submenus within 8 levels.");
+                return;
+            }
+            count += items.size();
+            if (count > max_document_nodes) {
+                error("menu_bar_limit", "Keep MenuBar items within document limits.");
+                return;
+            }
+            // The submenu item this menu shows open, if the path continues here.
+            const auto* next = open && depth < props.submenus.size() ? &props.submenus[depth] : nullptr;
+            std::vector<MenuItem> rows;
+            rows.reserve(items.size());
+            for (const auto& item : items)
+                rows.push_back({item.key, item.label, item.action, item.disabled || disabled});
+            auto menu_props = props.menu;
+            menu_props.id = id;
+            if (!menu_props.source) menu_props.source = source;
+            auto popup = Menu(name, std::move(anchor), std::move(rows),
+                              {.node = std::move(menu_props),
+                               .open = open,
+                               .side = depth == 0 ? PopupSide::bottom : PopupSide::right,
+                               .gap = depth == 0 ? 2.f : 0.f});
+            auto data = std::make_shared<detail::ElementData>(*popup.data_);
+            // The trigger or submenu item shows the menu's name, so the menu's own title only names it.
+            data->children.front() =
+                Text(std::move(name), {.id = id + "-title", .style = {.display = Display::none}, .source = source});
+            data->disabled = disabled;
+            if (depth == 0) data->properties["popup_match_width"] = true;
+            std::vector<bool> shown(items.size());
+            for (std::size_t i = 0; i < items.size(); ++i) {
+                const auto& item = items[i];
+                if (item.items.empty()) continue;
+                shown[i] = next && *next == item.key && !item.disabled && !disabled && reached == depth;
+                if (shown[i]) reached = depth + 1;
+                // The row presents its submenu's state and ends in an arrow after its growing label.
+                const auto row_id = id + "-item-" + item.key;
+                for (auto& child : data->children) {
+                    if (!child.data_ || child.data_->props.id != row_id) continue;
+                    auto row = std::make_shared<detail::ElementData>(*child.data_);
+                    row->properties["expanded"] = shown[i];
+                    auto text = std::make_shared<detail::ElementData>(*row->children.back().data_);
+                    if (!text->props.style.grow) text->props.style.grow = 1.f;
+                    row->children.back() = Element(std::move(text));
+                    row->children.push_back(Text(">", {.id = id + "-arrow-" + item.key, .source = source}));
+                    child = Element(std::move(row));
+                }
+            }
+            layers.push_back(Element(std::move(data)));
+            for (std::size_t i = 0; i < items.size(); ++i) {
+                auto& item = items[i];
+                if (item.items.empty()) continue;
+                const auto row_id = id + "-item-" + item.key;
+                lower(row_id + "-menu", std::move(item.label), row_id, std::move(item.items), shown[i],
+                      disabled || item.disabled, depth + 1);
+            }
+        };
     for (std::size_t i = 0; i < menus.size() && i < max_document_nodes; ++i) {
         auto& menu = menus[i];
         if (menu.key.empty() || !keys.insert(menu.key).second)
@@ -410,22 +475,11 @@ MenuBarParts MenuBar(std::string label, std::vector<MenuBarMenu> menus, MenuBarP
         trigger->properties["expanded"] = open;
         trigger->children.push_back(Text(menu.label, {.source = trigger->props.source}));
         bar->children.push_back(Element(std::move(trigger)));
-
-        for (auto& item : menu.items) item.disabled = item.disabled || menu.disabled;
-        auto menu_props = props.menu;
-        menu_props.id = id + "-menu";
-        if (!menu_props.source) menu_props.source = source;
-        auto popup =
-            Menu(menu.label, id, std::move(menu.items), {.node = std::move(menu_props), .open = open, .gap = 2});
-        auto data = std::make_shared<detail::ElementData>(*popup.data_);
-        // The trigger shows the menu's name, so the menu's own title only names it.
-        data->children.front() = Text(
-            std::move(menu.label), {.id = id + "-menu-title", .style = {.display = Display::none}, .source = source});
-        data->disabled = menu.disabled;
-        data->properties["popup_match_width"] = true;
-        layers.push_back(Element(std::move(data)));
+        lower(id + "-menu", std::move(menu.label), id, std::move(menu.items), open, menu.disabled, 0);
     }
     if (!open_found) error("menu_bar_open", "Open an enabled menu of the bar, or pass nullopt for none.");
+    if (reached != props.submenus.size())
+        error("menu_bar_submenu", "Open submenus along enabled submenu items, starting in the open menu.");
     bar->props = std::move(props.node);
     bar->props.style.direction = FlexDirection::row;
     if (!bar->props.style.align) bar->props.style.align = Align::center;

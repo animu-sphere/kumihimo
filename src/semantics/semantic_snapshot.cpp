@@ -276,10 +276,10 @@ std::vector<Diagnostic> validate(const SemanticSnapshot& snapshot) {
                           entry.role == SemanticRole::switch_ || entry.role == SemanticRole::tab ||
                           entry.role == SemanticRole::option;
         if ((entry.selected && !item) || (entry.expanded && entry.role != SemanticRole::tree_item && !combobox &&
-                                          entry.role != SemanticRole::button))
+                                          entry.role != SemanticRole::button && entry.role != SemanticRole::menu_item))
             check.error("invalid_state", at,
                         "Selection belongs to collection items and toggles; expansion belongs to tree branches, "
-                        "comboboxes, color pickers and disclosure buttons.");
+                        "submenu items, comboboxes, color pickers and disclosure buttons.");
         if (entry.item_count &&
             ((entry.role != SemanticRole::list && entry.role != SemanticRole::tree) || *entry.item_count > max_safe))
             check.error("invalid_state", at + "/item_count",
