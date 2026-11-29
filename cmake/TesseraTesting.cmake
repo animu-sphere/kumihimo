@@ -131,7 +131,13 @@ if(TESSERA_BUILD_EXAMPLES)
         --smoke-cases ${TESSERA_INSPECTOR_SMOKE_CASES})
     foreach(smoke_case IN LISTS TESSERA_INSPECTOR_SMOKE_CASES)
         tessera_add_check(inspector_hierarchy.${smoke_case} tessera_inspector_hierarchy smoke --smoke ${smoke_case})
+        # The slowest local serial Debug case takes 120 s; the limit leaves room for slower hosted runners.
+        set_tests_properties(inspector_hierarchy.${smoke_case} PROPERTIES TIMEOUT 600)
     endforeach()
+    set_tests_properties(inspector_hierarchy.history PROPERTIES COST 120)
+    set_tests_properties(inspector_hierarchy.notes PROPERTIES COST 84)
+    set_tests_properties(inspector_hierarchy.workflow PROPERTIES COST 77)
+    set_tests_properties(inspector_hierarchy.menu-bar PROPERTIES COST 67)
     # Names match the Inspector's snapshot scenario table, which rejects unknown ones.
     foreach(scenario IN ITEMS initial edit-name ime search palette menu-bar submenu display material row-drag color-drag dock-drag docked tabbed check-collecting check check-done notices narrow)
         tessera_add_check(inspector_hierarchy_snapshot.${scenario} tessera_inspector_hierarchy smoke
