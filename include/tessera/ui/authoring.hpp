@@ -117,6 +117,16 @@ struct ProgressBarProps {
     Props node;             // Required stable ID; generated parts use it as a prefix.
     bool show_value = true; // Show the <id>-value percentage beside the label while determinate.
 };
+struct SpinnerProps {
+    Props node; // Required stable ID; generated parts use it as a prefix.
+};
+// A Spinner's ring holds spinner_dots dots; its head moves one dot clockwise every spinner_step_seconds,
+// so one turn takes 0.8 seconds.
+inline constexpr std::uint32_t spinner_dots = 8;
+inline constexpr double spinner_step_seconds = .1;
+// The step a Spinner shows `elapsed` host seconds after its work started, in [0, spinner_dots): the
+// dot its head is on. Negative or non-finite times show step 0. Tessera reads no clock.
+std::uint32_t spinner_step(double elapsed);
 // Clamp a finite normalized position to [0,1], then round to the nearest stop
 // (ties toward maximum). Invalid ranges/positions return actionable diagnostics.
 Result<int> slider_value_at(SliderRange, double position);
@@ -347,6 +357,7 @@ private:
     friend ColorPickerParts ColorPicker(std::string, HsvColor, ColorPickerActions, ColorPickerProps);
     friend Element Slider(std::string, int, SliderRange, std::string, SliderProps);
     friend Element ProgressBar(std::string, std::optional<double>, ProgressBarProps);
+    friend Element Spinner(std::string, std::uint32_t, SpinnerProps);
     friend Element HorizontalSplitPane(Element, Element, float, std::string, SplitPaneProps);
     friend Element VerticalSplitPane(Element, Element, float, std::string, SplitPaneProps);
     friend Element DockSpace(std::string, const DockLayout&, std::vector<DockPanel>, DockSpaceProps);
@@ -637,6 +648,12 @@ Element Slider(std::string label, int value, SliderRange, std::string action, Sl
 // <id>-rest the remainder. While indeterminate, <id>-fill is a centered 40% segment between <id>-lead and
 // <id>-rest. No focus, actions or animation; the host recomposes as its work advances.
 Element ProgressBar(std::string label, std::optional<double> progress, ProgressBarProps = {});
+// Controlled busy indicator of host-run work whose amount is unknown. A Row <id> projected as an
+// indeterminate progress_bar (no value) named by its <id>-label Text. It holds the 16-unit <id>-ring with
+// spinner_dots ellipse dots <id>-dot-<n>, clockwise from the top, then the presentational label. The dot
+// at `step` modulo spinner_dots is the opaque head and the dots behind it fade, so recomposing with
+// spinner_step(elapsed) turns it. No focus, actions or clock; the step changes no semantics.
+Element Spinner(std::string label, std::uint32_t step, SpinnerProps = {});
 // Controlled first-pane border-box size in logical units. Flex clamps it to the
 // parent; the host retains the resolved size and routes adjustment commands.
 // Horizontal places panes left/right; Vertical places them top/bottom. Nest to

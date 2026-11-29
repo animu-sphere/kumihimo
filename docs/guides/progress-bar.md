@@ -1,6 +1,6 @@
 # ProgressBar
 
-`authoring::ProgressBar` shows how far host-run work has come: an import, a check or an export. It shows a label, a percentage and a filled track, or a moving-looking segment while the amount is still unknown. The [Inspector](inspector-hierarchy.md#check-items) shows an item check with it.
+`authoring::ProgressBar` shows how far host-run work has come: an import, a check or an export. It shows a label, a percentage and a filled track, or a moving-looking segment while the amount is still unknown. The [Inspector](inspector-hierarchy.md#check-items) shows an item check with it, after a [Spinner](spinner.md) while the amount is unknown.
 
 ## Compose a progress bar
 
@@ -45,7 +45,7 @@ Advance the work from the host's frame clock or from a worker's progress reports
 
 ## Limits
 
-The indeterminate segment does not move by itself: Tessera reads no clock, and the bar adds no animation. The bar has no vertical or circular form, buffered or segmented progress, minimum/maximum other than 0 and 1, numeric range semantics, live-region announcements or native accessibility.
+The indeterminate segment does not move by itself: Tessera reads no clock, and the bar adds no animation. For a busy indicator that turns as the host advances it, use a [Spinner](spinner.md). The bar has no vertical or circular form, buffered or segmented progress, minimum/maximum other than 0 and 1, numeric range semantics, live-region announcements or native accessibility.
 
 ## Check it
 
