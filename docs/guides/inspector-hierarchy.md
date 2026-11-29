@@ -21,6 +21,7 @@ Use `Release` for the other configuration. Without arguments the executable runs
 - Press Control+Shift+P or F1 to open the command palette, type part of a command's name and press Enter to run it. See [Command palette](#command-palette).
 - Reset and Display color drops show a green notice in the bottom-right corner with Undo; it leaves after 5 seconds. See [Notices](#notices).
 - Read the status bar along the bottom of the window: the selection and a running item check at the left, the edits done and undone and the item count, or how many items a search matches, at the right. See [Status bar](#status-bar).
+- Read the shown item's path at the top of the property card, such as `Scene › Cube`. Press Scene, or Tab to it and press Enter, to select Scene. See [Item path](#item-path).
 - Run Check items from the command palette to check every item for likely mistakes. Its progress shows below the Hierarchy while the rest of the window stays usable; Cancel stops it, and each finding selects its item. See [Check items](#check-items).
 - Type in the search box above the Hierarchy, or press Control+F, to show only matching rows; Escape or its clear part shows every row again. See [Search the Hierarchy](#search-the-hierarchy).
 - Drag a Hierarchy row other than Scene up or down to reorder Scene's children; a blue line marks the insertion point, the row's name follows the pointer and Escape cancels. With a row focused, Alt+Up/Down moves it one place. See [Reorder the Hierarchy](#reorder-the-hierarchy).
@@ -156,6 +157,25 @@ The check item keeps a running check in view when the Hierarchy panel is behind 
 The window opens at 960×412, so the workspace between the menu bar and the status bar keeps its 960×360 size. [Notices](#notices) sit 16 units above the bar.
 
 The window-free smoke checks the role and name, the launch items, the bar across the bottom edge below a workspace of the earlier size, the history count through two edits, Undo and Redo, the selection count and a renamed item, a search count without history, a check reported while the Hierarchy panel is behind the Inspector's tab with its count, cancellation, Close and a finished summary matching the results, and the narrow window, where the trailing items keep the right edge. Every [snapshot scenario](#snapshot-bundles) shows the bar.
+
+## Item path
+
+A [Breadcrumb](breadcrumb.md) with stable ID `path`, named Item path, is the first line of the property card, above the Selected button. It shows the path from Scene to the shown item, the one the Inspector edits, by the items' current display names:
+
+| Shown item | Steps |
+| --- | --- |
+| Scene | `path-scene`, the current location: `Scene` |
+| Any other item, such as Cube | `path-scene`, a button requesting `select.scene`, then `›` and `path-cube`, the current location: `Cube` |
+
+Every item other than Scene is Scene's child, so a path has at most these two steps. A step shows at most 32 characters and ends a longer name with `…`; an item whose name was erased shows its ID, as the Selected button does.
+
+- The Scene step is a Tab stop after the Inspector's panel tab and before the Selected button. Enter, Space, gamepad Activate or a click runs `select.scene`, which selects Scene alone, as a plain click on its row does, and shows it. It records no [history](#undo-and-redo).
+- The Scene step then becomes the current location, which takes no focus, so focus moves to Scene's Hierarchy row. While the Hierarchy panel is behind the Inspector's tab, nothing takes focus.
+- The current location and the `›` separator take no focus or presses.
+
+Agents find the path as the `breadcrumb` entry named Item path. Its last entry is the shown item; a `button` before it goes to Scene. A [semantic diff](#semantic-diff) reports another shown item as a removed and an added step, such as `path-cube` and `path-sphere`.
+
+The window-free smoke checks the role and name, the launch steps, the path above the Selected button across the card, the Tab order, the shown item of a multiple selection, activation by keyboard and by a click selecting Scene alone through one command without history and focusing its row, Scene's own path, renamed, shortened and erased names, Scene renamed, activation while the Hierarchy panel is hidden, and the narrow window. Every [snapshot scenario](#snapshot-bundles) shows the path. The injected native smoke does not press it.
 
 ## Command palette
 
@@ -613,7 +633,7 @@ The manifest's `generation` is the Inspector's command generation, not a bundle 
 & .\build\Release\tessera_inspector_hierarchy.exe --semantic-diff edit-name build\snapshots\edit-name.semantic-diff.json
 ```
 
-For `edit-name` it reports ten changes from generation 2 to 7. Focus moves to `name`. `tool-undo` becomes enabled and focusable and gains its `edit.undo` action. `hierarchy-item-cube` is deselected and `hierarchy-item-sphere` is selected and renamed `Edited sphere`. The `selected` caption, the `name` value and the `notes` value change. Position, Enabled and the other fields report nothing, so an unintended side effect would show up as an extra change. `initial` reports no changes. `display` reports the tab selection, then the Display section's fields as added and the General section's as removed. `narrow` reports the split handle's new name and the heading that the narrow header leaves out. Generations are the Inspector's command generations. Each `inspector_hierarchy_semantic_diff.<scenario>` smoke writes one.
+For `edit-name` it reports fourteen changes from generation 2 to 7. Focus moves to `name`. `tool-undo` becomes enabled and focusable and gains its `edit.undo` action. `hierarchy-item-cube` is deselected and `hierarchy-item-sphere` is selected and renamed `Edited sphere`. The [item path](#item-path) replaces its `path-cube` step with `path-sphere`. The `selected` caption, the `name` value, the `notes` value and the [status bar's](#status-bar) `status-selection` and `status-history` items change. Position, Enabled and the other fields report nothing, so an unintended side effect would show up as an extra change. `initial` reports no changes. `display` reports the tab selection, then the Display section's fields as added and the General section's as removed. `narrow` reports the split handle's new name and the heading that the narrow header leaves out. Generations are the Inspector's command generations. Each `inspector_hierarchy_semantic_diff.<scenario>` smoke writes one.
 
 To compare two bundles semantically, pass their `semantics.json` members to `tessera_snapshot semantic-diff`. Each bundle names its generation directory in `manifest.json`, for example `g1` for `edit-name` and `g2` for `narrow`. Add `--scope <id>` to compare one subtree, such as `hierarchy`, and `--kind value_changed,enabled_changed` to keep only those kinds:
 

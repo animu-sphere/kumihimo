@@ -976,6 +976,28 @@ PaletteView palette_view(const State& state, const CommandSnapshot& commands) {
         view.active = view.entries.front().command.descriptor.id;
     return view;
 }
+// The Breadcrumb steps from Scene, the root, to the shown item, named by their current display names. Every
+// other item is Scene's child, so an item's path is Scene and the item; Scene's own path is Scene alone. An item
+// whose name was erased shows its ID, as the Selected button does. A step shows at most path_step_scalars
+// characters and ends a longer name with an ellipsis, so the path stays one short line.
+constexpr std::size_t path_step_scalars = 32;
+std::vector<ui::BreadcrumbItem> item_path(const State& state) {
+    const auto text = [](const Item& item) {
+        if (item.name.text.empty()) return item.id;
+        const auto& name = item.name.text;
+        std::size_t scalars = 0;
+        for (std::size_t i = 0; i < name.size(); ++i) {
+            // Count lead bytes; the accepted name is valid UTF-8.
+            if ((static_cast<unsigned char>(name[i]) & 0xc0) == 0x80) continue;
+            if (++scalars > path_step_scalars) return name.substr(0, i) + "\xe2\x80\xa6"; // U+2026
+        }
+        return name;
+    };
+    const auto& root = state.items.front();
+    const auto& shown = state.item();
+    if (shown.id == root.id) return {{root.id, text(root)}};
+    return {{root.id, text(root), "select." + root.id}, {shown.id, text(shown)}};
+}
 // Feedback fades instead of flipping. Hover, press and focus feedback eases out quickly; rows and tabs also
 // ease their text color, selection elevation and drag fade; toggles move their fill a little more slowly.
 // Only paint-only fields move, so layout, hit testing and semantics follow each accepted view at once.
@@ -1162,6 +1184,18 @@ StyleSheet appearance(const State& state) {
     }
     sheet.rules.push_back(
         {StyleSelector::of_id("visibility-option-" + state.item().visibility), {.color = Color{.12f, .26f, .6f, 1}}});
+    // Breadcrumb steps before the shown item are blue links with the controls' feedback; the shown item, the
+    // current location, stays plain text.
+    for (const auto& step : item_path(state)) {
+        if (step.action.empty()) continue;
+        const auto id = "path-" + step.key;
+        sheet.rules.push_back({StyleSelector::of_id(id), {.transition = control_motion}});
+        sheet.rules.push_back({StyleSelector::of_id(id, {.hover = true}), {.background = Color{.9f, .94f, 1, 1}}});
+        sheet.rules.push_back({StyleSelector::of_id(id, {.active = true}), {.background = Color{.8f, .87f, .98f, 1}}});
+        sheet.rules.push_back(
+            {StyleSelector::of_id(id, {.focus = true}),
+             {.border_color = Color{.2f, .4f, .85f, 1}, .outline = Outline{1.5f, 1.f, {.2f, .4f, .85f, 1}}}});
+    }
     // Tabs carry their own bottom indicator; the application adds feedback that leaves it intact.
     for (const auto& [key, label] : sections) {
         const auto id = "sections-tab-" + key;
@@ -1349,6 +1383,11 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
     std::vector<ui::TabOption> tabs;
     for (const auto& [key, label] : sections) tabs.push_back({key, label, "section." + key});
     std::vector<ui::Element> card{
+        // The path from Scene to the shown item; an ancestor step selects that item.
+        // Every step reserves a transparent border for the focus color, so the current one lines up.
+        ui::Breadcrumb("Item path", item_path(state),
+                       {.node = {.id = "path"},
+                        .item = {.style = {.border = Edges{1, 1, 1, 1}, .border_color = Color{0, 0, 0, 0}}}}),
         // Names the shown item and how many others are selected; activating it keeps the selection.
         ui::Button("Selected: " + item.id +
                        (state.selection.keys.size() > 1 ? " +" + std::to_string(state.selection.keys.size() - 1) : ""),
@@ -2221,6 +2260,8 @@ public:
             if (command == "check.close" && pressed == "check-close") focus_row();
             // A notice's buttons leave with it; focus moves to the shown item's row.
             if (pressed && pressed->starts_with("notices-") && !view.tree->find(*pressed)) focus_row();
+            // A breadcrumb step becomes the current location, which takes no focus; focus moves to its row.
+            if (pressed && pressed->starts_with("path-") && command.starts_with("select.")) focus_row();
         }
         return result.outcome;
     }
@@ -3972,6 +4013,128 @@ void status_bar_smoke() {
     std::cout << "Inspector status bar: role, placement, history, selection, search, check while hidden, summary and "
                  "narrow window passed.\n";
 }
+// The Breadcrumb at the top of the property card shows the path from Scene to the shown item. Scene's step
+// selects Scene alone, records no history and moves focus to Scene's Hierarchy row.
+void breadcrumb_smoke() {
+    App app;
+    std::chrono::microseconds time{};
+    auto input = [&](auto event, CommandSource source = CommandSource::keyboard) {
+        app.input({++time, event}, source);
+    };
+    const auto focused = [&](std::string_view id) {
+        return take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find(id);
+    };
+    // The roles and names of the path's entries, in order, with "*" marking a step's select action.
+    const auto steps = [&] {
+        const auto& nodes = app.view.inspection.semantics.nodes;
+        const auto path = static_cast<std::uint32_t>(&app.observed("path") - nodes.data());
+        std::vector<std::string> result;
+        for (const auto& node : nodes) {
+            if (node.parent != path) continue;
+            auto entry = node.role == SemanticRole::separator ? std::string("|") : node.name;
+            if (node.role == SemanticRole::button && node.actions.size() == 1 &&
+                node.actions[0].action == "select." + node.id->substr(5))
+                entry = "*" + entry;
+            result.push_back(std::move(entry));
+        }
+        return result;
+    };
+    using Steps = std::vector<std::string>;
+    const auto& path = app.observed("path");
+    require(path.role == SemanticRole::breadcrumb && path.name == "Item path" && !path.focusable &&
+                path.actions.empty(),
+            "The path is a named breadcrumb without focus or actions");
+    require(steps() == Steps{"*Scene", "|", "Cube"} && app.observed("path-cube").role == SemanticRole::text &&
+                !app.observed("path-cube").focusable && app.observed("path-scene").focusable,
+            "At launch the path shows Scene as a step and Cube as the current location");
+    const auto card = app.view.box("item-card").content_box();
+    const auto crumbs = app.view.box("path").border_box;
+    const auto selected = app.view.box("selected").border_box;
+    require(crumbs.origin == card.origin && crumbs.size.width == card.size.width &&
+                crumbs.origin.y + crumbs.size.height + 12 == selected.origin.y &&
+                app.view.box("path-cube").border_box.size.height == app.view.box("path-scene").border_box.size.height,
+            "The path spans the top of the card above the Selected button, its steps one height");
+
+    // Tab reaches the Scene step after the Inspector's panel tab and before the Selected button.
+    app.focus_id("dock-stack-right-tab-inspector");
+    input(KeyDown{Key::tab});
+    require(focused("path-scene"), "Tab enters the card at the Scene step");
+    input(KeyDown{Key::tab});
+    require(focused("selected"), "Tab moves on to the Selected button");
+    input(KeyDown{Key::tab, {.shift = true}});
+    require(focused("path-scene"), "Shift+Tab returns to the Scene step");
+
+    // Activating the Scene step selects Scene alone, shows it and focuses its row, without history.
+    app.focus_id("hierarchy-item-light");
+    input(KeyDown{Key::space, {.control = true}});
+    require(app.state.selection.keys.size() == 2 && app.state.selected == "light" &&
+                steps() == Steps{"*Scene", "|", "Light"},
+            "The path follows the shown item of a multiple selection");
+    const auto history = app.state.history.entries.size();
+    const auto executions = app.executions;
+    app.focus_id("path-scene");
+    input(Activate{});
+    require(app.executions == executions + 1 && app.state.selection.keys == std::vector<std::string>{"scene"} &&
+                app.state.selected == "scene" && focused("hierarchy-item-scene") &&
+                app.state.history.entries.size() == history,
+            "The Scene step selects Scene alone through one command and focuses its row");
+    require(steps() == Steps{"Scene"} && app.observed("path-scene").role == SemanticRole::text &&
+                app.observed("selected").name == "Selected: scene" &&
+                app.observed("status-selection").name == "Scene selected",
+            "Scene's own path is Scene alone, a text entry");
+
+    // A click on the Scene step does the same.
+    app.action("hierarchy-item-sphere");
+    require(steps() == Steps{"*Scene", "|", "Sphere"}, "Selecting a row shows its path");
+    const auto point = app.view.reachable("path-scene");
+    input(PointerDown{{1}, point}, CommandSource::pointer);
+    input(PointerUp{{1}, point}, CommandSource::pointer);
+    require(app.state.selected == "scene" && focused("hierarchy-item-scene"),
+            "A click on the Scene step selects Scene and focuses its row");
+
+    // Steps show the items' current names, and an erased name shows the item's ID.
+    app.action("hierarchy-item-camera");
+    app.action("tool-rename");
+    input(KeyDown{Key::a, {.control = true}});
+    input(tessera::TextInput{"Main camera"});
+    require(steps() == Steps{"*Scene", "|", "Main camera"}, "The current location shows the renamed item");
+    input(KeyDown{Key::a, {.control = true}});
+    input(tessera::TextInput{std::string(31, 'c') + "\xe3\x81\x82\xe3\x81\x84"});
+    require(steps() == Steps{"*Scene", "|", std::string(31, 'c') + "\xe3\x81\x82\xe2\x80\xa6"},
+            "A name longer than 32 characters ends with an ellipsis at a character boundary");
+    input(KeyDown{Key::a, {.control = true}});
+    input(KeyDown{Key::backspace});
+    require(app.state.item().name.text.empty() && steps() == Steps{"*Scene", "|", "camera"},
+            "An erased name shows the item's ID");
+    app.action("path-scene");
+    app.action("tool-rename");
+    input(KeyDown{Key::a, {.control = true}});
+    input(tessera::TextInput{"Stage"});
+    app.action("hierarchy-item-cube");
+    require(steps() == Steps{"*Stage", "|", "Cube"}, "The Scene step shows Scene's current name");
+
+    // With the Hierarchy behind the Inspector's tab, the step still selects Scene; no row takes focus.
+    require(app.dock("hierarchy", "right", DockPlacement::center, CommandSource::agent).status ==
+                CommandOutcomeStatus::success,
+            "The Hierarchy joins the Inspector's tabs");
+    app.action("dock-stack-right-tab-inspector");
+    app.focus_id("path-scene");
+    input(Activate{});
+    require(app.state.selected == "scene" && !app.view.tree->find("hierarchy-item-scene") && steps() == Steps{"Stage"},
+            "The step selects Scene while the Hierarchy is hidden");
+    require(app.invoke("dock.reset").status == CommandOutcomeStatus::success, "The panels return");
+
+    // In the narrow window the path still fits the card.
+    app.action("hierarchy-item-extra11");
+    app.resize({492, default_viewport.height});
+    const auto narrow = app.view.box("item-card").content_box();
+    const auto current = app.view.box("path-extra11").border_box;
+    require(app.view.box("path").border_box.size.width == narrow.size.width &&
+                current.origin.x + current.size.width <= narrow.origin.x + narrow.size.width,
+            "The narrow window keeps the whole path inside the card");
+    std::cout << "Inspector breadcrumb: role, steps, placement, Tab order, keyboard and pointer navigation, names, "
+                 "hidden Hierarchy and narrow window passed.\n";
+}
 void check_smoke() {
     App app;
     const auto shown = [&](std::string_view id) { return app.view.tree->find(id).has_value(); };
@@ -4849,7 +5012,7 @@ void analytic_fill_smoke() {
 void shadow_card_smoke() {
     App app;
     // Leave room below the card, which now includes the Scale input, Visibility choices and Notes.
-    app.resize({960, 640 + status_bar_height});
+    app.resize({960, 676 + status_bar_height});
     const auto& box = app.view.box("item-card");
     const auto fill =
         std::find_if(app.view.paint.commands.begin(), app.view.paint.commands.end(), [&](const auto& command) {
@@ -7110,7 +7273,7 @@ void history_smoke() {
 void label_smoke() {
     App app;
     // Leave room below the card for every General row.
-    app.resize({960, 580 + status_bar_height});
+    app.resize({960, 616 + status_bar_height});
     std::chrono::microseconds time{};
     const auto focused = [&](std::string_view id) {
         return take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find(id);
@@ -7502,6 +7665,7 @@ void smoke() {
     check_smoke();
     notice_smoke();
     status_bar_smoke();
+    breadcrumb_smoke();
     palette_smoke();
     dock_smoke();
     visibility_smoke();
