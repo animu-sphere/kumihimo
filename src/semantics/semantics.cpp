@@ -5,6 +5,7 @@
 #include "../detail/targeting.hpp"
 #include "../detail/collection.hpp"
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace tessera {
@@ -121,6 +122,9 @@ public:
                 role = SemanticRole::search_input;
             else if (node.properties.contains(property_names::external_texture))
                 role = SemanticRole::image;
+            else if (const auto* progress = effective_property(node, property_names::progress_bar);
+                     progress && std::get<bool>(*progress))
+                role = SemanticRole::progress_bar;
             else if (activate)
                 role = SemanticRole::button;
             else if (text &&
@@ -140,7 +144,8 @@ public:
                                                            tree_.nodes[inherited].role == SemanticRole::search_input ||
                                                            tree_.nodes[inherited].role == SemanticRole::combobox ||
                                                            tree_.nodes[inherited].role == SemanticRole::color_picker ||
-                                                           tree_.nodes[inherited].role == SemanticRole::option)))
+                                                           tree_.nodes[inherited].role == SemanticRole::option ||
+                                                           tree_.nodes[inherited].role == SemanticRole::progress_bar)))
                 role = SemanticRole::text;
             else if (box.parent == no_layout_parent && node.kind == NodeKind::box)
                 role = SemanticRole::root;
@@ -160,6 +165,9 @@ public:
                 entry.selected = std::get<bool>(*selected);
             if (const auto* value = effective_property(node, property_names::edit_value))
                 entry.value = std::get<std::string>(*value);
+            if (const auto* fraction = effective_property(node, property_names::progress_value);
+                fraction && *role == SemanticRole::progress_bar)
+                entry.value = progress_percent_text(std::get<double>(*fraction));
             if (const auto* count = effective_property(node, property_names::item_count))
                 entry.item_count = static_cast<std::uint64_t>(std::get<double>(*count));
             if (const auto* position = effective_property(node, property_names::item_position))
@@ -242,7 +250,8 @@ Result<SemanticTree> build_semantic_tree(const SemanticInput& input) {
              entry.role == SemanticRole::toolbar || entry.role == SemanticRole::combobox ||
              entry.role == SemanticRole::listbox || entry.role == SemanticRole::option ||
              entry.role == SemanticRole::group || entry.role == SemanticRole::color_picker ||
-             entry.role == SemanticRole::text_editor || entry.role == SemanticRole::search_input) &&
+             entry.role == SemanticRole::text_editor || entry.role == SemanticRole::search_input ||
+             entry.role == SemanticRole::progress_bar) &&
             !static_separator && entry.name.empty())
             warnings.push_back({"missing_name",
                                 Severity::warning,
@@ -257,6 +266,12 @@ Result<SemanticTree> build_semantic_tree(const SemanticInput& input) {
                             "Expose the focusable control with a control role, or move focusable to its control owner.",
                             {}});
     return {std::move(tree), std::move(warnings)};
+}
+
+std::string progress_percent_text(double fraction) {
+    if (!std::isfinite(fraction) || fraction < 0 || fraction > 1) return {};
+    // The tolerance keeps fractions such as 0.29, whose product is 28.999..., at their intended percent.
+    return std::to_string(static_cast<int>(std::floor(fraction * 100 + 1e-9))) + "%";
 }
 
 Result<ActionRequest> request_semantic_action(const SemanticInput& input, NodeHandle target, std::string_view binding) {

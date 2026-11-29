@@ -248,7 +248,7 @@ void png_decoding() {
 // Every semantic role spelled by the bundle's tree must equal Semantic JSON v1.
 void role_names() {
     using tessera::SemanticRole;
-    for (unsigned r = 1; r <= unsigned(SemanticRole::image); ++r) {
+    for (unsigned r = 1; r <= unsigned(SemanticRole::progress_bar); ++r) {
         const auto role = SemanticRole(r);
         tessera::SemanticRecord root{.node = 0, .role = SemanticRole::root};
         tessera::SemanticRecord entry{
@@ -256,7 +256,7 @@ void role_names() {
         const bool edit = role == SemanticRole::text_input || role == SemanticRole::number_input ||
                           role == SemanticRole::text_editor || role == SemanticRole::search_input;
         const bool combobox = role == SemanticRole::combobox || role == SemanticRole::color_picker;
-        if (edit || combobox) entry.value = "v";
+        if (edit || combobox || role == SemanticRole::progress_bar) entry.value = "v";
         if (combobox) entry.expanded = false;
         const auto saved = tessera::save_semantics({tessera::semantic_version, 1, 2, {root, entry}});
         check(saved.value.has_value(), "Role fixture " + std::to_string(r) + " must serialize");

@@ -352,6 +352,38 @@ struct History {
 };
 // At most one popup is open: an item menu, the Purpose list or the Display color panel.
 enum class OpenMenu { none, actions, context, purpose, color };
+// Check items: host-run work that looks for item settings that are probably mistakes. It first
+// collects the items to check, showing indeterminate progress, then checks one item per step, showing
+// how much is done. Real work would run on a worker and report progress; this example paces it by the
+// host clock that App::advance receives, so window-free checks drive it exactly.
+constexpr double check_collect_seconds = .3;
+constexpr double check_step_seconds = .08;
+constexpr std::size_t check_shown_issues = 3; // Result rows; the summary counts the rest.
+struct CheckIssue {
+    std::string item;    // Its result row selects this item.
+    std::string message; // For example "Cube casts shadows while hidden".
+};
+struct ItemCheck {
+    std::vector<std::string> order; // The item IDs to check, in Hierarchy order when the check started.
+    std::optional<double> started;  // Host time of the first advance after Check items.
+    bool collecting = true;         // Until check_collect_seconds have passed: the amount is unknown.
+    std::size_t checked = 0;        // Items checked so far, in `order`.
+    bool cancelled = false;
+    std::vector<CheckIssue> issues;
+    bool running() const { return !cancelled && checked < order.size(); }
+    // The completed fraction, or nothing while collecting.
+    std::optional<double> progress() const {
+        if (collecting) return std::nullopt;
+        return static_cast<double>(checked) / static_cast<double>(order.size());
+    }
+};
+// What one item's check finds, named by its display name at the time it is checked.
+std::vector<std::string> check_item(const Item& item) {
+    std::vector<std::string> found;
+    if (item.visibility == "hidden" && item.shadows) found.push_back(item.name.text + " casts shadows while hidden");
+    if (item.scale == 0) found.push_back(item.name.text + " has zero scale");
+    return found;
+}
 struct State {
     std::vector<Item> items;
     std::string selected = "cube";                   // The item the Inspector shows; always one of the selected keys.
@@ -386,6 +418,9 @@ struct State {
     bool palette = false;
     TextEditState palette_query;
     std::optional<std::string> palette_active; // The highlighted command; absent means the first enabled match.
+    // The running or finished item check whose progress or results show below the Hierarchy; view state,
+    // so it is never recorded in history.
+    std::optional<ItemCheck> check;
     History history;
     const Item& item() const {
         const auto found =
@@ -590,6 +625,7 @@ ValidationContext action_context(const State& state) {
     context.actions.insert("hierarchy.clear_search");
     context.actions.insert("dock.reset");
     context.actions.insert("palette.search");
+    for (const auto* action : {"check.start", "check.cancel", "check.close"}) context.actions.insert(action);
     for (const auto& item : state.items) context.actions.insert("select." + item.id);
     for (const auto& [key, label] : sections) context.actions.insert("section." + key);
     for (const auto& topic : help_topics) context.actions.insert("help." + topic.key);
@@ -628,6 +664,10 @@ const std::map<std::string, CommandText, std::less<>> command_texts{
     {"dock.show.hierarchy", {"Show Hierarchy panel", "View", "Show the Hierarchy tab of its panel group."}},
     {"dock.show.inspector", {"Show Inspector panel", "View", "Show the Inspector tab of its panel group."}},
     {"palette.search", {"Search commands", "View", "Edit the command palette's query."}},
+    {"check.start",
+     {"Check items", "Hierarchy", "Check every item for likely mistakes, showing progress below the Hierarchy."}},
+    {"check.cancel", {"Cancel item check", "Hierarchy", "Stop the running item check."}},
+    {"check.close", {"Close check results", "Hierarchy", "Hide the finished item check's results."}},
 };
 // The commands the palette offers, in the order an empty query lists them, with the shortcut text it
 // shows. Commands that need a gesture or a typed value, such as item.move or the text fields, stay out.
@@ -644,6 +684,9 @@ const std::vector<PaletteCommand> palette_commands{
     {"section.general"},
     {"section.display"},
     {"dock.reset"},
+    {"check.start"},
+    {"check.cancel"},
+    {"check.close"},
     {"visibility.inherited"},
     {"visibility.visible"},
     {"visibility.hidden"},
@@ -712,6 +755,10 @@ CommandStates view_states(CommandStates states, const State& state) {
     if (state.search.text.empty()) states["hierarchy.clear_search"] = {false, false, "The search is empty."};
     if (state.palette) states["palette.open"] = {false, false, "The command palette is open."};
     if (state.dock == default_dock()) states["dock.reset"] = {false, false, "The panels are in their default layout."};
+    const bool running = state.check && state.check->running();
+    if (running) states["check.start"] = {false, false, "Items are being checked."};
+    if (!running) states["check.cancel"] = {false, false, "No item check is running."};
+    if (!state.check || running) states["check.close"] = {false, false, "No item check results are shown."};
     return states;
 }
 // The palette's rows for the committed query, ranked by search_palette, and its active row: the
@@ -1143,6 +1190,55 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
                                                               .stack_vertical = Align::start}}));
     pane.push_back(
         ui::Stack(std::move(tree), {.id = "hierarchy-area", .style = {.min_height = 0.f, .grow = 1.f, .shrink = 1.f}}));
+    // Item check status below the tree: progress and Cancel while it runs, then its results and Close.
+    if (const auto& check = state.check) {
+        std::vector<ui::Element> status;
+        const auto total = std::to_string(check->order.size());
+        if (check->running()) {
+            status.push_back(ui::ProgressBar(check->collecting ? "Collecting items" : "Checking items",
+                                             check->progress(), {.node = {.id = "check-progress"}}));
+            // The count wraps in narrow panes; while collecting there is nothing to count yet.
+            std::vector<ui::Element> row;
+            if (check->collecting)
+                row.push_back(ui::Spacer({}));
+            else
+                row.push_back(ui::Text(std::to_string(check->checked) + " of " + total + " items",
+                                       {.id = "check-count",
+                                        .classes = {"muted"},
+                                        .style = {.min_width = 0.f, .grow = 1.f, .shrink = 1.f}}));
+            row.push_back(ui::Button("Cancel", "check.cancel", {.node = control("check-cancel")}));
+            status.push_back(ui::Row(std::move(row), {.style = {.align = Align::center, .gap = 8.f}}));
+        } else {
+            const auto count = check->issues.size();
+            const auto summary =
+                check->cancelled ? "Cancelled after " + std::to_string(check->checked) + " of " + total + " items"
+                : count == 0
+                    ? "Checked " + total + " items: no issues"
+                    : "Checked " + total + " items: " + std::to_string(count) + (count == 1 ? " issue" : " issues");
+            // The summary takes the width Close leaves and wraps in narrow panes.
+            status.push_back(ui::Row(
+                {ui::Text(summary, {.id = "check-result", .style = {.min_width = 0.f, .grow = 1.f, .shrink = 1.f}}),
+                 ui::Button("Close", "check.close", {.node = control("check-close")})},
+                {.style = {.align = Align::center, .gap = 8.f}}));
+            // Each issue row selects its item, so the Inspector shows the setting to fix.
+            for (std::size_t i = 0; i < std::min(count, check_shown_issues); ++i) {
+                const auto& issue = check->issues[i];
+                status.push_back(ui::Button(
+                    issue.message, "select." + issue.item,
+                    {.node = {.id = "check-issue-" + std::to_string(i), .classes = {"control", "check-issue"}}}));
+            }
+            if (count > check_shown_issues)
+                status.push_back(ui::Text("+" + std::to_string(count - check_shown_issues) + " more",
+                                          {.id = "check-more", .classes = {"muted"}}));
+        }
+        pane.push_back(ui::Column(std::move(status), {.id = "check-status",
+                                                      .style = {.border = Edges{1, 1, 1, 1},
+                                                                .padding = Edges{8, 8, 8, 8},
+                                                                .gap = 6.f,
+                                                                .background = Color{1, 1, 1, 1},
+                                                                .border_color = Color{.8f, .85f, .93f, 1},
+                                                                .corner_radius = 10.f}}));
+    }
     // The Hierarchy and the Inspector are docked panels; their tabs name them.
     std::vector<ui::DockPanel> panels;
     panels.push_back(
@@ -1440,6 +1536,42 @@ public:
     }
     // Whether a frame at `now` would differ from the accepted view's paint; the host schedules frames until not.
     bool animating(double now) const { return transitions.running(now); }
+    // Whether host-run work is due on later frames, so the host keeps advancing it.
+    bool working() const { return state.check && state.check->running(); }
+    // Does the item check's work due by host time `now`, in nondecreasing seconds, and publishes its progress
+    // as an ordinary view replacement. The first call after Check items starts its clock. Returns whether the
+    // view changed. Items reordered meanwhile are still checked once each, in the order the check started with.
+    bool advance(double now) {
+        if (!working()) return false;
+        auto next = *state.check;
+        if (!next.started) next.started = now;
+        const double elapsed = now - *next.started;
+        next.collecting = elapsed < check_collect_seconds;
+        if (!next.collecting) {
+            const auto steps = std::floor((elapsed - check_collect_seconds) / check_step_seconds + 1e-9);
+            const auto due = std::min(next.order.size(), static_cast<std::size_t>(steps));
+            for (; next.checked < due; ++next.checked) {
+                const auto item = std::find_if(state.items.begin(), state.items.end(),
+                                               [&](const Item& item) { return item.id == next.order[next.checked]; });
+                if (item == state.items.end()) continue;
+                for (auto& message : check_item(*item)) next.issues.push_back({item->id, std::move(message)});
+            }
+        }
+        const bool changed = next.collecting != state.check->collecting || next.checked != state.check->checked;
+        const bool cancel_focused = focused_id() == "check-cancel";
+        state.check = std::move(next);
+        if (!changed) return false;
+        refresh();
+        // Finishing removes Cancel; focus moves to Close in its place.
+        if (cancel_focused && !working()) focus_id("check-close");
+        return true;
+    }
+    // Focuses the shown item's Hierarchy row, or nothing when the search hides it.
+    void focus_row() {
+        if (const auto row = view.tree->find("hierarchy-item-" + state.selected))
+            (void)take(focus.focus(view.hit(), *row));
+        refresh(true);
+    }
     CommandOutcome execute(const CommandInvocationRecord& invocation) override {
         State candidate = state;
         const auto& command = invocation.command;
@@ -1603,6 +1735,15 @@ public:
             history.open.reset();
         } else if (command == "hierarchy.clear_search") {
             clear_text(candidate.search);
+        } else if (command == "check.start") {
+            // Replaces finished results; advance() paces the new check from its first host frame.
+            ItemCheck check;
+            for (const auto& item : candidate.items) check.order.push_back(item.id);
+            candidate.check = std::move(check);
+        } else if (command == "check.cancel") {
+            candidate.check->cancelled = true;
+        } else if (command == "check.close") {
+            candidate.check.reset();
         } else if (command == "palette.open") {
             // Opening starts from an empty query and closes any popup; the palette takes focus.
             candidate.palette = true;
@@ -1699,6 +1840,9 @@ public:
             // A history button that runs out of entries passes focus to its now-enabled partner.
             if (command == "edit.undo" && pressed == "tool-undo" && !state.history.can_undo()) focus_id("tool-redo");
             if (command == "edit.redo" && pressed == "tool-redo" && !state.history.can_redo()) focus_id("tool-undo");
+            // Cancel and Close leave with their status, so focus moves to Close, then to the shown item's row.
+            if (command == "check.cancel" && pressed == "check-cancel") focus_id("check-close");
+            if (command == "check.close" && pressed == "check-close") focus_row();
         }
         return result.outcome;
     }
@@ -3140,6 +3284,107 @@ void search_smoke() {
     input(KeyDown{Key::v, {.control = true}});
     require(rows() == Rows{"scene", "extra1", "extra10", "extra11"} && app.clipboard_diagnostics.empty(),
             "Paste must edit the query");
+}
+
+// Check items: host-run work shows indeterminate, then determinate progress below the Hierarchy while
+// the rest of the application stays usable, lists its findings as rows that select their item, cancels
+// and closes. Progress follows host time only through App::advance.
+void check_smoke() {
+    App app;
+    const auto shown = [&](std::string_view id) { return app.view.tree->find(id).has_value(); };
+    const auto text = [&](std::string_view id) {
+        return std::get<std::string>(app.view.tree->get(*app.view.tree->find(id))->properties.at("text"));
+    };
+    const auto command = [&](std::string_view id) { return take(app.view.commands.lookup(id)).state; };
+    const auto started = [&] {
+        require(app.invoke("check.start").status == CommandOutcomeStatus::success, "Check items must run");
+    };
+    require(!shown("check-status") && !app.working() && command("check.start").enabled &&
+                !command("check.cancel").enabled &&
+                command("check.cancel").disabled_reason == "No item check is running." &&
+                !command("check.close").enabled && !app.advance(1),
+            "Launch shows no item check, offers only Check items and has no work to advance");
+    const auto check_start = take(app.view.commands.lookup("check.start")).descriptor;
+    require(check_start.label == "Check items" && check_start.category == "Hierarchy",
+            "Check items is a named Hierarchy command");
+
+    // Cube hidden while it casts shadows and Light at zero scale are the findings.
+    for (auto& item : app.state.items) {
+        if (item.id == "cube") item.visibility = "hidden";
+        if (item.id == "light") item.scale = 0;
+    }
+    app.refresh();
+    started();
+    const auto& collecting = app.observed("check-progress");
+    require(app.working() && shown("check-status") && collecting.role == SemanticRole::progress_bar &&
+                collecting.name == "Collecting items" && !collecting.value && !collecting.focusable &&
+                !shown("check-count") && !command("check.start").enabled &&
+                command("check.start").disabled_reason == "Items are being checked." &&
+                command("check.cancel").enabled && !command("check.close").enabled && shown("check-progress-lead") &&
+                !shown("check-progress-value"),
+            "Check items first collects its items with indeterminate progress and a Cancel button");
+    require(app.view.box("check-status").border_box.origin.y >=
+                app.view.box("hierarchy-area").border_box.origin.y +
+                    app.view.box("hierarchy-area").border_box.size.height,
+            "The status sits below the Hierarchy tree");
+
+    const double start = 5;
+    const auto generation = app.view.commands.generation();
+    require(!app.advance(start) && !app.advance(start + .2) && app.view.commands.generation() == generation,
+            "The first frame starts the check's clock; collecting publishes nothing new");
+    require(app.advance(start + check_collect_seconds + .01) &&
+                app.observed("check-progress").name == "Checking items" &&
+                app.observed("check-progress").value == "0%" && text("check-count") == "0 of 17 items" &&
+                app.view.box("check-progress-fill").border_box.size.width == 0,
+            "After collecting, determinate progress starts at 0%");
+    const double eighth = start + check_collect_seconds + 8 * check_step_seconds + .01;
+    require(app.advance(eighth) && app.observed("check-progress").value == "47%" &&
+                text("check-count") == "8 of 17 items" && text("check-progress-value") == "47%",
+            "Each step checks one more item and presents its percentage");
+    const auto track = app.view.box("check-progress-track").border_box.size.width;
+    require(std::abs(app.view.box("check-progress-fill").border_box.size.width - track * 8 / 17) < .01f,
+            "The fill covers the checked share of the track");
+    require(!app.advance(eighth + .01), "No item is due between steps");
+
+    // The rest of the application stays usable while items are checked.
+    app.action("hierarchy-item-sphere");
+    require(app.state.selected == "sphere" && app.working(), "Selecting a row does not stop the check");
+
+    require(app.advance(100) && !app.working() && !shown("check-progress") &&
+                text("check-result") == "Checked 17 items: 2 issues" &&
+                app.observed("check-issue-0").name == "Cube casts shadows while hidden" &&
+                app.observed("check-issue-1").name == "Light has zero scale" && !shown("check-issue-2") &&
+                command("check.start").enabled && !command("check.cancel").enabled && command("check.close").enabled,
+            "A finished check lists each finding as a row");
+    require(!app.advance(200), "A finished check does no more work");
+    app.focus_id("check-issue-1");
+    app.action("check-issue-1");
+    require(app.state.selected == "light" && app.focused_on("check-issue-1"),
+            "A finding's row selects its item so the Inspector shows the setting to fix");
+    app.focus_id("check-close");
+    app.action("check-close");
+    require(!shown("check-status") && app.focused_on("hierarchy-item-light") && !command("check.close").enabled,
+            "Close hides the results and returns focus to the shown item's row");
+
+    // Cancel keeps what was checked so far; focus moves to Close in Cancel's place.
+    started();
+    require(!app.advance(300) && app.advance(300 + check_collect_seconds + 3 * check_step_seconds + .01) &&
+                text("check-count") == "3 of 17 items",
+            "A new check starts over");
+    app.focus_id("check-cancel");
+    app.action("check-cancel");
+    require(!app.working() && text("check-result") == "Cancelled after 3 of 17 items" &&
+                app.focused_on("check-close") && !app.advance(400),
+            "Cancel stops the check and focuses Close");
+
+    // Finishing while Cancel is focused also hands focus to Close.
+    started();
+    app.focus_id("check-cancel");
+    app.advance(500);
+    require(app.advance(600) && !app.working() && app.focused_on("check-close"),
+            "Finishing removes Cancel and focuses Close");
+    require(!app.state.history.can_undo(), "Checks change no item data and record no history");
+    std::cout << "Inspector item check: indeterminate and determinate progress, findings, Cancel and Close.\n";
 }
 
 void palette_smoke() {
@@ -6244,6 +6489,7 @@ void smoke() {
     color_drop_smoke();
     multiple_selection_smoke();
     search_smoke();
+    check_smoke();
     palette_smoke();
     dock_smoke();
     visibility_smoke();
@@ -6538,6 +6784,19 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
          recorder.input(PointerMove{{1}, tabs}, CommandSource::pointer);
          recorder.input(PointerUp{{1}, tabs}, CommandSource::pointer);
      }},
+    {"check", "Check items run from the palette and advanced to 8 of 17 items, with progress below the Hierarchy",
+     [](App& app, SnapshotRecorder&) {
+         (void)app.invoke("check.start");
+         app.advance(0);
+         app.advance(check_collect_seconds + 8 * check_step_seconds + .01);
+     }},
+    {"check-done", "Finished item check after Cube was hidden, listing Cube casting shadows while hidden",
+     [](App& app, SnapshotRecorder&) {
+         (void)app.invoke("visibility.hidden");
+         (void)app.invoke("check.start");
+         app.advance(0);
+         app.advance(10);
+     }},
     {"narrow", "Smallest supported 492x360 window with wrapped Inspector controls",
      [](App&, SnapshotRecorder& recorder) { recorder.resize({492, 360}); }},
 };
@@ -6753,11 +7012,13 @@ int native(bool smoke) {
     if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0) == FALSE) animations = TRUE;
     const bool motion = smoke || animations != FALSE;
     window.capture = [&] {
+        // Host-run work advances on every frame, with or without motion.
+        app.advance(clock());
         const auto& paint = motion ? app.present(clock()) : app.view.paint;
         return take(frames.capture(
             {app.view.commands.generation(), app.viewport, 1, take(capture_extent(app.viewport, 1)), &paint, 0us}));
     };
-    window.animating = [&] { return motion && app.animating(clock()); };
+    window.animating = [&] { return app.working() || (motion && app.animating(clock())); };
     window.focused = [&]() -> std::optional<Rect> {
         const auto focused = take(app.focus.refresh(app.view.hit())).focused;
         if (!focused || !take(scroll_into_view(app.view.hit(), *focused)).empty()) return {};
@@ -6836,6 +7097,31 @@ int native(bool smoke) {
                     "Native frame requests must present the fade and stop once it settles");
             const auto away = host.physical(app.view.center("actions"));
             host.message(WM_MOUSEMOVE, 0, MAKELPARAM(away.x, away.y));
+        }
+        // An item check advances on the frame timer from its first presentation until it finishes, then the
+        // timer stops; its progress publishes ordinary views in between.
+        {
+            require(app.invoke("check.start").status == CommandOutcomeStatus::success, "Native Check items must run");
+            const auto before = host.presentations;
+            const auto generation = app.view.commands.generation();
+            InvalidateRect(host.handle, nullptr, FALSE);
+            UpdateWindow(host.handle);
+            require(app.working(), "A native item check must keep working after its first frame");
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (app.working() && std::chrono::steady_clock::now() < deadline) {
+                MSG queued{};
+                while (PeekMessageW(&queued, nullptr, 0, 0, PM_REMOVE)) {
+                    TranslateMessage(&queued);
+                    DispatchMessageW(&queued);
+                }
+                MsgWaitForMultipleObjects(0, nullptr, FALSE, 5, QS_ALLINPUT);
+            }
+            // A late frame checks every item due by then, so only progress in several views is required.
+            require(!app.working() && app.view.tree->find("check-result") && host.presentations >= before + 3 &&
+                        app.view.commands.generation() >= generation + 3,
+                    "Native frames must advance the item check through progress views to its results");
+            require(app.invoke("check.close").status == CommandOutcomeStatus::success,
+                    "Native check results must close");
         }
         // Wheel a scroll view back to its top without moving focus.
         auto wheel_top = [&](const char* id) {

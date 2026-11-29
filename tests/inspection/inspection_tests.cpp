@@ -104,6 +104,8 @@ void capture_joins_one_generation() {
         {"popup_side", tessera::Property{std::string("bottom")}, false},
         {"popup_x", std::nullopt, false},
         {"popup_y", std::nullopt, false},
+        {"progress_bar", tessera::Property{false}, false},
+        {"progress_value", std::nullopt, false},
         {"scrollbar", tessera::Property{false}, false},
         {"selected", std::nullopt, false},
         {"separator", tessera::Property{false}, false},
