@@ -147,7 +147,9 @@ Result<NodeHandle> resolve_target(const InspectionSnapshot& snapshot, const Insp
         const auto layer = [](const InspectionElement& element) {
             return std::any_of(element.properties.begin(), element.properties.end(), [](const auto& property) {
                 const auto* modal = property.value ? std::get_if<bool>(&*property.value) : nullptr;
-                return (property.name == property_names::popup_anchor && property.authored) ||
+                return ((property.name == property_names::popup_anchor ||
+                         property.name == property_names::drag_preview_x) &&
+                        property.authored) ||
                        (property.name == property_names::modal && modal && *modal);
             });
         };

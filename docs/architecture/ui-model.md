@@ -31,6 +31,8 @@ The implemented semantic property vocabulary is deliberately small:
 | `popup_match_width` | Box only | Boolean, absent means false | A bottom/top anchored popup is at least as wide as its anchor; inert for left/right and point placement |
 | `popup_side` | Box only | `bottom`, `top`, `left` or `right`, absent means `bottom` | Preferred placement side |
 | `popup_x`, `popup_y` | Anchored popup Box only | Paired finite numbers within float range | Root-logical point placement, overriding side/gap and shifted inside the boundary |
+| `drag_preview_x`, `drag_preview_y` | Box only; a root child after ordinary content, not a popup or Modal | Paired finite numbers within float range | Marks a [drag preview](../guides/drag-preview.md) root layer at that root-logical pointer: excluded from flow, pointer hits and semantics; its subtree holds no bindings, focusable nodes, labels or control roles |
+| `drag_preview_offset` | Drag preview Box only | Finite nonnegative number within float range, absent means 14 | Distance between the pointer and the preview's border box |
 | `separator` | Box only | Boolean, absent means false | Projects a separator role; an eligible `activate` binding requests host adjustment |
 | `scrollbar` | Box only | Boolean, absent means false; cannot combine with another role marker | Projects a scrollbar role; an eligible `activate` binding requests host scrolling |
 | `collection_role` | Box only | `list`, `tree`, `menu`, `radio_group`, `tab_list`, `listbox`, `toolbar`, `combobox`, `group`, `color_picker`, `list_item`, `tree_item`, `menu_item`, `radio`, `tab`, `option`; absent means none | Bounded collection/menu/tab/toolbar/combobox/group/color picker semantics and collection-order or roving navigation |

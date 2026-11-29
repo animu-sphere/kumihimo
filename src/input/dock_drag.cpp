@@ -175,6 +175,7 @@ Result<DockDragDispatchResult> DockDragDispatcher::refresh(const HitTestInput& i
     }
     if (drag_->dragging) {
         result.panel = drag_->panel;
+        result.position = drag_->position;
         result.target = target_at(input, targeting, id_, layout, drag_->panel, drag_->position, options_.handle_size);
     }
     return {result, {}};
@@ -195,6 +196,7 @@ Result<DockDragDispatchResult> DockDragDispatcher::dispatch(const HitTestInput& 
         drag_->position = position;
         result.consumed = true;
         result.panel = drag_->panel;
+        result.position = position;
         result.target = target_at(input, targeting, id_, layout, drag_->panel, position, options_.handle_size);
     };
     if (const auto* press = std::get_if<PointerDown>(&event.data)) {
@@ -222,6 +224,7 @@ Result<DockDragDispatchResult> DockDragDispatcher::dispatch(const HitTestInput& 
         if (release->pointer != drag_->pointer || release->button != PointerButton::primary) return {result, {}};
         if (drag_->dragging) {
             dragging_result(release->position);
+            result.position.reset();
             result.drop = result.target;
             result.ended = true;
             result.canceled = !result.drop;

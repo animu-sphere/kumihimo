@@ -358,6 +358,17 @@ Element ContextMenu(std::string label, std::string target, Point position, std::
     data->properties["popup_y"] = static_cast<double>(position.y);
     return Element(std::move(data));
 }
+Element DragPreview(Point pointer, std::vector<Element> children, DragPreviewProps props) {
+    auto data = std::make_shared<detail::ElementData>();
+    data->props = std::move(props.node);
+    data->props.style.direction = FlexDirection::column;
+    data->properties[std::string(property_names::drag_preview_x)] = static_cast<double>(pointer.x);
+    data->properties[std::string(property_names::drag_preview_y)] = static_cast<double>(pointer.y);
+    data->properties[std::string(property_names::drag_preview_offset)] = static_cast<double>(props.offset);
+    data->properties[std::string(property_names::pointer_events)] = false;
+    data->children = std::move(children);
+    return Element(std::move(data));
+}
 Element Modal(std::vector<Element> children, ModalProps props) {
     auto data = std::make_shared<detail::ElementData>();
     data->props = std::move(props.node);

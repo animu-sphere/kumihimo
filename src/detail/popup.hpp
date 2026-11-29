@@ -11,6 +11,9 @@ inline const std::string* popup_anchor(const UiNode& node) {
     return found == node.properties.end() ? nullptr : std::get_if<std::string>(&found->second);
 }
 
+// A root layer that follows the pointer during a drag: it has drag_preview_x/y and no anchor.
+inline bool drag_preview(const UiNode& node) { return node.properties.contains(property_names::drag_preview_x); }
+
 inline const LayoutBox* popup_anchor_box(const UiTree& tree, const LayoutResult& layout, const UiNode& popup) {
     const auto* id = popup_anchor(popup);
     const auto anchor = id ? tree.find(*id) : std::nullopt;

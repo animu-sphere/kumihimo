@@ -26,6 +26,7 @@ Run the owner tests for changed guarantees and one consumer smoke for the applic
 
 | Dock layout validation, moves, activation and resizing; DockSpace composition and indicator; dock drop targets, previews and tab dragging | [dock](../../tests/ui/dock_tests.cpp) | [Inspector](../../examples/inspector-hierarchy/main.cpp) panel docking |
 | Typed drag and drop operations, scope validation, nested targets, modifiers, cancellation and replacement | [drag and drop](../../tests/input/drag_drop_tests.cpp) | [Inspector](../../examples/inspector-hierarchy/main.cpp) Display color copy |
+| DragPreview placement, flipping, clamping, pointer transparency, semantic exclusion, paint order, serialization and validation | [drag preview](../../tests/input/drag_preview_tests.cpp) | [Inspector](../../examples/inspector-hierarchy/main.cpp) row, tab and color previews |
 | Virtual ListView/TreeView realization, full-frame parity, anchors and navigation through pinned rows | [virtual collection](../../tests/input/virtual_collection_tests.cpp) | [Virtual list](../../examples/virtual-list/main.cpp) log/outline |
 | VectorInput groups, components and Tab order | [vector input](../../tests/input/vector_input_tests.cpp), [radio group](../../tests/input/radio_group_tests.cpp) sources | [Inspector](../../examples/inspector-hierarchy/main.cpp) Position |
 | Radio choice, roving Tab and selection-follows-focus | [radio group](../../tests/input/radio_group_tests.cpp) | [Inspector](../../examples/inspector-hierarchy/main.cpp) Visibility |

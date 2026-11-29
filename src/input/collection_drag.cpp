@@ -115,6 +115,7 @@ Result<CollectionDragDispatchResult> CollectionDragDispatcher::refresh(const Hit
     }
     if (drag_->dragging) {
         result.source = drag_->key;
+        result.position = drag_->position;
         result.target = target_at(input, targeting, **owner.value, id_, drag_->position);
     }
     return {result, {}};
@@ -140,6 +141,7 @@ Result<CollectionDragDispatchResult> CollectionDragDispatcher::dispatch(const Hi
         drag_->position = position;
         result.consumed = true;
         result.source = drag_->key;
+        result.position = position;
         result.target = target_at(input, targeting, **owner.value, id_, position);
     };
     if (const auto* press = std::get_if<PointerDown>(&event.data)) {
@@ -167,6 +169,7 @@ Result<CollectionDragDispatchResult> CollectionDragDispatcher::dispatch(const Hi
         if (release->pointer != drag_->pointer || release->button != PointerButton::primary) return {result, {}};
         if (drag_->dragging) {
             dragging_result(release->position);
+            result.position.reset();
             result.drop = result.target;
             result.ended = true;
             result.canceled = !result.drop;

@@ -42,6 +42,7 @@ struct DockDragDispatchResult {
     bool consumed = false;
     bool started = false;                 // Reset ordinary pointer presses so the release activates nothing.
     std::optional<std::string> panel;     // The dragged panel while dragging and at its end.
+    std::optional<Point> position;        // The pointer while dragging, for a DragPreview.
     std::optional<DockDropTarget> target; // The current target while dragging.
     std::optional<DockDropTarget> drop;   // Released over `target`: request the host's move command.
     bool ended = false;                   // The drag ended with this event or replacement.

@@ -72,7 +72,7 @@ struct DragDropDispatchResult {
     bool consumed = false;
     bool started = false;             // Reset ordinary pointer presses so the release activates nothing.
     std::optional<DragSource> source; // The dragged source while dragging and at its end.
-    std::optional<Point> position;    // The pointer while dragging, for host-drawn previews.
+    std::optional<Point> position;    // The pointer while dragging, for a DragPreview.
     std::optional<DragOver> target;   // The accepting target under the pointer while dragging.
     std::optional<DragOver> drop;     // Released over `target`: request the host's command for it.
     bool ended = false;               // The drag ended with this event or replacement.

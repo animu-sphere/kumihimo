@@ -29,6 +29,7 @@ struct CollectionDragDispatchResult {
     bool consumed = false;
     bool started = false;                       // Reset ordinary pointer presses so the release activates nothing.
     std::optional<std::string> source;          // The dragged item's key while dragging.
+    std::optional<Point> position;              // The pointer while dragging, for a DragPreview.
     std::optional<CollectionDropTarget> target; // The current insertion point while dragging.
     std::optional<CollectionDropTarget> drop;   // Released over `target`: request the host's move command.
     bool ended = false;                         // The drag ended with this event or replacement.

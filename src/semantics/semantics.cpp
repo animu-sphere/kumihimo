@@ -39,6 +39,8 @@ public:
         // Nearest included entry for each box, or no_semantic_parent.
         std::vector<std::uint32_t> owner(boxes.size(), no_semantic_parent);
         std::vector<std::uint32_t> by_node(input_.tree->size(), no_semantic_parent);
+        // A drag preview only presents the drag; its subtree has no semantic entries.
+        std::vector<bool> presentation(boxes.size(), false);
         std::vector<std::string> content;
         for (std::size_t i = 0; i < boxes.size(); ++i) {
             const auto& box = boxes[i];
@@ -54,7 +56,9 @@ public:
                 logical = effective_property(*input_.tree->get(parent), property_names::tree_parent);
             }
             owner[i] = inherited;
-            if (!box.visible) continue;
+            presentation[i] =
+                detail::drag_preview(node) || (box.parent != no_layout_parent && presentation[box.parent]);
+            if (!box.visible || presentation[i]) continue;
 
             const auto binding = node.events.find("activate");
             const auto* activate = binding == node.events.end() ? nullptr : &binding->second;

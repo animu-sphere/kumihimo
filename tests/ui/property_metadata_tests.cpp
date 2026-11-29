@@ -79,7 +79,7 @@ tessera::UiDocument document(tessera::NodeKind kind, std::string_view except) {
 
 void descriptor_table() {
     const auto descriptors = tessera::property_descriptors();
-    check(descriptors.size() == 27, "Descriptor vocabulary size differs");
+    check(descriptors.size() == 30, "Descriptor vocabulary size differs");
     std::set<std::string_view> names;
     for (const auto& descriptor : descriptors) {
         check(!descriptor.name.empty() && names.insert(descriptor.name).second, "Descriptor names must be unique");
@@ -143,6 +143,12 @@ void validation_and_encoding_agreement() {
                     candidate.root.children[child_index].properties["popup_anchor"] = std::string("target");
                     candidate.root.children[child_index]
                         .properties[descriptor.name == "popup_x" ? "popup_y" : "popup_x"] = 2.5;
+                }
+                if (kind == tessera::NodeKind::box && descriptor.name.starts_with("drag_preview_")) {
+                    // A drag preview pairs its pointer coordinates; an offset needs both.
+                    auto& properties = candidate.root.children[child_index].properties;
+                    for (const auto* name : {"drag_preview_x", "drag_preview_y"})
+                        if (descriptor.name != name) properties[name] = 2.5;
                 }
                 auto value = sample(type);
                 auto encoding = encoded(type);

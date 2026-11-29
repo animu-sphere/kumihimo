@@ -14,11 +14,17 @@ static_assert(std::is_same_v<PropertyAlternative<PropertyType::reference>, NodeR
 
 std::span<const PropertyDescriptor> property_descriptors() noexcept {
     using enum PropertyStages;
-    static const std::array<PropertyDescriptor, 27> descriptors{{
+    static const std::array<PropertyDescriptor, 30> descriptors{{
         {property_names::collection_role, PropertyType::string, NodeKinds::box, NodeKinds::none, std::nullopt,
          input | semantics, PropertyCategory::accessibility},
         {property_names::disabled, PropertyType::boolean, NodeKinds::all, NodeKinds::none, Property{false},
          input | semantics, PropertyCategory::interaction},
+        {property_names::drag_preview_offset, PropertyType::number, NodeKinds::box, NodeKinds::none, Property{14.0},
+         layout | paint | input, PropertyCategory::interaction},
+        {property_names::drag_preview_x, PropertyType::number, NodeKinds::box, NodeKinds::none, std::nullopt,
+         layout | paint | input | semantics, PropertyCategory::interaction},
+        {property_names::drag_preview_y, PropertyType::number, NodeKinds::box, NodeKinds::none, std::nullopt,
+         layout | paint | input | semantics, PropertyCategory::interaction},
         {property_names::edit_role, PropertyType::string, NodeKinds::box, NodeKinds::none, std::nullopt, semantics,
          PropertyCategory::accessibility},
         {property_names::edit_value, PropertyType::string, NodeKinds::box, NodeKinds::none, std::nullopt, semantics,
