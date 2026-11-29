@@ -97,6 +97,8 @@ public:
     std::function<bool()> ime_editing;
     std::function<void(tessera::Size)> resized;
     std::function<bool(tessera::Point)> resize_cursor;
+    // Optional: whether the point shows the vertical (top/bottom) resize cursor; resize_cursor takes precedence.
+    std::function<bool(tessera::Point)> vertical_resize_cursor;
     // Optional: whether the point shows the text I-beam; a resize cursor takes precedence.
     std::function<bool(tessera::Point)> text_cursor;
     // Optional: whether the presented frame is still changing with host time, checked after each presentation.
@@ -505,7 +507,10 @@ private:
                 GetCursorPos(&point);
                 ScreenToClient(handle, &point);
                 const auto at = logical(point);
-                const int cursor = resize_cursor(at) ? 32644 : text_cursor && text_cursor(at) ? 32513 : 32512;
+                const int cursor = resize_cursor(at)                                      ? 32644
+                                   : vertical_resize_cursor && vertical_resize_cursor(at) ? 32645
+                                   : text_cursor && text_cursor(at)                       ? 32513
+                                                                                          : 32512;
                 SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(cursor)));
                 return TRUE;
             }
