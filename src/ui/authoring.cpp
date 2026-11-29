@@ -2466,6 +2466,108 @@ Element StatusBar(std::string label, std::vector<StatusItem> items, StatusBarPro
     return Element(std::move(data));
 }
 
+Element Breadcrumb(std::string label, std::vector<BreadcrumbItem> items, BreadcrumbProps props) {
+    auto data = std::make_shared<detail::ElementData>();
+    const auto prefix = props.node.id.value_or("");
+    const auto source = props.node.source;
+    auto error = [&](const char* code, const char* message) {
+        data->diagnostics.push_back({code, Severity::error, {}, message});
+    };
+    if (prefix.empty()) error("breadcrumb_id", "Give the Breadcrumb a stable nonempty author ID.");
+    if (label.empty()) error("breadcrumb_label", "Give the Breadcrumb a nonempty label.");
+    if (items.empty()) error("breadcrumb_items", "Give the Breadcrumb at least its current location.");
+    if (props.item.id) error("breadcrumb_item_id", "Leave the step ID unset; it is always generated.");
+    if (items.size() > max_document_nodes) error("breadcrumb_limit", "Keep the steps within document limits.");
+    if (props.max_items == 1) error("breadcrumb_overflow", "Show at least 2 steps: the first and the current one.");
+    if (props.max_items != 0 && props.overflow_action.empty())
+        error("breadcrumb_overflow", "Give max_items an overflow_action that reaches the hidden steps.");
+    const auto count = std::min(items.size(), max_document_nodes);
+    // The generated parts' suffixes are reserved, so no step ID can repeat one of them.
+    std::set<std::string, std::less<>> keys{"title", "overflow", "overflow-label"};
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& item = items[i];
+        if (item.key.empty() || !keys.insert(item.key).second)
+            error("breadcrumb_item_keys", "Supply unique nonempty step keys other than title, overflow and "
+                                          "overflow-label.");
+        if (item.text.empty()) error("breadcrumb_item_text", "Give each step nonempty text.");
+        if (item.action.empty() == (i + 1 < count))
+            error("breadcrumb_item_action",
+                  "Give every step but the last an action; the last is the current location and has none.");
+    }
+    auto step_props = [&](std::string id) {
+        auto result = props.item;
+        result.id = std::move(id);
+        if (!result.source) result.source = source;
+        auto& style = result.style;
+        if (!style.padding) style.padding = Edges{2, 4, 2, 4};
+        // Steps keep their width and never wrap; the Row clips its end instead.
+        if (!style.shrink) style.shrink = 0.f;
+        return result;
+    };
+    auto button = [&](std::string id, std::string action) {
+        auto result = std::make_shared<detail::ElementData>();
+        result->props = step_props(std::move(id));
+        auto& style = result->props.style;
+        if (!style.direction) style.direction = FlexDirection::row;
+        if (!style.align) style.align = Align::center;
+        if (!style.corner_radius) style.corner_radius = 4.f;
+        if (!style.color) style.color = Color{.18f, .4f, .75f, 1};
+        result->action = std::move(action);
+        return result;
+    };
+    const auto separator_text = props.separator.empty() ? std::string("\xe2\x80\xba") : props.separator; // U+203A
+    auto separator = [&]() {
+        // A static separator: it divides the steps, takes no input and is named by its own text.
+        auto result = std::make_shared<detail::ElementData>();
+        result->props = {.style = {.shrink = 0.f, .color = Color{.45f, .5f, .6f, 1}}, .source = source};
+        result->properties[std::string(property_names::separator)] = true;
+        result->properties[std::string(property_names::pointer_events)] = false;
+        result->children.push_back(Text(separator_text, {.source = source}));
+        return Element(std::move(result));
+    };
+    data->children.push_back(
+        Text(std::move(label), {.id = prefix + "-title", .style = {.display = Display::none}, .source = source}));
+    // A long path keeps its first step and its last max_items - 1 steps; the overflow button stands for the rest.
+    const bool collapse = props.max_items >= 2 && count > props.max_items;
+    const auto hidden = collapse ? count - props.max_items : 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        auto& item = items[i];
+        if (i >= 1 && i < 1 + hidden) {
+            if (i > 1) continue;
+            auto overflow = button(prefix + "-overflow", props.overflow_action);
+            const auto name = std::to_string(hidden) + (hidden == 1 ? " hidden step" : " hidden steps");
+            overflow->children.push_back(Text("\xe2\x80\xa6", {.source = overflow->props.source})); // U+2026
+            overflow->children.push_back(Text(name, {.id = prefix + "-overflow-label",
+                                                     .style = {.display = Display::none},
+                                                     .source = overflow->props.source}));
+            overflow->properties[std::string(property_names::labelled_by)] = NodeReference{prefix + "-overflow-label"};
+            data->children.push_back(separator());
+            data->children.push_back(Element(std::move(overflow)));
+            continue;
+        }
+        if (i > 0) data->children.push_back(separator());
+        const auto id = prefix + "-" + item.key;
+        if (i + 1 == count) {
+            data->children.push_back(Text(std::move(item.text), step_props(id)));
+            continue;
+        }
+        auto step = button(id, std::move(item.action));
+        step->children.push_back(Text(std::move(item.text), {.source = step->props.source}));
+        data->children.push_back(Element(std::move(step)));
+    }
+    data->props = std::move(props.node);
+    auto& style = data->props.style;
+    style.direction = FlexDirection::row;
+    if (!style.align) style.align = Align::center;
+    if (!style.overflow) style.overflow = Overflow::clip;
+    if (!style.min_width) style.min_width = 0.f;
+    if (!style.shrink) style.shrink = 0.f;
+    if (!style.gap) style.gap = 2.f;
+    data->properties[std::string(property_names::collection_role)] = std::string("breadcrumb");
+    data->properties[std::string(property_names::labelled_by)] = NodeReference{prefix + "-title"};
+    return Element(std::move(data));
+}
+
 namespace {
 std::vector<Diagnostic> split_limits_errors(SplitPaneLimits limits) {
     if (!std::isfinite(limits.minimum_first) || limits.minimum_first < 0 || !std::isfinite(limits.minimum_second) ||

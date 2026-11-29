@@ -162,6 +162,21 @@ struct StatusBarProps {
     Props node; // Required stable ID; generated parts use it as a prefix.
     Props item; // Classes, styles and source for every item Text; IDs are generated.
 };
+// One step of a Breadcrumb path, from the root to the current location, such as Scene in Scene > Cube.
+struct BreadcrumbItem {
+    std::string key;    // Unique and nonempty within the path, other than title, overflow and overflow-label.
+    std::string text;   // Nonempty; the step's own name, which names its button or text entry.
+    std::string action; // The command that goes to this step; required for every item but the last, which has none.
+};
+struct BreadcrumbProps {
+    Props node;                // Required stable ID; generated parts use it as a prefix.
+    Props item;                // Classes, styles and source for every step; IDs are generated.
+    std::string separator;     // Text between steps; empty uses U+203A, a single right-pointing angle quotation mark.
+    std::size_t max_items = 0; // Most steps shown; 0 shows every step, otherwise at least 2.
+    // The command the <id>-overflow button requests when steps are hidden, such as opening a menu of them.
+    // Required with max_items.
+    std::string overflow_action;
+};
 // Clamp a finite normalized position to [0,1], then round to the nearest stop
 // (ties toward maximum). Invalid ranges/positions return actionable diagnostics.
 Result<int> slider_value_at(SliderRange, double position);
@@ -449,6 +464,7 @@ private:
     friend Element Spinner(std::string, std::uint32_t, SpinnerProps);
     friend Element ToastStack(std::vector<Toast>, ToastStackProps);
     friend Element StatusBar(std::string, std::vector<StatusItem>, StatusBarProps);
+    friend Element Breadcrumb(std::string, std::vector<BreadcrumbItem>, BreadcrumbProps);
     friend Element HorizontalSplitPane(Element, Element, float, std::string, SplitPaneProps);
     friend Element VerticalSplitPane(Element, Element, float, std::string, SplitPaneProps);
     friend Element DockSpace(std::string, const DockLayout&, std::vector<DockPanel>, DockSpaceProps);
@@ -812,6 +828,14 @@ Element ToastStack(std::vector<Toast> toasts, ToastStackProps = {});
 // Compose it as the root Column's last ordinary child, below the content it reports on. The host owns every
 // item and recomposes when the state it reports changes; the bar takes no focus and has no actions.
 Element StatusBar(std::string label, std::vector<StatusItem> items, StatusBarProps = {});
+// The path from a root to the current location, such as Scene > Cube: a clipping Row <id> projected as a
+// breadcrumb named by the display-none <id>-title Text. Every step but the last is a <id>-<key> Button requesting
+// its action; the last, the current location, is a <id>-<key> Text entry. A static separator Box holding the
+// separator Text sits between steps. When max_items is set and the path is longer, the first step is followed by
+// the <id>-overflow Button, showing an ellipsis and named "<n> hidden steps" by its display-none
+// <id>-overflow-label, and then the last max_items - 1 steps. The host owns the path and recomposes it when the
+// location changes; steps are ordinary Tab stops.
+Element Breadcrumb(std::string label, std::vector<BreadcrumbItem> items, BreadcrumbProps = {});
 // Controlled first-pane border-box size in logical units. Flex clamps it to the
 // parent; the host retains the resolved size and routes adjustment commands.
 // Horizontal places panes left/right; Vertical places them top/bottom. Nest to
