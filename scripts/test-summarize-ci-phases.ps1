@@ -25,7 +25,7 @@ function Test-Summary([string]$Case, [string]$File, [hashtable]$Arguments, [stri
 
 $core = '{"configuration":"Debug","suite":"integration","examples_enabled":"ON","reused_build":false,
   "build_parallelism":4,"test_parallelism":4,"time_limit_minutes":36,"build_targets":[],
-  "logical_processors":4,"physical_memory_bytes":17179869184,"status":"<status>","phases":[
+  "logical_processors":4,"physical_memory_bytes":17179869184,"processor":"Example CPU 9000","status":"<status>","phases":[
   {"name":"configure","status":"completed","seconds":20.5,"exit_code":0},
   <last>]<extra>}'
 try {
@@ -33,7 +33,7 @@ try {
         ',"tests_failed":[],"slowest_tests":[{"name":"inspector_hierarchy.docking","seconds":88.26,"status":"run"}]').Replace('<last>',
         '{"name":"build","status":"completed","seconds":600,"exit_code":0},{"name":"test","status":"completed","seconds":900,"exit_code":0}'))
     Test-Summary 'completed' $completed @{ JobStatus = 'success' } @('**Completed.**',
-        'Build parallelism: 4; test parallelism: 4; 4 logical processors, 16 GB memory; internal limit 36 min.',
+        'Build parallelism: 4; test parallelism: 4; 4 logical processors, 16 GB memory (Example CPU 9000); internal limit 36 min.',
         '| test | completed | 900 |', '| inspector_hierarchy.docking | run | 88.3 |', 'default (all enabled targets)')
 
     $limited = Write-Record 'limited' ($core.Replace('<status>', 'time_limit').Replace('<extra>',

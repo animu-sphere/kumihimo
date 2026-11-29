@@ -46,6 +46,9 @@ $buildTargets = @(switch ($Suite) {
 })
 $memory = $null
 try { $memory = [int64](Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory } catch { }
+# Hosted runners of one image differ in processor, and with it in speed.
+$processor = $null
+try { $processor = "$(@(Get-CimInstance Win32_Processor -ErrorAction Stop)[0].Name)".Trim() } catch { }
 $context = [ordered]@{
     configuration = $Configuration; suite = $Suite; reused_build = $reused
     examples_enabled = $examplesEnabled
@@ -58,6 +61,7 @@ $context = [ordered]@{
     github_run = $(if ($env:GITHUB_RUN_ID) { "$env:GITHUB_RUN_ID/$env:GITHUB_RUN_ATTEMPT" } else { $null })
     logical_processors = [Environment]::ProcessorCount
     physical_memory_bytes = $memory
+    processor = $processor
     operating_system = [Environment]::OSVersion.VersionString
     started_utc = $started.ToString('o'); source = $repo; build = $build
     # running until the script ends: completed, failed or time_limit.

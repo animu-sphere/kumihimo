@@ -14,7 +14,7 @@ on:
         description: CTest workers for the core jobs
         type: choice
         options: ['2', '4', '8']
-        default: '2'
+        default: '4'
 
 permissions:
   contents: read
@@ -27,7 +27,7 @@ concurrency:
 
 env:
   BUILD_PARALLELISM: ${{ inputs.build_parallelism || '2' }}
-  TEST_PARALLELISM: ${{ inputs.test_parallelism || '2' }}
+  TEST_PARALLELISM: ${{ inputs.test_parallelism || '4' }}
 
 defaults:
   run:
@@ -56,12 +56,12 @@ jobs:
         run: cmake -P cmake/release.cmake
       - name: Configure, build and test full core
         # Every registered check except the source imports, which run below.
-        # CTest stops at the script's 36-minute limit; the step limit catches a
+        # CTest stops at the script's 40-minute limit; the step limit catches a
         # hung configure or build. Both leave the job time to upload records.
-        timeout-minutes: 38
+        timeout-minutes: 42
         run: |
           ./scripts/measure-core-ci.ps1 -BuildDirectory build -Configuration ${{ matrix.config }} -Suite integration `
-            -BuildParallelism $env:BUILD_PARALLELISM -TestParallelism $env:TEST_PARALLELISM -TimeLimitMinutes 36
+            -BuildParallelism $env:BUILD_PARALLELISM -TestParallelism $env:TEST_PARALLELISM -TimeLimitMinutes 40
       - name: Summarize phases
         if: always()
         env:

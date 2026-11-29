@@ -104,6 +104,8 @@ foreach ($file in $files) {
         $targetText = if ($targets) { $targets -join ', ' } else { 'default (all enabled targets)' }
         $memory = Get-Value $record 'physical_memory_bytes'
         $memoryText = if ($memory) { ", $([math]::Round([double]$memory / 1GB, 1)) GB memory" } else { '' }
+        $processor = Get-Value $record 'processor'
+        if ($processor) { $memoryText += " ($processor)" }
         $limit = Get-Value $record 'time_limit_minutes'
         $limitText = if ($limit) { "; internal limit $limit min" } else { '' }
         $lines.Add("Build target: $targetText; examples: $(Get-Value $record 'examples_enabled'); reused build: $(Get-Value $record 'reused_build').")
