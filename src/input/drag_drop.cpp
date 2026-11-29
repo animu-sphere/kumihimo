@@ -94,6 +94,25 @@ std::optional<DragOver> target_at(const HitTestInput& input, const detail::Targe
     return {};
 }
 
+// The scope's targets a drop could reach, in tree order.
+std::vector<DragOver> reachable_targets(const HitTestInput& input, const detail::Targeting& targeting,
+                                        const DragDropScope& scope, const DragSource& source, Modifiers modifiers) {
+    std::vector<std::pair<std::uint32_t, DragOver>> found;
+    for (const auto& target : scope.targets) {
+        const auto node = input.tree->find(target.id);
+        if (!node || !targeting.pointer_eligible(*node) ||
+            std::find(target.types.begin(), target.types.end(), source.type) == target.types.end())
+            continue;
+        if (const auto operation = drag_operation(intersect(source.operations, target.operations), modifiers))
+            found.push_back({node->index, DragOver{target.id, *operation}});
+    }
+    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<DragOver> targets;
+    targets.reserve(found.size());
+    for (auto& entry : found) targets.push_back(std::move(entry.second));
+    return targets;
+}
+
 Modifiers modifiers_of(const InputEvent& event) {
     if (const auto* move = std::get_if<PointerMove>(&event.data)) return move->modifiers;
     if (const auto* up = std::get_if<PointerUp>(&event.data)) return up->modifiers;
@@ -169,6 +188,18 @@ Result<std::optional<DragOver>> drop_target_at(const HitTestInput& input, const 
     return {target_at(input, targeting, scope, source, position, modifiers), {}};
 }
 
+Result<std::vector<DragOver>> drop_targets(const HitTestInput& input, const DragDropScope& scope,
+                                           const DragSource& source, Modifiers modifiers) {
+    auto errors = validate(input);
+    auto scoped = validate(scope);
+    auto dragged = source_errors(source, "/source");
+    errors.insert(errors.end(), scoped.begin(), scoped.end());
+    errors.insert(errors.end(), dragged.begin(), dragged.end());
+    if (!errors.empty()) return {std::nullopt, std::move(errors)};
+    const detail::Targeting targeting(input);
+    return {reachable_targets(input, targeting, scope, source, modifiers), {}};
+}
+
 Result<DragDropDispatchResult> DragDropDispatcher::refresh(const HitTestInput& input, const DragDropScope& scope) {
     auto errors = validate(input);
     auto scoped = validate(scope);
@@ -190,6 +221,7 @@ Result<DragDropDispatchResult> DragDropDispatcher::refresh(const HitTestInput& i
     if (drag_->dragging) {
         result.position = drag_->position;
         result.target = target_at(input, targeting, scope, drag_->source, drag_->position, drag_->modifiers);
+        result.targets = reachable_targets(input, targeting, scope, drag_->source, drag_->modifiers);
     }
     return {result, {}};
 }
@@ -219,6 +251,7 @@ Result<DragDropDispatchResult> DragDropDispatcher::dispatch(const HitTestInput& 
         result.source = drag_->source;
         result.position = position;
         result.target = target_at(input, targeting, scope, drag_->source, position, modifiers);
+        result.targets = reachable_targets(input, targeting, scope, drag_->source, modifiers);
     };
     if (const auto* press = std::get_if<PointerDown>(&event.data)) {
         if (drag_ || press->button != PointerButton::primary) return {result, {}};
@@ -249,6 +282,7 @@ Result<DragDropDispatchResult> DragDropDispatcher::dispatch(const HitTestInput& 
             result.position.reset();
             result.drop = std::move(result.target);
             result.target.reset();
+            result.targets.clear();
             result.ended = true;
             result.canceled = !result.drop;
         }

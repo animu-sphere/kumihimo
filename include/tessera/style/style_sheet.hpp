@@ -89,7 +89,9 @@ struct StyleStates {
     bool active = false;
     bool focus = false;
     bool disabled = false;
-    bool any() const noexcept { return hover || active || focus || disabled; }
+    bool drop_target = false; // Accepts the drag in progress: a droppable region.
+    bool drop_over = false;   // The drop target under the dragging pointer, which a release would drop on.
+    bool any() const noexcept { return hover || active || focus || disabled || drop_target || drop_over; }
     bool operator==(const StyleStates&) const = default;
 };
 
@@ -165,11 +167,15 @@ std::vector<Diagnostic> validate(const Theme&);
 
 // Host-supplied interaction state, e.g. from PointerState::hovered/active and FocusDispatchResult.
 // Hovered and active nodes match with their ancestors; focus matches the focused node only.
+// Drop targets, e.g. from DragDropDispatchResult::targets, match drop_target on the node only; the
+// drop_over node, from DragDropDispatchResult::target, matches drop_over and drop_target on the node only.
 // No state matches a node that is disabled by itself or an ancestor.
 struct InteractionState {
     std::vector<NodeHandle> hovered;
     std::vector<NodeHandle> active;
     std::optional<NodeHandle> focused;
+    std::vector<NodeHandle> drop_targets;
+    std::optional<NodeHandle> drop_over;
     bool operator==(const InteractionState&) const = default;
 };
 

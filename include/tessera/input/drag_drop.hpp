@@ -63,6 +63,13 @@ struct DragOver {
 Result<std::optional<DragOver>> drop_target_at(const HitTestInput&, const DragDropScope&, const DragSource& source,
                                                Point position, Modifiers = {});
 
+// Every target in the scope that a drop of `source` could reach with `modifiers`, in tree order: displayed,
+// enabled, inside the modal scope, with a visible part that takes pointer input, and accepting the source's
+// type with an operation `drag_operation` selects. A host shows these as the drag's droppable regions; a
+// listed target may still be covered by other content at a given point, so drop_target_at stays decisive.
+Result<std::vector<DragOver>> drop_targets(const HitTestInput&, const DragDropScope&, const DragSource& source,
+                                           Modifiers = {});
+
 struct DragDropOptions {
     float threshold = 4; // Logical units a press travels before it drags; shorter presses stay clicks.
     bool operator==(const DragDropOptions&) const = default;
@@ -74,6 +81,7 @@ struct DragDropDispatchResult {
     std::optional<DragSource> source; // The dragged source while dragging and at its end.
     std::optional<Point> position;    // The pointer while dragging, for a DragPreview.
     std::optional<DragOver> target;   // The accepting target under the pointer while dragging.
+    std::vector<DragOver> targets;    // Every reachable accepting target while dragging, in tree order.
     std::optional<DragOver> drop;     // Released over `target`: request the host's command for it.
     bool ended = false;               // The drag ended with this event or replacement.
     bool canceled = false;            // Ended without a drop.
@@ -85,7 +93,8 @@ struct DragDropDispatchResult {
 // primary press on an eligible source (the innermost when sources nest) is observed, not consumed,
 // so ordinary press, focus and click activation continue. Once the pointer has travelled
 // `threshold` units, the drag starts: moves report the accepting target under the pointer with the
-// operation their modifiers select, and the primary release reports the release's target as
+// operation their modifiers select and every target `drop_targets` reports for those modifiers,
+// and the primary release reports the release's target as
 // `drop`, or cancels where nothing accepts. Escape or logical Cancel and matching PointerCancel
 // cancel a drag; other keyboard, text and logical input cancels it unconsumed. Scroll, KeyUp,
 // secondary buttons and other pointers pass through. The dispatcher never applies payloads.
@@ -95,7 +104,7 @@ public:
     explicit DragDropDispatcher(DragDropOptions options = {}) : options_(options) {}
     Result<DragDropDispatchResult> dispatch(const HitTestInput&, const DragDropScope&, const InputEvent&);
     // Call at every accepted replacement. Ends the drag when its source disappears, becomes
-    // ineligible or leaves the scope; otherwise reports the target at the last position.
+    // ineligible or leaves the scope; otherwise reports the targets at the last position and modifiers.
     Result<DragDropDispatchResult> refresh(const HitTestInput&, const DragDropScope&);
     bool pressed() const noexcept { return drag_.has_value(); }
     bool dragging() const noexcept { return drag_ && drag_->dragging; }

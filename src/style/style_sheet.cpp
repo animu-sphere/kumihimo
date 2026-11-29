@@ -21,7 +21,7 @@ void check_handle(const UiTree& tree, NodeHandle node, const std::string& path, 
 }
 
 struct NodeStates {
-    bool hover = false, active = false, focus = false, disabled = false;
+    bool hover = false, active = false, focus = false, disabled = false, drop_target = false, drop_over = false;
 };
 
 bool matches(const StyleSelector& selector, const UiNode& node, const NodeStates& states) {
@@ -38,7 +38,8 @@ bool matches(const StyleSelector& selector, const UiNode& node, const NodeStates
     }
     const auto& required = selector.states;
     return (!required.hover || states.hover) && (!required.active || states.active) &&
-           (!required.focus || states.focus) && (!required.disabled || states.disabled);
+           (!required.focus || states.focus) && (!required.disabled || states.disabled) &&
+           (!required.drop_target || states.drop_target) && (!required.drop_over || states.drop_over);
 }
 
 } // namespace
@@ -153,6 +154,9 @@ std::vector<Diagnostic> validate_input_shape(const StyleInput& input) {
         for (std::size_t i = 0; i < input.state.active.size(); ++i)
             check_handle(tree, input.state.active[i], index_path("/state/active", i), check);
         if (input.state.focused) check_handle(tree, *input.state.focused, "/state/focused", check);
+        for (std::size_t i = 0; i < input.state.drop_targets.size(); ++i)
+            check_handle(tree, input.state.drop_targets[i], index_path("/state/drop_targets", i), check);
+        if (input.state.drop_over) check_handle(tree, *input.state.drop_over, "/state/drop_over", check);
         if (!input.overrides.empty() && input.overrides.size() != tree.size())
             check.error("override_count", "/overrides",
                         "Provide no overrides or one per tree node (" + std::to_string(tree.size()) +
@@ -198,13 +202,15 @@ Result<std::vector<ResolvedStyle>> resolve_styles(const StyleInput& input) {
     mark(input.state.hovered, &NodeStates::hover);
     mark(input.state.active, &NodeStates::active);
     if (input.state.focused) states[input.state.focused->index].focus = true;
+    for (const auto node : input.state.drop_targets) states[node.index].drop_target = true;
+    if (const auto over = input.state.drop_over) states[over->index].drop_target = states[over->index].drop_over = true;
     for (std::uint32_t i = 0; i < tree.size(); ++i) {
         auto& node = states[i];
         node.disabled =
             std::get<bool>(*effective_property(*tree.get({tree.root().tree, i}), property_names::disabled)) ||
             detail::tree_ancestor_disabled(tree, *tree.get({tree.root().tree, i})) ||
             (i != 0 && states[parents[i]].disabled);
-        if (node.disabled) node.hover = node.active = node.focus = false;
+        if (node.disabled) node.hover = node.active = node.focus = node.drop_target = node.drop_over = false;
     }
 
     std::vector<ResolvedStyle> styles(tree.size());
