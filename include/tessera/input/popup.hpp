@@ -53,8 +53,8 @@ private:
 struct MenuBarDispatchResult {
     bool dismiss = false; // Host closes the open menu and its submenus, and publishes the closed view.
     bool consumed = false;
-    std::optional<NodeHandle> focus;     // Apply through FocusDispatcher in this snapshot.
-    std::optional<std::string> open;     // Host opens this menu, closing any other: execute `action`.
+    std::optional<NodeHandle> focus; // Apply through FocusDispatcher in this snapshot.
+    std::optional<std::string> open; // Host opens this menu, closing any other: execute `action`.
     // The activate action of the `open` menu's trigger or, without `open`, of a submenu item: execute it to
     // open that item's submenu, or to close it while it is open.
     std::optional<ActionRequest> action;

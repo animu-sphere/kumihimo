@@ -28,12 +28,12 @@ const ValidationContext actions{{"file.toggle", "edit.toggle", "help.toggle", "n
                                  "about", "edit", "recent.toggle", "more.toggle", "one", "two", "three"}};
 struct Options {
     std::optional<std::string> open;
-    bool editor = true; // The control focused before the bar.
-    bool help = false;  // Enables the Help menu.
-    bool cut = true;    // Enables Cut.
-    bool modal = false; // Shows a Modal over the window.
-    bool bar = true;    // Composes the bar.
-    bool file = true;   // Enables the File menu.
+    bool editor = true;                // The control focused before the bar.
+    bool help = false;                 // Enables the Help menu.
+    bool cut = true;                   // Enables Cut.
+    bool modal = false;                // Shows a Modal over the window.
+    bool bar = true;                   // Composes the bar.
+    bool file = true;                  // Enables the File menu.
     std::vector<std::string> submenus; // The open File submenu path.
     bool recent = true;                // Enables the Recent submenu item.
     bool open_file = true;             // Enables Open.
