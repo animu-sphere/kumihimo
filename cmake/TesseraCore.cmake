@@ -8,6 +8,7 @@ add_library(tessera_core
     src/ui/keyed.cpp
     src/ui/bindings.cpp
     src/ui/authoring.cpp
+    src/ui/dock_layout.cpp
     src/ui/component.cpp
     src/ui/component_mount.cpp
     src/ui/component_tree_mount.cpp
@@ -35,6 +36,7 @@ add_library(tessera_core
     src/input/number_drag.cpp
     src/input/text_pointer.cpp
     src/input/collection_drag.cpp
+    src/input/dock_drag.cpp
     src/input/drag_drop.cpp
     src/input/collection_selection.cpp
     src/input/modal.cpp

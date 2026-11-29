@@ -29,7 +29,7 @@ The [PR Core / main Integration split](../guides/development.md#ci-scopes-and-re
 - Grid explicit child cell selection, implicit tracks or advanced allocation.
 - Additional intrinsic sizing, column/reverse Flex wrapping, align-content, align-self and baseline alignment.
 - Anchor nesting extensions for nested menus or submenus.
-- Docking and virtualized layouts for larger workspaces.
+- Virtualized layouts for larger workspaces; [docking](../guides/docking.md) follow-ups: floating windows, closing and reopening panels, keyboard docking and saved layouts.
 
 Contracts: [layout](../architecture/layout.md), [input](../architecture/input.md); mechanisms: [overlays](../proposals/overlays-and-portals.md), [virtualization](../proposals/virtualization.md).
 
@@ -60,7 +60,7 @@ Use the common [UI model](../architecture/ui-model.md); compatibility commitment
 
 ## Later — Broader Application Model
 
-Consumer-driven application shells, [command palette](../proposals/command-palette.md), docking, TreeTable/DataGrid and editable/resizable/sortable columns; larger collections and drag and drop beyond [moves within one collection](../architecture/input.md#implemented-collection-item-dragging) and [typed pointer drags between nodes](../architecture/input.md#implemented-typed-drag-and-drop): keyboard and semantic drags, external OS drags, clipboard types and drag scrolling. Add resources, async patterns, context, localization, accessibility or extension boundaries as the application needs them.
+Consumer-driven application shells, [command palette](../proposals/command-palette.md), TreeTable/DataGrid and editable/resizable/sortable columns; larger collections and drag and drop beyond [moves within one collection](../architecture/input.md#implemented-collection-item-dragging) and [typed pointer drags between nodes](../architecture/input.md#implemented-typed-drag-and-drop): keyboard and semantic drags, external OS drags, clipboard types and drag scrolling. Add resources, async patterns, context, localization, accessibility or extension boundaries as the application needs them.
 
 See [UI model](../architecture/ui-model.md), [layout](../architecture/layout.md) and [commands](../architecture/commands.md).
 

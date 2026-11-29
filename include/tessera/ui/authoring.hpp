@@ -6,6 +6,7 @@
 #include <tessera/ui/serialization.hpp>
 #include <tessera/layout/layout_box.hpp>
 #include <tessera/render/external_texture.hpp>
+#include <tessera/ui/dock_layout.hpp>
 #include <span>
 
 namespace tessera::authoring {
@@ -260,6 +261,16 @@ struct ColorPickerProps {
     Size area{160, 120}; // Saturation/value area size in logical units; the hue strip shares its width.
 };
 class Element;
+struct DockPanel;
+struct DockSpaceProps {
+    Props node;                                     // Required stable ID; generated parts use it as a prefix.
+    SplitPaneLimits limits;                         // Horizontal splits' pane minima and handle size.
+    std::optional<SplitPaneLimits> vertical_limits; // Vertical splits' limits; nullopt uses `limits`.
+    std::string resize_action; // Requested by every split handle; route each handle with its SplitPaneDispatcher.
+    // A drop preview in the DockSpace's padding-box coordinates, such as DockDropTarget::indicator, painted
+    // above the panels as the <id>-indicator part; nullopt composes none.
+    std::optional<Rect> indicator;
+};
 class InspectorRow;
 struct AccordionSection;
 struct ComboBoxParts;
@@ -328,6 +339,7 @@ private:
     friend Element Slider(std::string, int, SliderRange, std::string, SliderProps);
     friend Element HorizontalSplitPane(Element, Element, float, std::string, SplitPaneProps);
     friend Element VerticalSplitPane(Element, Element, float, std::string, SplitPaneProps);
+    friend Element DockSpace(std::string, const DockLayout&, std::vector<DockPanel>, DockSpaceProps);
 };
 
 Element Text(Value<std::string>, Props = {});
@@ -605,6 +617,23 @@ Element Slider(std::string label, int value, SliderRange, std::string action, Sl
 // compose more panes. Parts: <id>-first, -handle, -handle-label, -second.
 Element HorizontalSplitPane(Element first, Element second, float size, std::string action, SplitPaneProps = {});
 Element VerticalSplitPane(Element first, Element second, float size, std::string action, SplitPaneProps = {});
+// One panel of a DockSpace: its tab and, only while its stack shows it, its content.
+struct DockPanel {
+    std::string key;              // A panel key of the layout.
+    std::string title;            // The tab label naming the panel.
+    std::string action;           // Requested by the tab to show the panel, for example through activate_panel.
+    std::vector<Element> content; // Composed in the stack's panel part while the stack shows this panel.
+};
+// Controlled docking workspace: the host owns the DockLayout and recomposes after every move, resize
+// or activation. A clipping Column <id> holding the layout: each split is a Horizontal/VerticalSplitPane
+// <id>-split-<key> (parts -first, -handle, -handle-label, -second) named "Resize <label>" and requesting
+// resize_action, and each stack is a Tabs <id>-stack-<key> (parts -list, -title, -tab-<panel>,
+// -label-<panel>, -panel) named by its panels' titles, whose -panel part fills the rest of the stack and
+// clips. Then the optional <id>-indicator, an absolute pointer-transparent preview. Every layout panel needs
+// exactly one DockPanel and every DockPanel a layout panel (dock_space_panels); an invalid layout reports
+// its validate() diagnostics. Route split handles with one SplitPaneDispatcher per split and tab drags
+// with DockDragDispatcher; see docs/guides/docking.md.
+Element DockSpace(std::string label, const DockLayout& layout, std::vector<DockPanel> panels, DockSpaceProps = {});
 
 struct Presentation {
     UiDocument document;

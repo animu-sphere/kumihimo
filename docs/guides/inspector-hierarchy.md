@@ -40,7 +40,8 @@ Use `Release` for the other configuration. Without arguments the executable runs
 - Drag the closed Color swatch onto a Hierarchy row to copy the shown item's Display color to that item; a dashed ring marks the row and a small swatch follows the pointer. See [Copy a Display color by dragging](#copy-a-display-color-by-dragging).
 - Change any property and a blue Modified badge appears on the property card's top edge; Reset, or a property returning to its reset value, removes it. See [Scale hint and Modified badge](#scale-hint-and-modified-badge).
 - Select another item and return. Every item retains its own name and notes owners, revisions, UTF-8 byte selections, enabled flag, amount, accepted scale and pending scale draft, visibility, shadows value, purpose and display color. The edited display name also appears in the Hierarchy.
-- Wheel either pane or drag the [SplitPane](split-pane.md) boundary. Focus navigation reveals controls; scrolling and pane/window resizing do not change item values. Pane minima are 140/320 logical units plus the 8-unit handle; smaller windows clip overflowing minima.
+- Wheel either panel or drag the handle between them. Focus navigation reveals controls; scrolling and panel/window resizing do not change item values. Side-by-side panels keep at least 140 (first) and 320 (second) logical units, stacked ones 120 each, plus the 8-unit handle; smaller windows clip overflowing minima.
+- Drag the Inspector or Hierarchy tab to dock that panel below, above or beside the other one, or into its tabs; a blue rectangle shows where it will go. Reset panel layout in the palette puts them back. See [Dock panels](#dock-panels).
 - Use the header [toolbar](tabs-toolbar.md): Tab enters at Item actions, and Left/Right/Home/End move to Rename and Reset without running them. Reset restores every selected item's properties except its name. See [Item tools](#item-tools).
 - Press Ctrl+Z to undo the last edit and Ctrl+Y or Ctrl+Shift+Z to redo it, or use the toolbar's Undo and Redo. Typing into one field undoes as a whole, and so does a drag. Undo shows the item and tab the edit was made on. See [Undo and Redo](#undo-and-redo).
 - Open Item actions, or right-click the selected-item button at the top of the Inspector. Shift+F10 opens the same context actions from that button. Rename, from the menu or the toolbar, shows General and focuses the retained name editor; Toggle enabled shares the Checkbox command. Escape/Cancel or an outside press dismisses the menu. These operations need no destructive confirmation, so no Dialog is added.
@@ -94,7 +95,7 @@ The window-free smoke checks the typed descriptor and published IDs, the thresho
 
 A [SearchBox](search-box.md) (`search`) sits above the Hierarchy tree in the left pane, with the placeholder `Filter items`. Its query is view state shared by every item: it is not recorded in [history](#undo-and-redo) and Undo does not change it. While the committed query is not empty, the tree shows only the rows whose names contain it, ignoring ASCII case, together with Scene. Typing filters at once; an IME preedit shows in the box but filters only when committed. A query that matches nothing leaves an empty tree with the text `No items match.`.
 
-- Tab reaches the search box after the header toolbar and before the Hierarchy. Control+F focuses it from anywhere outside a popup and selects the query, so typing replaces it.
+- Tab reaches the search box after the header toolbar and the Hierarchy panel tab, and before the Hierarchy. Control+F focuses it from anywhere outside a popup and selects the query, so typing replaces it.
 - In the search box, Escape clears the query and Down moves focus to the first matching row. Copy, cut, paste, the IME, pointer caret placement and the editing keys work as in Display name.
 - A press on the `×` clear part, shown while the query is not empty, focuses the box and clears the query.
 - Starting a search expands Scene so its matching children show. Scene can still be collapsed and expanded while searching.
@@ -107,19 +108,19 @@ The window-free smoke checks the empty box with its placeholder and the pane geo
 
 ## Command palette
 
-Control+Shift+P or F1 opens a [CommandPalette](command-palette.md) (`palette`) over the window, unless a popup is open or a pointer is pressed. It lists 20 commands, ranked by [`search_palette`](command-palette.md#declare-and-rank-commands) from the current command snapshot. An empty query lists them in this order:
+Control+Shift+P or F1 opens a [CommandPalette](command-palette.md) (`palette`) over the window, unless a popup is open or a pointer is pressed. It lists 21 commands, ranked by [`search_palette`](command-palette.md#declare-and-rank-commands) from the current command snapshot. An empty query lists them in this order:
 
 | Category | Commands |
 | --- | --- |
 | Edit | Undo (`edit.undo`, Ctrl+Z), Redo (`edit.redo`, Ctrl+Y) |
 | Item | Rename, Toggle enabled, Toggle cast shadows, Reset properties |
 | Hierarchy | Select all (Ctrl+A), Clear search, Expand or collapse Scene |
-| View | Show General, Show Display |
+| View | Show General, Show Display, Reset panel layout |
 | Visibility | Inherited, Visible, Hidden |
 | Purpose | Default, Render, Proxy, Guide |
 | Help | Toggle Items help, Toggle Text editing help |
 
-These descriptors now carry these labels, categories and descriptions, so the [capability manifest](#capability-manifest) names them too. Commands that need a gesture or a typed value, such as `item.move`, `item.color` and the text and number fields, are not listed.
+These descriptors now carry these labels, categories and descriptions, so the [capability manifest](#capability-manifest) names them too. Commands that need a gesture or a typed value, such as `item.move`, `item.color`, `dock.move` and the text and number fields, are not listed.
 
 - Focus moves to the palette's search box, which starts empty. Typing filters and ranks the rows; the first enabled match is active, shown with a light blue fill, and the line below the list describes it.
 - Up and Down move the active row, wrapping; gamepad Navigate does the same. Enter or gamepad Activate runs it, and so does a click on a row. The palette then closes and focus returns to the control that had it, except that Rename focuses the name editor.
@@ -138,6 +139,28 @@ An agent runs the same rows. `--invoke <scenario> <command> <directory>` runs a 
 A command the palette does not list, or lists as disabled, prints why, such as `command_disabled at /palette: The search is empty.`, writes nothing and exits with status 1. An unknown scenario exits with status 2.
 
 The window-free smoke checks the closed palette and the `palette.open` descriptor, opening with focus on the search box, every declared command in order with Rename active, row names, actions, shortcut and category parts, rows without focus, a blocked Hierarchy press, Control+F and Tab, ranking and wrapping Up/Down, Enter with focus restored and one history entry, F1 with Undo, a disabled row with its reason that neither Enter nor a press runs, the empty message, the clear part, Escape without a command, a click, Rename, gamepad Navigate and Activate, and an agent running, and refusing, commands. The [`palette` snapshot](#snapshot-bundles) shows a filtered list. The injected native smoke opens it with F1, types, moves with Down, runs with Return and closes with Escape.
+
+## Dock panels
+
+The Hierarchy and the Inspector are panels of a [DockSpace](docking.md) (`dock`). Each sits in a panel group with a tab naming it; by default the Hierarchy group (`left`) is beside the Inspector group (`right`), split 220 units from the left (`main`). The arrangement is view state, like the search query: moving and resizing panels records no [history](#undo-and-redo), and Undo leaves it alone.
+
+- Drag a panel's tab at least 4 units to move the panel. Over the other group, near an edge, a blue rectangle covers the half the panel would take; over the middle or the group's tabs it covers the whole group, meaning the panel joins its tabs. Release to move the panel there. Releasing elsewhere, Escape and `PointerCancel` cancel without a command.
+- A panel can also leave its own group when that group holds both panels: drag its tab to an edge of the group.
+- In a group with both panels, click a tab, or focus it and press Left/Right/Home/End, to show that panel. Only the shown panel's controls exist, so the hidden one's Tab stops are gone until it is shown again.
+- Drag a handle between stacked groups up or down, or focus it and press Up/Down, to resize them. The native window shows the vertical resize cursor over it.
+- Reset panel layout (`dock.reset`, View) in the palette restores the default arrangement. It is disabled with "The panels are in their default layout." when there is nothing to reset.
+
+Every move goes through one node-free typed command, `dock.move` (Move panel):
+
+| Argument | Type | Meaning |
+| --- | --- | --- |
+| `panel` | enumeration `hierarchy` / `inspector` | The moved panel |
+| `target` | string | The key of the group it lands on, such as `left`, `right` or a generated `stack-<n>` |
+| `placement` | enumeration `center` / `left` / `right` / `top` / `bottom` | Join the group's tabs, or split the group and take that side |
+
+The host computes a new split's size as half of the target group's accepted extent, so a drop and an agent's request with the same arguments give the same layout. A missing group, a `center` move into the panel's own group and an edge of a group holding only the moved panel reject with `dock_move`. Each tab requests `dock.show.<panel>` (Show Hierarchy panel, Show Inspector panel), and every split handle requests `dock.resize`, which carries the size from that split's dispatcher.
+
+The window-free smoke checks the default layout, names and the typed descriptor, a tab click without a move, the center and bottom previews and the indicator's geometry and pointer transparency, one `dock.move` per drop with edits, selection and history kept, the stacked groups' shared width and resolved size, keyboard and pointer resizing with the vertical cursor, Escape and an outside release, rejected agent moves, joining tabs and switching them by click and arrow keys, splitting a panel out of its own group, Reset panel layout, and Undo leaving the layout alone. The [`dock-drag`, `docked` and `tabbed` snapshots](#snapshot-bundles) show a preview and both kinds of result. The injected native smoke drags the Inspector tab below the Hierarchy under OS capture, checks the vertical cursor and resets the layout.
 
 ## Undo and Redo
 
@@ -461,6 +484,9 @@ An unknown name prints the scenario list. The scenarios are:
 | `palette` | The command palette opened with Control+Shift+P and filtered by `toggle`, with Toggle cast shadows active |
 | `display` | Display tab with the Visibility choices |
 | `color-drag` | Cube's tinted Display color dragged from its swatch and held over the Light row, with the ring and preview |
+| `dock-drag` | The Inspector tab dragged near the bottom of the Hierarchy, with the blue rectangle over its lower half |
+| `docked` | The Inspector dropped below the Hierarchy, with its tab focused |
+| `tabbed` | The Hierarchy dropped onto the Inspector's tabs, so one group shows both tabs and the Hierarchy |
 | `narrow` | The 492×360 minimum window: header tools without the heading and the narrow Inspector pane |
 
 Start with `g<n>/tree.txt` for roles, IDs, names, geometry and state, then open `g<n>/frame.png` for the pixels; `manifest.json` says which generation `<n>` is.
@@ -486,7 +512,7 @@ The exit status is 0 when nothing changed and 1 when something did. The one-line
 ```
 
 - `operations` lists every operation. `inspect_tree` and `capture_frame` are supported through `--snapshot`, `invoke_command` through [`--invoke`](#command-palette), which runs a palette command after a scenario, and `compare_snapshots` through `tessera_snapshot diff`. The others, including `semantic_action`, are `not_declared`: this window-free adapter only runs the named scenarios and palette commands.
-- `commands` lists every production command, such as `edit.undo` with `"enabled": false` and `"disabled_reason": "Nothing to undo."` at launch, and the typed `item.move` with its `item` and `target` object IDs and `before`/`after` placement. `objects` lists the item IDs those arguments accept.
+- `commands` lists every production command, such as `edit.undo` with `"enabled": false` and `"disabled_reason": "Nothing to undo."` at launch, the typed `item.move` with its `item` and `target` object IDs and `before`/`after` placement, and the typed `dock.move` with its `panel`, `target` and `placement`. `objects` lists the item IDs those arguments accept.
 - `targets` lists each control that can be focused or activated, with its preorder node, ID, role, name and the command its action requests, for example `hierarchy-item-sphere` selecting with `select.sphere`. Disabled controls, such as Redo with no history, are not targets.
 
 The manifest's `generation` is the Inspector's command generation, not a bundle generation index. Each `inspector_hierarchy_capabilities.<scenario>` smoke writes one.
@@ -499,7 +525,7 @@ The manifest's `generation` is the Inspector's command generation, not a bundle 
 & .\build\Release\tessera_inspector_hierarchy.exe --semantic-diff edit-name build\snapshots\edit-name.semantic-diff.json
 ```
 
-For `edit-name` it reports ten changes from generation 2 to 7. Focus moves to `name`. `tool-undo` becomes enabled and focusable and gains its `edit.undo` action. `hierarchy-item-cube` is deselected and `hierarchy-item-sphere` is selected and renamed `Edited sphere`. The `selected` caption, the `name` value and the `notes` value change. Position, Enabled and the other fields report nothing, so an unintended side effect would show up as an extra change. `initial` reports no changes. `display` reports the tab selection, then the Display section's fields as added and the General section's as removed. `narrow` reports the splitter's new name and the heading that the narrow header leaves out. Generations are the Inspector's command generations. Each `inspector_hierarchy_semantic_diff.<scenario>` smoke writes one.
+For `edit-name` it reports ten changes from generation 2 to 7. Focus moves to `name`. `tool-undo` becomes enabled and focusable and gains its `edit.undo` action. `hierarchy-item-cube` is deselected and `hierarchy-item-sphere` is selected and renamed `Edited sphere`. The `selected` caption, the `name` value and the `notes` value change. Position, Enabled and the other fields report nothing, so an unintended side effect would show up as an extra change. `initial` reports no changes. `display` reports the tab selection, then the Display section's fields as added and the General section's as removed. `narrow` reports the split handle's new name and the heading that the narrow header leaves out. Generations are the Inspector's command generations. Each `inspector_hierarchy_semantic_diff.<scenario>` smoke writes one.
 
 To compare two bundles semantically, pass their `semantics.json` members to `tessera_snapshot semantic-diff`. Each bundle names its generation directory in `manifest.json`, for example `g1` for `edit-name` and `g2` for `narrow`. Add `--scope <id>` to compare one subtree, such as `hierarchy`, and `--kind value_changed,enabled_changed` to keep only those kinds:
 
@@ -513,7 +539,7 @@ This reports the Cube and Sphere selection changes and the Sphere rename. It exi
 
 The host owns all item data and order, selection, disclosure, scroll offsets, input dispatchers and command sequences. Item actions resolve against the accepted semantic tree and command snapshot. A candidate copies host state, applies the public text transform where needed, and stages lowering, eligibility, styles, layout, paint and inspection. Only a successful command outcome accepts that candidate and publishes the session. A stale/foreign text owner or rejected text measurement leaves the accepted values and inspection unchanged; retry uses the retained edit revision.
 
-The window-free smoke covers select/edit/select-another/return, Visibility choice, Purpose choice, Display color, independent item edits, foreign-owner rejection, presentation rejection/retry, collapse, actual wheel offsets, keyboard/pointer pane resizing, Menu/ContextMenu, and shared selection/property observations. It records accepted host-built view replacements and a selection action through ordinary [Replay](../architecture/replay.md), round-trips Replay JSON, compares playback and checks the final selected name, enabled flag and amount. This reproduces the observed views and action, not application command execution, raw text keys or native messages.
+The window-free smoke covers select/edit/select-another/return, Visibility choice, Purpose choice, Display color, independent item edits, foreign-owner rejection, presentation rejection/retry, collapse, actual wheel offsets, keyboard/pointer pane resizing, panel docking, Menu/ContextMenu, and shared selection/property observations. It records accepted host-built view replacements and a selection action through ordinary [Replay](../architecture/replay.md), round-trips Replay JSON, compares playback and checks the final selected name, enabled flag and amount. This reproduces the observed views and action, not application command execution, raw text keys or native messages.
 
 The application's synchronous `clipboard_read` and `clipboard_write` callbacks supply owned UTF-8 read results and located failure diagnostics outside core traversal. Copy preserves owner/revision/selection and publishes no UI update. Cut and paste capture the selected item and edit observation before calling the host, recheck focus, eligibility and identity afterward, then stage the focused editor's `item.name` or `item.notes` command. Cut deletes only after a write returns no diagnostics. Reentrant host changes cannot redirect the result to another item, selection or focused control. A failed clipboard service, invalid replacement or failed presentation retains the accepted state; presentation errors are bounded to the command result limit while retaining their original diagnostic codes. Clipboard writes and UI publication are separate: if cut copies successfully but its target changes or presentation fails, the clipboard keeps the copied bytes while no deletion is accepted. Retrying uses the retained selection and revision. No asynchronous clipboard protocol or clipboard-result replay encoding is introduced.
 
@@ -521,4 +547,4 @@ Name and notes rejection returns to the host instead of throwing out of the mess
 
 Windows hosting reuses the Settings starter's [optional host](../../examples/settings-starter/native_win32.hpp): pointer capture/cancellation, logical coordinate mapping, keyboard/text messages, GDI glyph coverage and CPU presentation. The application-local [clipboard adapter](../../examples/inspector-hierarchy/clipboard_win32.hpp) uses `CF_UNICODETEXT`, strict UTF-16/UTF-8 conversion, bounded reads and explicit Windows memory ownership. Open/format/lock/write failures return diagnostics without throwing through the message loop.
 
-The window-free checks cover rejected committed name text and text/deletion/selection presentation staging, unchanged items/focus/inspection, reversed Unicode selection and a successful retry. Clipboard checks use injected services for reverse Unicode selections, partial replacement/deletion, modifier/repeat/focus guards, retained independent items, service/validation/presentation failures, retry and reentrant target changes. The injected native smoke checks arrow/Activate selection, Hierarchy drag reordering, text/Checkbox/Slider/Scale/Position scrub/Visibility/Switch/Purpose/Display color edits, Display tab selection, toolbar arrows and Reset, pointer select/return after wheeling the Hierarchy back into view (each smoke click requires the pointer to reach its control), right-click Rename, splitter capture and window resize, plus Ctrl+C/X/V routing, suppression of translated control characters/repeats, Unicode cut/paste, rejection recovery and strict Unicode conversion. It also verifies caption feedback and recovery after rejected typing, a full Unicode name buffer, invalid paste and an over-budget ASCII glyph atlas. It substitutes an in-memory clipboard, leaving the user's OS clipboard untouched. Live OS clipboard exchange, physical devices and IME sessions, real text shaping, GPU rendering, native editable accessibility and persistence remain unvalidated. Capability claims and validation limits live in [support](../reference/support-matrix.md).
+The window-free checks cover rejected committed name text and text/deletion/selection presentation staging, unchanged items/focus/inspection, reversed Unicode selection and a successful retry. Clipboard checks use injected services for reverse Unicode selections, partial replacement/deletion, modifier/repeat/focus guards, retained independent items, service/validation/presentation failures, retry and reentrant target changes. The injected native smoke checks arrow/Activate selection, Hierarchy drag reordering, text/Checkbox/Slider/Scale/Position scrub/Visibility/Switch/Purpose/Display color edits, Display tab selection, toolbar arrows and Reset, pointer select/return after wheeling the Hierarchy back into view (each smoke click requires the pointer to reach its control), right-click Rename, splitter capture and window resize, a panel tab drop with the vertical resize cursor, plus Ctrl+C/X/V routing, suppression of translated control characters/repeats, Unicode cut/paste, rejection recovery and strict Unicode conversion. It also verifies caption feedback and recovery after rejected typing, a full Unicode name buffer, invalid paste and an over-budget ASCII glyph atlas. It substitutes an in-memory clipboard, leaving the user's OS clipboard untouched. Live OS clipboard exchange, physical devices and IME sessions, real text shaping, GPU rendering, native editable accessibility and persistence remain unvalidated. Capability claims and validation limits live in [support](../reference/support-matrix.md).

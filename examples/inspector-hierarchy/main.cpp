@@ -4,6 +4,7 @@
 #include <tessera/commands/palette.hpp>
 #include <tessera/input/collection_drag.hpp>
 #include <tessera/input/collection_selection.hpp>
+#include <tessera/input/dock_drag.hpp>
 #include <tessera/input/drag_drop.hpp>
 #include <tessera/input/focus.hpp>
 #include <tessera/input/modal.hpp>
@@ -66,6 +67,38 @@ constexpr std::uint64_t palette_owner = 5000;
 constexpr float search_height = 32; // The Hierarchy search box above the tree.
 constexpr float search_gap = 8;
 constexpr ui::SplitPaneLimits pane_limits{140, 320, 8};
+// Top/bottom splits of the docked panels keep each pane at least this tall.
+constexpr ui::SplitPaneLimits stacked_limits{120, 120, 8};
+// The docked workspace: the DockSpace's author ID and its panels, in their default order.
+constexpr std::string_view dock_id = "dock";
+const std::vector<std::pair<std::string, std::string>> panel_titles{{"hierarchy", "Hierarchy"},
+                                                                    {"inspector", "Inspector"}};
+const std::vector<std::string> dock_placements{"center", "left", "right", "top", "bottom"};
+DockPlacement dock_placement(std::string_view name) {
+    const auto at = std::find(dock_placements.begin(), dock_placements.end(), name) - dock_placements.begin();
+    require(at < static_cast<std::ptrdiff_t>(dock_placements.size()), "Unknown dock placement");
+    return static_cast<DockPlacement>(at);
+}
+const std::string& dock_placement_name(DockPlacement placement) {
+    return dock_placements[static_cast<std::size_t>(placement)];
+}
+// The default workspace: the Hierarchy left of the Inspector.
+DockLayout default_dock() {
+    return {dock_split("main", DockAxis::horizontal, 220, dock_stack("left", {"hierarchy"}),
+                       dock_stack("right", {"inspector"}))};
+}
+// Every split of a dock layout, in preorder.
+void dock_splits(const DockNode& node, std::vector<const DockNode*>& splits) {
+    if (!node.split()) return;
+    splits.push_back(&node);
+    for (const auto& pane : node.panes) dock_splits(pane, splits);
+}
+std::vector<const DockNode*> dock_splits(const DockLayout& layout) {
+    std::vector<const DockNode*> splits;
+    dock_splits(layout.root, splits);
+    return splits;
+}
+std::string split_id(std::string_view key) { return std::string(dock_id) + "-split-" + std::string(key); }
 constexpr float heading_min_width = 640; // Narrower windows show the header tools without the heading.
 // USD's fallback display color, 50% gray, chosen through the Display tab's ColorPicker.
 constexpr HsvColor default_color{0, 0, 0.5};
@@ -325,7 +358,10 @@ struct State {
     bool expanded = true;
     std::string section = "general";                       // Shown Inspector tab; shared by every item.
     std::set<std::string, std::less<>> help_open{"items"}; // Expanded help topics; shared by every item.
-    float split = 220;
+    // The docked panels' arrangement: view state, so moving and resizing panels record no history.
+    DockLayout dock = default_dock();
+    // Presentation of an active panel tab drag: where a drop would put the panel.
+    std::optional<DockDropTarget> dock_drop;
     OpenMenu menu = OpenMenu::none;
     Point position;
     // Presentation of an active Hierarchy drag: the dimmed source row and a valid insertion point.
@@ -536,13 +572,16 @@ CommandObjectIds item_ids(const State& state) {
     return ids;
 }
 ValidationContext action_context(const State& state) {
-    ValidationContext context{{"scene.toggle", "item.rename", "item.reset", "menu.open", "panes.resize", "edit.undo",
+    ValidationContext context{{"scene.toggle", "item.rename", "item.reset", "menu.open", "dock.resize", "edit.undo",
                                "edit.redo", "selection.show", "hierarchy.select_all"}};
+    // Each panel's tab shows it in its stack.
+    for (const auto& [key, title] : panel_titles) context.actions.insert("dock.show." + key);
     // Every editor the reflected properties generate requests one of the schema's actions.
     for (const auto& action : item_schema.actions()) context.actions.insert(action);
     context.actions.insert("hierarchy.search");
     // Palette rows request their command directly, so Clear search is also an action.
     context.actions.insert("hierarchy.clear_search");
+    context.actions.insert("dock.reset");
     context.actions.insert("palette.search");
     for (const auto& item : state.items) context.actions.insert("select." + item.id);
     for (const auto& [key, label] : sections) context.actions.insert("section." + key);
@@ -578,6 +617,9 @@ const std::map<std::string, CommandText, std::less<>> command_texts{
     {"purpose.proxy", {"Proxy", "Purpose", "Set the shown item's purpose."}},
     {"purpose.guide", {"Guide", "Purpose", "Set the shown item's purpose."}},
     {"palette.open", {"Show all commands", "View", "Open the command palette."}},
+    {"dock.reset", {"Reset panel layout", "View", "Put the Hierarchy back beside the Inspector."}},
+    {"dock.show.hierarchy", {"Show Hierarchy panel", "View", "Show the Hierarchy tab of its panel group."}},
+    {"dock.show.inspector", {"Show Inspector panel", "View", "Show the Inspector tab of its panel group."}},
     {"palette.search", {"Search commands", "View", "Edit the command palette's query."}},
 };
 // The commands the palette offers, in the order an empty query lists them, with the shortcut text it
@@ -594,6 +636,7 @@ const std::vector<PaletteCommand> palette_commands{
     {"scene.toggle"},
     {"section.general"},
     {"section.display"},
+    {"dock.reset"},
     {"visibility.inherited"},
     {"visibility.visible"},
     {"visibility.hidden"},
@@ -627,6 +670,17 @@ CommandRegistry command_registry(const ValidationContext& context) {
                            .label = "Copy display color",
                            .parameters = {{.name = "item", .type = CommandParameterType::object_id},
                                           {.name = "from", .type = CommandParameterType::object_id}}});
+    // Node-free typed drop command: move a panel onto a stack's tabs or beside it, as a tab drop does.
+    std::vector<std::string> panel_keys;
+    for (const auto& [key, title] : panel_titles) panel_keys.push_back(key);
+    descriptors.push_back(
+        {.id = "dock.move",
+         .label = "Move panel",
+         .description = "Move a panel into another panel group, or beside a group on one side.",
+         .category = "View",
+         .parameters = {{.name = "panel", .type = CommandParameterType::enumeration, .choices = panel_keys},
+                        {.name = "target", .type = CommandParameterType::string},
+                        {.name = "placement", .type = CommandParameterType::enumeration, .choices = dock_placements}}});
     // Node-free: open the command palette, as Ctrl+Shift+P or F1 does.
     const auto& open = command_texts.at("palette.open");
     descriptors.push_back({"palette.open", open.label, open.description, open.category});
@@ -638,6 +692,7 @@ CommandStates command_states(const ValidationContext& context) {
     states.emplace("item.move", CommandState{true});
     states.emplace("item.color", CommandState{true});
     states.emplace("palette.open", CommandState{true});
+    states.emplace("dock.move", CommandState{true});
     return states;
 }
 // Undo and Redo are enabled by the candidate's own history. A filtered Hierarchy hides rows between
@@ -649,6 +704,7 @@ CommandStates view_states(CommandStates states, const State& state) {
     if (searching(state)) states["item.move"] = {false, false, "Clear the search to reorder items."};
     if (state.search.text.empty()) states["hierarchy.clear_search"] = {false, false, "The search is empty."};
     if (state.palette) states["palette.open"] = {false, false, "The command palette is open."};
+    if (state.dock == default_dock()) states["dock.reset"] = {false, false, "The panels are in their default layout."};
     return states;
 }
 // The palette's rows for the committed query, ranked by search_palette, and its active row: the
@@ -727,12 +783,7 @@ StyleSheet appearance(const State& state) {
           {.height = Dimension::points(20), .background = Color{.9f, .94f, 1, 1}, .corner_radius = 4.f}},
          {StyleSelector::of_id("amount-fill"), {.corner_radius = 4.f}},
          {StyleSelector::of_id("amount-thumb"), {.corner_radius = 4.f}},
-         {StyleSelector::of_id("panes-handle"),
-          {.border = Edges{0, 2, 0, 2}, .border_color = Color{.95f, .95f, .98f, 1}, .transition = control_motion}},
          {StyleSelector::of_id("shadows-track"), {.transition = toggle_motion}},
-         {StyleSelector::of_id("panes-handle", {.hover = true}), {.border_color = Color{.65f, .75f, .94f, 1}}},
-         {StyleSelector::of_id("panes-handle", {.active = true}), {.border_color = Color{.2f, .4f, .85f, 1}}},
-         {StyleSelector::of_id("panes-handle", {.focus = true}), {.border_color = Color{.2f, .4f, .85f, 1}}},
          {StyleSelector::of_class("popup"),
           {.border = Edges{1, 1, 1, 1},
            .padding = Edges{8, 8, 8, 8},
@@ -809,6 +860,31 @@ StyleSheet appearance(const State& state) {
         // A dashed ring around the row whose Display color a drop would replace.
         sheet.rules.push_back({StyleSelector::of_id("hierarchy-item-" + *state.color_drop),
                                {.outline = Outline{2.f, 0.f, {.2f, .4f, .85f, 1}, 4.f, 3.f}}});
+    for (const auto* split : dock_splits(state.dock)) {
+        const auto id = split_id(split->key) + "-handle";
+        sheet.rules.push_back({StyleSelector::of_id(id),
+                               {.border = split->axis == DockAxis::horizontal ? Edges{0, 2, 0, 2} : Edges{2, 0, 2, 0},
+                                .border_color = Color{.95f, .95f, .98f, 1},
+                                .transition = control_motion}});
+        sheet.rules.push_back(
+            {StyleSelector::of_id(id, {.hover = true}), {.border_color = Color{.65f, .75f, .94f, 1}}});
+        sheet.rules.push_back({StyleSelector::of_id(id, {.active = true}), {.border_color = Color{.2f, .4f, .85f, 1}}});
+        sheet.rules.push_back({StyleSelector::of_id(id, {.focus = true}), {.border_color = Color{.2f, .4f, .85f, 1}}});
+    }
+    // Panel tabs share the section tabs' feedback.
+    for (const auto* stack : dock_stacks(state.dock))
+        for (const auto& panel : stack->panels) {
+            const auto id = std::string(dock_id) + "-stack-" + stack->key + "-tab-" + panel;
+            sheet.rules.push_back(
+                {StyleSelector::of_id(id),
+                 {.color = panel == stack->active ? Color{.12f, .26f, .6f, 1} : Color{.32f, .4f, .54f, 1},
+                  .transition = row_motion}});
+            sheet.rules.push_back({StyleSelector::of_id(id, {.hover = true}), {.background = Color{.9f, .94f, 1, 1}}});
+            sheet.rules.push_back(
+                {StyleSelector::of_id(id, {.active = true}), {.background = Color{.8f, .87f, .98f, 1}}});
+            sheet.rules.push_back(
+                {StyleSelector::of_id(id, {.focus = true}), {.outline = Outline{1.5f, 1.f, {.2f, .4f, .85f, 1}}}});
+        }
     sheet.rules.push_back({StyleSelector::of_id("visibility-title"), {.display = Display::none}});
     for (const auto& [key, label] : visibility_choices) {
         const auto id = "visibility-option-" + key;
@@ -998,16 +1074,14 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
     auto rows = hierarchy_items(state);
     auto shown = shown_selection(state, rows);
     const bool empty = rows.empty();
-    std::vector<ui::Element> tree{ui::TreeView(
-        "Hierarchy", ui::MultipleSelection{std::move(shown)}, std::move(rows),
-        {.node = {.id = "hierarchy",
-                  .style = {.height = Dimension::points(std::max(0.f, height - search_height - search_gap)),
-                            .border = Edges{1, 1, 1, 1},
-                            .padding = Edges{8, 8, 8, 8},
-                            .gap = 4.f,
-                            .background = Color{1, 1, 1, 1},
-                            .border_color = Color{.8f, .85f, .93f, 1},
-                            .corner_radius = 10.f}}})};
+    std::vector<ui::Element> tree{ui::TreeView("Hierarchy", ui::MultipleSelection{std::move(shown)}, std::move(rows),
+                                               {.node = {.id = "hierarchy",
+                                                         .style = {.border = Edges{1, 1, 1, 1},
+                                                                   .padding = Edges{8, 8, 8, 8},
+                                                                   .gap = 4.f,
+                                                                   .background = Color{1, 1, 1, 1},
+                                                                   .border_color = Color{.8f, .85f, .93f, 1},
+                                                                   .corner_radius = 10.f}}})};
     std::vector<ui::Element> pane{
         ui::SearchBox("Search hierarchy", state.search, "hierarchy.search",
                       {.node = {.id = "search", .classes = {"control"}}, .placeholder = "Filter items"})};
@@ -1018,36 +1092,47 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
                                                     .style = {.padding = Edges{40, 9, 9, 9},
                                                               .stack_horizontal = Align::start,
                                                               .stack_vertical = Align::start}}));
-    pane.push_back(ui::Stack(std::move(tree), {.id = "hierarchy-area"}));
+    pane.push_back(
+        ui::Stack(std::move(tree), {.id = "hierarchy-area", .style = {.min_height = 0.f, .grow = 1.f, .shrink = 1.f}}));
+    // The Hierarchy and the Inspector are docked panels; their tabs name them.
+    std::vector<ui::DockPanel> panels;
+    panels.push_back(
+        {"hierarchy",
+         "Hierarchy",
+         "dock.show.hierarchy",
+         {ui::Column(std::move(pane), {.id = "hierarchy-pane",
+                                       .style = {.min_height = 0.f, .gap = search_gap, .grow = 1.f, .shrink = 1.f}})}});
+    panels.push_back(
+        {"inspector",
+         "Inspector",
+         "dock.show.inspector",
+         {ui::ScrollView(
+             {ui::Column(std::move(card),
+                         {.id = "item-card",
+                          .style = {.border = Edges{1, 1, 1, 1},
+                                    .padding = Edges{12, 12, 12, 12},
+                                    .gap = 12.f,
+                                    .border_color = Color{.72f, .8f, .92f, 1},
+                                    .corner_radius = 12.f,
+                                    .background_gradient = RadialGradient{.center = {.25f, .2f},
+                                                                          .radius = {.85f, .95f},
+                                                                          .stops = {{0, {.96f, .99f, 1, 1}},
+                                                                                    {.42f, {.84f, .92f, 1, 1}},
+                                                                                    {1, {.98f, .9f, .98f, 1}}}},
+                                    .box_shadow = BoxShadow{{0, 4}, 8, {.18f, .22f, .38f, .18f}},
+                                    .background_antialias = true}}),
+              ui::HorizontalSeparator({.id = "help-separator"}),
+              ui::Accordion(std::move(help), {.node = {.id = "help"}})},
+             {.id = "inspector",
+              .style = {.min_height = 0.f, .padding = Edges{0, 6, 0, 6}, .gap = 12.f, .grow = 1.f, .shrink = 1.f}})}});
     std::vector<ui::Element> content{
         ui::Row(std::move(header), {.style = {.align = Align::center, .gap = 16.f}}),
-        ui::HorizontalSplitPane(
-            ui::Column(std::move(pane),
-                       {.id = "hierarchy-pane", .style = {.height = Dimension::points(height), .gap = search_gap}}),
-            ui::ScrollView({ui::Text("Inspector", {.id = "inspector-title", .classes = {"section-title"}}),
-                            ui::Column(
-                                std::move(card),
-                                {.id = "item-card",
-                                 .style = {.border = Edges{1, 1, 1, 1},
-                                           .padding = Edges{12, 12, 12, 12},
-                                           .gap = 12.f,
-                                           .border_color = Color{.72f, .8f, .92f, 1},
-                                           .corner_radius = 12.f,
-                                           .background_gradient = RadialGradient{.center = {.25f, .2f},
-                                                                                 .radius = {.85f, .95f},
-                                                                                 .stops = {{0, {.96f, .99f, 1, 1}},
-                                                                                           {.42f, {.84f, .92f, 1, 1}},
-                                                                                           {1, {.98f, .9f, .98f, 1}}}},
-                                           .box_shadow = BoxShadow{{0, 4}, 8, {.18f, .22f, .38f, .18f}},
-                                           .background_antialias = true}}),
-                            ui::HorizontalSeparator({.id = "help-separator"}),
-                            ui::Accordion(std::move(help), {.node = {.id = "help"}})},
-                           {.id = "inspector",
-                            .style = {.height = Dimension::points(height), .padding = Edges{0, 6, 0, 6}, .gap = 12.f}}),
-            state.split, "panes.resize",
-            {.node = {.id = "panes", .style = {.height = Dimension::points(height)}},
-             .limits = pane_limits,
-             .label = "Resize hierarchy"})};
+        ui::DockSpace("Panels", state.dock, std::move(panels),
+                      {.node = {.id = std::string(dock_id), .style = {.height = Dimension::points(height)}},
+                       .limits = pane_limits,
+                       .vertical_limits = stacked_limits,
+                       .resize_action = "dock.resize",
+                       .indicator = state.dock_drop ? std::optional{state.dock_drop->indicator} : std::nullopt})};
     // A dragged Display color follows the pointer as a small swatch beside it, out of its way;
     // it is ordinary content, so root popups still follow it.
     if (state.color_drag)
@@ -1419,9 +1504,30 @@ public:
             if (!rejected.empty()) return {CommandOutcomeStatus::error, {}, std::move(rejected)};
         } else if (command == "item.amount") {
             candidate.item().amount = amount.value_or(std::min(100, candidate.item().amount + amount_range.step));
-        } else if (command == "panes.resize") {
-            require(split.has_value(), "Pane resize needs a size");
-            candidate.split = *split;
+        } else if (command == "dock.resize") {
+            require(split.has_value(), "Pane resize needs a split and a size");
+            candidate.dock = take(resize_split(candidate.dock, split->first, split->second));
+        } else if (command.starts_with("dock.show.")) {
+            candidate.dock = take(activate_panel(candidate.dock, command.substr(10)));
+        } else if (command == "dock.move") {
+            // Arguments are validated against the descriptor; the target and the move against the layout.
+            const auto& arguments = invocation.arguments;
+            const auto panel = std::get<std::string>(arguments.at("panel"));
+            const auto target = std::get<std::string>(arguments.at("target"));
+            // A new split gives the panel half of the target group's accepted extent.
+            const auto preview = take(dock_drop_preview(
+                view.hit(), dock_id, candidate.dock, panel, target,
+                dock_placement(std::get<std::string>(arguments.at("placement"))), pane_limits.handle_size));
+            if (!preview)
+                return {CommandOutcomeStatus::error,
+                        {},
+                        {{"dock_move", Severity::error, "/arguments",
+                          "Move the panel into another shown panel group, or beside a group that keeps a panel."}}};
+            candidate.dock = take(move_panel(candidate.dock, preview->move(panel)));
+            candidate.dock_drop.reset();
+        } else if (command == "dock.reset") {
+            candidate.dock = default_dock();
+            candidate.dock_drop.reset();
         } else if (command == "menu.open")
             candidate.menu = OpenMenu::actions;
         else if (command == "purpose.toggle")
@@ -1503,7 +1609,7 @@ public:
     CommandOutcome operate(const ActionRequest& action, CommandSource source) {
         if (text_command(action.action) && !edit) return {};
         if (number_command(action.action) && !number_request) return {};
-        if (action.action == "panes.resize" && !split) return {};
+        if (action.action == "dock.resize" && !split) return {};
         // Plain activation of a panel control carries no color; only the dispatcher requests one.
         if ((action.action == "color.area" || action.action == "color.hue") && !picked_color) return {};
         const auto semantic = view.semantic();
@@ -1520,6 +1626,15 @@ public:
             {"placement", std::string(target.placement == DropPlacement::after ? "after" : "before")}};
         return run(
             take(view.commands.resolve({view.commands.generation(), "item.move", arguments, source, ++sequence})));
+    }
+    // Requests the typed dock.move command, as a panel tab drop does.
+    CommandOutcome dock(std::string_view panel, std::string_view target, DockPlacement placement,
+                        CommandSource source = CommandSource::pointer) {
+        const CommandArguments arguments{{"panel", std::string(panel)},
+                                         {"target", std::string(target)},
+                                         {"placement", dock_placement_name(placement)}};
+        return run(
+            take(view.commands.resolve({view.commands.generation(), "dock.move", arguments, source, ++sequence})));
     }
     // Requests the typed item.color command, as a Display color drop does.
     CommandOutcome copy_color(std::string_view item, std::string_view from,
@@ -1821,14 +1936,17 @@ public:
         if (drag_color(take(color_drag.dispatch(view.hit(), color_scope(), event)), source)) return;
         if (scrub(take(number_drag.dispatch(view.hit(), event)), source)) return;
         if (select_text(take(text_pointer.dispatch(view.hit(), event)), source)) return;
+        if (dock_tab_drag(take(dock_drag.dispatch(view.hit(), state.dock, event)), source)) return;
         if (drag(take(hierarchy_drag.dispatch(view.hit(), event)), source)) return;
-        const auto adjustment = take(splitter.dispatch(view.hit(), event, take(focus.refresh(view.hit())).focused));
-        if (adjustment.handled) {
+        for (auto& [key, splitter] : splitters) {
+            const auto adjustment = take(splitter.dispatch(view.hit(), event, take(focus.refresh(view.hit())).focused));
+            if (!adjustment.handled) continue;
+            const auto resized = key;
             slider_pointer.reset();
             pointer.reset();
             if (adjustment.focus) (void)take(focus.focus(view.hit(), *adjustment.focus));
             if (adjustment.action) {
-                split = adjustment.size;
+                split = std::pair{resized, *adjustment.size};
                 checked(operate(*adjustment.action, source));
                 split.reset();
             }
@@ -2149,14 +2267,30 @@ public:
             if (focused == view.tree->find(number_fields[i].id)) return i;
         return std::nullopt;
     }
-    bool resizing() const { return splitter.dragging(); }
-    // A horizontal resize cursor over the splitter and over scrubbable numeric fields.
-    bool horizontal_cursor(Point point) const {
-        if (splitter.dragging() || number_drag.pressed()) return true;
-        const auto geometry = take(split_pane_geometry(view.hit(), "panes"));
-        return (geometry && geometry->enabled && take(hit_test(view.hit(), point)).target == geometry->handle) ||
-               take(number_drag_target(view.hit(), point)).has_value();
+    bool resizing() const {
+        return std::any_of(splitters.begin(), splitters.end(),
+                           [](const auto& entry) { return entry.second.dragging(); });
     }
+    // Whether a split along `axis` is dragged or its enabled handle is under the point.
+    bool split_cursor(Point point, DockAxis axis) const {
+        const auto hit = take(hit_test(view.hit(), point)).target;
+        for (const auto* split : dock_splits(state.dock)) {
+            if (split->axis != axis) continue;
+            if (const auto found = splitters.find(split->key); found != splitters.end() && found->second.dragging())
+                return true;
+            const auto geometry = take(split_pane_geometry(view.hit(), split_id(split->key)));
+            if (geometry && geometry->enabled && hit == geometry->handle) return true;
+        }
+        return false;
+    }
+    // A horizontal resize cursor over left/right splitters and over scrubbable numeric fields.
+    bool horizontal_cursor(Point point) const {
+        if (number_drag.pressed()) return true;
+        return split_cursor(point, DockAxis::horizontal) || take(number_drag_target(view.hit(), point)).has_value();
+    }
+    // A vertical resize cursor over top/bottom splitters.
+    bool vertical_cursor(Point point) const { return split_cursor(point, DockAxis::vertical); }
+    bool docking() const { return dock_drag.dragging(); }
     bool reordering() const { return hierarchy_drag.dragging(); }
     bool dragging_color() const { return color_drag.dragging(); }
     // The text I-beam over the name and notes editors and while a text selection drag holds the pointer.
@@ -2445,6 +2579,32 @@ private:
         if (result.consumed) observe();
         return result.consumed;
     }
+    // Panel tab dragging by pointer. The press stays an ordinary tab press until the drag starts; a
+    // drop requests dock.move. Returns true when the event was consumed.
+    bool dock_tab_drag(const DockDragDispatchResult& result, CommandSource source) {
+        if (result.started) {
+            pointer.reset();
+            slider_pointer.reset();
+        }
+        if (result.drop && result.panel) {
+            const auto panel = *result.panel;
+            const auto drop = *result.drop;
+            state.dock_drop.reset();
+            checked(dock(panel, drop.stack, drop.placement, source));
+        } else {
+            present_dock(result.ended ? std::nullopt : result.target);
+        }
+        if (result.consumed) observe();
+        return result.consumed;
+    }
+    // Restages the view when the panel drop preview changes.
+    bool present_dock(std::optional<DockDropTarget> target) {
+        if (!dock_drag.dragging()) target.reset();
+        if (state.dock_drop == target) return false;
+        state.dock_drop = std::move(target);
+        refresh();
+        return true;
+    }
     // Restages the view when the preview moves or the recolored row changes.
     bool present_color(const DragDropDispatchResult& result) {
         const bool active = result.source && !result.ended;
@@ -2559,7 +2719,9 @@ private:
     ui::Session session;
     CommandExecutor executor;
     PointerDispatcher pointer{PointerSnapshotPolicy::compatible_author_ids};
-    SplitPaneDispatcher splitter{"panes"};
+    // One dispatcher per split of the docked layout, by split key; accept() follows the layout.
+    std::map<std::string, SplitPaneDispatcher, std::less<>> splitters;
+    DockDragDispatcher dock_drag{std::string(dock_id), {.handle_size = pane_limits.handle_size}};
     MenuDispatcher menu{"actions-menu"}, context_menu{"item-menu"};
     ModalDispatcher palette_modal{"palette"};
     ComboBoxDispatcher purpose{"purpose"};
@@ -2582,7 +2744,7 @@ private:
     };
     std::optional<VerticalGoal> vertical_goal;
     std::optional<int> amount;
-    std::optional<float> split;
+    std::optional<std::pair<std::string, float>> split; // The resized split and its requested first-pane size.
     std::optional<HsvColor> picked_color;              // The dispatcher's request for one color.area/color.hue command.
     std::optional<SelectionGesture> selection_request; // How the next select.<key> combines with the selection.
     std::optional<PointerId> slider_pointer;
@@ -2646,10 +2808,14 @@ private:
                                                             view_states(eligibility, candidate), item_ids(candidate)));
         auto result = prepare(candidate, viewport, requested, commands);
         if (!result) return result;
-        const auto geometry = take(split_pane_geometry(result.value->hit(), "panes"));
-        require(geometry.has_value(), "Inspector splitter is missing");
-        if (candidate.split != geometry->size) {
-            candidate.split = geometry->size;
+        std::vector<std::pair<std::string, float>> resolved;
+        for (const auto* split : dock_splits(candidate.dock)) {
+            const auto geometry = take(split_pane_geometry(result.value->hit(), split_id(split->key)));
+            require(geometry.has_value(), "Inspector splitter is missing");
+            if (split->size != geometry->size) resolved.emplace_back(split->key, geometry->size);
+        }
+        if (!resolved.empty()) {
+            for (const auto& [key, size] : resolved) candidate.dock = take(resize_split(candidate.dock, key, size));
             result = prepare(candidate, viewport, requested, commands);
             if (!result) return result;
         }
@@ -2685,7 +2851,15 @@ private:
         for (const auto& box : view.layout.boxes)
             if (box.scroll) offsets[*view.tree->get(box.node)->id] = box.scroll->offset;
         (void)take(pointer.refresh(view.hit()));
-        (void)take(splitter.refresh(view.hit()));
+        // Follow the layout's splits: drop dispatchers of removed splits and add new ones.
+        for (auto at = splitters.begin(); at != splitters.end();) {
+            const auto* node = find_dock_node(state.dock, at->first);
+            at = node && node->split() ? std::next(at) : splitters.erase(at);
+        }
+        for (const auto* split : dock_splits(state.dock))
+            if (!splitters.contains(split->key))
+                splitters.emplace(split->key, SplitPaneDispatcher{split_id(split->key)});
+        for (auto& [key, splitter] : splitters) (void)take(splitter.refresh(view.hit()));
         if (take(number_drag.refresh(view.hit())).ended) scrub_origin.reset();
         (void)take(text_pointer.refresh(view.hit()));
         // Refreshed on closed views too, so it remembers the opener; opening focuses the palette's search
@@ -2717,6 +2891,8 @@ private:
         const auto reordered = take(hierarchy_drag.refresh(view.hit()));
         if (present_drag(reordered.source, reordered.target)) return;
         if (present_color(take(color_drag.refresh(view.hit(), color_scope())))) return;
+        const auto docked = take(dock_drag.refresh(view.hit(), state.dock));
+        if (present_dock(docked.ended ? std::nullopt : docked.target)) return;
         observe();
         session.publish();
     }
@@ -2729,7 +2905,9 @@ private:
         }
         state.focused = focused;
         if (slider_pointer) state.active.push_back(*candidate.tree->find("amount"));
-        if (splitter.dragging()) state.active.push_back(*candidate.tree->find("panes-handle"));
+        for (const auto& [key, splitter] : splitters)
+            if (const auto handle = candidate.tree->find(split_id(key) + "-handle"); splitter.dragging() && handle)
+                state.active.push_back(*handle);
         if (const auto scrubbed = number_drag.captured())
             if (const auto node = candidate.tree->find(*scrubbed)) state.active.push_back(*node);
         return state;
@@ -4630,7 +4808,7 @@ void color_drop_smoke() {
     input(PointerMove{{1}, row("cube")});
     require(app.dragging_color() && !app.state.color_drop && !ring("cube") && !ring("light") && preview(),
             "The shown item's own row would change nothing and must show no ring");
-    input(PointerMove{{1}, app.view.center("inspector-title")});
+    input(PointerMove{{1}, app.view.center("dock-stack-right-list")});
     require(!app.state.color_drop && preview(), "Positions outside the Hierarchy must show no ring");
     input(PointerMove{{1}, row("sphere"), {.shift = true}});
     require(!app.state.color_drop, "Shift requests a move, which a Display color drop does not offer");
@@ -4676,7 +4854,7 @@ void color_drop_smoke() {
     input(PointerDown{{1}, swatch()});
     input(PointerMove{{1}, row("scene")});
     require(app.state.color_drop == "scene", "Scene keeps a Display color and must accept drops");
-    input(PointerUp{{1}, app.view.center("inspector-title")});
+    input(PointerUp{{1}, app.view.center("dock-stack-right-list")});
     require(app.executions == executions && color("scene") == default_color && !preview(),
             "Releasing outside the Hierarchy must cancel");
 
@@ -4919,9 +5097,14 @@ void toolbar_smoke() {
     input(KeyDown{Key::tab, {.shift = true}});
     require(focused("search"), "Shift+Tab from the Hierarchy must reach the search box above it");
     input(KeyDown{Key::tab, {.shift = true}});
+    require(focused("dock-stack-left-tab-hierarchy"),
+            "Shift+Tab from the search box must reach the Hierarchy panel tab");
+    input(KeyDown{Key::tab, {.shift = true}});
     require(focused("actions"), "Shift+Tab must enter the toolbar at its first control");
     input(KeyDown{Key::tab});
-    require(focused("search"), "Tab must leave the toolbar after one stop");
+    require(focused("dock-stack-left-tab-hierarchy"), "Tab must leave the toolbar after one stop");
+    input(KeyDown{Key::tab});
+    require(focused("search"), "Tab must continue from the panel tab into the search box");
     input(KeyDown{Key::tab});
     require(focused("hierarchy-item-scene"), "Tab must continue from the search box into the Hierarchy");
     app.focus_id("actions");
@@ -5561,7 +5744,7 @@ void history_smoke() {
 void label_smoke() {
     App app;
     // Leave room below the card for every General row.
-    app.resize({960, 540});
+    app.resize({960, 580});
     std::chrono::microseconds time{};
     const auto focused = [&](std::string_view id) {
         return take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find(id);
@@ -5763,6 +5946,157 @@ void transition_smoke() {
     require(&app.present(now) == &app.view.paint, "Settled transitions present the accepted frame");
 }
 
+// The Hierarchy and Inspector are docked panels. Dragging a panel's tab moves it beside another panel
+// group or into its tabs through the typed dock.move command; the layout is view state, so edits,
+// selection and history stay as they were.
+void dock_smoke() {
+    App app;
+    std::chrono::microseconds time{};
+    auto input = [&](auto event, CommandSource source = CommandSource::pointer) { app.input({++time, event}, source); };
+    const auto focused = [&](std::string_view id) {
+        return take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find(id);
+    };
+    const auto shows = [&](std::string_view id) { return app.view.tree->find(id).has_value(); };
+    require(app.state.dock == default_dock() && shows("dock-split-main-handle") &&
+                shows("dock-stack-left-tab-hierarchy") && shows("dock-stack-right-tab-inspector") &&
+                app.observed("dock-stack-left-tab-hierarchy").name == "Hierarchy" &&
+                app.observed("dock-split-main-handle").name.starts_with("Resize Panels"),
+            "The default workspace must dock the Hierarchy left of the Inspector");
+    const auto info = take(app.view.commands.lookup("dock.move"));
+    require(info.descriptor.parameters.size() == 3 && info.descriptor.parameters[0].choices.size() == 2 &&
+                info.descriptor.parameters[1].type == CommandParameterType::string &&
+                info.descriptor.parameters[2].choices.size() == 5 && info.state.enabled,
+            "dock.move must declare its panel, target and placement");
+    require(!take(app.view.commands.lookup("dock.reset")).state.enabled,
+            "Reset panel layout must be disabled in the default layout");
+
+    // Edit the item first; docking must keep it and record no history.
+    app.action("enabled");
+    const auto item = app.state.item();
+    const auto history = app.state.history.entries.size();
+    const auto executions = app.executions;
+
+    // A press without travel stays a tab click.
+    const auto tab = app.view.reachable("dock-stack-right-tab-inspector");
+    input(PointerDown{{1}, tab});
+    input(PointerUp{{1}, tab});
+    require(app.state.dock == default_dock() && !app.state.dock_drop && focused("dock-stack-right-tab-inspector"),
+            "A tab click must keep the layout");
+
+    // Dragging the Inspector tab previews, then drops below the Hierarchy.
+    const auto left = app.view.box("dock-stack-left").border_box;
+    const Point below{left.origin.x + left.size.width / 2, left.origin.y + left.size.height - 12};
+    const Point middle{left.origin.x + left.size.width / 2, left.origin.y + left.size.height / 2};
+    input(PointerDown{{1}, tab});
+    input(PointerMove{{1}, middle});
+    require(app.docking() && app.state.dock_drop && app.state.dock_drop->placement == DockPlacement::center &&
+                shows("dock-indicator") && app.executions == executions + 1,
+            "The middle of the Hierarchy must preview joining its tabs without a command");
+    input(PointerMove{{1}, below});
+    const auto preview = app.view.box("dock-indicator").border_box;
+    require(app.state.dock_drop->placement == DockPlacement::bottom && app.state.dock_drop->stack == "left" &&
+                std::abs(preview.origin.y + preview.size.height - (left.origin.y + left.size.height)) < 1e-3f &&
+                std::abs(preview.size.height - (left.size.height - 8) / 2) < 1e-3f,
+            "Near the bottom the preview must cover the lower half");
+    require(take(hit_test(app.view.hit(), below)).target != app.view.tree->find("dock-indicator"),
+            "The preview must not take pointer input");
+    input(PointerUp{{1}, below});
+    require(!app.docking() && !app.state.dock_drop && !shows("dock-indicator") && app.executions == executions + 2 &&
+                !shows("dock-stack-right") && shows("dock-split-split-1-handle") &&
+                app.state.dock.root.axis == DockAxis::vertical &&
+                dock_panels(app.state.dock) == std::vector<std::string>{"hierarchy", "inspector"},
+            "A drop must move the Inspector below the Hierarchy with one command");
+    require(app.state.item() == item && app.state.history.entries.size() == history && app.state.selected == "cube",
+            "Docking must keep edits and record no history");
+    const auto top = app.view.box("dock-stack-left").border_box;
+    const auto bottom = app.view.box("dock-stack-stack-1").border_box;
+    require(top.size.width == bottom.size.width && bottom.origin.y > top.origin.y + top.size.height &&
+                app.state.dock.root.size == top.size.height,
+            "The stacked panels must share the width and keep the resolved split size");
+    require(take(app.view.commands.lookup("dock.reset")).state.enabled, "Reset panel layout must enable once moved");
+
+    // The vertical handle resizes with arrows and pointer drags.
+    app.focus_id("dock-split-split-1-handle");
+    const auto stacked = app.state.dock.root.size;
+    input(KeyDown{Key::down}, CommandSource::keyboard);
+    require(app.state.dock.root.size == stacked + 8, "Down must grow the upper panel");
+    const auto handle = app.view.center("dock-split-split-1-handle");
+    require(app.vertical_cursor(handle) && !app.horizontal_cursor(handle),
+            "A top/bottom handle needs a vertical cursor");
+    input(PointerDown{{1}, handle});
+    input(PointerMove{{1}, {handle.x, handle.y - 20}});
+    require(app.resizing(), "A vertical handle drag must resize");
+    input(PointerUp{{1}, {handle.x, handle.y - 20}});
+    require(app.state.dock.root.size == stacked - 12 && app.state.item() == item, "A drag must resize by its distance");
+
+    // Escape and a release outside every panel group cancel without a command.
+    const auto moving = app.executions;
+    const auto inspector_tab = app.view.reachable("dock-stack-stack-1-tab-inspector");
+    input(PointerDown{{1}, inspector_tab});
+    input(PointerMove{{1}, app.view.center("dock-stack-left")});
+    require(app.state.dock_drop.has_value(), "Dragging over the Hierarchy must preview");
+    input(KeyDown{Key::escape}, CommandSource::keyboard);
+    require(!app.docking() && !app.state.dock_drop && app.executions == moving, "Escape must cancel without a command");
+    input(PointerUp{{1}, app.view.center("dock-stack-left")});
+    require(app.executions == moving && app.state.dock.root.panes[1].panels == std::vector<std::string>{"inspector"},
+            "The release after Escape must neither move nor show a panel");
+    input(PointerDown{{1}, inspector_tab});
+    input(PointerMove{{1}, app.view.center("heading")});
+    require(!app.state.dock_drop, "The header must not preview a drop");
+    input(PointerUp{{1}, app.view.center("heading")});
+    require(app.executions == moving, "A release outside the panels must cancel");
+
+    // Agents request the same typed command; moves the layout rejects change nothing.
+    auto rejected = app.dock("inspector", "stack-1", DockPlacement::center, CommandSource::agent);
+    require(rejected.status != CommandOutcomeStatus::success && rejected.diagnostics.front().code == "dock_move",
+            "Joining the panel's own group must reject");
+    rejected = app.dock("inspector", "missing", DockPlacement::left, CommandSource::agent);
+    require(rejected.status != CommandOutcomeStatus::success && rejected.diagnostics.front().code == "dock_move",
+            "An unknown target must reject");
+    require(app.state.dock.root.panes[1].key == "stack-1", "Rejected moves must keep the layout");
+
+    // Joining tabs: both panels share one group; the tabs show either one.
+    require(app.dock("hierarchy", "stack-1", DockPlacement::center, CommandSource::agent).status ==
+                    CommandOutcomeStatus::success &&
+                !app.state.dock.root.split() &&
+                app.state.dock.root.panels == std::vector<std::string>{"inspector", "hierarchy"} &&
+                app.state.dock.root.active == "hierarchy" && shows("hierarchy") && !shows("inspector"),
+            "The Hierarchy must join the Inspector's tabs and show");
+    app.focus_id("dock-stack-stack-1-tab-inspector");
+    app.action("dock-stack-stack-1-tab-inspector");
+    require(app.state.dock.root.active == "inspector" && shows("inspector") && !shows("hierarchy") &&
+                app.state.item() == item,
+            "A tab must show its panel");
+    input(KeyDown{Key::left}, CommandSource::keyboard);
+    require(app.state.dock.root.active == "hierarchy" && focused("dock-stack-stack-1-tab-hierarchy"),
+            "Arrows must move between panel tabs and show them");
+
+    // A panel splits out of its own group beside the other panel.
+    const auto group = app.view.box("dock-stack-stack-1").border_box;
+    const auto from = app.view.reachable("dock-stack-stack-1-tab-hierarchy");
+    const Point leftmost{group.origin.x + 12, group.origin.y + group.size.height / 2};
+    input(PointerDown{{1}, from});
+    input(PointerMove{{1}, leftmost});
+    require(app.state.dock_drop && app.state.dock_drop->placement == DockPlacement::left,
+            "The left edge of the panel's own group must preview a split");
+    input(PointerUp{{1}, leftmost});
+    require(app.state.dock.root.split() && app.state.dock.root.axis == DockAxis::horizontal &&
+                app.state.dock.root.panes[0].panels == std::vector<std::string>{"hierarchy"} &&
+                app.state.dock.root.panes[1].panels == std::vector<std::string>{"inspector"},
+            "The Hierarchy must split out to the left");
+
+    // Reset puts the panels back; Undo never changes the layout.
+    require(app.invoke("dock.reset").status == CommandOutcomeStatus::success && app.state.dock == default_dock() &&
+                !take(app.view.commands.lookup("dock.reset")).state.enabled,
+            "Reset panel layout must restore the default workspace");
+    app.dock("inspector", "left", DockPlacement::top, CommandSource::agent);
+    const auto moved = app.state.dock;
+    input(KeyDown{Key::z, {.control = true}}, CommandSource::keyboard);
+    require(app.state.dock == moved && app.state.item().enabled != item.enabled,
+            "Undo must revert the edit, not the layout");
+    std::cout << "Inspector docking: tab click, drag preview and drop, stacked resize, cancellation, typed moves, "
+                 "tabs, split-out and reset passed.\n";
+}
 void smoke() {
     transition_smoke();
     sections_smoke();
@@ -5780,6 +6114,7 @@ void smoke() {
     multiple_selection_smoke();
     search_smoke();
     palette_smoke();
+    dock_smoke();
     visibility_smoke();
     shadows_smoke();
     purpose_smoke();
@@ -5884,17 +6219,17 @@ void smoke() {
     require(app.view.box("hierarchy").scroll->offset.y > 0 && app.state.selected == "cube",
             "Hierarchy scrolling must retain the selected item");
     input(Scroll{app.view.center("hierarchy"), {0, -1000}}, CommandSource::pointer);
-    app.focus_id("panes-handle");
-    const auto split_before = app.state.split;
+    app.focus_id("dock-split-main-handle");
+    const auto split_before = app.state.dock.root.size;
     input(KeyDown{Key::left});
-    require(app.state.split == split_before - 8, "Keyboard pane resize must accept the requested step");
+    require(app.state.dock.root.size == split_before - 8, "Keyboard pane resize must accept the requested step");
     app.resize({960, 360});
-    const auto pointer_split_before = app.state.split;
-    const auto handle = app.view.center("panes-handle");
+    const auto pointer_split_before = app.state.dock.root.size;
+    const auto handle = app.view.center("dock-split-main-handle");
     input(PointerDown{{1}, handle}, CommandSource::pointer);
     input(PointerMove{{1}, {handle.x + 30, handle.y}}, CommandSource::pointer);
     input(PointerUp{{1}, {handle.x + 30, handle.y}}, CommandSource::pointer);
-    require(app.state.split == pointer_split_before + 30, "Pointer pane resize must retain the drag distance");
+    require(app.state.dock.root.size == pointer_split_before + 30, "Pointer pane resize must retain the drag distance");
     require(app.state.item() == saved && app.state.selected == "cube",
             "Scroll and pane/window resizing must retain edits");
     click("actions");
@@ -6040,6 +6375,29 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
          recorder.input(KeyDown{Key::enter});
          recorder.input(PointerDown{{1}, app.view.reachable("display-color")}, CommandSource::pointer);
          recorder.input(PointerMove{{1}, app.view.center("hierarchy-item-light")}, CommandSource::pointer);
+     }},
+    {"dock-drag", "Inspector tab dragged and held near the bottom of the Hierarchy, previewing a split below it",
+     [](App& app, SnapshotRecorder& recorder) {
+         const auto area = app.view.box("dock-stack-left").border_box;
+         recorder.input(PointerDown{{1}, app.view.reachable("dock-stack-right-tab-inspector")}, CommandSource::pointer);
+         recorder.input(PointerMove{{1}, {area.origin.x + area.size.width / 2, area.origin.y + area.size.height - 20}},
+                        CommandSource::pointer);
+     }},
+    {"docked", "Inspector dropped below the Hierarchy, then the Inspector tab focused",
+     [](App& app, SnapshotRecorder& recorder) {
+         const auto area = app.view.box("dock-stack-left").border_box;
+         const Point below{area.origin.x + area.size.width / 2, area.origin.y + area.size.height - 20};
+         recorder.input(PointerDown{{1}, app.view.reachable("dock-stack-right-tab-inspector")}, CommandSource::pointer);
+         recorder.input(PointerMove{{1}, below}, CommandSource::pointer);
+         recorder.input(PointerUp{{1}, below}, CommandSource::pointer);
+         app.focus_id("dock-stack-stack-1-tab-inspector");
+     }},
+    {"tabbed", "Hierarchy dropped onto the Inspector's tabs, so both share one panel group showing the Hierarchy",
+     [](App& app, SnapshotRecorder& recorder) {
+         const auto tabs = app.view.center("dock-stack-right-list");
+         recorder.input(PointerDown{{1}, app.view.reachable("dock-stack-left-tab-hierarchy")}, CommandSource::pointer);
+         recorder.input(PointerMove{{1}, tabs}, CommandSource::pointer);
+         recorder.input(PointerUp{{1}, tabs}, CommandSource::pointer);
      }},
     {"narrow", "Smallest supported 492x360 window with wrapped Inspector controls",
      [](App&, SnapshotRecorder& recorder) { recorder.resize({492, 360}); }},
@@ -6274,6 +6632,7 @@ int native(bool smoke) {
     window.ime_editing = [&] { return app.focused_text(take(app.focus.refresh(app.view.hit())).focused).has_value(); };
     window.resized = [&](Size viewport) { app.resize(viewport); };
     window.resize_cursor = [&](Point point) { return app.horizontal_cursor(point); };
+    window.vertical_resize_cursor = [&](Point point) { return app.vertical_cursor(point); };
     window.text_cursor = [&](Point point) { return app.text_cursor(point); };
     auto verify = [&](settings_native::Window& host) {
         // Exercise key mapping without changing the user's live OS clipboard.
@@ -6659,7 +7018,7 @@ int native(bool smoke) {
         host.message(WM_KEYDOWN, VK_RETURN, 1);
         require(window.editing() && app.state.menu == OpenMenu::none && app.state.section == "general",
                 "Native context Rename must show General and focus the name editor");
-        const auto handle = host.physical(app.view.center("panes-handle"));
+        const auto handle = host.physical(app.view.center("dock-split-main-handle"));
         host.message(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(handle.x, handle.y));
         require(GetCapture() == host.handle && app.resizing(), "Native splitter must capture");
         host.message(WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(handle.x + 32, handle.y));
@@ -6669,6 +7028,26 @@ int native(bool smoke) {
         require(app.state.item() == cube && app.observed_name("hierarchy-item-cube") == "Cube!" &&
                     host.presentations > 5,
                 "Native resize and presentation must preserve accepted edits");
+        // Dragging the Inspector tab near the bottom of the Hierarchy docks it there under OS capture.
+        {
+            const auto left = app.view.box("dock-stack-left").border_box;
+            const auto tab = host.physical(app.view.center("dock-stack-right-tab-inspector"));
+            const auto below =
+                host.physical({left.origin.x + left.size.width / 2, left.origin.y + left.size.height - 12});
+            host.message(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(tab.x, tab.y));
+            host.message(WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(below.x, below.y));
+            require(GetCapture() == host.handle && app.docking() && app.state.dock_drop.has_value(),
+                    "Native tab drag must capture and preview the drop");
+            host.message(WM_LBUTTONUP, 0, MAKELPARAM(below.x, below.y));
+            require(!app.docking() && app.state.dock.root.axis == DockAxis::vertical && app.state.item() == cube,
+                    "A native tab drop must dock the Inspector below the Hierarchy");
+            const auto split = app.view.center("dock-split-split-1-handle");
+            require(window.vertical_resize_cursor(split) && !window.resize_cursor(split),
+                    "Native top/bottom handles must request the vertical cursor");
+            require(app.invoke("dock.reset").status == CommandOutcomeStatus::success &&
+                        app.state.dock == default_dock(),
+                    "Reset panel layout must restore the native workspace");
+        }
         seek("actions");
         host.message(WM_KEYDOWN, VK_RIGHT, 1);
         host.message(WM_KEYDOWN, VK_RIGHT, 1);

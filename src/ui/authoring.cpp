@@ -76,6 +76,10 @@ struct Lowerer {
                                       TextLines lines);
     static Element presence_part(std::shared_ptr<ElementData> part, const Value<TextEditState>& query, bool when_empty);
     static Element split_pane(Element, Element, float, std::string, SplitPaneProps, FlexDirection);
+    static Element tabs(std::string, std::string, std::vector<TabOption>, std::vector<Element>, CollectionProps,
+                        bool fill);
+    static Element dock_node(const std::string& id, const std::string& label, const DockNode&,
+                             std::map<std::string, DockPanel, std::less<>>&, const DockSpaceProps&);
     static Element scrollbar(bool horizontal, std::string, float, ScrollGeometry, std::string, ScrollbarProps);
     static Element collection(std::string, ChosenKeys, std::vector<TreeItem>, CollectionProps, std::string_view);
     static Element flat_collection(std::string, ChosenKeys, std::vector<ListItem>, CollectionProps, std::string_view);
@@ -1368,8 +1372,9 @@ Element RadioGroup(std::string label, std::optional<std::string> selected, std::
     return Element(std::move(data));
 }
 
-Element Tabs(std::string label, std::string selected, std::vector<TabOption> tabs, std::vector<Element> panel,
-             CollectionProps props) {
+// Tabs, and with `fill` a dock stack whose panel part takes the remaining height and clips.
+Element detail::Lowerer::tabs(std::string label, std::string selected, std::vector<TabOption> tabs,
+                              std::vector<Element> panel, CollectionProps props, bool fill) {
     auto data = std::make_shared<detail::ElementData>();
     const auto prefix = props.node.id.value_or("");
     const auto source = props.node.source;
@@ -1417,12 +1422,24 @@ Element Tabs(std::string label, std::string selected, std::vector<TabOption> tab
     auto content = std::make_shared<detail::ElementData>();
     content->props = part(prefix + "-panel");
     content->props.style.direction = FlexDirection::column;
+    if (fill) {
+        content->props.style.grow = 1.f;
+        content->props.style.shrink = 1.f;
+        content->props.style.min_height = 0.f;
+        content->props.style.overflow = Overflow::clip;
+    }
     content->children = std::move(panel);
     data->children.push_back(Element(std::move(content)));
     data->props = std::move(props.node);
     if (!data->props.style.direction) data->props.style.direction = FlexDirection::column;
     if (!data->props.style.gap) data->props.style.gap = 8.f;
     return Element(std::move(data));
+}
+
+Element Tabs(std::string label, std::string selected, std::vector<TabOption> tabs, std::vector<Element> panel,
+             CollectionProps props) {
+    return detail::Lowerer::tabs(std::move(label), std::move(selected), std::move(tabs), std::move(panel),
+                                 std::move(props), false);
 }
 
 Element Accordion(std::vector<AccordionSection> sections, CollectionProps props) {
@@ -2081,6 +2098,93 @@ Element HorizontalSplitPane(Element first, Element second, float size, std::stri
 Element VerticalSplitPane(Element first, Element second, float size, std::string action, SplitPaneProps props) {
     return detail::Lowerer::split_pane(std::move(first), std::move(second), size, std::move(action), std::move(props),
                                        FlexDirection::column);
+}
+
+Element detail::Lowerer::dock_node(const std::string& id, const std::string& label, const DockNode& node,
+                                   std::map<std::string, DockPanel, std::less<>>& panels, const DockSpaceProps& props) {
+    if (node.split()) {
+        auto first = dock_node(id, label, node.panes[0], panels, props);
+        auto second = dock_node(id, label, node.panes[1], panels, props);
+        SplitPaneProps split{.node = {.id = id + "-split-" + node.key, .source = props.node.source},
+                             .limits = node.axis == DockAxis::vertical && props.vertical_limits ? *props.vertical_limits
+                                                                                                : props.limits,
+                             .label = "Resize " + label};
+        return split_pane(std::move(first), std::move(second), node.size, props.resize_action, std::move(split),
+                          node.axis == DockAxis::horizontal ? FlexDirection::row : FlexDirection::column);
+    }
+    std::vector<TabOption> options;
+    std::vector<Element> content;
+    std::string names;
+    for (const auto& key : node.panels) {
+        auto& panel = panels.at(key);
+        names += (names.empty() ? "" : ", ") + panel.title;
+        options.push_back({key, panel.title, panel.action});
+        if (key == node.active) content = std::move(panel.content);
+    }
+    CollectionProps stack{.node = {.id = id + "-stack-" + node.key, .source = props.node.source}};
+    stack.node.style.gap = 6.f;
+    return tabs(std::move(names), node.active, std::move(options), std::move(content), std::move(stack), true);
+}
+
+Element DockSpace(std::string label, const DockLayout& layout, std::vector<DockPanel> panels, DockSpaceProps props) {
+    auto data = std::make_shared<detail::ElementData>();
+    data->diagnostics = validate(layout);
+    auto error = [&](const char* code, std::string message) {
+        data->diagnostics.push_back({code, Severity::error, {}, std::move(message)});
+    };
+    const auto id = props.node.id.value_or("");
+    if (id.empty()) error("dock_space_id", "Give the DockSpace a stable nonempty author ID.");
+    if (label.empty()) error("dock_space_label", "Give the DockSpace a nonempty label.");
+    std::map<std::string, DockPanel, std::less<>> by_key;
+    for (auto& panel : panels) {
+        if (panel.title.empty()) error("dock_space_panels", "Give every dock panel a nonempty title: " + panel.key);
+        const auto key = panel.key;
+        if (!by_key.emplace(key, std::move(panel)).second)
+            error("dock_space_panels", "Supply each dock panel once: " + key);
+    }
+    const auto listed = dock_panels(layout);
+    for (const auto& key : listed)
+        if (!by_key.contains(key)) error("dock_space_panels", "Supply a DockPanel for the layout panel " + key + ".");
+    for (const auto& [key, panel] : by_key)
+        if (std::find(listed.begin(), listed.end(), key) == listed.end())
+            error("dock_space_panels", "Place the dock panel " + key + " in the layout.");
+    if (props.indicator) {
+        const auto& box = *props.indicator;
+        if (!std::isfinite(box.origin.x) || !std::isfinite(box.origin.y) || !std::isfinite(box.size.width) ||
+            !std::isfinite(box.size.height) || box.size.width < 0 || box.size.height < 0)
+            error("dock_space_indicator", "Supply a finite dock indicator with a nonnegative size.");
+    }
+    if (!data->diagnostics.empty()) return Element(std::move(data));
+
+    auto tree = detail::Lowerer::dock_node(id, label, layout.root, by_key, props);
+    auto filled = std::make_shared<detail::ElementData>(*tree.data_);
+    filled->props.style.grow = 1.f;
+    filled->props.style.shrink = 1.f;
+    filled->props.style.min_height = 0.f;
+    data->children.push_back(Element(std::move(filled)));
+    if (props.indicator) {
+        const auto& box = *props.indicator;
+        data->children.push_back(Spacer({.id = id + "-indicator",
+                                         .style = {.width = Dimension::points(box.size.width),
+                                                   .height = Dimension::points(box.size.height),
+                                                   .border = Edges{2, 2, 2, 2},
+                                                   .grow = 0.f,
+                                                   .background = Color{.25f, .5f, .9f, .18f},
+                                                   .border_color = Color{.25f, .5f, .9f, .9f},
+                                                   .corner_radius = 6.f,
+                                                   .position = Position::absolute,
+                                                   .left = std::optional<float>{box.origin.x},
+                                                   .top = std::optional<float>{box.origin.y},
+                                                   .z_index = 1},
+                                         .source = props.node.source}));
+    }
+    data->props = std::move(props.node);
+    auto& style = data->props.style;
+    style.direction = FlexDirection::column;
+    style.align = Align::stretch;
+    style.gap = 0.f;
+    if (!style.overflow) style.overflow = Overflow::clip;
+    return Element(std::move(data));
 }
 
 Result<Presentation> Session::lower(const Element& element, const ValidationContext& context) {
