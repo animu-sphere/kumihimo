@@ -40,7 +40,7 @@ In UI JSON v1 a group carries no activate action, and no collection role, includ
 
 ```powershell
 cmake --build build --config Debug --target tessera_vector_input_tests tessera_inspector_hierarchy
-ctest --test-dir build -C Debug -R '^(vector_input|inspector_hierarchy)$' --output-on-failure --no-tests=error
+ctest --test-dir build -C Debug -R '^(vector_input|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 
 The [owner fixture](../../tests/input/vector_input_tests.cpp) covers two, three and four components, generated IDs and sources, equal component geometry and clipped fields, group and component semantics, reactive drafts, disabled vectors, Tab order and pointer targeting, UI/Semantic JSON, inspection/invariant targets, Replay v1/v2 and lowering/document/snapshot rejection.

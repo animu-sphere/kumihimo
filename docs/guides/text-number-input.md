@@ -59,7 +59,7 @@ By default the press must travel 3 logical units horizontally before it scrubs, 
 
 ```powershell
 cmake --build build --config Debug --target tessera_edit_input_tests tessera_number_drag_tests tessera_inspector_hierarchy
-ctest --test-dir build -C Debug -R '^(edit_input|number_drag|inspector_hierarchy)$' --output-on-failure --no-tests=error
+ctest --test-dir build -C Debug -R '^(edit_input|number_drag|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 
 The [scrubbing fixture](../../tests/input/number_drag_tests.cpp) covers targets, click versus threshold, truncated steps through each input's command, cancellation, replacement and rejection. The [owner fixture](../../tests/input/edit_input_tests.cpp) covers composition and generated IDs, NumberInput geometry, reactive draft and preedit values, semantics, disabled inputs, Tab and pointer targeting, the number grammar, canonical text and steps, UI/Semantic JSON, inspection/invariant targets, Replay v1/v2 and lowering/document/snapshot rejection.

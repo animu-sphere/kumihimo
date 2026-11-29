@@ -55,7 +55,7 @@ The helpers do no Unicode case folding, normalization, diacritic matching, token
 
 ```powershell
 cmake --build build --config Debug --target tessera_search_box_tests tessera_inspector_hierarchy
-ctest --test-dir build -C Debug -R '^(search_box|inspector_hierarchy)$' --output-on-failure --no-tests=error
+ctest --test-dir build -C Debug -R '^(search_box|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 
 The [owner fixture](../../tests/input/search_box_tests.cpp) covers generated IDs and sources, placeholder and clear-part presence for empty, nonempty, reactive and composing queries, field geometry, semantics, the Tab stop, pointer targets, disabled boxes, UI/Semantic JSON, inspection/invariant targets, Replay v1/v2, matching, list and tree filtering, lowering of filtered trees and lowering/document/snapshot rejection.

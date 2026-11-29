@@ -121,7 +121,17 @@ if(TESSERA_BUILD_EXAMPLES)
     tessera_add_check(viewport_toolbar tessera_viewport_toolbar smoke)
     tessera_add_check(external_texture_host tessera_external_texture smoke)
     tessera_add_check(grid_inspector tessera_grid_inspector smoke)
-    tessera_add_check(inspector_hierarchy tessera_inspector_hierarchy smoke)
+    # One process per window-free smoke case. inspector_hierarchy_smoke_cases fails when this list and the
+    # Inspector's case table disagree, so no case can drop out of CTest unnoticed.
+    set(TESSERA_INSPECTOR_SMOKE_CASES transition sections help notes placement toolbar menu-bar scale position
+        scrub history label reorder color-drop multiple-selection search check notice status-bar breadcrumb palette
+        dock visibility shadows purpose material color appearance gradient-card analytic-fill shadow-card stacking
+        inset-name outline edit-rejection composition clipboard cut workflow)
+    tessera_add_check(inspector_hierarchy_smoke_cases tessera_inspector_hierarchy smoke
+        --smoke-cases ${TESSERA_INSPECTOR_SMOKE_CASES})
+    foreach(smoke_case IN LISTS TESSERA_INSPECTOR_SMOKE_CASES)
+        tessera_add_check(inspector_hierarchy.${smoke_case} tessera_inspector_hierarchy smoke --smoke ${smoke_case})
+    endforeach()
     # Names match the Inspector's snapshot scenario table, which rejects unknown ones.
     foreach(scenario IN ITEMS initial edit-name ime search palette menu-bar submenu display material row-drag color-drag dock-drag docked tabbed check-collecting check check-done notices narrow)
         tessera_add_check(inspector_hierarchy_snapshot.${scenario} tessera_inspector_hierarchy smoke

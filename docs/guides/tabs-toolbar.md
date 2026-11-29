@@ -54,7 +54,7 @@ Replay plays normalized `Navigate`/`Activate` and semantic action steps through 
 
 ```powershell
 cmake --build build --config Debug --target tessera_tabs_tests tessera_toolbar_tests tessera_inspector_hierarchy
-ctest --test-dir build -C Debug -R '^(tabs|toolbar|inspector_hierarchy)$' --output-on-failure --no-tests=error
+ctest --test-dir build -C Debug -R '^(tabs|toolbar|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 
 The [Tabs fixture](../../tests/input/tabs_tests.cpp) covers composition, the selected indicator, semantics, disabled tabs and lists, UI/Semantic JSON, inspection/invariant targets, Replay v1/v2, Tab entry/exit through the panel, wrapping Left/Right with selection requests, Home/End, geometric Up/Down and lowering/document rejection. The [Toolbar fixture](../../tests/input/toolbar_tests.cpp) covers composition, semantics, codecs and Replay, single-stop entry that ignores checked toggles, wrapping movement without requests, disabled controls, own-action activation and rejection of collections, nested toolbars and toolbar actions.

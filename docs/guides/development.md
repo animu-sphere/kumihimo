@@ -64,7 +64,7 @@ The [copyable Settings starter](settings-starter.md#run-in-a-windows-window) als
 
 ## Hierarchy / Inspector reference application
 
-The [Inspector guide](inspector-hierarchy.md) owns the build/run commands and interaction scope for `tessera_inspector_hierarchy`. Its window-free `inspector_hierarchy` smoke checks the select/edit/return operation and shared inspection/semantic/replay outcomes. Windows `--native` reuses the Settings CPU host; the opt-in `inspector_hierarchy_native` CTest checks injected window messages in a desktop session. No engine or OpenUSD dependency is required.
+The [Inspector guide](inspector-hierarchy.md) owns the build/run commands and interaction scope for `tessera_inspector_hierarchy`. Its window-free `inspector_hierarchy.<case>` smokes check the select/edit/return operation and shared inspection/semantic/replay outcomes. Windows `--native` reuses the Settings CPU host; the opt-in `inspector_hierarchy_native` CTest checks injected window messages in a desktop session. No engine or OpenUSD dependency is required.
 
 ## Focused checks and timing
 

@@ -80,7 +80,7 @@ A Windows host receives F10 as `WM_SYSKEYDOWN`; translate it to `KeyDown{Key::f1
 
 ```powershell
 cmake --build build --config Debug --target tessera_menu_bar_tests tessera_inspector_hierarchy
-ctest --test-dir build -C Debug -R '^(menu_bar|inspector_hierarchy)$' --output-on-failure --no-tests=error
+ctest --test-dir build -C Debug -R '^(menu_bar|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 
 The [owner fixture](../../tests/input/menu_bar_tests.cpp) covers semantics of the bar, triggers and open menu, UI/Semantic JSON, inspection targets and invariants, Replay v1/v2 trigger movement and activation, trigger order, menu placement and width, the open style, paint and hit order, Toolbar-like trigger focus, F10 entry and exit, opening with Down, switching by Left/Right, hover and press, hover focus on commands, every dismissal and its focus, host closure returning to the origin or the trigger, Modal and removal dismissal, rejection of stale focus and out-of-order events, and authoring and document diagnostics. For submenus it covers the expanded item projection and its documents, placement beside the item and inside a narrow window, the arrow, topmost hits, opening, entering and closing from the keyboard at two levels, opening, closing and focus by hovering, presses, closing before vertical movement, closure to the origin, Tab, Modal and disabled-item dismissal, and path, depth and binding diagnostics.

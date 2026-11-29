@@ -39,7 +39,7 @@ Replay plays normalized activation and semantic action steps through the same di
 
 ```powershell
 cmake --build build --config Debug --target tessera_toggle_tests tessera_inspector_hierarchy
-ctest --test-dir build -C Debug -R '^(toggle|inspector_hierarchy)$' --output-on-failure --no-tests=error
+ctest --test-dir build -C Debug -R '^(toggle|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 
 The [owner fixture](../../tests/input/toggle_tests.cpp) covers composition, reactive and literal values, Switch thumb geometry and track color, semantics, disabled controls, keyboard and pointer activation on every Switch part, UI/Semantic JSON, inspection/invariant targets, Replay v1/v2 and lowering/document rejection.
