@@ -373,9 +373,10 @@ struct State {
     std::optional<std::string> drag_source;
     std::optional<Point> row_drag;
     std::optional<CollectionDropTarget> drop_target;
-    // Presentation of an active Display color drag: the pointer for the preview swatch and the
-    // Hierarchy item whose color a drop would replace.
+    // Presentation of an active Display color drag: the pointer for the preview swatch, every Hierarchy
+    // item a drop could recolor and the one under the pointer whose color a drop would replace.
     std::optional<Point> color_drag;
+    std::vector<std::string> color_targets;
     std::optional<std::string> color_drop;
     // The Hierarchy search query; view state, so it is never recorded in history. While its committed
     // text is not empty, the Hierarchy shows only matching rows and their ancestors.
@@ -809,10 +810,16 @@ StyleSheet appearance(const State& state) {
         sheet.rules.push_back({StyleSelector::of_id(id, {.hover = true}), {.background = Color{.9f, .94f, 1, 1}}});
         sheet.rules.push_back({StyleSelector::of_id(id, {.active = true}), {.background = Color{.8f, .87f, .98f, 1}}});
         // A focused row stacks above a raised selected neighbor, so its shadow never covers the focus ring.
-        sheet.rules.push_back({StyleSelector::of_id(std::move(id), {.focus = true}),
+        sheet.rules.push_back({StyleSelector::of_id(id, {.focus = true}),
                                {.border_color = Color{.2f, .4f, .85f, 1},
                                 .z_index = 2,
                                 .outline = Outline{1.5f, 1.f, {.2f, .4f, .85f, 1}, 4.f, 2.f}}});
+        // While a Display color is dragged, every row a drop could recolor shows a light blue border inside
+        // its box, and the row under the pointer adds a dashed ring outside it.
+        sheet.rules.push_back(
+            {StyleSelector::of_id(id, {.drop_target = true}), {.border_color = Color{.45f, .62f, .95f, 1}}});
+        sheet.rules.push_back({StyleSelector::of_id(std::move(id), {.drop_over = true}),
+                               {.outline = Outline{2.f, 0.f, {.2f, .4f, .85f, 1}, 4.f, 3.f}}});
     };
     for (const auto& item : state.items) row("hierarchy-item-" + item.id);
     // Position components share the control decoration; the Grid label column already names the vector.
@@ -862,10 +869,6 @@ StyleSheet appearance(const State& state) {
         sheet.rules.push_back({StyleSelector::of_id("hierarchy-item-" + state.drop_target->key),
                                {.box_shadow = BoxShadow{{0, edge}, 0, {.2f, .4f, .85f, 1}, true}}});
     }
-    if (state.color_drop)
-        // A dashed ring around the row whose Display color a drop would replace.
-        sheet.rules.push_back({StyleSelector::of_id("hierarchy-item-" + *state.color_drop),
-                               {.outline = Outline{2.f, 0.f, {.2f, .4f, .85f, 1}, 4.f, 3.f}}});
     for (const auto* split : dock_splits(state.dock)) {
         const auto id = split_id(split->key) + "-handle";
         sheet.rules.push_back({StyleSelector::of_id(id),
@@ -2593,14 +2596,16 @@ private:
         if (result.consumed) observe();
         return result.consumed;
     }
-    // The Display color swatch is a copy source while its panel is closed; every Hierarchy row accepts
-    // its color. Validity beyond the payload type, such as an unchanged color, is the host's.
+    // The Display color swatch is a copy source while its panel is closed. Every other Hierarchy row whose
+    // color differs accepts its color, so the dispatcher's accepting targets are the rows a drop changes.
     DragDropScope color_scope() const {
         DragDropScope scope;
         if (state.section == "display" && state.menu == OpenMenu::none)
             scope.sources.push_back({"display-color", std::string(color_payload), {.copy = true}});
+        const auto& shown = state.item();
         for (const auto& item : state.items)
-            scope.targets.push_back({"hierarchy-item-" + item.id, {std::string(color_payload)}, {.copy = true}});
+            if (item.id != shown.id && item.color != shown.color)
+                scope.targets.push_back({"hierarchy-item-" + item.id, {std::string(color_payload)}, {.copy = true}});
         return scope;
     }
     // Display color dragging by pointer. The press stays an ordinary trigger press until the drag
@@ -2613,6 +2618,7 @@ private:
         if (result.drop) {
             const auto target = color_drop(state, state.selected, result.drop);
             state.color_drag.reset();
+            state.color_targets.clear();
             state.color_drop.reset();
             if (target)
                 checked(copy_color(*target, state.selected, source));
@@ -2657,13 +2663,18 @@ private:
         refresh();
         return true;
     }
-    // Restages the view when the preview moves or the recolored row changes.
+    // Restages the view when the preview moves or the droppable or recolored rows change.
     bool present_color(const DragDropDispatchResult& result) {
         const bool active = result.source && !result.ended;
         const auto position = active ? result.position : std::nullopt;
         const auto target = active ? color_drop(state, state.selected, result.target) : std::nullopt;
-        if (state.color_drag == position && state.color_drop == target) return false;
+        std::vector<std::string> targets;
+        if (active)
+            for (const auto& over : result.targets)
+                if (auto key = color_drop(state, state.selected, over)) targets.push_back(std::move(*key));
+        if (state.color_drag == position && state.color_targets == targets && state.color_drop == target) return false;
         state.color_drag = position;
+        state.color_targets = std::move(targets);
         state.color_drop = target;
         refresh();
         return true;
@@ -2896,8 +2907,8 @@ private:
             }
         const auto target = take(candidate_focus.refresh(result.value->hit())).focused;
         auto candidate_pointer = pointer;
-        auto visuals =
-            prepare_visuals(*result.value, interaction(*result.value, candidate_pointer, target), candidate, text);
+        auto visuals = prepare_visuals(*result.value, interaction(*result.value, candidate, candidate_pointer, target),
+                                       candidate, text);
         if (!visuals) return {std::nullopt, std::move(visuals.diagnostics)};
         accept_visuals(*result.value, std::move(*visuals.value));
         return result;
@@ -2952,9 +2963,13 @@ private:
         observe();
         session.publish();
     }
-    InteractionState interaction(const View& candidate, PointerDispatcher& pointers,
+    InteractionState interaction(const View& candidate, const State& shown, PointerDispatcher& pointers,
                                  std::optional<NodeHandle> focused) const {
         InteractionState state;
+        // A Display color drag marks the rows a drop could recolor and the one under the pointer.
+        for (const auto& key : shown.color_targets)
+            if (const auto row = candidate.tree->find("hierarchy-item-" + key)) state.drop_targets.push_back(*row);
+        if (shown.color_drop) state.drop_over = candidate.tree->find("hierarchy-item-" + *shown.color_drop);
         for (const auto& pointer : take(pointers.refresh(candidate.hit())).pointers) {
             if (pointer.hovered) state.hovered.push_back(*pointer.hovered);
             if (pointer.active) state.active.push_back(*pointer.active);
@@ -2969,9 +2984,9 @@ private:
         return state;
     }
     void observe() {
-        accept_visuals(view,
-                       take(prepare_visuals(view, interaction(view, pointer, take(focus.refresh(view.hit())).focused),
-                                            state, text)));
+        accept_visuals(
+            view, take(prepare_visuals(view, interaction(view, state, pointer, take(focus.refresh(view.hit())).focused),
+                                       state, text)));
     }
     int amount_at(Point point) const {
         const auto& track = view.box("amount-track").border_box;
@@ -4843,6 +4858,28 @@ void color_drop_smoke() {
     const auto ring = [&](const char* id) {
         return app.view.styles[app.view.tree->find(std::string("hierarchy-item-") + id)->index].outline;
     };
+    // The rows showing the droppable border, in Hierarchy order.
+    const auto droppable = [&] {
+        std::vector<std::string> rows;
+        for (const auto& item : app.state.items)
+            if (app.view.styles[app.view.tree->find("hierarchy-item-" + item.id)->index].border_color ==
+                Color{.45f, .62f, .95f, 1})
+                rows.push_back(item.id);
+        return rows;
+    };
+    // Every item with a visible row but the named ones, in Hierarchy order; rows scrolled out of the
+    // Hierarchy cannot take a drop, so they are not droppable.
+    const auto except = [&](std::initializer_list<std::string_view> skipped) {
+        std::vector<std::string> rows;
+        for (const auto& item : app.state.items) {
+            const auto& box = app.view.box("hierarchy-item-" + item.id);
+            const auto visible = box.clip ? intersect(box.border_box, *box.clip) : box.border_box;
+            if (visible.size.width > 0 && visible.size.height > 0 &&
+                std::find(skipped.begin(), skipped.end(), item.id) == skipped.end())
+                rows.push_back(item.id);
+        }
+        return rows;
+    };
     const auto preview = [&]() -> std::optional<Point> {
         if (!app.view.tree->find("color-drag-preview")) return {};
         return app.view.box("color-drag-preview").border_box.origin;
@@ -4871,23 +4908,31 @@ void color_drop_smoke() {
                 ring("light")->dash_length > 0 && preview() == Point{row("light").x + 14, row("light").y + 14} &&
                 app.executions == executions && app.state.menu == OpenMenu::none,
             "Dragging must show the preview beside the pointer and ring the target without a command");
+    require(droppable() == except({"cube"}) && droppable().size() < app.state.items.size() - 1 &&
+                app.state.color_targets == droppable() && !ring("sphere") && !ring("scene"),
+            "Every row a drop could recolor must show the droppable border, and only the target under the "
+            "pointer the ring");
     const auto preview_style = app.view.styles[app.view.tree->find("color-drag-preview")->index];
     const auto under = take(hit_test(app.view.hit(), Point{preview()->x + 10, preview()->y + 10})).target;
     require(preview_style.background == to_color(tinted) && under != app.view.tree->find("color-drag-preview"),
             "The preview must show the dragged color without taking pointer input");
     input(PointerMove{{1}, row("cube")});
-    require(app.dragging_color() && !app.state.color_drop && !ring("cube") && !ring("light") && preview(),
-            "The shown item's own row would change nothing and must show no ring");
+    require(app.dragging_color() && !app.state.color_drop && !ring("cube") && !ring("light") && preview() &&
+                droppable() == except({"cube"}),
+            "The shown item's own row would change nothing and must show no ring or droppable border");
     input(PointerMove{{1}, app.view.center("dock-stack-right-list")});
-    require(!app.state.color_drop && preview(), "Positions outside the Hierarchy must show no ring");
+    require(!app.state.color_drop && preview() && droppable() == except({"cube"}),
+            "Positions outside the Hierarchy must show no ring but keep the droppable rows");
     input(PointerMove{{1}, row("sphere"), {.shift = true}});
-    require(!app.state.color_drop, "Shift requests a move, which a Display color drop does not offer");
+    require(!app.state.color_drop && droppable().empty(),
+            "Shift requests a move, which a Display color drop does not offer, so no row is droppable");
     input(PointerMove{{1}, row("sphere"), {.control = true}});
-    require(app.state.color_drop == "sphere", "Control requests the copy a Display color drop offers");
+    require(app.state.color_drop == "sphere" && droppable() == except({"cube"}),
+            "Control requests the copy a Display color drop offers");
     input(PointerMove{{1}, row("light")});
     input(PointerUp{{1}, row("light")});
     require(color("light") == tinted && color("sphere") == default_color && app.executions == executions + 1 &&
-                !app.dragging_color() && !app.state.color_drop && !preview() && !ring("light") &&
+                !app.dragging_color() && !app.state.color_drop && !preview() && !ring("light") && droppable().empty() &&
                 app.state.menu == OpenMenu::none && app.state.selected == "cube" &&
                 app.state.selection.keys == std::vector<std::string>{"cube"},
             "A drop must copy the color once, keep the selection and leave the panel closed");
@@ -4899,9 +4944,11 @@ void color_drop_smoke() {
     executions = app.executions;
     input(PointerDown{{1}, swatch()});
     input(PointerMove{{1}, row("sphere")});
+    require(droppable() == except({"cube", "light"}), "A row that already has the dragged color must not be droppable");
     input(KeyDown{Key::escape}, CommandSource::keyboard);
-    require(!app.dragging_color() && !app.state.color_drop && !preview() && app.executions == executions,
-            "Escape must cancel without a command");
+    require(!app.dragging_color() && !app.state.color_drop && !preview() && app.executions == executions &&
+                droppable().empty(),
+            "Escape must cancel without a command and remove the droppable borders");
     input(PointerUp{{1}, row("sphere")});
     require(app.executions == executions && app.state.menu == OpenMenu::none && color("sphere") == default_color,
             "The release after cancellation must neither copy nor open the panel");

@@ -178,6 +178,49 @@ void targets() {
           "Invalid positions, sources and scopes must reject");
 }
 
+std::vector<std::string> ids(const std::vector<DragOver>& targets) {
+    std::vector<std::string> result;
+    for (const auto& target : targets) result.push_back(target.target);
+    return result;
+}
+bool lists(const std::vector<DragOver>& targets, std::string_view id) {
+    return std::any_of(targets.begin(), targets.end(), [&](const DragOver& target) { return target.target == id; });
+}
+
+void reachable() {
+    Fixture f;
+    f.build();
+    constexpr Modifiers control{.control = true}, both{.shift = true, .control = true};
+    const auto file = [&](Modifiers modifiers = {}) {
+        return take(drop_targets(f.hit(), f.scope, f.source("file"), modifiers));
+    };
+    check(file() == std::vector{over("panel", DragOperation::move), over("inner", DragOperation::link)},
+          "Every accepting target must be listed in tree order with the operation it would perform");
+    check(file(control) == std::vector{over("panel", DragOperation::copy)} &&
+              file(both) == std::vector{over("inner", DragOperation::link)},
+          "Modifiers must select which targets accept");
+    const auto colors = take(drop_targets(f.hit(), f.scope, f.source("swatch")));
+    check(!colors.empty() && colors.front() == over("panel", DragOperation::copy) && lists(colors, "list-item-x0") &&
+              !lists(colors, "inner") && !lists(colors, "off") && !lists(colors, "absent"),
+          "Rejecting, disabled and absent targets must not be listed");
+    std::size_t shown = 0;
+    const auto list = f.box("list");
+    for (int i = 0; i < 6; ++i) {
+        const auto id = "list-item-x" + std::to_string(i);
+        const bool visible = f.box(id).origin.y < list.origin.y + list.size.height;
+        check(lists(colors, id) == visible, "Only rows with a visible part must be listed");
+        shown += visible;
+    }
+    check(shown > 0 && shown < 6 && colors.size() == shown + 1, "The fixture must clip some rows");
+    check(take(drop_targets(f.hit(), {}, f.source("swatch"))).empty(), "An empty scope must list no targets");
+    check(has(drop_targets(f.hit(), f.scope, DragSource{"s", "bad", copy}).diagnostics, "invalid_drag_type",
+              "/source/type") &&
+              has(drop_targets(f.hit(), DragDropScope{{}, {{"", {color}, copy}}}, f.source("swatch")).diagnostics,
+                  "invalid_identifier", "/targets/0/id") &&
+              !drop_targets({}, f.scope, f.source("swatch")),
+          "Invalid sources, scopes and snapshots must reject");
+}
+
 void click() {
     Fixture f;
     f.build();
@@ -187,7 +230,7 @@ void click() {
     check(!result.consumed && drag.pressed() && !drag.dragging() && !drag.source(),
           "A source press must be observed, not consumed");
     result = take(drag.dispatch(f.hit(), f.scope, move({swatch.x + 2, swatch.y + 2})));
-    check(!result.consumed && !result.started && !result.target && !result.source,
+    check(!result.consumed && !result.started && !result.target && !result.source && result.targets.empty(),
           "Travel below the threshold must not drag");
     result = take(drag.dispatch(f.hit(), f.scope, up({swatch.x + 2, swatch.y + 2})));
     check(!result.consumed && !result.ended && !result.drop && !drag.pressed(),
@@ -216,9 +259,12 @@ void dragging() {
               result.target == over("inner", DragOperation::link) && drag.dragging() &&
               drag.source() == f.source("file"),
           "Crossing the threshold must start a drag and report the accepting target");
+    check(result.targets == take(drop_targets(f.hit(), f.scope, f.source("file"))),
+          "A drag must report every accepting target");
     result = take(drag.dispatch(f.hit(), f.scope, move(f.at("inner"), {.control = true})));
-    check(result.consumed && !result.started && result.target == over("panel", DragOperation::copy),
-          "Changing modifiers on a move must change the operation and target");
+    check(result.consumed && !result.started && result.target == over("panel", DragOperation::copy) &&
+              result.targets == std::vector{over("panel", DragOperation::copy)},
+          "Changing modifiers on a move must change the operation, target and accepting targets");
     check(!take(drag.dispatch(f.hit(), f.scope, move(f.at("plain"), {}, 2))).consumed &&
               !take(drag.dispatch(f.hit(), f.scope, down(f.at("plain"), 2))).consumed &&
               !take(drag.dispatch(f.hit(), f.scope, down(f.at("plain"), 1, PointerButton::secondary))).consumed &&
@@ -226,10 +272,13 @@ void dragging() {
               !take(drag.dispatch(f.hit(), f.scope, event(Scroll{f.at("list"), {0, 4}}))).consumed && drag.dragging(),
           "Other pointers, secondary buttons, key releases and wheel input must pass through");
     result = take(drag.dispatch(f.hit(), f.scope, move(f.at("plain"))));
-    check(result.consumed && !result.target && result.source, "Leaving every target must clear the target");
+    check(result.consumed && !result.target && result.source &&
+              ids(result.targets) == std::vector<std::string>{"panel", "inner"},
+          "Leaving every target must clear the target but keep the accepting targets");
     result = take(drag.dispatch(f.hit(), f.scope, up(f.at("panel", .5f, .9f), {.control = true})));
     check(result.consumed && result.ended && !result.canceled && result.drop == over("panel", DragOperation::copy) &&
-              !result.target && !result.position && result.source == f.source("file") && !drag.pressed(),
+              !result.target && result.targets.empty() && !result.position && result.source == f.source("file") &&
+              !drag.pressed(),
           "The release must drop on its own target with its own modifiers");
 
     (void)take(drag.dispatch(f.hit(), f.scope, down(f.at("swatch"))));
@@ -255,7 +304,7 @@ void cancellation() {
     for (auto cancel : {event(KeyDown{Key::escape}), event(Cancel{})}) {
         start();
         const auto result = take(drag.dispatch(f.hit(), f.scope, cancel));
-        check(result.consumed && result.ended && result.canceled && !result.drop &&
+        check(result.consumed && result.ended && result.canceled && !result.drop && result.targets.empty() &&
                   result.source == f.source("swatch") && !drag.pressed(),
               "Escape and Cancel must cancel a drag");
         check(!take(drag.dispatch(f.hit(), f.scope, up(f.at("panel")))).consumed,
@@ -289,16 +338,18 @@ void replacement() {
     DragDropDispatcher drag;
     (void)take(drag.dispatch(f.hit(), f.scope, down(f.at("swatch"))));
     const auto position = f.at("list-item-x1", .5f, .2f);
-    (void)take(drag.dispatch(f.hit(), f.scope, move(position)));
+    const auto before = take(drag.dispatch(f.hit(), f.scope, move(position))).targets;
     f.scroll = f.box("list-item-x1").origin.y - f.box("list-item-x0").origin.y;
     f.build();
     auto result = take(drag.refresh(f.hit(), f.scope));
     check(!result.ended && result.source == f.source("swatch") && result.position == position &&
-              result.target == over("list-item-x2", DragOperation::copy),
-          "Refresh must recompute the target at the last position after scrolling");
+              result.target == over("list-item-x2", DragOperation::copy) &&
+              result.targets == take(drop_targets(f.hit(), f.scope, f.source("swatch"))) && result.targets != before,
+          "Refresh must recompute the target and accepting targets after scrolling");
     f.scope.targets.erase(f.scope.targets.begin() + 6);
     result = take(drag.refresh(f.hit(), f.scope));
-    check(!result.ended && !result.target, "A target leaving the scope must stop accepting");
+    check(!result.ended && !result.target && !lists(result.targets, "list-item-x2"),
+          "A target leaving the scope must stop accepting");
     auto narrowed = f.scope;
     narrowed.sources[0].operations = {.move = true, .copy = true};
     result = take(drag.refresh(f.hit(), narrowed));
@@ -351,6 +402,7 @@ int main() {
         operations();
         validation();
         targets();
+        reachable();
         click();
         dragging();
         cancellation();

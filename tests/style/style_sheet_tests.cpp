@@ -327,6 +327,48 @@ void test_states() {
     check(resolve(*tree, sheet, {{a_label}, {a}, a}).styles == styles.styles, "Repeated resolution differed");
 }
 
+void test_drop_states() {
+    const auto tree = menu();
+    using S = tessera::StyleSelector;
+    const auto a = *tree->find("a"), b = *tree->find("b"), panel = *tree->find("panel");
+    tessera::StyleDeclarations droppable, over, hovered;
+    droppable.border_color = blue;
+    over.background = green;
+    hovered.background = red;
+    const tessera::StyleSheet sheet{{
+        {S::of_type(tessera::NodeKind::box, {.drop_target = true}), droppable},
+        {S::of_type(tessera::NodeKind::box, {.hover = true}), hovered},
+        {S::of_type(tessera::NodeKind::box, {.drop_over = true}), over},
+    }};
+
+    // Drop targets match on the node only; the target under the pointer also matches drop_target.
+    const auto styles = resolve(*tree, sheet, {.drop_targets = {panel}, .drop_over = a});
+    check(styles["panel"].border_color == blue && styles["a"].border_color == blue &&
+              styles["root"].border_color == tessera::Color{} && styles["a-label"].border_color == tessera::Color{},
+          "Drop targets did not match their own nodes only");
+    check(styles["a"].background == green && styles["panel"].background == tessera::Color{},
+          "drop_over did not match the target under the pointer only");
+    check(resolve(*tree, sheet, {.hovered = {a}, .drop_over = a})["a"].background == green,
+          "A later drop_over rule did not replace an earlier hover rule");
+    const tessera::StyleSheet both{{{S::of_id("a", {.drop_target = true, .drop_over = true}), droppable}}};
+    check(resolve(*tree, both, {.drop_over = a})["a"].border_color == blue &&
+              resolve(*tree, both, {.drop_targets = {a}})["a"].border_color == tessera::Color{},
+          "A rule requiring both drop states matched a target that is not under the pointer");
+    const auto disabled = resolve(*tree, sheet, {.drop_targets = {b}, .drop_over = b});
+    check(disabled["b"].border_color == tessera::Color{} && disabled["b"].background == tessera::Color{},
+          "A disabled node matched a drop state");
+    check(resolve(*tree, sheet)["a"].border_color == tessera::Color{} &&
+              resolve(*tree, sheet)["panel"].background == tessera::Color{},
+          "Drop states matched without a drag");
+
+    const auto other = menu();
+    auto rejected = tessera::resolve_styles(
+        {tree.get(), &sheet, {.drop_targets = {a, *other->find("a")}, .drop_over = tessera::NodeHandle{a.tree, 99}}});
+    check(!rejected && has(rejected.diagnostics, "stale_target", "/state/drop_targets/1") &&
+              has(rejected.diagnostics, "stale_target", "/state/drop_over"),
+          "Stale drop state handles were accepted");
+}
+
 void test_overrides() {
     const auto tree = menu();
     using S = tessera::StyleSelector;
@@ -457,6 +499,7 @@ int main() {
         test_custom_shapes();
         test_inheritance();
         test_states();
+        test_drop_states();
         test_overrides();
         test_diagnostics();
         test_placement_declarations();
