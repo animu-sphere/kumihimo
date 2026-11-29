@@ -1,5 +1,6 @@
 #include <tessera/ui/authoring.hpp>
 #include <tessera/ui/property_reflection.hpp>
+#include <tessera/ui/property_metadata.hpp>
 #include <tessera/commands/execution.hpp>
 #include <tessera/commands/palette.hpp>
 #include <tessera/input/collection_drag.hpp>
@@ -360,12 +361,17 @@ struct State {
     std::set<std::string, std::less<>> help_open{"items"}; // Expanded help topics; shared by every item.
     // The docked panels' arrangement: view state, so moving and resizing panels record no history.
     DockLayout dock = default_dock();
-    // Presentation of an active panel tab drag: where a drop would put the panel.
+    // Presentation of an active panel tab drag: the dragged panel and the pointer for its preview,
+    // and where a drop would put the panel.
+    std::optional<std::string> dock_panel;
+    std::optional<Point> dock_drag;
     std::optional<DockDropTarget> dock_drop;
     OpenMenu menu = OpenMenu::none;
     Point position;
-    // Presentation of an active Hierarchy drag: the dimmed source row and a valid insertion point.
+    // Presentation of an active Hierarchy drag: the dimmed source row, the pointer for its preview and
+    // a valid insertion point.
     std::optional<std::string> drag_source;
+    std::optional<Point> row_drag;
     std::optional<CollectionDropTarget> drop_target;
     // Presentation of an active Display color drag: the pointer for the preview swatch and the
     // Hierarchy item whose color a drop would replace.
@@ -956,6 +962,46 @@ StyleSheet appearance(const State& state) {
 // The command palette's rows and detail line. A row is disabled while its command is, or when it
 // needs arguments the palette does not collect; the detail names the active command's description or
 // why it cannot run.
+// A chip naming a dragged Hierarchy row or panel tab, like the row or tab lifted off the window.
+ui::Element drag_chip(std::string id, Point pointer, std::string name) {
+    auto label = ui::Text(std::move(name), {.id = id + "-label"});
+    return ui::DragPreview(pointer, {std::move(label)},
+                           {.node = {.id = std::move(id),
+                                     .style = {.overflow = Overflow::clip,
+                                               .max_width = 220.f,
+                                               .border = Edges{1, 1, 1, 1},
+                                               .padding = Edges{4, 10, 4, 10},
+                                               .background = Color{1, 1, 1, .94f},
+                                               .border_color = Color{.55f, .68f, .92f, 1},
+                                               .corner_radius = 6.f,
+                                               .text = {.size = 13.f},
+                                               .color = Color{.16f, .22f, .34f, 1},
+                                               .box_shadow = BoxShadow{{0, 4}, 10, {.12f, .22f, .46f, .3f}}}}});
+}
+// The preview of the active drag, if any. Only one drag is active at a time.
+std::optional<ui::Element> drag_preview(const State& state, const Item& shown) {
+    if (state.row_drag && state.drag_source) {
+        const auto item = std::find_if(state.items.begin(), state.items.end(),
+                                       [&](const Item& entry) { return entry.id == *state.drag_source; });
+        if (item != state.items.end()) return drag_chip("hierarchy-drag-preview", *state.row_drag, item->name.text);
+    }
+    if (state.dock_drag && state.dock_panel) {
+        const auto title = std::find_if(panel_titles.begin(), panel_titles.end(),
+                                        [&](const auto& entry) { return entry.first == *state.dock_panel; });
+        if (title != panel_titles.end()) return drag_chip("dock-drag-preview", *state.dock_drag, title->second);
+    }
+    if (state.color_drag)
+        return ui::DragPreview(*state.color_drag, {},
+                               {.node = {.id = "color-drag-preview",
+                                         .style = {.width = Dimension::points(20),
+                                                   .height = Dimension::points(20),
+                                                   .border = Edges{2, 2, 2, 2},
+                                                   .background = to_color(shown.color),
+                                                   .border_color = Color{1, 1, 1, 1},
+                                                   .corner_radius = 6.f,
+                                                   .box_shadow = BoxShadow{{0, 2}, 6, {.12f, .22f, .46f, .35f}}}}});
+    return std::nullopt;
+}
 ui::Element Palette(const State& state, const CommandSnapshot& commands) {
     const auto shown = palette_view(state, commands);
     std::vector<ui::CommandPaletteItem> items;
@@ -1133,22 +1179,10 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
                        .vertical_limits = stacked_limits,
                        .resize_action = "dock.resize",
                        .indicator = state.dock_drop ? std::optional{state.dock_drop->indicator} : std::nullopt})};
-    // A dragged Display color follows the pointer as a small swatch beside it, out of its way;
-    // it is ordinary content, so root popups still follow it.
-    if (state.color_drag)
-        content.push_back(ui::Spacer({.id = "color-drag-preview",
-                                      .style = {.width = Dimension::points(20),
-                                                .height = Dimension::points(20),
-                                                .border = Edges{2, 2, 2, 2},
-                                                .grow = 0.f,
-                                                .background = to_color(item.color),
-                                                .border_color = Color{1, 1, 1, 1},
-                                                .corner_radius = 6.f,
-                                                .position = Position::absolute,
-                                                .left = std::optional<float>{state.color_drag->x + 14},
-                                                .top = std::optional<float>{state.color_drag->y + 14},
-                                                .box_shadow = BoxShadow{{0, 2}, 6, {.12f, .22f, .46f, .35f}}}}));
     for (auto& layer : layers) content.push_back(std::move(layer));
+    // The active drag's preview follows the pointer beside it, out of the way of the targets, and above
+    // the popups: a dragged Hierarchy row or panel tab shows its name, a dragged Display color a swatch.
+    if (auto preview = drag_preview(state, item)) content.push_back(std::move(*preview));
     // The palette is the root's only Modal, after every popup.
     content.push_back(Palette(state, snapshot));
     return ui::Column(std::move(content), {.id = "application",
@@ -2178,6 +2212,16 @@ public:
         return view.inspection.semantics.nodes[*semantic];
     }
     std::string observed_name(std::string id) const { return observed(std::move(id)).name; }
+    // Whether the displayed node `id` is presentation only, without a semantic entry.
+    bool unobserved(std::string id) const {
+        const auto target = take(resolve_target(view.inspection, AuthorIdTarget{std::move(id)}));
+        return !view.inspection.elements[target.index].semantic.has_value();
+    }
+    // The text of the Text node `id`.
+    std::string text_of(std::string_view id) const {
+        const auto& properties = view.tree->get(*view.tree->find(id))->properties;
+        return std::get<std::string>(properties.find(property_names::text)->second);
+    }
     std::optional<bool> observed_checked(std::string id) const { return observed(std::move(id)).selected; }
     std::string observed_value(std::string id) const { return observed(std::move(id)).value.value_or(""); }
     ReplayReload recorded_view() const { return {view.tree->document(), view.styles}; }
@@ -2537,13 +2581,14 @@ private:
             const auto item = *result.source;
             const auto target = *result.drop;
             state.drag_source.reset();
+            state.row_drag.reset();
             state.drop_target.reset();
             if (move_index(state, item, target))
                 checked(move(item, target, source));
             else
                 refresh();
         } else {
-            present_drag(result.ended ? std::nullopt : result.source, result.ended ? std::nullopt : result.target);
+            present_drag(result.ended ? CollectionDragDispatchResult{} : result);
         }
         if (result.consumed) observe();
         return result.consumed;
@@ -2589,18 +2634,25 @@ private:
         if (result.drop && result.panel) {
             const auto panel = *result.panel;
             const auto drop = *result.drop;
+            state.dock_panel.reset();
+            state.dock_drag.reset();
             state.dock_drop.reset();
             checked(dock(panel, drop.stack, drop.placement, source));
         } else {
-            present_dock(result.ended ? std::nullopt : result.target);
+            present_dock(result.ended ? DockDragDispatchResult{} : result);
         }
         if (result.consumed) observe();
         return result.consumed;
     }
-    // Restages the view when the panel drop preview changes.
-    bool present_dock(std::optional<DockDropTarget> target) {
-        if (!dock_drag.dragging()) target.reset();
-        if (state.dock_drop == target) return false;
+    // Restages the view when the dragged panel's preview moves or the drop target changes.
+    bool present_dock(const DockDragDispatchResult& result) {
+        const bool active = dock_drag.dragging() && result.panel && result.position;
+        auto panel = active ? result.panel : std::nullopt;
+        auto position = active ? result.position : std::nullopt;
+        auto target = active ? result.target : std::nullopt;
+        if (state.dock_panel == panel && state.dock_drag == position && state.dock_drop == target) return false;
+        state.dock_panel = std::move(panel);
+        state.dock_drag = position;
         state.dock_drop = std::move(target);
         refresh();
         return true;
@@ -2617,10 +2669,14 @@ private:
         return true;
     }
     // Restages the view when the drag presentation changes; only valid moves show an insertion point.
-    bool present_drag(std::optional<std::string> source, std::optional<CollectionDropTarget> target) {
-        if (!source || (target && !move_index(state, *source, *target))) target.reset();
-        if (state.drag_source == source && state.drop_target == target) return false;
+    bool present_drag(const CollectionDragDispatchResult& result) {
+        auto source = result.position ? result.source : std::nullopt;
+        auto position = source ? result.position : std::nullopt;
+        auto target = source ? result.target : std::nullopt;
+        if (target && !move_index(state, *source, *target)) target.reset();
+        if (state.drag_source == source && state.row_drag == position && state.drop_target == target) return false;
         state.drag_source = std::move(source);
+        state.row_drag = position;
         state.drop_target = std::move(target);
         refresh();
         return true;
@@ -2889,10 +2945,10 @@ private:
         }
         // Scrolling or replacement can move the insertion point under a stationary pointer.
         const auto reordered = take(hierarchy_drag.refresh(view.hit()));
-        if (present_drag(reordered.source, reordered.target)) return;
+        if (present_drag(reordered)) return;
         if (present_color(take(color_drag.refresh(view.hit(), color_scope())))) return;
         const auto docked = take(dock_drag.refresh(view.hit(), state.dock));
-        if (present_dock(docked.ended ? std::nullopt : docked.target)) return;
+        if (present_dock(docked.ended ? DockDragDispatchResult{} : docked)) return;
         observe();
         session.publish();
     }
@@ -4639,6 +4695,17 @@ void reorder_smoke() {
                 style("light").box_shadow->offset.y < 0 && app.executions == executions,
             "Dragging must dim the source and mark the insertion point without a command");
     {
+        const auto pointer = row("light", .8f);
+        const auto chip = app.view.box("hierarchy-drag-preview").border_box;
+        const auto under = take(hit_test(app.view.hit(), {chip.origin.x + 4, chip.origin.y + 4})).target;
+        require(chip.origin == Point{pointer.x + 14, pointer.y + 14} &&
+                    app.text_of("hierarchy-drag-preview-label") == "Cube" &&
+                    under != app.view.tree->find("hierarchy-drag-preview") &&
+                    under != app.view.tree->find("hierarchy-drag-preview-label") &&
+                    app.unobserved("hierarchy-drag-preview") && app.unobserved("hierarchy-drag-preview-label"),
+                "The dragged row's name must follow the pointer without pointer input or a semantic entry");
+    }
+    {
         // The dimmed row is one layer holding its own commands at full strength, so its opaque selected fill
         // hides its elevation shadow; per-command alpha would let the shadow show through the fill.
         const auto& commands = app.view.paint.commands;
@@ -4691,8 +4758,10 @@ void reorder_smoke() {
     }
     input(PointerMove{{1}, row("camera", .2f)});
     require(app.state.drop_target == CollectionDropTarget{"camera", DropPlacement::before} &&
-                !style("light").box_shadow && style("camera").box_shadow->offset.y > 0,
-            "The insertion point must follow the pointer");
+                !style("light").box_shadow && style("camera").box_shadow->offset.y > 0 &&
+                app.view.box("hierarchy-drag-preview").border_box.origin ==
+                    Point{row("camera", .2f).x + 14, row("camera", .2f).y + 14},
+            "The insertion point and the preview must follow the pointer");
     input(PointerMove{{1}, row("cube", .8f)});
     require(app.state.drag_source == "cube" && !app.state.drop_target,
             "A position that would not move the item must show no insertion point");
@@ -4701,7 +4770,7 @@ void reorder_smoke() {
     require(order() == std::vector<std::string>{"sphere", "light", "cube", "camera"} &&
                 app.executions == executions + 1 && app.state.selected == "cube" && app.state.item() == cube &&
                 !app.state.drag_source && !app.state.drop_target && style("cube").opacity == 1 &&
-                style("cube").composition == Composition::direct &&
+                !app.view.tree->find("hierarchy-drag-preview") && style("cube").composition == Composition::direct &&
                 std::none_of(app.view.paint.commands.begin(), app.view.paint.commands.end(),
                              [](const DrawCommand& c) { return std::holds_alternative<PushLayer>(c); }) &&
                 above("light", "cube") && above("cube", "camera"),
@@ -4713,8 +4782,9 @@ void reorder_smoke() {
     require(app.state.drop_target == CollectionDropTarget{"scene", DropPlacement::after},
             "Below the Scene row must be the first child position");
     input(KeyDown{Key::escape}, CommandSource::keyboard);
-    require(!app.reordering() && !app.state.drag_source && order()[0] == "sphere" && app.executions == executions,
-            "Escape must cancel without moving");
+    require(!app.reordering() && !app.state.drag_source && order()[0] == "sphere" && app.executions == executions &&
+                !app.view.tree->find("hierarchy-drag-preview"),
+            "Escape must cancel without moving and remove the preview");
     input(PointerUp{{1}, row("scene", .9f)});
     require(app.executions == executions && app.state.selected == "cube",
             "The release after cancellation must neither move nor select");
@@ -5992,6 +6062,11 @@ void dock_smoke() {
     require(app.docking() && app.state.dock_drop && app.state.dock_drop->placement == DockPlacement::center &&
                 shows("dock-indicator") && app.executions == executions + 1,
             "The middle of the Hierarchy must preview joining its tabs without a command");
+    require(app.view.box("dock-drag-preview").border_box.origin == Point{middle.x + 14, middle.y + 14} &&
+                app.text_of("dock-drag-preview-label") == "Inspector" && app.unobserved("dock-drag-preview") &&
+                take(hit_test(app.view.hit(), {middle.x + 18, middle.y + 18})).target !=
+                    app.view.tree->find("dock-drag-preview-label"),
+            "The dragged tab's title must follow the pointer without pointer input or a semantic entry");
     input(PointerMove{{1}, below});
     const auto preview = app.view.box("dock-indicator").border_box;
     require(app.state.dock_drop->placement == DockPlacement::bottom && app.state.dock_drop->stack == "left" &&
@@ -6000,9 +6075,17 @@ void dock_smoke() {
             "Near the bottom the preview must cover the lower half");
     require(take(hit_test(app.view.hit(), below)).target != app.view.tree->find("dock-indicator"),
             "The preview must not take pointer input");
+    {
+        // Below the pointer the chip would leave the window, so it flips above it.
+        const auto chip = app.view.box("dock-drag-preview").border_box;
+        const auto bounds = app.view.box("application").content_box();
+        require(below.y + 14 + chip.size.height > bounds.origin.y + bounds.size.height &&
+                    chip.origin == Point{below.x + 14, below.y - 14 - chip.size.height},
+                "Near the window's bottom edge the tab preview must flip above the pointer");
+    }
     input(PointerUp{{1}, below});
-    require(!app.docking() && !app.state.dock_drop && !shows("dock-indicator") && app.executions == executions + 2 &&
-                !shows("dock-stack-right") && shows("dock-split-split-1-handle") &&
+    require(!app.docking() && !app.state.dock_drop && !shows("dock-indicator") && !shows("dock-drag-preview") &&
+                app.executions == executions + 2 && !shows("dock-stack-right") && shows("dock-split-split-1-handle") &&
                 app.state.dock.root.axis == DockAxis::vertical &&
                 dock_panels(app.state.dock) == std::vector<std::string>{"hierarchy", "inspector"},
             "A drop must move the Inspector below the Hierarchy with one command");
@@ -6036,7 +6119,8 @@ void dock_smoke() {
     input(PointerMove{{1}, app.view.center("dock-stack-left")});
     require(app.state.dock_drop.has_value(), "Dragging over the Hierarchy must preview");
     input(KeyDown{Key::escape}, CommandSource::keyboard);
-    require(!app.docking() && !app.state.dock_drop && app.executions == moving, "Escape must cancel without a command");
+    require(!app.docking() && !app.state.dock_drop && !shows("dock-drag-preview") && app.executions == moving,
+            "Escape must cancel without a command and remove the preview");
     input(PointerUp{{1}, app.view.center("dock-stack-left")});
     require(app.executions == moving && app.state.dock.root.panes[1].panels == std::vector<std::string>{"inspector"},
             "The release after Escape must neither move nor show a panel");
@@ -6365,6 +6449,14 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
      }},
     {"display", "Display section tab with the Visibility choices",
      [](App& app, SnapshotRecorder&) { app.action("sections-tab-display"); }},
+    {"row-drag", "Cube's row dragged and held over the lower half of the Light row, with its name beside the pointer",
+     [](App& app, SnapshotRecorder& recorder) {
+         const auto light = app.view.box("hierarchy-item-light").border_box;
+         recorder.input(PointerDown{{1}, app.view.reachable("hierarchy-item-cube")}, CommandSource::pointer);
+         recorder.input(
+             PointerMove{{1}, {light.origin.x + light.size.width / 2, light.origin.y + light.size.height * .8f}},
+             CommandSource::pointer);
+     }},
     {"color-drag", "Cube's tinted Display color dragged from its swatch and held over the Light row",
      [](App& app, SnapshotRecorder& recorder) {
          app.action("sections-tab-display");

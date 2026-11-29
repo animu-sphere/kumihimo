@@ -187,6 +187,7 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
     std::map<const UiNode*, double> item_positions;
     std::size_t count = 0;
     std::size_t toolbars = 0; // Toolbar ancestors of the visited node.
+    std::size_t previews = 0; // Drag previews holding the visited node, including itself.
     // Checks one node and returns whether it is a toolbar. It runs in its own frame, which returns before
     // visit() descends, so deep documents stay within the stack in unoptimized builds.
     const auto check_node = [&](const UiNode& node, const std::string& path, std::size_t depth,
@@ -278,6 +279,42 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             const auto* flag = value ? std::get_if<bool>(value) : nullptr;
             return flag && *flag;
         };
+        const bool preview_x = node.properties.contains(property_names::drag_preview_x);
+        const bool preview_y = node.properties.contains(property_names::drag_preview_y);
+        if (preview_x != preview_y)
+            error("drag_preview_position", path + "/properties",
+                  "Supply drag_preview_x and drag_preview_y together on a drag preview.");
+        for (const auto coordinate : {property_names::drag_preview_x, property_names::drag_preview_y}) {
+            const auto found = node.properties.find(coordinate);
+            const auto* number = found == node.properties.end() ? nullptr : std::get_if<double>(&found->second);
+            if (number && std::isfinite(*number) && std::abs(*number) > std::numeric_limits<float>::max())
+                error("drag_preview_position", path + "/properties/" + std::string(coordinate),
+                      "Use a finite root-logical pointer coordinate within float range.");
+        }
+        if (const auto found = node.properties.find(property_names::drag_preview_offset);
+            found != node.properties.end()) {
+            const auto location = path + "/properties/drag_preview_offset";
+            const auto* offset = std::get_if<double>(&found->second);
+            if (!preview_x && !preview_y)
+                error("drag_preview_offset", location, "Give an offset only to a drag preview.");
+            else if (offset && (!std::isfinite(*offset) || *offset < 0 || *offset > std::numeric_limits<float>::max()))
+                error("drag_preview_offset", location, "Use a finite, nonnegative logical offset within float range.");
+        }
+        if (preview_x || preview_y) {
+            popups.push_back(path);
+            if (depth != 2)
+                error("drag_preview_parent", path,
+                      "Place a drag preview directly under the document root, after ordinary content.");
+            if (node.properties.contains(property_names::popup_anchor) || marked(property_names::modal))
+                error("drag_preview_layer", path, "A drag preview cannot also be a Popup or Modal.");
+        }
+        if (previews > 0 && (!node.events.empty() || marked(property_names::focusable) ||
+                             node.properties.contains(property_names::collection_role) ||
+                             node.properties.contains(property_names::toggle_role) ||
+                             node.properties.contains(property_names::edit_role) ||
+                             node.properties.contains(property_names::label_for)))
+            error("drag_preview_content", path,
+                  "Keep a drag preview presentational: no bindings, focusable nodes, labels or control roles.");
         const auto role = detail::collection_role(node);
         if (const auto found = node.properties.find(property_names::external_texture); found != node.properties.end()) {
             const auto location = path + "/properties/external_texture";
@@ -419,11 +456,15 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             error("depth_limit", path, "Document exceeds the node nesting limit (64).");
             return;
         }
+        const bool preview = node.properties.contains(property_names::drag_preview_x) ||
+                             node.properties.contains(property_names::drag_preview_y);
+        previews += preview;
         const bool toolbar = check_node(node, path, depth, parent);
         toolbars += toolbar;
         for (std::size_t i = 0; i < node.children.size() && count <= max_document_nodes; ++i)
             visit(node.children[i], path + "/children/" + std::to_string(i), depth + 1, &node);
         toolbars -= toolbar;
+        previews -= preview;
     };
     extensions(document_extensions, "/extensions", 1);
     visit(root, "/root", 1, nullptr);
@@ -462,7 +503,9 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
         error("modal_count", "/root", "Compose at most one Modal; nested or stacked Modal lifetimes are unsupported.");
     bool popup_seen = false;
     for (std::size_t i = 0; i < root.children.size(); ++i) {
-        const bool popup = root.children[i].properties.contains(property_names::popup_anchor);
+        const bool popup = root.children[i].properties.contains(property_names::popup_anchor) ||
+                           root.children[i].properties.contains(property_names::drag_preview_x) ||
+                           root.children[i].properties.contains(property_names::drag_preview_y);
         const auto marker = root.children[i].properties.find(property_names::modal);
         const bool modal = marker != root.children[i].properties.end() && std::get_if<bool>(&marker->second) &&
                            std::get<bool>(marker->second);

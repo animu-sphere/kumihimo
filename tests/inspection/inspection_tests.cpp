@@ -83,6 +83,9 @@ void capture_joins_one_generation() {
     const std::vector<tessera::PropertyObservation> box_properties{
         {"collection_role", std::nullopt, false},
         {"disabled", tessera::Property{false}, false},
+        {"drag_preview_offset", tessera::Property{14.0}, false},
+        {"drag_preview_x", std::nullopt, false},
+        {"drag_preview_y", std::nullopt, false},
         {"edit_role", std::nullopt, false},
         {"edit_value", std::nullopt, false},
         {"expanded", std::nullopt, false},

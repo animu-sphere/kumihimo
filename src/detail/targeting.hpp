@@ -33,9 +33,11 @@ public:
                 std::get<bool>(*effective_property(*input.tree->get(box.node), property_names::disabled)) ||
                 tree_ancestor_disabled(*input.tree, *input.tree->get(box.node)) ||
                 (box.parent != no_layout_parent && disabled_[box.parent]));
-            pointer_events_.push_back(
-                std::get<bool>(*effective_property(*input.tree->get(box.node), property_names::pointer_events)) &&
-                (box.parent == no_layout_parent || pointer_events_[box.parent]));
+            // A drag preview never takes pointer input, so the targets under it stay reachable.
+            const auto& node = *input.tree->get(box.node);
+            pointer_events_.push_back(std::get<bool>(*effective_property(node, property_names::pointer_events)) &&
+                                      !drag_preview(node) &&
+                                      (box.parent == no_layout_parent || pointer_events_[box.parent]));
             if (modal(*input.tree->get(box.node)) && box.visible && !disabled_.back())
                 modal_ = static_cast<std::uint32_t>(i);
         }

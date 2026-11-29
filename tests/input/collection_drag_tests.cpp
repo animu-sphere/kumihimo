@@ -158,10 +158,14 @@ void dragging() {
     (void)take(drag.dispatch(f.hit(), down(c)));
     auto result = take(drag.dispatch(f.hit(), move(f.at("tree-item-b", .2f))));
     check(result.consumed && result.started && result.source == "c" && result.target == before("b") &&
-              drag.dragging() && drag.source() == "c",
-          "Crossing the threshold must start a drag and report the insertion point");
+              result.position == f.at("tree-item-b", .2f) && drag.dragging() && drag.source() == "c",
+          "Crossing the threshold must start a drag and report the insertion point and pointer");
     result = take(drag.dispatch(f.hit(), move(f.at("tree-item-d", .8f))));
-    check(result.consumed && !result.started && result.target == after("d"), "Moves must update the target");
+    check(result.consumed && !result.started && result.target == after("d") &&
+              result.position == f.at("tree-item-d", .8f),
+          "Moves must update the target and pointer");
+    check(take(drag.refresh(f.hit())).position == f.at("tree-item-d", .8f),
+          "Refresh must report the last pointer for the preview");
     check(!take(drag.dispatch(f.hit(), move(f.at("button"), 2))).consumed &&
               !take(drag.dispatch(f.hit(), down(f.at("button"), 2))).consumed &&
               !take(drag.dispatch(f.hit(), event(KeyUp{Key::a}))).consumed &&
@@ -170,8 +174,9 @@ void dragging() {
     result = take(drag.dispatch(f.hit(), move(f.at("button"))));
     check(result.consumed && !result.target, "Leaving the collection must clear the target");
     result = take(drag.dispatch(f.hit(), up(f.at("tree-item-a", .9f))));
-    check(result.consumed && result.ended && !result.canceled && result.drop == after("a") && !drag.pressed(),
-          "The release must drop at its own insertion point");
+    check(result.consumed && result.ended && !result.canceled && result.drop == after("a") && !result.position &&
+              !drag.pressed(),
+          "The release must drop at its own insertion point and end the preview");
 
     (void)take(drag.dispatch(f.hit(), down(c)));
     (void)take(drag.dispatch(f.hit(), move(f.at("tree-item-b"))));

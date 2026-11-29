@@ -299,17 +299,19 @@ void dragging() {
     check(result.consumed && result.started && result.panel == "a" && !result.target && drag.panel() == "a",
           "A drag over its own stack must start without a target");
     result = take(drag.dispatch(f.hit(), f.layout, move(inside)));
-    check(result.consumed && !result.started && result.target && result.target->placement == DockPlacement::bottom,
-          "Moves must report the target under the pointer");
+    check(result.consumed && !result.started && result.target && result.target->placement == DockPlacement::bottom &&
+              result.position == inside,
+          "Moves must report the target and the pointer");
     // A replacement that shows the indicator keeps the drag and its target.
     f.indicator = result.target->indicator;
     f.build();
     result = take(drag.refresh(f.hit(), f.layout));
-    check(result.target && result.target->placement == DockPlacement::bottom && drag.dragging(),
-          "Refresh must keep the drag and recompute the target");
+    check(result.target && result.target->placement == DockPlacement::bottom && result.position == inside &&
+              drag.dragging(),
+          "Refresh must keep the drag, recompute the target and report the last pointer");
     result = take(drag.dispatch(f.hit(), f.layout, up(inside)));
     check(result.consumed && result.ended && !result.canceled && result.drop && result.drop->stack == "right" &&
-              !drag.pressed(),
+              !result.position && !drag.pressed(),
           "A release over a target must drop there");
     f.layout = take(move_panel(f.layout, result.drop->move("a")));
     f.indicator.reset();

@@ -104,7 +104,12 @@ private:
                 if (styles_[child.index].display != Display::none) place(child.index, 0, boundary);
                 continue;
             }
-            if (!detail::popup_anchor(node) || styles_[child.index].display == Display::none) continue;
+            if (styles_[child.index].display == Display::none) continue;
+            if (detail::drag_preview(node)) {
+                place_drag_preview(child.index, node, boundary);
+                continue;
+            }
+            if (!detail::popup_anchor(node)) continue;
             const auto* anchor_box = detail::popup_anchor_box(tree_, result_, node);
             if (!anchor_box) continue;
             const auto anchor = anchor_box->border_box;
@@ -152,6 +157,28 @@ private:
                 std::max(cross_start, cross_start + along(boundary.size, !horizontal) - along(size, !horizontal))));
             place(child.index, 0, {origin, size});
         }
+    }
+
+    // A drag preview sits `drag_preview_offset` right of and below the pointer. On an axis where that
+    // would overflow the boundary and the pointer's other side has more room, it flips to that side;
+    // then it clamps inside the boundary.
+    void place_drag_preview(std::uint32_t index, const UiNode& node, const Rect& boundary) {
+        const auto& style = styles_[index];
+        const float width = limits(style, true).clamp(std::min(preferred(index, true), boundary.size.width));
+        const Size size{width, limits(style, false).clamp(std::min(boundary.size.height, basis(index, width).height))};
+        const double offset = std::get<double>(*effective_property(node, property_names::drag_preview_offset));
+        const auto axis = [&](std::string_view name, bool horizontal) {
+            const double pointer = std::get<double>(*effective_property(node, name));
+            const double start = along(boundary.origin, horizontal);
+            const double end = start + along(boundary.size, horizontal);
+            const double extent = along(size, horizontal);
+            const double after = end - (pointer + offset);
+            const double before = pointer - offset - start;
+            const double origin = after < extent && before > after ? pointer - offset - extent : pointer + offset;
+            return static_cast<float>(std::clamp(origin, start, std::max(start, end - extent)));
+        };
+        place(index, 0,
+              {{axis(property_names::drag_preview_x, true), axis(property_names::drag_preview_y, false)}, size});
     }
 
     // Unclamped border-box size before flexing: a fixed dimension, else content plus border and padding.

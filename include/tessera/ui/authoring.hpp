@@ -142,6 +142,10 @@ struct PopupProps {
     PopupSide side = PopupSide::bottom;
     float gap = 4;
 };
+struct DragPreviewProps {
+    Props node;
+    float offset = 14; // Logical units right of and below the pointer, or left of and above it once flipped.
+};
 struct ModalProps {
     Props node; // Required stable ID; compose one Modal directly under the root, last.
     bool open = false;
@@ -318,6 +322,7 @@ private:
     friend Element Tooltip(std::string, Value<std::string>, PopupProps);
     friend Element Menu(std::string, std::string, std::vector<MenuItem>, PopupProps);
     friend Element ContextMenu(std::string, std::string, Point, std::vector<MenuItem>, PopupProps);
+    friend Element DragPreview(Point, std::vector<Element>, DragPreviewProps);
     friend Element Modal(std::vector<Element>, ModalProps);
     friend Element Dialog(Value<std::string>, std::vector<Element>, DialogProps);
     friend Element CommandPalette(Value<std::string>, Value<TextEditState>, std::string,
@@ -448,6 +453,14 @@ Element Tooltip(std::string anchor, Value<std::string> text, PopupProps = {});
 // remains its visibility/focus-recovery anchor. The host owns open/close state.
 Element Menu(std::string label, std::string anchor, std::vector<MenuItem>, PopupProps = {});
 Element ContextMenu(std::string label, std::string target, Point position, std::vector<MenuItem>, PopupProps = {});
+// Presentational root layer that follows a drag: a Column whose border box sits `offset` right of and
+// below the root-logical `pointer`. On an axis where it would overflow the root's content box and the
+// pointer's other side has more room, it flips there; then it clamps inside. It never takes pointer
+// input and has no semantic entries, so targets under it stay reachable and observations are unchanged;
+// its content cannot hold bindings, focusable nodes, labels or control roles. Compose it under the root
+// after ordinary content, recomposing at every pointer move while the host's drag dispatcher reports a
+// position.
+Element DragPreview(Point pointer, std::vector<Element> children, DragPreviewProps = {});
 // Controlled root-content layer. Background input/semantic actions are ineligible
 // while shown; ordinary focus traversal stays inside. No Portal or nested modals.
 Element Modal(std::vector<Element> children, ModalProps = {});

@@ -72,6 +72,7 @@ auto dragged = tabs.dispatch(hit, layout, event);
 - After 4 logical units of travel the result reports `started`; reset ordinary pointer presses then, so the release does not also show the panel.
 - Moves report `target`, a `DockDropTarget`: the stack, the placement, the `indicator` rectangle and the `size` an edge would give the new split. Over a stack's tab list the placement is `center`; otherwise it is the nearest edge within a quarter of the stack's width or height, else `center`. Placements `move_panel` would reject give no target.
 - The primary release reports `drop`, or cancels where there is no target. Escape, logical Cancel and `PointerCancel` cancel; other keys and text cancel without being consumed.
+- Moves also report `position`, the pointer, for a [drag preview](drag-preview.md) such as the panel's title.
 - Call `refresh(hit, layout)` after every accepted replacement. It keeps the drag while the panel's tab is displayed, even in another stack, and recomputes the target.
 
 Run your move command with `drop->move(panel)`. `dock_drop_preview(hit, id, layout, panel, stack, placement)` gives the same target for a named stack and placement, which lets a typed command, such as one an agent requests, compute the new split's size from the accepted geometry.
