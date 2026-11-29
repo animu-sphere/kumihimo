@@ -387,8 +387,23 @@ struct History {
     bool can_undo() const { return cursor > 0; }
     bool can_redo() const { return cursor < entries.size(); }
 };
-// At most one popup is open: an item menu, the Purpose or Material list or the Display color panel.
-enum class OpenMenu { none, actions, context, purpose, color, material };
+// At most one popup is open: an item menu, a menu bar menu, the Purpose or Material list or the Display
+// color panel.
+enum class OpenMenu { none, actions, context, purpose, color, material, bar };
+// The window's menu bar. Each menu lists commands the palette also offers; its key forms the trigger's
+// menubar.<key> command, which opens the menu or closes it while it is open.
+struct BarMenu {
+    const char* key;
+    const char* label;
+    std::vector<const char*> commands;
+};
+const std::vector<BarMenu> bar_menus{
+    {"edit", "Edit", {"edit.undo", "edit.redo", "hierarchy.select_all", "hierarchy.clear_search"}},
+    {"item", "Item", {"item.rename", "item.enabled", "item.shadows", "item.reset", "check.start"}},
+    {"view", "View", {"section.general", "section.display", "dock.reset"}},
+    {"help", "Help", {"help.items", "help.editing"}},
+};
+constexpr float menu_bar_height = 28;
 // Check items: host-run work that looks for item settings that are probably mistakes. It first
 // collects the items to check, showing a Spinner while the amount is unknown, then checks one item per
 // step, showing how much is done with a ProgressBar. Real work would run on a worker and report progress;
@@ -437,6 +452,7 @@ struct State {
     std::optional<Point> dock_drag;
     std::optional<DockDropTarget> dock_drop;
     OpenMenu menu = OpenMenu::none;
+    std::string bar_menu; // The open menu bar menu's key while `menu` is OpenMenu::bar.
     Point position;
     // Presentation of an active Hierarchy drag: the dimmed source row, the pointer for its preview and
     // a valid insertion point.
@@ -694,6 +710,7 @@ ValidationContext action_context(const State& state) {
     context.actions.insert("hierarchy.clear_search");
     context.actions.insert("dock.reset");
     context.actions.insert("palette.search");
+    for (const auto& menu : bar_menus) context.actions.insert(std::string("menubar.") + menu.key);
     for (const auto* action : {"check.start", "check.cancel", "check.close"}) context.actions.insert(action);
     for (const auto& item : state.items) context.actions.insert("select." + item.id);
     for (const auto& [key, label] : sections) context.actions.insert("section." + key);
@@ -729,6 +746,10 @@ const std::map<std::string, CommandText, std::less<>> command_texts{
     {"purpose.proxy", {"Proxy", "Purpose", "Set the shown item's purpose."}},
     {"purpose.guide", {"Guide", "Purpose", "Set the shown item's purpose."}},
     {"palette.open", {"Show all commands", "View", "Open the command palette."}},
+    {"menubar.edit", {"Edit menu", "View", "Open or close the menu bar's Edit menu."}},
+    {"menubar.item", {"Item menu", "View", "Open or close the menu bar's Item menu."}},
+    {"menubar.view", {"View menu", "View", "Open or close the menu bar's View menu."}},
+    {"menubar.help", {"Help menu", "View", "Open or close the menu bar's Help menu."}},
     {"dock.reset", {"Reset panel layout", "View", "Put the Hierarchy back beside the Inspector."}},
     {"dock.show.hierarchy", {"Show Hierarchy panel", "View", "Show the Hierarchy tab of its panel group."}},
     {"dock.show.inspector", {"Show Inspector panel", "View", "Show the Inspector tab of its panel group."}},
@@ -1069,6 +1090,19 @@ StyleSheet appearance(const State& state) {
                                {.text = {.size = 12.f}, .color = Color{.32f, .4f, .54f, 1}}});
         for (const auto* command : {"rename", "enabled"}) row(std::string(menu) + "-item-" + command);
     }
+    // Menu bar triggers show hover and focus feedback; the open one takes the bar's open fill. Menu rows
+    // share the item menus' rows, and disabled commands dim their label.
+    sheet.rules.push_back({StyleSelector::of_class("menu-trigger"), {.transition = control_motion}});
+    sheet.rules.push_back(
+        {StyleSelector::of_class("menu-trigger", {.hover = true}), {.background = Color{.9f, .94f, 1, 1}}});
+    sheet.rules.push_back({StyleSelector::of_class("menu-trigger", {.focus = true}),
+                           {.outline = Outline{1.5f, 1.f, {.2f, .4f, .85f, 1}}}});
+    for (const auto& menu : bar_menus)
+        for (const auto* command : menu.commands) {
+            const auto id = std::string("menubar-") + menu.key + "-menu-item-" + command;
+            row(id);
+            sheet.rules.push_back({StyleSelector::of_id(id, {.disabled = true}), {.color = Color{.55f, .6f, .68f, 1}}});
+        }
     // Palette rows: the active row's fill comes from the palette itself; others show hover feedback and
     // disabled rows dim their label.
     sheet.rules.push_back({StyleSelector::of_id("palette-panel"),
@@ -1150,7 +1184,7 @@ ui::Element Palette(const State& state, const CommandSnapshot& commands) {
                                .detail = std::move(detail)});
 }
 ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snapshot) {
-    const float height = std::max(100.f, viewport.height - 72);
+    const float height = std::max(100.f, viewport.height - 72 - menu_bar_height);
     const auto& item = state.item();
     const auto control = [](const char* id) { return ui::Props{.id = id, .classes = {"control"}}; };
     const std::vector<ui::MenuItem> commands{{"rename", "Edit display name", "item.rename"},
@@ -1223,9 +1257,28 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
         help.push_back({topic.key, topic.label, "help." + topic.key, state.help_open.contains(topic.key), false,
                         std::move(lines)});
     }
-    std::vector<ui::Element> layers{
-        ui::Menu("Item actions", "actions", commands, popup("actions-menu", OpenMenu::actions)),
-        ui::ContextMenu("Item actions", "selected", state.position, commands, popup("item-menu", OpenMenu::context))};
+    // The menu bar spans the top of the window; its menus are the first popup layers.
+    std::vector<ui::MenuBarMenu> menus;
+    for (const auto& menu : bar_menus) {
+        std::vector<ui::MenuItem> items;
+        for (const auto* command : menu.commands) items.push_back({command, command_texts.at(command).label, command});
+        menus.push_back({menu.key, menu.label, std::string("menubar.") + menu.key, std::move(items)});
+    }
+    auto bar = ui::MenuBar("Application menu", std::move(menus),
+                           {.node = {.id = "menubar",
+                                     .style = {.height = Dimension::points(menu_bar_height),
+                                               .border = Edges{0, 0, 1, 0},
+                                               .padding = Edges{0, 6, 0, 6},
+                                               .gap = 2.f,
+                                               .background = Color{1, 1, 1, 1},
+                                               .border_color = Color{.8f, .85f, .93f, 1}}},
+                            .trigger = {.classes = {"menu-trigger"}},
+                            .menu = {.classes = {"popup"}, .style = {.min_width = 200.f}},
+                            .open = state.menu == OpenMenu::bar ? std::optional(state.bar_menu) : std::nullopt});
+    std::vector<ui::Element> layers = std::move(bar.menus);
+    layers.push_back(ui::Menu("Item actions", "actions", commands, popup("actions-menu", OpenMenu::actions)));
+    layers.push_back(
+        ui::ContextMenu("Item actions", "selected", state.position, commands, popup("item-menu", OpenMenu::context)));
     for (auto& layer : fields.layers) layers.push_back(std::move(layer));
     // The Spacer keeps the item tools at the trailing edge of the header. The tools stretch so the
     // Separators between the menu trigger, the item commands and the history commands span their height.
@@ -1352,13 +1405,16 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
              {.id = "inspector",
               .style = {.min_height = 0.f, .padding = Edges{0, 6, 0, 6}, .gap = 12.f, .grow = 1.f, .shrink = 1.f}})}});
     std::vector<ui::Element> content{
-        ui::Row(std::move(header), {.style = {.align = Align::center, .gap = 16.f}}),
-        ui::DockSpace("Panels", state.dock, std::move(panels),
-                      {.node = {.id = std::string(dock_id), .style = {.height = Dimension::points(height)}},
-                       .limits = pane_limits,
-                       .vertical_limits = stacked_limits,
-                       .resize_action = "dock.resize",
-                       .indicator = state.dock_drop ? std::optional{state.dock_drop->indicator} : std::nullopt})};
+        std::move(bar.bar),
+        ui::Column(
+            {ui::Row(std::move(header), {.style = {.align = Align::center, .gap = 16.f}}),
+             ui::DockSpace("Panels", state.dock, std::move(panels),
+                           {.node = {.id = std::string(dock_id), .style = {.height = Dimension::points(height)}},
+                            .limits = pane_limits,
+                            .vertical_limits = stacked_limits,
+                            .resize_action = "dock.resize",
+                            .indicator = state.dock_drop ? std::optional{state.dock_drop->indicator} : std::nullopt})},
+            {.id = "workspace", .style = {.padding = Edges{12, 12, 12, 12}, .gap = 16.f}})};
     for (auto& layer : layers) content.push_back(std::move(layer));
     // The active drag's preview follows the pointer beside it, out of the way of the targets, and above
     // the popups: a dragged Hierarchy row or panel tab shows its name, a dragged Display color a swatch.
@@ -1368,8 +1424,6 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
     return ui::Column(std::move(content), {.id = "application",
                                            .style = {.overflow = Overflow::clip,
                                                      .height = Dimension::points(viewport.height),
-                                                     .padding = Edges{12, 12, 12, 12},
-                                                     .gap = 16.f,
                                                      .background = Color{.95f, .95f, .98f, 1},
                                                      .text = {.size = 14.f},
                                                      .color = Color{.16f, .22f, .34f, 1}}});
@@ -1408,7 +1462,8 @@ struct View {
     Point reachable(std::string_view id) const {
         const auto point = center(id);
         const auto target = take(hit_test(hit(), point)).target;
-        require(target && contains(*tree->find(id), *target), "Pointer target is clipped or covered");
+        if (!(target && contains(*tree->find(id), *target)))
+            throw std::runtime_error("Pointer target is clipped or covered: " + std::string(id));
         return point;
     }
 };
@@ -1583,7 +1638,8 @@ private:
     CommandStates eligibility = command_states(context);
 
 public:
-    Size viewport{960, 360};
+    // The menu bar adds its height to a 960x360 workspace.
+    Size viewport{960, 360 + menu_bar_height};
     View view{take(CommandSnapshot::publish(registry, 1, CommandMode::production, eligibility))};
     FocusDispatcher focus;
     TextService text;
@@ -1788,7 +1844,13 @@ public:
             candidate.dock_drop.reset();
         } else if (command == "menu.open")
             candidate.menu = OpenMenu::actions;
-        else if (command == "purpose.toggle")
+        else if (command.starts_with("menubar.")) {
+            // A trigger opens its menu, closing any other popup, or closes it while it is open.
+            const auto key = command.substr(8);
+            const bool open = candidate.menu == OpenMenu::bar && candidate.bar_menu == key;
+            candidate.menu = open ? OpenMenu::none : OpenMenu::bar;
+            candidate.bar_menu = open ? std::string() : std::string(key);
+        } else if (command == "purpose.toggle")
             candidate.menu = candidate.menu == OpenMenu::purpose ? OpenMenu::none : OpenMenu::purpose;
         else if (command == "color.toggle")
             candidate.menu = candidate.menu == OpenMenu::color ? OpenMenu::none : OpenMenu::color;
@@ -1852,6 +1914,11 @@ public:
             throw std::runtime_error("Unknown Inspector command");
         if (command != "edit.undo" && command != "edit.redo") record(state, candidate, command, merge_key(command));
         if (command == "item.rename" || command == "item.enabled") candidate.menu = OpenMenu::none;
+        // A command run from a menu bar menu closes it; refresh then returns focus to where it was.
+        if (candidate.menu == OpenMenu::bar && !command.starts_with("menubar.")) {
+            candidate.menu = OpenMenu::none;
+            candidate.bar_menu.clear();
+        }
         // Every command other than its own query runs from the palette's rows, and closes it.
         const bool from_palette = state.palette && command != "palette.search";
         if (from_palette) {
@@ -2161,6 +2228,22 @@ public:
             if (layer.dismiss) return close_palette();
             if (layer.consumed) return observe();
         }
+        // The menu bar comes first: F10 and its open menu's keys, switching menus and leaving the bar.
+        const auto bar = take(menu_bar.dispatch(view.hit(), event, focused));
+        if (bar.focus) (void)take(focus.focus(view.hit(), *bar.focus));
+        if (bar.dismiss) {
+            state.menu = OpenMenu::none;
+            pointer.reset();
+            slider_pointer.reset();
+            refresh();
+        }
+        // Switching runs the other trigger's command, which opens its menu in place of the open one.
+        if (bar.action) checked(operate(*bar.action, source));
+        if (bar.consumed) {
+            observe();
+            return;
+        }
+        focused = take(focus.refresh(view.hit())).focused;
         auto transition = take(context_menu.dispatch(view.hit(), event, focused));
         if (!transition.consumed && !transition.dismiss) transition = take(menu.dispatch(view.hit(), event, focused));
         if (transition.focus) (void)take(focus.focus(view.hit(), *transition.focus));
@@ -3054,6 +3137,7 @@ private:
     std::map<std::string, SplitPaneDispatcher, std::less<>> splitters;
     DockDragDispatcher dock_drag{std::string(dock_id), {.handle_size = pane_limits.handle_size}};
     MenuDispatcher menu{"actions-menu"}, context_menu{"item-menu"};
+    MenuBarDispatcher menu_bar{"menubar"};
     ModalDispatcher palette_modal{"palette"};
     ComboBoxDispatcher purpose{"purpose"};
     ColorPickerDispatcher display_color{"display-color"};
@@ -3218,6 +3302,10 @@ private:
             if (transition.focus) (void)take(focus.focus(view.hit(), *transition.focus));
             dismissed = dismissed || transition.dismiss;
         }
+        // Opening a menu bar menu focuses its first command; closing returns focus to where it was.
+        const auto bar = take(menu_bar.refresh(view.hit()));
+        if (bar.focus) (void)take(focus.focus(view.hit(), *bar.focus));
+        dismissed = dismissed || bar.dismiss;
         const auto choice = take(purpose.refresh(view.hit()));
         if (choice.focus) (void)take(focus.focus(view.hit(), *choice.focus));
         const auto picker = take(display_color.refresh(view.hit()));
@@ -5828,6 +5916,122 @@ void toolbar_smoke() {
     input(Activate{});
     require(app.state.menu == OpenMenu::actions, "The menu trigger keeps its command inside the toolbar");
 }
+void menu_bar_smoke() {
+    App app;
+    std::chrono::microseconds time{};
+    auto input = [&](auto event, CommandSource source = CommandSource::keyboard) {
+        app.input({++time, event}, source);
+    };
+    const auto focused = [&](std::string_view id) { return app.focused_on(id); };
+    const auto click = [&](std::string_view id) {
+        const auto point = app.view.reachable(id);
+        input(PointerDown{{1}, point}, CommandSource::pointer);
+        input(PointerUp{{1}, point}, CommandSource::pointer);
+    };
+    const auto open = [&](std::string_view key) {
+        return app.state.menu == OpenMenu::bar && app.state.bar_menu == key &&
+               app.observed("menubar-" + std::string(key)).expanded == true;
+    };
+    const auto& bar = app.observed("menubar");
+    require(bar.role == SemanticRole::menu_bar && bar.name == "Application menu" && bar.actions.empty() &&
+                app.observed("menubar-edit").role == SemanticRole::button &&
+                app.observed("menubar-edit").expanded == false &&
+                app.view.inspection.semantics.nodes[app.observed("menubar-help").parent].id == "menubar",
+            "The window must expose a named menu bar of collapsed menu triggers");
+    const auto top = app.view.box("menubar").border_box;
+    require(top == Rect{{0, 0}, {960, menu_bar_height}} && app.viewport == Size{960, 360 + menu_bar_height} &&
+                app.view.box("heading").border_box.origin.y >= menu_bar_height + 12,
+            "The menu bar must span the window's top edge above the header");
+
+    // Keyboard: F10 enters the bar, Left/Right move between triggers and Down opens a menu.
+    app.focus_id("hierarchy-item-cube");
+    const auto executions = app.executions;
+    input(KeyDown{Key::f10});
+    require(focused("menubar-edit") && app.state.menu == OpenMenu::none && app.executions == executions,
+            "F10 must focus the first trigger without opening its menu");
+    input(KeyDown{Key::right});
+    input(KeyDown{Key::left});
+    require(focused("menubar-edit"), "Left and Right must move between the triggers");
+    input(KeyDown{Key::down});
+    require(open("edit") && focused("menubar-edit-menu-item-hierarchy.select_all") &&
+                !app.observed("menubar-edit-menu-item-edit.undo").enabled &&
+                app.observed("menubar-edit-menu").name == "Edit",
+            "Down must open Edit at its first enabled command; Undo follows its command state");
+    input(KeyDown{Key::right});
+    require(open("item") && focused("menubar-item-menu-item-item.rename"), "Right must switch to the Item menu");
+    input(KeyDown{Key::left});
+    input(KeyDown{Key::left});
+    require(open("help") && focused("menubar-help-menu-item-help.items"), "Left must wrap to the Help menu");
+    input(KeyDown{Key::right});
+    input(KeyDown{Key::down});
+    require(open("edit") && focused("menubar-edit-menu-item-hierarchy.select_all"),
+            "Down must skip the disabled Clear search and wrap within the menu");
+    input(KeyDown{Key::escape});
+    require(app.state.menu == OpenMenu::none && focused("menubar-edit"), "Escape must close back to the trigger");
+    input(KeyDown{Key::escape});
+    require(focused("hierarchy-item-cube"), "Escape on a trigger must return to the Hierarchy row");
+
+    // A command closes the menu and returns focus to where it was.
+    const auto commands = app.executions;
+    input(KeyDown{Key::f10});
+    input(KeyDown{Key::right});
+    input(KeyDown{Key::down});
+    input(KeyDown{Key::down});
+    require(focused("menubar-item-menu-item-item.enabled"), "Down must move to Toggle enabled");
+    input(Activate{}); // Unshifted Return outside an editor, as the Windows host sends it.
+    require(!app.state.item().enabled && app.state.menu == OpenMenu::none && focused("hierarchy-item-cube") &&
+                app.executions == commands + 2 && app.state.history.can_undo(),
+            "Activate must run the command once, close the menu and return to the Hierarchy row");
+    input(KeyDown{Key::f10});
+    input(KeyDown{Key::down});
+    require(focused("menubar-edit-menu-item-edit.undo"), "Undo must become the first enabled Edit command");
+    input(Activate{}, CommandSource::gamepad);
+    require(app.state.item().enabled && focused("hierarchy-item-cube"), "Edit > Undo must restore the item");
+    input(KeyDown{Key::f10});
+    input(KeyDown{Key::down});
+    input(KeyDown{Key::tab});
+    require(app.state.menu == OpenMenu::none && focused("actions"),
+            "Tab must close the menu and continue after the bar");
+
+    // Pointer: a trigger click opens, hovering another trigger switches, and an item click runs.
+    app.focus_id("hierarchy-item-cube");
+    click("menubar-view");
+    require(open("view") && focused("menubar-view-menu-item-section.general"),
+            "A trigger click must open its menu at its first command");
+    input(PointerMove{{1}, app.view.center("menubar-help")}, CommandSource::pointer);
+    require(open("help"), "Hovering another trigger must switch menus");
+    input(PointerMove{{1}, app.view.center("menubar-help-menu-item-help.editing")}, CommandSource::pointer);
+    require(focused("menubar-help-menu-item-help.editing"), "Hovering a command must focus it");
+    click("menubar-help-menu-item-help.editing");
+    require(app.state.help_open.contains("editing") && app.state.menu == OpenMenu::none &&
+                focused("hierarchy-item-cube"),
+            "Clicking a command must run it and return focus to the Hierarchy row");
+    const auto before = app.executions;
+    click("menubar-view");
+    click("menubar-view");
+    require(app.state.menu == OpenMenu::none && app.executions == before + 1, "A press on the open trigger closes it");
+    click("menubar-view");
+    const auto outside = app.view.reachable("tool-reset");
+    input(PointerDown{{1}, outside}, CommandSource::pointer);
+    input(PointerUp{{1}, outside}, CommandSource::pointer);
+    require(app.state.menu == OpenMenu::none && app.executions == before + 2 && focused("hierarchy-item-cube"),
+            "An outside press must close without clicking through to Reset");
+    input(KeyDown{Key::p, {.shift = true, .control = true}});
+    require(app.state.palette, "The palette must open once the menu is closed");
+    require(!app.observed("menubar-edit").enabled, "The palette's Modal must block the menu bar");
+    input(KeyDown{Key::escape});
+    click("menubar-item");
+    click("menubar-item-menu-item-item.rename");
+    require(app.state.menu == OpenMenu::none && app.state.section == "general" && focused("name"),
+            "Item > Rename must focus the name editor like the toolbar's Rename");
+
+    // The bar fits the smallest supported window.
+    app.resize({492, 360});
+    require(app.view.box("menubar").border_box.size.width == 492 && app.view.reachable("menubar-help").x < 492,
+            "Every trigger must stay reachable in the smallest window");
+    std::cout << "Inspector menu bar: projection, F10, triggers, switching, commands, dismissal, pointer and "
+                 "narrow window passed.\n";
+}
 void placement_smoke() {
     App app;
     // Leave room below the card for every General row.
@@ -6104,7 +6308,7 @@ void notes_smoke() {
             "End must stay on its wrapped row");
     input(KeyDown{Key::home});
     require(notes().caret == wrapped.lines[last - 1].begin, "Home must move to the wrapped row's start");
-    app.resize({960, 360});
+    app.resize({960, 360 + menu_bar_height});
 
     // Paste normalizes platform line breaks; copy keeps LF for the host adapter.
     std::string clipboard;
@@ -6787,6 +6991,7 @@ void smoke() {
     notes_smoke();
     placement_smoke();
     toolbar_smoke();
+    menu_bar_smoke();
     scale_smoke();
     position_smoke();
     scrub_smoke();
@@ -6908,7 +7113,7 @@ void smoke() {
     const auto split_before = app.state.dock.root.size;
     input(KeyDown{Key::left});
     require(app.state.dock.root.size == split_before - 8, "Keyboard pane resize must accept the requested step");
-    app.resize({960, 360});
+    app.resize({960, 360 + menu_bar_height});
     const auto pointer_split_before = app.state.dock.root.size;
     const auto handle = app.view.center("dock-split-main-handle");
     input(PointerDown{{1}, handle}, CommandSource::pointer);
@@ -6942,7 +7147,7 @@ void smoke() {
                  {0, 1000}},
           CommandSource::pointer);
     require(app.state.menu == OpenMenu::none, "Scrolling the context anchor away must dismiss its menu");
-    app.resize({960, 360});
+    app.resize({960, 360 + menu_bar_height});
     app.focus_id("name");
     record();
     const auto target = take(resolve_target(app.view.inspection, AuthorIdTarget{"hierarchy-item-cube"}));
@@ -7046,6 +7251,13 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
      [](App&, SnapshotRecorder& recorder) {
          recorder.input(KeyDown{Key::p, {.shift = true, .control = true}});
          recorder.input(tessera::TextInput{"toggle"});
+         recorder.input(KeyDown{Key::down});
+     }},
+    {"menu-bar", "Menu bar entered with F10, moved to Item with Right and opened with Down, Toggle enabled focused",
+     [](App&, SnapshotRecorder& recorder) {
+         recorder.input(KeyDown{Key::f10});
+         recorder.input(KeyDown{Key::right});
+         recorder.input(KeyDown{Key::down});
          recorder.input(KeyDown{Key::down});
      }},
     {"display", "Display section tab with the Visibility choices",
@@ -7300,6 +7512,7 @@ int native(bool smoke) {
     app.clipboard_read = [&] { return inspector_clipboard::read(window.handle); };
     app.clipboard_write = [&](std::string_view text) { return inspector_clipboard::write(window.handle, text); };
     window.title = L"Tessera Hierarchy / Inspector - select an item, edit its properties";
+    window.size = app.viewport;
     glyphs.cells = inspector_text::cells;
     const auto feedback = [&](const std::string& previous) {
         if (app.feedback == previous) return;
@@ -7404,20 +7617,30 @@ int native(bool smoke) {
             const auto before = host.presentations;
             host.message(WM_MOUSEMOVE, 0, MAKELPARAM(row.x, row.y));
             require(app.animating(clock()), "A native hover must start a running transition");
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-            while (app.animating(clock()) && std::chrono::steady_clock::now() < deadline) {
-                MSG queued{};
-                while (PeekMessageW(&queued, nullptr, 0, 0, PM_REMOVE)) {
-                    TranslateMessage(&queued);
-                    DispatchMessageW(&queued);
+            const auto pump = [&](auto until) {
+                while (!until()) {
+                    MSG queued{};
+                    while (PeekMessageW(&queued, nullptr, 0, 0, PM_REMOVE)) {
+                        TranslateMessage(&queued);
+                        DispatchMessageW(&queued);
+                    }
+                    MsgWaitForMultipleObjects(0, nullptr, FALSE, 5, QS_ALLINPUT);
                 }
-                MsgWaitForMultipleObjects(0, nullptr, FALSE, 5, QS_ALLINPUT);
-            }
-            // One more ordinary paint after settling presents the accepted frame exactly.
+            };
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+            pump([&] { return !app.animating(clock()) || std::chrono::steady_clock::now() >= deadline; });
+            // One more ordinary paint after settling presents the accepted frame exactly. A CPU frame of this
+            // window can take about as long as the 0.16-second fade, so a slow machine may present only one
+            // frame during it.
             InvalidateRect(host.handle, nullptr, FALSE);
             UpdateWindow(host.handle);
-            require(!app.animating(clock()) && host.presentations >= before + 3,
+            require(!app.animating(clock()) && host.presentations >= before + 2,
                     "Native frame requests must present the fade and stop once it settles");
+            // Once settled, the frame timer stops: idle messages present nothing more.
+            const auto settled = host.presentations;
+            const auto idle = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+            pump([&] { return std::chrono::steady_clock::now() >= idle; });
+            require(host.presentations == settled, "The frame timer must stop once the fade settles");
             const auto away = host.physical(app.view.center("actions"));
             host.message(WM_MOUSEMOVE, 0, MAKELPARAM(away.x, away.y));
         }
@@ -7776,6 +7999,18 @@ int native(bool smoke) {
         host.message(WM_KEYDOWN, VK_RETURN, 1);
         require(window.editing() && app.state.menu == OpenMenu::none && app.state.section == "general",
                 "Native context Rename must show General and focus the name editor");
+        // Windows sends F10 as a system key; it enters the menu bar from the name editor.
+        host.message(WM_SYSKEYDOWN, VK_F10, 1);
+        require(app.focused_on("menubar-edit") && !window.editing(), "Native F10 must focus the menu bar");
+        host.message(WM_KEYDOWN, VK_RIGHT, 1);
+        host.message(WM_KEYDOWN, VK_DOWN, 1);
+        require(app.state.menu == OpenMenu::bar && app.state.bar_menu == "item" &&
+                    app.focused_on("menubar-item-menu-item-item.rename"),
+                "Native Right and Down must open the Item menu at its first command");
+        host.message(WM_KEYDOWN, VK_ESCAPE, 1);
+        host.message(WM_KEYDOWN, VK_ESCAPE, 1);
+        require(app.state.menu == OpenMenu::none && window.editing() && app.focused_on("name"),
+                "Native Escape must close the menu, then return to the name editor");
         const auto handle = host.physical(app.view.center("dock-split-main-handle"));
         host.message(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(handle.x, handle.y));
         require(GetCapture() == host.handle && app.resizing(), "Native splitter must capture");

@@ -53,6 +53,7 @@ tessera_add_contract_test(drag_preview tests/input/drag_preview_tests.cpp)
 tessera_add_contract_test(collection_selection tests/input/collection_selection_tests.cpp)
 tessera_add_contract_test(virtual_collection tests/input/virtual_collection_tests.cpp)
 tessera_add_contract_test(menu tests/input/menu_tests.cpp)
+tessera_add_contract_test(menu_bar tests/input/menu_bar_tests.cpp)
 tessera_add_contract_test(radio_group tests/input/radio_group_tests.cpp)
 tessera_add_contract_test(tabs tests/input/tabs_tests.cpp)
 tessera_add_contract_test(toolbar tests/input/toolbar_tests.cpp)
@@ -119,7 +120,7 @@ if(TESSERA_BUILD_EXAMPLES)
     tessera_add_check(grid_inspector tessera_grid_inspector smoke)
     tessera_add_check(inspector_hierarchy tessera_inspector_hierarchy smoke)
     # Names match the Inspector's snapshot scenario table, which rejects unknown ones.
-    foreach(scenario IN ITEMS initial edit-name ime search palette display material row-drag color-drag dock-drag docked tabbed check-collecting check check-done narrow)
+    foreach(scenario IN ITEMS initial edit-name ime search palette menu-bar display material row-drag color-drag dock-drag docked tabbed check-collecting check check-done narrow)
         tessera_add_check(inspector_hierarchy_snapshot.${scenario} tessera_inspector_hierarchy smoke
             --snapshot ${scenario} ${CMAKE_CURRENT_BINARY_DIR}/inspector-snapshots/${scenario})
         tessera_add_check(inspector_hierarchy_capabilities.${scenario} tessera_inspector_hierarchy smoke

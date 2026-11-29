@@ -44,6 +44,7 @@ Use `Release` for the other configuration. Without arguments the executable runs
 - Select another item and return. Every item retains its own name and notes owners, revisions, UTF-8 byte selections, enabled flag, amount, accepted scale and pending scale draft, visibility, shadows value, purpose, display color and material. The edited display name also appears in the Hierarchy.
 - Wheel either panel or drag the handle between them. Focus navigation reveals controls; scrolling and panel/window resizing do not change item values. Side-by-side panels keep at least 140 (first) and 320 (second) logical units, stacked ones 120 each, plus the 8-unit handle; smaller windows clip overflowing minima.
 - Drag the Inspector or Hierarchy tab to dock that panel below, above or beside the other one, or into its tabs; a blue rectangle shows where it will go and the panel's title follows the pointer. Reset panel layout in the palette puts them back. See [Dock panels](#dock-panels).
+- Use the [menu bar](#menu-bar) along the top of the window: click Edit, Item, View or Help, or press F10 and use the arrow keys, to run a command the palette also offers. A command returns focus to where it was.
 - Use the header [toolbar](tabs-toolbar.md): Tab enters at Item actions, and Left/Right/Home/End move to Rename and Reset without running them. Reset restores every selected item's properties except its name. See [Item tools](#item-tools).
 - Press Ctrl+Z to undo the last edit and Ctrl+Y or Ctrl+Shift+Z to redo it, or use the toolbar's Undo and Redo. Typing into one field undoes as a whole, and so does a drag. Undo shows the item and tab the edit was made on. See [Undo and Redo](#undo-and-redo).
 - Open Item actions, or right-click the selected-item button at the top of the Inspector. Shift+F10 opens the same context actions from that button. Rename, from the menu or the toolbar, shows General and focuses the retained name editor; Toggle enabled shares the Checkbox command. Escape/Cancel or an outside press dismisses the menu. These operations need no destructive confirmation, so no Dialog is added.
@@ -225,6 +226,26 @@ The window-free smoke drives an explicit clock: a hovered row presents its resti
 The property card below the selected-item button is an ordinary [Tabs](tabs-toolbar.md) element with stable ID `sections`, named Property sections. The General tab shows Display name, Enabled, Amount and Scale in the `properties` Grid; the Display tab shows Visibility, Cast shadows, Purpose and Color in a four-row Grid with the same ID and columns. The host stores the shown section once for the application, not per item, so it survives item selection. Each tab requests its own `section.<key>` command; selection-follows-focus Left/Right and pointer presses share that path, and the controls of the hidden section are not composed. Tabs show the generated blue bottom indicator; the stylesheet adds muted text, a blue selected label, hover/press backgrounds and a solid focus outline without replacing the indicator.
 
 Rename, from the item menus or the toolbar, first shows General and then focuses the name editor. Host checks that compare focus with the name or Scale editor treat an absent control as unfocused, so the Display section disables text, clipboard and IME routing rather than matching a missing node. The window-free smoke checks the `tab_list`/`tab` roles, names and selected state, Tab entry at the selected tab and on into the panel, Shift+Tab return, one command per Right/Left with wrapping and panel replacement, the indicator, Down into the panel without selecting, pointer selection, retention across item selection and Rename returning to General. The injected native smoke selects Display with a Right arrow message before reaching Visibility, and checks that context Rename shows General again.
+
+## Menu bar
+
+A [MenuBar](menu-bar.md) with stable ID `menubar`, named Application menu, spans the top of the window above the header, 28 units tall with a white fill and a bottom border. The window opens at 960×388, so the workspace below the bar keeps its earlier 960×360 size. Its four menus list commands the [command palette](#command-palette) also offers, labelled as there:
+
+| Menu | Trigger | Commands |
+| --- | --- | --- |
+| Edit | `menubar-edit` | Undo, Redo, Select all, Clear search |
+| Item | `menubar-item` | Rename, Toggle enabled, Toggle cast shadows, Reset properties, Check items |
+| View | `menubar-view` | Show General, Show Display, Reset panel layout |
+| Help | `menubar-help` | Toggle Items help, Toggle Text editing help |
+
+- A click on a trigger opens its menu at its first enabled command. While a menu is open, hovering another trigger opens that one instead, and a click on the open trigger or outside the bar and the menu closes it without clicking through.
+- F10 focuses Edit without opening it, and F10 again returns focus to where it was. Left/Right move between the triggers; Down, Enter or Space opens the focused one. Tab enters the bar at Edit, as one stop before the header toolbar.
+- In an open menu, Up/Down move between the enabled commands, wrapping, and Left/Right open the previous or next menu. Escape closes the menu back to its trigger; Escape again returns to where focus was. Tab closes the menu and continues after the bar.
+- Running a command closes the menu and returns focus to where it was, except that Rename focuses the name editor. Disabled commands, such as Undo with nothing to undo or Clear search with an empty search, are dimmed and run nothing.
+
+Each trigger requests its `menubar.<key>` command, labelled Edit menu, Item menu, View menu or Help menu in the [capability manifest](#capability-manifest), which opens its menu, closing any other popup, or closes it while it is open; it records no history. Every command row requests the command itself, so command state disables rows in the same generation, and the host closes the menu after an accepted command. A `MenuBarDispatcher` routes F10, switching and dismissal before the other popups. While the command palette is open, its Modal blocks the bar.
+
+The window-free smoke checks the `menu_bar` role and name, collapsed triggers under it, the bar's geometry across the window's top edge, F10 entry, Left/Right between triggers, Down opening Edit at its first enabled command with Undo disabled, switching and wrapping with Left/Right, Down skipping a disabled command, Escape to the trigger and back to the Hierarchy row, Toggle enabled through one command returning focus, Edit > Undo, Tab leaving the bar, a trigger click, hover switching and command focus, a command click, closing by pressing the open trigger and outside without clicking through, the palette's Modal over the bar, Item > Rename focusing the name editor and every trigger reachable in the 492-unit window. The injected native smoke enters the bar from the name editor with a `WM_SYSKEYDOWN` F10, opens Item with Right and Down, and returns to the name editor with two Escapes. The [`menu-bar` snapshot](#snapshot-bundles) shows the open Item menu.
 
 ## Item tools
 
@@ -503,6 +524,7 @@ An unknown name prints the scenario list. The scenarios are:
 | `multi-select` | Cube through Light selected with Shift+click, then Extra 1 added with Control+click and shown as `Selected: extra1 +3` |
 | `search` | `extra 1` typed after Control+F, leaving Scene, Extra 1, Extra 10 and Extra 11 in the Hierarchy |
 | `palette` | The command palette opened with Control+Shift+P and filtered by `toggle`, with Toggle cast shadows active |
+| `menu-bar` | The menu bar entered with F10, moved to Item with Right and opened with Down, with Toggle enabled focused |
 | `display` | Display tab with the Visibility choices |
 | `material` | The Display tab in a 960×600 window, with `metal` typed into Material: its list shows Brushed metal and Painted metal, with Painted metal active |
 | `row-drag` | Cube's row dragged and held over the lower half of the Light row, with the insertion band and the name chip |

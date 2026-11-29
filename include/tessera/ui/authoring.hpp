@@ -201,6 +201,22 @@ struct CommandPaletteProps {
     StyleDeclarations active{.background = Color{.88f, .93f, 1, 1}};
 };
 using MenuItem = ListItem;
+// One menu of a MenuBar: its trigger and its single-level commands.
+struct MenuBarMenu {
+    std::string key;    // Unique and nonempty within the bar; forms <id>-<key> and <id>-<key>-menu.
+    std::string label;  // The trigger's text, which also names the menu.
+    std::string action; // The trigger's activate command: the host opens this menu, or closes it while open.
+    std::vector<MenuItem> items;
+    bool disabled = false; // Disables the trigger and every item.
+};
+struct MenuBarProps {
+    Props node;                      // Required stable bar ID; generated parts use it as a prefix.
+    Props trigger;                   // Classes, styles and source for every trigger; their IDs are generated.
+    Props menu;                      // Classes, styles and source for every menu popup; their IDs are generated.
+    std::optional<std::string> open; // The key of the open menu, or nullopt while every menu is closed.
+    // Instance style of the open menu's trigger, after its generated layout. Pass {} to style it from a sheet.
+    StyleDeclarations open_style{.background = Color{.88f, .93f, 1, 1}};
+};
 using RadioOption = ListItem;
 using TabOption = ListItem;
 struct TreeItem {
@@ -313,6 +329,7 @@ struct DockSpaceProps {
 class InspectorRow;
 struct AccordionSection;
 struct ComboBoxParts;
+struct MenuBarParts;
 struct SearchableComboBoxParts;
 struct ColorPickerParts;
 struct PropertyGridProps {
@@ -358,6 +375,7 @@ private:
     friend Element Tooltip(std::string, Value<std::string>, PopupProps);
     friend Element Menu(std::string, std::string, std::vector<MenuItem>, PopupProps);
     friend Element ContextMenu(std::string, std::string, Point, std::vector<MenuItem>, PopupProps);
+    friend MenuBarParts MenuBar(std::string, std::vector<MenuBarMenu>, MenuBarProps);
     friend Element DragPreview(Point, std::vector<Element>, DragPreviewProps);
     friend Element Modal(std::vector<Element>, ModalProps);
     friend Element Dialog(Value<std::string>, std::vector<Element>, DialogProps);
@@ -494,6 +512,22 @@ Element Tooltip(std::string anchor, Value<std::string> text, PopupProps = {});
 // remains its visibility/focus-recovery anchor. The host owns open/close state.
 Element Menu(std::string label, std::string anchor, std::vector<MenuItem>, PopupProps = {});
 Element ContextMenu(std::string label, std::string target, Point position, std::vector<MenuItem>, PopupProps = {});
+// Controlled application menu bar. `bar` is the inline <id> Row, projected as a menu_bar named by the
+// display-none <id>-title, holding one <id>-<key> trigger per menu in order: a button showing the menu's
+// label, whose `expanded` is the menu's open state and whose activate action is the menu's action. `menus`
+// are the root-sibling <id>-<key>-menu popups, one per menu in the same order, each an ordinary Menu named
+// by the trigger label, below its trigger and at least as wide, with <id>-<key>-menu-item-<item> items.
+// Only the menu whose key is `open` is shown, and its trigger takes open_style. Compose `bar` in place,
+// usually first in the window, and `menus` directly under the root after ordinary content. The host owns
+// the open key: a trigger's action opens its menu, closing any other, and closes it while it is open; an
+// accepted item command closes the menu. Route input through MenuBarDispatcher. Rejects an empty menu list,
+// an empty menu, duplicate or empty keys and labels, a missing action and an open key that names no enabled
+// menu.
+struct MenuBarParts {
+    Element bar;
+    std::vector<Element> menus;
+};
+MenuBarParts MenuBar(std::string label, std::vector<MenuBarMenu> menus, MenuBarProps = {});
 // Presentational root layer that follows a drag: a Column whose border box sits `offset` right of and
 // below the root-logical `pointer`. On an axis where it would overflow the root's content box and the
 // pointer's other side has more room, it flips there; then it clamps inside. It never takes pointer
