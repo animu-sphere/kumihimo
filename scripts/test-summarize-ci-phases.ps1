@@ -1,0 +1,77 @@
+# Checks that CI summaries state how a run ended, including killed and
+# cancelled runs whose phases.json still shows a running phase.
+[CmdletBinding()]
+param()
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$summarize = Join-Path $PSScriptRoot 'summarize-ci-phases.ps1'
+$root = Join-Path ([IO.Path]::GetTempPath()) ("tessera-summary-" + [guid]::NewGuid().ToString('N'))
+$now = [datetime]::Parse('2026-11-30T01:00:00Z', [Globalization.CultureInfo]::InvariantCulture,
+    [Globalization.DateTimeStyles]::AdjustToUniversal)
+$failures = New-Object 'System.Collections.Generic.List[string]'
+
+function Write-Record([string]$Name, [string]$Json) {
+    $directory = Join-Path $root $Name
+    New-Item -ItemType Directory -Force -Path $directory | Out-Null
+    Set-Content -Encoding utf8 -LiteralPath (Join-Path $directory 'phases.json') -Value $Json
+    return (Join-Path $directory 'phases.json')
+}
+function Test-Summary([string]$Case, [string]$File, [hashtable]$Arguments, [string[]]$Expected) {
+    $text = (& $summarize -Path $File -SummaryPath '' -Now $now @Arguments) -join "`n"
+    foreach ($fragment in $Expected) {
+        if (-not $text.Contains($fragment)) { $failures.Add("${Case}: missing '$fragment' in:`n$text") }
+    }
+}
+
+$core = '{"configuration":"Debug","suite":"integration","examples_enabled":"ON","reused_build":false,
+  "build_parallelism":4,"test_parallelism":4,"time_limit_minutes":36,"build_targets":[],
+  "logical_processors":4,"physical_memory_bytes":17179869184,"status":"<status>","phases":[
+  {"name":"configure","status":"completed","seconds":20.5,"exit_code":0},
+  <last>]<extra>}'
+try {
+    $completed = Write-Record 'completed' ($core.Replace('<status>', 'completed').Replace('<extra>',
+        ',"tests_failed":[],"slowest_tests":[{"name":"inspector_hierarchy.docking","seconds":88.26,"status":"run"}]').Replace('<last>',
+        '{"name":"build","status":"completed","seconds":600,"exit_code":0},{"name":"test","status":"completed","seconds":900,"exit_code":0}'))
+    Test-Summary 'completed' $completed @{ JobStatus = 'success' } @('**Completed.**',
+        'Build parallelism: 4; test parallelism: 4; 4 logical processors, 16 GB memory; internal limit 36 min.',
+        '| test | completed | 900 |', '| inspector_hierarchy.docking | run | 88.3 |', 'default (all enabled targets)')
+
+    $limited = Write-Record 'limited' ($core.Replace('<status>', 'time_limit').Replace('<extra>',
+        ',"tests_failed":["virtual_list"],"tests_not_started":12').Replace('<last>',
+        '{"name":"test","status":"time_limit","seconds":2000,"exit_code":8}'))
+    Test-Summary 'time limit' $limited @{ JobStatus = 'failure' } @(
+        '**Reached the internal 36-minute limit in test; 12 selected tests were not started.**',
+        'Failed or timed-out tests: virtual_list.')
+
+    $failed = Write-Record 'failed' ($core.Replace('<status>', 'failed').Replace('<extra>', '').Replace('<last>',
+        '{"name":"build","status":"failed","seconds":30,"exit_code":1}'))
+    Test-Summary 'failed' $failed @{ JobStatus = 'failure' } @('**Failed in build (exit 1).**')
+
+    $running = Write-Record 'running' ($core.Replace('<status>', 'running').Replace('<extra>', '').Replace('<last>',
+        '{"name":"test","status":"running","started_utc":"2026-11-30T00:50:00Z"}'))
+    Test-Summary 'step limit' $running @{ JobStatus = 'failure' } @(
+        '**Killed while test was running, normally by the step time limit.**', '| test | running | >= 600 |')
+    Test-Summary 'superseded' $running @{ JobStatus = 'cancelled'; JobStartedUtc = '2026-11-30T00:40:00Z'; JobTimeoutMinutes = 45 } @(
+        '**Cancelled while test was running: superseded by a newer run or cancelled manually.**')
+    Test-Summary 'job limit' $running @{ JobStatus = 'cancelled'; JobStartedUtc = '2026-11-30T00:15:00Z'; JobTimeoutMinutes = 45 } @(
+        '**Cancelled at the 45-minute job limit while test was running.**')
+
+    $consumer = Write-Record 'consumer' '{"consumer":"first-app","mode":"add_subdirectory","configuration":"Release",
+      "vulkan":false,"generator":"Visual Studio 17 2022","build_parallelism":4,"build":"b","phases":[
+      {"name":"configure","status":"completed","seconds":31,"result":"0"},
+      {"name":"build","status":"failed","seconds":120,"result":"1"}]}'
+    Test-Summary 'consumer' $consumer @{ JobStatus = 'failure' } @('### Consumer first-app / Release',
+        'build parallelism: 4.', '**Failed in build (exit 1).**')
+
+    $empty = Join-Path $root 'empty'
+    New-Item -ItemType Directory -Force -Path $empty | Out-Null
+    Test-Summary 'empty' $empty @{ JobStatus = 'cancelled' } @('No phases were recorded',
+        'The job was cancelled before the first phase started.')
+} finally {
+    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+}
+if ($failures.Count -gt 0) {
+    $failures | ForEach-Object { Write-Error $_ -ErrorAction Continue }
+    throw "$($failures.Count) summary checks failed"
+}
+Write-Output 'CI phase summaries: all cases passed.'

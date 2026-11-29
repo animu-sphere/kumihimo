@@ -4,13 +4,30 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      build_parallelism:
+        description: Build parallelism for core and consumer builds
+        type: choice
+        options: ['2', '4', '8']
+        default: '2'
+      test_parallelism:
+        description: CTest workers for the core jobs
+        type: choice
+        options: ['2', '4', '8']
+        default: '2'
 
 permissions:
   contents: read
 
+# Manual runs with different parallelism on one ref run side by side for
+# comparison; pushes keep cancelling superseded runs.
 concurrency:
-  group: integration-${{ github.ref }}
+  group: integration-${{ github.ref }}-${{ inputs.build_parallelism }}-${{ inputs.test_parallelism }}
   cancel-in-progress: true
+
+env:
+  BUILD_PARALLELISM: ${{ inputs.build_parallelism || '2' }}
+  TEST_PARALLELISM: ${{ inputs.test_parallelism || '2' }}
 
 defaults:
   run:
@@ -26,16 +43,30 @@ jobs:
       matrix:
         config: [Debug, Release]
     steps:
+      - name: Record job start
+        run: |
+          "JOB_STARTED_UTC=$([datetime]::UtcNow.ToString('o'))" >> $env:GITHUB_ENV
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check documentation and CI selection
         run: |
           ./scripts/check-docs.ps1
           ./scripts/test-select-ci.ps1
+          ./scripts/test-summarize-ci-phases.ps1
       - name: Check release metadata
         run: cmake -P cmake/release.cmake
       - name: Configure, build and test full core
         # Every registered check except the source imports, which run below.
-        run: ./scripts/measure-core-ci.ps1 -BuildDirectory build -Configuration ${{ matrix.config }} -Suite integration
+        # CTest stops at the script's 36-minute limit; the step limit catches a
+        # hung configure or build. Both leave the job time to upload records.
+        timeout-minutes: 38
+        run: |
+          ./scripts/measure-core-ci.ps1 -BuildDirectory build -Configuration ${{ matrix.config }} -Suite integration `
+            -BuildParallelism $env:BUILD_PARALLELISM -TestParallelism $env:TEST_PARALLELISM -TimeLimitMinutes 36
+      - name: Summarize phases
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: ./scripts/summarize-ci-phases.ps1 -Path build -JobStatus $env:JOB_STATUS -JobStartedUtc $env:JOB_STARTED_UTC -JobTimeoutMinutes 45
       - name: Upload measurements and failures
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -59,26 +90,25 @@ jobs:
         consumer: [core, first-app, settings-starter, renderer-diagnostics]
         config: [Debug, Release]
     steps:
+      - name: Record job start
+        run: |
+          "JOB_STARTED_UTC=$([datetime]::UtcNow.ToString('o'))" >> $env:GITHUB_ENV
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Configure, build and test ${{ matrix.consumer }}
+        # Each driver phase stops itself after eight minutes.
+        timeout-minutes: 26
         env:
           CONSUMER: ${{ matrix.consumer }}
           CONFIG: ${{ matrix.config }}
         run: |
-          cmake "-DCONSUMER=$env:CONSUMER" "-DCONFIG=$env:CONFIG" -DPLATFORM=x64 -DPARALLEL=2 `
+          cmake "-DCONSUMER=$env:CONSUMER" "-DCONFIG=$env:CONFIG" -DPLATFORM=x64 "-DPARALLEL=$env:BUILD_PARALLELISM" `
             -DCONSUMER_ROOT=build/source-consumers -P tests/cmake/run-consumer.cmake
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Summarize phases
         if: always()
-        run: |
-          $record = Get-ChildItem build/source-consumers -Recurse -Filter phases.json -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $record) { "No consumer phases were recorded." >> $env:GITHUB_STEP_SUMMARY; exit 0 }
-          $data = Get-Content -Raw $record.FullName | ConvertFrom-Json
-          "### Consumer $($data.consumer) / $($data.configuration)`n`nGenerator: $($data.generator); build parallelism: $($data.build_parallelism).`n`n| Phase | Status | Seconds |`n| --- | --- | ---: |" >> $env:GITHUB_STEP_SUMMARY
-          foreach ($phase in $data.phases) {
-            $seconds = if ($phase.PSObject.Properties['seconds']) { $phase.seconds } else { '' }
-            "| $($phase.name) | $($phase.status) | $seconds |" >> $env:GITHUB_STEP_SUMMARY
-          }
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: ./scripts/summarize-ci-phases.ps1 -Path build/source-consumers -JobStatus $env:JOB_STATUS -JobStartedUtc $env:JOB_STARTED_UTC -JobTimeoutMinutes 30
       - name: Upload consumer logs
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
