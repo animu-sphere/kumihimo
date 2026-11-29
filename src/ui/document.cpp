@@ -387,10 +387,10 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
         }
         if (node.properties.contains(property_names::collection_role) && !detail::collection_owner_role(role) &&
             !detail::collection_item(role) && role != "toolbar" && role != "combobox" && role != "group" &&
-            role != "color_picker" && role != "menu_bar")
+            role != "color_picker" && role != "menu_bar" && role != "status_bar")
             error("collection_role", path + "/properties/collection_role",
                   "Choose list, tree, menu, radio_group, tab_list, listbox, toolbar, combobox, group, color_picker, "
-                  "menu_bar, list_item, tree_item, menu_item, radio, tab or option.");
+                  "menu_bar, status_bar, list_item, tree_item, menu_item, radio, tab or option.");
         const auto parent_role = parent ? detail::collection_role(*parent) : std::string_view{};
         if ((role == "list_item" && parent_role != "list") || (role == "tree_item" && parent_role != "tree") ||
             (role == "menu_item" && parent_role != "menu") || (role == "radio" && parent_role != "radio_group") ||
@@ -477,7 +477,8 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             ++selected_counts[parent] > 1 && !multiple(parent))
             error("collection_selection", path + "/properties/selected",
                   "Select at most one item in each collection unless it is a multiselectable list or tree.");
-        if ((detail::collection_owner_role(role) || role == "toolbar" || role == "group" || role == "menu_bar") &&
+        if ((detail::collection_owner_role(role) || role == "toolbar" || role == "group" || role == "menu_bar" ||
+             role == "status_bar") &&
             node.events.contains("activate"))
             error("collection_action", path + "/events/activate", "Put actions on collection items.");
         if (role == "menu_item" && !node.events.contains("activate"))

@@ -425,6 +425,11 @@ std::string bar_menu_of(std::string_view command) {
     return {};
 }
 constexpr float menu_bar_height = 28;
+// The status bar along the bottom of the window reports the selection, a running check, the edit history and
+// the item count.
+constexpr float status_bar_height = 24;
+// The window opens at this size, so the workspace between the menu bar and the status bar is 960x360.
+constexpr Size default_viewport{960, 360 + menu_bar_height + status_bar_height};
 // Check items: host-run work that looks for item settings that are probably mistakes. It first
 // collects the items to check, showing a Spinner while the amount is unknown, then checks one item per
 // step, showing how much is done with a ProgressBar. Real work would run on a worker and report progress;
@@ -468,6 +473,14 @@ std::vector<std::string> check_item(const Item& item) {
     if (item.visibility == "hidden" && item.shadows) found.push_back(item.name.text + " casts shadows while hidden");
     if (item.scale == 0) found.push_back(item.name.text + " has zero scale");
     return found;
+}
+// What a check found, or how far it got before it was cancelled.
+std::string check_summary(const ItemCheck& check) {
+    const auto total = std::to_string(check.order.size());
+    const auto count = check.issues.size();
+    if (check.cancelled) return "Cancelled after " + std::to_string(check.checked) + " of " + total + " items";
+    if (count == 0) return "Checked " + total + " items: no issues";
+    return "Checked " + total + " items: " + std::to_string(count) + (count == 1 ? " issue" : " issues");
 }
 struct State {
     std::vector<Item> items;
@@ -586,6 +599,40 @@ std::vector<std::string> shown_selection(const State& state, const std::vector<u
     for (const auto& key : state.selection.keys)
         if (shown.contains(key)) keys.push_back(key);
     return keys;
+}
+// The status bar's items: the selection and a running or finished check at the leading end, the edit history
+// and the item count, or how many items the search matches, at the trailing end. Each says what it counts.
+std::vector<ui::StatusItem> status_items(const State& state) {
+    const auto plural = [](std::size_t count, const char* one, const char* many) {
+        return std::to_string(count) + (count == 1 ? one : many);
+    };
+    std::vector<ui::StatusItem> items;
+    const auto selected = state.selection.keys.size();
+    items.push_back({"selection", selected > 1 ? std::to_string(selected) + " items selected"
+                                               : state.item().name.text + " selected"});
+    if (const auto& check = state.check) {
+        // The check stays visible here while its panel is hidden behind another docked tab.
+        const auto total = std::to_string(check->order.size());
+        items.push_back({"check", !check->running() ? check_summary(*check)
+                                  : check->collecting
+                                      ? "Collecting items"
+                                      : "Checking items: " + std::to_string(check->checked) + " of " + total});
+    }
+    const auto done = state.history.cursor;
+    const auto undone = state.history.entries.size() - done;
+    auto history = done == 0 ? std::string("No edits") : plural(done, " edit", " edits");
+    if (undone > 0) history += ", " + std::to_string(undone) + " undone";
+    items.push_back({"history", std::move(history), ui::StatusPlacement::trailing});
+    const auto total = state.items.size();
+    if (searching(state)) {
+        const auto matches = std::count_if(state.items.begin(), state.items.end(), [&](const Item& item) {
+            return ui::search_matches(state.search.text, item.name.text);
+        });
+        items.push_back({"items", std::to_string(matches) + " of " + plural(total, " item", " items") + " match",
+                         ui::StatusPlacement::trailing});
+    } else
+        items.push_back({"items", plural(total, " item", " items"), ui::StatusPlacement::trailing});
+    return items;
 }
 State initial_state() {
     State state;
@@ -1257,7 +1304,7 @@ ui::Element Palette(const State& state, const CommandSnapshot& commands) {
                                .detail = std::move(detail)});
 }
 ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snapshot) {
-    const float height = std::max(100.f, viewport.height - 72 - menu_bar_height);
+    const float height = std::max(100.f, viewport.height - 72 - menu_bar_height - status_bar_height);
     const auto& item = state.item();
     const auto control = [](const char* id) { return ui::Props{.id = id, .classes = {"control"}}; };
     const std::vector<ui::MenuItem> commands{{"rename", "Edit display name", "item.rename"},
@@ -1430,16 +1477,12 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
             status.push_back(ui::Row(std::move(row), {.style = {.align = Align::center, .gap = 8.f}}));
         } else {
             const auto count = check->issues.size();
-            const auto summary =
-                check->cancelled ? "Cancelled after " + std::to_string(check->checked) + " of " + total + " items"
-                : count == 0
-                    ? "Checked " + total + " items: no issues"
-                    : "Checked " + total + " items: " + std::to_string(count) + (count == 1 ? " issue" : " issues");
             // The summary takes the width Close leaves and wraps in narrow panes.
-            status.push_back(ui::Row(
-                {ui::Text(summary, {.id = "check-result", .style = {.min_width = 0.f, .grow = 1.f, .shrink = 1.f}}),
-                 ui::Button("Close", "check.close", {.node = control("check-close")})},
-                {.style = {.align = Align::center, .gap = 8.f}}));
+            status.push_back(
+                ui::Row({ui::Text(check_summary(*check),
+                                  {.id = "check-result", .style = {.min_width = 0.f, .grow = 1.f, .shrink = 1.f}}),
+                         ui::Button("Close", "check.close", {.node = control("check-close")})},
+                        {.style = {.align = Align::center, .gap = 8.f}}));
             // Each issue row selects its item, so the Inspector shows the setting to fix.
             for (std::size_t i = 0; i < std::min(count, check_shown_issues); ++i) {
                 const auto& issue = check->issues[i];
@@ -1500,15 +1543,20 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
                             .vertical_limits = stacked_limits,
                             .resize_action = "dock.resize",
                             .indicator = state.dock_drop ? std::optional{state.dock_drop->indicator} : std::nullopt})},
-            {.id = "workspace", .style = {.padding = Edges{12, 12, 12, 12}, .gap = 16.f}})};
-    // Notices sit in the bottom-right corner above the workspace; popups and the palette cover them.
+            {.id = "workspace",
+             .style = {.min_height = 0.f, .padding = Edges{12, 12, 12, 12}, .gap = 16.f, .grow = 1.f, .shrink = 1.f}}),
+        // The status bar keeps the window's bottom edge, below the workspace it reports on.
+        ui::StatusBar("Status", status_items(state), {.node = {.id = "status"}, .item = {.classes = {"muted"}}})};
+    // Notices sit in the bottom-right corner above the workspace and the status bar; popups and the palette
+    // cover them.
     if (!state.notices.empty()) {
         std::vector<ui::Toast> toasts;
         for (const auto& notice : state.notices)
             toasts.push_back({notice.key, notice.message, notice.severity, notice.entry ? "Undo" : "",
                               notice.entry ? "edit.undo" : "", "notice.dismiss." + notice.key});
-        content.push_back(
-            ui::ToastStack(std::move(toasts), {.node = {.id = "notices"}, .button = {.classes = {"notice-button"}}}));
+        content.push_back(ui::ToastStack(
+            std::move(toasts), {.node = {.id = "notices", .style = {.bottom = std::optional{status_bar_height + 16}}},
+                                .button = {.classes = {"notice-button"}}}));
     }
     for (auto& layer : layers) content.push_back(std::move(layer));
     // The active drag's preview follows the pointer beside it, out of the way of the targets, and above
@@ -1749,8 +1797,8 @@ private:
     CommandStates eligibility = command_states(context);
 
 public:
-    // The menu bar adds its height to a 960x360 workspace.
-    Size viewport{960, 360 + menu_bar_height};
+    // The menu bar and the status bar add their heights to a 960x360 workspace.
+    Size viewport = default_viewport;
     View view{take(CommandSnapshot::publish(registry, 1, CommandMode::production, eligibility))};
     FocusDispatcher focus;
     TextService text;
@@ -3722,10 +3770,11 @@ void notice_smoke() {
             "Reset must show a status notice with Undo and Dismiss and keep focus where it was");
     const auto stack = app.view.box("notices").border_box;
     const auto window = app.view.box("application").border_box;
+    const auto status = app.view.box("status").border_box;
     require(std::abs(stack.origin.x + stack.size.width - (window.origin.x + window.size.width - 16)) < .01f &&
-                std::abs(stack.origin.y + stack.size.height - (window.origin.y + window.size.height - 16)) < .01f &&
+                std::abs(stack.origin.y + stack.size.height - (status.origin.y - 16)) < .01f &&
                 std::abs(stack.size.width - 320) < .01f && app.view.box("menubar").border_box.size.height > 0,
-            "The notices sit 16 units inside the window's bottom-right corner");
+            "The notices sit 16 units inside the window's right edge and above the status bar");
     (void)app.view.reachable("notices-result-message");
     (void)app.view.reachable("notices-result-action");
 
@@ -3811,13 +3860,117 @@ void notice_smoke() {
     app.input({0us, KeyDown{Key::escape}});
 
     // In the narrow window the notices keep their width inside it.
-    app.resize({492, 388});
+    app.resize({492, default_viewport.height});
     const auto narrow = app.view.box("notices").border_box;
     require(narrow.origin.x >= 0 && std::abs(narrow.origin.x + narrow.size.width - (492 - 16)) < .01f,
             "The notices must fit the narrow window");
     (void)app.view.reachable("notices-result-dismiss");
     std::cout << "Inspector notices: Reset and color results, Undo, later edits, expiry, focus, Dismiss, errors, "
                  "palette coverage and narrow window passed.\n";
+}
+// The status bar along the bottom of the window reports the selection, a running check, the edit history and
+// the item count. It records no history, takes no focus and has no actions.
+void status_bar_smoke() {
+    App app;
+    std::chrono::microseconds time{};
+    auto input = [&](auto event, CommandSource source = CommandSource::keyboard) {
+        app.input({++time, event}, source);
+    };
+    const auto status = [&](std::string_view key) {
+        const auto id = "status-" + std::string(key);
+        return app.view.tree->find(id) ? app.observed(id).name : std::string();
+    };
+    const auto& bar = app.observed("status");
+    require(bar.role == SemanticRole::status_bar && bar.name == "Status" && !bar.focusable && bar.actions.empty(),
+            "The status bar is a named status_bar without focus or actions");
+    require(status("selection") == "Cube selected" && status("check").empty() && status("history") == "No edits" &&
+                status("items") == "17 items" && app.observed("status-items").role == SemanticRole::text,
+            "At launch the status bar reports Cube, no edits and every item");
+    const auto window = app.view.box("application").border_box;
+    const auto strip = app.view.box("status").border_box;
+    const auto workspace = app.view.box("workspace").border_box;
+    const auto items = app.view.box("status-items").border_box;
+    require(strip.size == Size{960, status_bar_height} && strip.origin.y + strip.size.height == window.size.height &&
+                workspace.origin.y + workspace.size.height == strip.origin.y &&
+                app.view.box(std::string(dock_id)).border_box.size.height == 360 - 72 &&
+                std::abs(items.origin.x + items.size.width - (960 - 8)) < .01f &&
+                app.view.box("status-selection").border_box.origin.x == 8,
+            "The status bar spans the bottom of the window below a workspace of the same size as before");
+
+    // The history item counts the edits done and undone.
+    app.action("enabled");
+    require(status("history") == "1 edit", "An edit is counted");
+    app.action("tool-reset");
+    require(status("history") == "2 edits", "Each edit is counted");
+    app.action("tool-undo");
+    require(status("history") == "1 edit, 1 undone", "Undo moves an edit to the undone count");
+    app.action("tool-undo");
+    require(status("history") == "No edits, 2 undone", "Every edit can be undone");
+    app.action("tool-redo");
+    require(status("history") == "1 edit, 1 undone", "Redo counts the edit again");
+
+    // The selection item counts the selected items, and the name of a single one.
+    app.focus_id("hierarchy-item-light");
+    input(KeyDown{Key::space, {.control = true}});
+    require(app.state.selection.keys.size() == 2 && status("selection") == "2 items selected",
+            "Adding a row reports how many items are selected");
+    app.action("hierarchy-item-light");
+    require(status("selection") == "Light selected", "A single selection reports the item's name");
+    app.action("tool-rename");
+    input(KeyDown{Key::a, {.control = true}});
+    input(tessera::TextInput{"Lamp"});
+    require(status("selection") == "Lamp selected", "The selection reports the shown item's current name");
+
+    // While searching, the item count reports how many items match. The query records no history.
+    const auto history = app.state.history.entries.size();
+    app.focus_id("hierarchy-item-camera");
+    input(KeyDown{Key::f, {.control = true}});
+    input(tessera::TextInput{"extra 1"});
+    require(status("items") == "3 of 17 items match" && app.state.history.entries.size() == history,
+            "A search reports how many items match");
+    input(KeyDown{Key::escape});
+    require(status("items") == "17 items", "Clearing the search reports every item again");
+
+    // A check reports its progress here too, even while the Hierarchy panel is hidden behind the Inspector's tab.
+    require(app.dock("hierarchy", "right", DockPlacement::center, CommandSource::agent).status ==
+                CommandOutcomeStatus::success,
+            "The Hierarchy joins the Inspector's tabs");
+    app.action("dock-stack-right-tab-inspector");
+    require(app.invoke("check.start").status == CommandOutcomeStatus::success, "Check items must run");
+    require(!app.view.tree->find("check-status") && status("check") == "Collecting items",
+            "The status bar reports the check while its panel is hidden");
+    const double start = 3;
+    (void)app.advance(start);
+    require(app.advance(start + check_collect_seconds + .01) && status("check") == "Checking items: 0 of 17",
+            "The status bar counts the checked items");
+    (void)app.advance(start + check_collect_seconds + 3 * check_step_seconds + .02);
+    require(status("check") == "Checking items: 3 of 17", "Each checked item is counted");
+    require(app.invoke("check.cancel").status == CommandOutcomeStatus::success &&
+                status("check") == "Cancelled after 3 of 17 items",
+            "A cancelled check reports how far it got");
+    require(app.invoke("check.close").status == CommandOutcomeStatus::success && status("check").empty(),
+            "Closing the results removes the check item");
+    require(app.invoke("check.start").status == CommandOutcomeStatus::success, "Check items must run again");
+    (void)app.advance(10);
+    (void)app.advance(10 + check_collect_seconds + 17 * check_step_seconds + .1);
+    require(!app.working() && status("check") == "Checked 17 items: no issues", "A finished check reports its summary");
+    require(app.invoke("dock.reset").status == CommandOutcomeStatus::success && app.view.tree->find("check-result") &&
+                app.text_of("check-result") == status("check"),
+            "The summary matches the check's panel");
+
+    // In a narrow window the trailing items keep the right edge and the leading items keep one line.
+    const auto line = app.view.box("status-selection").border_box.size.height;
+    app.resize({492, default_viewport.height});
+    const auto narrow = app.view.box("status").border_box;
+    const auto count = app.view.box("status-items").border_box;
+    const auto leading = app.view.box("status-leading").border_box;
+    require(narrow.size == Size{492, status_bar_height} &&
+                std::abs(count.origin.x + count.size.width - (492 - 8)) < .01f &&
+                leading.origin.x + leading.size.width <= app.view.box("status-trailing").border_box.origin.x &&
+                app.view.box("status-check").border_box.size.height == line,
+            "A narrow status bar clips its leading items and keeps the trailing ones");
+    std::cout << "Inspector status bar: role, placement, history, selection, search, check while hidden, summary and "
+                 "narrow window passed.\n";
 }
 void check_smoke() {
     App app;
@@ -4610,7 +4763,7 @@ void appearance_smoke() {
     app.input({0us, PointerCancel{{1}}}, CommandSource::pointer);
     require(style("amount").background != Color{.8f, .87f, .98f, 1},
             "Slider cancellation must clear its active feedback");
-    app.resize({492, 360});
+    app.resize({492, 360 + status_bar_height});
     app.focus_id("amount");
     const auto pane = app.view.box("inspector").padding_box();
     const auto& control = app.view.box("amount").border_box;
@@ -4696,7 +4849,7 @@ void analytic_fill_smoke() {
 void shadow_card_smoke() {
     App app;
     // Leave room below the card, which now includes the Scale input, Visibility choices and Notes.
-    app.resize({960, 640});
+    app.resize({960, 640 + status_bar_height});
     const auto& box = app.view.box("item-card");
     const auto fill =
         std::find_if(app.view.paint.commands.begin(), app.view.paint.commands.end(), [&](const auto& command) {
@@ -4904,7 +5057,7 @@ void visibility_smoke() {
                 option("hidden").origin.x == right(option("visible")) + 4,
             "Visibility choices must share one line in the wide Inspector");
     app.action("hierarchy-item-cube");
-    app.resize({492, 360});
+    app.resize({492, 360 + status_bar_height});
     const auto lines = app.view.box("visibility").content_box();
     const auto shadows = app.view.box("shadows").border_box;
     require(option("inherited").origin.x == lines.origin.x && option("hidden").origin.x == lines.origin.x &&
@@ -5416,7 +5569,7 @@ void scale_smoke() {
 void position_smoke() {
     App app;
     // Leave room below the card for every General row.
-    app.resize({960, 540});
+    app.resize({960, 540 + status_bar_height});
     std::chrono::microseconds time{};
     auto input = [&](auto event, CommandSource source = CommandSource::keyboard) {
         app.input({++time, event}, source);
@@ -5504,7 +5657,7 @@ void position_smoke() {
     require(app.state.item().position == std::array<double, 3>{12.5, .1, -.2} &&
                 app.observed_value("position-x") == "12.5",
             "Returning to an item must retain its Position");
-    app.resize({492, 540});
+    app.resize({492, 540 + status_bar_height});
     const auto pane = app.view.box("inspector").padding_box();
     const auto narrow = app.view.box("position-z").border_box;
     require(narrow.origin.x + narrow.size.width <= pane.origin.x + pane.size.width &&
@@ -5519,7 +5672,7 @@ void position_smoke() {
 void scrub_smoke() {
     App app;
     // Leave room below the card for every General row.
-    app.resize({960, 540});
+    app.resize({960, 540 + status_bar_height});
     std::chrono::microseconds time{};
     auto input = [&](auto event) { app.input({++time, event}, CommandSource::pointer); };
     const auto focused = [&](std::string_view id) {
@@ -6246,7 +6399,7 @@ void menu_bar_smoke() {
                 app.view.inspection.semantics.nodes[app.observed("menubar-help").parent].id == "menubar",
             "The window must expose a named menu bar of collapsed menu triggers");
     const auto top = app.view.box("menubar").border_box;
-    require(top == Rect{{0, 0}, {960, menu_bar_height}} && app.viewport == Size{960, 360 + menu_bar_height} &&
+    require(top == Rect{{0, 0}, {960, menu_bar_height}} && app.viewport == default_viewport &&
                 app.view.box("heading").border_box.origin.y >= menu_bar_height + 12,
             "The menu bar must span the window's top edge above the header");
 
@@ -6366,7 +6519,7 @@ void menu_bar_smoke() {
             "Item > Rename must focus the name editor like the toolbar's Rename");
 
     // The bar fits the smallest supported window.
-    app.resize({492, 360});
+    app.resize({492, 360 + status_bar_height});
     require(app.view.box("menubar").border_box.size.width == 492 && app.view.reachable("menubar-help").x < 492,
             "Every trigger must stay reachable in the smallest window");
     std::cout << "Inspector menu bar: projection, F10, triggers, switching, commands, dismissal, pointer, submenu and "
@@ -6375,7 +6528,7 @@ void menu_bar_smoke() {
 void placement_smoke() {
     App app;
     // Leave room below the card for every General row.
-    app.resize({960, 540});
+    app.resize({960, 540 + status_bar_height});
     const auto spans = [&](const char* when) {
         const auto grid = app.view.box("properties").content_box();
         const auto hint = app.view.box("position-hint").border_box;
@@ -6388,9 +6541,9 @@ void placement_smoke() {
                 when);
     };
     spans("The Scale hint must span the label and control columns in its own row");
-    app.resize({492, 540});
+    app.resize({492, 540 + status_bar_height});
     spans("The spanning hint must follow the narrow Inspector columns");
-    app.resize({960, 540});
+    app.resize({960, 540 + status_bar_height});
     require(!app.view.tree->find("modified-badge"), "An item at its reset values must show no Modified badge");
     const auto card = app.view.box("item-card").border_box;
     const auto selected = app.view.box("selected").border_box;
@@ -6631,7 +6784,7 @@ void notes_smoke() {
     app.focus_id("notes");
 
     // Long text wraps in the narrow control column; Up/Down and End follow the wrapped rows.
-    app.resize({492, 360});
+    app.resize({492, 360 + status_bar_height});
     replace(std::string(60, 'w'));
     const auto [wrapped, wrapped_origin] = *app.caret_layout(TextField::notes, notes().text);
     const auto last = wrapped.line_of(60);
@@ -6648,7 +6801,7 @@ void notes_smoke() {
             "End must stay on its wrapped row");
     input(KeyDown{Key::home});
     require(notes().caret == wrapped.lines[last - 1].begin, "Home must move to the wrapped row's start");
-    app.resize({960, 360 + menu_bar_height});
+    app.resize(default_viewport);
 
     // Paste normalizes platform line breaks; copy keeps LF for the host adapter.
     std::string clipboard;
@@ -6721,7 +6874,7 @@ void notes_smoke() {
 void history_smoke() {
     App app;
     // Leave room below the card for every General row.
-    app.resize({960, 540});
+    app.resize({960, 540 + status_bar_height});
     std::chrono::microseconds time{};
     auto input = [&](auto event, CommandSource source = CommandSource::keyboard) {
         app.input({++time, event}, source);
@@ -6748,7 +6901,7 @@ void history_smoke() {
     redo();
     require(app.executions == executions, "Shortcuts must run nothing without history");
     for (const float width : {960.f, 492.f}) {
-        app.resize({width, 540});
+        app.resize({width, 540 + status_bar_height});
         const auto content = app.view.box("application").content_box();
         const auto last = app.view.box("tool-redo").border_box;
         const auto bar = app.view.box("history-separator").border_box;
@@ -6757,7 +6910,7 @@ void history_smoke() {
                     app.view.tree->find("heading").has_value() == (width >= heading_min_width),
                 "Undo and Redo must follow their Separator inside the header at every supported width");
     }
-    app.resize({960, 540});
+    app.resize({960, 540 + status_bar_height});
 
     // Consecutive typing in one field is one entry; Undo restores the text and its selection.
     app.focus_id("name");
@@ -6957,7 +7110,7 @@ void history_smoke() {
 void label_smoke() {
     App app;
     // Leave room below the card for every General row.
-    app.resize({960, 580});
+    app.resize({960, 580 + status_bar_height});
     std::chrono::microseconds time{};
     const auto focused = [&](std::string_view id) {
         return take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find(id);
@@ -7219,12 +7372,17 @@ void dock_smoke() {
     require(take(hit_test(app.view.hit(), below)).target != app.view.tree->find("dock-indicator"),
             "The preview must not take pointer input");
     {
-        // Below the pointer the chip would leave the window, so it flips above it.
-        const auto chip = app.view.box("dock-drag-preview").border_box;
+        // Over the status bar the chip would leave the window below the pointer, so it flips above it.
         const auto bounds = app.view.box("application").content_box();
-        require(below.y + 14 + chip.size.height > bounds.origin.y + bounds.size.height &&
-                    chip.origin == Point{below.x + 14, below.y - 14 - chip.size.height},
+        const Point edge{below.x, bounds.origin.y + bounds.size.height - 6};
+        input(PointerMove{{1}, edge});
+        const auto chip = app.view.box("dock-drag-preview").border_box;
+        require(edge.y + 14 + chip.size.height > bounds.origin.y + bounds.size.height &&
+                    chip.origin == Point{edge.x + 14, edge.y - 14 - chip.size.height},
                 "Near the window's bottom edge the tab preview must flip above the pointer");
+        input(PointerMove{{1}, below});
+        require(app.state.dock_drop && app.state.dock_drop->placement == DockPlacement::bottom,
+                "Returning near the bottom must preview the lower half again");
     }
     input(PointerUp{{1}, below});
     require(!app.docking() && !app.state.dock_drop && !shows("dock-indicator") && !shows("dock-drag-preview") &&
@@ -7343,6 +7501,7 @@ void smoke() {
     search_smoke();
     check_smoke();
     notice_smoke();
+    status_bar_smoke();
     palette_smoke();
     dock_smoke();
     visibility_smoke();
@@ -7440,7 +7599,7 @@ void smoke() {
     require(!app.state.expanded && app.state.selected == "cube" && app.state.item() == saved,
             "Collapse must retain a selected descendant and its edits");
     input(Navigate{Direction::right}, CommandSource::gamepad);
-    app.resize({520, 220});
+    app.resize({520, 220 + status_bar_height});
     app.focus_id("amount");
     input(Scroll{app.view.center("inspector"), {0, -1000}}, CommandSource::pointer);
     require(app.view.box("inspector").scroll->offset.y == 0, "Inspector must scroll back to the top");
@@ -7454,7 +7613,7 @@ void smoke() {
     const auto split_before = app.state.dock.root.size;
     input(KeyDown{Key::left});
     require(app.state.dock.root.size == split_before - 8, "Keyboard pane resize must accept the requested step");
-    app.resize({960, 360 + menu_bar_height});
+    app.resize(default_viewport);
     const auto pointer_split_before = app.state.dock.root.size;
     const auto handle = app.view.center("dock-split-main-handle");
     input(PointerDown{{1}, handle}, CommandSource::pointer);
@@ -7482,13 +7641,13 @@ void smoke() {
             "Rename command must focus the retained name editor");
     app.focus_id("selected");
     input(KeyDown{Key::f10, {.shift = true}});
-    app.resize({520, 220});
+    app.resize({520, 220 + status_bar_height});
     const auto inspector = app.view.box("inspector").border_box;
     input(Scroll{{inspector.origin.x + inspector.size.width - 4, inspector.origin.y + inspector.size.height - 4},
                  {0, 1000}},
           CommandSource::pointer);
     require(app.state.menu == OpenMenu::none, "Scrolling the context anchor away must dismiss its menu");
-    app.resize({960, 360 + menu_bar_height});
+    app.resize(default_viewport);
     app.focus_id("name");
     record();
     const auto target = take(resolve_target(app.view.inspection, AuthorIdTarget{"hierarchy-item-cube"}));
@@ -7614,10 +7773,10 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
      }},
     {"display", "Display section tab with the Visibility choices",
      [](App& app, SnapshotRecorder&) { app.action("sections-tab-display"); }},
-    {"material", "Material field in a 960x600 window filtered by typing 'metal', with Painted metal active",
+    {"material", "Material field in a 960x624 window filtered by typing 'metal', with Painted metal active",
      [](App& app, SnapshotRecorder& recorder) {
          // A taller window shows the whole Display card and the list below it; bundles carry no scroll offsets.
-         recorder.resize({960, 600});
+         recorder.resize({960, 600 + status_bar_height});
          app.action("sections-tab-display");
          app.focus_id("material");
          recorder.input(tessera::TextInput{"metal"});
@@ -7693,8 +7852,8 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
          app.input({0us, tessera::TextInput{"2,5"}});
          app.input({0us, KeyDown{Key::enter}});
      }},
-    {"narrow", "Smallest supported 492x360 window with wrapped Inspector controls",
-     [](App&, SnapshotRecorder& recorder) { recorder.resize({492, 360}); }},
+    {"narrow", "Smallest supported 492x384 window with wrapped Inspector controls",
+     [](App&, SnapshotRecorder& recorder) { recorder.resize({492, 360 + status_bar_height}); }},
 };
 
 std::string snapshot_usage() {

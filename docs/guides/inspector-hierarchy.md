@@ -20,6 +20,7 @@ Use `Release` for the other configuration. Without arguments the executable runs
 
 - Press Control+Shift+P or F1 to open the command palette, type part of a command's name and press Enter to run it. See [Command palette](#command-palette).
 - Reset and Display color drops show a green notice in the bottom-right corner with Undo; it leaves after 5 seconds. See [Notices](#notices).
+- Read the status bar along the bottom of the window: the selection and a running item check at the left, the edits done and undone and the item count, or how many items a search matches, at the right. See [Status bar](#status-bar).
 - Run Check items from the command palette to check every item for likely mistakes. Its progress shows below the Hierarchy while the rest of the window stays usable; Cancel stops it, and each finding selects its item. See [Check items](#check-items).
 - Type in the search box above the Hierarchy, or press Control+F, to show only matching rows; Escape or its clear part shows every row again. See [Search the Hierarchy](#search-the-hierarchy).
 - Drag a Hierarchy row other than Scene up or down to reorder Scene's children; a blue line marks the insertion point, the row's name follows the pointer and Escape cancels. With a row focused, Alt+Up/Down moves it one place. See [Reorder the Hierarchy](#reorder-the-hierarchy).
@@ -123,7 +124,7 @@ The window-free smoke checks the commands' states and reasons, collecting with a
 
 ## Notices
 
-Operation results and errors show as [toasts](toast.md) in a `notices` ToastStack 16 units inside the window's bottom-right corner, above the workspace and below the menus, popups and palette. The application keeps at most two, newest last:
+Operation results and errors show as [toasts](toast.md) in a `notices` ToastStack 16 units inside the window's right edge and 16 units above the [status bar](#status-bar), above the workspace and below the menus, popups and palette. The application keeps at most two, newest last:
 
 | Notice | Role | Shows | Buttons |
 | --- | --- | --- | --- |
@@ -138,6 +139,23 @@ Operation results and errors show as [toasts](toast.md) in a `notices` ToastStac
 The host keeps the notices in `State::notices`. A rejection publishes the accepted state again with the error notice, which advances the view generation but runs no command. If even the accepted state cannot be presented, such as while text measurement fails, the view stays as it was and the Windows host shows the feedback in the window title instead. `App::advance(now)` expires result notices, and `App::waiting()` keeps the Windows frame timer running while one waits to expire.
 
 The window-free smoke checks: no notice at launch and disabled dismissal; Reset showing a `status` notice with Undo and Dismiss while focus stays on Reset; the corner placement; Undo pressed in the notice restoring the edit and moving focus to the row; a later edit removing the notice; expiry after 5 seconds; a focused notice not expiring; Dismiss keeping history; a rejected Scale draft showing an `alert` below the result and keeping focus; the result expiring while the error stays; Dismiss and Escape clearing the error; the Display color drop message; the palette covering the notices; and the narrow window. The [`notices` snapshot](#snapshot-bundles) shows both. The injected native smoke checks the error notice for an invalid Scale draft and paste, and presses Undo in a Reset notice.
+
+## Status bar
+
+A [StatusBar](status-bar.md) with stable ID `status`, named Status, spans the bottom of the window below the workspace, 24 units tall. The workspace grows and shrinks between the menu bar and the status bar, so the bar keeps the window's bottom edge at every size. Its items are muted 12-unit text:
+
+| Item | End | Shows |
+| --- | --- | --- |
+| `status-selection` | Leading | The shown item's current name, such as `Cube selected`, or the count, such as `3 items selected` |
+| `status-check` | Leading | While an [item check](#check-items) runs or its results show: `Collecting items`, `Checking items: 8 of 17`, then the same summary as the results, such as `Checked 17 items: 2 issues` or `Cancelled after 3 of 17 items`. Absent otherwise |
+| `status-history` | Trailing | The edits done and undone in [history](#undo-and-redo): `No edits`, `1 edit`, `3 edits, 1 undone` |
+| `status-items` | Trailing | `17 items`, or while [searching](#search-the-hierarchy), how many item names match, such as `3 of 17 items match` |
+
+The check item keeps a running check in view when the Hierarchy panel is behind the Inspector's tab. The bar is view: it has no focus, actions or commands and records no history. Agents find it as the `status_bar` entry named Status and read its items as `text` entries; a [semantic diff](#semantic-diff) reports an item's change as a name change of its ID.
+
+The window opens at 960×412, so the workspace between the menu bar and the status bar keeps its 960×360 size. [Notices](#notices) sit 16 units above the bar.
+
+The window-free smoke checks the role and name, the launch items, the bar across the bottom edge below a workspace of the earlier size, the history count through two edits, Undo and Redo, the selection count and a renamed item, a search count without history, a check reported while the Hierarchy panel is behind the Inspector's tab with its count, cancellation, Close and a finished summary matching the results, and the narrow window, where the trailing items keep the right edge. Every [snapshot scenario](#snapshot-bundles) shows the bar.
 
 ## Command palette
 
@@ -248,7 +266,7 @@ Rename, from the item menus or the toolbar, first shows General and then focuses
 
 ## Menu bar
 
-A [MenuBar](menu-bar.md) with stable ID `menubar`, named Application menu, spans the top of the window above the header, 28 units tall with a white fill and a bottom border. The window opens at 960×388, so the workspace below the bar keeps its earlier 960×360 size. Its four menus list commands the [command palette](#command-palette) also offers, labelled as there:
+A [MenuBar](menu-bar.md) with stable ID `menubar`, named Application menu, spans the top of the window above the header, 28 units tall with a white fill and a bottom border. With the [status bar](#status-bar) below the workspace, the window opens at 960×412, so the workspace keeps its earlier 960×360 size. Its four menus list commands the [command palette](#command-palette) also offers, labelled as there:
 
 | Menu | Trigger | Commands |
 | --- | --- | --- |
@@ -547,7 +565,7 @@ An unknown name prints the scenario list. The scenarios are:
 | `menu-bar` | The menu bar entered with F10, moved to Item with Right and opened with Down, with Toggle enabled focused |
 | `submenu` | View opened from the bar with F10, Right, Right and Down, then Down twice to Panels and Right, with the Panels submenu beside it and Show Hierarchy panel focused |
 | `display` | Display tab with the Visibility choices |
-| `material` | The Display tab in a 960×600 window, with `metal` typed into Material: its list shows Brushed metal and Painted metal, with Painted metal active |
+| `material` | The Display tab in a 960×624 window, with `metal` typed into Material: its list shows Brushed metal and Painted metal, with Painted metal active |
 | `row-drag` | Cube's row dragged and held over the lower half of the Light row, with the insertion band and the name chip |
 | `color-drag` | Cube's tinted Display color dragged from its swatch and held over the Light row, with the droppable rows' borders, the ring and preview |
 | `dock-drag` | The Inspector tab dragged near the bottom of the Hierarchy, with the blue rectangle over its lower half and the title chip flipped above the pointer |
@@ -557,7 +575,7 @@ An unknown name prints the scenario list. The scenarios are:
 | `check` | Check items run from the palette and advanced to 8 of 17 items, with the progress bar at `47%` below the Hierarchy |
 | `check-done` | Cube hidden from the palette, then a finished check listing `Cube casts shadows while hidden` |
 | `notices` | Cube turned off and reset from the palette, then `2,5` applied in Scale: the `Reset Cube's properties.` notice with Undo above the Scale error notice |
-| `narrow` | The 492×360 minimum window: header tools without the heading and the narrow Inspector pane |
+| `narrow` | The 492×384 minimum window: header tools without the heading and the narrow Inspector pane |
 
 Start with `g<n>/tree.txt` for roles, IDs, names, geometry and state, then open `g<n>/frame.png` for the pixels; `manifest.json` says which generation `<n>` is.
 
