@@ -56,7 +56,7 @@ Changes apply as they are requested; closing does not revert them. Replay plays 
 
 ```powershell
 cmake --build build --config Debug --target tessera_color_picker_tests tessera_inspector_hierarchy
-ctest --test-dir build -C Debug -R '^(color_picker|inspector_hierarchy)$' --output-on-failure --no-tests=error
+ctest --test-dir build -C Debug -R '^(color_picker|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 
 The [ColorPicker fixture](../../tests/input/color_picker_tests.cpp) covers the HSV/hex model, composition, panel placement, thumb geometry and input transparency, semantics of the closed, open and disabled parts, CPU swatch/area/strip pixels against the sRGB model, UI/Semantic JSON, inspection/invariant targets, Replay v1/v2, Alt+Down opening only on the focused trigger, area and strip keyboard steps with clamping and rounding, Tab movement and exit, pointer capture, drag clamping, release and cancellation, every dismissal path, trigger focus on close and lowering/document/semantic/dispatcher rejection.

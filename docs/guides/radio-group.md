@@ -39,7 +39,7 @@ Replay plays normalized `Navigate` and semantic action steps through the same di
 
 ```powershell
 cmake --build build --config Debug --target tessera_radio_group_tests tessera_inspector_hierarchy
-ctest --test-dir build -C Debug -R '^(radio_group|inspector_hierarchy)$' --output-on-failure --no-tests=error
+ctest --test-dir build -C Debug -R '^(radio_group|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 
 The [owner fixture](../../tests/input/radio_group_tests.cpp) covers composition, direction override, semantics, disabled options and groups, UI/Semantic JSON, inspection/invariant targets, Replay v1/v2, Tab entry/exit, wrapping arrows with selection requests, Home/End and lowering/document rejection.

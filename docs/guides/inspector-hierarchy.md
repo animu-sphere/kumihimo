@@ -9,12 +9,12 @@ Use the prerequisites and core configuration from [development](development.md):
 ```powershell
 cmake -S . -B build -G "Visual Studio 18 2026" -A x64 -DTESSERA_TEST_NATIVE_HOST=ON
 cmake --build build --config Debug --target tessera_inspector_hierarchy
-ctest --test-dir build -C Debug -R '^inspector_hierarchy$' --output-on-failure --no-tests=error
+ctest --test-dir build -C Debug -R '^inspector_hierarchy(\..+|_smoke_cases)$' --output-on-failure --no-tests=error
 & .\build\Debug\tessera_inspector_hierarchy.exe --native
 ctest --test-dir build -C Debug -R '^inspector_hierarchy_native$' --output-on-failure --no-tests=error
 ```
 
-Use `Release` for the other configuration. Without arguments the executable runs the window-free consumer smoke. Windows `--native` opens the interactive CPU-rendered application; `--native-smoke` exercises the same window procedure with injected messages and exits. The opt-in native CTest requires a desktop session.
+Use `Release` for the other configuration. Without arguments the executable runs every window-free smoke case in one process; `--smoke <case>` runs one, and CTest registers each as `inspector_hierarchy.<case>` so the cases run in parallel and report their own time. `inspector_hierarchy_smoke_cases` fails when the CTest list and the application's case table disagree. Windows `--native` opens the interactive CPU-rendered application; `--native-smoke` exercises the same window procedure with injected messages and exits. The opt-in native CTest requires a desktop session.
 
 ## Operate
 

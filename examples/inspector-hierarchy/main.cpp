@@ -32,6 +32,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include "cell_text.hpp"
 #ifdef _WIN32
@@ -7645,45 +7646,7 @@ void dock_smoke() {
     std::cout << "Inspector docking: tab click, drag preview and drop, stacked resize, cancellation, typed moves, "
                  "tabs, split-out and reset passed.\n";
 }
-void smoke() {
-    transition_smoke();
-    sections_smoke();
-    help_smoke();
-    notes_smoke();
-    placement_smoke();
-    toolbar_smoke();
-    menu_bar_smoke();
-    scale_smoke();
-    position_smoke();
-    scrub_smoke();
-    history_smoke();
-    label_smoke();
-    reorder_smoke();
-    color_drop_smoke();
-    multiple_selection_smoke();
-    search_smoke();
-    check_smoke();
-    notice_smoke();
-    status_bar_smoke();
-    breadcrumb_smoke();
-    palette_smoke();
-    dock_smoke();
-    visibility_smoke();
-    shadows_smoke();
-    purpose_smoke();
-    material_smoke();
-    color_smoke();
-    appearance_smoke();
-    gradient_card_smoke();
-    analytic_fill_smoke();
-    shadow_card_smoke();
-    stacking_smoke();
-    inset_name_smoke();
-    outline_smoke();
-    edit_rejection_smoke();
-    composition_smoke();
-    clipboard_smoke();
-    cut_smoke();
+void workflow_smoke() {
     App app;
     std::chrono::microseconds time{};
     auto input = [&](auto event, CommandSource source = CommandSource::keyboard) {
@@ -7840,6 +7803,83 @@ void smoke() {
             "Replay must reproduce the accepted enabled and numeric properties");
     std::cout
         << "Inspector: select/edit/return, independent items, rejected staging, input, menus, inspection and replay passed.\n";
+}
+
+// Window-free smoke cases. Each builds its own App, so CTest runs them as separate processes; the table order is
+// the order a bare `tessera_inspector_hierarchy` run uses.
+struct SmokeCase {
+    std::string_view name;
+    void (*run)();
+};
+constexpr std::array smoke_cases{
+    SmokeCase{"transition", transition_smoke},
+    SmokeCase{"sections", sections_smoke},
+    SmokeCase{"help", help_smoke},
+    SmokeCase{"notes", notes_smoke},
+    SmokeCase{"placement", placement_smoke},
+    SmokeCase{"toolbar", toolbar_smoke},
+    SmokeCase{"menu-bar", menu_bar_smoke},
+    SmokeCase{"scale", scale_smoke},
+    SmokeCase{"position", position_smoke},
+    SmokeCase{"scrub", scrub_smoke},
+    SmokeCase{"history", history_smoke},
+    SmokeCase{"label", label_smoke},
+    SmokeCase{"reorder", reorder_smoke},
+    SmokeCase{"color-drop", color_drop_smoke},
+    SmokeCase{"multiple-selection", multiple_selection_smoke},
+    SmokeCase{"search", search_smoke},
+    SmokeCase{"check", check_smoke},
+    SmokeCase{"notice", notice_smoke},
+    SmokeCase{"status-bar", status_bar_smoke},
+    SmokeCase{"breadcrumb", breadcrumb_smoke},
+    SmokeCase{"palette", palette_smoke},
+    SmokeCase{"dock", dock_smoke},
+    SmokeCase{"visibility", visibility_smoke},
+    SmokeCase{"shadows", shadows_smoke},
+    SmokeCase{"purpose", purpose_smoke},
+    SmokeCase{"material", material_smoke},
+    SmokeCase{"color", color_smoke},
+    SmokeCase{"appearance", appearance_smoke},
+    SmokeCase{"gradient-card", gradient_card_smoke},
+    SmokeCase{"analytic-fill", analytic_fill_smoke},
+    SmokeCase{"shadow-card", shadow_card_smoke},
+    SmokeCase{"stacking", stacking_smoke},
+    SmokeCase{"inset-name", inset_name_smoke},
+    SmokeCase{"outline", outline_smoke},
+    SmokeCase{"edit-rejection", edit_rejection_smoke},
+    SmokeCase{"composition", composition_smoke},
+    SmokeCase{"clipboard", clipboard_smoke},
+    SmokeCase{"cut", cut_smoke},
+    SmokeCase{"workflow", workflow_smoke},
+};
+
+void smoke() {
+    for (const auto& smoke_case : smoke_cases) smoke_case.run();
+}
+
+int smoke_case(std::string_view name) {
+    const auto found = std::find_if(smoke_cases.begin(), smoke_cases.end(),
+                                    [&](const SmokeCase& smoke_case) { return smoke_case.name == name; });
+    require(found != smoke_cases.end(), ("Unknown smoke case '" + std::string(name) + "'").c_str());
+    found->run();
+    return 0;
+}
+
+// CTest registers one entry per case; this check fails when that list and the table disagree, so a case cannot
+// silently stop running.
+int smoke_cases_registered(std::span<char* const> names) {
+    std::set<std::string_view> registered;
+    for (const auto* name : names) {
+        require(registered.insert(name).second, ("Smoke case '" + std::string(name) + "' is registered twice").c_str());
+        require(std::any_of(smoke_cases.begin(), smoke_cases.end(),
+                            [&](const SmokeCase& smoke_case) { return smoke_case.name == name; }),
+                ("Unknown smoke case '" + std::string(name) + "'").c_str());
+    }
+    for (const auto& smoke_case : smoke_cases)
+        require(registered.contains(smoke_case.name),
+                ("Smoke case '" + std::string(smoke_case.name) + "' is not registered").c_str());
+    std::cout << "All " << smoke_cases.size() << " Inspector smoke cases are registered.\n";
+    return 0;
 }
 
 // Window-free snapshot scenarios. Each drives the ordinary App, then records its accepted view and host focus
@@ -8024,8 +8064,11 @@ std::string snapshot_usage() {
     std::string usage =
         "Usage: tessera_inspector_hierarchy [--native | --native-smoke | --snapshot <scenario> <directory> |\n"
         "                                    --capabilities <scenario> <file> | --semantic-diff <scenario> <file> |\n"
-        "                                    --invoke <scenario> <command> <directory>]\n"
-        "Snapshot scenarios:\n";
+        "                                    --invoke <scenario> <command> <directory> | --smoke <case> |\n"
+        "                                    --smoke-cases <case>...]\n"
+        "Smoke cases:";
+    for (const auto& smoke_case : smoke_cases) usage += " " + std::string(smoke_case.name);
+    usage += "\nSnapshot scenarios:\n";
     for (const auto& scenario : snapshot_scenarios)
         usage += "  " + std::string(scenario.name) + ": " + std::string(scenario.summary) + "\n";
     return usage;
@@ -8811,6 +8854,9 @@ int main(int argc, char** argv) {
         if (argc == 4 && std::string_view(argv[1]) == "--capabilities") return capabilities(argv[2], argv[3]);
         if (argc == 4 && std::string_view(argv[1]) == "--semantic-diff") return semantic_diff(argv[2], argv[3]);
         if (argc == 5 && std::string_view(argv[1]) == "--invoke") return invoke(argv[2], argv[3], argv[4]);
+        if (argc == 3 && std::string_view(argv[1]) == "--smoke") return smoke_case(argv[2]);
+        if (argc >= 3 && std::string_view(argv[1]) == "--smoke-cases")
+            return smoke_cases_registered({argv + 2, static_cast<std::size_t>(argc - 2)});
         require(argc == 2 && (std::string_view(argv[1]) == "--native" || std::string_view(argv[1]) == "--native-smoke"),
                 snapshot_usage().c_str());
 #ifdef _WIN32

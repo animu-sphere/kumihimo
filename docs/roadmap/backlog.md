@@ -19,9 +19,7 @@ Select these as individual application slices, not a combined release gate. Broa
 The [PR Core / main Integration split](../guides/development.md#ci-scopes-and-reproducible-measurements) remains the baseline.
 
 - Further Diagnostics fixture reduction or finer test selection if [measurements](../guides/development.md#focused-checks-and-timing) justify the maintenance cost.
-- Independent consumer concurrency after verifying build-directory, cache and resource isolation.
 - Required-check changes after validating replacement coverage under the [testing policy](../guides/testing.md#measurement-and-safe-reduction).
-- Hosted timing and capacity/cost observations for the current core/integration split.
 
 ## Layout follow-ups
 

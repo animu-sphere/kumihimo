@@ -45,7 +45,7 @@ In UI JSON v1, `expanded` may now also appear on a disclosure button: a Box with
 
 ```powershell
 cmake --build build --config Debug --target tessera_authoring_tests tessera_inspector_hierarchy
-ctest --test-dir build -C Debug -R '^(authoring|inspector_hierarchy)$' --output-on-failure --no-tests=error
+ctest --test-dir build -C Debug -R '^(authoring|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 
 The [authoring fixture](../../tests/ui/authoring_tests.cpp) covers generated IDs, header state and labels, panels composed only while expanded, default styles, caller sources, button semantics with `expanded`, semantic invocation, Semantic JSON round trips, disabled flags, `accordion_*` rejection before binding evaluation and document rejection of `expanded` on inert Boxes and checkboxes. The [Inspector](inspector-hierarchy.md#help-topics) smoke covers Tab movement between headers, keyboard and pointer toggling through one command and retention across item selection.

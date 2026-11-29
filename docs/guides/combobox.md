@@ -49,7 +49,7 @@ Replay plays normalized `Navigate`/`Activate` and semantic action steps through 
 
 ```powershell
 cmake --build build --config Debug --target tessera_combobox_tests tessera_inspector_hierarchy
-ctest --test-dir build -C Debug -R '^(combobox|inspector_hierarchy)$' --output-on-failure --no-tests=error
+ctest --test-dir build -C Debug -R '^(combobox|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 
 The [ComboBox fixture](../../tests/input/combobox_tests.cpp) covers composition, popup placement below the trigger and width matching inside the boundary, semantics of the closed and open parts, disabled options and ComboBoxes, UI/Semantic JSON, inspection/invariant targets, Replay v1/v2, Alt+Down opening only on the focused trigger, opening at the selected or first eligible option, non-wrapping movement and Home/End, disabled-option skipping, activation, every dismissal path, hover focus, trigger focus on close and lowering/document/semantic rejection.

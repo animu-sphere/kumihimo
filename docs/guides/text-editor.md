@@ -72,7 +72,7 @@ In UI JSON v1, `edit_role` gains `text_editor` with the same `edit_value` and ac
 
 ```powershell
 cmake --build build --config Debug --target tessera_text_edit_tests tessera_text_caret_tests tessera_text_editor_tests tessera_text_pointer_tests tessera_paint_tests tessera_inspector_hierarchy
-ctest --test-dir build -C Debug -R '^(text_edit|text_caret|text_editor|text_pointer|paint|inspector_hierarchy)$' --output-on-failure --no-tests=error
+ctest --test-dir build -C Debug -R '^(text_edit|text_caret|text_editor|text_pointer|paint|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 
 The [logical editing](../../tests/input/text_edit_tests.cpp), [caret geometry](../../tests/text/text_caret_tests.cpp), [text pointer](../../tests/input/text_pointer_tests.cpp), [paint](../../tests/render/paint_tests.cpp) and [TextEditor](../../tests/input/text_editor_tests.cpp) owner tests cover LF editing and CR rejection, line modes, word moves and erasure, hard/soft rows, stops, ranges and clamped lookups, cluster stops, pointer targets, capture and replacement, editing paint order and validation, generated parts, wrapped presentation, preedit, semantics, Tab order, UI/Semantic JSON, inspection/invariant targets, Replay v1/v2 and lowering rejection.

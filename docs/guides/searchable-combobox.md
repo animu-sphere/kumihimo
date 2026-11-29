@@ -71,7 +71,7 @@ Whenever the list is closed, present the chosen option's label as the query, wit
 
 ```powershell
 cmake --build build --config Debug --target tessera_searchable_combobox_tests tessera_inspector_hierarchy
-ctest --test-dir build -C Debug -R '^(searchable_combobox|inspector_hierarchy)$' --output-on-failure --no-tests=error
+ctest --test-dir build -C Debug -R '^(searchable_combobox|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 
 The [owner fixture](../../tests/input/searchable_combobox_tests.cpp) covers composition and generated IDs, the placeholder, the chosen marker, the active style and option focusability, popup placement and width, semantics of the closed, open, empty and disabled parts, `search_options` and `active_option`, UI/Semantic JSON, inspection targets, Replay v1/v2 with `collapse` and option activation, opening by Down, Alt+Down and the arrow, caret presses on the query, non-wrapping movement that skips disabled options, choosing with Enter and Activate, hover, every dismissal path, refresh dismissal and lowering/document rejection.
