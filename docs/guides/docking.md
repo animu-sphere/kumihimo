@@ -1,6 +1,6 @@
 # Dock panels in a workspace
 
-Use [dock_layout.hpp](../../include/tessera/ui/dock_layout.hpp), [authoring.hpp](../../include/tessera/ui/authoring.hpp) and [dock_drag.hpp](../../include/tessera/input/dock_drag.hpp) with the build prerequisites from [Getting Started](getting-started.md). The [Hierarchy / Inspector application](inspector-hierarchy.md#dock-panels) docks its two panels this way.
+Use [dock_layout.hpp](../../include/kumihimo/ui/dock_layout.hpp), [authoring.hpp](../../include/kumihimo/ui/authoring.hpp) and [dock_drag.hpp](../../include/kumihimo/input/dock_drag.hpp) with the build prerequisites from [Getting Started](getting-started.md). The [Hierarchy / Inspector application](inspector-hierarchy.md#dock-panels) docks its two panels this way.
 
 A docking workspace arranges panels in groups. Each group shows its panels as tabs; groups sit side by side or above one another, separated by handles that resize them. Dragging a tab moves its panel into another group's tabs or beside a group on one side. Panels stay in one window: there are no floating windows.
 
@@ -9,7 +9,7 @@ A docking workspace arranges panels in groups. Each group shows its panels as ta
 The application owns a `DockLayout` value. Its root is a `DockNode` that is either a **split** of two panes or a **stack** of tabbed panels:
 
 ```cpp
-using namespace tessera;
+using namespace kumihimo;
 DockLayout layout{dock_split("main", DockAxis::horizontal, 220,
                              dock_stack("left", {"hierarchy"}),
                              dock_stack("right", {"inspector", "console"}, "inspector"))};
@@ -35,7 +35,7 @@ A stack that loses its last panel disappears, and the pane beside it takes its s
 ## Compose
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 std::vector<ui::DockPanel> panels{
     {"hierarchy", "Hierarchy", "dock.show.hierarchy", {HierarchyPanel()}},
     {"inspector", "Inspector", "dock.show.inspector", {InspectorPanel()}},
@@ -64,7 +64,7 @@ Resize each split with its own [SplitPaneDispatcher](split-pane.md#route-and-acc
 Drag tabs with one host-owned `DockDragDispatcher`, dispatched before ordinary pointer routing with the layout the view was composed from:
 
 ```cpp
-tessera::DockDragDispatcher tabs("dock", {.handle_size = 8});
+kumihimo::DockDragDispatcher tabs("dock", {.handle_size = 8});
 auto dragged = tabs.dispatch(hit, layout, event);
 ```
 
@@ -79,4 +79,4 @@ Run your move command with `drop->move(panel)`. `dock_drop_preview(hit, id, layo
 
 ## Limits
 
-Panels cannot float in their own windows, be closed and reopened, or be docked with the keyboard, and Tessera does not save layouts; the host can store its `DockLayout` value itself. Split handles keep the SplitPane contract, including its lack of a numeric accessibility range. [Owner tests](../../tests/ui/dock_tests.cpp) cover the layout model, composition, targets, dragging and resizing.
+Panels cannot float in their own windows, be closed and reopened, or be docked with the keyboard, and Kumihimo does not save layouts; the host can store its `DockLayout` value itself. Split handles keep the SplitPane contract, including its lack of a numeric accessibility range. [Owner tests](../../tests/ui/dock_tests.cpp) cover the layout model, composition, targets, dragging and resizing.

@@ -1,8 +1,8 @@
-#include <tessera/ui/authoring.hpp>
-#include <tessera/inspection/invariants.hpp>
-#include <tessera/render/cpu_renderer.hpp>
-#include <tessera/render/paint.hpp>
-#include <tessera/semantics/semantic_snapshot.hpp>
+#include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/inspection/invariants.hpp>
+#include <kumihimo/render/cpu_renderer.hpp>
+#include <kumihimo/render/paint.hpp>
+#include <kumihimo/semantics/semantic_snapshot.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <array>
@@ -10,10 +10,10 @@
 #include <iostream>
 #include <limits>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
-namespace ui = tessera::authoring;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
+namespace ui = kumihimo::authoring;
 
 namespace {
 template<class T> T take(Result<T> result) {

@@ -1,17 +1,17 @@
-#include <tessera/style/style_sheet.hpp>
-#include <tessera/ui/component.hpp>
-#include <tessera/ui/keyed.hpp>
-#include <tessera/input/focus.hpp>
-#include <tessera/input/pointer.hpp>
-#include <tessera/render/paint.hpp>
-#include <tessera/semantics/semantic_snapshot.hpp>
+#include <kumihimo/style/style_sheet.hpp>
+#include <kumihimo/ui/component.hpp>
+#include <kumihimo/ui/keyed.hpp>
+#include <kumihimo/input/focus.hpp>
+#include <kumihimo/input/pointer.hpp>
+#include <kumihimo/render/paint.hpp>
+#include <kumihimo/semantics/semantic_snapshot.hpp>
 #include "../check.hpp"
 #include <iostream>
 #include <limits>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 
 namespace {
 constexpr Color red{1, 0, 0, 1}, green{0, 1, 0, 1}, blue{0, 0, 1, 1};
@@ -315,7 +315,7 @@ void shadow_tokens() {
 
 void procedural_tokens() {
     const auto ui = tree();
-    const ProceduralFill dusk{"tessera.test.wash", {red, 2.f, Point{.25f, .5f}}, .5f, .8f, 1.5f};
+    const ProceduralFill dusk{"kumihimo.test.wash", {red, 2.f, Point{.25f, .5f}}, .5f, .8f, 1.5f};
     auto dawn = dusk;
     dawn.parameters = {green, 3.f, Point{.75f, .5f}};
     dawn.time_rate = 0;
@@ -415,7 +415,7 @@ void procedural_tokens() {
 
 void custom_shape_tokens() {
     const auto ui = tree();
-    const CustomShape round{"tessera.test.blob", {2.f, Point{.25f, .5f}}, .5f, 1.5f};
+    const CustomShape round{"kumihimo.test.blob", {2.f, Point{.25f, .5f}}, .5f, 1.5f};
     auto calm = round;
     calm.parameters = {3.f, Point{.75f, .5f}};
     calm.time_rate = 0;
@@ -439,7 +439,7 @@ void custom_shape_tokens() {
     check(has(errors, "invalid_identifier", "/theme/variables/0/value/shader") &&
               has(errors, "shape_parameter_limit", "/theme/variables/0/value/parameters"),
           "Invalid custom shape tokens must reject at their variable even before binding");
-    theme.variables[0].value = ThemeValue{std::optional<ProceduralFill>{ProceduralFill{"tessera.test.wash"}}};
+    theme.variables[0].value = ThemeValue{std::optional<ProceduralFill>{ProceduralFill{"kumihimo.test.wash"}}};
     result = resolve_styles({ui.get(), &sheet, {}, {}, &theme});
     check(!result && has(result.diagnostics, "theme_type", "/sheet/rules/0/variables/0/variable"),
           "Procedural fill tokens must not coerce to custom shapes");

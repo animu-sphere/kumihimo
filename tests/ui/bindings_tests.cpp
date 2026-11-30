@@ -1,17 +1,17 @@
-#include <tessera/ui/bindings.hpp>
-#include <tessera/ui/keyed.hpp>
-#include <tessera/ui/serialization.hpp>
-#include <tessera/render/paint.hpp>
-#include <tessera/input/focus.hpp>
-#include <tessera/semantics/semantic_snapshot.hpp>
-#include <tessera/style/style_sheet.hpp>
+#include <kumihimo/ui/bindings.hpp>
+#include <kumihimo/ui/keyed.hpp>
+#include <kumihimo/ui/serialization.hpp>
+#include <kumihimo/render/paint.hpp>
+#include <kumihimo/input/focus.hpp>
+#include <kumihimo/semantics/semantic_snapshot.hpp>
+#include <kumihimo/style/style_sheet.hpp>
 #include "../check.hpp"
 #include <iostream>
 #include <thread>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 using namespace std::chrono_literals;
 
 namespace {

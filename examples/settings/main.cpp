@@ -1,9 +1,9 @@
-#include <tessera/ui/authoring.hpp>
-#include <tessera/commands/execution.hpp>
-#include <tessera/input/scroll.hpp>
-#include <tessera/inspection/offscreen_runner.hpp>
-#include <tessera/render/cpu_renderer.hpp>
-#include <tessera/render/paint.hpp>
+#include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/commands/execution.hpp>
+#include <kumihimo/input/scroll.hpp>
+#include <kumihimo/inspection/offscreen_runner.hpp>
+#include <kumihimo/render/cpu_renderer.hpp>
+#include <kumihimo/render/paint.hpp>
 #include <iostream>
 #include <algorithm>
 #include <charconv>
@@ -12,8 +12,8 @@
 #include <limits>
 #include <stdexcept>
 
-using namespace tessera;
-namespace ui = tessera::authoring;
+using namespace kumihimo;
+namespace ui = kumihimo::authoring;
 using namespace std::chrono_literals;
 
 namespace {
@@ -484,7 +484,8 @@ void run_username() {
         if (take(focus.refresh(routing.hit())).focused != routing.tree->find("username")) return false;
         require(&routing == &accepted, "Only an accepted presentation can dispatch edits");
         std::optional<decltype(TextEditRequest::operation)> operation;
-        if (const auto* insert = std::get_if<tessera::TextInput>(&event.data)) operation = TextEditInsert{insert->text};
+        if (const auto* insert = std::get_if<kumihimo::TextInput>(&event.data))
+            operation = TextEditInsert{insert->text};
         if (const auto* key = std::get_if<KeyDown>(&event.data)) {
             if (key->modifiers.control || key->modifiers.alt || key->modifiers.super) return false;
             switch (key->key) {
@@ -520,10 +521,10 @@ void run_username() {
                     username.caret == caret && username.revision == revision + 1,
                 "Normalized edit value/selection/revision differs");
     };
-    expect({3us, tessera::TextInput{"日😀"}}, "Ada日😀", 10, 10);
+    expect({3us, kumihimo::TextInput{"日😀"}}, "Ada日😀", 10, 10);
     expect({4us, KeyDown{Key::left}}, "Ada日😀", 6, 6);
     expect({5us, KeyDown{Key::left, {.shift = true}}}, "Ada日😀", 6, 3);
-    expect({6us, tessera::TextInput{"本"}}, "Ada本😀", 6, 6);
+    expect({6us, kumihimo::TextInput{"本"}}, "Ada本😀", 6, 6);
     expect({7us, KeyDown{Key::delete_key}}, "Ada本", 6, 6);
     expect({8us, KeyDown{Key::home}}, "Ada本", 0, 0);
     expect({9us, KeyDown{Key::right}}, "Ada本", 1, 1);
@@ -571,7 +572,7 @@ void run_username() {
                 "Disabled edit owner accepted");
         FocusDispatcher denied_focus;
         require(!denied_focus.focus(denied.hit(), owner), "Disabled field acquired focus");
-        require(!input({13us, tessera::TextInput{"disabled"}}, denied), "Disabled normalized input reached host");
+        require(!input({13us, kumihimo::TextInput{"disabled"}}, denied), "Disabled normalized input reached host");
         for (const auto& node : denied.inspection.semantics.nodes)
             if (node.id == "username")
                 require(!node.enabled && !node.focusable && node.actions.empty(), "Disabled field semantics differ");
@@ -938,12 +939,12 @@ void run_sections() {
     focused("section-account");
     for (int i = 0; i < 3; ++i) logical({2us, FocusNext{}});
     focused("username");
-    const InputEvent committed{3us, tessera::TextInput{"本"}};
+    const InputEvent committed{3us, kumihimo::TextInput{"本"}};
     require(validate(committed).empty(), "Malformed section text input");
     operate(take(request_semantic_action(accepted.semantic(), *accepted.tree->find("username"), "activate")),
             CommandSource::keyboard,
             TextEditRequest{username.owner, username.revision,
-                            TextEditInsert{std::get<tessera::TextInput>(committed.data).text}});
+                            TextEditInsert{std::get<kumihimo::TextInput>(committed.data).text}});
     const auto retained_edit = username;
     const auto removed_edit_owner =
         take(request_semantic_action(accepted.semantic(), *accepted.tree->find("username"), "activate"));
@@ -1448,12 +1449,12 @@ void run_scrolling(bool styled = false, bool feedback = false) {
         operate(take(request_semantic_action(accepted.semantic(), *accepted.tree->find(id), "activate")),
                 CommandSource::agent, {}, rejecting);
     };
-    const InputEvent committed{4us, tessera::TextInput{"本"}};
+    const InputEvent committed{4us, kumihimo::TextInput{"本"}};
     require(validate(committed).empty(), "Malformed committed input");
     operate(take(request_semantic_action(accepted.semantic(), *accepted.tree->find("username"), "activate")),
             CommandSource::keyboard,
             TextEditRequest{username.owner, username.revision,
-                            TextEditInsert{std::get<tessera::TextInput>(committed.data).text}});
+                            TextEditInsert{std::get<kumihimo::TextInput>(committed.data).text}});
     const auto retained_username = username;
     require(!scroll_into_view(accepted.hit(), old_username), "Replaced username handle revealed");
     if (styled) {
@@ -1938,7 +1939,7 @@ void run_apply() {
         require(validate(event).empty() &&
                     take(focus.refresh(accepted.hit())).focused == accepted.tree->find("username"),
                 "Text insertion must target the accepted focused username");
-        const auto& input = std::get<tessera::TextInput>(event.data);
+        const auto& input = std::get<kumihimo::TextInput>(event.data);
         operate(take(request_semantic_action(accepted.semantic(), *accepted.tree->find("username"), "activate")),
                 CommandSource::keyboard,
                 TextEditRequest{username.owner, username.revision, TextEditInsert{input.text}});
@@ -1950,7 +1951,7 @@ void run_apply() {
     };
     logical({1us, FocusNext{}});
     logical({2us, FocusNext{}});
-    insert({3us, tessera::TextInput{"本"}});
+    insert({3us, kumihimo::TextInput{"本"}});
     require(draft == SettingsData{"Ada本", false} && saves.calls.empty(), "Editing saved prematurely");
     logical({4us, FocusPrevious{}});
     logical({5us, Activate{}});
@@ -1979,7 +1980,7 @@ void run_apply() {
     for (const auto& payload : saves.calls)
         require(payload == SettingsData{"Ada本", true}, "Apply routes copied different settings");
     logical({12us, FocusPrevious{}});
-    insert({13us, tessera::TextInput{"!"}});
+    insert({13us, kumihimo::TextInput{"!"}});
     logical({14us, FocusPrevious{}});
     logical({15us, Activate{}});
     require(draft == SettingsData{"Ada本!", false} && saves.calls.back() == SettingsData{"Ada本", true} &&

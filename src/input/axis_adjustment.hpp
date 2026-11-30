@@ -1,9 +1,9 @@
 #pragma once
 
-#include <tessera/input/event.hpp>
+#include <kumihimo/input/event.hpp>
 #include <optional>
 
-namespace tessera::detail {
+namespace kumihimo::detail {
 
 // Cross-axis navigation stays available to focus dispatch. Use the caller's numeric precision.
 template<class Number>
@@ -23,4 +23,4 @@ std::optional<Number> axis_adjustment(const InputEvent& event, bool horizontal, 
     return {};
 }
 
-} // namespace tessera::detail
+} // namespace kumihimo::detail

@@ -1,6 +1,6 @@
 // Win32 + Vulkan native menu host. The host owns the window, OS input normalization, DPI, the
 // Vulkan instance/device/queue/surface/swapchain, synchronization, presentation and retirement.
-// Tessera receives logical pointer/scroll events and focus commands, resolved styles, scroll offsets
+// Kumihimo receives logical pointer/scroll events and focus commands, resolved styles, scroll offsets
 // and a recording command buffer only. Gamepad polling and its dead-zone/repeat policy also stay in the host.
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -13,16 +13,16 @@
 #include <windowsx.h>
 #include <Xinput.h>
 #define VK_USE_PLATFORM_WIN32_KHR
-#include <tessera/vulkan/renderer.hpp>
-#include <tessera/input/focus.hpp>
-#include <tessera/input/scroll.hpp>
-#include <tessera/render/paint.hpp>
-#include <tessera/render/glyph_atlas.hpp>
-#ifdef TESSERA_MENU_FONTS
-#include <tessera/fonts/font_shaper.hpp>
+#include <kumihimo/vulkan/renderer.hpp>
+#include <kumihimo/input/focus.hpp>
+#include <kumihimo/input/scroll.hpp>
+#include <kumihimo/render/paint.hpp>
+#include <kumihimo/render/glyph_atlas.hpp>
+#ifdef KUMIHIMO_MENU_FONTS
+#include <kumihimo/fonts/font_shaper.hpp>
 #endif
-#include <tessera/style/style_sheet.hpp>
-#include <tessera/ui/serialization.hpp>
+#include <kumihimo/style/style_sheet.hpp>
+#include <kumihimo/ui/serialization.hpp>
 #include "gamepad.hpp"
 #include "directinput.hpp"
 #include <algorithm>
@@ -48,13 +48,13 @@ namespace {
 
 constexpr std::uint32_t frames_in_flight = 2;
 constexpr std::uint32_t atlas_pages_per_slot = 16;
-constexpr tessera::PointerId mouse{1};
+constexpr kumihimo::PointerId mouse{1};
 constexpr float base_dpi = 96;
 constexpr UINT_PTR restore_timer = 2; // Smoke-only: restores the window after its minimized interval.
 constexpr float wheel_step = 40;      // Logical units per WHEEL_DELTA; partial deltas scroll proportionally.
 constexpr const char* menu_json = R"({"version":1,"root":{"type":"Box","id":"screen","children":[
 {"type":"Box","id":"panel","children":[
-{"type":"Text","id":"title","properties":{"text":"Tessera"}},
+{"type":"Text","id":"title","properties":{"text":"Kumihimo"}},
 {"type":"Box","id":"list","children":[
 {"type":"Box","id":"start","classes":["button"],"properties":{"focusable":true},"events":{"activate":"start-game"},"children":[{"type":"Text","id":"start-label","properties":{"text":"Start"}}]},
 {"type":"Box","id":"quit","classes":["button"],"properties":{"focusable":true},"events":{"activate":"quit-game"},"children":[{"type":"Text","id":"quit-label","properties":{"text":"Quit"}}]},
@@ -67,25 +67,25 @@ constexpr const char* buttons[]{"start", "quit", "credits"};
 void require(VkResult result, const char* operation) {
     if (result != VK_SUCCESS) throw std::runtime_error(std::string(operation) + ": " + std::to_string(result));
 }
-void print(const std::vector<tessera::Diagnostic>& diagnostics) {
+void print(const std::vector<kumihimo::Diagnostic>& diagnostics) {
     for (const auto& d : diagnostics) std::cerr << d.code << " at '" << d.path << "': " << d.message << '\n';
 }
-template<class T> T take(tessera::Result<T> result, const char* operation) {
+template<class T> T take(kumihimo::Result<T> result, const char* operation) {
     if (!result) {
         print(result.diagnostics);
         throw std::runtime_error(operation);
     }
     return std::move(*result.value);
 }
-constexpr tessera::Color rgb(int r, int g, int b) { return {r / 255.0f, g / 255.0f, b / 255.0f, 1}; }
-#ifdef TESSERA_MENU_FONTS
+constexpr kumihimo::Color rgb(int r, int g, int b) { return {r / 255.0f, g / 255.0f, b / 255.0f, 1}; }
+#ifdef KUMIHIMO_MENU_FONTS
 std::string path_text(const std::filesystem::path& path) {
     const auto utf8 = path.u8string();
     return {utf8.begin(), utf8.end()};
 }
 #endif
 std::vector<std::uint32_t> shader(const char* name) {
-    std::ifstream file(std::filesystem::path(TESSERA_SHADER_DIR) / name, std::ios::binary | std::ios::ate);
+    std::ifstream file(std::filesystem::path(KUMIHIMO_SHADER_DIR) / name, std::ios::binary | std::ios::ate);
     if (!file) throw std::runtime_error(std::string("Cannot open compiled shader ") + name);
     const auto bytes = file.tellg();
     if (bytes <= 0 || bytes % 4) throw std::runtime_error(std::string("Malformed shader artifact ") + name);
@@ -95,10 +95,10 @@ std::vector<std::uint32_t> shader(const char* name) {
     return code;
 }
 // The parameter manifest the build reflected from an artifact's Parameters struct.
-tessera::ShaderParameters parameters(const char* name) {
-    std::ifstream file(std::filesystem::path(TESSERA_SHADER_DIR) / name, std::ios::binary);
+kumihimo::ShaderParameters parameters(const char* name) {
+    std::ifstream file(std::filesystem::path(KUMIHIMO_SHADER_DIR) / name, std::ios::binary);
     if (!file) throw std::runtime_error(std::string("Cannot open shader parameter manifest ") + name);
-    auto loaded = tessera::load_shader_parameters(std::string{std::istreambuf_iterator<char>(file), {}});
+    auto loaded = kumihimo::load_shader_parameters(std::string{std::istreambuf_iterator<char>(file), {}});
     if (!loaded)
         throw std::runtime_error(std::string("Invalid shader parameter manifest ") + name + ": " +
                                  loaded.diagnostics.front().message);
@@ -153,8 +153,10 @@ struct AnimationClock {
 };
 // Client pixel (x, y) covers [x, x+1) x [y, y+1); its center is the rasterizer's coverage and
 // scissor sample, so a pixel painted by a half-open border box inside a clip is also a hit on it.
-tessera::Point logical_point(int x, int y, float scale) { return {float((x + 0.5) / scale), float((y + 0.5) / scale)}; }
-tessera::Point logical_point(LPARAM lparam, float scale) {
+kumihimo::Point logical_point(int x, int y, float scale) {
+    return {float((x + 0.5) / scale), float((y + 0.5) / scale)};
+}
+kumihimo::Point logical_point(LPARAM lparam, float scale) {
     return logical_point(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam), scale);
 }
 gamepad::Sample sample(const XINPUT_GAMEPAD& pad) {
@@ -169,43 +171,43 @@ gamepad::Sample sample(const XINPUT_GAMEPAD& pad) {
         if (pad.wButtons & xinput) held |= button;
     return {held, pad.sThumbLX, pad.sThumbLY};
 }
-tessera::Modifiers modifiers(WPARAM wparam) {
+kumihimo::Modifiers modifiers(WPARAM wparam) {
     return {(wparam & MK_SHIFT) != 0, (wparam & MK_CONTROL) != 0, GetKeyState(VK_MENU) < 0,
             GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0};
 }
 
 // Backend-neutral document state: JSON -> tree -> stylesheet + interaction state -> styles -> layout -> paint.
 struct Menu {
-    static constexpr tessera::Color screen = rgb(18, 20, 26), panel = rgb(34, 39, 52), label = rgb(255, 255, 255);
-    static constexpr tessera::Color idle = rgb(47, 74, 128), hover = rgb(66, 104, 176), pressed = rgb(32, 50, 88);
-    static constexpr tessera::Color outline = rgb(90, 120, 180), focus_ring = rgb(255, 214, 102);
+    static constexpr kumihimo::Color screen = rgb(18, 20, 26), panel = rgb(34, 39, 52), label = rgb(255, 255, 255);
+    static constexpr kumihimo::Color idle = rgb(47, 74, 128), hover = rgb(66, 104, 176), pressed = rgb(32, 50, 88);
+    static constexpr kumihimo::Color outline = rgb(90, 120, 180), focus_ring = rgb(255, 214, 102);
     // Backdrop drawn by aurora.slang; `screen` stays the declared fallback without that shader. The
     // wave drifts at `aurora_rate` shader seconds (radians of wave phase) per host second.
-    static constexpr const char* aurora = "tessera.example.aurora";
-    static constexpr tessera::Color aurora_bottom = rgb(34, 24, 58), aurora_glow{.25f, .78f, .67f, .55f};
+    static constexpr const char* aurora = "kumihimo.example.aurora";
+    static constexpr kumihimo::Color aurora_bottom = rgb(34, 24, 58), aurora_glow{.25f, .78f, .67f, .55f};
     static constexpr float aurora_cycles = 1.5f, aurora_phase = 0.75f, aurora_rate = 0.8f;
-    static constexpr tessera::Point aurora_band{.32f, .2f}; // Center and thickness, height fractions.
+    static constexpr kumihimo::Point aurora_band{.32f, .2f}; // Center and thickness, height fractions.
     // Title badge outlined by blob.slang and painted with a radial gradient; its ellipse background
     // shape is the declared fallback. The rim's lobes travel at `blob_rate` radians per host second.
-    static constexpr const char* blob = "tessera.example.blob";
-    static constexpr tessera::Color blob_core = rgb(255, 214, 102), blob_rim = rgb(214, 84, 120);
+    static constexpr const char* blob = "kumihimo.example.blob";
+    static constexpr kumihimo::Color blob_core = rgb(255, 214, 102), blob_rim = rgb(214, 84, 120);
     static constexpr float blob_size = 30, blob_inset = 14;
     static constexpr float blob_lobes = 5, blob_amplitude = .14f, blob_phase = .5f, blob_rate = 1.3f;
-    static constexpr tessera::Point blob_center{.38f, .34f}; // Radial gradient center, box fractions.
+    static constexpr kumihimo::Point blob_center{.38f, .34f}; // Radial gradient center, box fractions.
     // A caption pill in the panel's top padding, dimmed as one offscreen layer: its border covers its fill
     // and its label covers both before the group fades, instead of each showing through the others.
-    static constexpr tessera::Color preview_fill = rgb(214, 84, 120), preview_edge = rgb(255, 214, 102);
+    static constexpr kumihimo::Color preview_fill = rgb(214, 84, 120), preview_edge = rgb(255, 214, 102);
     static constexpr float preview_opacity = .7f;
-    static constexpr tessera::Size blob_radius{.75f, .75f};
+    static constexpr kumihimo::Size blob_radius{.75f, .75f};
     // Corner emblem drawn by mosaic.slang (fill-texture-v1) from `mosaic_tiles`, a host image with one sRGB texel
-    // per tessera in concentric diamonds of the palette; its grout-colored background is the declared fallback.
+    // per kumihimo in concentric diamonds of the palette; its grout-colored background is the declared fallback.
     // A glint sweeps the tiles at `mosaic_rate` radians per host second.
-    static constexpr const char* mosaic = "tessera.example.mosaic";
-    static constexpr tessera::ImageHandle mosaic_tiles{atlas_pages_per_slot * frames_in_flight + 1};
+    static constexpr const char* mosaic = "kumihimo.example.mosaic";
+    static constexpr kumihimo::ImageHandle mosaic_tiles{atlas_pages_per_slot * frames_in_flight + 1};
     static constexpr std::uint32_t mosaic_cells = 8;
     static constexpr std::array<std::array<std::uint8_t, 3>, 4> mosaic_palette{
         {{255, 214, 102}, {214, 84, 120}, {64, 196, 170}, {76, 98, 196}}};
-    static constexpr tessera::Color grout = rgb(28, 30, 38), glint{1, .95f, .8f, .6f};
+    static constexpr kumihimo::Color grout = rgb(28, 30, 38), glint{1, .95f, .8f, .6f};
     static constexpr float emblem_size = 64, emblem_inset = 16, mosaic_joint = .14f, mosaic_phase = 0,
                            mosaic_rate = 1.7f;
     // sRGB bytes of tile (x, y).
@@ -213,25 +215,25 @@ struct Menu {
         const auto ring = (std::abs(int(2 * x) - 7) + std::abs(int(2 * y) - 7)) / 2;
         return mosaic_palette[std::size_t(ring) % mosaic_palette.size()];
     }
-    std::unique_ptr<tessera::UiTree> tree;
+    std::unique_ptr<kumihimo::UiTree> tree;
     std::vector<std::uint32_t> parents;
-    tessera::StyleSheet sheet;
-    std::vector<tessera::ResolvedStyle> styles;
-    std::unique_ptr<tessera::TextShaper> text;
+    kumihimo::StyleSheet sheet;
+    std::vector<kumihimo::ResolvedStyle> styles;
+    std::unique_ptr<kumihimo::TextShaper> text;
     // The borrowed rasterizer in the cache is the real shaper; destroy the cache first.
-    std::unique_ptr<tessera::GlyphCache> glyph_cache;
-    tessera::LayoutResult layout;
-    tessera::UiDrawList paint;
-    tessera::Size viewport;
-    std::vector<tessera::Point> offsets; // Host-owned requested scroll offsets by node index.
-    double host_time = 0;                // Animation clock seconds that produced `paint`.
-    bool changed = true;                 // `paint` differs from the last presented frame.
+    std::unique_ptr<kumihimo::GlyphCache> glyph_cache;
+    kumihimo::LayoutResult layout;
+    kumihimo::UiDrawList paint;
+    kumihimo::Size viewport;
+    std::vector<kumihimo::Point> offsets; // Host-owned requested scroll offsets by node index.
+    double host_time = 0;                 // Animation clock seconds that produced `paint`.
+    bool changed = true;                  // `paint` differs from the last presented frame.
 
     Menu(const std::vector<std::filesystem::path>& fonts = {}) {
-        tessera::FontId menu_font;
-        text = std::make_unique<tessera::PlaceholderTextShaper>();
+        kumihimo::FontId menu_font;
+        text = std::make_unique<kumihimo::PlaceholderTextShaper>();
         if (!fonts.empty()) {
-#ifdef TESSERA_MENU_FONTS
+#ifdef KUMIHIMO_MENU_FONTS
             const auto bytes = [](const std::filesystem::path& path) {
                 std::ifstream file(path, std::ios::binary | std::ios::ate);
                 if (!file) throw std::runtime_error("Cannot open font asset: " + path_text(path));
@@ -244,7 +246,7 @@ struct Menu {
                 if (!file) throw std::runtime_error("Cannot read font asset: " + path_text(path));
                 return data;
             };
-            auto real = std::make_unique<tessera::FontShaper>();
+            auto real = std::make_unique<kumihimo::FontShaper>();
             for (std::uint32_t i = 0; i < 2; ++i) {
                 const auto diagnostics = real->set_face({i}, bytes(fonts.at(i)));
                 if (!diagnostics.empty()) {
@@ -265,24 +267,24 @@ struct Menu {
                 throw std::runtime_error("Menu font alias rejected");
             }
             menu_font = *real->find_alias("ui-sans");
-            glyph_cache = std::make_unique<tessera::GlyphCache>(*real);
+            glyph_cache = std::make_unique<kumihimo::GlyphCache>(*real);
             text = std::move(real);
 #else
-            throw std::runtime_error("--fonts requires a build with TESSERA_BUILD_FONTS=ON");
+            throw std::runtime_error("--fonts requires a build with KUMIHIMO_BUILD_FONTS=ON");
 #endif
         }
-        const tessera::ValidationContext actions{{"start-game", "quit-game", "show-credits"}};
-        auto document = take(tessera::load_document(menu_json, actions), "Menu JSON rejected");
+        const kumihimo::ValidationContext actions{{"start-game", "quit-game", "show-credits"}};
+        auto document = take(kumihimo::load_document(menu_json, actions), "Menu JSON rejected");
         if (glyph_cache) {
             auto& items = document.root.children[0].children[1].children;
             items[0].children[0].properties["text"] = std::string("Start スタート");
             items[1].children[0].properties["text"] = std::string("Quit 終了");
             items[2].children[0].properties["text"] = std::string("Credits クレジット");
         }
-        tree = take(tessera::UiTree::create(std::move(document), actions), "Menu tree rejected");
+        tree = take(kumihimo::UiTree::create(std::move(document), actions), "Menu tree rejected");
         parents.assign(tree->size(), 0);
         offsets.assign(tree->size(), {});
-        std::vector<tessera::NodeHandle> pending{tree->root()};
+        std::vector<kumihimo::NodeHandle> pending{tree->root()};
         while (!pending.empty()) {
             const auto node = pending.back();
             pending.pop_back();
@@ -293,66 +295,67 @@ struct Menu {
         }
         // Button labels inherit text size and color. Pseudo states change colors only, so geometry
         // stays the same in every interaction state.
-        using S = tessera::StyleSelector;
+        using S = kumihimo::StyleSelector;
         const auto rule = [&](S selector, auto declare) {
-            tessera::StyleDeclarations values;
+            kumihimo::StyleDeclarations values;
             declare(values);
             sheet.rules.push_back({std::move(selector), values});
         };
         rule(S::of_id("screen"), [menu_font](auto& s) {
-            s.justify = tessera::Justify::center;
-            s.align = tessera::Align::center;
+            s.justify = kumihimo::Justify::center;
+            s.align = kumihimo::Align::center;
             s.background = screen;
-            s.background_procedural = tessera::ProceduralFill{
+            s.background_procedural = kumihimo::ProceduralFill{
                 aurora, {screen, aurora_bottom, aurora_glow, aurora_cycles, aurora_band}, aurora_phase, 1, aurora_rate};
             s.text.font = menu_font;
         });
         rule(S::of_id("panel"), [](auto& s) {
-            s.width = tessera::Dimension::points(240);
-            s.padding = tessera::Edges{20, 20, 20, 20};
+            s.width = kumihimo::Dimension::points(240);
+            s.padding = kumihimo::Edges{20, 20, 20, 20};
             s.gap = 12.0f;
-            s.border = tessera::Edges{1, 1, 1, 1};
+            s.border = kumihimo::Edges{1, 1, 1, 1};
             s.border_color = rgb(70, 82, 105);
             s.corner_radius = 10.0f;
             s.background = panel;
         });
         // Absolute placement in the panel's top-right padding leaves the flow layout unchanged.
         rule(S::of_id("badge"), [](auto& s) {
-            s.position = tessera::Position::absolute;
+            s.position = kumihimo::Position::absolute;
             s.top = blob_inset;
             s.right = blob_inset;
-            s.width = tessera::Dimension::points(blob_size);
-            s.height = tessera::Dimension::points(blob_size);
-            s.background_gradient = tessera::RadialGradient{blob_center, blob_radius, blob_core, blob_rim};
-            s.background_shape = tessera::FillShape::ellipse;
+            s.width = kumihimo::Dimension::points(blob_size);
+            s.height = kumihimo::Dimension::points(blob_size);
+            s.background_gradient = kumihimo::RadialGradient{blob_center, blob_radius, blob_core, blob_rim};
+            s.background_shape = kumihimo::FillShape::ellipse;
             s.background_antialias = true;
-            s.background_custom_shape = tessera::CustomShape{blob, {blob_lobes, blob_amplitude}, blob_phase, blob_rate};
+            s.background_custom_shape =
+                kumihimo::CustomShape{blob, {blob_lobes, blob_amplitude}, blob_phase, blob_rate};
         });
         rule(S::of_id("preview"), [](auto& s) {
-            s.position = tessera::Position::absolute;
+            s.position = kumihimo::Position::absolute;
             s.top = 3.0f;
             s.left = blob_inset;
-            s.padding = tessera::Edges{1, 6, 1, 6};
-            s.border = tessera::Edges{1, 1, 1, 1};
+            s.padding = kumihimo::Edges{1, 6, 1, 6};
+            s.border = kumihimo::Edges{1, 1, 1, 1};
             s.border_color = preview_edge;
             s.corner_radius = 4.0f;
             s.background = preview_fill;
             s.text.size = 8.0f;
             s.color = label;
             s.opacity = preview_opacity;
-            s.composition = tessera::Composition::layer;
+            s.composition = kumihimo::Composition::layer;
         });
         // Absolute placement in the screen's bottom-right corner, outside the panel and the backdrop checks.
         rule(S::of_id("emblem"), [](auto& s) {
-            s.position = tessera::Position::absolute;
+            s.position = kumihimo::Position::absolute;
             s.right = emblem_inset;
             s.bottom = emblem_inset;
-            s.width = tessera::Dimension::points(emblem_size);
-            s.height = tessera::Dimension::points(emblem_size);
+            s.width = kumihimo::Dimension::points(emblem_size);
+            s.height = kumihimo::Dimension::points(emblem_size);
             s.corner_radius = 8.0f;
             s.background = grout;
             s.background_antialias = true;
-            s.background_procedural = tessera::ProceduralFill{
+            s.background_procedural = kumihimo::ProceduralFill{
                 mosaic, {mosaic_tiles, grout, mosaic_joint, glint}, mosaic_phase, 1, mosaic_rate};
         });
         rule(S::of_id("title"), [](auto& s) {
@@ -361,16 +364,16 @@ struct Menu {
         });
         // A fixed-height scrolling list cuts Credits roughly in half at a fractional edge when unscrolled.
         rule(S::of_id("list"), [](auto& s) {
-            s.height = tessera::Dimension::points(141.3f);
+            s.height = kumihimo::Dimension::points(141.3f);
             s.gap = 12.0f;
-            s.overflow = tessera::Overflow::scroll;
+            s.overflow = kumihimo::Overflow::scroll;
         });
         rule(S::of_class("button"), [](auto& s) {
-            s.padding = tessera::Edges{10, 16, 10, 16};
-            s.border = tessera::Edges{1, 1, 1, 1};
+            s.padding = kumihimo::Edges{10, 16, 10, 16};
+            s.border = kumihimo::Edges{1, 1, 1, 1};
             s.border_color = outline;
             s.corner_radius = 6.0f;
-            s.align = tessera::Align::center;
+            s.align = kumihimo::Align::center;
             s.background = idle;
             s.text.size = 20.0f;
             s.color = label;
@@ -380,32 +383,32 @@ struct Menu {
         rule(S::of_class("button", {.focus = true}), [](auto& s) { s.border_color = focus_ring; });
         if (glyph_cache) {
             // Two lines in the declared mixed-script fixture; retain a partly clipped third button.
-            rule(S::of_id("start-label"), [](auto& s) { s.width = tessera::Dimension::points(70.1f); });
-            rule(S::of_id("list"), [](auto& s) { s.height = tessera::Dimension::points(171.3f); });
+            rule(S::of_id("start-label"), [](auto& s) { s.width = kumihimo::Dimension::points(70.1f); });
+            rule(S::of_id("list"), [](auto& s) { s.height = kumihimo::Dimension::points(171.3f); });
         }
-        styles = take(tessera::resolve_styles({tree.get(), &sheet, {}, {}}), "Menu styles rejected");
+        styles = take(kumihimo::resolve_styles({tree.get(), &sheet, {}, {}}), "Menu styles rejected");
     }
-    const tessera::ResolvedStyle& style(const char* id) const { return styles[tree->find(id)->index]; }
-    const tessera::LayoutBox& box(const char* id) const {
+    const kumihimo::ResolvedStyle& style(const char* id) const { return styles[tree->find(id)->index]; }
+    const kumihimo::LayoutBox& box(const char* id) const {
         const auto node = *tree->find(id);
         for (const auto& b : layout.boxes)
             if (b.node == node) return b;
         throw std::logic_error("Displayed box missing");
     }
-    tessera::HitTestInput snapshot() const { return {tree.get(), styles, &layout}; }
-    void resize(tessera::Size size) {
+    kumihimo::HitTestInput snapshot() const { return {tree.get(), styles, &layout}; }
+    void resize(kumihimo::Size size) {
         viewport = size;
         layout =
-            take(tessera::compute_layout({tree.get(), styles, viewport, text.get(), offsets}), "Menu layout rejected");
+            take(kumihimo::compute_layout({tree.get(), styles, viewport, text.get(), offsets}), "Menu layout rejected");
         repaint();
     }
     // Update point for new scroll offsets: layout clamps them, and paint and hit testing share the result.
-    void scroll(const std::vector<tessera::ScrollUpdate>& updates) {
+    void scroll(const std::vector<kumihimo::ScrollUpdate>& updates) {
         for (const auto& update : updates) offsets[update.container.index] = update.offset;
         resize(viewport);
     }
     void repaint() {
-        auto next = take(tessera::build_paint_list({tree.get(), styles, &layout, text.get(), host_time}),
+        auto next = take(kumihimo::build_paint_list({tree.get(), styles, &layout, text.get(), host_time}),
                          "Menu paint rejected");
         if (next == paint) return;
         paint = std::move(next);
@@ -420,7 +423,7 @@ struct Menu {
     // Shader time of the aurora in the current paint.
     float aurora_time() const {
         for (const auto& command : paint.commands)
-            if (const auto* rect = std::get_if<tessera::DrawRect>(&command);
+            if (const auto* rect = std::get_if<kumihimo::DrawRect>(&command);
                 rect && rect->procedural && rect->procedural->shader == aurora)
                 return rect->procedural->time;
         throw std::logic_error("Aurora backdrop missing from paint");
@@ -428,7 +431,7 @@ struct Menu {
     // Shader time of the emblem in the current paint.
     float mosaic_time() const {
         for (const auto& command : paint.commands)
-            if (const auto* rect = std::get_if<tessera::DrawRect>(&command);
+            if (const auto* rect = std::get_if<kumihimo::DrawRect>(&command);
                 rect && rect->procedural && rect->procedural->shader == mosaic)
                 return rect->procedural->time;
         throw std::logic_error("Mosaic emblem missing from paint");
@@ -436,24 +439,24 @@ struct Menu {
     // Shader time of the badge's custom shape in the current paint.
     float blob_time() const {
         for (const auto& command : paint.commands)
-            if (const auto* rect = std::get_if<tessera::DrawRect>(&command);
+            if (const auto* rect = std::get_if<kumihimo::DrawRect>(&command);
                 rect && rect->custom_shape && rect->custom_shape->shader == blob)
                 return rect->custom_shape->time;
         throw std::logic_error("Blob badge missing from paint");
     }
     // Full-tree restyle for the current interaction state; changed styles re-run layout and paint.
-    void show(tessera::InteractionState state) {
+    void show(kumihimo::InteractionState state) {
         auto resolved =
-            take(tessera::resolve_styles({tree.get(), &sheet, std::move(state), {}}), "Menu styles rejected");
+            take(kumihimo::resolve_styles({tree.get(), &sheet, std::move(state), {}}), "Menu styles rejected");
         if (resolved == styles) return;
         styles = std::move(resolved);
         resize(viewport);
     }
-    std::optional<tessera::NodeHandle> button_of(std::optional<tessera::NodeHandle> node) const {
+    std::optional<kumihimo::NodeHandle> button_of(std::optional<kumihimo::NodeHandle> node) const {
         while (node) {
             if (tree->get(*node)->events.contains("activate")) return node;
             if (node->index == 0) return std::nullopt;
-            node = tessera::NodeHandle{node->tree, parents[node->index]};
+            node = kumihimo::NodeHandle{node->tree, parents[node->index]};
         }
         return std::nullopt;
     }
@@ -475,7 +478,7 @@ struct FrameSlot {
     VkFence fence = VK_NULL_HANDLE;
     std::uint64_t frame = 0; // Last successful renderer frame covered by this slot's fence.
     struct AtlasImage {
-        tessera::ImageHandle handle;
+        kumihimo::ImageHandle handle;
         VkImage image = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
         VkImageView view = VK_NULL_HANDLE;
@@ -496,10 +499,10 @@ struct App {
     bool aurora_registered = false, blob_registered = false, mosaic_registered = false;
     std::chrono::microseconds smoke_clock{0}; // Smoke-only scripted source: 60 Hz frames plus 1 s per step.
     Menu menu;
-    tessera::PointerDispatcher dispatcher;
-    tessera::FocusDispatcher focus;
-    std::vector<tessera::PointerState> pointers;
-    std::optional<tessera::NodeHandle> focused;
+    kumihimo::PointerDispatcher dispatcher;
+    kumihimo::FocusDispatcher focus;
+    std::vector<kumihimo::PointerState> pointers;
+    std::optional<kumihimo::NodeHandle> focused;
     std::vector<std::string> actions;
     gamepad::Navigator navigator;
     std::optional<DWORD> pad_slot;
@@ -530,7 +533,7 @@ struct App {
     VkSwapchainKHR swapchain = VK_NULL_HANDLE;
     VkExtent2D extent{};
     std::vector<SwapchainImage> images;
-    std::unique_ptr<tessera::VulkanRenderer> renderer;
+    std::unique_ptr<kumihimo::VulkanRenderer> renderer;
     std::uint64_t last_frame = 0, presented = 0;
     VkSampler glyph_sampler = VK_NULL_HANDLE;
     // The emblem's tile image: uploaded once, recorded into the first frame's transfer buffer, and bound to the
@@ -597,7 +600,7 @@ struct App {
         VkApplicationInfo app{};
         app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
         app.apiVersion = VK_API_VERSION_1_1;
-        app.pApplicationName = "tessera_vulkan_menu";
+        app.pApplicationName = "kumihimo_vulkan_menu";
         VkInstanceCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
         info.pApplicationInfo = &app;
@@ -775,9 +778,9 @@ struct App {
                    image = shader("primitive.image.spv");
         const auto batch = shader("primitive.batch.spv");
         // Real runs are explicitly lowered to images; direct glyph submission stays disabled.
-        renderer = std::make_unique<tessera::VulkanRenderer>(
-            tessera::VulkanContext{physical, device, present_pass, format.format, vertex, fragment, image,
-                                   atlas_pages_per_slot * frames_in_flight + 1, !menu.glyph_cache, batch});
+        renderer = std::make_unique<kumihimo::VulkanRenderer>(
+            kumihimo::VulkanContext{physical, device, present_pass, format.format, vertex, fragment, image,
+                                    atlas_pages_per_slot * frames_in_flight + 1, !menu.glyph_cache, batch});
         // Build-time Slang artifact and its reflected parameters (top, bottom, glow, cycles, band, in the
         // request's order); a failed registration leaves the declared solid fallback.
         const auto aurora = shader("procedural.aurora.spv");
@@ -944,7 +947,7 @@ struct App {
     }
     // Record host transfers before the render pass on the same queue. No queue idle/upload
     // helper submission: retain staging and sampled images with the frame that consumes them.
-    void upload_atlas(FrameSlot& slot, const tessera::GlyphAtlasFrame& atlas) {
+    void upload_atlas(FrameSlot& slot, const kumihimo::GlyphAtlasFrame& atlas) {
         if (!slot.atlas.empty()) throw std::logic_error("Old menu atlas was not retired");
         slot.atlas.resize(atlas.pages.size());
         for (std::size_t i = 0; i < atlas.pages.size(); ++i) {
@@ -1109,16 +1112,16 @@ struct App {
         }
         swapchain_dirty = false;
         exposed = true;
-        const tessera::Size logical{logical_length(extent.width, scale), logical_length(extent.height, scale)};
+        const kumihimo::Size logical{logical_length(extent.width, scale), logical_length(extent.height, scale)};
         std::cout << "Swapchain " << extent.width << 'x' << extent.height << " at scale " << scale << " -> logical "
                   << logical.width << 'x' << logical.height << '\n';
         // Host reveal policy: focus in view before the resize is revealed again if the new layout hides it;
         // focus the user scrolled away from stays where it is.
         const bool keep =
-            focused && take(tessera::scroll_into_view(menu.snapshot(), *focused), "Focus reveal rejected").empty();
+            focused && take(kumihimo::scroll_into_view(menu.snapshot(), *focused), "Focus reveal rejected").empty();
         menu.resize(logical);
         if (keep) {
-            const auto revealed = take(tessera::scroll_into_view(menu.snapshot(), *focused), "Focus reveal rejected");
+            const auto revealed = take(kumihimo::scroll_into_view(menu.snapshot(), *focused), "Focus reveal rejected");
             if (!revealed.empty()) menu.scroll(revealed);
         }
         pointers = take(dispatcher.refresh(menu.snapshot()), "Pointer refresh rejected").pointers;
@@ -1181,7 +1184,7 @@ struct App {
     // declared static fallbacks of unregistered shaders would present identical frames.
     bool moving() const {
         return !minimized && (aurora_registered || blob_registered || mosaic_registered) &&
-               tessera::time_dependent(menu.paint);
+               kumihimo::time_dependent(menu.paint);
     }
     // Presents a frame only for visible change: motion, new paint, a new swapchain or exposure.
     // Returns whether one was presented; otherwise the caller waits for messages.
@@ -1229,11 +1232,11 @@ struct App {
         require(vkBeginCommandBuffer(slot.commands, &begin), "begin commands");
         require(vkBeginCommandBuffer(slot.layers, &begin), "begin layer commands");
         upload_mosaic(slot.layers);
-        std::optional<tessera::GlyphAtlasFrame> atlas;
+        std::optional<kumihimo::GlyphAtlasFrame> atlas;
         if (menu.glyph_cache) {
-            atlas = take(tessera::prepare_glyph_atlas(menu.paint, *menu.glyph_cache, scale,
-                                                      {1 + slot_index * atlas_pages_per_slot},
-                                                      {256, atlas_pages_per_slot, 4096}),
+            atlas = take(kumihimo::prepare_glyph_atlas(menu.paint, *menu.glyph_cache, scale,
+                                                       {1 + slot_index * atlas_pages_per_slot},
+                                                       {256, atlas_pages_per_slot, 4096}),
                          "Menu glyph preparation rejected");
             upload_atlas(slot, *atlas);
             atlas->pages.clear(); // GPU copies own coverage now; CPU page lifetime cannot affect presentation.
@@ -1249,7 +1252,7 @@ struct App {
         pass.pClearValues = &clear;
         vkCmdBeginRenderPass(slot.commands, &pass, VK_SUBPASS_CONTENTS_INLINE);
         renderer->set_target({slot.commands, extent, slot.layers});
-        const tessera::FrameInfo frame{last_frame + 1, menu.viewport, scale};
+        const kumihimo::FrameInfo frame{last_frame + 1, menu.viewport, scale};
         const auto diagnostics = renderer->submit(frame, atlas ? atlas->draw_list : menu.paint);
         if (smoke && diagnostics.empty()) {
             const auto stats = renderer->submission_stats();
@@ -1395,7 +1398,7 @@ struct App {
         vkGetPhysicalDeviceProperties(physical, &properties);
         const double precision = std::ldexp(1.0, int(properties.limits.subPixelPrecisionBits));
         const auto linear = [](double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
-        const auto inside = [&](const tessera::Rect& rect, unsigned x, unsigned y) {
+        const auto inside = [&](const kumihimo::Rect& rect, unsigned x, unsigned y) {
             return x + 0.5 >= double(rect.origin.x) * scale && y + 0.5 >= double(rect.origin.y) * scale &&
                    x + 0.5 < (double(rect.origin.x) + rect.size.width) * scale &&
                    y + 0.5 < (double(rect.origin.y) + rect.size.height) * scale;
@@ -1406,9 +1409,9 @@ struct App {
             const auto label_id = std::string(id) + "-label";
             const auto& box = menu.box(label_id.c_str());
             const auto content = box.content_box();
-            const tessera::DrawGlyphRun* run = nullptr;
+            const kumihimo::DrawGlyphRun* run = nullptr;
             for (const auto& command : menu.paint.commands)
-                if (const auto* candidate = std::get_if<tessera::DrawGlyphRun>(&command);
+                if (const auto* candidate = std::get_if<kumihimo::DrawGlyphRun>(&command);
                     candidate && candidate->origin == content.origin)
                     run = candidate;
             if (!run) return fail("Real label paint missing in " + name);
@@ -1420,8 +1423,8 @@ struct App {
                 (label_id == "start-label" && measured.lines != 2))
                 return fail("Native label layout/paint metrics differ in " + name);
             struct Raster {
-                const tessera::Glyph* glyph;
-                std::shared_ptr<const tessera::GlyphBitmap> bitmap;
+                const kumihimo::Glyph* glyph;
+                std::shared_ptr<const kumihimo::GlyphBitmap> bitmap;
             };
             std::vector<Raster> rasters;
             std::array<bool, 2> faces{};
@@ -1484,7 +1487,7 @@ struct App {
     // panel, at the shader time this frame's paint evaluated from the host clock. Fallback would show
     // the flat screen color, so the glow band must differ from it; motion must also make the frame
     // distinguishable from the previous capture's time.
-    void verify_aurora(const std::vector<std::uint8_t>& pixels, const std::string& name, tessera::Rect panel) {
+    void verify_aurora(const std::vector<std::uint8_t>& pixels, const std::string& name, kumihimo::Rect panel) {
         const auto linear = [](double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
         const auto encode = [](double c) {
             c = std::clamp(c, 0.0, 1.0);
@@ -1499,7 +1502,7 @@ struct App {
             const double center = band.x + band.y * .5 * std::sin(6.283185307 * u * Menu::aurora_cycles + t);
             const double d = (v - center) / band.y;
             const double intensity = std::exp(-d * d) * Menu::aurora_glow.a;
-            const tessera::Color top = Menu::screen, bottom = Menu::aurora_bottom, glow = Menu::aurora_glow;
+            const kumihimo::Color top = Menu::screen, bottom = Menu::aurora_bottom, glow = Menu::aurora_glow;
             const float channel[3][3]{{top.r, bottom.r, glow.r}, {top.g, bottom.g, glow.g}, {top.b, bottom.b, glow.b}};
             const auto& k = channel[c];
             const double value = linear(k[0]) + (linear(k[1]) - linear(k[0])) * v + linear(k[2]) * intensity;
@@ -1665,18 +1668,18 @@ struct App {
             std::string(menu.glyph_cache ? "vulkan-menu-real-" : "vulkan-menu-") + std::to_string(++captures) + ".ppm";
         wchar_t* output = nullptr;
         std::size_t length = 0;
-        if (_wdupenv_s(&output, &length, L"TESSERA_GPU_OUTPUT") != 0)
-            throw std::runtime_error("Cannot read TESSERA_GPU_OUTPUT");
+        if (_wdupenv_s(&output, &length, L"KUMIHIMO_GPU_OUTPUT") != 0)
+            throw std::runtime_error("Cannot read KUMIHIMO_GPU_OUTPUT");
         const std::unique_ptr<wchar_t, decltype(&std::free)> owner(output, &std::free);
         const auto directory =
-            output && *output ? std::filesystem::path(output) : std::filesystem::path(TESSERA_GPU_ARTIFACT_DIR);
+            output && *output ? std::filesystem::path(output) : std::filesystem::path(KUMIHIMO_GPU_ARTIFACT_DIR);
         std::filesystem::create_directories(directory);
         std::ofstream file(directory / name, std::ios::binary);
         file << "P6\n" << extent.width << ' ' << extent.height << "\n255\n";
         for (std::size_t i = 0; i < pixels.size(); i += 4)
             file.write(reinterpret_cast<const char*>(pixels.data() + i), 3);
         if (!file) return fail("Cannot write " + name);
-        const auto matches = [&](unsigned x, unsigned y, tessera::Color c) {
+        const auto matches = [&](unsigned x, unsigned y, kumihimo::Color c) {
             const auto at = (std::size_t(y) * extent.width + x) * 4;
             const float expected[3]{c.r, c.g, c.b};
             for (int i = 0; i < 3; ++i)
@@ -1684,7 +1687,7 @@ struct App {
             return true;
         };
         const auto pixel = [&](float logical) { return unsigned(logical * scale); };
-        const auto expect = [&](float x, float y, tessera::Color c, const char* what) {
+        const auto expect = [&](float x, float y, kumihimo::Color c, const char* what) {
             if (!matches(pixel(x), pixel(y), c))
                 fail(std::string(what) + " pixel mismatch in " + name + " at logical " + std::to_string(x) + ',' +
                      std::to_string(y));
@@ -1699,11 +1702,11 @@ struct App {
         {
             const auto srgb = [](double c) { return c <= 0.0031308 ? c * 12.92 : 1.055 * std::pow(c, 1 / 2.4) - .055; };
             const auto decode = [](double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4); };
-            const auto over_panel = [&](tessera::Color c) {
+            const auto over_panel = [&](kumihimo::Color c) {
                 const double o = Menu::preview_opacity;
-                return tessera::Color{float(srgb(decode(c.r) * o + decode(Menu::panel.r) * (1 - o))),
-                                      float(srgb(decode(c.g) * o + decode(Menu::panel.g) * (1 - o))),
-                                      float(srgb(decode(c.b) * o + decode(Menu::panel.b) * (1 - o))), 1};
+                return kumihimo::Color{float(srgb(decode(c.r) * o + decode(Menu::panel.r) * (1 - o))),
+                                       float(srgb(decode(c.g) * o + decode(Menu::panel.g) * (1 - o))),
+                                       float(srgb(decode(c.b) * o + decode(Menu::panel.b) * (1 - o))), 1};
             };
             const auto pill = menu.box("preview").border_box;
             const auto middle = pixel(pill.origin.y + pill.size.height / 2);
@@ -1713,7 +1716,7 @@ struct App {
                 fail("Preview pill did not compose as one layer in " + name);
             const auto stacked = [&] {
                 const double o = Menu::preview_opacity;
-                tessera::Color c{};
+                kumihimo::Color c{};
                 for (auto [out, edge, fill, back] :
                      {std::tuple{&c.r, Menu::preview_edge.r, Menu::preview_fill.r, Menu::panel.r},
                       std::tuple{&c.g, Menu::preview_edge.g, Menu::preview_fill.g, Menu::panel.g},
@@ -1748,7 +1751,7 @@ struct App {
             const auto node = menu.tree->find(id);
             const auto& straddling = menu.box(id);
             const auto edge = pixel(logical_edge);
-            const tessera::Color shown[]{menu.style(id).background, menu.style(id).border_color, Menu::label};
+            const kumihimo::Color shown[]{menu.style(id).background, menu.style(id).border_color, Menu::label};
             unsigned painted = 0, clipped = 0;
             for (auto y = edge - 3; y <= edge + 3; ++y) {
                 for (auto x = pixel(straddling.border_box.origin.x) - 2;
@@ -1758,8 +1761,8 @@ struct App {
                     const bool paints = menu.glyph_cache
                                             ? !matches(x, y, Menu::panel)
                                             : std::any_of(std::begin(shown), std::end(shown),
-                                                          [&](tessera::Color c) { return matches(x, y, c); });
-                    const auto hit = tessera::hit_test(menu.snapshot(), logical_point(int(x), int(y), scale));
+                                                          [&](kumihimo::Color c) { return matches(x, y, c); });
+                    const auto hit = kumihimo::hit_test(menu.snapshot(), logical_point(int(x), int(y), scale));
                     if (!hit) {
                         fail("Hit test rejected during clip agreement");
                         return false;
@@ -1788,28 +1791,28 @@ struct App {
 
     // ---- Input normalization -------------------------------------------------------------
     void present() {
-        tessera::InteractionState state{{}, {}, focused};
+        kumihimo::InteractionState state{{}, {}, focused};
         for (const auto& pointer : pointers) {
             if (pointer.hovered) state.hovered.push_back(*pointer.hovered);
             if (pointer.active) state.active.push_back(*pointer.active);
         }
         menu.show(std::move(state));
     }
-    void run(const std::vector<tessera::ActionRequest>& requests) {
+    void run(const std::vector<kumihimo::ActionRequest>& requests) {
         // Action names are owned copies; host work runs after dispatch has returned.
         for (const auto& action : requests) {
             actions.push_back(action.action);
             std::cout << "Host action " << action.binding << ": " << action.action << " from "
                       << *menu.tree->get(action.target)->id << '\n';
             if (action.action == "start-game")
-                SetWindowTextW(window, L"Tessera Vulkan menu - started");
+                SetWindowTextW(window, L"Kumihimo Vulkan menu - started");
             else if (action.action == "quit-game")
                 quit = true;
             else if (action.action == "show-credits")
-                SetWindowTextW(window, L"Tessera Vulkan menu - credits");
+                SetWindowTextW(window, L"Kumihimo Vulkan menu - credits");
         }
     }
-    void pointer(const tessera::InputEvent& event) {
+    void pointer(const kumihimo::InputEvent& event) {
         if (menu.layout.boxes.empty()) return; // No snapshot before the first swapchain/layout.
         const auto result = dispatcher.dispatch(menu.snapshot(), event);
         if (!result) {
@@ -1820,8 +1823,8 @@ struct App {
         pointers = result.value->pointers;
         // Host press policy: a primary press on a button also focuses it, so keyboard navigation
         // continues from the button the mouse last pressed. Pointer dispatch never moves focus.
-        if (const auto* down = std::get_if<tessera::PointerDown>(&event.data);
-            down && down->button == tessera::PointerButton::primary)
+        if (const auto* down = std::get_if<kumihimo::PointerDown>(&event.data);
+            down && down->button == kumihimo::PointerButton::primary)
             for (const auto& state : pointers)
                 if (state.pointer == down->pointer && state.pressed && state.pressed != focused) {
                     const auto moved = focus.focus(menu.snapshot(), *state.pressed);
@@ -1835,14 +1838,14 @@ struct App {
         run(result.value->actions);
     }
     // New offsets change geometry under stationary pointers and focus, so both dispatchers refresh.
-    void scroll_to(const std::vector<tessera::ScrollUpdate>& updates) {
+    void scroll_to(const std::vector<kumihimo::ScrollUpdate>& updates) {
         if (updates.empty()) return;
         menu.scroll(updates);
         pointers = take(dispatcher.refresh(menu.snapshot()), "Pointer refresh rejected").pointers;
         focused = take(focus.refresh(menu.snapshot()), "Focus refresh rejected").focused;
         present();
     }
-    void command(const tessera::InputEvent& event) {
+    void command(const kumihimo::InputEvent& event) {
         if (menu.layout.boxes.empty()) return;
         const auto result = focus.dispatch(menu.snapshot(), event);
         if (!result) {
@@ -1856,7 +1859,7 @@ struct App {
         // Host focus policy: focus moved by a logical command scrolls into view; pointer presses do not,
         // so a click never moves its button out from under the cursor.
         if (focused && focused != previous) {
-            const auto revealed = tessera::scroll_into_view(menu.snapshot(), *focused);
+            const auto revealed = kumihimo::scroll_into_view(menu.snapshot(), *focused);
             if (!revealed) {
                 print(revealed.diagnostics);
                 ++input_errors;
@@ -1872,10 +1875,10 @@ struct App {
         POINT p{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
         ScreenToClient(window, &p);
         const float amount = float(GET_WHEEL_DELTA_WPARAM(wparam)) / WHEEL_DELTA * wheel_step;
-        const tessera::Scroll scroll{logical_point(p.x, p.y, scale),
-                                     horizontal ? tessera::Point{amount, 0} : tessera::Point{0, -amount},
-                                     modifiers(GET_KEYSTATE_WPARAM(wparam))};
-        const auto routed = tessera::route_scroll(menu.snapshot(), scroll);
+        const kumihimo::Scroll scroll{logical_point(p.x, p.y, scale),
+                                      horizontal ? kumihimo::Point{amount, 0} : kumihimo::Point{0, -amount},
+                                      modifiers(GET_KEYSTATE_WPARAM(wparam))};
+        const auto routed = kumihimo::route_scroll(menu.snapshot(), scroll);
         if (!routed) {
             print(routed.diagnostics);
             ++input_errors;
@@ -1889,34 +1892,34 @@ struct App {
     bool keyboard(WPARAM key, LPARAM lparam) {
         const bool repeat = (lparam & (1 << 30)) != 0;
         if (GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_MENU) < 0) return false;
-        const auto navigate = [&](tessera::Direction direction) {
-            command({now(), tessera::Navigate{direction, repeat}});
+        const auto navigate = [&](kumihimo::Direction direction) {
+            command({now(), kumihimo::Navigate{direction, repeat}});
         };
         switch (key) {
             case VK_TAB:
                 if (GetKeyState(VK_SHIFT) < 0)
-                    command({now(), tessera::FocusPrevious{}});
+                    command({now(), kumihimo::FocusPrevious{}});
                 else
-                    command({now(), tessera::FocusNext{}});
+                    command({now(), kumihimo::FocusNext{}});
                 return true;
             case VK_UP:
-                navigate(tessera::Direction::up);
+                navigate(kumihimo::Direction::up);
                 return true;
             case VK_DOWN:
-                navigate(tessera::Direction::down);
+                navigate(kumihimo::Direction::down);
                 return true;
             case VK_LEFT:
-                navigate(tessera::Direction::left);
+                navigate(kumihimo::Direction::left);
                 return true;
             case VK_RIGHT:
-                navigate(tessera::Direction::right);
+                navigate(kumihimo::Direction::right);
                 return true;
             case VK_RETURN:
             case VK_SPACE:
-                if (!repeat) command({now(), tessera::Activate{}});
+                if (!repeat) command({now(), kumihimo::Activate{}});
                 return true;
             case VK_ESCAPE:
-                if (!repeat) command({now(), tessera::Cancel{}});
+                if (!repeat) command({now(), kumihimo::Cancel{}});
                 return true;
             default:
                 return false;
@@ -1964,11 +1967,11 @@ struct App {
             if (!smoke) {
                 std::cout << "Physical " << gamepad_source << " buttons=" << state->buttons
                           << " stick=" << state->stick_x << ',' << state->stick_y << " command=";
-                if (const auto* navigate = std::get_if<tessera::Navigate>(&event.data)) {
+                if (const auto* navigate = std::get_if<kumihimo::Navigate>(&event.data)) {
                     const char* names[]{"up", "down", "left", "right"};
                     std::cout << names[static_cast<unsigned>(navigate->direction)] << " repeat=" << navigate->repeat;
                 } else
-                    std::cout << (std::holds_alternative<tessera::Activate>(event.data) ? "activate" : "cancel");
+                    std::cout << (std::holds_alternative<kumihimo::Activate>(event.data) ? "activate" : "cancel");
                 std::cout << '\n';
             }
             command(event);
@@ -1993,17 +1996,17 @@ struct App {
             ReleaseCapture();
             releasing_capture = false;
         }
-        pointer({now(), tessera::PointerCancel{mouse}});
+        pointer({now(), kumihimo::PointerCancel{mouse}});
     }
-    void button(LPARAM lparam, WPARAM wparam, tessera::PointerButton which, bool down) {
+    void button(LPARAM lparam, WPARAM wparam, kumihimo::PointerButton which, bool down) {
         const unsigned bit = 1u << unsigned(which);
         const auto position = logical_point(lparam, scale);
         if (down) {
             if (!buttons) SetCapture(window);
             buttons |= bit;
-            pointer({now(), tessera::PointerDown{mouse, position, which, modifiers(wparam)}});
+            pointer({now(), kumihimo::PointerDown{mouse, position, which, modifiers(wparam)}});
         } else {
-            pointer({now(), tessera::PointerUp{mouse, position, which, modifiers(wparam)}});
+            pointer({now(), kumihimo::PointerUp{mouse, position, which, modifiers(wparam)}});
             buttons &= ~bit;
             if (!buttons && GetCapture() == window) {
                 releasing_capture = true;
@@ -2019,25 +2022,25 @@ struct App {
                     TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, window, 0};
                     tracking_leave = TrackMouseEvent(&track) != FALSE;
                 }
-                pointer({now(), tessera::PointerMove{mouse, logical_point(lparam, scale), modifiers(wparam)}});
+                pointer({now(), kumihimo::PointerMove{mouse, logical_point(lparam, scale), modifiers(wparam)}});
                 return 0;
             case WM_LBUTTONDOWN:
-                button(lparam, wparam, tessera::PointerButton::primary, true);
+                button(lparam, wparam, kumihimo::PointerButton::primary, true);
                 return 0;
             case WM_LBUTTONUP:
-                button(lparam, wparam, tessera::PointerButton::primary, false);
+                button(lparam, wparam, kumihimo::PointerButton::primary, false);
                 return 0;
             case WM_RBUTTONDOWN:
-                button(lparam, wparam, tessera::PointerButton::secondary, true);
+                button(lparam, wparam, kumihimo::PointerButton::secondary, true);
                 return 0;
             case WM_RBUTTONUP:
-                button(lparam, wparam, tessera::PointerButton::secondary, false);
+                button(lparam, wparam, kumihimo::PointerButton::secondary, false);
                 return 0;
             case WM_MBUTTONDOWN:
-                button(lparam, wparam, tessera::PointerButton::middle, true);
+                button(lparam, wparam, kumihimo::PointerButton::middle, true);
                 return 0;
             case WM_MBUTTONUP:
-                button(lparam, wparam, tessera::PointerButton::middle, false);
+                button(lparam, wparam, kumihimo::PointerButton::middle, false);
                 return 0;
             case WM_MOUSELEAVE:
                 tracking_leave = false;
@@ -2144,9 +2147,9 @@ struct App {
                    gamepad::joycon_pair_sample(0, 4, 0xffffffffu).buttons == gamepad::back &&
                    gamepad::joycon_pair_sample(0xfff0, 0xfffa, 0xffffffffu).buttons == 0,
                "Joy-Con A/B or ignored buttons differ");
-        using tessera::Direction;
-        using Data = decltype(tessera::InputEvent::data);
-        const auto nav = [](Direction direction, bool repeat) -> Data { return tessera::Navigate{direction, repeat}; };
+        using kumihimo::Direction;
+        using Data = decltype(kumihimo::InputEvent::data);
+        const auto nav = [](Direction direction, bool repeat) -> Data { return kumihimo::Navigate{direction, repeat}; };
         struct Case {
             std::optional<gamepad::Sample> sample;
             int ms;
@@ -2170,7 +2173,7 @@ struct App {
              "D-pad over stick"},
             {gamepad::Sample{gamepad::dpad_left | gamepad::accept | gamepad::back},
              590,
-             {tessera::Activate{}, tessera::Cancel{}},
+             {kumihimo::Activate{}, kumihimo::Cancel{}},
              "press edges"},
             {gamepad::Sample{gamepad::dpad_left | gamepad::accept | gamepad::back}, 600, {}, "held buttons"},
             {std::nullopt, 610, {}, "disconnection"},
@@ -2184,7 +2187,7 @@ struct App {
         gamepad::Navigator policy;
         for (const auto& c : cases) {
             const std::chrono::microseconds time = std::chrono::milliseconds(c.ms);
-            std::vector<tessera::InputEvent> expected;
+            std::vector<kumihimo::InputEvent> expected;
             for (const auto& data : c.expected) expected.push_back({time, data});
             if (policy.update(c.sample, time) != expected)
                 return fail(std::string("Gamepad mapping mismatch: ") + c.what);
@@ -2207,7 +2210,7 @@ struct App {
         ClientToScreen(window, &p);
         PostMessageW(window, WM_MOUSEWHEEL, MAKEWPARAM(0, WORD(delta)), MAKELPARAM(p.x, p.y));
     }
-    const tessera::LayoutBox& list() const { return menu.box("list"); }
+    const kumihimo::LayoutBox& list() const { return menu.box("list"); }
     // Revealing a fractional list position can land within float rounding of its limit.
     static bool close_to(float a, float b) { return std::abs(a - b) <= 1e-4f; }
     // The Credits column's last pixel row inside the list clip, or the first row outside it, by the
@@ -2292,7 +2295,7 @@ struct App {
                 expect_scale(1.25f);
                 expect(captures == 3, "1.25x presentation was not captured");
                 expect(focused == menu.tree->find("credits"), "Primary press did not focus Credits");
-                expect(list().scroll->offset == tessera::Point{}, "Primary press focus scrolled the list");
+                expect(list().scroll->offset == kumihimo::Point{}, "Primary press focus scrolled the list");
                 post_key(VK_UP);
                 post_key(VK_UP, true);
                 post_key(VK_RETURN);
@@ -2436,7 +2439,7 @@ int wmain(int argc, wchar_t** argv) {
                 fonts.emplace_back(argv[++i]);
             } else
                 throw std::runtime_error(
-                    "Usage: tessera_vulkan_menu [--smoke] [--joycons] [--fonts <Latin.ttf/otf> <Japanese.ttf/otf>]");
+                    "Usage: kumihimo_vulkan_menu [--smoke] [--joycons] [--fonts <Latin.ttf/otf> <Japanese.ttf/otf>]");
         }
         if (!fonts.empty()) app.menu = Menu(fonts);
         if (app.joycon_pair)
@@ -2450,10 +2453,10 @@ int wmain(int argc, wchar_t** argv) {
         type.lpfnWndProc = window_proc;
         type.hInstance = GetModuleHandleW(nullptr);
         type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        type.lpszClassName = L"TesseraVulkanMenu";
+        type.lpszClassName = L"KumihimoVulkanMenu";
         if (!RegisterClassExW(&type)) throw std::runtime_error("RegisterClassExW failed");
         constexpr DWORD style = WS_OVERLAPPEDWINDOW;
-        if (!CreateWindowExW(0, type.lpszClassName, L"Tessera Vulkan menu", style, CW_USEDEFAULT, CW_USEDEFAULT,
+        if (!CreateWindowExW(0, type.lpszClassName, L"Kumihimo Vulkan menu", style, CW_USEDEFAULT, CW_USEDEFAULT,
                              CW_USEDEFAULT, CW_USEDEFAULT, nullptr, nullptr, type.hInstance, &app))
             throw std::runtime_error("CreateWindowExW failed");
         const UINT dpi = GetDpiForWindow(app.window);

@@ -1,4 +1,4 @@
-#include <tessera/ui/async.hpp>
+#include <kumihimo/ui/async.hpp>
 #include "../check.hpp"
 #include <cstdlib>
 #include <iostream>
@@ -30,8 +30,8 @@ void* operator new(std::size_t size) {
 void operator delete(void* memory) noexcept { std::free(memory); }
 void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
 
-using namespace tessera;
-using tessera::test::check;
+using namespace kumihimo;
+using kumihimo::test::check;
 namespace {
 enum class Operation { registration, begin, progress, complete, fail, cancel };
 void allocation_failures(Operation operation) {

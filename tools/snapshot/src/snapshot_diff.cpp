@@ -1,12 +1,12 @@
 // Comparison of two loaded snapshot bundles.
-#include <tessera/snapshot/snapshot_diff.hpp>
+#include <kumihimo/snapshot/snapshot_diff.hpp>
 #include "json.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <map>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 using snapshot_detail::quote;
@@ -349,7 +349,7 @@ Result<SnapshotDiff> diff_snapshot_bundles(const LoadedSnapshotBundle& before, c
 std::string save_snapshot_diff(const SnapshotDiff& diff) {
     const bool judged = diff.status != SnapshotDiffStatus::incompatible;
     std::string out =
-        "{\n  \"format\": \"tessera-snapshot-diff\",\n  \"version\": " + count(snapshot_diff_version) +
+        "{\n  \"format\": \"kumihimo-snapshot-diff\",\n  \"version\": " + count(snapshot_diff_version) +
         ",\n  \"status\": " +
         quote(diff.status == SnapshotDiffStatus::equal       ? "equal"
               : diff.status == SnapshotDiffStatus::different ? "different"
@@ -404,4 +404,4 @@ std::string save_snapshot_diff(const SnapshotDiff& diff) {
     return out + "\n}\n";
 }
 
-} // namespace tessera
+} // namespace kumihimo

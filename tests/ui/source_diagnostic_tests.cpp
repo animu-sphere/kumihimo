@@ -1,10 +1,10 @@
-#include <tessera/ui/component.hpp>
+#include <kumihimo/ui/component.hpp>
 #include "../check.hpp"
 #include <iostream>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 
 namespace {
 const Diagnostic& find(const std::vector<Diagnostic>& diagnostics, std::string_view code, std::string_view path) {

@@ -1,0 +1,55 @@
+#pragma once
+
+#include <kumihimo/layout/layout_box.hpp>
+#include <kumihimo/render/draw_list.hpp>
+#include <kumihimo/render/external_texture.hpp>
+#include <span>
+
+namespace kumihimo {
+
+// Host-presented editing state painted with one Text node: `selection` rectangles under its glyphs
+// and an optional `caret` above them, both relative to the node's content-box origin, for example
+// from TextCaretLayout::range and TextCaretLayout::caret. The commands follow the node's opacity,
+// visibility and recorded clip, and paint whether or not the text itself is visible.
+struct TextEditingPaint {
+    NodeHandle node;
+    std::vector<Rect> selection;
+    Color selection_color{.2f, .4f, .85f, .3f};
+    std::optional<Rect> caret;
+    Color caret_color{0, 0, 0, 1};
+    bool operator==(const TextEditingPaint&) const = default;
+};
+
+// Borrowed for one paint pass. Recompute layout after geometry/text style changes.
+// styles[i] belongs to NodeHandle::index i; layout must come from the same tree/styles.
+struct PaintInput {
+    const UiTree* tree = nullptr;
+    std::span<const ResolvedStyle> styles;
+    const LayoutResult* layout = nullptr;
+    TextShaper* text = nullptr;
+    // Finite host time in seconds for procedural fills and custom shapes with a nonzero `time_rate`. The host owns
+    // its origin, pausing and scheduling; changing it needs no restyle or layout, only paint.
+    double host_time = 0;
+    // At most one entry per Text node of this tree.
+    std::span<const TextEditingPaint> text_editing;
+    // This frame's host images for `external_texture` slots, at most one per name. A slot without a binding paints
+    // only its Box's own background, border and children, for example while its producer has no frame yet.
+    std::span<const ExternalTexture> external_textures;
+};
+
+std::vector<Diagnostic> validate(const PaintInput&);
+
+// Owned background/border/glyph commands in tree preorder with siblings ordered by z_index, in root logical
+// coordinates.
+// Ancestor opacity multiplies command alpha, except that a node with Composition::layer wraps its own and its
+// descendants' commands in PushLayer/PopLayer under its recorded clip: they paint relative to it, and the layer
+// composes once with the opacity accumulated through that node. A layer that paints nothing is omitted; zero
+// cumulative opacity omits the whole subtree. More than max_draw_layer_depth nested layers is a `layer_limit` error.
+// A Box with a bound `external_texture` adds a DrawImage placed in its content box by `external_texture_fit`,
+// above its background and below its inset shadow, border, outline and children, tinted white at its opacity.
+// Hidden boxes suppress only their own commands. Recorded layout clips become PushClip/PopClip
+// around each box's commands; other overflow is not clipped.
+// Invalid input or shaping failure returns diagnostics and no partial draw list.
+Result<UiDrawList> build_paint_list(const PaintInput&);
+
+} // namespace kumihimo

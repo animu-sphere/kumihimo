@@ -5,7 +5,7 @@
 ## Compose a controlled ColorPicker
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 auto color = ui::ColorPicker("Display color", item.color,
                              {.toggle = "color.toggle", .area = "color.area", .hue = "color.hue"},
                              {.node = {.id = "display-color"}, .panel = {.classes = {"popup"}},
@@ -18,7 +18,7 @@ auto form = ui::Column({
 });
 ```
 
-The value is a `tessera::HsvColor` from [color.hpp](../../include/tessera/style/color.hpp): hue in degrees [0, 360] and saturation/value in [0, 1] of the sRGB components, so it matches hexadecimal sRGB colors. Hue 360 names the same color as 0. Keeping the HSV value, rather than a `Color`, retains the hue while saturation or value is zero. `to_color` converts a valid value to an opaque sRGB `Color` and `format_hex_color` formats one as `#RRGGBB`, rounding halves upward; `valid` checks the ranges.
+The value is a `kumihimo::HsvColor` from [color.hpp](../../include/kumihimo/style/color.hpp): hue in degrees [0, 360] and saturation/value in [0, 1] of the sRGB components, so it matches hexadecimal sRGB colors. Hue 360 names the same color as 0. Keeping the HSV value, rather than a `Color`, retains the hue while saturation or value is zero. `to_color` converts a valid value to an opaque sRGB `Color` and `format_hex_color` formats one as `#RRGGBB`, rounding halves upward; `valid` checks the ranges.
 
 `ColorPicker` returns `ColorPickerParts{field, panel}`. Compose `field` where the control belongs and `panel` as a direct root child after ordinary content, like a [ComboBox](combobox.md) list. The host owns the color, the open flag and the three commands of `ColorPickerActions`: `toggle` opens and closes the panel, while `area` and `hue` carry the colors the dispatcher requests. Register each in the validation context and command registry. Lowering and input never change the color themselves.
 
@@ -41,7 +41,7 @@ In UI JSON v1, Box-only `collection_role` adds `color_picker`. A color picker re
 
 ## Wire input
 
-Include [popup.hpp](../../include/tessera/input/popup.hpp) and retain a `ColorPickerDispatcher` constructed with the trigger's ID and optional `ColorPickerSteps` (5 degrees of hue, 0.05 saturation and 0.05 value per press by default), plus ordinary `PointerDispatcher`/`FocusDispatcher` instances.
+Include [popup.hpp](../../include/kumihimo/input/popup.hpp) and retain a `ColorPickerDispatcher` constructed with the trigger's ID and optional `ColorPickerSteps` (5 degrees of hue, 0.05 saturation and 0.05 value per press by default), plus ordinary `PointerDispatcher`/`FocusDispatcher` instances.
 
 1. Refresh the dispatcher on every accepted view, including closed ones and views without the ColorPicker, and apply its `focus`. Opening focuses the area; closing returns focus to an eligible trigger. A `dismiss` from refresh means the trigger disappeared or became ineligible while open: close in host state and publish.
 2. Dispatch before ordinary input, passing current-snapshot focus and the accepted color the view presents. Keep at most one menu, list or panel open. A closed ColorPicker only reacts to Alt+Down.
@@ -55,7 +55,7 @@ Changes apply as they are requested; closing does not revert them. Replay plays 
 ## Build and check
 
 ```powershell
-cmake --build build --config Debug --target tessera_color_picker_tests tessera_inspector_hierarchy
+cmake --build build --config Debug --target kumihimo_color_picker_tests kumihimo_inspector_hierarchy
 ctest --test-dir build -C Debug -R '^(color_picker|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 

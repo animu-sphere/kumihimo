@@ -1,20 +1,20 @@
-#include <tessera/commands/commands.hpp>
-#include <tessera/commands/execution.hpp>
-#include <tessera/commands/transactions.hpp>
-#include <tessera/commands/gestures.hpp>
-#include <tessera/commands/shortcuts.hpp>
-#include <tessera/input/focus.hpp>
-#include <tessera/inspection/invariants.hpp>
-#include <tessera/reactive/runtime.hpp>
-#include <tessera/render/paint.hpp>
-#include <tessera/ui/keyed.hpp>
-#include <tessera/ui/component.hpp>
-#include <tessera/ui/component_tree_mount.hpp>
-#include <tessera/ui/async.hpp>
+#include <kumihimo/commands/commands.hpp>
+#include <kumihimo/commands/execution.hpp>
+#include <kumihimo/commands/transactions.hpp>
+#include <kumihimo/commands/gestures.hpp>
+#include <kumihimo/commands/shortcuts.hpp>
+#include <kumihimo/input/focus.hpp>
+#include <kumihimo/inspection/invariants.hpp>
+#include <kumihimo/reactive/runtime.hpp>
+#include <kumihimo/render/paint.hpp>
+#include <kumihimo/ui/keyed.hpp>
+#include <kumihimo/ui/component.hpp>
+#include <kumihimo/ui/component_tree_mount.hpp>
+#include <kumihimo/ui/async.hpp>
 #include <iostream>
 #include <map>
 
-using namespace tessera;
+using namespace kumihimo;
 using namespace std::chrono_literals;
 
 struct PanelObservation {

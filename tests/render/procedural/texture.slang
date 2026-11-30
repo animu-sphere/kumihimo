@@ -21,4 +21,4 @@ struct TextureFill : IProceduralFill {
         return float4(base.rgb + over.rgb * over.a, base.a);
     }
 };
-TESSERA_PROCEDURAL_FILL(TextureFill)
+KUMIHIMO_PROCEDURAL_FILL(TextureFill)

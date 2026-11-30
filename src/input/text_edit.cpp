@@ -1,9 +1,9 @@
-#include <tessera/input/text_edit.hpp>
+#include <kumihimo/input/text_edit.hpp>
 #include "../ui/json_detail.hpp"
 #include <algorithm>
 #include <limits>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 Result<TextEditState> error(std::string code, std::string path, std::string message) {
     return {std::nullopt, {{std::move(code), Severity::error, std::move(path), std::move(message), {}}}};
@@ -252,4 +252,4 @@ Result<TextEditState> edit_text(const TextEditState& state, const TextEditReques
     ++result.revision;
     return {std::move(result), {}};
 }
-} // namespace tessera
+} // namespace kumihimo

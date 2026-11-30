@@ -1,12 +1,12 @@
-#include <tessera/ui/authoring.hpp>
-#include <tessera/commands/execution.hpp>
-#include <tessera/input/focus.hpp>
+#include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/commands/execution.hpp>
+#include <kumihimo/input/focus.hpp>
 #include "../fixtures.hpp"
 #include <iostream>
 #include <stdexcept>
 
-using namespace tessera;
-namespace ui = tessera::authoring;
+using namespace kumihimo;
+namespace ui = kumihimo::authoring;
 using namespace std::chrono_literals;
 
 namespace {
@@ -151,7 +151,7 @@ public:
     CommandOutcome insert(const InputEvent& event) {
         const auto diagnostics = validate(event);
         if (!diagnostics.empty()) throw std::runtime_error(diagnostics.front().message);
-        const auto* committed = std::get_if<tessera::TextInput>(&event.data);
+        const auto* committed = std::get_if<kumihimo::TextInput>(&event.data);
         require(committed != nullptr, "Expected normalized committed text");
         const auto focused = take(focus.refresh(view.hit())).focused;
         require(focused.has_value(), "Text input needs a focused Inspector field");
@@ -235,7 +235,7 @@ void verify_columns(Host& host) {
 }
 } // namespace
 
-int tessera::examples::run_grid_inspector(const FrameObserver& observer) {
+int kumihimo::examples::run_grid_inspector(const FrameObserver& observer) {
     try {
         Host host;
         auto capture = [&](std::string_view name) {
@@ -249,7 +249,7 @@ int tessera::examples::run_grid_inspector(const FrameObserver& observer) {
         const float wide_height = host.view.bounds("name").size.height;
         auto focused = take(host.focus.dispatch(host.view.hit(), {1us, FocusNext{}}));
         require(focused.focused == host.view.tree->find("name"), "Keyboard must reach the first property");
-        require(host.insert({2us, tessera::TextInput{"!"}}).status == CommandOutcomeStatus::success &&
+        require(host.insert({2us, kumihimo::TextInput{"!"}}).status == CommandOutcomeStatus::success &&
                     host.name.text == "Ada!" && host.name.revision == 2 && host.category.text == "Tools",
                 "Editing a property must retain its peer field");
         capture("grid-edited");
@@ -273,14 +273,14 @@ int tessera::examples::run_grid_inspector(const FrameObserver& observer) {
         const auto accepted_name = host.name;
         const auto accepted_category = host.category;
         host.text.reject = true;
-        const auto rejected = host.insert({5us, tessera::TextInput{"X"}});
+        const auto rejected = host.insert({5us, kumihimo::TextInput{"X"}});
         require(rejected.status == CommandOutcomeStatus::error && !rejected.diagnostics.empty() &&
                     rejected.diagnostics[0].code == "inspector_measurement" &&
                     host.view.tree->root().tree == accepted_tree && host.name == accepted_name &&
                     host.category == accepted_category,
                 "Rejected measurement must retain the accepted fields and presentation with diagnostics");
         host.text.reject = false;
-        require(host.insert({6us, tessera::TextInput{"?"}}).status == CommandOutcomeStatus::success &&
+        require(host.insert({6us, kumihimo::TextInput{"?"}}).status == CommandOutcomeStatus::success &&
                     host.category.text == "Tools?" && host.category.revision == accepted_category.revision + 1 &&
                     host.name == accepted_name,
                 "A fresh edit must retry without retaining the rejected text");
@@ -298,6 +298,6 @@ int tessera::examples::run_grid_inspector(const FrameObserver& observer) {
     }
 }
 
-#ifndef TESSERA_EXAMPLE_LIBRARY
-int main() { return tessera::examples::run_grid_inspector({}); }
+#ifndef KUMIHIMO_EXAMPLE_LIBRARY
+int main() { return kumihimo::examples::run_grid_inspector({}); }
 #endif

@@ -1,13 +1,13 @@
-#include <tessera/inspection/offscreen_runner.hpp>
-#include <tessera/replay/replay_serialization.hpp>
+#include <kumihimo/inspection/offscreen_runner.hpp>
+#include <kumihimo/replay/replay_serialization.hpp>
 #include "../check.hpp"
 #include <iostream>
 #include <limits>
 
-using namespace tessera;
+using namespace kumihimo;
 using namespace std::chrono_literals;
-using tessera::test::check;
-using tessera::test::has;
+using kumihimo::test::check;
+using kumihimo::test::has;
 
 namespace {
 ReplayReload view(bool ready, std::string caption = "Continue 続ける") {

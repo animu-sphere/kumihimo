@@ -1,4 +1,4 @@
-// Corner emblem, profile fill-texture-v1: square tesserae, one per texel of `tiles` sampled at its center,
+// Corner emblem, profile fill-texture-v1: square kumihimoe, one per texel of `tiles` sampled at its center,
 // separated by `grout` joints `joint` cells wide. A `glint` (alpha is its strength) sweeps diagonally across
 // the tile centers as time advances. The smoke host evaluates the same formula independently; keep them in sync.
 #include "procedural.slang"
@@ -24,4 +24,4 @@ struct MosaicFill : IProceduralFill {
         return float4(tile.rgb + glint.rgb * glint.a * sweep, tile.a);
     }
 };
-TESSERA_PROCEDURAL_FILL(MosaicFill)
+KUMIHIMO_PROCEDURAL_FILL(MosaicFill)

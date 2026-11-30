@@ -1,21 +1,21 @@
-#include <tessera/vulkan/renderer.hpp>
-#include <tessera/inspection/offscreen_runner.hpp>
-#include <tessera/render/glyph_atlas.hpp>
-#include <tessera/render/paint.hpp>
-#include <tessera/render/cpu_renderer.hpp>
-#include <tessera/render/external_texture.hpp>
-#include <tessera/replay/replay_serialization.hpp>
-#include <tessera/ui/serialization.hpp>
-#ifdef TESSERA_UI_FIXTURES
+#include <kumihimo/vulkan/renderer.hpp>
+#include <kumihimo/inspection/offscreen_runner.hpp>
+#include <kumihimo/render/glyph_atlas.hpp>
+#include <kumihimo/render/paint.hpp>
+#include <kumihimo/render/cpu_renderer.hpp>
+#include <kumihimo/render/external_texture.hpp>
+#include <kumihimo/replay/replay_serialization.hpp>
+#include <kumihimo/ui/serialization.hpp>
+#ifdef KUMIHIMO_UI_FIXTURES
 #include "../../examples/fixtures.hpp"
 #include "../../backends/vulkan/placeholder_glyph.hpp"
 #include <map>
 #include <set>
 #endif
-#ifdef TESSERA_REAL_GLYPH_FIXTURES
-#include <tessera/fonts/font_profile_serialization.hpp>
-#include <tessera/fonts/font_shaper.hpp>
-#include <tessera/fonts/replay_fonts.hpp>
+#ifdef KUMIHIMO_REAL_GLYPH_FIXTURES
+#include <kumihimo/fonts/font_profile_serialization.hpp>
+#include <kumihimo/fonts/font_shaper.hpp>
+#include <kumihimo/fonts/replay_fonts.hpp>
 #endif
 #include "../check.hpp"
 #include <array>
@@ -32,28 +32,28 @@
 #include <span>
 #include <stdexcept>
 
-using tessera::test::check;
-using tessera::test::has;
+using kumihimo::test::check;
+using kumihimo::test::has;
 namespace {
 std::filesystem::path artifact_directory() {
 #ifdef _WIN32
     wchar_t* value = nullptr;
     std::size_t length = 0;
-    if (_wdupenv_s(&value, &length, L"TESSERA_GPU_OUTPUT") != 0)
-        throw std::runtime_error("Cannot read TESSERA_GPU_OUTPUT");
+    if (_wdupenv_s(&value, &length, L"KUMIHIMO_GPU_OUTPUT") != 0)
+        throw std::runtime_error("Cannot read KUMIHIMO_GPU_OUTPUT");
     const std::unique_ptr<wchar_t, decltype(&std::free)> owner(value, &std::free);
-    return value && *value ? std::filesystem::path(value) : std::filesystem::path(TESSERA_GPU_ARTIFACT_DIR);
+    return value && *value ? std::filesystem::path(value) : std::filesystem::path(KUMIHIMO_GPU_ARTIFACT_DIR);
 #else
-    const auto* override_path = std::getenv("TESSERA_GPU_OUTPUT");
+    const auto* override_path = std::getenv("KUMIHIMO_GPU_OUTPUT");
     return override_path && *override_path ? std::filesystem::path(override_path)
-                                           : std::filesystem::path(TESSERA_GPU_ARTIFACT_DIR);
+                                           : std::filesystem::path(KUMIHIMO_GPU_ARTIFACT_DIR);
 #endif
 }
 void require(VkResult result, const char* operation) {
     if (result != VK_SUCCESS) throw std::runtime_error(std::string(operation) + ": " + std::to_string(result));
 }
 std::vector<std::uint32_t> shader(const char* name) {
-    std::ifstream file(std::filesystem::path(TESSERA_SHADER_DIR) / name, std::ios::binary | std::ios::ate);
+    std::ifstream file(std::filesystem::path(KUMIHIMO_SHADER_DIR) / name, std::ios::binary | std::ios::ate);
     check(bool(file), "Cannot open compiled shader");
     const auto bytes = file.tellg();
     check(bytes > 0 && bytes % 4 == 0, "Malformed shader artifact");
@@ -64,13 +64,13 @@ std::vector<std::uint32_t> shader(const char* name) {
     return code;
 }
 // The build-time parameter manifest beside an artifact, which must already be canonical.
-tessera::ShaderParameters parameters(const char* name) {
-    std::ifstream file(std::filesystem::path(TESSERA_SHADER_DIR) / name, std::ios::binary);
+kumihimo::ShaderParameters parameters(const char* name) {
+    std::ifstream file(std::filesystem::path(KUMIHIMO_SHADER_DIR) / name, std::ios::binary);
     check(bool(file), "Cannot open shader parameter manifest");
     const std::string text{std::istreambuf_iterator<char>(file), {}};
-    auto loaded = tessera::load_shader_parameters(text);
+    auto loaded = kumihimo::load_shader_parameters(text);
     check(bool(loaded), "Generated shader parameter manifests load");
-    const auto saved = tessera::save_shader_parameters(*loaded.value);
+    const auto saved = kumihimo::save_shader_parameters(*loaded.value);
     check(saved && *saved.value == text, "Generated shader parameter manifests are canonical");
     return std::move(*loaded.value);
 }
@@ -159,7 +159,7 @@ struct Host {
         atlas_images.clear();
         atlas_staging.clear();
     }
-    void upload_atlas(const tessera::GlyphAtlasFrame& frame) {
+    void upload_atlas(const kumihimo::GlyphAtlasFrame& frame) {
         check(atlas_images.empty(), "Retire/unbind old atlas before upload");
         atlas_images.resize(frame.pages.size());
         atlas_staging.resize(frame.pages.size());
@@ -483,7 +483,7 @@ struct Host {
         info.layers = 1;
         require(vkCreateFramebuffer(device, &info, nullptr, &framebuffer), "create framebuffer");
     }
-    void begin(tessera::VulkanRenderer& renderer) {
+    void begin(kumihimo::VulkanRenderer& renderer) {
         require(vkResetCommandBuffer(layer_commands, 0), "reset layer commands");
         VkCommandBufferBeginInfo layer_info{};
         layer_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -547,28 +547,28 @@ void fixtures(Host& host, bool batched = false) {
     const auto vertex = shader("primitive.vertex.spv"), fragment = shader("primitive.fragment.spv"),
                image = shader("primitive.image.spv");
     const auto batch = shader("primitive.batch.spv");
-    tessera::VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB,
-                                   vertex,        fragment,    image,     1};
+    kumihimo::VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB,
+                                    vertex,        fragment,    image,     1};
     if (batched) context.batch_vertex_spirv = batch;
-    tessera::VulkanRenderer renderer(context);
+    kumihimo::VulkanRenderer renderer(context);
     host.resize({64, 64});
     check(renderer.bind_image({1}, host.texture.view, host.sampler).empty(), "Image binding failed");
     check(has(renderer.bind_image({2}, host.texture.view, host.sampler), "image_limit", "/image"),
           "Image capacity not enforced");
-    const tessera::UiDrawList list{{
-        tessera::DrawRect{{{8, 8}, {28, 28}}, {1, 0, 0, 1}},
-        tessera::DrawRect{{{20, 20}, {28, 28}}, {0, 0, 1, 0.5f}},
-        tessera::DrawRect{{{44, 0}, {20, 16}}, {1, 1, 1, 1}, 6},
-        tessera::DrawBorder{{{0, 40}, {20, 20}}, {2, 4, 3, 1}, {0, 1, 0, 1}},
-        tessera::PushClip{{{30, 40}, {20, 20}}},
-        tessera::PushClip{{{36, 44}, {6, 8}}},
-        tessera::DrawRect{{{0, 0}, {64, 64}}, {1, 1, 1, 1}},
-        tessera::PopClip{},
-        tessera::PopClip{},
-        tessera::PushTransform{{0, 1, -1, 0, 60, 40}},
-        tessera::DrawRect{{{0, 0}, {8, 12}}, {0, 1, 1, 1}},
-        tessera::PopTransform{},
-        tessera::DrawImage{{{48, 48}, {16, 16}}, {1}},
+    const kumihimo::UiDrawList list{{
+        kumihimo::DrawRect{{{8, 8}, {28, 28}}, {1, 0, 0, 1}},
+        kumihimo::DrawRect{{{20, 20}, {28, 28}}, {0, 0, 1, 0.5f}},
+        kumihimo::DrawRect{{{44, 0}, {20, 16}}, {1, 1, 1, 1}, 6},
+        kumihimo::DrawBorder{{{0, 40}, {20, 20}}, {2, 4, 3, 1}, {0, 1, 0, 1}},
+        kumihimo::PushClip{{{30, 40}, {20, 20}}},
+        kumihimo::PushClip{{{36, 44}, {6, 8}}},
+        kumihimo::DrawRect{{{0, 0}, {64, 64}}, {1, 1, 1, 1}},
+        kumihimo::PopClip{},
+        kumihimo::PopClip{},
+        kumihimo::PushTransform{{0, 1, -1, 0, 60, 40}},
+        kumihimo::DrawRect{{{0, 0}, {8, 12}}, {0, 1, 1, 1}},
+        kumihimo::PopTransform{},
+        kumihimo::DrawImage{{{48, 48}, {16, 16}}, {1}},
     }};
     host.begin(renderer);
     check(renderer.submit({1, {64, 64}, 1}, list).empty(), "Primitive submission failed");
@@ -599,22 +599,22 @@ void fixtures(Host& host, bool batched = false) {
     check(renderer.bind_image({1}, host.texture.view, host.sampler).empty(), "Retired image cannot be rebound");
 
     host.begin(renderer);
-    const tessera::UiDrawList bad{
-        {tessera::DrawRect{{{0, 0}, {64, 64}}, {0, 1, 0, 1}}, tessera::DrawGlyphRun{{}, {{}, 16}, {1, 1, 1, 1}}}};
+    const kumihimo::UiDrawList bad{
+        {kumihimo::DrawRect{{{0, 0}, {64, 64}}, {0, 1, 0, 1}}, kumihimo::DrawGlyphRun{{}, {{}, 16}, {1, 1, 1, 1}}}};
     check(has(renderer.submit({2, {64, 64}, 1}, bad), "unsupported_command", "/commands/1"),
           "Unsupported glyph command accepted");
-    check(has(renderer.submit({2, {64, 64}, 1}, {{tessera::DrawImage{{{0, 0}, {8, 8}}, {2}}}}), "invalid_handle",
+    check(has(renderer.submit({2, {64, 64}, 1}, {{kumihimo::DrawImage{{{0, 0}, {8, 8}}, {2}}}}), "invalid_handle",
               "/commands/0/image"),
           "Unbound image accepted");
-    check(has(renderer.submit({2, {64, 64}, 1}, {{tessera::DrawImage{{{0, 0}, {8, 8}}, {1}, {{0.8f, 0}, {0.5f, 1}}}}}),
+    check(has(renderer.submit({2, {64, 64}, 1}, {{kumihimo::DrawImage{{{0, 0}, {8, 8}}, {1}, {{0.8f, 0}, {0.5f, 1}}}}}),
               "out_of_range", "/commands/0/source"),
           "Invalid normalized source accepted");
     check(has(renderer.submit({1, {64, 64}, 1}, {}), "stale_frame", "/frame"), "Stale frame accepted");
     check(has(renderer.submit({2, {63, 64}, 1}, {}), "extent_mismatch", "/target/extent"), "Extent mismatch accepted");
     const float huge = std::numeric_limits<float>::max();
-    check(has(renderer.submit({2, {64, 64}, 1}, {{tessera::PushTransform{{huge, 0, 0, 1, 0, 0}},
-                                                  tessera::PushTransform{{2, 0, 0, 1, 0, 0}}, tessera::PopTransform{},
-                                                  tessera::PopTransform{}}}),
+    check(has(renderer.submit({2, {64, 64}, 1}, {{kumihimo::PushTransform{{huge, 0, 0, 1, 0, 0}},
+                                                  kumihimo::PushTransform{{2, 0, 0, 1, 0, 0}}, kumihimo::PopTransform{},
+                                                  kumihimo::PopTransform{}}}),
               "geometry_overflow", "/commands/1"),
           "Composed overflow accepted");
     const auto rejected = host.finish("rejected.ppm");
@@ -626,7 +626,7 @@ void fixtures(Host& host, bool batched = false) {
     host.begin(renderer);
     check(renderer
               .submit({2, {64, 64}, 1},
-                      {{tessera::DrawImage{{{0, 0}, {8, 8}}, {1}, {{0.5f, 0}, {0.5f, 0.5f}}, {0.5f, 1, 1, 0.5f}}}})
+                      {{kumihimo::DrawImage{{{0, 0}, {8, 8}}, {1}, {{0.5f, 0}, {0.5f, 0.5f}}, {0.5f, 1, 1, 0.5f}}}})
               .empty(),
           "Cropped image submission failed");
     check(has(renderer.unbind_image({1}), "resource_in_use", "/image"),
@@ -639,20 +639,20 @@ void fixtures(Host& host, bool batched = false) {
 
     check(renderer.bind_image({1}, host.texture.view, host.sampler).empty(), "Image rebind failed");
     host.begin(renderer);
-    const tessera::UiDrawList transforms{{
-        tessera::PushTransform{{2, 0, 0, 1, 8, 8}},
-        tessera::PushTransform{{1, 0, 0, 2, 3, 2}},
-        tessera::PushClip{{{0, 0}, {4, 4}}},
-        tessera::DrawRect{{{-10, -10}, {20, 20}}, {1, 1, 1, 1}},
-        tessera::PopClip{},
-        tessera::PopTransform{},
-        tessera::PopTransform{},
-        tessera::PushTransform{{1, 0, 0.5f, 1, 28, 8}},
-        tessera::DrawRect{{{0, 0}, {8, 8}}, {0, 0, 1, 1}},
-        tessera::PopTransform{},
-        tessera::PushClip{{{0, 0}, {0, 0}}},
-        tessera::DrawImage{{{0, 0}, {8, 8}}, {1}},
-        tessera::PopClip{},
+    const kumihimo::UiDrawList transforms{{
+        kumihimo::PushTransform{{2, 0, 0, 1, 8, 8}},
+        kumihimo::PushTransform{{1, 0, 0, 2, 3, 2}},
+        kumihimo::PushClip{{{0, 0}, {4, 4}}},
+        kumihimo::DrawRect{{{-10, -10}, {20, 20}}, {1, 1, 1, 1}},
+        kumihimo::PopClip{},
+        kumihimo::PopTransform{},
+        kumihimo::PopTransform{},
+        kumihimo::PushTransform{{1, 0, 0.5f, 1, 28, 8}},
+        kumihimo::DrawRect{{{0, 0}, {8, 8}}, {0, 0, 1, 1}},
+        kumihimo::PopTransform{},
+        kumihimo::PushClip{{{0, 0}, {0, 0}}},
+        kumihimo::DrawImage{{{0, 0}, {8, 8}}, {1}},
+        kumihimo::PopClip{},
     }};
     check(renderer.submit({3, {64, 64}, 1}, transforms).empty(), "Composed transform submission failed");
     check(has(renderer.unbind_image({1}), "resource_in_use", "/image"), "Clipped image lifetime was not retained");
@@ -670,17 +670,17 @@ void fixtures(Host& host, bool batched = false) {
         const unsigned extent = unsigned(std::ceil(32 * scale));
         host.resize({extent, extent});
         host.begin(renderer);
-        const tessera::UiDrawList scaled{{
-            tessera::PushTransform{{-1, 0, 0, 1, 24, 0}},
-            tessera::PushClip{{{4.2f, 4.2f}, {6.4f, 6.4f}}},
-            tessera::DrawRect{{{0, 0}, {32, 32}}, {1, 0, 0, 1}},
-            tessera::PushClip{{{28, 28}, {2, 2}}},
-            tessera::DrawRect{{{0, 0}, {32, 32}}, {0, 1, 0, 1}},
-            tessera::PopClip{},
-            tessera::PopClip{},
-            tessera::PopTransform{},
-            tessera::DrawRect{{{0, 24}, {8, 8}}, {0.5f, 0.5f, 0.5f, 1}},
-            tessera::DrawBorder{{{24, 24}, {8, 8}}, {1, 1, 1, 1}, {1, 1, 1, 1}, 3},
+        const kumihimo::UiDrawList scaled{{
+            kumihimo::PushTransform{{-1, 0, 0, 1, 24, 0}},
+            kumihimo::PushClip{{{4.2f, 4.2f}, {6.4f, 6.4f}}},
+            kumihimo::DrawRect{{{0, 0}, {32, 32}}, {1, 0, 0, 1}},
+            kumihimo::PushClip{{{28, 28}, {2, 2}}},
+            kumihimo::DrawRect{{{0, 0}, {32, 32}}, {0, 1, 0, 1}},
+            kumihimo::PopClip{},
+            kumihimo::PopClip{},
+            kumihimo::PopTransform{},
+            kumihimo::DrawRect{{{0, 24}, {8, 8}}, {0.5f, 0.5f, 0.5f, 1}},
+            kumihimo::DrawBorder{{{24, 24}, {8, 8}}, {1, 1, 1, 1}, {1, 1, 1, 1}, 3},
         }};
         const auto frame = std::uint64_t(scale * 4); // 4,5,6,8
         check(renderer.submit({frame, {32, 32}, scale}, scaled).empty(), "Fractional scale submission failed");
@@ -708,17 +708,17 @@ void glyph_fixtures(Host& host, bool batched = false) {
     const auto vertex = shader("primitive.vertex.spv"), fragment = shader("primitive.fragment.spv"),
                image = shader("primitive.image.spv");
     const auto batch = shader("primitive.batch.spv");
-    tessera::VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB, vertex, fragment,
-                                   image,         1,           true};
+    kumihimo::VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB, vertex, fragment,
+                                    image,         1,           true};
     if (batched) context.batch_vertex_spirv = batch;
-    tessera::VulkanRenderer renderer(context);
-    tessera::PlaceholderTextShaper shaper;
-    tessera::TextStyle style;
+    kumihimo::VulkanRenderer renderer(context);
+    kumihimo::PlaceholderTextShaper shaper;
+    kumihimo::TextStyle style;
     style.size = 20;
     style.line_height = 24.0f;
     const auto shaped = shaper.shape("A a\nあ", style);
     check(bool(shaped), "Placeholder shaping failed");
-    const tessera::DrawGlyphRun glyphs{{}, *shaped.value, {1, 1, 1, 1}};
+    const kumihimo::DrawGlyphRun glyphs{{}, *shaped.value, {1, 1, 1, 1}};
     check(renderer.bind_image({1}, host.texture.view, host.sampler).empty(), "Glyph fixture image binding failed");
 
     // Rejected glyphs must not record preceding commands, consume frames or pin images.
@@ -726,7 +726,7 @@ void glyph_fixtures(Host& host, bool batched = false) {
     host.begin(renderer);
     auto bad = glyphs;
     bad.run.font = {7};
-    tessera::UiDrawList rejected{{tessera::DrawImage{{{0, 0}, {48, 56}}, {1}}, bad}};
+    kumihimo::UiDrawList rejected{{kumihimo::DrawImage{{{0, 0}, {48, 56}}, {1}}, bad}};
     check(has(renderer.submit({1, {48, 56}, 1}, rejected), "unsupported_font", "/commands/1/run/font"),
           "Real font accepted by placeholder mode");
     bad = glyphs;
@@ -738,7 +738,7 @@ void glyph_fixtures(Host& host, bool batched = false) {
           "Out-of-range scalar accepted");
     bad = glyphs;
     bad.origin.x = bad.run.glyphs[0].position.x = std::numeric_limits<float>::max();
-    check(has(renderer.submit({1, {48, 56}, 1}, {{tessera::PushClip{{{0, 0}, {0, 0}}}, bad, tessera::PopClip{}}}),
+    check(has(renderer.submit({1, {48, 56}, 1}, {{kumihimo::PushClip{{{0, 0}, {0, 0}}}, bad, kumihimo::PopClip{}}}),
               "geometry_overflow", "/commands/1/run/glyphs/0/position"),
           "Clipped glyph overflow accepted");
     bad = glyphs;
@@ -783,24 +783,24 @@ void glyph_fixtures(Host& host, bool batched = false) {
 
     // Glyphs use the same ordered blending, transform and clip path as primitives.
     auto single = shaper.shape("A", style);
-    tessera::DrawGlyphRun red{{}, *single.value, {1, 0, 0, 1}};
-    tessera::DrawGlyphRun blue = red;
+    kumihimo::DrawGlyphRun red{{}, *single.value, {1, 0, 0, 1}};
+    kumihimo::DrawGlyphRun blue = red;
     blue.color = {0, 0, 1, 0.5f};
-    const tessera::UiDrawList transformed{{
+    const kumihimo::UiDrawList transformed{{
         red,
         blue,
-        tessera::PushTransform{{-1, 0, 0, 1, 24, 0}},
-        tessera::PushClip{{{1, 2}, {4, 14}}},
-        tessera::DrawGlyphRun{{}, *single.value, {0, 1, 0, 1}},
-        tessera::PopClip{},
-        tessera::PopTransform{},
-        tessera::PushTransform{{0, 1, -1, 0, 48, 4}},
+        kumihimo::PushTransform{{-1, 0, 0, 1, 24, 0}},
+        kumihimo::PushClip{{{1, 2}, {4, 14}}},
+        kumihimo::DrawGlyphRun{{}, *single.value, {0, 1, 0, 1}},
+        kumihimo::PopClip{},
+        kumihimo::PopTransform{},
+        kumihimo::PushTransform{{0, 1, -1, 0, 48, 4}},
         red,
-        tessera::PopTransform{},
-        tessera::PushClip{{{0, 0}, {0, 0}}},
+        kumihimo::PopTransform{},
+        kumihimo::PushClip{{{0, 0}, {0, 0}}},
         red,
-        tessera::PopClip{},
-        tessera::DrawRect{{{0, 40}, {4, 4}}, {1, 1, 1, 1}},
+        kumihimo::PopClip{},
+        kumihimo::DrawRect{{{0, 40}, {4, 4}}, {1, 1, 1, 1}},
     }};
     host.resize({48, 56});
     host.begin(renderer);
@@ -815,23 +815,23 @@ void glyph_fixtures(Host& host, bool batched = false) {
     pixel(transformed_pixels, 48, 1, 41, {255, 255, 255, 255}, "Clip/transform restoration after glyphs");
 
     // Full JSON -> tree -> layout -> paint -> GPU, retaining backend-neutral Text.
-    const auto document = tessera::load_document(
+    const auto document = kumihimo::load_document(
         R"({"version":1,"root":{"type":"Box","id":"menu","children":[{"type":"Text","id":"start","properties":{"text":"Start"}},{"type":"Text","id":"quit","properties":{"text":"Quit"}}]}})");
     check(bool(document), "GPU menu JSON rejected");
-    const auto tree = tessera::UiTree::create(*document.value);
+    const auto tree = kumihimo::UiTree::create(*document.value);
     check(bool(tree), "GPU menu tree rejected");
-    std::vector<tessera::ResolvedStyle> styles((*tree.value)->size());
+    std::vector<kumihimo::ResolvedStyle> styles((*tree.value)->size());
     styles[0].padding = {4, 4, 4, 4};
     styles[0].gap = 4;
     for (std::size_t i = 1; i < styles.size(); ++i) {
         styles[i].text = style;
         styles[i].color = {1, 1, 1, 1};
     }
-    const auto layout = tessera::compute_layout({tree.value->get(), styles, {96, 64}, &shaper});
+    const auto layout = kumihimo::compute_layout({tree.value->get(), styles, {96, 64}, &shaper});
     check(bool(layout), "GPU menu layout rejected");
-    const auto paint = tessera::build_paint_list({tree.value->get(), styles, &*layout.value, &shaper});
+    const auto paint = kumihimo::build_paint_list({tree.value->get(), styles, &*layout.value, &shaper});
     check(bool(paint), "GPU menu paint rejected");
-    const auto repeated = tessera::build_paint_list({tree.value->get(), styles, &*layout.value, &shaper});
+    const auto repeated = kumihimo::build_paint_list({tree.value->get(), styles, &*layout.value, &shaper});
     check(repeated && *paint.value == *repeated.value, "GPU menu paint is nondeterministic");
     host.resize({96, 64});
     host.begin(renderer);
@@ -844,8 +844,8 @@ void glyph_fixtures(Host& host, bool batched = false) {
     host.begin(renderer);
     const auto empty = shaper.shape("", style), spaces = shaper.shape("  ", style);
     check(renderer
-              .submit({frame, {96, 64}, 1}, {{tessera::DrawGlyphRun{{}, *empty.value, {1, 1, 1, 1}},
-                                              tessera::DrawGlyphRun{{}, *spaces.value, {1, 1, 1, 1}}}})
+              .submit({frame, {96, 64}, 1}, {{kumihimo::DrawGlyphRun{{}, *empty.value, {1, 1, 1, 1}},
+                                              kumihimo::DrawGlyphRun{{}, *spaces.value, {1, 1, 1, 1}}}})
               .empty(),
           "Blank placeholder runs rejected");
     const auto blank = host.finish("glyph-blank.ppm");
@@ -853,9 +853,9 @@ void glyph_fixtures(Host& host, bool batched = false) {
     for (unsigned y = 0; y < 64; ++y)
         for (unsigned x = 0; x < 96; ++x) pixel(blank, 96, x, y, {0, 0, 0, 255}, "Blank runs drew pixels");
 }
-#ifdef TESSERA_REAL_GLYPH_FIXTURES
+#ifdef KUMIHIMO_REAL_GLYPH_FIXTURES
 std::vector<std::byte> font_bytes(const char* name) {
-    std::ifstream file(std::filesystem::path(TESSERA_FONT_DIR) / name, std::ios::binary | std::ios::ate);
+    std::ifstream file(std::filesystem::path(KUMIHIMO_FONT_DIR) / name, std::ios::binary | std::ios::ate);
     check(bool(file), "Cannot read fixture font");
     std::vector<std::byte> bytes(static_cast<std::size_t>(file.tellg()));
     file.seekg(0);
@@ -865,7 +865,7 @@ std::vector<std::byte> font_bytes(const char* name) {
 }
 // Small independent image oracle: sample original rasters at unsnapped baselines,
 // never read atlas coordinates or lowered DrawImages. Only fixture translations/clips.
-std::vector<std::uint8_t> glyph_reference(const tessera::UiDrawList& list, tessera::GlyphCache& cache, float scale,
+std::vector<std::uint8_t> glyph_reference(const kumihimo::UiDrawList& list, kumihimo::GlyphCache& cache, float scale,
                                           VkExtent2D extent, std::uint32_t subpixel_bits) {
     struct State {
         double tx = 0, ty = 0, left = 0, top = 0, right = 0, bottom = 0;
@@ -876,14 +876,14 @@ std::vector<std::uint8_t> glyph_reference(const tessera::UiDrawList& list, tesse
     const auto linear = [](double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
     const double precision = std::ldexp(1.0, int(subpixel_bits));
     for (const auto& command : list.commands) {
-        if (const auto* transform = std::get_if<tessera::PushTransform>(&command)) {
+        if (const auto* transform = std::get_if<kumihimo::PushTransform>(&command)) {
             check(transform->transform.a == 1 && transform->transform.d == 1 && transform->transform.b == 0 &&
                       transform->transform.c == 0,
                   "Reference fixture only supports translations");
             stack.push_back(state);
             state.tx += transform->transform.tx;
             state.ty += transform->transform.ty;
-        } else if (const auto* clip = std::get_if<tessera::PushClip>(&command)) {
+        } else if (const auto* clip = std::get_if<kumihimo::PushClip>(&command)) {
             stack.push_back(state);
             state.left = std::max(state.left, (clip->rect.origin.x + state.tx) * scale);
             state.top = std::max(state.top, (clip->rect.origin.y + state.ty) * scale);
@@ -891,11 +891,11 @@ std::vector<std::uint8_t> glyph_reference(const tessera::UiDrawList& list, tesse
                 std::min(state.right, (double(clip->rect.origin.x) + clip->rect.size.width + state.tx) * scale);
             state.bottom =
                 std::min(state.bottom, (double(clip->rect.origin.y) + clip->rect.size.height + state.ty) * scale);
-        } else if (std::holds_alternative<tessera::PopClip>(command) ||
-                   std::holds_alternative<tessera::PopTransform>(command)) {
+        } else if (std::holds_alternative<kumihimo::PopClip>(command) ||
+                   std::holds_alternative<kumihimo::PopTransform>(command)) {
             state = stack.back();
             stack.pop_back();
-        } else if (const auto* run = std::get_if<tessera::DrawGlyphRun>(&command)) {
+        } else if (const auto* run = std::get_if<kumihimo::DrawGlyphRun>(&command)) {
             for (const auto& glyph : run->run.glyphs) {
                 const auto raster =
                     cache.get({glyph.font, glyph.id, std::uint32_t(std::round(double(run->run.size) * scale * 64))});
@@ -945,38 +945,38 @@ std::vector<std::uint8_t> glyph_reference(const tessera::UiDrawList& list, tesse
     return pixels;
 }
 void real_glyph_fixtures(Host& host) {
-    tessera::FontShaper shaper;
+    kumihimo::FontShaper shaper;
     const auto latin = font_bytes("NotoSans-Regular.ttf");
     check(shaper.set_face({0}, latin).empty() && shaper.set_face({1}, font_bytes("NotoSansJP-Regular.otf")).empty(),
           "Fixture fonts rejected");
     check(shaper.set_fallback({0}, {{1}}).empty(), "Fixture fallback rejected");
-    tessera::GlyphCache cache(shaper);
-    tessera::UiDocument document;
-    document.root.kind = tessera::NodeKind::text;
+    kumihimo::GlyphCache cache(shaper);
+    kumihimo::UiDocument document;
+    document.root.kind = kumihimo::NodeKind::text;
     document.root.properties.emplace("text", std::string("Start スタート"));
-    const auto tree = tessera::UiTree::create(document);
+    const auto tree = kumihimo::UiTree::create(document);
     check(bool(tree), "Real Text tree failed");
-    tessera::ResolvedStyle style;
+    kumihimo::ResolvedStyle style;
     style.text.size = 20;
     style.padding = {4, 4, 4, 4};
     style.color = {0.6f, 0.85f, 1, 0.75f};
-    const std::vector<tessera::ResolvedStyle> styles{style};
-    const auto layout = tessera::compute_layout({tree.value->get(), styles, {78.1f, 100}, &shaper});
+    const std::vector<kumihimo::ResolvedStyle> styles{style};
+    const auto layout = kumihimo::compute_layout({tree.value->get(), styles, {78.1f, 100}, &shaper});
     check(bool(layout), "Real Text layout failed");
-    const auto paint = tessera::build_paint_list({tree.value->get(), styles, &*layout.value, &shaper});
+    const auto paint = kumihimo::build_paint_list({tree.value->get(), styles, &*layout.value, &shaper});
     check(bool(paint), "Real Text paint failed");
     const auto mixed = shaper.shape("Start スタート", style.text, {70.1f});
     check(mixed && mixed.value->metrics.lines == 2 && mixed.value->glyphs[6].font.value == 1,
           "Mixed wrapped face/metrics differ");
     const auto marks = shaper.shape("j ffi a\xcc\x81", style.text);
     check(bool(marks), "Ligature/mark shaping failed");
-    tessera::UiDrawList source{
-        {tessera::PushTransform{{1, 0, 0, 1, 0.2f, 0.3f}}, tessera::PushClip{{{7.3f, 6.1f}, {61.2f, 82.2f}}}}};
+    kumihimo::UiDrawList source{
+        {kumihimo::PushTransform{{1, 0, 0, 1, 0.2f, 0.3f}}, kumihimo::PushClip{{{7.3f, 6.1f}, {61.2f, 82.2f}}}}};
     source.commands.insert(source.commands.end(), paint.value->commands.begin(), paint.value->commands.end());
-    source.commands.push_back(tessera::DrawGlyphRun{{5, 64}, *marks.value, {1, 0.7f, 0.3f, 0.65f}});
-    source.commands.push_back(tessera::PopClip{});
-    source.commands.push_back(tessera::PopTransform{});
-    check(tessera::validate(source).empty(), "Real glyph source invalid");
+    source.commands.push_back(kumihimo::DrawGlyphRun{{5, 64}, *marks.value, {1, 0.7f, 0.3f, 0.65f}});
+    source.commands.push_back(kumihimo::PopClip{});
+    source.commands.push_back(kumihimo::PopTransform{});
+    check(kumihimo::validate(source).empty(), "Real glyph source invalid");
     const auto vertex = shader("primitive.vertex.spv"), fragment = shader("primitive.fragment.spv"),
                image = shader("primitive.image.spv"), batch = shader("primitive.batch.spv");
     // Dedicated linear sampler: coverage lives in alpha, never in encoded RGB.
@@ -1001,14 +1001,15 @@ void real_glyph_fixtures(Host& host) {
             glyph_reference(source, cache, scale, host.extent, properties.limits.subPixelPrecisionBits);
         std::vector<std::uint8_t> reference;
         for (bool batched : {false, true}) {
-            tessera::VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB,
-                                           vertex,        fragment,    image,     16};
+            kumihimo::VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB,
+                                            vertex,        fragment,    image,     16};
             if (batched) context.batch_vertex_spirv = batch;
-            tessera::VulkanRenderer renderer(context);
-            auto prepared = tessera::prepare_glyph_atlas(source, cache, scale, {100}, {batched ? 128u : 64u, 16, 4096});
+            kumihimo::VulkanRenderer renderer(context);
+            auto prepared =
+                kumihimo::prepare_glyph_atlas(source, cache, scale, {100}, {batched ? 128u : 64u, 16, 4096});
             check(prepared && prepared.diagnostics.empty(), "Real atlas preparation failed");
             host.upload_atlas(*prepared.value);
-            std::vector<tessera::ImageHandle> handles;
+            std::vector<kumihimo::ImageHandle> handles;
             for (std::size_t i = 0; i < prepared.value->pages.size(); ++i) {
                 handles.push_back(prepared.value->pages[i].image);
                 check(renderer.bind_image(handles.back(), host.atlas_images[i].view, sampler).empty(),
@@ -1060,40 +1061,40 @@ void batch_fixtures(Host& host) {
     const auto vertex = shader("primitive.vertex.spv"), fragment = shader("primitive.fragment.spv"),
                image = shader("primitive.image.spv");
     const auto batch = shader("primitive.batch.spv");
-    tessera::VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB, vertex, fragment,
-                                   image,         2,           true};
-    tessera::VulkanRenderer reference(context);
+    kumihimo::VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB, vertex, fragment,
+                                    image,         2,           true};
+    kumihimo::VulkanRenderer reference(context);
     context.batch_vertex_spirv = batch;
-    tessera::VulkanRenderer renderer(context);
+    kumihimo::VulkanRenderer renderer(context);
     for (auto* current : {&reference, &renderer}) {
         check(current->bind_image({1}, host.texture.view, host.sampler).empty(), "Batch image binding failed");
         check(current->bind_image({2}, host.texture.view, host.sampler).empty(), "Second batch image binding failed");
     }
-    tessera::PlaceholderTextShaper shaper;
-    tessera::TextStyle style;
+    kumihimo::PlaceholderTextShaper shaper;
+    kumihimo::TextStyle style;
     style.size = 20;
     const auto run = shaper.shape("Aa", style);
     check(bool(run), "Batch glyph shaping failed");
-    const tessera::UiDrawList list{{
-        tessera::DrawRect{{{0, 0}, {64, 64}}, {1, 0, 0, 1}},
-        tessera::DrawRect{{{8, 8}, {48, 48}}, {0, 0, 1, 0.5f}, 4},
-        tessera::DrawImage{{{12, 12}, {32, 32}}, {1}},
-        tessera::DrawImage{{{16, 16}, {32, 32}}, {1}, {{0.5f, 0}, {0.5f, 1}}, {1, 1, 1, 0.5f}},
-        tessera::DrawImage{{{24, 24}, {32, 32}}, {2}},
-        tessera::DrawRect{{{4, 4}, {32, 32}}, {0, 1, 0, 0.25f}},
-        tessera::PushTransform{{0, 1, -1, 0, 48, 4}},
-        tessera::DrawGlyphRun{{}, *run.value, {1, 1, 1, 0.5f}},
-        tessera::PopTransform{},
-        tessera::PushTransform{{-1, 0, 0, 1, 64, 0}},
-        tessera::PushClip{{{5.2f, 5.2f}, {30.4f, 30.4f}}},
-        tessera::DrawRect{{{0, 0}, {64, 64}}, {1, 1, 0, 0.25f}},
-        tessera::DrawBorder{{{4, 4}, {40, 40}}, {2, 3, 4, 1}, {0, 1, 1, 0.5f}, 5},
-        tessera::PopClip{},
-        tessera::PopTransform{},
-        tessera::DrawImage{{{0, 40}, {24, 24}}, {1}},
-        tessera::DrawRect{{{8, 48}, {16, 16}}, {1, 1, 1, 0.25f}},
+    const kumihimo::UiDrawList list{{
+        kumihimo::DrawRect{{{0, 0}, {64, 64}}, {1, 0, 0, 1}},
+        kumihimo::DrawRect{{{8, 8}, {48, 48}}, {0, 0, 1, 0.5f}, 4},
+        kumihimo::DrawImage{{{12, 12}, {32, 32}}, {1}},
+        kumihimo::DrawImage{{{16, 16}, {32, 32}}, {1}, {{0.5f, 0}, {0.5f, 1}}, {1, 1, 1, 0.5f}},
+        kumihimo::DrawImage{{{24, 24}, {32, 32}}, {2}},
+        kumihimo::DrawRect{{{4, 4}, {32, 32}}, {0, 1, 0, 0.25f}},
+        kumihimo::PushTransform{{0, 1, -1, 0, 48, 4}},
+        kumihimo::DrawGlyphRun{{}, *run.value, {1, 1, 1, 0.5f}},
+        kumihimo::PopTransform{},
+        kumihimo::PushTransform{{-1, 0, 0, 1, 64, 0}},
+        kumihimo::PushClip{{{5.2f, 5.2f}, {30.4f, 30.4f}}},
+        kumihimo::DrawRect{{{0, 0}, {64, 64}}, {1, 1, 0, 0.25f}},
+        kumihimo::DrawBorder{{{4, 4}, {40, 40}}, {2, 3, 4, 1}, {0, 1, 1, 0.5f}, 5},
+        kumihimo::PopClip{},
+        kumihimo::PopTransform{},
+        kumihimo::DrawImage{{{0, 40}, {24, 24}}, {1}},
+        kumihimo::DrawRect{{{8, 48}, {16, 16}}, {1, 1, 1, 0.25f}},
     }};
-    const tessera::UiDrawList overlay{{tessera::DrawRect{{{0, 0}, {64, 64}}, {0, 0, 1, 0.125f}}}};
+    const kumihimo::UiDrawList overlay{{kumihimo::DrawRect{{{0, 0}, {64, 64}}, {0, 0, 1, 0.125f}}}};
     std::uint64_t frame = 1;
     for (float scale : {1.0f, 1.25f, 1.5f, 2.0f}) {
         host.resize({unsigned(64 * scale), unsigned(64 * scale)});
@@ -1112,8 +1113,8 @@ void batch_fixtures(Host& host) {
         check(stats.primitives == 12 && stats.draw_calls == 7 && stats.upload_bytes == 12 * 112,
               "Adjacent batches must split at scissor, pipeline and image changes without sorting");
         check(renderer.pending_uploads() == 1, "Batch upload was not retained");
-        const tessera::UiDrawList bad{
-            {tessera::DrawRect{{{0, 0}, {64, 64}}, {1, 1, 1, 1}}, tessera::DrawImage{{{0, 0}, {64, 64}}, {3}}}};
+        const kumihimo::UiDrawList bad{
+            {kumihimo::DrawRect{{{0, 0}, {64, 64}}, {1, 1, 1, 1}}, kumihimo::DrawImage{{{0, 0}, {64, 64}}, {3}}}};
         check(has(renderer.submit({frame + 1, {64, 64}, scale}, bad), "invalid_handle", "/commands/1/image"),
               "Invalid batched image accepted");
         check(renderer.pending_uploads() == 1 && renderer.submission_stats().draw_calls == stats.draw_calls &&
@@ -1146,18 +1147,18 @@ void batch_fixtures(Host& host) {
 // Offscreen runner adapter: this host owns the target, submission, completion, retirement and readback.
 // With a glyph cache, each generation's atlas pages are prepared, uploaded and bound before submission, then
 // unbound and destroyed after completion and retirement; no atlas outlives its generation.
-class VulkanCapture final : public tessera::FrameCapture {
+class VulkanCapture final : public kumihimo::FrameCapture {
 public:
-    VulkanCapture(Host& host, tessera::VulkanRenderer& renderer, tessera::CaptureBackend backend)
+    VulkanCapture(Host& host, kumihimo::VulkanRenderer& renderer, kumihimo::CaptureBackend backend)
         : host_(host), renderer_(renderer), backend_(std::move(backend)) {}
-    tessera::CaptureBackend backend() const override { return backend_; }
-    tessera::Result<tessera::CapturedImage> capture(const tessera::CaptureRequest& request) override {
-        const tessera::UiDrawList* paint = request.paint;
-        std::optional<tessera::GlyphAtlasFrame> atlas;
-        std::vector<tessera::Diagnostic> warnings;
+    kumihimo::CaptureBackend backend() const override { return backend_; }
+    kumihimo::Result<kumihimo::CapturedImage> capture(const kumihimo::CaptureRequest& request) override {
+        const kumihimo::UiDrawList* paint = request.paint;
+        std::optional<kumihimo::GlyphAtlasFrame> atlas;
+        std::vector<kumihimo::Diagnostic> warnings;
         std::size_t bound = 0;
         if (glyphs) {
-            auto prepared = tessera::prepare_glyph_atlas(*request.paint, *glyphs, request.device_scale, {1});
+            auto prepared = kumihimo::prepare_glyph_atlas(*request.paint, *glyphs, request.device_scale, {1});
             if (!prepared) return {std::nullopt, std::move(prepared.diagnostics)};
             warnings = std::move(prepared.diagnostics);
             atlas = std::move(*prepared.value);
@@ -1182,47 +1183,47 @@ public:
         if (errors.empty()) renderer_.retire(++frame_);
         if (atlas) release(*atlas, bound);
         if (!errors.empty()) return {std::nullopt, std::move(errors)};
-        return {tessera::CapturedImage{request.extent, tessera::CaptureFormat::rgba8_srgb, std::move(pixels)},
+        return {kumihimo::CapturedImage{request.extent, kumihimo::CaptureFormat::rgba8_srgb, std::move(pixels)},
                 std::move(warnings)};
     }
     unsigned runs = 0;
     std::string artifacts = "runner";
-    tessera::GlyphCache* glyphs = nullptr; // Borrowed; its service must outlive the run.
+    kumihimo::GlyphCache* glyphs = nullptr; // Borrowed; its service must outlive the run.
     VkSampler glyph_sampler = VK_NULL_HANDLE;
 
 private:
     // A completed (or rejected, hence unpinned) frame no longer references its pages.
-    void release(const tessera::GlyphAtlasFrame& atlas, std::size_t bound) {
+    void release(const kumihimo::GlyphAtlasFrame& atlas, std::size_t bound) {
         for (std::size_t i = 0; i < bound; ++i)
             check(renderer_.unbind_image(atlas.pages[i].image).empty(), "Generation atlas page still in use");
         host_.clear_atlas();
     }
     Host& host_;
-    tessera::VulkanRenderer& renderer_;
-    tessera::CaptureBackend backend_;
+    kumihimo::VulkanRenderer& renderer_;
+    kumihimo::CaptureBackend backend_;
     std::uint64_t frame_ = 0;
 };
 void runner_fixtures(Host& host) {
     const auto vertex = shader("primitive.vertex.spv"), fragment = shader("primitive.fragment.spv"),
                image = shader("primitive.image.spv");
-    tessera::VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB, vertex, fragment,
-                                   image,         1,           true};
-    tessera::VulkanRenderer renderer(context);
+    kumihimo::VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB, vertex, fragment,
+                                    image,         1,           true};
+    kumihimo::VulkanRenderer renderer(context);
     VkPhysicalDeviceProperties properties;
     vkGetPhysicalDeviceProperties(host.physical, &properties);
-    const tessera::CaptureBackend declared{"vulkan-reference-placeholder", properties.deviceName};
+    const kumihimo::CaptureBackend declared{"vulkan-reference-placeholder", properties.deviceName};
     VulkanCapture frames(host, renderer, declared);
     // A scrolled placeholder menu at a fractional scale, resized; restored through Replay JSON v1.
-    tessera::ReplayRecording recording;
+    kumihimo::ReplayRecording recording;
     recording.context = {{"start", "quit"}};
     recording.environment.scale = 1.25f;
     recording.viewport = {120, 80};
     recording.document.root.id = "menu";
     for (const char* id : {"start", "quit"}) {
-        tessera::UiNode label;
-        label.kind = tessera::NodeKind::text;
+        kumihimo::UiNode label;
+        label.kind = kumihimo::NodeKind::text;
         label.properties["text"] = std::string(id);
-        tessera::UiNode button;
+        kumihimo::UiNode button;
         button.id = id;
         button.properties["focusable"] = true;
         button.events["activate"] = id;
@@ -1230,8 +1231,8 @@ void runner_fixtures(Host& host) {
         recording.document.root.children.push_back(std::move(button));
     }
     recording.styles.resize(5);
-    recording.styles[0].height = tessera::Dimension::points(48);
-    recording.styles[0].overflow = tessera::Overflow::scroll;
+    recording.styles[0].height = kumihimo::Dimension::points(48);
+    recording.styles[0].overflow = kumihimo::Overflow::scroll;
     recording.styles[0].padding = {4, 4, 4, 4};
     recording.styles[0].gap = 4;
     recording.styles[0].background = {0.5f, 0.5f, 0.5f, 1};
@@ -1240,25 +1241,25 @@ void runner_fixtures(Host& host) {
         recording.styles[i].background = {0, 0, 1, 1};
     }
     for (const std::size_t i : {2, 4}) recording.styles[i].color = {1, 1, 1, 1};
-    recording.steps = {tessera::InputEvent{std::chrono::microseconds{0}, tessera::Scroll{{10, 10}, {0, 20}}},
-                       tessera::ReplayResize{{100.3f, 72}},
-                       tessera::ReplaySemanticAction{tessera::AuthorIdTarget{"quit"}}, tessera::ReplayScale{1.5f},
-                       tessera::ReplayScale{2}};
-    const auto saved = tessera::save_replay(recording);
-    const auto loaded = tessera::load_replay(*saved.value);
+    recording.steps = {kumihimo::InputEvent{std::chrono::microseconds{0}, kumihimo::Scroll{{10, 10}, {0, 20}}},
+                       kumihimo::ReplayResize{{100.3f, 72}},
+                       kumihimo::ReplaySemanticAction{kumihimo::AuthorIdTarget{"quit"}}, kumihimo::ReplayScale{1.5f},
+                       kumihimo::ReplayScale{2}};
+    const auto saved = kumihimo::save_replay(recording);
+    const auto loaded = kumihimo::load_replay(*saved.value);
     check(saved && loaded && *loaded.value == recording, "Runner recording JSON round trip failed");
-    tessera::PlaceholderTextShaper text;
-    const auto result = tessera::run_offscreen({&*loaded.value, &text, declared, &frames});
+    kumihimo::PlaceholderTextShaper text;
+    const auto result = kumihimo::run_offscreen({&*loaded.value, &text, declared, &frames});
     for (const auto& diagnostic : result.diagnostics)
         std::cerr << diagnostic.code << ' ' << diagnostic.path << ' ' << diagnostic.message << '\n';
     check(result && result.diagnostics.empty(), "Vulkan offscreen run rejected");
     const auto& run = *result.value;
     check(run.manifest.capture == declared && run.frames.size() == 5 && run.output.actions.size() == 1,
           "Vulkan run lost its declaration, generations or actions");
-    const tessera::CaptureExtent extents[]{{150, 100}, {150, 100}, {126, 90}, {151, 108}, {201, 144}};
+    const kumihimo::CaptureExtent extents[]{{150, 100}, {150, 100}, {126, 90}, {151, 108}, {201, 144}};
     for (std::size_t g = 0; g < run.frames.size(); ++g) {
         const auto& frame = run.frames[g];
-        check(frame.status == tessera::FrameStatus::captured && frame.extent == extents[g] && frame.image,
+        check(frame.status == kumihimo::FrameStatus::captured && frame.extent == extents[g] && frame.image,
               "Vulkan frame extent/status differs");
         const auto& boxes = run.output.generations[g].boxes;
         const auto at = [&](float x, float y) {
@@ -1286,80 +1287,80 @@ void runner_fixtures(Host& host) {
           "Scroll generation did not move the captured menu");
     // Repeated runs on the same declared device reproduce every observation and image byte.
     ++frames.runs;
-    const auto repeated = tessera::run_offscreen({&recording, &text, declared, &frames});
+    const auto repeated = kumihimo::run_offscreen({&recording, &text, declared, &frames});
     check(repeated && repeated.value == result.value, "Repeated Vulkan offscreen run differs");
     // A different declaration fails before submission; no CPU or other backend substitutes.
     auto other = declared;
     other.backend = "cpu-reference";
-    check(has(tessera::run_offscreen({&recording, &text, other, &frames}).diagnostics, "capture_mismatch", "/capture"),
+    check(has(kumihimo::run_offscreen({&recording, &text, other, &frames}).diagnostics, "capture_mismatch", "/capture"),
           "Mismatched capture backend accepted");
 }
-#ifdef TESSERA_REAL_GLYPH_FIXTURES
+#ifdef KUMIHIMO_REAL_GLYPH_FIXTURES
 // Real-font capture: the recording declares the grayscale fixture profile by digest, the host verifies its
 // profile before running, and the adapter prepares atlas pages per generation. Mixed Latin/Japanese frames
 // are compared with the independent raster oracle across wrapping, scroll clipping and resize.
 void real_runner_fixtures(Host& host) {
-    tessera::FontProfile profile;
+    kumihimo::FontProfile profile;
     profile.assets = {{"noto-latin", "2.015", font_bytes("NotoSans-Regular.ttf")},
                       {"noto-jp", "2.004", font_bytes("NotoSansJP-Regular.otf")}};
     profile.faces = {{{0}, "noto-latin"}, {{1}, "noto-jp"}};
     profile.fallbacks = {{{0}, {{1}}}};
-    const auto digest = tessera::font_profile_sha256(profile);
+    const auto digest = kumihimo::font_profile_sha256(profile);
     check(digest && digest.diagnostics.empty(), "Fixture profile digest failed");
 
-    tessera::ReplayRecording recording;
-    recording.environment = {1.25f, "ja-JP", {tessera::ReplayText::Kind::font_profile, "menu-fonts", *digest.value}};
+    kumihimo::ReplayRecording recording;
+    recording.environment = {1.25f, "ja-JP", {kumihimo::ReplayText::Kind::font_profile, "menu-fonts", *digest.value}};
     recording.viewport = {78.1f, 72};
     recording.document.root.id = "menu";
     for (const char* text : {"Start スタート", "終了 Quit"}) {
-        tessera::UiNode label;
-        label.kind = tessera::NodeKind::text;
+        kumihimo::UiNode label;
+        label.kind = kumihimo::NodeKind::text;
         label.properties["text"] = std::string(text);
         recording.document.root.children.push_back(std::move(label));
     }
     recording.styles.resize(3);
-    recording.styles[0].height = tessera::Dimension::points(56);
-    recording.styles[0].overflow = tessera::Overflow::scroll;
+    recording.styles[0].height = kumihimo::Dimension::points(56);
+    recording.styles[0].overflow = kumihimo::Overflow::scroll;
     recording.styles[0].padding = {4, 4, 4, 4};
     recording.styles[0].gap = 4;
     for (const std::size_t i : {1, 2}) recording.styles[i].text.size = 20;
     recording.styles[1].color = {0.6f, 0.85f, 1, 0.75f};
     recording.styles[2].color = {1, 0.7f, 0.3f, 0.65f};
-    recording.steps = {tessera::InputEvent{std::chrono::microseconds{0}, tessera::Scroll{{10, 10}, {0, 20}}},
-                       tessera::ReplayResize{{180.6f, 72}}, tessera::ReplayScale{1.5f}, tessera::ReplayScale{2},
-                       tessera::ReplayTick{std::chrono::microseconds{16000}}};
-    recording.version = tessera::replay_host_version;
+    recording.steps = {kumihimo::InputEvent{std::chrono::microseconds{0}, kumihimo::Scroll{{10, 10}, {0, 20}}},
+                       kumihimo::ReplayResize{{180.6f, 72}}, kumihimo::ReplayScale{1.5f}, kumihimo::ReplayScale{2},
+                       kumihimo::ReplayTick{std::chrono::microseconds{16000}}};
+    recording.version = kumihimo::replay_host_version;
     recording.environment.host = {{"menu-ready", "menu"}};
-    recording.steps.push_back(tessera::ReplayScale{1.75f});
-    recording.steps.push_back(tessera::ReplayScale{2.25f});
-    auto loading = tessera::ReplayReload{recording.document, recording.styles};
+    recording.steps.push_back(kumihimo::ReplayScale{1.75f});
+    recording.steps.push_back(kumihimo::ReplayScale{2.25f});
+    auto loading = kumihimo::ReplayReload{recording.document, recording.styles};
     loading.document.root.children[0].properties["text"] = std::string("Loading 読み込み中");
     loading.styles[0].padding = {4.25f, 4.5f, 4.75f, 4.125f};
     recording.steps.push_back(
-        tessera::ReplayHostUpdate{{"menu-ready", "menu", 1, tessera::ReplayReadiness::loading, false}, loading});
+        kumihimo::ReplayHostUpdate{{"menu-ready", "menu", 1, kumihimo::ReplayReadiness::loading, false}, loading});
     auto ready = loading;
     ready.document.root.children[0].properties["text"] = std::string("Ready 準備完了");
     recording.steps.push_back(
-        tessera::ReplayHostUpdate{{"menu-ready", "menu", 1, tessera::ReplayReadiness::ready, true}, ready});
+        kumihimo::ReplayHostUpdate{{"menu-ready", "menu", 1, kumihimo::ReplayReadiness::ready, true}, ready});
 
     // The host restores both inputs and verifies the declared profile before running; core checks neither.
-    const auto saved = tessera::save_replay(recording);
-    const auto loaded = tessera::load_replay(*saved.value);
-    const auto saved_profile = tessera::save_font_profile(profile);
-    const auto restored = tessera::load_font_profile(*saved_profile.value);
+    const auto saved = kumihimo::save_replay(recording);
+    const auto loaded = kumihimo::load_replay(*saved.value);
+    const auto saved_profile = kumihimo::save_font_profile(profile);
+    const auto restored = kumihimo::load_font_profile(*saved_profile.value);
     check(saved && loaded && *loaded.value == recording && saved_profile && restored,
           "Real runner inputs did not round trip");
-    check(tessera::verify_replay_fonts(*loaded.value, *restored.value).empty(),
+    check(kumihimo::verify_replay_fonts(*loaded.value, *restored.value).empty(),
           "Declared fixture profile did not verify");
-    auto service = tessera::ProfileFontShaper::create(*restored.value);
+    auto service = kumihimo::ProfileFontShaper::create(*restored.value);
     check(service && service.diagnostics.empty(), "Fixture profile service rejected");
-    tessera::GlyphCache cache(*service.value);
+    kumihimo::GlyphCache cache(*service.value);
 
     const auto vertex = shader("primitive.vertex.spv"), fragment = shader("primitive.fragment.spv"),
                image = shader("primitive.image.spv");
-    tessera::VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB,
-                                   vertex,        fragment,    image,     16};
-    tessera::VulkanRenderer renderer(context);
+    kumihimo::VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB,
+                                    vertex,        fragment,    image,     16};
+    kumihimo::VulkanRenderer renderer(context);
     VkSamplerCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
     info.magFilter = info.minFilter = VK_FILTER_LINEAR;
@@ -1374,13 +1375,13 @@ void real_runner_fixtures(Host& host) {
     } sampler_owner{host.device, sampler};
     VkPhysicalDeviceProperties properties;
     vkGetPhysicalDeviceProperties(host.physical, &properties);
-    const tessera::CaptureBackend declared{"vulkan-reference-atlas", properties.deviceName};
+    const kumihimo::CaptureBackend declared{"vulkan-reference-atlas", properties.deviceName};
     VulkanCapture frames(host, renderer, declared);
     frames.artifacts = "runner-real";
     frames.glyphs = &cache;
     frames.glyph_sampler = sampler;
 
-    const auto result = tessera::run_offscreen({&*loaded.value, &*service.value, declared, &frames});
+    const auto result = kumihimo::run_offscreen({&*loaded.value, &*service.value, declared, &frames});
     check(result && result.diagnostics.empty(), "Real-font offscreen run rejected");
     const auto& run = *result.value;
     check(run.manifest.environment == recording.environment && run.manifest.capture == declared &&
@@ -1392,14 +1393,14 @@ void real_runner_fixtures(Host& host) {
           "Scroll generation did not move the wrapped text");
     check(generations[2].boxes[1].border_box.size.height < generations[0].boxes[1].border_box.size.height,
           "Resize generation did not unwrap the mixed text");
-    const tessera::CaptureExtent extents[]{{98, 90},   {98, 90},   {226, 90},  {271, 108}, {362, 144},
-                                           {362, 144}, {317, 126}, {407, 162}, {407, 162}, {407, 162}};
-    check(generations[8].host[0].readiness == tessera::ReplayReadiness::loading && generations[9].host[0].value &&
+    const kumihimo::CaptureExtent extents[]{{98, 90},   {98, 90},   {226, 90},  {271, 108}, {362, 144},
+                                            {362, 144}, {317, 126}, {407, 162}, {407, 162}, {407, 162}};
+    check(generations[8].host[0].readiness == kumihimo::ReplayReadiness::loading && generations[9].host[0].value &&
               run.frames[8].image != run.frames[9].image,
           "Real-font capture lost its coherent loading/ready state or changed no pixels");
     for (std::size_t g = 0; g < run.frames.size(); ++g) {
         const auto& frame = run.frames[g];
-        check(frame.status == tessera::FrameStatus::captured && frame.extent == extents[g] && frame.image,
+        check(frame.status == kumihimo::FrameStatus::captured && frame.extent == extents[g] && frame.image,
               "Real-font frame extent/status differs");
         const auto expected =
             glyph_reference(generations[g].paint, cache, frame.device_scale, {frame.extent.width, frame.extent.height},
@@ -1422,31 +1423,31 @@ void real_runner_fixtures(Host& host) {
     }
     // A second service and cache from the same declared profile reproduce every observation and image byte.
     ++frames.runs;
-    auto again = tessera::ProfileFontShaper::create(profile);
+    auto again = kumihimo::ProfileFontShaper::create(profile);
     check(again && again.diagnostics.empty(), "Original fixture profile service rejected");
-    tessera::GlyphCache repeated_cache(*again.value);
+    kumihimo::GlyphCache repeated_cache(*again.value);
     frames.glyphs = &repeated_cache;
-    const auto repeated = tessera::run_offscreen({&recording, &*again.value, declared, &frames});
+    const auto repeated = kumihimo::run_offscreen({&recording, &*again.value, declared, &frames});
     check(repeated && repeated.value == result.value, "Repeated real-font offscreen run differs");
 }
 #endif
 }
 // Both GPU paths consume the same primitive/atlas list as the scalar backend.
 void cpu_reference_fixtures(Host& host) {
-    struct Rasterizer : tessera::GlyphRasterizer {
-        std::uint64_t face_revision(tessera::FontId) const override { return 1; }
-        tessera::Result<tessera::GlyphBitmap> rasterize(const tessera::GlyphRasterRequest&) override {
-            return {tessera::GlyphBitmap{3, 3, 0, 3, {0, 64, 0, 128, 255, 128, 0, 64, 0}}, {}};
+    struct Rasterizer : kumihimo::GlyphRasterizer {
+        std::uint64_t face_revision(kumihimo::FontId) const override { return 1; }
+        kumihimo::Result<kumihimo::GlyphBitmap> rasterize(const kumihimo::GlyphRasterRequest&) override {
+            return {kumihimo::GlyphBitmap{3, 3, 0, 3, {0, 64, 0, 128, 255, 128, 0, 64, 0}}, {}};
         }
     } rasterizer;
-    tessera::GlyphCache cache(rasterizer);
-    tessera::CpuFrameCapture cpu(&cache);
+    kumihimo::GlyphCache cache(rasterizer);
+    kumihimo::CpuFrameCapture cpu(&cache);
     const std::array<std::uint8_t, 16> texture{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
     check(cpu.bind_image({1}, {{2, 2}, texture}).empty(), "CPU comparison image binding failed");
     check(cpu.bind_image({2}, {{2, 2},
                                premultiplied_texels,
-                               tessera::CpuImageEncoding::rgba8_unorm,
-                               tessera::ImageAlpha::premultiplied})
+                               kumihimo::CpuImageEncoding::rgba8_unorm,
+                               kumihimo::ImageAlpha::premultiplied})
               .empty(),
           "CPU premultiplied comparison image binding failed");
     const auto vertex = shader("primitive.vertex.spv"), fragment = shader("primitive.fragment.spv"),
@@ -1463,184 +1464,184 @@ void cpu_reference_fixtures(Host& host) {
         VkSampler sampler;
         ~Owner() { vkDestroySampler(device, sampler, nullptr); }
     } owner{host.device, sampler};
-    tessera::GlyphRun run{{0}, 16, {{1, 0, {2, 6}, {0}}, {1, 1, {7, 6}, {0}}}, {}};
-    const tessera::UiDrawList source{
-        {tessera::DrawRect{{{0, 0}, {32, 32}}, {0.15f, 0.2f, 0.3f, 1}},
-         tessera::DrawRect{{{4, 4}, {24, 24}}, {0.7f, 0.2f, 0.1f, 0.5f}, 4},
+    kumihimo::GlyphRun run{{0}, 16, {{1, 0, {2, 6}, {0}}, {1, 1, {7, 6}, {0}}}, {}};
+    const kumihimo::UiDrawList source{
+        {kumihimo::DrawRect{{{0, 0}, {32, 32}}, {0.15f, 0.2f, 0.3f, 1}},
+         kumihimo::DrawRect{{{4, 4}, {24, 24}}, {0.7f, 0.2f, 0.1f, 0.5f}, 4},
          // Inner fragment-discard edges avoid pixel centers: interpolation at an
          // exact inner boundary may round to either side on a GPU.
-         tessera::DrawBorder{{{4, 4}, {24, 24}}, {4, 8, 4, 4}, {0.1f, 0.8f, 0.4f, 0.75f}, 4},
-         tessera::DrawImage{{{4, 4}, {12, 12}}, {1}, {{0.125f, 0}, {0.75f, 1}}, {0.8f, 1, 1, 0.5f}},
-         tessera::PushTransform{{-1, 0, 0, 1, 32, 0}}, tessera::PushClip{{{2.25f, 1.25f}, {12.5f, 22.5f}}},
-         tessera::DrawRect{{{0, 0}, {24, 24}}, {0.1f, 0.2f, 1, 0.25f}}, tessera::PopClip{}, tessera::PopTransform{},
-         tessera::PushTransform{{0, 1, -1, 0, 30, 17}}, tessera::DrawRect{{{0, 0}, {6, 4}}, {1, 1, 0, 0.75f}},
-         tessera::PopTransform{},
+         kumihimo::DrawBorder{{{4, 4}, {24, 24}}, {4, 8, 4, 4}, {0.1f, 0.8f, 0.4f, 0.75f}, 4},
+         kumihimo::DrawImage{{{4, 4}, {12, 12}}, {1}, {{0.125f, 0}, {0.75f, 1}}, {0.8f, 1, 1, 0.5f}},
+         kumihimo::PushTransform{{-1, 0, 0, 1, 32, 0}}, kumihimo::PushClip{{{2.25f, 1.25f}, {12.5f, 22.5f}}},
+         kumihimo::DrawRect{{{0, 0}, {24, 24}}, {0.1f, 0.2f, 1, 0.25f}}, kumihimo::PopClip{}, kumihimo::PopTransform{},
+         kumihimo::PushTransform{{0, 1, -1, 0, 30, 17}}, kumihimo::DrawRect{{{0, 0}, {6, 4}}, {1, 1, 0, 0.75f}},
+         kumihimo::PopTransform{},
          // Keep bitmap quad edges away from pixel centers at these scales; GPU
          // subpixel raster precision is a separate comparison condition.
-         tessera::DrawGlyphRun{{4.125f, 18.125f}, run, {1, 1, 1, 0.75f}}}};
+         kumihimo::DrawGlyphRun{{4.125f, 18.125f}, run, {1, 1, 1, 0.75f}}}};
     // Premultiplied images get their own scene: the mixed scene above already approaches the tolerance.
-    const tessera::UiDrawList premultiplied{
-        {tessera::DrawRect{{{0, 0}, {32, 32}}, {0.15f, 0.2f, 0.3f, 1}}, tessera::DrawImage{{{2, 2}, {14, 28}}, {2}},
-         tessera::DrawImage{{{16, 2}, {14, 28}}, {2}, {{0, 0}, {1, 1}}, {1, 0.8f, 1, 0.6f}}}};
-    const tessera::UiDrawList gradients{
-        {tessera::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
-         tessera::DrawRect{{{2.125f, 2.125f}, {27.75f, 15.75f}},
-                           {},
-                           4,
-                           tessera::LinearGradient{{.25f, 0}, {.75f, 0}, {1, 0, 0, 0}, {0, 0, 1, .75f}}},
-         tessera::DrawBorder{{{2.125f, 2.125f}, {27.75f, 15.75f}}, {1, 2, 1, 2}, {.6f, .7f, .8f, .5f}, 4},
-         tessera::PushTransform{{-1, 0, 0, 1, 32, 0}}, tessera::PushClip{{{3.125f, 17.125f}, {24.75f, 12.75f}}},
-         tessera::DrawRect{{{2.125f, 16.125f}, {27.75f, 13.75f}},
-                           {},
-                           3,
-                           tessera::LinearGradient{{1, 1}, {0, 0}, {.1f, 1, .2f, .8f}, {1, .2f, .1f, .25f}}},
-         tessera::PopClip{}, tessera::PopTransform{},
-         tessera::DrawRect{
-             {{0, 0}, {0, 32}}, {}, 0, tessera::LinearGradient{{0, 0}, {0, 1}, {1, 0, 0, 1}, {0, 0, 1, 1}}}}};
-    const tessera::UiDrawList shadows{
-        {tessera::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
-         tessera::DrawShadow{{{5.125f, 4.125f}, {20, 12}}, {.05f, .1f, .2f, .5f}, 4, 3},
-         tessera::DrawRect{{{5.125f, 3.125f}, {20, 12}}, {.8f, .85f, .95f, 1}, 4},
-         tessera::DrawBorder{{{5.125f, 3.125f}, {20, 12}}, {1, 1, 1, 1}, {.4f, .5f, .6f, .5f}, 4},
-         tessera::PushClip{{{1.125f, 18.125f}, {29.75f, 12.75f}}},
-         tessera::PushTransform{{-1, 0, .25f, 1, 28.125f, 18.125f}},
-         tessera::DrawShadow{{{0, 0}, {12, 8}}, {.1f, .4f, .2f, .5f}, 100, 3}, tessera::PopTransform{},
-         tessera::PopClip{}, tessera::PushTransform{{0, 1, -1, .25f, 12.125f, 19.125f}},
-         tessera::DrawShadow{{{0, 0}, {7, 5}}, {.6f, .1f, .2f, .4f}, 1, 2}, tessera::PopTransform{},
-         tessera::DrawShadow{{{26.125f, 20.125f}, {3, 5}}, {.7f, .6f, .2f, .5f}, 0, 0},
-         tessera::DrawShadow{{{0, 0}, {0, 32}}, {1, 0, 0, 1}, 0, 4}}};
-    const tessera::UiDrawList inset_shadows{
-        {tessera::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
-         tessera::DrawRect{{{5.125f, 3.125f}, {20, 12}}, {204.f / 255, 217.f / 255, 229.f / 255, 1}, 4},
-         tessera::DrawShadow{{{5.125f, 3.125f}, {20, 12}}, {.05f, .1f, .2f, .5f}, 4, 3, true, {1, 2}},
-         tessera::DrawBorder{{{5.125f, 3.125f}, {20, 12}}, {1, 1, 1, 1}, {.4f, .5f, .6f, .5f}, 4},
-         tessera::PushClip{{{1.125f, 18.125f}, {29.75f, 12.75f}}},
-         tessera::PushTransform{{-1, 0, .25f, 1, 28.125f, 18.125f}},
-         tessera::DrawShadow{{{0, 0}, {12, 8}}, {.1f, .4f, .2f, .5f}, 100, 3, true, {-1, 1}}, tessera::PopTransform{},
-         tessera::PopClip{}, tessera::PushTransform{{0, 1, -1, .25f, 12.125f, 19.125f}},
-         tessera::DrawShadow{{{0, 0}, {7, 5}}, {.6f, .1f, .2f, .4f}, 1, 2, true, {1, -1}}, tessera::PopTransform{},
-         tessera::DrawShadow{{{26.125f, 20.125f}, {3, 5}}, {.7f, .6f, .2f, .5f}, 0, 0, true, {1, 1}},
-         tessera::DrawShadow{{{26.125f, 26.125f}, {3, 3}}, {.7f, .6f, .2f, .5f}, 100, 2, true, {100, -100}},
-         tessera::DrawShadow{{{0, 0}, {0, 32}}, {1, 0, 0, 1}, 0, 4, true, {1, 1}}}};
-    const tessera::UiDrawList strokes{
-        {tessera::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
-         tessera::DrawStroke{{{2.137f, 2.137f}, {27.71f, 12.71f}}, {.1f, .4f, .8f, 1}, .63f, 4.3f},
-         tessera::PushClip{{{1.125f, 16.125f}, {29.75f, 14.75f}}},
-         tessera::PushTransform{{-1, 0, .25f, 1, 28.137f, 17.137f}},
-         tessera::DrawStroke{{{0, 0}, {12.71f, 8.71f}}, {.1f, .4f, .8f, .75f}, 1.3f, 3.7f, 3.3f, 2.1f, -1.3f},
-         tessera::PopTransform{}, tessera::PopClip{}, tessera::PushTransform{{0, 1, -1, .25f, 12.137f, 19.137f}},
-         tessera::DrawStroke{{{0, 0}, {7.71f, 5.71f}}, {.1f, .4f, .8f, .5f}, .7f, 0, 2.7f, 1.3f, 1.1f},
-         tessera::PopTransform{},
-         tessera::DrawStroke{{{26.137f, 20.137f}, {3.71f, 5.71f}}, {.1f, .4f, .8f, 1}, 100, 100},
-         tessera::DrawStroke{{{26.137f, 27.137f}, {3.71f, 2.71f}}, {.1f, .4f, .8f, 1}, .3f, 0},
-         tessera::DrawStroke{{{0, 0}, {0, 32}}, {1, 0, 0, 1}, 1, 4, 3, 2},
-         tessera::DrawStroke{{{0, 0}, {32, 32}}, {1, 0, 0, 1}, 0}}};
-    const tessera::UiDrawList stroke_grid{
-        {tessera::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
-         tessera::DrawStroke{{{3.25f, 3.25f}, {25.5f, 9.5f}}, {.1f, .4f, .8f, 1}, .5f},
-         tessera::DrawStroke{{{3.25f, 18.25f}, {25.5f, 9.5f}}, {.1f, .4f, .8f, 1}, .25f, 0, 3, 2, -2}}};
-    const tessera::UiDrawList analytic_fills{
-        {tessera::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
-         tessera::DrawRect{
-             {{2.137f, 2.137f}, {12.71f, 8.71f}}, {.1f, .4f, .8f, .75f}, 100, {}, tessera::FillShape::ellipse, true},
-         tessera::DrawRect{{{17.137f, 2.137f}, {11.71f, 10.71f}},
-                           {},
-                           3.7f,
-                           tessera::LinearGradient{{0, 0}, {1, 1}, {.1f, .4f, .8f, 0}, {.2f, .6f, .4f, .75f}},
-                           tessera::FillShape::rectangle,
-                           true},
-         tessera::PushClip{{{1.125f, 16.125f}, {29.75f, 14.75f}}},
-         tessera::PushTransform{{-1, 0, .25f, 1, 28.137f, 17.137f}},
-         tessera::DrawRect{
+    const kumihimo::UiDrawList premultiplied{
+        {kumihimo::DrawRect{{{0, 0}, {32, 32}}, {0.15f, 0.2f, 0.3f, 1}}, kumihimo::DrawImage{{{2, 2}, {14, 28}}, {2}},
+         kumihimo::DrawImage{{{16, 2}, {14, 28}}, {2}, {{0, 0}, {1, 1}}, {1, 0.8f, 1, 0.6f}}}};
+    const kumihimo::UiDrawList gradients{
+        {kumihimo::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
+         kumihimo::DrawRect{{{2.125f, 2.125f}, {27.75f, 15.75f}},
+                            {},
+                            4,
+                            kumihimo::LinearGradient{{.25f, 0}, {.75f, 0}, {1, 0, 0, 0}, {0, 0, 1, .75f}}},
+         kumihimo::DrawBorder{{{2.125f, 2.125f}, {27.75f, 15.75f}}, {1, 2, 1, 2}, {.6f, .7f, .8f, .5f}, 4},
+         kumihimo::PushTransform{{-1, 0, 0, 1, 32, 0}}, kumihimo::PushClip{{{3.125f, 17.125f}, {24.75f, 12.75f}}},
+         kumihimo::DrawRect{{{2.125f, 16.125f}, {27.75f, 13.75f}},
+                            {},
+                            3,
+                            kumihimo::LinearGradient{{1, 1}, {0, 0}, {.1f, 1, .2f, .8f}, {1, .2f, .1f, .25f}}},
+         kumihimo::PopClip{}, kumihimo::PopTransform{},
+         kumihimo::DrawRect{
+             {{0, 0}, {0, 32}}, {}, 0, kumihimo::LinearGradient{{0, 0}, {0, 1}, {1, 0, 0, 1}, {0, 0, 1, 1}}}}};
+    const kumihimo::UiDrawList shadows{
+        {kumihimo::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
+         kumihimo::DrawShadow{{{5.125f, 4.125f}, {20, 12}}, {.05f, .1f, .2f, .5f}, 4, 3},
+         kumihimo::DrawRect{{{5.125f, 3.125f}, {20, 12}}, {.8f, .85f, .95f, 1}, 4},
+         kumihimo::DrawBorder{{{5.125f, 3.125f}, {20, 12}}, {1, 1, 1, 1}, {.4f, .5f, .6f, .5f}, 4},
+         kumihimo::PushClip{{{1.125f, 18.125f}, {29.75f, 12.75f}}},
+         kumihimo::PushTransform{{-1, 0, .25f, 1, 28.125f, 18.125f}},
+         kumihimo::DrawShadow{{{0, 0}, {12, 8}}, {.1f, .4f, .2f, .5f}, 100, 3}, kumihimo::PopTransform{},
+         kumihimo::PopClip{}, kumihimo::PushTransform{{0, 1, -1, .25f, 12.125f, 19.125f}},
+         kumihimo::DrawShadow{{{0, 0}, {7, 5}}, {.6f, .1f, .2f, .4f}, 1, 2}, kumihimo::PopTransform{},
+         kumihimo::DrawShadow{{{26.125f, 20.125f}, {3, 5}}, {.7f, .6f, .2f, .5f}, 0, 0},
+         kumihimo::DrawShadow{{{0, 0}, {0, 32}}, {1, 0, 0, 1}, 0, 4}}};
+    const kumihimo::UiDrawList inset_shadows{
+        {kumihimo::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
+         kumihimo::DrawRect{{{5.125f, 3.125f}, {20, 12}}, {204.f / 255, 217.f / 255, 229.f / 255, 1}, 4},
+         kumihimo::DrawShadow{{{5.125f, 3.125f}, {20, 12}}, {.05f, .1f, .2f, .5f}, 4, 3, true, {1, 2}},
+         kumihimo::DrawBorder{{{5.125f, 3.125f}, {20, 12}}, {1, 1, 1, 1}, {.4f, .5f, .6f, .5f}, 4},
+         kumihimo::PushClip{{{1.125f, 18.125f}, {29.75f, 12.75f}}},
+         kumihimo::PushTransform{{-1, 0, .25f, 1, 28.125f, 18.125f}},
+         kumihimo::DrawShadow{{{0, 0}, {12, 8}}, {.1f, .4f, .2f, .5f}, 100, 3, true, {-1, 1}}, kumihimo::PopTransform{},
+         kumihimo::PopClip{}, kumihimo::PushTransform{{0, 1, -1, .25f, 12.125f, 19.125f}},
+         kumihimo::DrawShadow{{{0, 0}, {7, 5}}, {.6f, .1f, .2f, .4f}, 1, 2, true, {1, -1}}, kumihimo::PopTransform{},
+         kumihimo::DrawShadow{{{26.125f, 20.125f}, {3, 5}}, {.7f, .6f, .2f, .5f}, 0, 0, true, {1, 1}},
+         kumihimo::DrawShadow{{{26.125f, 26.125f}, {3, 3}}, {.7f, .6f, .2f, .5f}, 100, 2, true, {100, -100}},
+         kumihimo::DrawShadow{{{0, 0}, {0, 32}}, {1, 0, 0, 1}, 0, 4, true, {1, 1}}}};
+    const kumihimo::UiDrawList strokes{
+        {kumihimo::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
+         kumihimo::DrawStroke{{{2.137f, 2.137f}, {27.71f, 12.71f}}, {.1f, .4f, .8f, 1}, .63f, 4.3f},
+         kumihimo::PushClip{{{1.125f, 16.125f}, {29.75f, 14.75f}}},
+         kumihimo::PushTransform{{-1, 0, .25f, 1, 28.137f, 17.137f}},
+         kumihimo::DrawStroke{{{0, 0}, {12.71f, 8.71f}}, {.1f, .4f, .8f, .75f}, 1.3f, 3.7f, 3.3f, 2.1f, -1.3f},
+         kumihimo::PopTransform{}, kumihimo::PopClip{}, kumihimo::PushTransform{{0, 1, -1, .25f, 12.137f, 19.137f}},
+         kumihimo::DrawStroke{{{0, 0}, {7.71f, 5.71f}}, {.1f, .4f, .8f, .5f}, .7f, 0, 2.7f, 1.3f, 1.1f},
+         kumihimo::PopTransform{},
+         kumihimo::DrawStroke{{{26.137f, 20.137f}, {3.71f, 5.71f}}, {.1f, .4f, .8f, 1}, 100, 100},
+         kumihimo::DrawStroke{{{26.137f, 27.137f}, {3.71f, 2.71f}}, {.1f, .4f, .8f, 1}, .3f, 0},
+         kumihimo::DrawStroke{{{0, 0}, {0, 32}}, {1, 0, 0, 1}, 1, 4, 3, 2},
+         kumihimo::DrawStroke{{{0, 0}, {32, 32}}, {1, 0, 0, 1}, 0}}};
+    const kumihimo::UiDrawList stroke_grid{
+        {kumihimo::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
+         kumihimo::DrawStroke{{{3.25f, 3.25f}, {25.5f, 9.5f}}, {.1f, .4f, .8f, 1}, .5f},
+         kumihimo::DrawStroke{{{3.25f, 18.25f}, {25.5f, 9.5f}}, {.1f, .4f, .8f, 1}, .25f, 0, 3, 2, -2}}};
+    const kumihimo::UiDrawList analytic_fills{
+        {kumihimo::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
+         kumihimo::DrawRect{
+             {{2.137f, 2.137f}, {12.71f, 8.71f}}, {.1f, .4f, .8f, .75f}, 100, {}, kumihimo::FillShape::ellipse, true},
+         kumihimo::DrawRect{{{17.137f, 2.137f}, {11.71f, 10.71f}},
+                            {},
+                            3.7f,
+                            kumihimo::LinearGradient{{0, 0}, {1, 1}, {.1f, .4f, .8f, 0}, {.2f, .6f, .4f, .75f}},
+                            kumihimo::FillShape::rectangle,
+                            true},
+         kumihimo::PushClip{{{1.125f, 16.125f}, {29.75f, 14.75f}}},
+         kumihimo::PushTransform{{-1, 0, .25f, 1, 28.137f, 17.137f}},
+         kumihimo::DrawRect{
              {{0, 0}, {12.71f, 8.71f}},
              {},
              0,
-             tessera::RadialGradient{.start_color = {.1f, .4f, .8f, .5f}, .end_color = {.2f, .6f, .4f, .75f}},
-             tessera::FillShape::ellipse,
+             kumihimo::RadialGradient{.start_color = {.1f, .4f, .8f, .5f}, .end_color = {.2f, .6f, .4f, .75f}},
+             kumihimo::FillShape::ellipse,
              true},
-         tessera::PopTransform{}, tessera::PopClip{}, tessera::PushTransform{{0, 1, -1, .25f, 12.137f, 19.137f}},
-         tessera::DrawRect{
-             {{0, 0}, {7.71f, 5.71f}}, {.1f, .4f, .8f, .5f}, 100, {}, tessera::FillShape::rectangle, true},
-         tessera::PopTransform{},
-         tessera::DrawRect{
-             {{26.137f, 27.137f}, {3.71f, 2.71f}}, {.1f, .4f, .8f, 1}, 0, {}, tessera::FillShape::ellipse, false},
-         tessera::DrawRect{{{0, 0}, {0, 32}}, {1, 0, 0, 1}, 0, {}, tessera::FillShape::ellipse, true}}};
-    const tessera::UiDrawList fill_grid{
-        {tessera::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
-         tessera::DrawRect{{{3.5f, 3.5f}, {12, 4}}, {.1f, .4f, .8f, 1}, 0, {}, tessera::FillShape::rectangle, true},
-         tessera::DrawRect{
-             {{3.25f, 10.25f}, {.25f, 12}}, {.1f, .4f, .8f, 1}, 0, {}, tessera::FillShape::rectangle, true},
-         tessera::DrawRect{{{8, 12}, {4, 4}}, {.1f, .4f, .8f, 1}, 0, {}, tessera::FillShape::ellipse, true},
-         tessera::DrawRect{{{16, 12}, {8, 4}}, {.1f, .4f, .8f, .5f}, 0, {}, tessera::FillShape::ellipse, true}}};
+         kumihimo::PopTransform{}, kumihimo::PopClip{}, kumihimo::PushTransform{{0, 1, -1, .25f, 12.137f, 19.137f}},
+         kumihimo::DrawRect{
+             {{0, 0}, {7.71f, 5.71f}}, {.1f, .4f, .8f, .5f}, 100, {}, kumihimo::FillShape::rectangle, true},
+         kumihimo::PopTransform{},
+         kumihimo::DrawRect{
+             {{26.137f, 27.137f}, {3.71f, 2.71f}}, {.1f, .4f, .8f, 1}, 0, {}, kumihimo::FillShape::ellipse, false},
+         kumihimo::DrawRect{{{0, 0}, {0, 32}}, {1, 0, 0, 1}, 0, {}, kumihimo::FillShape::ellipse, true}}};
+    const kumihimo::UiDrawList fill_grid{
+        {kumihimo::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
+         kumihimo::DrawRect{{{3.5f, 3.5f}, {12, 4}}, {.1f, .4f, .8f, 1}, 0, {}, kumihimo::FillShape::rectangle, true},
+         kumihimo::DrawRect{
+             {{3.25f, 10.25f}, {.25f, 12}}, {.1f, .4f, .8f, 1}, 0, {}, kumihimo::FillShape::rectangle, true},
+         kumihimo::DrawRect{{{8, 12}, {4, 4}}, {.1f, .4f, .8f, 1}, 0, {}, kumihimo::FillShape::ellipse, true},
+         kumihimo::DrawRect{{{16, 12}, {8, 4}}, {.1f, .4f, .8f, .5f}, 0, {}, kumihimo::FillShape::ellipse, true}}};
     auto analytic_multi = analytic_fills;
-    std::get<tessera::LinearGradient>(*std::get<tessera::DrawRect>(analytic_multi.commands[2]).gradient).stops = {
+    std::get<kumihimo::LinearGradient>(*std::get<kumihimo::DrawRect>(analytic_multi.commands[2]).gradient).stops = {
         {0, {.1f, .4f, .8f, 0}}, {.4f, {.2f, .6f, .4f, .5f}}, {.4f, {.4f, .2f, .6f, .75f}}, {1, {.2f, .6f, .4f, .75f}}};
-    std::get<tessera::RadialGradient>(*std::get<tessera::DrawRect>(analytic_multi.commands[5]).gradient).stops = {
+    std::get<kumihimo::RadialGradient>(*std::get<kumihimo::DrawRect>(analytic_multi.commands[5]).gradient).stops = {
         {0, {.1f, .4f, .8f, .5f}}, {.35f, {.2f, .6f, .4f, .75f}}, {1, {.4f, .2f, .6f, .5f}}};
     auto multi_gradients = gradients;
-    std::get<tessera::LinearGradient>(*std::get<tessera::DrawRect>(multi_gradients.commands[1]).gradient).stops = {
+    std::get<kumihimo::LinearGradient>(*std::get<kumihimo::DrawRect>(multi_gradients.commands[1]).gradient).stops = {
         {.1f, {1, 0, 0, 0}},
         {.35f, {0, 1, 0, .5f}},
         {.6f, {0, 0, 1, .75f}},
         {.6f, {1, 0, 1, .75f}},
         {.9f, {.8f, .85f, .9f, 1}}};
     auto& many =
-        std::get<tessera::LinearGradient>(*std::get<tessera::DrawRect>(multi_gradients.commands[5]).gradient).stops;
+        std::get<kumihimo::LinearGradient>(*std::get<kumihimo::DrawRect>(multi_gradients.commands[5]).gradient).stops;
     for (unsigned i = 0; i <= 64; ++i) many.push_back({float(i) / 64, {float(i) / 64, float(64 - i) / 64, .5f, .5f}});
-    const tessera::UiDrawList hard_gradients{
-        {tessera::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
-         tessera::DrawRect{{{0, 0}, {32, 16}},
-                           {},
-                           0,
-                           tessera::LinearGradient{.start = {0, 0},
-                                                   .end = {1, 0},
-                                                   .stops = {{0, {1, 0, 0, 1}},
-                                                             {0, {0, 1, 0, .5f}},
-                                                             {.515625f, {0, 1, 0, .5f}},
-                                                             {.515625f, {0, 0, 1, .75f}},
-                                                             {1, {0, 0, 1, .75f}},
-                                                             {1, {1, 1, 1, 1}}}}},
-         tessera::DrawRect{
+    const kumihimo::UiDrawList hard_gradients{
+        {kumihimo::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
+         kumihimo::DrawRect{{{0, 0}, {32, 16}},
+                            {},
+                            0,
+                            kumihimo::LinearGradient{.start = {0, 0},
+                                                     .end = {1, 0},
+                                                     .stops = {{0, {1, 0, 0, 1}},
+                                                               {0, {0, 1, 0, .5f}},
+                                                               {.515625f, {0, 1, 0, .5f}},
+                                                               {.515625f, {0, 0, 1, .75f}},
+                                                               {1, {0, 0, 1, .75f}},
+                                                               {1, {1, 1, 1, 1}}}}},
+         kumihimo::DrawRect{
              {{0, 16}, {32, 16}},
              {},
              0,
-             tessera::LinearGradient{
+             kumihimo::LinearGradient{
                  .start = {0, 0}, .end = {1, 0}, .stops = {{.515625f, {1, 0, 0, .5f}}, {.515625f, {0, 0, 1, .75f}}}}}}};
     auto radial_gradients = gradients;
-    std::get<tessera::DrawRect>(radial_gradients.commands[1]).gradient =
-        tessera::RadialGradient{{.25f, .3f}, {.65f, .8f}, {1, 0, 0, 0}, {0, 0, 1, .75f}};
-    std::get<tessera::DrawRect>(radial_gradients.commands[5]).gradient =
-        tessera::RadialGradient{{.7f, .4f}, {1.2f, .6f}, {.1f, .8f, .2f, .8f}, {.8f, .2f, .1f, .25f}};
-    std::get<tessera::DrawRect>(radial_gradients.commands[8]).gradient = tessera::RadialGradient{};
-    const tessera::UiDrawList radial_transform{
-        {tessera::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
-         tessera::PushTransform{{0, 1, -1, .25f, 29.125f, 2.125f}},
-         tessera::DrawRect{{{0, 0}, {20, 12}},
-                           {},
-                           2,
-                           tessera::RadialGradient{{.3f, .4f}, {.7f, .5f}, {.6f, .7f, 0, .5f}, {0, .7f, .6f, .75f}}},
-         tessera::PopTransform{}}};
+    std::get<kumihimo::DrawRect>(radial_gradients.commands[1]).gradient =
+        kumihimo::RadialGradient{{.25f, .3f}, {.65f, .8f}, {1, 0, 0, 0}, {0, 0, 1, .75f}};
+    std::get<kumihimo::DrawRect>(radial_gradients.commands[5]).gradient =
+        kumihimo::RadialGradient{{.7f, .4f}, {1.2f, .6f}, {.1f, .8f, .2f, .8f}, {.8f, .2f, .1f, .25f}};
+    std::get<kumihimo::DrawRect>(radial_gradients.commands[8]).gradient = kumihimo::RadialGradient{};
+    const kumihimo::UiDrawList radial_transform{
+        {kumihimo::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
+         kumihimo::PushTransform{{0, 1, -1, .25f, 29.125f, 2.125f}},
+         kumihimo::DrawRect{{{0, 0}, {20, 12}},
+                            {},
+                            2,
+                            kumihimo::RadialGradient{{.3f, .4f}, {.7f, .5f}, {.6f, .7f, 0, .5f}, {0, .7f, .6f, .75f}}},
+         kumihimo::PopTransform{}}};
     auto radial_multi = radial_gradients;
-    std::get<tessera::RadialGradient>(*std::get<tessera::DrawRect>(radial_multi.commands[1]).gradient).stops =
-        std::get<tessera::LinearGradient>(*std::get<tessera::DrawRect>(multi_gradients.commands[1]).gradient).stops;
-    std::get<tessera::RadialGradient>(*std::get<tessera::DrawRect>(radial_multi.commands[5]).gradient).stops = many;
-    const tessera::UiDrawList radial_hard{
-        {tessera::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
-         tessera::DrawRect{{{0, 0}, {32, 32}},
-                           {},
-                           0,
-                           tessera::RadialGradient{.center = {.015625f, .015625f},
-                                                   .radius = {.5f, .25f},
-                                                   .stops = {{0, {1, 0, 0, 1}},
-                                                             {0, {0, 1, 0, .5f}},
-                                                             {.5f, {0, 1, 0, .5f}},
-                                                             {.5f, {0, 0, 1, .75f}},
-                                                             {1, {0, 0, 1, .75f}},
-                                                             {1, {1, 1, 1, 1}}}}},
-         tessera::DrawRect{{{16.125f, 16.125f}, {13.75f, 13.75f}},
-                           {},
-                           0,
-                           tessera::RadialGradient{.stops = {{.5f, {1, 0, 0, .5f}}, {.5f, {0, 0, 1, .75f}}}}}}};
+    std::get<kumihimo::RadialGradient>(*std::get<kumihimo::DrawRect>(radial_multi.commands[1]).gradient).stops =
+        std::get<kumihimo::LinearGradient>(*std::get<kumihimo::DrawRect>(multi_gradients.commands[1]).gradient).stops;
+    std::get<kumihimo::RadialGradient>(*std::get<kumihimo::DrawRect>(radial_multi.commands[5]).gradient).stops = many;
+    const kumihimo::UiDrawList radial_hard{
+        {kumihimo::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
+         kumihimo::DrawRect{{{0, 0}, {32, 32}},
+                            {},
+                            0,
+                            kumihimo::RadialGradient{.center = {.015625f, .015625f},
+                                                     .radius = {.5f, .25f},
+                                                     .stops = {{0, {1, 0, 0, 1}},
+                                                               {0, {0, 1, 0, .5f}},
+                                                               {.5f, {0, 1, 0, .5f}},
+                                                               {.5f, {0, 0, 1, .75f}},
+                                                               {1, {0, 0, 1, .75f}},
+                                                               {1, {1, 1, 1, 1}}}}},
+         kumihimo::DrawRect{{{16.125f, 16.125f}, {13.75f, 13.75f}},
+                            {},
+                            0,
+                            kumihimo::RadialGradient{.stops = {{.5f, {1, 0, 0, .5f}}, {.5f, {0, 0, 1, .75f}}}}}}};
     const auto compare = [](const std::vector<std::uint8_t>& actual, const std::vector<std::uint8_t>& expected,
                             VkExtent2D extent, const char* name, float scale) {
         double error = 0;
@@ -1663,24 +1664,24 @@ void cpu_reference_fixtures(Host& host) {
         check(error <= 2.0 / 255, "GPU differs from CPU scalar reference (linear tolerance 2/255)");
     };
     for (bool batched : {false, true}) {
-        tessera::VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB,
-                                       vertex,        fragment,    image,     32};
+        kumihimo::VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB,
+                                        vertex,        fragment,    image,     32};
         if (batched) context.batch_vertex_spirv = batch;
-        tessera::VulkanRenderer gpu(context);
+        kumihimo::VulkanRenderer gpu(context);
         check(gpu.bind_image({1}, host.texture.view, sampler).empty(), "GPU comparison image binding failed");
-        check(gpu.bind_image({2}, host.premultiplied.view, sampler, tessera::ImageAlpha::premultiplied).empty(),
+        check(gpu.bind_image({2}, host.premultiplied.view, sampler, kumihimo::ImageAlpha::premultiplied).empty(),
               "GPU premultiplied comparison image binding failed");
-        check(has(gpu.bind_image({3}, host.premultiplied.view, sampler, static_cast<tessera::ImageAlpha>(9)),
+        check(has(gpu.bind_image({3}, host.premultiplied.view, sampler, static_cast<kumihimo::ImageAlpha>(9)),
                   "unknown_value", "/image/alpha"),
               "Unknown image alpha accepted");
         std::uint64_t frame = 1;
         for (float scale : {1.0f, 1.25f, 1.5f, 2.0f}) {
-            const auto extent = *tessera::capture_extent({32, 32}, scale).value;
+            const auto extent = *kumihimo::capture_extent({32, 32}, scale).value;
             const auto expected = cpu.capture({0, {32, 32}, scale, extent, &source});
             check(bool(expected), "CPU comparison capture rejected");
             check(expected.value == cpu.capture({0, {32, 32}, scale, extent, &source}).value,
                   "Scalar capture is not deterministic");
-            const auto atlas = tessera::prepare_glyph_atlas(source, cache, scale, {10});
+            const auto atlas = kumihimo::prepare_glyph_atlas(source, cache, scale, {10});
             check(bool(atlas), "Comparison atlas failed");
             host.upload_atlas(*atlas.value);
             for (std::size_t i = 0; i < atlas.value->pages.size(); ++i)
@@ -1696,7 +1697,7 @@ void cpu_reference_fixtures(Host& host) {
             compare(actual, expected.value->pixels, {extent.width, extent.height}, batched ? "batch" : "reference",
                     scale);
             gpu.retire(frame++);
-            const std::array<std::pair<const char*, const tessera::UiDrawList*>, 14> gradient_scenes{
+            const std::array<std::pair<const char*, const kumihimo::UiDrawList*>, 14> gradient_scenes{
                 {{"gradient", &gradients},
                  {"multi-gradient", &multi_gradients},
                  {"hard-gradient", &hard_gradients},
@@ -1722,11 +1723,12 @@ void cpu_reference_fixtures(Host& host) {
                 for (int repeat = 0; repeat < 2; ++repeat) {
                     host.begin(gpu);
                     const auto pending = gpu.pending_uploads();
-                    tessera::DrawRect invalid{{{0, 0}, {8, 8}}, {}, 0, tessera::LinearGradient{{0, 0}, {0, 0}, {}, {}}};
+                    kumihimo::DrawRect invalid{
+                        {{0, 0}, {8, 8}}, {}, 0, kumihimo::LinearGradient{{0, 0}, {0, 0}, {}, {}}};
                     check(has(gpu.submit({frame, {32, 32}, scale}, {{invalid}}), "degenerate_gradient",
                               "/commands/0/gradient/end"),
                           "Vulkan must reject an invalid gradient before recording a frame");
-                    auto& invalid_linear = std::get<tessera::LinearGradient>(*invalid.gradient);
+                    auto& invalid_linear = std::get<kumihimo::LinearGradient>(*invalid.gradient);
                     invalid_linear.end.x = std::numeric_limits<float>::denorm_min();
                     check(has(gpu.submit({frame, {32, 32}, scale}, {{invalid}}), "geometry_overflow",
                               "/commands/0/gradient"),
@@ -1742,19 +1744,19 @@ void cpu_reference_fixtures(Host& host) {
                               "/commands/0/gradient/stops/0/offset") &&
                               gpu.pending_uploads() == pending,
                           "Subnormal stop positions must reject explicitly rather than silently flush to zero");
-                    invalid.gradient = tessera::RadialGradient{.radius = {0, .5f}};
+                    invalid.gradient = kumihimo::RadialGradient{.radius = {0, .5f}};
                     check(has(gpu.submit({frame, {32, 32}, scale}, {{invalid}}), "out_of_range",
                               "/commands/0/gradient/radius/width"),
                           "Vulkan must reject degenerate radial geometry before recording");
                     for (float radius : {std::numeric_limits<float>::denorm_min(), std::numeric_limits<float>::max()}) {
-                        std::get<tessera::RadialGradient>(*invalid.gradient).radius.width = radius;
+                        std::get<kumihimo::RadialGradient>(*invalid.gradient).radius.width = radius;
                         check(
                             has(gpu.submit({frame, {32, 32}, scale}, {{invalid}}), "geometry_overflow",
                                 "/commands/0/gradient") &&
                                 gpu.pending_uploads() == pending,
                             "Unrepresentable radial reciprocal radii must reject without consuming a frame or upload");
                     }
-                    tessera::DrawShadow invalid_shadow{{{0, 0}, {8, 8}}, {}, 0, -1};
+                    kumihimo::DrawShadow invalid_shadow{{{0, 0}, {8, 8}}, {}, 0, -1};
                     check(has(gpu.submit({frame, {32, 32}, scale}, {{invalid_shadow}}), "out_of_range",
                               "/commands/0/softness") &&
                               gpu.pending_uploads() == pending,
@@ -1775,7 +1777,7 @@ void cpu_reference_fixtures(Host& host) {
                               "/commands/0/softness") &&
                               gpu.pending_uploads() == pending,
                           "Unrepresentable inset distances must reject before GPU recording");
-                    tessera::DrawStroke invalid_stroke{{{0, 0}, {8, 8}}, {}, 1, 4, 0, 2};
+                    kumihimo::DrawStroke invalid_stroke{{{0, 0}, {8, 8}}, {}, 1, 4, 0, 2};
                     check(has(gpu.submit({frame, {32, 32}, scale}, {{invalid_stroke}}), "invalid_dash",
                               "/commands/0/dash_length") &&
                               gpu.pending_uploads() == pending,
@@ -1786,34 +1788,34 @@ void cpu_reference_fixtures(Host& host) {
                               gpu.pending_uploads() == pending,
                           "Subnormal dash arithmetic must reject explicitly before GPU recording");
                     invalid_stroke.dash_length = 3;
-                    const tessera::UiDrawList singular_stroke{
-                        {tessera::PushTransform{{1e-20f, 0, 0, 1e-20f}}, invalid_stroke, tessera::PopTransform{}}};
+                    const kumihimo::UiDrawList singular_stroke{
+                        {kumihimo::PushTransform{{1e-20f, 0, 0, 1e-20f}}, invalid_stroke, kumihimo::PopTransform{}}};
                     check(has(gpu.submit({frame, {32, 32}, scale}, singular_stroke), "geometry_overflow",
                               "/commands/1") &&
                               gpu.pending_uploads() == pending,
                           "Unrepresentable shader inverse transforms must reject stroke coverage without fallback");
-                    tessera::DrawRect invalid_fill{{{0, 0}, {8, 8}}, {}, 0, {}, tessera::FillShape::ellipse, true};
-                    invalid_fill.shape = static_cast<tessera::FillShape>(255);
+                    kumihimo::DrawRect invalid_fill{{{0, 0}, {8, 8}}, {}, 0, {}, kumihimo::FillShape::ellipse, true};
+                    invalid_fill.shape = static_cast<kumihimo::FillShape>(255);
                     check(has(gpu.submit({frame, {32, 32}, scale}, {{invalid_fill}}), "unknown_value",
                               "/commands/0/shape") &&
                               gpu.pending_uploads() == pending,
                           "Unsupported fill shapes must not consume a frame or change uploads");
-                    invalid_fill.shape = tessera::FillShape::ellipse;
+                    invalid_fill.shape = kumihimo::FillShape::ellipse;
                     invalid_fill.rect.size.width = std::numeric_limits<float>::denorm_min();
                     check(has(gpu.submit({frame, {32, 32}, scale}, {{invalid_fill}}), "geometry_overflow",
                               "/commands/0/shape") &&
                               gpu.pending_uploads() == pending,
                           "Subnormal ellipse dimensions must reject without a rectangle fallback");
                     invalid_fill.rect.size.width = 8;
-                    const tessera::UiDrawList singular_fill{
-                        {tessera::PushTransform{{1e-20f, 0, 0, 1e-20f}}, invalid_fill, tessera::PopTransform{}}};
+                    const kumihimo::UiDrawList singular_fill{
+                        {kumihimo::PushTransform{{1e-20f, 0, 0, 1e-20f}}, invalid_fill, kumihimo::PopTransform{}}};
                     check(
                         has(gpu.submit({frame, {32, 32}, scale}, singular_fill), "geometry_overflow", "/commands/1") &&
                             gpu.pending_uploads() == pending,
                         "Smooth fill inverse-transform precision must reject atomically");
                     invalid_fill.rect.size.width = std::numeric_limits<float>::min();
-                    const tessera::UiDrawList overflow_fill{
-                        {tessera::PushTransform{{1e-10f, 0, 0, 1e-10f}}, invalid_fill, tessera::PopTransform{}}};
+                    const kumihimo::UiDrawList overflow_fill{
+                        {kumihimo::PushTransform{{1e-10f, 0, 0, 1e-10f}}, invalid_fill, kumihimo::PopTransform{}}};
                     check(
                         has(gpu.submit({frame, {32, 32}, scale}, overflow_fill), "geometry_overflow", "/commands/1") &&
                             gpu.pending_uploads() == pending,
@@ -1866,14 +1868,14 @@ void procedural_fixtures(Host& host) {
     const auto vertex = shader("primitive.vertex.spv"), fragment = shader("primitive.fragment.spv"),
                image = shader("primitive.image.spv"), batch = shader("primitive.batch.spv");
     const auto solid = shader("procedural.solid.spv"), probe = shader("procedural.probe.spv");
-    using Kind = tessera::ProceduralValueKind;
-    using tessera::ShaderProfile;
+    using Kind = kumihimo::ProceduralValueKind;
+    using kumihimo::ShaderProfile;
     const auto solid_kinds = parameters("procedural.solid.parameters.json"),
                probe_kinds = parameters("procedural.probe.parameters.json");
     // Reflection reads names, kinds and slot order from each fill's Parameters struct.
-    check(solid_kinds == tessera::ShaderParameters{ShaderProfile::fill_v1, {{"color", Kind::color}}} &&
-              probe_kinds ==
-                  tessera::ShaderParameters{ShaderProfile::fill_v1, {{"offset", Kind::point}, {"alpha", Kind::number}}},
+    check(solid_kinds == kumihimo::ShaderParameters{ShaderProfile::fill_v1, {{"color", Kind::color}}} &&
+              probe_kinds == kumihimo::ShaderParameters{ShaderProfile::fill_v1,
+                                                        {{"offset", Kind::point}, {"alpha", Kind::number}}},
           "Fill manifests reflect the declared Parameters structs");
     const auto max_difference = [](const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
         check(a.size() == b.size(), "Procedural comparison sizes differ");
@@ -1881,43 +1883,43 @@ void procedural_fixtures(Host& host) {
         for (std::size_t i = 0; i < a.size(); ++i) result = std::max(result, std::abs(int(a[i]) - int(b[i])));
         return result;
     };
-    const tessera::Color blue{.1f, .4f, .8f, 1}, translucent{.2f, .6f, .4f, .75f}, red{1, 0, 0, 1};
-    const auto fill = [](tessera::DrawRect rect, tessera::Color color, float opacity = 1) {
-        rect.procedural = tessera::ProceduralFill{"test.solid", {color}, 0, opacity};
+    const kumihimo::Color blue{.1f, .4f, .8f, 1}, translucent{.2f, .6f, .4f, .75f}, red{1, 0, 0, 1};
+    const auto fill = [](kumihimo::DrawRect rect, kumihimo::Color color, float opacity = 1) {
+        rect.procedural = kumihimo::ProceduralFill{"test.solid", {color}, 0, opacity};
         rect.color = {1, 0, 0, 1}; // A visible fallback would fail the comparison.
         return rect;
     };
-    const std::vector<std::pair<tessera::DrawRect, tessera::Color>> shapes{
+    const std::vector<std::pair<kumihimo::DrawRect, kumihimo::Color>> shapes{
         {{{{2.137f, 2.137f}, {12.71f, 8.71f}}, blue, 3.5f}, blue},
-        {{{{17.137f, 2.137f}, {12.71f, 8.71f}}, translucent, 100, {}, tessera::FillShape::ellipse, true}, translucent},
-        {{{{2.5f, 13.25f}, {11.5f, 7.75f}}, blue, 4, {}, tessera::FillShape::rectangle, true}, blue},
-        {{{{26.137f, 27.137f}, {3.71f, 2.71f}}, blue, 0, {}, tessera::FillShape::ellipse, false}, blue}};
-    tessera::UiDrawList solid_list{{tessera::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}}}};
-    tessera::UiDrawList procedural_list = solid_list;
+        {{{{17.137f, 2.137f}, {12.71f, 8.71f}}, translucent, 100, {}, kumihimo::FillShape::ellipse, true}, translucent},
+        {{{{2.5f, 13.25f}, {11.5f, 7.75f}}, blue, 4, {}, kumihimo::FillShape::rectangle, true}, blue},
+        {{{{26.137f, 27.137f}, {3.71f, 2.71f}}, blue, 0, {}, kumihimo::FillShape::ellipse, false}, blue}};
+    kumihimo::UiDrawList solid_list{{kumihimo::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}}}};
+    kumihimo::UiDrawList procedural_list = solid_list;
     for (const auto& [rect, color] : shapes) {
         solid_list.commands.push_back(rect);
         procedural_list.commands.push_back(fill(rect, color));
     }
     // Clipped/transformed fill and an opacity-scaled one.
-    const tessera::DrawRect turned{{{0, 0}, {9.71f, 6.71f}}, translucent, 0, {}, tessera::FillShape::ellipse, true};
+    const kumihimo::DrawRect turned{{{0, 0}, {9.71f, 6.71f}}, translucent, 0, {}, kumihimo::FillShape::ellipse, true};
     for (auto* list : {&solid_list, &procedural_list}) {
-        list->commands.push_back(tessera::PushClip{{{1.125f, 16.125f}, {29.75f, 14.75f}}});
-        list->commands.push_back(tessera::PushTransform{{0, 1, -1, .25f, 28.137f, 19.137f}});
-        list->commands.push_back(list == &solid_list ? tessera::DrawCommand{turned}
-                                                     : tessera::DrawCommand{fill(turned, translucent)});
-        list->commands.push_back(tessera::PopTransform{});
-        list->commands.push_back(tessera::PopClip{});
+        list->commands.push_back(kumihimo::PushClip{{{1.125f, 16.125f}, {29.75f, 14.75f}}});
+        list->commands.push_back(kumihimo::PushTransform{{0, 1, -1, .25f, 28.137f, 19.137f}});
+        list->commands.push_back(list == &solid_list ? kumihimo::DrawCommand{turned}
+                                                     : kumihimo::DrawCommand{fill(turned, translucent)});
+        list->commands.push_back(kumihimo::PopTransform{});
+        list->commands.push_back(kumihimo::PopClip{});
     }
-    tessera::DrawRect faded{
-        {{15.25f, 21.5f}, {8.5f, 6.25f}}, {.1f, .4f, .8f, .5f}, 2, {}, tessera::FillShape::rectangle, true};
+    kumihimo::DrawRect faded{
+        {{15.25f, 21.5f}, {8.5f, 6.25f}}, {.1f, .4f, .8f, .5f}, 2, {}, kumihimo::FillShape::rectangle, true};
     solid_list.commands.push_back(faded);
     procedural_list.commands.push_back(fill(faded, blue, .5f));
 
     for (bool batched : {false, true}) {
-        tessera::VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB,
-                                       vertex,        fragment,    image,     1};
+        kumihimo::VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB,
+                                        vertex,        fragment,    image,     1};
         if (batched) context.batch_vertex_spirv = batch;
-        tessera::VulkanRenderer gpu(context);
+        kumihimo::VulkanRenderer gpu(context);
         const char* path = batched ? "batch" : "reference";
         // Registration failures are diagnostics, not exceptions, and register nothing.
         check(has(gpu.register_procedural_fill({"", solid, solid_kinds}), "invalid_identifier", "/shader"),
@@ -1957,9 +1959,9 @@ void procedural_fixtures(Host& host) {
 
         std::uint64_t frame = 1;
         for (float scale : {1.0f, 1.25f, 1.5f, 2.0f}) {
-            const auto extent = *tessera::capture_extent({32, 32}, scale).value;
+            const auto extent = *kumihimo::capture_extent({32, 32}, scale).value;
             host.resize({extent.width, extent.height});
-            const auto render = [&](const tessera::UiDrawList& list, const std::string& name) {
+            const auto render = [&](const kumihimo::UiDrawList& list, const std::string& name) {
                 host.begin(gpu);
                 const auto diagnostics = gpu.submit({frame, {32, 32}, scale}, list);
                 check(diagnostics.empty(), ("Procedural scene rejected: " + name).c_str());
@@ -1976,8 +1978,8 @@ void procedural_fixtures(Host& host) {
                   "Constant procedural fill must match solid coverage, clipping, transform and opacity");
 
             // ABI probe: (position + offset) / size, frac(time), alpha parameter, over opaque black.
-            tessera::DrawRect probed{{{4, 4}, {16, 8}}, red};
-            probed.procedural = tessera::ProceduralFill{"test.probe", {tessera::Point{2, 1}, .75f}, 2.25f, 1};
+            kumihimo::DrawRect probed{{{4, 4}, {16, 8}}, red};
+            probed.procedural = kumihimo::ProceduralFill{"test.probe", {kumihimo::Point{2, 1}, .75f}, 2.25f, 1};
             const auto probe_pixels = render({{probed}}, "probe");
             for (const auto [x, y] :
                  std::array<std::pair<float, float>, 4>{{{0.f, 0.f}, {15.f, 7.f}, {7.5f, 3.f}, {11.f, 6.5f}}}) {
@@ -1993,9 +1995,9 @@ void procedural_fixtures(Host& host) {
             }
 
             // Unregistered shaders draw the declared fallback (or nothing) and report it.
-            tessera::DrawRect missing{{{4, 4}, {16, 8}}, translucent, 3, {}, tessera::FillShape::ellipse, true};
+            kumihimo::DrawRect missing{{{4, 4}, {16, 8}}, translucent, 3, {}, kumihimo::FillShape::ellipse, true};
             const auto plain = render({{missing}}, "fallback-expected");
-            missing.procedural = tessera::ProceduralFill{"test.missing"};
+            missing.procedural = kumihimo::ProceduralFill{"test.missing"};
             const auto fallback = render({{missing}}, "fallback");
             check(gpu.submission_stats().procedural_fallbacks == 1 && gpu.submission_stats().procedural_fills == 0,
                   "Unregistered fills must be reported as fallbacks");
@@ -2005,10 +2007,10 @@ void procedural_fixtures(Host& host) {
             pixel(omitted, extent.width, unsigned(12 * scale), unsigned(8 * scale), {0, 0, 0, 255},
                   "Transparent fallback must omit the fill");
             missing.color = translucent;
-            missing.gradient = tessera::LinearGradient{{0, 0}, {1, 1}, blue, translucent};
-            const auto gradient_plain =
-                render({{tessera::DrawRect{missing.rect, {}, 3, missing.gradient, tessera::FillShape::ellipse, true}}},
-                       "gradient-expected");
+            missing.gradient = kumihimo::LinearGradient{{0, 0}, {1, 1}, blue, translucent};
+            const auto gradient_plain = render(
+                {{kumihimo::DrawRect{missing.rect, {}, 3, missing.gradient, kumihimo::FillShape::ellipse, true}}},
+                "gradient-expected");
             check(max_difference(render({{missing}}, "gradient-fallback"), gradient_plain) == 0,
                   "Gradient fallback must draw the declared gradient");
         }
@@ -2017,8 +2019,8 @@ void procedural_fixtures(Host& host) {
         host.resize({32, 32});
         host.begin(gpu);
         const auto pending = gpu.pending_uploads();
-        tessera::DrawRect wrong{{{0, 0}, {8, 8}}, red};
-        wrong.procedural = tessera::ProceduralFill{"test.solid", {tessera::Point{1, 1}}};
+        kumihimo::DrawRect wrong{{{0, 0}, {8, 8}}, red};
+        wrong.procedural = kumihimo::ProceduralFill{"test.solid", {kumihimo::Point{1, 1}}};
         const auto kind_errors = gpu.submit({frame, {32, 32}, 1}, {{wrong}});
         check(has(kind_errors, "procedural_parameter_mismatch", "/commands/0/procedural/parameters/0") &&
                   kind_errors.front().message == "Parameter color takes a color." && gpu.pending_uploads() == pending,
@@ -2031,8 +2033,8 @@ void procedural_fixtures(Host& host) {
         check(has(gpu.submit({frame, {32, 32}, 1}, {{wrong}}), "invalid_identifier", "/commands/0/procedural/shader"),
               "Draw-list validation must reject malformed identities");
         // Retirement: an in-flight fill cannot be replaced or unregistered.
-        wrong.procedural = tessera::ProceduralFill{"test.solid", {blue}};
-        const tessera::UiDrawList adjacent{{wrong, wrong, wrong}};
+        wrong.procedural = kumihimo::ProceduralFill{"test.solid", {blue}};
+        const kumihimo::UiDrawList adjacent{{wrong, wrong, wrong}};
         check(gpu.submit({frame, {32, 32}, 1}, adjacent).empty(), "Procedural submission rejected");
         check(gpu.submission_stats().draw_calls == (batched ? 1u : 3u),
               "Adjacent fills with one shader must batch like solid fills");
@@ -2055,7 +2057,7 @@ void procedural_fixtures(Host& host) {
 // and premultiplied images, under clips, transforms and layers; a numeric probe checks two textures, the host
 // sampler's addressing, tint, straight alpha and size(). Lifetime, batching, registration and rejection are explicit.
 void texture_fill_fixtures(Host& host) {
-    using namespace tessera;
+    using namespace kumihimo;
     const auto vertex = shader("primitive.vertex.spv"), fragment = shader("primitive.fragment.spv"),
                image = shader("primitive.image.spv"), batch = shader("primitive.batch.spv");
     const auto artifact = shader("procedural.texture.spv");
@@ -2289,7 +2291,7 @@ void texture_fill_fixtures(Host& host) {
 // Offscreen layers against the scalar reference: group opacity over overlapping content, nested layers under
 // fractional clips and transforms, images and glyph atlas pages inside layers, and surface retirement.
 void layer_fixtures(Host& host) {
-    using namespace tessera;
+    using namespace kumihimo;
     struct Rasterizer : GlyphRasterizer {
         std::uint64_t face_revision(FontId) const override { return 1; }
         Result<GlyphBitmap> rasterize(const GlyphRasterRequest&) override {
@@ -2480,15 +2482,15 @@ void custom_shape_fixtures(Host& host) {
                image = shader("primitive.image.spv"), batch = shader("primitive.batch.spv");
     const auto ellipse = shader("shape.ellipse.spv"), rounded = shader("shape.rounded.spv"),
                probe = shader("shape.probe.spv"), procedural = shader("procedural.solid.spv");
-    using Kind = tessera::ProceduralValueKind;
-    using tessera::ShaderProfile;
+    using Kind = kumihimo::ProceduralValueKind;
+    using kumihimo::ShaderProfile;
     const auto ellipse_kinds = parameters("shape.ellipse.parameters.json"),
                rounded_kinds = parameters("shape.rounded.parameters.json"),
                probe_kinds = parameters("shape.probe.parameters.json");
-    check(ellipse_kinds == tessera::ShaderParameters{ShaderProfile::sdf_v1} &&
-              rounded_kinds == tessera::ShaderParameters{ShaderProfile::sdf_v1, {{"radius", Kind::number}}} &&
-              probe_kinds == tessera::ShaderParameters{ShaderProfile::sdf_v1,
-                                                       {{"extent", Kind::number}, {"expected", Kind::point}}},
+    check(ellipse_kinds == kumihimo::ShaderParameters{ShaderProfile::sdf_v1} &&
+              rounded_kinds == kumihimo::ShaderParameters{ShaderProfile::sdf_v1, {{"radius", Kind::number}}} &&
+              probe_kinds == kumihimo::ShaderParameters{ShaderProfile::sdf_v1,
+                                                        {{"extent", Kind::number}, {"expected", Kind::point}}},
           "Shape manifests reflect the declared Parameters structs, including an empty one");
     const auto max_difference = [](const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
         check(a.size() == b.size(), "Custom shape comparison sizes differ");
@@ -2496,24 +2498,24 @@ void custom_shape_fixtures(Host& host) {
         for (std::size_t i = 0; i < a.size(); ++i) result = std::max(result, std::abs(int(a[i]) - int(b[i])));
         return result;
     };
-    const tessera::Color blue{.1f, .4f, .8f, 1}, translucent{.2f, .6f, .4f, .75f}, red{1, 0, 0, 1};
+    const kumihimo::Color blue{.1f, .4f, .8f, 1}, translucent{.2f, .6f, .4f, .75f}, red{1, 0, 0, 1};
     // The custom version keeps the paint and coverage mode but declares a plain rectangle fallback,
     // so drawing the fallback instead of the shader would fail the comparison.
-    const auto custom = [](tessera::DrawRect rect) {
-        if (rect.shape == tessera::FillShape::ellipse)
-            rect.custom_shape = tessera::CustomShape{"test.ellipse"};
+    const auto custom = [](kumihimo::DrawRect rect) {
+        if (rect.shape == kumihimo::FillShape::ellipse)
+            rect.custom_shape = kumihimo::CustomShape{"test.ellipse"};
         else
-            rect.custom_shape = tessera::CustomShape{"test.rounded", {rect.corner_radius}};
-        rect.shape = tessera::FillShape::rectangle;
+            rect.custom_shape = kumihimo::CustomShape{"test.rounded", {rect.corner_radius}};
+        rect.shape = kumihimo::FillShape::rectangle;
         rect.corner_radius = 0;
         return rect;
     };
-    using tessera::FillShape;
-    const tessera::LinearGradient diagonal{{0, 0}, {1, 1}, blue, translucent};
-    tessera::LinearGradient banded{{0, .2f}, {1, .8f}, {}, {}, {{0, red}, {.4f, translucent}, {1, blue}}};
-    tessera::RadialGradient glow{{.3f, .4f}, {.6f, .8f}, {}, {}, {{0, {1, 1, 1, 1}}, {.5f, translucent}, {1, blue}}};
-    const tessera::RadialGradient spot{{.5f, .5f}, {.5f, .5f}, red, {0, 0, 1, .25f}};
-    const std::vector<tessera::DrawRect> shapes{
+    using kumihimo::FillShape;
+    const kumihimo::LinearGradient diagonal{{0, 0}, {1, 1}, blue, translucent};
+    kumihimo::LinearGradient banded{{0, .2f}, {1, .8f}, {}, {}, {{0, red}, {.4f, translucent}, {1, blue}}};
+    kumihimo::RadialGradient glow{{.3f, .4f}, {.6f, .8f}, {}, {}, {{0, {1, 1, 1, 1}}, {.5f, translucent}, {1, blue}}};
+    const kumihimo::RadialGradient spot{{.5f, .5f}, {.5f, .5f}, red, {0, 0, 1, .25f}};
+    const std::vector<kumihimo::DrawRect> shapes{
         {{{2.137f, 2.137f}, {12.71f, 8.71f}}, translucent, 0, {}, FillShape::ellipse, false},
         {{{17.137f, 2.137f}, {12.71f, 8.71f}}, translucent, 0, {}, FillShape::ellipse, true},
         {{{2.5f, 13.25f}, {11.5f, 7.75f}}, blue, 4, {}, FillShape::rectangle, true},
@@ -2522,29 +2524,29 @@ void custom_shape_fixtures(Host& host) {
         {{{2.25f, 23.5f}, {10.5f, 6.25f}}, {}, 3, banded, FillShape::rectangle, true},
         {{{24.125f, 12.5f}, {6.5f, 9.5f}}, {}, 0, glow, FillShape::ellipse, false},
         {{{13.5f, 25.25f}, {6.75f, 5.5f}}, {}, 0, spot, FillShape::ellipse, true}};
-    tessera::UiDrawList builtin_list{{tessera::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}}}};
-    tessera::UiDrawList custom_list = builtin_list;
+    kumihimo::UiDrawList builtin_list{{kumihimo::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}}}};
+    kumihimo::UiDrawList custom_list = builtin_list;
     for (const auto& rect : shapes) {
         builtin_list.commands.push_back(rect);
         custom_list.commands.push_back(custom(rect));
     }
     // Clipped/transformed coverage.
-    const tessera::DrawRect turned{{{0, 0}, {9.71f, 6.71f}}, translucent, 0, {}, FillShape::ellipse, true};
+    const kumihimo::DrawRect turned{{{0, 0}, {9.71f, 6.71f}}, translucent, 0, {}, FillShape::ellipse, true};
     for (auto* list : {&builtin_list, &custom_list}) {
-        list->commands.push_back(tessera::PushClip{{{1.125f, 16.125f}, {29.75f, 14.75f}}});
-        list->commands.push_back(tessera::PushTransform{{0, 1, -1, .25f, 28.137f, 19.137f}});
-        list->commands.push_back(list == &builtin_list ? tessera::DrawCommand{turned}
-                                                       : tessera::DrawCommand{custom(turned)});
-        list->commands.push_back(tessera::PopTransform{});
-        list->commands.push_back(tessera::PopClip{});
+        list->commands.push_back(kumihimo::PushClip{{{1.125f, 16.125f}, {29.75f, 14.75f}}});
+        list->commands.push_back(kumihimo::PushTransform{{0, 1, -1, .25f, 28.137f, 19.137f}});
+        list->commands.push_back(list == &builtin_list ? kumihimo::DrawCommand{turned}
+                                                       : kumihimo::DrawCommand{custom(turned)});
+        list->commands.push_back(kumihimo::PopTransform{});
+        list->commands.push_back(kumihimo::PopClip{});
     }
     const std::uint64_t custom_count = shapes.size() + 1;
 
     for (bool batched : {false, true}) {
-        tessera::VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB,
-                                       vertex,        fragment,    image,     1};
+        kumihimo::VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB,
+                                        vertex,        fragment,    image,     1};
         if (batched) context.batch_vertex_spirv = batch;
-        tessera::VulkanRenderer gpu(context);
+        kumihimo::VulkanRenderer gpu(context);
         const char* path = batched ? "batch" : "reference";
         // Registration failures are diagnostics, not exceptions, and register nothing.
         check(has(gpu.register_custom_shape({"", ellipse, ellipse_kinds}), "invalid_identifier", "/shader"),
@@ -2563,7 +2565,7 @@ void custom_shape_fixtures(Host& host) {
         check(has(gpu.register_custom_shape({"test.ellipse", ellipse, unknown}), "unknown_value",
                   "/declaration/parameters/0/kind"),
               "Unknown parameter kinds must be rejected");
-        tessera::ShaderParameters too_many{ShaderProfile::sdf_v1};
+        kumihimo::ShaderParameters too_many{ShaderProfile::sdf_v1};
         for (int i = 0; i < 17; ++i) too_many.parameters.push_back({"p" + std::to_string(i), Kind::number});
         check(has(gpu.register_custom_shape({"test.ellipse", ellipse, too_many}), "parameter_limit",
                   "/declaration/parameters"),
@@ -2586,9 +2588,9 @@ void custom_shape_fixtures(Host& host) {
 
         std::uint64_t frame = 1;
         for (float scale : {1.0f, 1.25f, 1.5f, 2.0f}) {
-            const auto extent = *tessera::capture_extent({32, 32}, scale).value;
+            const auto extent = *kumihimo::capture_extent({32, 32}, scale).value;
             host.resize({extent.width, extent.height});
-            const auto render = [&](const tessera::UiDrawList& list, const std::string& name) {
+            const auto render = [&](const kumihimo::UiDrawList& list, const std::string& name) {
                 host.begin(gpu);
                 const auto diagnostics = gpu.submit({frame, {32, 32}, scale}, list);
                 check(diagnostics.empty(), ("Custom shape scene rejected: " + name).c_str());
@@ -2607,8 +2609,8 @@ void custom_shape_fixtures(Host& host) {
 
             // ABI probe over opaque black: red where x < 5.5 + time and y < size.y * 0.5, and
             // nothing unless the shader receives this device scale.
-            tessera::DrawRect probed{{{4, 4}, {16, 8}}, red};
-            probed.custom_shape = tessera::CustomShape{"test.probe", {5.5f, tessera::Point{scale, .5f}}, 2.25f};
+            kumihimo::DrawRect probed{{{4, 4}, {16, 8}}, red};
+            probed.custom_shape = kumihimo::CustomShape{"test.probe", {5.5f, kumihimo::Point{scale, .5f}}, 2.25f};
             const auto probe_pixels = render({{probed}}, "probe");
             for (const float x : {1.f, 6.f, 9.f, 14.f})
                 for (const float y : {1.f, 2.5f, 5.5f, 7.f}) {
@@ -2622,9 +2624,9 @@ void custom_shape_fixtures(Host& host) {
                 }
 
             // Unregistered shapes draw the declared built-in shape and report it.
-            tessera::DrawRect missing{{{4, 4}, {16, 8}}, translucent, 3, {}, FillShape::ellipse, true};
+            kumihimo::DrawRect missing{{{4, 4}, {16, 8}}, translucent, 3, {}, FillShape::ellipse, true};
             const auto plain = render({{missing}}, "fallback-expected");
-            missing.custom_shape = tessera::CustomShape{"test.missing"};
+            missing.custom_shape = kumihimo::CustomShape{"test.missing"};
             const auto fallback = render({{missing}}, "fallback");
             check(gpu.submission_stats().custom_shape_fallbacks == 1 && gpu.submission_stats().custom_shapes == 0,
                   "Unregistered shapes must be reported as fallbacks");
@@ -2633,7 +2635,7 @@ void custom_shape_fixtures(Host& host) {
             missing.gradient = banded;
             missing.custom_shape.reset();
             const auto gradient_plain = render({{missing}}, "gradient-fallback-expected");
-            missing.custom_shape = tessera::CustomShape{"test.missing"};
+            missing.custom_shape = kumihimo::CustomShape{"test.missing"};
             check(max_difference(render({{missing}}, "gradient-fallback"), gradient_plain) == 0,
                   "Gradient fallback must draw the declared gradient in the built-in shape");
         }
@@ -2642,8 +2644,8 @@ void custom_shape_fixtures(Host& host) {
         host.resize({32, 32});
         host.begin(gpu);
         const auto pending = gpu.pending_uploads();
-        tessera::DrawRect wrong{{{0, 0}, {8, 8}}, red};
-        wrong.custom_shape = tessera::CustomShape{"test.rounded", {tessera::Point{1, 1}}};
+        kumihimo::DrawRect wrong{{{0, 0}, {8, 8}}, red};
+        wrong.custom_shape = kumihimo::CustomShape{"test.rounded", {kumihimo::Point{1, 1}}};
         const auto kind_errors = gpu.submit({frame, {32, 32}, 1}, {{wrong}});
         check(has(kind_errors, "shape_parameter_mismatch", "/commands/0/custom_shape/parameters/0") &&
                   kind_errors.front().message == "Parameter radius takes a number." && gpu.pending_uploads() == pending,
@@ -2653,7 +2655,7 @@ void custom_shape_fixtures(Host& host) {
                   "/commands/0/custom_shape/parameters"),
               "Parameter count mismatch must reject");
         wrong.custom_shape->parameters = {2.f};
-        wrong.procedural = tessera::ProceduralFill{"test.solid", {blue}};
+        wrong.procedural = kumihimo::ProceduralFill{"test.solid", {blue}};
         check(has(gpu.submit({frame, {32, 32}, 1}, {{wrong}}), "unsupported_combination", "/commands/0/custom_shape"),
               "Custom shapes cannot be combined with procedural fills in sdf-v1");
         wrong.procedural.reset();
@@ -2662,7 +2664,7 @@ void custom_shape_fixtures(Host& host) {
               "Draw-list validation must reject malformed identities");
         // Retirement: an in-flight shape cannot be replaced or unregistered.
         wrong.custom_shape->shader = "test.rounded";
-        const tessera::UiDrawList adjacent{{wrong, wrong, wrong}};
+        const kumihimo::UiDrawList adjacent{{wrong, wrong, wrong}};
         check(gpu.submit({frame, {32, 32}, 1}, adjacent).empty(), "Custom shape submission rejected");
         check(gpu.submission_stats().draw_calls == (batched ? 1u : 3u),
               "Adjacent custom shapes with one shader must batch like solid fills");
@@ -2685,7 +2687,7 @@ void custom_shape_fixtures(Host& host) {
 // with its own render pass recorded before the UI in the same submission. The UI samples it through an ordinary
 // external_texture slot under an overlay, and must match the CPU reference given the producer's texels.
 void external_texture_fixtures(Host& host) {
-    using namespace tessera;
+    using namespace kumihimo;
     UiDocument document;
     UiNode view;
     view.id = "view";
@@ -2891,8 +2893,8 @@ void external_texture_fixtures(Host& host) {
     check(gpu.unbind_image({handle}).empty(), "Final producer image unbinds");
     std::cout << "External texture producer frames passed at four scales (RGBA8 sRGB, tolerance 2/255).\n";
 }
-#ifdef TESSERA_UI_FIXTURES
-template<class T> T ui_take(tessera::Result<T> result) {
+#ifdef KUMIHIMO_UI_FIXTURES
+template<class T> T ui_take(kumihimo::Result<T> result) {
     if (!result) {
         std::string message;
         for (const auto& error : result.diagnostics)
@@ -2901,8 +2903,8 @@ template<class T> T ui_take(tessera::Result<T> result) {
     }
     return std::move(*result.value);
 }
-std::vector<std::uint8_t> ui_boundary_mask(const tessera::UiDrawList& list, tessera::CaptureExtent extent, float scale,
-                                           unsigned subpixel_bits) {
+std::vector<std::uint8_t> ui_boundary_mask(const kumihimo::UiDrawList& list, kumihimo::CaptureExtent extent,
+                                           float scale, unsigned subpixel_bits) {
     check(subpixel_bits >= 4 && subpixel_bits <= 32, "UI comparison requires declared raster subpixel precision");
     const double epsilon = std::ldexp(1.0, -static_cast<int>(subpixel_bits));
     std::vector<std::uint8_t> mask(std::size_t(extent.width) * extent.height);
@@ -2911,7 +2913,7 @@ std::vector<std::uint8_t> ui_boundary_mask(const tessera::UiDrawList& list, tess
     };
     Clip clip{0, 0, double(extent.width), double(extent.height)};
     std::vector<Clip> clips;
-    const auto mark = [&](tessera::Rect rect) {
+    const auto mark = [&](kumihimo::Rect rect) {
         const double left = double(rect.origin.x) * scale, top = double(rect.origin.y) * scale;
         const double right = (double(rect.origin.x) + rect.size.width) * scale;
         const double bottom = (double(rect.origin.y) + rect.size.height) * scale;
@@ -2934,7 +2936,7 @@ std::vector<std::uint8_t> ui_boundary_mask(const tessera::UiDrawList& list, tess
     // rounded box (CPU in double, GPU in float). Centers within `tolerance` device pixels of that
     // boundary can round either way; straight edges remain covered by `mark`.
     const double tolerance = std::max(epsilon, std::ldexp(1.0, -10));
-    const auto mark_rounded = [&](tessera::Rect rect, double radius) {
+    const auto mark_rounded = [&](kumihimo::Rect rect, double radius) {
         const double w = rect.size.width, h = rect.size.height, r = std::min(radius, std::min(w, h) * 0.5);
         if (r <= 0 || w <= 0 || h <= 0) return;
         const double left = double(rect.origin.x) * scale, top = double(rect.origin.y) * scale;
@@ -2955,29 +2957,29 @@ std::vector<std::uint8_t> ui_boundary_mask(const tessera::UiDrawList& list, tess
             }
     };
     for (const auto& command : list.commands) {
-        if (const auto* pushed = std::get_if<tessera::PushClip>(&command)) {
+        if (const auto* pushed = std::get_if<kumihimo::PushClip>(&command)) {
             clips.push_back(clip);
             clip = {std::max(clip.left, double(pushed->rect.origin.x) * scale),
                     std::max(clip.top, double(pushed->rect.origin.y) * scale),
                     std::min(clip.right, (double(pushed->rect.origin.x) + pushed->rect.size.width) * scale),
                     std::min(clip.bottom, (double(pushed->rect.origin.y) + pushed->rect.size.height) * scale)};
-        } else if (std::holds_alternative<tessera::PopClip>(command)) {
+        } else if (std::holds_alternative<kumihimo::PopClip>(command)) {
             check(!clips.empty(), "Unbalanced UI comparison clips");
             clip = clips.back();
             clips.pop_back();
-        } else if (const auto* image = std::get_if<tessera::DrawImage>(&command))
+        } else if (const auto* image = std::get_if<kumihimo::DrawImage>(&command))
             mark(image->rect);
-        else if (const auto* rect = std::get_if<tessera::DrawRect>(&command)) {
-            check(rect->shape == tessera::FillShape::rectangle && !rect->antialias && !rect->procedural &&
+        else if (const auto* rect = std::get_if<kumihimo::DrawRect>(&command)) {
+            check(rect->shape == kumihimo::FillShape::rectangle && !rect->antialias && !rect->procedural &&
                       !rect->custom_shape,
                   "Extend the UI comparison oracle before adding ellipse, smooth, procedural or custom-shape fills");
             mark(rect->rect);
             mark_rounded(rect->rect, rect->corner_radius);
-        } else if (const auto* border = std::get_if<tessera::DrawBorder>(&command)) {
+        } else if (const auto* border = std::get_if<kumihimo::DrawBorder>(&command)) {
             mark(border->rect);
             mark_rounded(border->rect, border->corner_radius);
             const auto& w = border->widths;
-            const tessera::Rect inner{
+            const kumihimo::Rect inner{
                 {border->rect.origin.x + w.left, border->rect.origin.y + w.top},
                 {border->rect.size.width - w.left - w.right, border->rect.size.height - w.top - w.bottom}};
             if (inner.size.width > 0 && inner.size.height > 0) {
@@ -2992,50 +2994,51 @@ std::vector<std::uint8_t> ui_boundary_mask(const tessera::UiDrawList& list, tess
     return mask;
 }
 void latest_ui_fixtures(Host& host) {
-    const tessera::UiDrawList boundary_probe{{tessera::DrawRect{{{0.5f, 0}, {2, 4}}, {1, 1, 1, 1}}}};
+    const kumihimo::UiDrawList boundary_probe{{kumihimo::DrawRect{{{0.5f, 0}, {2, 4}}, {1, 1, 1, 1}}}};
     const auto probe = ui_boundary_mask(boundary_probe, {4, 4}, 1, 8);
     check(std::count(probe.begin(), probe.end(), 255) == 8 && probe[0] == 255 && probe[1] == 0 && probe[2] == 255,
           "UI boundary oracle must exclude only pixel centers on subpixel-ambiguous edges");
-    const auto separated = ui_boundary_mask({{tessera::DrawRect{{{0.51f, 0}, {2, 4}}, {1, 1, 1, 1}}}}, {4, 4}, 1, 8);
+    const auto separated = ui_boundary_mask({{kumihimo::DrawRect{{{0.51f, 0}, {2, 4}}, {1, 1, 1, 1}}}}, {4, 4}, 1, 8);
     check(std::count(separated.begin(), separated.end(), 255) == 0, "UI boundary oracle masks stable pixels");
     // Rounded geometry masks only pixel centers near its arcs. A 4x4 circle has none; a radius-5
     // corner centered at (5.5, 5.5) passes through pixel (2, 1)'s center (a 3-4-5 offset), while
     // pixel (2, 2) lies inside and (3, 3) deeper inside, away from the straight edges.
-    const auto circle = ui_boundary_mask({{tessera::DrawRect{{{0, 0}, {4, 4}}, {1, 1, 1, 1}, 2}}}, {4, 4}, 1, 8);
+    const auto circle = ui_boundary_mask({{kumihimo::DrawRect{{{0, 0}, {4, 4}}, {1, 1, 1, 1}, 2}}}, {4, 4}, 1, 8);
     check(std::count(circle.begin(), circle.end(), 255) == 0,
           "UI rounded oracle must keep pixel centers away from the arc");
-    const auto arc = ui_boundary_mask({{tessera::DrawRect{{{0.5f, 0.5f}, {20, 20}}, {1, 1, 1, 1}, 5}}}, {12, 12}, 1, 8);
+    const auto arc =
+        ui_boundary_mask({{kumihimo::DrawRect{{{0.5f, 0.5f}, {20, 20}}, {1, 1, 1, 1}, 5}}}, {12, 12}, 1, 8);
     check(arc[1 * 12 + 2] == 255 && arc[2 * 12 + 2] == 0 && arc[3 * 12 + 3] == 0,
           "UI rounded oracle must mask pixel centers on the arc only");
     VkPhysicalDeviceProperties properties;
     vkGetPhysicalDeviceProperties(host.physical, &properties);
     std::cout << "UI raster subpixel precision bits=" << properties.limits.subPixelPrecisionBits << '\n';
-    struct Rasterizer final : tessera::GlyphRasterizer {
-        std::uint64_t face_revision(tessera::FontId font) const override { return font.value == 0 ? 1 : 0; }
-        tessera::Result<tessera::GlyphBitmap> rasterize(const tessera::GlyphRasterRequest& request) override {
-            if (request.glyph == ' ') return {tessera::GlyphBitmap{}, {}};
+    struct Rasterizer final : kumihimo::GlyphRasterizer {
+        std::uint64_t face_revision(kumihimo::FontId font) const override { return font.value == 0 ? 1 : 0; }
+        kumihimo::Result<kumihimo::GlyphBitmap> rasterize(const kumihimo::GlyphRasterRequest& request) override {
+            if (request.glyph == ' ') return {kumihimo::GlyphBitmap{}, {}};
             const float em = request.pixel_size_64 / 64.f;
             const auto width = static_cast<std::uint32_t>(std::ceil(0.4f * em));
             const auto height = static_cast<std::uint32_t>(std::ceil(0.7f * em));
-            tessera::GlyphBitmap bitmap{width, height, static_cast<std::int32_t>(std::round(0.05f * em)),
-                                        static_cast<std::int32_t>(std::round(0.8f * em)),
-                                        std::vector<std::uint8_t>(width * height)};
-            const auto rows = tessera::detail::placeholder_glyph(request.glyph);
+            kumihimo::GlyphBitmap bitmap{width, height, static_cast<std::int32_t>(std::round(0.05f * em)),
+                                         static_cast<std::int32_t>(std::round(0.8f * em)),
+                                         std::vector<std::uint8_t>(width * height)};
+            const auto rows = kumihimo::detail::placeholder_glyph(request.glyph);
             for (std::uint32_t y = 0; y < height; ++y)
                 for (std::uint32_t x = 0; x < width; ++x)
                     bitmap.coverage[y * width + x] = rows[y * 7 / height] & (1u << (4 - x * 5 / width)) ? 255 : 0;
             return {std::move(bitmap), {}};
         }
     } rasterizer;
-    tessera::GlyphCache cache(rasterizer);
-    tessera::CpuFrameCapture cpu(&cache);
+    kumihimo::GlyphCache cache(rasterizer);
+    kumihimo::CpuFrameCapture cpu(&cache);
     const auto vertex = shader("primitive.vertex.spv"), fragment = shader("primitive.fragment.spv");
     const auto image = shader("primitive.image.spv"), batch = shader("primitive.batch.spv");
-    tessera::VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB,
-                                   vertex,        fragment,    image,     32};
-    tessera::VulkanRenderer reference(context);
+    kumihimo::VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB,
+                                    vertex,        fragment,    image,     32};
+    kumihimo::VulkanRenderer reference(context);
     context.batch_vertex_spirv = batch;
-    tessera::VulkanRenderer adjacent(context);
+    kumihimo::VulkanRenderer adjacent(context);
     VkSamplerCreateInfo sampler_info{};
     sampler_info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
     sampler_info.magFilter = sampler_info.minFilter = VK_FILTER_LINEAR;
@@ -3092,18 +3095,18 @@ void latest_ui_fixtures(Host& host) {
     };
     std::uint64_t reference_frame = 0, batch_frame = 0;
     std::size_t captures = 0;
-    const tessera::examples::FrameObserver observe = [&](std::string_view name, tessera::Size size,
-                                                         const tessera::UiDrawList& paint) {
+    const kumihimo::examples::FrameObserver observe = [&](std::string_view name, kumihimo::Size size,
+                                                          const kumihimo::UiDrawList& paint) {
         check(remaining.erase(std::string(name)) == 1, "Unexpected or repeated latest UI state");
-        tessera::UiDrawList source = paint;
-        source.commands.insert(source.commands.begin(), tessera::DrawRect{{{0, 0}, size}, {1, 1, 1, 1}});
+        kumihimo::UiDrawList source = paint;
+        source.commands.insert(source.commands.begin(), kumihimo::DrawRect{{{0, 0}, size}, {1, 1, 1, 1}});
         for (float scale : {1.f, 1.25f, 1.5f, 2.f}) {
-            const auto extent = ui_take(tessera::capture_extent(size, scale));
+            const auto extent = ui_take(kumihimo::capture_extent(size, scale));
             const auto expected = ui_take(cpu.capture({captures, size, scale, extent, &source}));
             check(expected == ui_take(cpu.capture({captures, size, scale, extent, &source})),
                   "Repeated latest UI CPU capture differs");
             const auto prefix = "ui-" + std::string(name) + "-" + std::to_string(static_cast<int>(scale * 100));
-            const auto atlas = ui_take(tessera::prepare_glyph_atlas(source, cache, scale, {1}));
+            const auto atlas = ui_take(kumihimo::prepare_glyph_atlas(source, cache, scale, {1}));
             const auto boundary =
                 ui_boundary_mask(atlas.draw_list, extent, scale, properties.limits.subPixelPrecisionBits);
             const auto boundary_count = std::count(boundary.begin(), boundary.end(), 255);
@@ -3117,7 +3120,7 @@ void latest_ui_fixtures(Host& host) {
                       "UI batch atlas binding failed");
             }
             host.resize({extent.width, extent.height});
-            auto render = [&](tessera::VulkanRenderer& renderer, std::uint64_t& frame, const char* suffix) {
+            auto render = [&](kumihimo::VulkanRenderer& renderer, std::uint64_t& frame, const char* suffix) {
                 host.begin(renderer);
                 const auto diagnostics = renderer.submit({++frame, size, scale}, atlas.draw_list);
                 for (const auto& error : diagnostics)
@@ -3183,7 +3186,7 @@ void latest_ui_fixtures(Host& host) {
             ++captures;
         }
     };
-    using namespace tessera::examples;
+    using namespace kumihimo::examples;
     check(run_viewport_toolbar(observe) == 0, "Viewport toolbar GPU regression failed");
     check(run_grid_inspector(observe) == 0, "Grid Inspector GPU regression failed");
     check(run_popup_tooltip(observe) == 0, "Popup/Tooltip GPU regression failed");
@@ -3199,16 +3202,16 @@ void latest_ui_fixtures(Host& host) {
 int main(int argc, char** argv) {
     try {
         const bool latest_ui = argc == 2 && std::string_view(argv[1]) == "--latest-ui";
-        check(argc == 1 || latest_ui, "Usage: tessera_vulkan_tests [--latest-ui]");
+        check(argc == 1 || latest_ui, "Usage: kumihimo_vulkan_tests [--latest-ui]");
         {
             Host host;
             host.initialize();
             host.make_texture();
             if (latest_ui) {
-#ifdef TESSERA_UI_FIXTURES
+#ifdef KUMIHIMO_UI_FIXTURES
                 latest_ui_fixtures(host);
 #else
-                throw std::runtime_error("--latest-ui requires TESSERA_BUILD_EXAMPLES=ON");
+                throw std::runtime_error("--latest-ui requires KUMIHIMO_BUILD_EXAMPLES=ON");
 #endif
             } else {
                 fixtures(host);
@@ -3223,7 +3226,7 @@ int main(int argc, char** argv) {
                 custom_shape_fixtures(host);
                 layer_fixtures(host);
                 external_texture_fixtures(host);
-#ifdef TESSERA_REAL_GLYPH_FIXTURES
+#ifdef KUMIHIMO_REAL_GLYPH_FIXTURES
                 real_glyph_fixtures(host);
                 real_runner_fixtures(host);
 #endif

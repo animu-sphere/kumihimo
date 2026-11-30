@@ -18,4 +18,4 @@ struct BlobShape : ICustomShape {
         return length(offset) - rim;
     }
 };
-TESSERA_CUSTOM_SHAPE(BlobShape)
+KUMIHIMO_CUSTOM_SHAPE(BlobShape)

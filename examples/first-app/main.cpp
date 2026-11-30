@@ -1,14 +1,14 @@
-#include <tessera/ui/authoring.hpp>
-#include <tessera/commands/execution.hpp>
-#include <tessera/input/focus.hpp>
-#include <tessera/inspection/inspection.hpp>
-#include <tessera/render/cpu_renderer.hpp>
-#include <tessera/render/paint.hpp>
+#include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/commands/execution.hpp>
+#include <kumihimo/input/focus.hpp>
+#include <kumihimo/inspection/inspection.hpp>
+#include <kumihimo/render/cpu_renderer.hpp>
+#include <kumihimo/render/paint.hpp>
 #include <iostream>
 #include <stdexcept>
 
-using namespace tessera;
-namespace ui = tessera::authoring;
+using namespace kumihimo;
+namespace ui = kumihimo::authoring;
 using namespace std::chrono_literals;
 
 namespace {

@@ -1,11 +1,11 @@
-#include <tessera/text/glyph_cache.hpp>
+#include <kumihimo/text/glyph_cache.hpp>
 #include "../check.hpp"
 #include <iostream>
 #include <limits>
 
-using tessera::test::check;
-using tessera::test::has;
-using namespace tessera;
+using kumihimo::test::check;
+using kumihimo::test::has;
+using namespace kumihimo;
 
 namespace {
 

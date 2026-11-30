@@ -1,5 +1,5 @@
-#include <tessera/commands/commands.hpp>
-#include <tessera/ui/property_metadata.hpp>
+#include <kumihimo/commands/commands.hpp>
+#include <kumihimo/ui/property_metadata.hpp>
 #include "../detail/checks.hpp"
 #include "../ui/json_detail.hpp"
 #include <algorithm>
@@ -9,7 +9,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 namespace detail {
 struct CommandRegistryData {
     std::uint64_t revision;
@@ -383,4 +383,4 @@ Result<CommandArguments> CommandSnapshot::normalize_results(std::string_view id,
     return normalize(data_->registry->descriptors.find(id)->second.results, values, "/result/values", nullptr);
 }
 
-} // namespace tessera
+} // namespace kumihimo

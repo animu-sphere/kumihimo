@@ -1,16 +1,16 @@
-#include <tessera/style/style_sheet.hpp>
-#include <tessera/style/style_transitions.hpp>
-#include <tessera/render/paint.hpp>
-#include <tessera/semantics/semantic_snapshot.hpp>
+#include <kumihimo/style/style_sheet.hpp>
+#include <kumihimo/style/style_transitions.hpp>
+#include <kumihimo/render/paint.hpp>
+#include <kumihimo/semantics/semantic_snapshot.hpp>
 #include "../check.hpp"
 #include <cmath>
 #include <iostream>
 #include <limits>
 #include <tuple>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 
 namespace {
 constexpr Color white{1, 1, 1, 1}, blue{.2f, .4f, .8f, 1}, clear{0, 0, 0, 0};

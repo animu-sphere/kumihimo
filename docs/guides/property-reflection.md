@@ -1,6 +1,6 @@
 # Generate an Inspector from a property schema
 
-Property reflection lets an application describe its object's editable properties once and have the Inspector generated from that description. [property_reflection.hpp](../../include/tessera/ui/property_reflection.hpp) has two parts that stay separate:
+Property reflection lets an application describe its object's editable properties once and have the Inspector generated from that description. [property_reflection.hpp](../../include/kumihimo/ui/property_reflection.hpp) has two parts that stay separate:
 
 - A `PropertySchema` is static: each `ReflectedProperty` names its stable ID, caption, section, editor, base command, range or choices, reset value and optional hint. Nothing in it depends on a generation.
 - `PropertyObservations` are one generation's values, keyed by property ID: the current value and, for numbers, the pending draft text.
@@ -10,7 +10,7 @@ Property reflection lets an application describe its object's editable propertie
 ## Declare the schema
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 
 const ui::PropertySchema schema = take(ui::PropertySchema::create(
     {{"general", "General"}, {"display", "Display"}},
@@ -90,4 +90,4 @@ The host still owns the object, the commands that change it, editing and parsing
 
 ## Limits
 
-The schema covers host object properties edited through these eleven editors. It does not describe Tessera's own node properties, which [property metadata](../architecture/ui-model.md#implemented-property-metadata) owns. There are no read-only or derived properties, mixed values across several selected objects, per-property reset or override indicators, member-pointer binding, inheritance or source origins of values, and no inspection or capability-manifest record of the schema; the [proposal](../proposals/property-reflection.md) keeps them. [Owner checks](../../tests/ui/property_reflection_tests.cpp) cover schema validation and actions, observation checks, pending and modified states, rejection and equality with hand-written widgets for every editor.
+The schema covers host object properties edited through these eleven editors. It does not describe Kumihimo's own node properties, which [property metadata](../architecture/ui-model.md#implemented-property-metadata) owns. There are no read-only or derived properties, mixed values across several selected objects, per-property reset or override indicators, member-pointer binding, inheritance or source origins of values, and no inspection or capability-manifest record of the schema; the [proposal](../proposals/property-reflection.md) keeps them. [Owner checks](../../tests/ui/property_reflection_tests.cpp) cover schema validation and actions, observation checks, pending and modified states, rejection and equality with hand-written widgets for every editor.

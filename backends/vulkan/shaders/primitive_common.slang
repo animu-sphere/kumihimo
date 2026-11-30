@@ -10,7 +10,7 @@ struct Primitive {
 [[vk::push_constant]] ConstantBuffer<Primitive> primitive;
 // Frame fill data: each gradient stop record is two slots (premultiplied linear-light color, then
 // its offset in x); procedural and custom-shape parameters occupy one slot per typed value (parameters.slang).
-[[vk::binding(0, 1)]] StructuredBuffer<float4> tesseraFillData;
+[[vk::binding(0, 1)]] StructuredBuffer<float4> kumihimoFillData;
 
 struct VertexOutput {
     float4 position : SV_Position;
@@ -77,13 +77,13 @@ float4 gradientStops(uint first, uint count, float t) {
     uint end = first + count, low = first, high = end;
     while (low < high) {
         uint middle = low + (high - low) / 2;
-        if (tesseraFillData[2 * middle + 1].x <= t) low = middle + 1;
+        if (kumihimoFillData[2 * middle + 1].x <= t) low = middle + 1;
         else high = middle;
     }
-    if (low == first) return tesseraFillData[2 * first];
-    if (low == end) return tesseraFillData[2 * (end - 1)];
-    float a = tesseraFillData[2 * (low - 1) + 1].x, b = tesseraFillData[2 * low + 1].x;
-    return lerp(tesseraFillData[2 * (low - 1)], tesseraFillData[2 * low], (t - a) / (b - a));
+    if (low == first) return kumihimoFillData[2 * first];
+    if (low == end) return kumihimoFillData[2 * (end - 1)];
+    float a = kumihimoFillData[2 * (low - 1) + 1].x, b = kumihimoFillData[2 * low + 1].x;
+    return lerp(kumihimoFillData[2 * (low - 1)], kumihimoFillData[2 * low], (t - a) / (b - a));
 }
 // Background fill coverage shared by built-in and procedural fills: hard or 4x4 sampled
 // rectangle/ellipse membership. Discards uncovered pixels and leaves input.local at the pixel center.

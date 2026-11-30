@@ -1,17 +1,17 @@
-#include <tessera/ui/authoring.hpp>
-#include <tessera/input/dock_drag.hpp>
-#include <tessera/input/split_pane.hpp>
-#include <tessera/semantics/semantics.hpp>
+#include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/input/dock_drag.hpp>
+#include <kumihimo/input/split_pane.hpp>
+#include <kumihimo/semantics/semantics.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 using namespace std::chrono_literals;
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 
 namespace {
 template<class T> T take(Result<T> result) {

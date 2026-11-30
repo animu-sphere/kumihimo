@@ -1,11 +1,11 @@
-#include <tessera/input/split_pane.hpp>
-#include <tessera/semantics/semantics.hpp>
-#include <tessera/ui/authoring.hpp>
+#include <kumihimo/input/split_pane.hpp>
+#include <kumihimo/semantics/semantics.hpp>
+#include <kumihimo/ui/authoring.hpp>
 #include "axis_adjustment.hpp"
 #include <algorithm>
 #include <cmath>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 float axis(Point point, FlexDirection direction) { return direction == FlexDirection::row ? point.x : point.y; }
 float extent(Size size, FlexDirection direction) { return direction == FlexDirection::row ? size.width : size.height; }
@@ -152,4 +152,4 @@ Result<SplitPaneDispatchResult> SplitPaneDispatcher::dispatch(const HitTestInput
     *this = std::move(candidate);
     return {result, {}};
 }
-} // namespace tessera
+} // namespace kumihimo

@@ -1,10 +1,10 @@
 #pragma once
 
-#include <tessera/render/paint.hpp>
+#include <kumihimo/render/paint.hpp>
 #include <functional>
 #include <string_view>
 
-namespace tessera::examples {
+namespace kumihimo::examples {
 
 // Observers borrow a settled example frame for the duration of the call.
 using FrameObserver = std::function<void(std::string_view, Size, const UiDrawList&)>;
@@ -17,4 +17,4 @@ int run_tree_list(const FrameObserver&);
 int run_menu_context(const FrameObserver&);
 int run_settings_starter(const FrameObserver&);
 
-} // namespace tessera::examples
+} // namespace kumihimo::examples

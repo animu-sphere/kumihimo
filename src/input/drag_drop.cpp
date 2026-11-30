@@ -1,11 +1,11 @@
-#include <tessera/input/drag_drop.hpp>
+#include <kumihimo/input/drag_drop.hpp>
 #include "../detail/drag_input.hpp"
 #include "../detail/targeting.hpp"
 #include <algorithm>
 #include <cmath>
 #include <set>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 bool finite(Point point) { return std::isfinite(point.x) && std::isfinite(point.y); }
@@ -306,4 +306,4 @@ Result<DragDropDispatchResult> DragDropDispatcher::dispatch(const HitTestInput& 
     return {result, {}};
 }
 
-} // namespace tessera
+} // namespace kumihimo

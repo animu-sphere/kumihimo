@@ -8,7 +8,7 @@
       {
         "type": "Text",
         "id": "headline",
-        "properties": {"text": "Hello Tessera"},
+        "properties": {"text": "Hello Kumihimo"},
         "extensions": {"path-finder:editor": {"label": "Heading"}}
       },
       {

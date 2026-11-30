@@ -5,8 +5,8 @@
 ## Compose the layers
 
 ```cpp
-namespace ui = tessera::authoring;
-using namespace tessera;
+namespace ui = kumihimo::authoring;
+using namespace kumihimo;
 
 auto viewport = ui::Stack({
     ui::Column({}, {.id = "scene",
@@ -31,8 +31,8 @@ The toolbar Row's `gap` arranges its buttons normally. A Stack's own gap/directi
 After the [core configure procedure](development.md#core-build-workflow), with examples enabled:
 
 ```powershell
-cmake --build build --config Debug --target tessera_viewport_toolbar --parallel 4 -- /nodeReuse:false
-& .\build\Debug\tessera_viewport_toolbar.exe
+cmake --build build --config Debug --target kumihimo_viewport_toolbar --parallel 4 -- /nodeReuse:false
+& .\build\Debug\kumihimo_viewport_toolbar.exe
 ctest --test-dir build -C Debug -R '^viewport_toolbar$' --output-on-failure --no-tests=error
 ```
 
@@ -44,4 +44,4 @@ The [window-free example](../../examples/viewport-toolbar/main.cpp) composes a s
 4. Resizes the logical viewport and verifies the toolbar's edge alignment and the ordinary reactive caption.
 5. Clicks uncovered scene content and verifies it remains interactive.
 
-The host registers action names, owns application state and executes requests through `CommandSnapshot`/`CommandExecutor`. Layout replacement refreshes pointer state and restores focus by author ID. This standalone entry point is a deterministic application smoke, not a native window or physical-input session. The optional [latest-UI Vulkan regression](development.md#latest-ui-gpu-regression) observes this same operation's initial, zoomed and resized paint. Geometry, selected CPU pixels, clip/hit agreement and Replay preservation are covered by the [owner checks](../architecture/layout.md#implemented-stack-placement); actual tested configurations belong to [support](https://github.com/animu-sphere/tessera/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#stack-evidence--2026-11-04).
+The host registers action names, owns application state and executes requests through `CommandSnapshot`/`CommandExecutor`. Layout replacement refreshes pointer state and restores focus by author ID. This standalone entry point is a deterministic application smoke, not a native window or physical-input session. The optional [latest-UI Vulkan regression](development.md#latest-ui-gpu-regression) observes this same operation's initial, zoomed and resized paint. Geometry, selected CPU pixels, clip/hit agreement and Replay preservation are covered by the [owner checks](../architecture/layout.md#implemented-stack-placement); actual tested configurations belong to [support](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#stack-evidence--2026-11-04).

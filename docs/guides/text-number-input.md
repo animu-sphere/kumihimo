@@ -5,7 +5,7 @@
 ## Compose an input
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 auto name = ui::TextInput("Name", item.name, "item.name", {.node = {.id = "name"}});
 auto scale = ui::NumberInput("Scale", item.scale_draft, "item.scale", {.node = {.id = "scale"}});
 ```
@@ -46,7 +46,7 @@ An invalid range (nonfinite bounds, minimum above maximum or a nonpositive step)
 
 ## Scrub with the pointer
 
-Include [number_drag.hpp](../../include/tessera/input/number_drag.hpp) and retain one `NumberDragDispatcher` for all number inputs. It adds a horizontal drag to NumberInputs and [VectorInput](vector-input.md) components without changing their parts or semantics.
+Include [number_drag.hpp](../../include/kumihimo/input/number_drag.hpp) and retain one `NumberDragDispatcher` for all number inputs. It adds a horizontal drag to NumberInputs and [VectorInput](vector-input.md) components without changing their parts or semantics.
 
 1. Dispatch it before ordinary pointer routing and refresh it at every accepted view. A primary press on an input's label, field or own padding returns `consumed` and `focus`: focus the input, as a click would. Step parts and other controls are not targets, so their presses keep their ordinary meaning.
 2. When a result reports `started`, parse the draft and record that value, with the input that `action` addresses, as the scrub's origin. An invalid draft cannot scrub: call `reset()` and report the rejection, leaving the draft as typed.
@@ -58,7 +58,7 @@ By default the press must travel 3 logical units horizontally before it scrubs, 
 ## Build and check
 
 ```powershell
-cmake --build build --config Debug --target tessera_edit_input_tests tessera_number_drag_tests tessera_inspector_hierarchy
+cmake --build build --config Debug --target kumihimo_edit_input_tests kumihimo_number_drag_tests kumihimo_inspector_hierarchy
 ctest --test-dir build -C Debug -R '^(edit_input|number_drag|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 

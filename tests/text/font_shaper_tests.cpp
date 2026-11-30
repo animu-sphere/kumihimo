@@ -1,5 +1,5 @@
-#include <tessera/fonts/font_shaper.hpp>
-#include <tessera/render/paint.hpp>
+#include <kumihimo/fonts/font_shaper.hpp>
+#include <kumihimo/render/paint.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <cmath>
@@ -10,18 +10,18 @@
 #include <string>
 #include <utility>
 
-using tessera::test::check;
-using tessera::test::has;
+using kumihimo::test::check;
+using kumihimo::test::has;
 
 namespace {
 
 // Expected glyph IDs, clusters, and font-unit advances were taken from the fixture fonts
 // independently of this shaper (fontTools 4.60.1 tables, uharfbuzz shaping with language "und").
-constexpr tessera::FontId latin{0};
-constexpr tessera::FontId japanese{1};
+constexpr kumihimo::FontId latin{0};
+constexpr kumihimo::FontId japanese{1};
 
 std::vector<std::byte> read_font(const char* name) {
-    std::ifstream file(std::string(TESSERA_FONT_DIR) + "/" + name, std::ios::binary);
+    std::ifstream file(std::string(KUMIHIMO_FONT_DIR) + "/" + name, std::ios::binary);
     check(file.good(), std::string("Missing font fixture ") + name);
     const std::vector<char> bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     std::vector<std::byte> data(bytes.size());
@@ -29,18 +29,18 @@ std::vector<std::byte> read_font(const char* name) {
     return data;
 }
 
-tessera::FontShaper fixture_shaper() {
-    tessera::FontShaper shaper;
+kumihimo::FontShaper fixture_shaper() {
+    kumihimo::FontShaper shaper;
     check(shaper.set_face(latin, read_font("NotoSans-Regular.ttf")).empty(), "Noto Sans rejected");
     check(shaper.set_face(japanese, read_font("NotoSansJP-Regular.otf")).empty(), "Noto Sans JP rejected");
     return shaper;
 }
 
 bool near(float actual, float expected) { return std::fabs(actual - expected) <= 1e-4f; }
-bool near(tessera::Point actual, tessera::Point expected) {
+bool near(kumihimo::Point actual, kumihimo::Point expected) {
     return near(actual.x, expected.x) && near(actual.y, expected.y);
 }
-bool near(const tessera::TextMetrics& actual, const tessera::TextMetrics& expected) {
+bool near(const kumihimo::TextMetrics& actual, const kumihimo::TextMetrics& expected) {
     return near(actual.size.width, expected.size.width) && near(actual.size.height, expected.size.height) &&
            near(actual.baseline, expected.baseline) && near(actual.line_height, expected.line_height) &&
            actual.lines == expected.lines;
@@ -52,8 +52,8 @@ struct Expected {
     float x;
 };
 
-tessera::GlyphRun shaped(tessera::FontShaper& shaper, std::string_view text, const tessera::TextStyle& style,
-                         std::size_t warnings = 0) {
+kumihimo::GlyphRun shaped(kumihimo::FontShaper& shaper, std::string_view text, const kumihimo::TextStyle& style,
+                          std::size_t warnings = 0) {
     auto run = shaper.shape(text, style);
     check(run && run.diagnostics.size() == warnings, "Valid text rejected or warned: " + std::string(text));
     const auto repeated = shaper.shape(text, style);
@@ -64,7 +64,7 @@ tessera::GlyphRun shaped(tessera::FontShaper& shaper, std::string_view text, con
     return std::move(*run.value);
 }
 
-void check_glyphs(const tessera::GlyphRun& run, std::initializer_list<Expected> expected, float y,
+void check_glyphs(const kumihimo::GlyphRun& run, std::initializer_list<Expected> expected, float y,
                   std::string_view what) {
     check(run.glyphs.size() == expected.size(), std::string(what) + ": glyph count differs");
     std::size_t i = 0;
@@ -75,11 +75,11 @@ void check_glyphs(const tessera::GlyphRun& run, std::initializer_list<Expected> 
     }
 }
 
-bool fonts_are(const tessera::GlyphRun&, std::size_t, tessera::FontId, tessera::FontId);
+bool fonts_are(const kumihimo::GlyphRun&, std::size_t, kumihimo::FontId, kumihimo::FontId);
 
 void family_alias_selection() {
     auto shaper = fixture_shaper();
-    constexpr tessera::FontId ui{20}, heading{21}, extra{3};
+    constexpr kumihimo::FontId ui{20}, heading{21}, extra{3};
     check(shaper.set_face(extra, read_font("NotoSansJP-Regular.otf")).empty(), "Extra face rejected");
     // Deliberately assign different fixture faces to weights to make selection observable;
     // these host declarations do not claim that the Japanese fixture is a bold Latin face.
@@ -89,7 +89,7 @@ void family_alias_selection() {
     check(shaper.find_alias("ui-sans") == ui && !shaper.find_alias("UI-SANS") && !shaper.find_alias("absent"),
           "Logical names must resolve exactly without implicit defaults");
     check(!shaper.has_face(ui) && shaper.face_revision(ui) == 0, "Alias must not masquerade as a raster face");
-    tessera::TextStyle style;
+    kumihimo::TextStyle style;
     style.font = ui;
     style.size = 20;
     auto expected_style = style;
@@ -121,7 +121,7 @@ void family_alias_selection() {
     check(missing_weighted && missing_weighted.value->glyphs.size() == 1 &&
               missing_weighted.value->glyphs.front().font == extra && missing_weighted.value->glyphs.front().id == 0 &&
               missing_weighted.diagnostics.size() == 1 &&
-              missing_weighted.diagnostics.front().severity == tessera::Severity::warning,
+              missing_weighted.diagnostics.front().severity == kumihimo::Severity::warning,
           "Fallback families must select the requested weight and retain one missing-glyph warning");
     style.weight = 400;
     const auto revision = shaper.face_revision(latin);
@@ -143,7 +143,7 @@ void family_alias_selection() {
               has(shaper.set_family(std::string("a\0b", 3), {{latin, 400}}), "invalid_font_name", "/name") &&
               has(shaper.set_family("\xff", {{latin, 400}}), "invalid_utf8", "/name"),
           "Invalid family names accepted");
-    check(has(shaper.set_family("Latin", std::vector<tessera::FontFamilyFace>(65, {latin, 400})), "out_of_range",
+    check(has(shaper.set_family("Latin", std::vector<kumihimo::FontFamilyFace>(65, {latin, 400})), "out_of_range",
               "/faces"),
           "Oversized family accepted");
     check(has(shaper.set_alias(ui, "ui-sans", {}), "out_of_range", "/families") &&
@@ -164,7 +164,7 @@ void family_alias_selection() {
     check(shaper.face_revision(latin) == revision && shaper.find_alias("ui-sans") == ui && !shaper.find_alias("body"),
           "Selection registration must preserve face revisions and stable logical names");
 
-    tessera::GlyphCache cache(shaper);
+    kumihimo::GlyphCache cache(shaper);
     const auto glyph = regular.glyphs.front();
     const auto bitmap = cache.get({glyph.font, glyph.id, 20 * 64});
     check(static_cast<bool>(bitmap), "Selected concrete face cannot rasterize");
@@ -204,20 +204,20 @@ void family_alias_selection() {
     auto moved = std::move(shaper);
     check(moved.find_alias("ui-sans") == ui && shaped(moved, "メ", style) == replaced,
           "Move lost family/alias bindings");
-    tessera::FontShaper default_alias;
+    kumihimo::FontShaper default_alias;
     check(default_alias.set_face(extra, read_font("NotoSans-Regular.ttf")).empty() &&
               default_alias.set_family("default", {{extra, 400}}).empty() &&
               default_alias.set_alias({0}, "body", {"default"}).empty(),
           "Default FontId alias rejected");
     style.font = {};
     const auto default_run = shaped(default_alias, "Hello", style);
-    check(default_run.font == tessera::FontId{} && default_run.glyphs.front().font == extra,
+    check(default_run.font == kumihimo::FontId{} && default_run.glyphs.front().font == extra,
           "Default logical font must select its concrete face");
 }
 
 void latin_shaping() {
     auto shaper = fixture_shaper();
-    tessera::TextStyle style; // Default FontId 0: Noto Sans, upem 1000, ascender 1069, descender -293.
+    kumihimo::TextStyle style; // Default FontId 0: Noto Sans, upem 1000, ascender 1069, descender -293.
     style.size = 20;
     const auto hello = shaped(shaper, "Hello", style);
     check(hello.font == latin && hello.size == 20, "Run identity differs");
@@ -248,7 +248,7 @@ void latin_shaping() {
 
 void japanese_shaping() {
     auto shaper = fixture_shaper();
-    tessera::TextStyle style; // Noto Sans JP: upem 1000, hhea ascender 1160, descender -288.
+    kumihimo::TextStyle style; // Noto Sans JP: upem 1000, hhea ascender 1160, descender -288.
     style.font = japanese;
     style.size = 20;
     const auto menu = shaped(shaper, "メニュー", style);
@@ -290,7 +290,7 @@ void japanese_shaping() {
 
 void missing_glyphs() {
     auto shaper = fixture_shaper();
-    tessera::TextStyle style;
+    kumihimo::TextStyle style;
     style.size = 20;
     // Noto Sans has no Katakana: the missing cluster keeps glyph 0 and its 600-unit advance.
     const auto run = shaper.shape("AVメ", style);
@@ -300,14 +300,14 @@ void missing_glyphs() {
           "Missing glyph differs");
     check(near(run.value->metrics.size.width, 35.98f), "Missing glyph width differs");
     check(run.diagnostics.size() == 1 && run.diagnostics[0].code == "missing_glyph" &&
-              run.diagnostics[0].severity == tessera::Severity::warning && run.diagnostics[0].path == "/text" &&
+              run.diagnostics[0].severity == kumihimo::Severity::warning && run.diagnostics[0].path == "/text" &&
               run.diagnostics[0].message.find("byte 2") != std::string::npos && !run.diagnostics[0].byte_offset,
           "Missing glyph warning differs");
     const auto measured = shaper.measure("AVメ", style);
     check(measured && measured.diagnostics == run.diagnostics, "Measurement must report missing glyphs");
 }
 
-bool fonts_are(const tessera::GlyphRun& run, std::size_t count, tessera::FontId first, tessera::FontId rest) {
+bool fonts_are(const kumihimo::GlyphRun& run, std::size_t count, kumihimo::FontId first, kumihimo::FontId rest) {
     for (std::size_t i = 0; i < run.glyphs.size(); ++i)
         if (run.glyphs[i].font != (i < count ? first : rest)) return false;
     return true;
@@ -315,7 +315,7 @@ bool fonts_are(const tessera::GlyphRun& run, std::size_t count, tessera::FontId 
 
 void fallback_stacks() {
     auto shaper = fixture_shaper();
-    tessera::TextStyle style; // Noto Sans line metrics, with Noto Sans JP for clusters it cannot map.
+    kumihimo::TextStyle style; // Noto Sans line metrics, with Noto Sans JP for clusters it cannot map.
     style.size = 20;
     check(shaper.set_fallback(latin, {japanese}).empty(), "Fallback stack rejected");
     const auto mixed = shaped(shaper, "Start スタート", style);
@@ -361,7 +361,7 @@ void fallback_stacks() {
           "Non-transitive stacks rejected");
     const auto direct = shaper.shape("メ", style);
     check(direct && direct.value->glyphs.size() == 1 && direct.value->glyphs[0].id == 0 &&
-              direct.value->glyphs[0].font == tessera::FontId{2},
+              direct.value->glyphs[0].font == kumihimo::FontId{2},
           "Fallback stacks must not chain");
 
     // Rejected stacks leave the previous one in place; an empty stack clears it.
@@ -370,7 +370,7 @@ void fallback_stacks() {
     check(has(shaper.set_fallback(latin, {latin}), "duplicate_font", "/fallback/0"), "Self fallback accepted");
     check(has(shaper.set_fallback(latin, {japanese, japanese}), "duplicate_font", "/fallback/1"),
           "Duplicate fallback accepted");
-    check(shaper.shape("メ", style).value->glyphs[0].font == tessera::FontId{2},
+    check(shaper.shape("メ", style).value->glyphs[0].font == kumihimo::FontId{2},
           "Rejected stack replaced the previous one");
     check(shaper.set_fallback(latin, {}).empty(), "Clearing rejected");
     check(shaper.shape("メ", style).value->glyphs[0].font == latin, "Cleared stack still used");
@@ -389,7 +389,7 @@ void faces_and_failures() {
     check(has(shaper.set_face(latin, garbage), "invalid_font", "/font"), "Non-font data accepted");
     check(has(shaper.set_face(latin, read_font("NotoSans-Regular.ttf"), 1), "invalid_font", "/font"),
           "Out-of-range face index accepted");
-    tessera::TextStyle style;
+    kumihimo::TextStyle style;
     style.size = 20;
     check(near(shaper.measure("Hello", style).value->size.width, 48.52f), "Rejected face replaced the previous one");
 
@@ -398,7 +398,7 @@ void faces_and_failures() {
     const auto replaced = shaper.measure("メ", style);
     check(replaced && replaced.diagnostics.empty() && near(replaced.value->size.width, 20), "Replacement not used");
 
-    tessera::FontShaper moved(std::move(shaper));
+    kumihimo::FontShaper moved(std::move(shaper));
     check(moved.has_face(latin) && moved.has_face(japanese) && !moved.has_face({7}), "Moved shaper lost faces");
     style.font = {7};
     check(has(moved.shape("x", style).diagnostics, "unknown_font", "/style/font"), "Unknown font accepted");
@@ -415,7 +415,7 @@ void faces_and_failures() {
 void wrapping() {
     auto shaper = fixture_shaper();
     check(shaper.set_fallback(latin, {japanese}).empty(), "Fallback stack rejected");
-    tessera::TextStyle style;
+    kumihimo::TextStyle style;
     style.size = 20;
     const std::string mixed = "Start スタート";
     const auto run = shaper.shape(mixed, style, {70.1f});
@@ -470,13 +470,13 @@ void wrapping() {
 void menu_line_breaks() {
     auto shaper = fixture_shaper();
     check(shaper.set_fallback(latin, {japanese}).empty(), "Fallback stack rejected");
-    tessera::TextStyle style;
+    kumihimo::TextStyle style;
     style.size = 20;
     // Each expected line is shaped independently: compare IDs, faces, source byte
     // clusters and positions as well as metrics. No predicate from the implementation
     // is used to decide the expected breaks.
     const auto expect = [&](std::string_view source, float width, std::initializer_list<std::string_view> lines) {
-        tessera::GlyphRun expected{style.font, style.size, {}, {}};
+        kumihimo::GlyphRun expected{style.font, style.size, {}, {}};
         std::uint32_t offset = 0;
         std::uint32_t row = 0;
         for (const auto line : lines) {
@@ -550,9 +550,9 @@ void menu_line_breaks() {
     expect("ffiABC", 20, {"ffi", "A", "B", "C"});
 }
 
-tessera::UiNode text(std::string content) {
-    tessera::UiNode result;
-    result.kind = tessera::NodeKind::text;
+kumihimo::UiNode text(std::string content) {
+    kumihimo::UiNode result;
+    result.kind = kumihimo::NodeKind::text;
     result.properties["text"] = std::move(content);
     return result;
 }
@@ -560,7 +560,7 @@ tessera::UiNode text(std::string content) {
 void layout_and_paint_agree(bool use_alias = false) {
     auto shaper = fixture_shaper();
     check(shaper.set_fallback(latin, {japanese}).empty(), "Fallback stack rejected");
-    tessera::FontId font = latin;
+    kumihimo::FontId font = latin;
     if (use_alias) {
         check(shaper.set_family("Latin", {{latin, 400}}).empty() &&
                   shaper.set_family("CJK", {{japanese, 400}}).empty() &&
@@ -568,25 +568,25 @@ void layout_and_paint_agree(bool use_alias = false) {
               "Layout alias rejected");
         font = *shaper.find_alias("ui-sans");
     }
-    tessera::UiDocument document;
+    kumihimo::UiDocument document;
     document.root.children = {text("Start スタート"), text("Quit\nメニュー")};
-    auto created = tessera::UiTree::create(document);
+    auto created = kumihimo::UiTree::create(document);
     check(static_cast<bool>(created), "Fixture tree rejected");
     const auto tree = std::move(*created.value);
-    std::vector<tessera::ResolvedStyle> styles(tree->size());
+    std::vector<kumihimo::ResolvedStyle> styles(tree->size());
     for (auto& style : styles) {
         style.text.size = 20;
         style.text.font = font;
     }
-    styles[0].align = tessera::Align::start; // Text boxes keep their measured width.
-    const auto layout = tessera::compute_layout({tree.get(), styles, {400, 300}, &shaper});
+    styles[0].align = kumihimo::Align::start; // Text boxes keep their measured width.
+    const auto layout = kumihimo::compute_layout({tree.get(), styles, {400, 300}, &shaper});
     check(static_cast<bool>(layout), "Layout rejected");
-    const auto paint = tessera::build_paint_list({tree.get(), styles, &*layout.value, &shaper});
+    const auto paint = kumihimo::build_paint_list({tree.get(), styles, &*layout.value, &shaper});
     check(paint && paint.diagnostics.empty(), "Paint rejected");
     std::size_t runs = 0;
     for (const auto& box : layout.value->boxes) {
         const auto& node = *tree->get(box.node);
-        if (node.kind != tessera::NodeKind::text) continue;
+        if (node.kind != kumihimo::NodeKind::text) continue;
         const auto& content = std::get<std::string>(node.properties.at("text"));
         const auto run = shaper.shape(content, styles[box.node.index].text);
         check(box.content_box().size == run.value->metrics.size, "Layout did not use the measured size");
@@ -594,7 +594,7 @@ void layout_and_paint_agree(bool use_alias = false) {
               "Fixture text must mix faces");
         bool painted = false;
         for (const auto& command : paint.value->commands) {
-            const auto* glyphs = std::get_if<tessera::DrawGlyphRun>(&command);
+            const auto* glyphs = std::get_if<kumihimo::DrawGlyphRun>(&command);
             painted = painted || (glyphs && glyphs->run == *run.value && glyphs->origin == box.content_box().origin);
         }
         check(painted, "Paint did not use the shaped run at the content origin");
@@ -603,26 +603,26 @@ void layout_and_paint_agree(bool use_alias = false) {
     check(runs == 2, "Expected two Text boxes");
 
     // A column's assigned width must affect height before the next sibling is positioned.
-    styles[0].align = tessera::Align::stretch;
+    styles[0].align = kumihimo::Align::stretch;
     styles[1].padding = {2, 3, 4, 5};
     styles[1].border = {1, 1, 1, 1};
-    const auto wrapped = tessera::compute_layout({tree.get(), styles, {80.1f, 300}, &shaper});
+    const auto wrapped = kumihimo::compute_layout({tree.get(), styles, {80.1f, 300}, &shaper});
     check(wrapped && near(wrapped.value->boxes[1].content_box().size.width, 70.1f) &&
               near(wrapped.value->boxes[1].content_box().size.height, 54.48f) &&
               near(wrapped.value->boxes[2].border_box.origin.y, 62.48f),
           "Wrapped height did not move the sibling");
-    const auto painted = tessera::build_paint_list({tree.get(), styles, &*wrapped.value, &shaper});
+    const auto painted = kumihimo::build_paint_list({tree.get(), styles, &*wrapped.value, &shaper});
     check(static_cast<bool>(painted), "Wrapped paint rejected");
     for (const auto& box : wrapped.value->boxes) {
         const auto& node = *tree->get(box.node);
-        if (node.kind != tessera::NodeKind::text) continue;
+        if (node.kind != kumihimo::NodeKind::text) continue;
         const auto expected = shaper.shape(std::get<std::string>(node.properties.at("text")),
                                            styles[box.node.index].text, {box.content_box().size.width});
         check(expected && near(box.content_box().size.height, expected.value->metrics.size.height),
               "Wrapped measurement height disagrees");
         bool found = false;
         for (const auto& command : painted.value->commands) {
-            const auto* draw = std::get_if<tessera::DrawGlyphRun>(&command);
+            const auto* draw = std::get_if<kumihimo::DrawGlyphRun>(&command);
             found = found || (draw && draw->origin == box.content_box().origin && draw->run == *expected.value);
         }
         check(found, "Wrapped paint must use the assigned content width and measured baselines");
@@ -631,26 +631,26 @@ void layout_and_paint_agree(bool use_alias = false) {
     // A kinsoku group can be wider than its assigned box. Its three visual lines
     // must still determine the next sibling's position and the emitted paint run.
     document.root.children = {text("あ（い）う"), text("Next")};
-    const auto grouped_tree = tessera::UiTree::create(document);
+    const auto grouped_tree = kumihimo::UiTree::create(document);
     check(static_cast<bool>(grouped_tree), "Grouped fixture tree rejected");
-    std::vector<tessera::ResolvedStyle> grouped_styles((*grouped_tree.value)->size());
+    std::vector<kumihimo::ResolvedStyle> grouped_styles((*grouped_tree.value)->size());
     for (auto& s : grouped_styles) {
         s.text.size = 20;
         s.text.font = font;
     }
     const auto grouped_layout =
-        tessera::compute_layout({grouped_tree.value->get(), grouped_styles, {40, 300}, &shaper});
+        kumihimo::compute_layout({grouped_tree.value->get(), grouped_styles, {40, 300}, &shaper});
     check(grouped_layout && near(grouped_layout.value->boxes[1].content_box().size.height, 81.72f) &&
               near(grouped_layout.value->boxes[2].border_box.origin.y, 81.72f),
           "Oversized kinsoku group height must place the sibling");
     const auto grouped_run = shaper.shape("あ（い）う", grouped_styles[1].text, {40.0f});
     check(grouped_run && near(grouped_run.value->metrics.size.width, 60), "Kinsoku group must overflow intact");
     const auto grouped_paint =
-        tessera::build_paint_list({grouped_tree.value->get(), grouped_styles, &*grouped_layout.value, &shaper});
+        kumihimo::build_paint_list({grouped_tree.value->get(), grouped_styles, &*grouped_layout.value, &shaper});
     check(static_cast<bool>(grouped_paint), "Grouped paint rejected");
     bool found_group = false;
     for (const auto& command : grouped_paint.value->commands) {
-        const auto* draw = std::get_if<tessera::DrawGlyphRun>(&command);
+        const auto* draw = std::get_if<kumihimo::DrawGlyphRun>(&command);
         found_group = found_group || (draw && draw->run == *grouped_run.value &&
                                       draw->origin == grouped_layout.value->boxes[1].content_box().origin);
     }

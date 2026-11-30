@@ -6,11 +6,11 @@
       "hidden": true,
       "cacheVariables": {
         "BUILD_TESTING": "ON",
-        "TESSERA_BUILD_TESTING": "ON",
-        "TESSERA_BUILD_EXAMPLES": "ON",
-        "TESSERA_BUILD_TOOLS": "ON",
-        "TESSERA_BUILD_VULKAN": "OFF",
-        "TESSERA_BUILD_FONTS": "OFF"
+        "KUMIHIMO_BUILD_TESTING": "ON",
+        "KUMIHIMO_BUILD_EXAMPLES": "ON",
+        "KUMIHIMO_BUILD_TOOLS": "ON",
+        "KUMIHIMO_BUILD_VULKAN": "OFF",
+        "KUMIHIMO_BUILD_FONTS": "OFF"
       }
     },
     {

@@ -1,4 +1,4 @@
-#include <tessera/input/scroll.hpp>
+#include <kumihimo/input/scroll.hpp>
 #include "../detail/checks.hpp"
 #include "../detail/targeting.hpp"
 #include <algorithm>
@@ -6,7 +6,7 @@
 #include <limits>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 // Moves one axis's offset by `delta` within [0, limit] and returns the part of `delta` left over.
@@ -109,4 +109,4 @@ Result<std::vector<ScrollUpdate>> scroll_into_view(const HitTestInput& input, No
     return {std::move(updates), {}};
 }
 
-} // namespace tessera
+} // namespace kumihimo

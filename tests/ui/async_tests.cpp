@@ -1,16 +1,16 @@
-#include <tessera/ui/async.hpp>
-#include <tessera/ui/component.hpp>
-#include <tessera/ui/keyed.hpp>
-#include <tessera/render/paint.hpp>
-#include <tessera/semantics/semantic_snapshot.hpp>
+#include <kumihimo/ui/async.hpp>
+#include <kumihimo/ui/component.hpp>
+#include <kumihimo/ui/keyed.hpp>
+#include <kumihimo/render/paint.hpp>
+#include <kumihimo/semantics/semantic_snapshot.hpp>
 #include "../check.hpp"
 #include <iostream>
 #include <limits>
 #include <thread>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 namespace {
 std::string text(const AsyncObservation& state) {
     return state.value ? std::get<std::string>(state.value->value) : "Loading";

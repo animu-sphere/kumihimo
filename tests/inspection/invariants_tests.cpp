@@ -1,11 +1,11 @@
-#include <tessera/inspection/invariants.hpp>
+#include <kumihimo/inspection/invariants.hpp>
 #include "../check.hpp"
 #include <iostream>
 #include <limits>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 
 namespace {
 constexpr std::string_view json = R"({"version":1,"root":{"type":"Box","id":"panel","children":[

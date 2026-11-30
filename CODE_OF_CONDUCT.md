@@ -1,6 +1,6 @@
 # Code of conduct
 
-Tessera contributors and maintainers should be able to participate without harassment. This applies to issues, pull requests, reviews, discussions, and project-related events or channels when representing the project.
+Kumihimo contributors and maintainers should be able to participate without harassment. This applies to issues, pull requests, reviews, discussions, and project-related events or channels when representing the project.
 
 ## Expectations
 

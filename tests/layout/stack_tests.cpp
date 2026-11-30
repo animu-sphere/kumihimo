@@ -1,14 +1,14 @@
-#include <tessera/input/pointer.hpp>
-#include <tessera/render/cpu_renderer.hpp>
-#include <tessera/render/paint.hpp>
+#include <kumihimo/input/pointer.hpp>
+#include <kumihimo/render/cpu_renderer.hpp>
+#include <kumihimo/render/paint.hpp>
 #include "../check.hpp"
 #include <array>
 #include <iostream>
 #include <limits>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 
 namespace {
 template<class T> T take(Result<T> result) {

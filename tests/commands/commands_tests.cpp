@@ -1,8 +1,8 @@
-#include <tessera/commands/commands.hpp>
-#include <tessera/commands/execution.hpp>
-#include <tessera/input/focus.hpp>
-#include <tessera/replay/replay_serialization.hpp>
-#include <tessera/style/style_sheet.hpp>
+#include <kumihimo/commands/commands.hpp>
+#include <kumihimo/commands/execution.hpp>
+#include <kumihimo/input/focus.hpp>
+#include <kumihimo/replay/replay_serialization.hpp>
+#include <kumihimo/style/style_sheet.hpp>
 #include "../check.hpp"
 #include <iostream>
 #include <limits>
@@ -11,10 +11,10 @@
 #include <thread>
 #include <type_traits>
 
-using namespace tessera;
+using namespace kumihimo;
 using namespace std::chrono_literals;
-using tessera::test::check;
-using tessera::test::has;
+using kumihimo::test::check;
+using kumihimo::test::has;
 
 namespace {
 CommandDescriptor descriptor() {

@@ -1,81 +1,81 @@
-#include <tessera/input/focus.hpp>
+#include <kumihimo/input/focus.hpp>
 #include "../check.hpp"
 #include <iostream>
 #include <memory>
 #include <utility>
 
-using tessera::test::check;
-using tessera::test::has;
+using kumihimo::test::check;
+using kumihimo::test::has;
 using namespace std::chrono_literals;
 
 namespace {
 
-tessera::UiNode item(std::string id, std::vector<tessera::UiNode> children = {}) {
-    tessera::UiNode result;
+kumihimo::UiNode item(std::string id, std::vector<kumihimo::UiNode> children = {}) {
+    kumihimo::UiNode result;
     result.id = std::move(id);
     result.properties["focusable"] = true;
     result.children = std::move(children);
     return result;
 }
-tessera::UiNode label(std::string id) {
-    tessera::UiNode result;
-    result.kind = tessera::NodeKind::text;
+kumihimo::UiNode label(std::string id) {
+    kumihimo::UiNode result;
+    result.kind = kumihimo::NodeKind::text;
     result.id = std::move(id);
     result.properties["text"] = std::string("label");
     return result;
 }
-tessera::UiNode button(std::string id, std::string action) {
+kumihimo::UiNode button(std::string id, std::string action) {
     auto result = item(id, {label(id + "-label")});
     result.events["activate"] = std::move(action);
     return result;
 }
-tessera::UiNode root(std::vector<tessera::UiNode> children) {
-    tessera::UiNode result;
+kumihimo::UiNode root(std::vector<kumihimo::UiNode> children) {
+    kumihimo::UiNode result;
     result.id = "root";
     result.children = std::move(children);
     return result;
 }
 
 struct Fixture {
-    std::unique_ptr<tessera::UiTree> tree;
-    std::vector<tessera::ResolvedStyle> styles;
-    tessera::PlaceholderTextShaper shaper;
-    tessera::LayoutResult layout;
-    tessera::FocusDispatcher focus;
+    std::unique_ptr<kumihimo::UiTree> tree;
+    std::vector<kumihimo::ResolvedStyle> styles;
+    kumihimo::PlaceholderTextShaper shaper;
+    kumihimo::LayoutResult layout;
+    kumihimo::FocusDispatcher focus;
     std::chrono::microseconds time{0};
 
-    explicit Fixture(tessera::UiNode node) {
-        tessera::UiDocument document;
+    explicit Fixture(kumihimo::UiNode node) {
+        kumihimo::UiDocument document;
         document.root = std::move(node);
-        auto created = tessera::UiTree::create(document, {{"start", "quit", "open", "back", "close"}});
+        auto created = kumihimo::UiTree::create(document, {{"start", "quit", "open", "back", "close"}});
         check(static_cast<bool>(created), "Fixture tree rejected");
         tree = std::move(*created.value);
         styles.resize(tree->size());
-        for (auto& style : styles) style.align = tessera::Align::start;
+        for (auto& style : styles) style.align = kumihimo::Align::start;
         compute();
     }
     void compute() {
-        auto result = tessera::compute_layout({tree.get(), styles, {100, 200}, &shaper});
+        auto result = kumihimo::compute_layout({tree.get(), styles, {100, 200}, &shaper});
         check(static_cast<bool>(result), "Fixture layout rejected");
         layout = std::move(*result.value);
     }
-    tessera::NodeHandle id(std::string_view author) const { return *tree->find(author); }
-    tessera::ResolvedStyle& style(std::string_view author) { return styles[id(author).index]; }
-    tessera::LayoutBox& box(std::string_view author) {
+    kumihimo::NodeHandle id(std::string_view author) const { return *tree->find(author); }
+    kumihimo::ResolvedStyle& style(std::string_view author) { return styles[id(author).index]; }
+    kumihimo::LayoutBox& box(std::string_view author) {
         for (auto& box : layout.boxes) {
             if (box.node == id(author)) return box;
         }
         throw std::runtime_error("Fixture box missing");
     }
-    tessera::HitTestInput input() const { return {tree.get(), styles, &layout}; }
+    kumihimo::HitTestInput input() const { return {tree.get(), styles, &layout}; }
     template<class Event>
-    tessera::FocusDispatchResult send(Event event, const tessera::HitTestInput* snapshot = nullptr) {
+    kumihimo::FocusDispatchResult send(Event event, const kumihimo::HitTestInput* snapshot = nullptr) {
         time += 1us;
         const auto result = focus.dispatch(snapshot ? *snapshot : input(), {time, std::move(event)});
         check(result && result.diagnostics.empty(), "Valid focus dispatch rejected");
         return *result.value;
     }
-    std::optional<tessera::NodeHandle> refresh(const tessera::HitTestInput* snapshot = nullptr) {
+    std::optional<kumihimo::NodeHandle> refresh(const kumihimo::HitTestInput* snapshot = nullptr) {
         const auto result = focus.refresh(snapshot ? *snapshot : input());
         check(result && result.diagnostics.empty(), "Valid focus refresh rejected");
         return result.value->focused;
@@ -93,34 +93,34 @@ void sequential_traversal_and_eligibility() {
     credits.properties.erase("focusable"); // Absence follows the descriptor default (false).
     Fixture f(root({button("start", "start"), std::move(options), std::move(credits), item("extras"),
                     item("group", {item("inner")}), button("quit", "quit")}));
-    f.style("extras").visibility = tessera::Visibility::hidden;
-    f.style("group").visibility = tessera::Visibility::hidden;
+    f.style("extras").visibility = kumihimo::Visibility::hidden;
+    f.style("group").visibility = kumihimo::Visibility::hidden;
     f.compute();
-    check(f.send(tessera::FocusNext{}).focused == f.id("start"), "First FocusNext must focus the first eligible node");
-    check(f.send(tessera::FocusNext{}).focused == f.id("inner"),
+    check(f.send(kumihimo::FocusNext{}).focused == f.id("start"), "First FocusNext must focus the first eligible node");
+    check(f.send(kumihimo::FocusNext{}).focused == f.id("inner"),
           "Traversal must skip disabled/non-focusable/hidden nodes but keep a visible child of a hidden parent");
-    check(f.send(tessera::FocusNext{}).focused == f.id("quit"), "FocusNext must follow tree preorder");
-    check(f.send(tessera::FocusNext{}).focused == f.id("start"), "FocusNext must wrap to the first node");
-    check(f.send(tessera::FocusPrevious{}).focused == f.id("quit"), "FocusPrevious must wrap to the last node");
-    check(f.send(tessera::FocusPrevious{}).focused == f.id("inner"), "FocusPrevious must reverse preorder");
+    check(f.send(kumihimo::FocusNext{}).focused == f.id("quit"), "FocusNext must follow tree preorder");
+    check(f.send(kumihimo::FocusNext{}).focused == f.id("start"), "FocusNext must wrap to the first node");
+    check(f.send(kumihimo::FocusPrevious{}).focused == f.id("quit"), "FocusPrevious must wrap to the last node");
+    check(f.send(kumihimo::FocusPrevious{}).focused == f.id("inner"), "FocusPrevious must reverse preorder");
 
     f.focus.reset();
-    check(f.send(tessera::FocusPrevious{}).focused == f.id("quit"), "First FocusPrevious must focus the last node");
-    f.style("group").display = tessera::Display::none;
+    check(f.send(kumihimo::FocusPrevious{}).focused == f.id("quit"), "First FocusPrevious must focus the last node");
+    f.style("group").display = kumihimo::Display::none;
     f.compute();
     f.set("start");
-    check(f.send(tessera::FocusNext{}).focused == f.id("quit"), "Display-none subtrees must be skipped");
+    check(f.send(kumihimo::FocusNext{}).focused == f.id("quit"), "Display-none subtrees must be skipped");
 
     Fixture nothing(root({}));
-    const auto result = nothing.send(tessera::FocusNext{});
-    check(!result.focused && result.actions.empty() && !nothing.send(tessera::Navigate{}).focused,
+    const auto result = nothing.send(kumihimo::FocusNext{});
+    check(!result.focused && result.actions.empty() && !nothing.send(kumihimo::Navigate{}).focused,
           "A snapshot without focusable nodes must succeed without focus");
 }
 
 // Boxes are placed directly; only border boxes matter for directional movement.
 void directional_navigation() {
     Fixture f(root({item("a"), item("b"), item("c"), item("d"), item("e"), item("f"), item("g")}));
-    const auto place = [&](std::string_view author, tessera::Rect rect) { f.box(author).border_box = rect; };
+    const auto place = [&](std::string_view author, kumihimo::Rect rect) { f.box(author).border_box = rect; };
     place("a", {{0, 0}, {20, 10}});
     place("b", {{30, 0}, {20, 10}});
     place("c", {{0, 20}, {20, 10}});
@@ -128,13 +128,13 @@ void directional_navigation() {
     place("e", {{0, 60}, {20, 10}}); // Far below c, aligned with it.
     place("f", {{25, 30}, {4, 4}});  // Touches c's bottom edge, unaligned with it.
     place("g", {{60, 0}, {20, 10}}); // Rightmost.
-    using tessera::Direction;
+    using kumihimo::Direction;
     const auto move = [&](std::string_view from, Direction direction) {
         f.set(from);
-        return f.send(tessera::Navigate{direction}).focused;
+        return f.send(kumihimo::Navigate{direction}).focused;
     };
     f.focus.reset();
-    check(f.send(tessera::Navigate{Direction::up}).focused == f.id("a"),
+    check(f.send(kumihimo::Navigate{Direction::up}).focused == f.id("a"),
           "Navigate without focus must focus the first node");
     check(move("a", Direction::right) == f.id("b") && move("a", Direction::down) == f.id("c"),
           "Grid moves must reach the adjacent aligned box");
@@ -143,7 +143,7 @@ void directional_navigation() {
     check(move("g", Direction::right) == f.id("g"), "No candidate must keep focus without wrapping");
     check(move("c", Direction::down) == f.id("e"), "An aligned box must win over a nearer unaligned box");
     check(move("b", Direction::left) == f.id("a"), "Nearer unaligned boxes must lose to an aligned one");
-    f.style("e").visibility = tessera::Visibility::hidden;
+    f.style("e").visibility = kumihimo::Visibility::hidden;
     f.box("e").visible = false;
     check(move("c", Direction::down) == f.id("f"), "A touching unaligned box must be reachable");
     place("f", {{0, 25}, {4, 10}});
@@ -155,7 +155,7 @@ void directional_navigation() {
     place("d", {{0, 40}, {20, 10}});
     check(move("a", Direction::down) == f.id("c"), "The nearest aligned edge must win");
     check(move("c", Direction::down) == f.id("b") &&
-              f.send(tessera::Navigate{Direction::down, true}).focused == f.id("b"),
+              f.send(kumihimo::Navigate{Direction::down, true}).focused == f.id("b"),
           "Equal boxes must tie-break by preorder; repeat must not change selection");
 }
 
@@ -168,36 +168,36 @@ void activation_and_cancel() {
     auto top = root({std::move(start), button("quit", "quit"), std::move(open), item("info")});
     top.events["cancel"] = "back";
     Fixture f(std::move(top));
-    using Requests = std::vector<tessera::ActionRequest>;
-    check(f.send(tessera::Activate{}).actions.empty(), "Activate without focus must not request an action");
-    check(f.send(tessera::Cancel{}).actions == Requests{{"cancel", "back", f.id("root")}},
+    using Requests = std::vector<kumihimo::ActionRequest>;
+    check(f.send(kumihimo::Activate{}).actions.empty(), "Activate without focus must not request an action");
+    check(f.send(kumihimo::Cancel{}).actions == Requests{{"cancel", "back", f.id("root")}},
           "Cancel without focus must use the root binding");
-    check(f.send(tessera::FocusNext{}).focused == f.id("start"), "Focus fixture order differs");
-    const auto activated = f.send(tessera::Activate{});
+    check(f.send(kumihimo::FocusNext{}).focused == f.id("start"), "Focus fixture order differs");
+    const auto activated = f.send(kumihimo::Activate{});
     check(activated.actions == Requests{{"activate", "start", f.id("start")}} && activated.focused == f.id("start"),
           "Activate must request the focused binding without moving focus");
 
     // The pointer path produces the same request for the same button.
-    tessera::PointerDispatcher pointer;
+    kumihimo::PointerDispatcher pointer;
     const auto point = f.box("start").content_box().origin;
-    pointer.dispatch(f.input(), {1us, tessera::PointerDown{{1}, point}});
-    const auto click = pointer.dispatch(f.input(), {2us, tessera::PointerUp{{1}, point}});
+    pointer.dispatch(f.input(), {1us, kumihimo::PointerDown{{1}, point}});
+    const auto click = pointer.dispatch(f.input(), {2us, kumihimo::PointerUp{{1}, point}});
     check(click && click.value->actions == activated.actions, "Focus activation must equal pointer activation");
 
-    check(f.send(tessera::Cancel{}).actions == Requests{{"cancel", "close", f.id("start")}},
+    check(f.send(kumihimo::Cancel{}).actions == Requests{{"cancel", "close", f.id("start")}},
           "Cancel must prefer the focused node's own binding");
     f.set("open-label");
-    check(f.send(tessera::Activate{}).actions == Requests{{"activate", "open", f.id("open")}},
+    check(f.send(kumihimo::Activate{}).actions == Requests{{"activate", "open", f.id("open")}},
           "A focused label must activate its nearest eligible binding owner");
     f.set("info");
-    check(f.send(tessera::Activate{}).actions.empty(), "A focused node without a binding must not activate");
-    check(f.send(tessera::Cancel{}).actions == Requests{{"cancel", "back", f.id("root")}},
+    check(f.send(kumihimo::Activate{}).actions.empty(), "A focused node without a binding must not activate");
+    check(f.send(kumihimo::Cancel{}).actions == Requests{{"cancel", "back", f.id("root")}},
           "Cancel must walk to the nearest ancestor binding");
 }
 
 void recovery_and_replacement() {
     const auto menu = [](bool with_b = true, bool disable_b = false) {
-        std::vector<tessera::UiNode> children{button("a", "start")};
+        std::vector<kumihimo::UiNode> children{button("a", "start")};
         if (with_b) {
             children.push_back(button("b", "quit"));
             children.back().properties["disabled"] = disable_b;
@@ -210,28 +210,28 @@ void recovery_and_replacement() {
     Fixture f(menu());
     const auto last = f.layout.boxes.back().node;
     f.set("b");
-    f.style("b").visibility = tessera::Visibility::hidden;
+    f.style("b").visibility = kumihimo::Visibility::hidden;
     f.compute();
     check(f.refresh() == f.id("c"), "Hidden focus must recover to the following node");
-    f.style("b").visibility = tessera::Visibility::visible;
+    f.style("b").visibility = kumihimo::Visibility::visible;
     f.compute();
     check(f.focus.focus(f.input(), last).value->focused == last, "Focus without an author ID rejected");
-    f.styles[last.index].display = tessera::Display::none;
+    f.styles[last.index].display = kumihimo::Display::none;
     f.compute();
     check(f.refresh() == f.id("c"), "Removed last focus must recover to the preceding node");
     check(f.refresh() == f.id("c"), "Refresh of eligible focus must not move it");
-    f.styles[last.index].display = tessera::Display::flex;
+    f.styles[last.index].display = kumihimo::Display::flex;
     f.compute();
 
     // A command that finds the focus ineligible only reports the recovery.
     f.set("a");
-    f.style("a").visibility = tessera::Visibility::hidden;
+    f.style("a").visibility = kumihimo::Visibility::hidden;
     f.compute();
-    const auto consumed = f.send(tessera::Activate{});
+    const auto consumed = f.send(kumihimo::Activate{});
     check(consumed.focused == f.id("b") && consumed.actions.empty(), "Recovery must consume Activate");
-    f.style("a").visibility = tessera::Visibility::visible;
+    f.style("a").visibility = kumihimo::Visibility::visible;
     f.compute();
-    check(f.send(tessera::FocusNext{}).focused == f.id("c"), "Commands must resume after recovery");
+    check(f.send(kumihimo::FocusNext{}).focused == f.id("c"), "Commands must resume after recovery");
 
     // Replacement trees restore focus by author ID; handles never carry over.
     Fixture same(menu());
@@ -248,7 +248,7 @@ void recovery_and_replacement() {
           "A missing author ID must recover after its nearest surviving predecessor");
     check(f.focus.focus(f.input(), last).value->focused == last, "Focus without an author ID rejected");
     snapshot = same.input();
-    const auto moved = f.send(tessera::FocusNext{}, &snapshot);
+    const auto moved = f.send(kumihimo::FocusNext{}, &snapshot);
     check(moved.focused == same.layout.boxes.back().node && moved.actions.empty(),
           "Focus without an author ID must recover by position and consume the command");
 }
@@ -257,7 +257,7 @@ void recovery_and_replacement() {
 // focusable predecessor, else before the nearest surviving successor; with neither, focus clears.
 void replacement_recovers_removed_focus() {
     const auto ids = [](std::vector<std::string> names) {
-        std::vector<tessera::UiNode> children;
+        std::vector<kumihimo::UiNode> children;
         for (auto& name : names) children.push_back(button(std::move(name), "open"));
         return root(std::move(children));
     };
@@ -284,9 +284,9 @@ void replacement_recovers_removed_focus() {
 
     f.set("b");
     auto snapshot = unrelated.input();
-    const auto lost = f.send(tessera::FocusNext{}, &snapshot);
+    const auto lost = f.send(kumihimo::FocusNext{}, &snapshot);
     check(!lost.focused && lost.actions.empty(), "Losing focus during dispatch must consume the command");
-    check(f.send(tessera::FocusNext{}, &snapshot).focused == unrelated.id("x"),
+    check(f.send(kumihimo::FocusNext{}, &snapshot).focused == unrelated.id("x"),
           "Traversal must restart after losing focus");
 }
 
@@ -296,8 +296,8 @@ void programmatic_focus_and_validation() {
     auto plain = item("plain");
     plain.properties["focusable"] = false;
     Fixture f(root({button("start", "start"), std::move(disabled), std::move(plain), item("hidden"), item("gone")}));
-    f.style("hidden").visibility = tessera::Visibility::hidden;
-    f.style("gone").display = tessera::Display::none;
+    f.style("hidden").visibility = kumihimo::Visibility::hidden;
+    f.style("gone").display = kumihimo::Display::none;
     f.compute();
     Fixture other(root({button("start", "start")}));
     check(has(f.focus.focus(f.input(), other.id("start")).diagnostics, "stale_target", "/target"),
@@ -313,27 +313,27 @@ void programmatic_focus_and_validation() {
 
     f.set("start");
     const auto before = f.refresh();
-    check(has(f.focus.dispatch(f.input(), {1us, tessera::PointerDown{{1}, {1, 1}}}).diagnostics, "unsupported_event",
+    check(has(f.focus.dispatch(f.input(), {1us, kumihimo::PointerDown{{1}, {1, 1}}}).diagnostics, "unsupported_event",
               "/event") &&
-              has(f.focus.dispatch(f.input(), {1us, tessera::KeyDown{tessera::Key::tab}}).diagnostics,
+              has(f.focus.dispatch(f.input(), {1us, kumihimo::KeyDown{kumihimo::Key::tab}}).diagnostics,
                   "unsupported_event", "/event"),
           "Pointer or key event accepted; hosts translate keys into logical commands");
-    check(has(f.focus.dispatch(f.input(), {1us, tessera::Navigate{static_cast<tessera::Direction>(9)}}).diagnostics,
+    check(has(f.focus.dispatch(f.input(), {1us, kumihimo::Navigate{static_cast<kumihimo::Direction>(9)}}).diagnostics,
               "unknown_value", "/direction"),
           "Invalid direction accepted");
-    check(f.send(tessera::FocusNext{}).focused == f.id("start"), "A single focusable node must wrap to itself");
-    check(has(f.focus.dispatch(f.input(), {0us, tessera::FocusNext{}}).diagnostics, "event_order", "/timestamp"),
+    check(f.send(kumihimo::FocusNext{}).focused == f.id("start"), "A single focusable node must wrap to itself");
+    check(has(f.focus.dispatch(f.input(), {0us, kumihimo::FocusNext{}}).diagnostics, "event_order", "/timestamp"),
           "Backwards timestamp accepted");
     auto invalid = f.input();
     invalid.styles = invalid.styles.first(1);
-    check(!f.focus.dispatch(invalid, {f.time, tessera::FocusNext{}}) && !f.focus.refresh(invalid) &&
+    check(!f.focus.dispatch(invalid, {f.time, kumihimo::FocusNext{}}) && !f.focus.refresh(invalid) &&
               !f.focus.focus(invalid, f.id("start")),
           "Invalid snapshot accepted");
     check(f.refresh() == before, "Rejected calls must leave focus unchanged");
-    check(f.focus.dispatch(f.input(), {f.time, tessera::Activate{}}).value->actions.size() == 1,
+    check(f.focus.dispatch(f.input(), {f.time, kumihimo::Activate{}}).value->actions.size() == 1,
           "Equal timestamp must be accepted");
     f.focus.reset();
-    const auto restarted = f.focus.dispatch(f.input(), {0us, tessera::Activate{}});
+    const auto restarted = f.focus.dispatch(f.input(), {0us, kumihimo::Activate{}});
     check(restarted && !restarted.value->focused && restarted.value->actions.empty(),
           "Reset must clear focus and restart the clock");
 }

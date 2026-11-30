@@ -1,12 +1,12 @@
-#include <tessera/render/glyph_atlas.hpp>
+#include <kumihimo/render/glyph_atlas.hpp>
 #include "../check.hpp"
 #include <cmath>
 #include <iostream>
 #include <limits>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 namespace {
 struct Rasterizer : GlyphRasterizer {
     unsigned calls = 0;

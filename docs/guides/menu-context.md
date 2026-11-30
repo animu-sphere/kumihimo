@@ -1,11 +1,11 @@
 # Menu and ContextMenu
 
-The [asset-actions example](../../examples/menu-context/main.cpp) implements single-level command menus with public `tessera::core` APIs. It is a deterministic scripted/headless example with placeholder text, not a native desktop window.
+The [asset-actions example](../../examples/menu-context/main.cpp) implements single-level command menus with public `kumihimo::core` APIs. It is a deterministic scripted/headless example with placeholder text, not a native desktop window.
 
 ## Compose controlled menus
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 const std::vector<ui::MenuItem> items{
     {"inspect", "Inspect", "asset.inspect"},
     {"delete", "Delete", "asset.delete", true},
@@ -29,7 +29,7 @@ Both menus require a stable `node.id` and are direct root children after ordinar
 
 ## Wire the host
 
-Include [popup.hpp](../../include/tessera/input/popup.hpp) and retain a `MenuDispatcher` for each menu's stable ID, plus ordinary `PointerDispatcher`/`FocusDispatcher` instances.
+Include [popup.hpp](../../include/kumihimo/input/popup.hpp) and retain a `MenuDispatcher` for each menu's stable ID, plus ordinary `PointerDispatcher`/`FocusDispatcher` instances.
 
 1. Lower controlled state, resolve styles and layout, refresh pointer/focus, then refresh both menu dispatchers on every accepted view, including closed ones. Apply their optional `focus` through `FocusDispatcher`. Opening requests the first eligible item once. A surviving eligible focusable anchor receives focus on closure; otherwise use ordinary focus recovery. Apply `dismiss` to host state and publish the closed view before further routing.
 2. Dispatch menus before ordinary input, passing current-snapshot focus. For this mutually exclusive pair, offer input to the context menu first, then the ordinary menu if neither consumed nor dismissed it.
@@ -49,9 +49,9 @@ From the repository root with the documented [core toolchain](development.md#cor
 
 ```powershell
 cmake -S . -B build
-cmake --build build --config Debug --target tessera_menu_tests tessera_menu_context --parallel 4
+cmake --build build --config Debug --target kumihimo_menu_tests kumihimo_menu_context --parallel 4
 ctest --test-dir build -C Debug -R '^(menu|menu_context)$' --output-on-failure
-& .\build\Debug\tessera_menu_context.exe
+& .\build\Debug\kumihimo_menu_context.exe
 ```
 
 [Owner checks](../../tests/input/menu_tests.cpp) cover placement/pixel/hit agreement, ordered focus/scroll reveal, input/semantic parity, controlled dismissal, disabled/modal eligibility, lifecycle/rejection and UI/Semantic JSON v1 plus Replay v1/v2. [Support](../reference/support-matrix.md) owns validation scope.

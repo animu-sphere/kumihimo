@@ -5,7 +5,7 @@
 ## Compose a controlled choice
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 auto visibility = ui::RadioGroup("Visibility", item.visibility, {
     {"inherited", "Inherited", "visibility.inherited"},
     {"visible", "Visible", "visibility.visible"},
@@ -38,7 +38,7 @@ Replay plays normalized `Navigate` and semantic action steps through the same di
 ## Build and check
 
 ```powershell
-cmake --build build --config Debug --target tessera_radio_group_tests tessera_inspector_hierarchy
+cmake --build build --config Debug --target kumihimo_radio_group_tests kumihimo_inspector_hierarchy
 ctest --test-dir build -C Debug -R '^(radio_group|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 

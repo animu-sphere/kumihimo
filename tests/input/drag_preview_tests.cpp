@@ -1,18 +1,18 @@
-#include <tessera/input/pointer.hpp>
-#include <tessera/render/cpu_renderer.hpp>
-#include <tessera/render/paint.hpp>
-#include <tessera/semantics/semantics.hpp>
-#include <tessera/ui/authoring.hpp>
-#include <tessera/ui/serialization.hpp>
+#include <kumihimo/input/pointer.hpp>
+#include <kumihimo/render/cpu_renderer.hpp>
+#include <kumihimo/render/paint.hpp>
+#include <kumihimo/semantics/semantics.hpp>
+#include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/ui/serialization.hpp>
 #include "../check.hpp"
 #include <array>
 #include <iostream>
 #include <limits>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
-namespace ui = tessera::authoring;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
+namespace ui = kumihimo::authoring;
 
 namespace {
 template<class T> T take(Result<T> result) {

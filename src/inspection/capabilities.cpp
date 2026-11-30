@@ -1,11 +1,11 @@
-#include <tessera/inspection/capabilities.hpp>
+#include <kumihimo/inspection/capabilities.hpp>
 #include "../ui/json_detail.hpp"
 #include <algorithm>
 #include <array>
 #include <type_traits>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 using Object = JsonValue::Object;
 using Array = JsonValue::Array;
@@ -167,7 +167,7 @@ JsonValue write(const CapabilityManifest& manifest) {
                                            {"focusable", JsonValue{target.focusable}},
                                            {"actions", JsonValue{std::move(actions)}}}});
     }
-    return JsonValue{Object{{"format", text("tessera-capabilities")},
+    return JsonValue{Object{{"format", text("kumihimo-capabilities")},
                             {"version", JsonValue{static_cast<double>(manifest.version())}},
                             {"producer", text(manifest.producer())},
                             {"mode", name(manifest.mode(), mode_names)},
@@ -224,4 +224,4 @@ Result<std::string> save_capabilities(const CapabilityManifest& manifest) {
                 {{"size_limit", Severity::error, "", "The canonical capability manifest exceeds 16 MiB.", {}}}};
     return {std::move(result), {}};
 }
-} // namespace tessera
+} // namespace kumihimo

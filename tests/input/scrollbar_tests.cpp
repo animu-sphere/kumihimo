@@ -1,19 +1,19 @@
-#include <tessera/input/scrollbar.hpp>
-#include <tessera/input/focus.hpp>
-#include <tessera/ui/authoring.hpp>
-#include <tessera/inspection/invariants.hpp>
-#include <tessera/replay/replay_serialization.hpp>
-#include <tessera/render/paint.hpp>
-#include <tessera/render/cpu_renderer.hpp>
+#include <kumihimo/input/scrollbar.hpp>
+#include <kumihimo/input/focus.hpp>
+#include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/inspection/invariants.hpp>
+#include <kumihimo/replay/replay_serialization.hpp>
+#include <kumihimo/render/paint.hpp>
+#include <kumihimo/render/cpu_renderer.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <limits>
 
-using namespace tessera;
-namespace ui = tessera::authoring;
-using tessera::test::check;
+using namespace kumihimo;
+namespace ui = kumihimo::authoring;
+using kumihimo::test::check;
 using namespace std::chrono_literals;
 
 namespace {

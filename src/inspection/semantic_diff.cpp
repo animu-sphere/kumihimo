@@ -1,4 +1,4 @@
-#include <tessera/inspection/semantic_diff.hpp>
+#include <kumihimo/inspection/semantic_diff.hpp>
 #include "../ui/json_detail.hpp"
 #include <algorithm>
 #include <array>
@@ -6,7 +6,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 using Object = JsonValue::Object;
 using Array = JsonValue::Array;
@@ -329,7 +329,7 @@ Result<std::string> save_semantic_diff(const SemanticDiff& diff) {
                                            {"after_node", optional_number(change.after_node)},
                                            {"before", value_json(change.before)},
                                            {"after", value_json(change.after)}}});
-    const JsonValue root{Object{{"format", text("tessera-semantic-diff")},
+    const JsonValue root{Object{{"format", text("kumihimo-semantic-diff")},
                                 {"version", number(diff.version())},
                                 {"from_generation", text(std::to_string(diff.from_generation()))},
                                 {"to_generation", text(std::to_string(diff.to_generation()))},
@@ -341,4 +341,4 @@ Result<std::string> save_semantic_diff(const SemanticDiff& diff) {
         return {std::nullopt, {{"size_limit", Severity::error, "", "The canonical semantic diff exceeds 32 MiB.", {}}}};
     return {std::move(result), {}};
 }
-} // namespace tessera
+} // namespace kumihimo

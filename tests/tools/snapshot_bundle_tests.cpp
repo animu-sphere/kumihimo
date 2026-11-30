@@ -1,8 +1,8 @@
-#include <tessera/render/cpu_renderer.hpp>
-#include <tessera/replay/replay_serialization.hpp>
-#include <tessera/snapshot/snapshot_bundle.hpp>
-#include <tessera/snapshot/snapshot_diff.hpp>
-#include <tessera/text/glyph_cache.hpp>
+#include <kumihimo/render/cpu_renderer.hpp>
+#include <kumihimo/replay/replay_serialization.hpp>
+#include <kumihimo/snapshot/snapshot_bundle.hpp>
+#include <kumihimo/snapshot/snapshot_diff.hpp>
+#include <kumihimo/text/glyph_cache.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <array>
@@ -12,8 +12,8 @@
 #include <string>
 #include <utility>
 
-using tessera::test::check;
-using tessera::test::has;
+using kumihimo::test::check;
+using kumihimo::test::has;
 using namespace std::chrono_literals;
 
 namespace {
@@ -109,11 +109,11 @@ std::uint32_t be32(std::string_view bytes, std::size_t at) {
 }
 
 // Decodes the encoder's PNG layout: IHDR, sRGB, one IDAT, IEND, filter None on every row.
-tessera::CapturedImage decode_png(std::string_view png) {
+kumihimo::CapturedImage decode_png(std::string_view png) {
     check(png.substr(0, 8) == std::string_view("\x89PNG\r\n\x1a\n", 8), "PNG signature");
     std::size_t at = 8;
     std::vector<std::string> types;
-    tessera::CapturedImage image;
+    kumihimo::CapturedImage image;
     std::string idat;
     while (at < png.size()) {
         const auto length = be32(png, at);
@@ -140,7 +140,7 @@ tessera::CapturedImage decode_png(std::string_view png) {
 }
 
 void png_round_trip() {
-    tessera::CapturedImage image{{37, 23}, tessera::CaptureFormat::rgba8_srgb, {}};
+    kumihimo::CapturedImage image{{37, 23}, kumihimo::CaptureFormat::rgba8_srgb, {}};
     for (std::uint32_t y = 0; y < image.extent.height; ++y)
         for (std::uint32_t x = 0; x < image.extent.width; ++x) {
             const bool panel = x > 5 && x < 30 && y > 4 && y < 18;
@@ -148,21 +148,21 @@ void png_round_trip() {
                                 {std::uint8_t(panel ? 240 : x * 7), std::uint8_t(panel ? 240 : y * 11),
                                  std::uint8_t(x ^ y), std::uint8_t(panel ? 255 : 128)});
         }
-    const auto png = tessera::encode_png(image);
+    const auto png = kumihimo::encode_png(image);
     check(png && png.diagnostics.empty(), "A complete frame must encode");
     check(decode_png(*png.value) == image, "Decoded PNG pixels must equal the captured bytes");
-    check(*tessera::encode_png(image).value == *png.value, "Encoding must be deterministic");
+    check(*kumihimo::encode_png(image).value == *png.value, "Encoding must be deterministic");
 
-    tessera::CapturedImage flat{
-        {640, 400}, tessera::CaptureFormat::rgba8_srgb, std::vector<std::uint8_t>(std::size_t(640) * 400 * 4, 200)};
-    const auto compact = tessera::encode_png(flat);
+    kumihimo::CapturedImage flat{
+        {640, 400}, kumihimo::CaptureFormat::rgba8_srgb, std::vector<std::uint8_t>(std::size_t(640) * 400 * 4, 200)};
+    const auto compact = kumihimo::encode_png(flat);
     check(compact && compact.value->size() * 50 < flat.pixels.size(), "Flat UI regions must compress");
     check(decode_png(*compact.value) == flat, "Long matches must round-trip");
 
     auto broken = image;
     broken.pixels.pop_back();
-    check(has(tessera::encode_png(broken).diagnostics, "capture_mismatch", "/pixels"), "Short pixels must reject");
-    check(has(tessera::encode_png({{0, 4}, tessera::CaptureFormat::rgba8_srgb, {}}).diagnostics, "capture_mismatch",
+    check(has(kumihimo::encode_png(broken).diagnostics, "capture_mismatch", "/pixels"), "Short pixels must reject");
+    check(has(kumihimo::encode_png({{0, 4}, kumihimo::CaptureFormat::rgba8_srgb, {}}).diagnostics, "capture_mismatch",
               "/pixels"),
           "Empty extents must reject");
 }
@@ -191,8 +191,8 @@ std::string unhex(std::string_view hex) {
     return out;
 }
 
-tessera::CapturedImage pattern(std::uint32_t width, std::uint32_t height) {
-    tessera::CapturedImage image{{width, height}, tessera::CaptureFormat::rgba8_srgb, {}};
+kumihimo::CapturedImage pattern(std::uint32_t width, std::uint32_t height) {
+    kumihimo::CapturedImage image{{width, height}, kumihimo::CaptureFormat::rgba8_srgb, {}};
     for (std::uint32_t y = 0; y < height; ++y)
         for (std::uint32_t x = 0; x < width; ++x)
             for (std::uint32_t c = 0; c < 4; ++c)
@@ -213,16 +213,16 @@ void reseal(std::string& png, std::size_t chunk) {
 }
 
 void png_decoding() {
-    const auto dynamic = tessera::decode_png(unhex(dynamic_png_hex));
+    const auto dynamic = kumihimo::decode_png(unhex(dynamic_png_hex));
     check(dynamic && *dynamic.value == pattern(24, 10), "Dynamic Huffman, filtered rows and split IDATs must decode");
-    const auto stored = tessera::decode_png(unhex(stored_png_hex));
+    const auto stored = kumihimo::decode_png(unhex(stored_png_hex));
     check(stored && *stored.value == pattern(4, 3), "Stored blocks must decode");
     const auto image = pattern(37, 23);
-    const auto encoded = *tessera::encode_png(image).value;
-    check(*tessera::decode_png(encoded).value == image, "The decoder must read the encoder's output");
+    const auto encoded = *kumihimo::encode_png(image).value;
+    check(*kumihimo::decode_png(encoded).value == image, "The decoder must read the encoder's output");
 
     const auto rejects = [](std::string png, std::string_view what) {
-        check(has(tessera::decode_png(png).diagnostics, "invalid_png", ""), std::string(what) + " must reject");
+        check(has(kumihimo::decode_png(png).diagnostics, "invalid_png", ""), std::string(what) + " must reject");
     };
     auto crc = encoded;
     crc[crc.size() - 20] ^= 1; // Inside the IDAT data, so its CRC no longer matches.
@@ -247,18 +247,18 @@ void png_decoding() {
 
 // Every semantic role spelled by the bundle's tree must equal Semantic JSON v1.
 void role_names() {
-    using tessera::SemanticRole;
+    using kumihimo::SemanticRole;
     for (unsigned r = 1; r <= unsigned(SemanticRole::breadcrumb); ++r) {
         const auto role = SemanticRole(r);
-        tessera::SemanticRecord root{.node = 0, .role = SemanticRole::root};
-        tessera::SemanticRecord entry{
-            .node = 1, .parent = 0, .role = role, .name = "n", .name_source = tessera::NameSource::content};
+        kumihimo::SemanticRecord root{.node = 0, .role = SemanticRole::root};
+        kumihimo::SemanticRecord entry{
+            .node = 1, .parent = 0, .role = role, .name = "n", .name_source = kumihimo::NameSource::content};
         const bool edit = role == SemanticRole::text_input || role == SemanticRole::number_input ||
                           role == SemanticRole::text_editor || role == SemanticRole::search_input;
         const bool combobox = role == SemanticRole::combobox || role == SemanticRole::color_picker;
         if (edit || combobox || role == SemanticRole::progress_bar) entry.value = "v";
         if (combobox) entry.expanded = false;
-        const auto saved = tessera::save_semantics({tessera::semantic_version, 1, 2, {root, entry}});
+        const auto saved = kumihimo::save_semantics({kumihimo::semantic_version, 1, 2, {root, entry}});
         check(saved.value.has_value(), "Role fixture " + std::to_string(r) + " must serialize");
         const auto json = *saved.value;
         const auto start = json.rfind("\"role\":");
@@ -268,16 +268,16 @@ void role_names() {
         const auto name = json.substr(open + 1, close - open - 1);
 
         // The same role through a bundle tree line.
-        tessera::ReplayRecording recording;
+        kumihimo::ReplayRecording recording;
         recording.viewport = {10, 10};
         recording.document.root.children.emplace_back();
         recording.styles.resize(2);
-        tessera::OffscreenRun run;
+        kumihimo::OffscreenRun run;
         run.output.generations.push_back({});
         run.output.generations.back().viewport = {10, 10};
         run.output.semantics.push_back({std::nullopt, 0, std::nullopt, {root, entry}});
         run.frames.push_back({});
-        const auto bundle = tessera::build_snapshot_bundle(recording, run, {.producer = "roles"});
+        const auto bundle = kumihimo::build_snapshot_bundle(recording, run, {.producer = "roles"});
         check(bundle.value.has_value(), "Role bundle");
         const auto& tree = bundle.value->find("g0/tree.txt")->bytes;
         check(tree.find("\n  " + name + " \"n\"") != std::string::npos,
@@ -285,11 +285,11 @@ void role_names() {
     }
 }
 
-tessera::UiNode button(std::string id, std::string caption, std::string action) {
-    tessera::UiNode label;
-    label.kind = tessera::NodeKind::text;
+kumihimo::UiNode button(std::string id, std::string caption, std::string action) {
+    kumihimo::UiNode label;
+    label.kind = kumihimo::NodeKind::text;
     label.properties["text"] = std::move(caption);
-    tessera::UiNode result;
+    kumihimo::UiNode result;
     result.id = std::move(id);
     result.properties["focusable"] = true;
     result.events["activate"] = std::move(action);
@@ -297,10 +297,10 @@ tessera::UiNode button(std::string id, std::string caption, std::string action) 
     return result;
 }
 
-std::vector<tessera::ResolvedStyle> menu_styles(std::size_t buttons) {
-    std::vector<tessera::ResolvedStyle> styles(1 + buttons * 2);
-    styles[0].height = tessera::Dimension::points(60);
-    styles[0].overflow = tessera::Overflow::scroll;
+std::vector<kumihimo::ResolvedStyle> menu_styles(std::size_t buttons) {
+    std::vector<kumihimo::ResolvedStyle> styles(1 + buttons * 2);
+    styles[0].height = kumihimo::Dimension::points(60);
+    styles[0].overflow = kumihimo::Overflow::scroll;
     styles[0].padding = {8, 8, 8, 8};
     styles[0].gap = 8;
     styles[0].background = {0.05f, 0.05f, 0.05f, 1};
@@ -312,8 +312,8 @@ std::vector<tessera::ResolvedStyle> menu_styles(std::size_t buttons) {
 }
 
 // A scrolled menu that focuses, resizes, invokes, and then reloads with a third, hidden entry.
-tessera::ReplayRecording recording() {
-    tessera::ReplayRecording result;
+kumihimo::ReplayRecording recording() {
+    kumihimo::ReplayRecording result;
     result.context = {{"start-game", "quit-game", "show-help"}};
     result.environment.scale = 1.25f;
     result.viewport = {200, 120};
@@ -321,39 +321,39 @@ tessera::ReplayRecording recording() {
     result.document.root.children = {button("start", "Start", "start-game"),
                                      button("quit", "Quit \"now\"", "quit-game")};
     result.styles = menu_styles(2);
-    tessera::ReplayReload reload;
+    kumihimo::ReplayReload reload;
     reload.document = result.document;
     reload.document.root.children.push_back(button("help", "Help", "show-help"));
     reload.styles = menu_styles(3);
-    reload.styles[5].display = tessera::Display::none;
-    reload.styles[6].display = tessera::Display::none;
-    result.steps = {tessera::InputEvent{0us, tessera::Scroll{{20, 20}, {0, 30}}},
-                    tessera::ReplayFocus{tessera::AuthorIdTarget{"quit"}}, tessera::ReplayResize{{150.3f, 90}},
-                    tessera::ReplaySemanticAction{tessera::AuthorIdTarget{"quit"}}, reload};
+    reload.styles[5].display = kumihimo::Display::none;
+    reload.styles[6].display = kumihimo::Display::none;
+    result.steps = {kumihimo::InputEvent{0us, kumihimo::Scroll{{20, 20}, {0, 30}}},
+                    kumihimo::ReplayFocus{kumihimo::AuthorIdTarget{"quit"}}, kumihimo::ReplayResize{{150.3f, 90}},
+                    kumihimo::ReplaySemanticAction{kumihimo::AuthorIdTarget{"quit"}}, reload};
     return result;
 }
 
-struct SyntheticGlyphs final : tessera::GlyphRasterizer {
-    std::uint64_t face_revision(tessera::FontId font) const override { return font.value == 0 ? 1 : 0; }
-    tessera::Result<tessera::GlyphBitmap> rasterize(const tessera::GlyphRasterRequest& request) override {
-        tessera::GlyphBitmap bitmap{5, 7, 0, 7, std::vector<std::uint8_t>(35)};
+struct SyntheticGlyphs final : kumihimo::GlyphRasterizer {
+    std::uint64_t face_revision(kumihimo::FontId font) const override { return font.value == 0 ? 1 : 0; }
+    kumihimo::Result<kumihimo::GlyphBitmap> rasterize(const kumihimo::GlyphRasterRequest& request) override {
+        kumihimo::GlyphBitmap bitmap{5, 7, 0, 7, std::vector<std::uint8_t>(35)};
         for (std::size_t i = 0; i < bitmap.coverage.size(); ++i)
             bitmap.coverage[i] = (request.glyph >> (i % 21)) & 1 ? 255 : 0;
         return {std::move(bitmap), {}};
     }
 };
 
-tessera::OffscreenRun run(const tessera::ReplayRecording& input, bool frames) {
-    tessera::PlaceholderTextShaper text;
+kumihimo::OffscreenRun run(const kumihimo::ReplayRecording& input, bool frames) {
+    kumihimo::PlaceholderTextShaper text;
     SyntheticGlyphs raster;
-    tessera::GlyphCache cache(raster);
-    tessera::CpuFrameCapture capture(&cache);
-    tessera::OffscreenInput offscreen{&input, &text};
+    kumihimo::GlyphCache cache(raster);
+    kumihimo::CpuFrameCapture capture(&cache);
+    kumihimo::OffscreenInput offscreen{&input, &text};
     if (frames) {
         offscreen.capture = capture.backend();
         offscreen.frames = &capture;
     }
-    auto result = tessera::run_offscreen(offscreen);
+    auto result = kumihimo::run_offscreen(offscreen);
     check(result.value.has_value(), "Fixture recording must run");
     return std::move(*result.value);
 }
@@ -365,9 +365,9 @@ void bundle_members() {
     const auto captured = run(input, true);
     const auto last = captured.output.generations.size() - 1;
     check(last >= 3, "Fixture must produce several generations");
-    tessera::SnapshotOptions options{.producer = "snapshot-tests", .scenario = "menu", .glyphs = "synthetic-fixture"};
-    options.diagnostics.push_back({"missing_name", tessera::Severity::warning, "/nodes/2", "Example warning."});
-    const auto bundle = tessera::build_snapshot_bundle(input, captured, options);
+    kumihimo::SnapshotOptions options{.producer = "snapshot-tests", .scenario = "menu", .glyphs = "synthetic-fixture"};
+    options.diagnostics.push_back({"missing_name", kumihimo::Severity::warning, "/nodes/2", "Example warning."});
+    const auto bundle = kumihimo::build_snapshot_bundle(input, captured, options);
     check(bundle && bundle.diagnostics.empty(), "A captured run must build a bundle");
     const auto g = "g" + std::to_string(last);
     std::vector<std::string> paths;
@@ -376,22 +376,22 @@ void bundle_members() {
                                              g + "/paint.json", g + "/semantics.json", g + "/tree.txt", "manifest.json",
                                              "recording.json"}),
           "Default bundle holds the last generation's members in path order");
-    check(*tessera::build_snapshot_bundle(input, run(input, true), options).value == *bundle.value,
+    check(*kumihimo::build_snapshot_bundle(input, run(input, true), options).value == *bundle.value,
           "Equal inputs must produce byte-identical bundles");
 
     const auto& manifest = bundle.value->find("manifest.json")->bytes;
     for (const auto part :
-         {"\"format\": \"tessera-snapshot-bundle\"", "\"version\": 1", "\"producer\": \"snapshot-tests\"",
+         {"\"format\": \"kumihimo-snapshot-bundle\"", "\"version\": 1", "\"producer\": \"snapshot-tests\"",
           "\"scenario\": \"menu\"", "\"text\": \"placeholder\"", "\"text_service\": \"placeholder\"",
           "\"backend\": \"cpu-scalar\"", "\"glyphs\": \"synthetic-fixture\"", "\"scale\": 1.25",
-          "\"format\": \"tessera-semantics\"", "\"format\": \"tessera-replay\"",
+          "\"format\": \"kumihimo-semantics\"", "\"format\": \"kumihimo-replay\"",
           "\"diagnostics\": {\"path\": \"diagnostics.json\", \"count\": 1}"})
         check(contains(manifest, part), std::string("Manifest must record ") + part);
     check(contains(manifest, "\"generation_count\": " + std::to_string(last + 1)), "Manifest counts generations");
 
-    const auto replayed = tessera::load_replay(bundle.value->find("recording.json")->bytes);
+    const auto replayed = kumihimo::load_replay(bundle.value->find("recording.json")->bytes);
     check(replayed && *replayed.value == input, "recording.json must reproduce the input recording");
-    const auto semantics = tessera::load_semantics(bundle.value->find(g + "/semantics.json")->bytes);
+    const auto semantics = kumihimo::load_semantics(bundle.value->find(g + "/semantics.json")->bytes);
     check(semantics && semantics.value->generation == last && semantics.value->node_count == 7 &&
               semantics.value->nodes == captured.output.semantics.back().nodes,
           "semantics.json must hold the generation's last settled observation over the reloaded document");
@@ -423,37 +423,37 @@ void bundle_members() {
     // Every generation, and a frame-free run.
     auto all = options;
     for (std::size_t i = 0; i <= last; ++i) all.generations.push_back(i);
-    const auto every = tessera::build_snapshot_bundle(input, captured, all);
+    const auto every = kumihimo::build_snapshot_bundle(input, captured, all);
     check(every && every.value->find("g0/tree.txt") && every.value->find("g0/frame.png") &&
               every.value->find("g0/layout.json")->bytes.find("\"id\": \"help\"") == std::string::npos,
           "Earlier generations must describe their own document");
     const auto core = run(input, false);
     const auto core_only =
-        tessera::build_snapshot_bundle(input, core, {.producer = "snapshot-tests", .scenario = "menu"});
+        kumihimo::build_snapshot_bundle(input, core, {.producer = "snapshot-tests", .scenario = "menu"});
     check(
         core_only && !core_only.value->find(g + "/frame.png") &&
             contains(core_only.value->find("manifest.json")->bytes, "\"frame\": {\"unavailable\": \"not_declared\"}") &&
             contains(core_only.value->find("manifest.json")->bytes, "\"capture\": null"),
         "A core-only bundle must state the missing frame");
     check(core_only.value->find(g + "/tree.txt")->bytes == tree, "Derived tree must not depend on capture");
-    const auto host_text = tessera::build_snapshot_bundle(input, core, {.producer = "p", .text_service = "app-cells"});
+    const auto host_text = kumihimo::build_snapshot_bundle(input, core, {.producer = "p", .text_service = "app-cells"});
     check(contains(host_text.value->find("manifest.json")->bytes, "\"text_service\": \"app-cells\""),
           "A host-local text service must be declared");
 
     // Option rejection.
-    check(has(tessera::build_snapshot_bundle(input, captured, {.producer = ""}).diagnostics, "invalid_bundle_option",
+    check(has(kumihimo::build_snapshot_bundle(input, captured, {.producer = ""}).diagnostics, "invalid_bundle_option",
               "/options/producer"),
           "A producer identity is required");
-    check(has(tessera::build_snapshot_bundle(input, captured, {.producer = "p"}).diagnostics, "invalid_bundle_option",
+    check(has(kumihimo::build_snapshot_bundle(input, captured, {.producer = "p"}).diagnostics, "invalid_bundle_option",
               "/options/glyphs"),
           "Captured frames require a glyph declaration");
-    check(has(tessera::build_snapshot_bundle(input, core, {.producer = "p", .generations = {1, 1}}).diagnostics,
+    check(has(kumihimo::build_snapshot_bundle(input, core, {.producer = "p", .generations = {1, 1}}).diagnostics,
               "out_of_range", "/options/generations/1"),
           "Generations must strictly increase");
-    check(has(tessera::build_snapshot_bundle(input, core, {.producer = "p", .generations = {last + 1}}).diagnostics,
+    check(has(kumihimo::build_snapshot_bundle(input, core, {.producer = "p", .generations = {last + 1}}).diagnostics,
               "out_of_range", "/options/generations/0"),
           "Generations must exist");
-    check(has(tessera::build_snapshot_bundle(input, core, {.producer = "p", .scenario = "bad\nname"}).diagnostics,
+    check(has(kumihimo::build_snapshot_bundle(input, core, {.producer = "p", .scenario = "bad\nname"}).diagnostics,
               "invalid_bundle_option", "/options/scenario"),
           "Identities exclude controls");
 }
@@ -465,55 +465,55 @@ std::string read(const std::filesystem::path& path) {
 
 void writer() {
     namespace fs = std::filesystem;
-    const auto root = fs::temp_directory_path() / "tessera_snapshot_bundle_tests";
+    const auto root = fs::temp_directory_path() / "kumihimo_snapshot_bundle_tests";
     fs::remove_all(root);
     const auto input = recording();
     const auto core = run(input, false);
-    auto options = tessera::SnapshotOptions{.producer = "snapshot-tests", .generations = {0, 1}};
-    const auto first = *tessera::build_snapshot_bundle(input, core, options).value;
+    auto options = kumihimo::SnapshotOptions{.producer = "snapshot-tests", .generations = {0, 1}};
+    const auto first = *kumihimo::build_snapshot_bundle(input, core, options).value;
     const auto out = root / "bundle";
-    check(tessera::write_snapshot_bundle(first, out).empty(), "An absent directory must be created");
+    check(kumihimo::write_snapshot_bundle(first, out).empty(), "An absent directory must be created");
     for (const auto& file : first.files) check(read(out / file.path) == file.bytes, "Written members must be exact");
 
     options.generations = {2};
-    const auto second = *tessera::build_snapshot_bundle(input, core, options).value;
-    check(tessera::write_snapshot_bundle(second, out).empty(), "An earlier bundle must be replaced");
+    const auto second = *kumihimo::build_snapshot_bundle(input, core, options).value;
+    check(kumihimo::write_snapshot_bundle(second, out).empty(), "An earlier bundle must be replaced");
     check(!fs::exists(out / "g0") && fs::exists(out / "g2" / "tree.txt"), "Replacement must drop stale generations");
 
     std::ofstream(out / "notes.txt") << "keep";
-    check(has(tessera::write_snapshot_bundle(second, out), "bundle_directory_not_empty", "/notes.txt"),
+    check(has(kumihimo::write_snapshot_bundle(second, out), "bundle_directory_not_empty", "/notes.txt"),
           "Foreign entries must block replacement");
     check(fs::exists(out / "g2" / "tree.txt") && read(out / "notes.txt") == "keep", "A refused write changes nothing");
 
     const auto other = root / "other";
     fs::create_directories(other);
     std::ofstream(other / "data.bin") << "x";
-    check(has(tessera::write_snapshot_bundle(second, other), "bundle_directory_not_empty", ""),
+    check(has(kumihimo::write_snapshot_bundle(second, other), "bundle_directory_not_empty", ""),
           "A non-bundle directory must be refused");
     fs::create_directories(root / "empty");
-    check(tessera::write_snapshot_bundle(second, root / "empty").empty(), "An empty directory is accepted");
+    check(kumihimo::write_snapshot_bundle(second, root / "empty").empty(), "An empty directory is accepted");
     fs::remove_all(root);
 }
 
-tessera::SnapshotBundle built(const tessera::ReplayRecording& input, bool frames,
-                              std::vector<std::size_t> generations = {}) {
-    tessera::SnapshotOptions options{.producer = "snapshot-tests", .generations = std::move(generations)};
+kumihimo::SnapshotBundle built(const kumihimo::ReplayRecording& input, bool frames,
+                               std::vector<std::size_t> generations = {}) {
+    kumihimo::SnapshotOptions options{.producer = "snapshot-tests", .generations = std::move(generations)};
     if (frames) options.glyphs = "synthetic-fixture";
-    auto bundle = tessera::build_snapshot_bundle(input, run(input, frames), options);
+    auto bundle = kumihimo::build_snapshot_bundle(input, run(input, frames), options);
     check(bundle.value.has_value(), "Fixture bundle must build");
     return std::move(*bundle.value);
 }
 
-tessera::LoadedSnapshotBundle loaded(const tessera::SnapshotBundle& bundle) {
-    auto result = tessera::load_snapshot_bundle(bundle);
+kumihimo::LoadedSnapshotBundle loaded(const kumihimo::SnapshotBundle& bundle) {
+    auto result = kumihimo::load_snapshot_bundle(bundle);
     for (const auto& d : result.diagnostics) std::cerr << d.code << " at " << d.path << ": " << d.message << '\n';
     check(result && result.diagnostics.empty(), "A built bundle must load");
     return std::move(*result.value);
 }
 
 // A copy of `bundle` whose member at `path` has its first `from` replaced by `to`.
-tessera::SnapshotBundle edited(tessera::SnapshotBundle bundle, std::string_view path, std::string_view from,
-                               std::string_view to) {
+kumihimo::SnapshotBundle edited(kumihimo::SnapshotBundle bundle, std::string_view path, std::string_view from,
+                                std::string_view to) {
     for (auto& file : bundle.files)
         if (file.path == path) {
             const auto at = file.bytes.find(from);
@@ -523,8 +523,8 @@ tessera::SnapshotBundle edited(tessera::SnapshotBundle bundle, std::string_view 
     return bundle;
 }
 
-std::vector<tessera::Diagnostic> problems(const tessera::SnapshotBundle& bundle) {
-    const auto result = tessera::load_snapshot_bundle(bundle);
+std::vector<kumihimo::Diagnostic> problems(const kumihimo::SnapshotBundle& bundle) {
+    const auto result = kumihimo::load_snapshot_bundle(bundle);
     check(!result.value, "A damaged bundle must not load");
     return result.diagnostics;
 }
@@ -540,24 +540,38 @@ void bundle_loading() {
           "Loading must keep the recording and every listed generation");
     check(bundle.generations.back().frame == captured.frames[last].image && bundle.generations[0].semantics &&
               std::get<double>(
-                  std::get<tessera::JsonValue::Object>(bundle.generations.back().paint.value).at("commands").value) ==
+                  std::get<kumihimo::JsonValue::Object>(bundle.generations.back().paint.value).at("commands").value) ==
                   double(captured.output.generations[last].paint.commands.size()),
           "Loaded members must hold the generation's frame, semantics and paint summary");
     const auto core = loaded(built(input, false));
     check(!core.generations[0].frame && core.generations[0].semantics, "A core-only bundle loads without frames");
 
+    auto legacy = every;
+    constexpr std::string_view format_prefix = "\"format\": \"kumihimo-";
+    for (auto& file : legacy.files) {
+        if (file.path != "manifest.json" && !file.path.ends_with("/layout.json") && !file.path.ends_with("/paint.json"))
+            continue;
+        for (auto at = file.bytes.find(format_prefix); at != std::string::npos;
+             at = file.bytes.find(format_prefix, at)) {
+            file.bytes.replace(at, format_prefix.size(), "\"format\": \"tessera-");
+        }
+    }
+    const auto legacy_diff = kumihimo::diff_snapshot_bundles(loaded(legacy), bundle);
+    check(legacy_diff && legacy_diff.value->status == kumihimo::SnapshotDiffStatus::equal,
+          "Tessera and Kumihimo format identifiers compare equal for the same observations");
+
     // The same bundle through the filesystem.
     namespace fs = std::filesystem;
-    const auto root = fs::temp_directory_path() / "tessera_snapshot_verify_tests";
+    const auto root = fs::temp_directory_path() / "kumihimo_snapshot_verify_tests";
     fs::remove_all(root);
-    check(tessera::write_snapshot_bundle(every, root / "bundle").empty(), "Bundle must write");
-    const auto read = tessera::read_snapshot_bundle(root / "bundle");
+    check(kumihimo::write_snapshot_bundle(every, root / "bundle").empty(), "Bundle must write");
+    const auto read = kumihimo::read_snapshot_bundle(root / "bundle");
     check(read && read.diagnostics.empty() && *read.value == every, "Reading must return the written members");
-    check(tessera::verify_snapshot_bundle(root / "bundle").value.has_value(), "A written bundle must verify");
+    check(kumihimo::verify_snapshot_bundle(root / "bundle").value.has_value(), "A written bundle must verify");
     fs::create_directories(root / "bundle" / g / "nested");
-    const auto nested = tessera::verify_snapshot_bundle(root / "bundle");
+    const auto nested = kumihimo::verify_snapshot_bundle(root / "bundle");
     check(!nested && has(nested.diagnostics, "unlisted_member", "/" + g + "/nested"), "Nested directories must reject");
-    check(has(tessera::verify_snapshot_bundle(root / "absent").diagnostics, "bundle_io", ""),
+    check(has(kumihimo::verify_snapshot_bundle(root / "absent").diagnostics, "bundle_io", ""),
           "A missing directory is bundle_io");
     fs::remove_all(root);
 
@@ -568,8 +582,8 @@ void bundle_loading() {
     check(has(problems(edited(every, g + "/layout.json", "\"version\": 1", "\"version\": 7")), "unsupported_version",
               "/" + g + "/layout.json/version"),
           "An unsupported member version must reject");
-    check(has(problems(edited(every, "manifest.json", "\"format\": \"tessera-paint-summary\", \"version\": 1",
-                              "\"format\": \"tessera-paint-summary\", \"version\": 3")),
+    check(has(problems(edited(every, "manifest.json", "\"format\": \"kumihimo-paint-summary\", \"version\": 1",
+                              "\"format\": \"kumihimo-paint-summary\", \"version\": 3")),
               "unsupported_version", "/manifest.json/generations/0/members/paint/version"),
           "An unsupported listed member version must reject");
     auto missing = every;
@@ -620,20 +634,20 @@ void bundle_loading() {
 
 // Layer counts appear in paint.json only when a generation paints layers, and load like the other kinds.
 void layer_summaries() {
-    const tessera::SnapshotOptions options{.producer = "snapshot-tests", .scenario = "menu"};
+    const kumihimo::SnapshotOptions options{.producer = "snapshot-tests", .scenario = "menu"};
     const auto plain = recording();
-    const auto unlayered = tessera::build_snapshot_bundle(plain, run(plain, false), options);
+    const auto unlayered = kumihimo::build_snapshot_bundle(plain, run(plain, false), options);
     check(bool(unlayered), "A run without layers must build a bundle");
     for (const auto& file : unlayered.value->files)
         check(!contains(file.bytes, "push_layer"), "Summaries without layers keep their bytes");
     auto input = plain;
     // The last generation shows the reloaded styles.
-    for (auto* styles : {&input.styles, &std::get<tessera::ReplayReload>(input.steps.back()).styles}) {
-        (*styles)[1].composition = tessera::Composition::layer;
+    for (auto* styles : {&input.styles, &std::get<kumihimo::ReplayReload>(input.steps.back()).styles}) {
+        (*styles)[1].composition = kumihimo::Composition::layer;
         (*styles)[1].opacity = .5f;
     }
     const auto played = run(input, false);
-    const auto bundle = tessera::build_snapshot_bundle(input, played, options);
+    const auto bundle = kumihimo::build_snapshot_bundle(input, played, options);
     check(bool(bundle), "A layered run must build a bundle");
     const auto g = "g" + std::to_string(played.output.generations.size() - 1);
     check(contains(bundle.value->find(g + "/paint.json")->bytes, "\"push_layer\": 1, \"pop_layer\": 1"),
@@ -644,53 +658,53 @@ void layer_summaries() {
           "Layer counts must add up with the other kinds");
 }
 
-tessera::ReplayRecording with_caption(std::string_view id, std::string caption) {
+kumihimo::ReplayRecording with_caption(std::string_view id, std::string caption) {
     auto result = recording();
-    for (auto* document : {&result.document, &std::get<tessera::ReplayReload>(result.steps.back()).document})
+    for (auto* document : {&result.document, &std::get<kumihimo::ReplayReload>(result.steps.back()).document})
         for (auto& child : document->root.children)
             if (child.id == id) child.children[0].properties["text"] = caption;
     return result;
 }
 
-const tessera::SnapshotNodeChange* change(const std::vector<tessera::SnapshotNodeChange>& changes,
-                                          const tessera::SnapshotNodeKey& key) {
+const kumihimo::SnapshotNodeChange* change(const std::vector<kumihimo::SnapshotNodeChange>& changes,
+                                           const kumihimo::SnapshotNodeKey& key) {
     for (const auto& c : changes)
         if (c.node == key) return &c;
     return nullptr;
 }
-bool field(const tessera::SnapshotNodeChange* c, std::string_view name) {
+bool field(const kumihimo::SnapshotNodeChange* c, std::string_view name) {
     return c && std::any_of(c->fields.begin(), c->fields.end(), [&](const auto& f) { return f.field == name; });
 }
 
 void bundle_diffs() {
     const auto input = recording();
     const auto base = loaded(built(input, true));
-    const auto same = tessera::diff_snapshot_bundles(base, loaded(built(input, true)));
-    check(same && same.value->status == tessera::SnapshotDiffStatus::equal && !same.value->first_difference &&
+    const auto same = kumihimo::diff_snapshot_bundles(base, loaded(built(input, true)));
+    check(same && same.value->status == kumihimo::SnapshotDiffStatus::equal && !same.value->first_difference &&
               same.value->pixels.size() == 1 && same.value->pixels[0].compared > 0 && !same.value->pixels[0].different,
           "Equal bundles compare equal, frames included");
     const auto all = loaded(built(input, true, {0, 1, 2, 3}));
-    const auto paired = tessera::diff_snapshot_bundles(all, all);
-    check(paired.value->pairs.size() == 4 && paired.value->status == tessera::SnapshotDiffStatus::equal,
+    const auto paired = kumihimo::diff_snapshot_bundles(all, all);
+    check(paired.value->pairs.size() == 4 && paired.value->status == kumihimo::SnapshotDiffStatus::equal,
           "Equal generation lists pair every generation");
-    const auto last = tessera::diff_snapshot_bundles(all, base);
+    const auto last = kumihimo::diff_snapshot_bundles(all, base);
     check(last.value->pairs.size() == 1 && last.value->pairs[0].before == 3 && last.value->pairs[0].after == 3,
           "Different generation lists pair their last generations");
 
     // A renamed button changes semantics first, then its text layout and pixels.
     const auto renamed = loaded(built(with_caption("quit", "Exit"), true));
-    const auto rename = tessera::diff_snapshot_bundles(base, renamed);
-    check(rename.value->status == tessera::SnapshotDiffStatus::different &&
+    const auto rename = kumihimo::diff_snapshot_bundles(base, renamed);
+    check(rename.value->status == kumihimo::SnapshotDiffStatus::different &&
               rename.value->first_difference == "semantic",
           "A name change is a semantic difference first");
     const auto* quit = change(rename.value->semantic, {.id = "quit"});
-    check(quit && quit->change == tessera::SnapshotChange::changed && field(quit, "name") && quit->fields.size() == 1,
+    check(quit && quit->change == kumihimo::SnapshotChange::changed && field(quit, "name") && quit->fields.size() == 1,
           "The semantic change names only the changed field of #quit");
     check(rename.value->paint.size() == 1 && rename.value->paint[0].fields.size() == 1 &&
               rename.value->paint[0].fields[0].field == "glyphs" && !rename.value->pixels[0].different,
           "The scrolled-out caption changes the glyph count but no pixels");
-    const auto json = tessera::save_snapshot_diff(*rename.value);
-    check(contains(json, "\"format\": \"tessera-snapshot-diff\"") && contains(json, "\"status\": \"different\"") &&
+    const auto json = kumihimo::save_snapshot_diff(*rename.value);
+    check(contains(json, "\"format\": \"kumihimo-snapshot-diff\"") && contains(json, "\"status\": \"different\"") &&
               contains(json, "\"node\": {\"id\": \"quit\"}") &&
               contains(json, "\"name\": {\"after\": \"Exit\", \"before\": \"Quit \\\"now\\\"\"}"),
           "The report spells node keys and field changes");
@@ -698,91 +712,91 @@ void bundle_diffs() {
     // Unnamed nodes match within their nearest identified ancestor, so an inserted entry leaves others intact.
     auto inserted_input = input;
     for (auto* document :
-         {&inserted_input.document, &std::get<tessera::ReplayReload>(inserted_input.steps.back()).document})
+         {&inserted_input.document, &std::get<kumihimo::ReplayReload>(inserted_input.steps.back()).document})
         document->root.children.insert(document->root.children.begin(), button("intro", "Intro", "show-help"));
     inserted_input.styles = menu_styles(3);
-    auto& reload = std::get<tessera::ReplayReload>(inserted_input.steps.back());
+    auto& reload = std::get<kumihimo::ReplayReload>(inserted_input.steps.back());
     reload.styles = menu_styles(4);
-    reload.styles[7].display = tessera::Display::none;
-    reload.styles[8].display = tessera::Display::none;
-    const auto inserted = tessera::diff_snapshot_bundles(base, loaded(built(inserted_input, true)));
+    reload.styles[7].display = kumihimo::Display::none;
+    reload.styles[8].display = kumihimo::Display::none;
+    const auto inserted = kumihimo::diff_snapshot_bundles(base, loaded(built(inserted_input, true)));
     const auto* intro = change(inserted.value->layout, {.id = "intro"});
     const auto* intro_text = change(inserted.value->layout, {.within = "intro"});
     const auto* start_text = change(inserted.value->layout, {.within = "start"});
-    check(intro && intro->change == tessera::SnapshotChange::added && !intro->before && intro->after == 1u &&
-              intro_text && intro_text->change == tessera::SnapshotChange::added &&
-              (!start_text || start_text->change == tessera::SnapshotChange::changed),
+    check(intro && intro->change == kumihimo::SnapshotChange::added && !intro->before && intro->after == 1u &&
+              intro_text && intro_text->change == kumihimo::SnapshotChange::added &&
+              (!start_text || start_text->change == kumihimo::SnapshotChange::changed),
           "Inserted nodes are added and unnamed nodes keep their scoped identity");
     const auto* intro_entry = change(inserted.value->semantic, {.id = "intro"});
-    check(intro_entry && intro_entry->change == tessera::SnapshotChange::added,
+    check(intro_entry && intro_entry->change == kumihimo::SnapshotChange::added,
           "The inserted button is a semantic addition");
 
     // Geometry within tolerance is equal; the remaining difference is reported at the next level.
     auto padded_input = input;
     padded_input.styles[0].padding = {8.25f, 8, 8, 8};
-    std::get<tessera::ReplayReload>(padded_input.steps.back()).styles[0].padding = {8.25f, 8, 8, 8};
+    std::get<kumihimo::ReplayReload>(padded_input.steps.back()).styles[0].padding = {8.25f, 8, 8, 8};
     const auto padded = loaded(built(padded_input, true));
-    const auto strict = tessera::diff_snapshot_bundles(base, padded);
+    const auto strict = kumihimo::diff_snapshot_bundles(base, padded);
     check(strict.value->first_difference == "layout" && strict.value->semantic.empty(),
           "A geometry change without semantic change is a layout difference");
-    const auto tolerant = tessera::diff_snapshot_bundles(base, padded, {.geometry_tolerance = 0.5});
+    const auto tolerant = kumihimo::diff_snapshot_bundles(base, padded, {.geometry_tolerance = 0.5});
     check(tolerant.value->layout.empty() && tolerant.value->first_difference != "layout",
           "Geometry within the tolerance is equal");
     const auto forgiving =
-        tessera::diff_snapshot_bundles(base, padded, {.geometry_tolerance = 0.5, .pixel_threshold = 255});
-    check(forgiving.value->status == tessera::SnapshotDiffStatus::equal && !forgiving.value->pixels[0].different,
+        kumihimo::diff_snapshot_bundles(base, padded, {.geometry_tolerance = 0.5, .pixel_threshold = 255});
+    check(forgiving.value->status == kumihimo::SnapshotDiffStatus::equal && !forgiving.value->pixels[0].different,
           "A pixel threshold of 255 accepts every pixel");
 
     // Only pixels change with a background color.
     auto tinted_input = input;
     tinted_input.styles[0].background = {0.1f, 0.05f, 0.05f, 1};
-    std::get<tessera::ReplayReload>(tinted_input.steps.back()).styles[0].background = {0.1f, 0.05f, 0.05f, 1};
+    std::get<kumihimo::ReplayReload>(tinted_input.steps.back()).styles[0].background = {0.1f, 0.05f, 0.05f, 1};
     const auto tinted = loaded(built(tinted_input, true));
-    const auto tint = tessera::diff_snapshot_bundles(base, tinted);
+    const auto tint = kumihimo::diff_snapshot_bundles(base, tinted);
     const auto& tint_pixels = tint.value->pixels[0];
     check(tint.value->first_difference == "pixels" && tint_pixels.different && tint_pixels.bounds &&
               tint_pixels.differing <= tint_pixels.compared && tint_pixels.max_delta > 0,
           "A color change is a pixel difference with its bounds");
-    const auto counted = tessera::diff_snapshot_bundles(base, tinted, {.pixel_count = tint_pixels.differing});
-    check(counted.value->status == tessera::SnapshotDiffStatus::equal && counted.value->pixels[0].differing > 0,
+    const auto counted = kumihimo::diff_snapshot_bundles(base, tinted, {.pixel_count = tint_pixels.differing});
+    check(counted.value->status == kumihimo::SnapshotDiffStatus::equal && counted.value->pixels[0].differing > 0,
           "Differing pixels up to the count are tolerated but still counted");
     const auto threshold =
-        tessera::diff_snapshot_bundles(base, tinted, {.pixel_threshold = std::uint8_t(tint_pixels.max_delta - 1)});
+        kumihimo::diff_snapshot_bundles(base, tinted, {.pixel_threshold = std::uint8_t(tint_pixels.max_delta - 1)});
     check(threshold.value->pixels[0].different, "Deltas above the threshold differ");
 
     // Requested actions compare by position.
     auto action_input = input;
-    std::get<tessera::ReplaySemanticAction>(action_input.steps[3]).target = tessera::AuthorIdTarget{"start"};
-    const auto acted = tessera::diff_snapshot_bundles(base, loaded(built(action_input, true)));
+    std::get<kumihimo::ReplaySemanticAction>(action_input.steps[3]).target = kumihimo::AuthorIdTarget{"start"};
+    const auto acted = kumihimo::diff_snapshot_bundles(base, loaded(built(action_input, true)));
     check(acted.value->first_difference == "actions" && acted.value->actions.size() == 1 &&
-              acted.value->actions[0].change == tessera::SnapshotChange::changed,
+              acted.value->actions[0].change == kumihimo::SnapshotChange::changed,
           "A different requested action is an action difference");
 
     // Conditions are reported before judging.
-    const auto core = tessera::diff_snapshot_bundles(base, loaded(built(input, false)));
-    check(core.value->status == tessera::SnapshotDiffStatus::incompatible && core.value->semantic.empty() &&
+    const auto core = kumihimo::diff_snapshot_bundles(base, loaded(built(input, false)));
+    check(core.value->status == kumihimo::SnapshotDiffStatus::incompatible && core.value->semantic.empty() &&
               core.value->conditions.size() == 2 && core.value->conditions[0].condition == "capture_backend" &&
               core.value->conditions[1].condition == "glyphs",
           "Different capture conditions are incompatible");
-    check(contains(tessera::save_snapshot_diff(*core.value), "\"semantic\": null"), "Unjudged levels are null");
+    check(contains(kumihimo::save_snapshot_diff(*core.value), "\"semantic\": null"), "Unjudged levels are null");
     auto resized_input = input;
-    std::get<tessera::ReplayResize>(resized_input.steps[2]).viewport = {160, 90};
-    const auto resized = tessera::diff_snapshot_bundles(base, loaded(built(resized_input, true)));
-    check(resized.value->status == tessera::SnapshotDiffStatus::incompatible &&
+    std::get<kumihimo::ReplayResize>(resized_input.steps[2]).viewport = {160, 90};
+    const auto resized = kumihimo::diff_snapshot_bundles(base, loaded(built(resized_input, true)));
+    check(resized.value->status == kumihimo::SnapshotDiffStatus::incompatible &&
               resized.value->conditions[0].condition == "viewport" && resized.value->conditions[0].pair == 0u,
           "A different viewport is incompatible");
     auto scaled_input = input;
     scaled_input.environment.scale = 2;
-    const auto scaled = tessera::diff_snapshot_bundles(base, loaded(built(scaled_input, true)));
+    const auto scaled = kumihimo::diff_snapshot_bundles(base, loaded(built(scaled_input, true)));
     check(scaled.value->conditions[0].condition == "environment", "A different environment is incompatible");
-    check(has(tessera::diff_snapshot_bundles(base, base, {.geometry_tolerance = -1}).diagnostics, "invalid_diff_option",
-              "/options/geometry_tolerance"),
+    check(has(kumihimo::diff_snapshot_bundles(base, base, {.geometry_tolerance = -1}).diagnostics,
+              "invalid_diff_option", "/options/geometry_tolerance"),
           "Negative tolerances reject");
 }
 
 // The CLI smoke's committed recording is this fixture's Replay JSON; --write-fixture <path> regenerates it.
 void fixture(const char* path) {
-    const auto saved = tessera::save_replay(recording());
+    const auto saved = kumihimo::save_replay(recording());
     check(saved.value.has_value(), "Fixture recording must serialize");
     check(read(path) == *saved.value, "tests/tools/fixtures/menu.replay.json must equal the fixture recording");
 }
@@ -792,10 +806,10 @@ void fixture(const char* path) {
 int main(int argc, char** argv) {
     try {
         if (argc == 3 && std::string_view(argv[1]) == "--write-fixture") {
-            std::ofstream(argv[2], std::ios::binary) << *tessera::save_replay(recording()).value;
+            std::ofstream(argv[2], std::ios::binary) << *kumihimo::save_replay(recording()).value;
             return 0;
         }
-        check(argc == 2, "Usage: tessera_snapshot_bundle_tests <menu.replay.json> | --write-fixture <path>");
+        check(argc == 2, "Usage: kumihimo_snapshot_bundle_tests <menu.replay.json> | --write-fixture <path>");
         fixture(argv[1]);
         png_round_trip();
         png_decoding();

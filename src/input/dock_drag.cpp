@@ -1,10 +1,10 @@
-#include <tessera/input/dock_drag.hpp>
+#include <kumihimo/input/dock_drag.hpp>
 #include "../detail/drag_input.hpp"
 #include "../detail/targeting.hpp"
 #include <algorithm>
 #include <cmath>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 bool finite(Point point) { return std::isfinite(point.x) && std::isfinite(point.y); }
@@ -249,4 +249,4 @@ Result<DockDragDispatchResult> DockDragDispatcher::dispatch(const HitTestInput& 
     return {result, {}};
 }
 
-} // namespace tessera
+} // namespace kumihimo

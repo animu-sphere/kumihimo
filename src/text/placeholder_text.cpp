@@ -1,11 +1,11 @@
-#include <tessera/text/text.hpp>
+#include <kumihimo/text/text.hpp>
 #include "../detail/style_checks.hpp"
 #include "../ui/json_detail.hpp"
 #include <algorithm>
 #include <limits>
 #include <string>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 // Requires valid UTF-8.
 std::uint32_t decode(std::string_view text, std::size_t& i) {
@@ -92,4 +92,4 @@ Result<TextMetrics> PlaceholderTextShaper::measure(std::string_view utf8, const 
     return {shaped.value->metrics, {}};
 }
 
-} // namespace tessera
+} // namespace kumihimo

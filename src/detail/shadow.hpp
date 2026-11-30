@@ -1,11 +1,11 @@
 #pragma once
 
-#include <tessera/layout/geometry.hpp>
+#include <kumihimo/layout/geometry.hpp>
 #include <cmath>
 #include <limits>
 #include <optional>
 
-namespace tessera::detail {
+namespace kumihimo::detail {
 
 inline std::optional<Rect> shadow_bounds(Rect rect, float softness, bool inset = false) {
     if (inset) softness = 0;
@@ -19,4 +19,4 @@ inline std::optional<Rect> shadow_bounds(Rect rect, float softness, bool inset =
     return Rect{{float(x), float(y)}, {float(w), float(h)}};
 }
 
-} // namespace tessera::detail
+} // namespace kumihimo::detail

@@ -8,7 +8,7 @@
 #include <type_traits>
 
 namespace diagnostics {
-using namespace tessera;
+using namespace kumihimo;
 namespace {
 bool supports(const Msaa& msaa, unsigned samples) {
     return std::find(msaa.supported.begin(), msaa.supported.end(), samples) != msaa.supported.end();
@@ -698,7 +698,7 @@ Result<bool> Host::route(const InputEvent& event, CommandSource source, TextShap
 }
 Result<bool> Host::input(const InputEvent& event, CommandSource source, TextShaper& text) {
     last_consumed_ = false;
-    auto errors = tessera::validate(event);
+    auto errors = kumihimo::validate(event);
     if (timestamp_ && event.timestamp < *timestamp_)
         errors.push_back({"telemetry_timestamp", Severity::error, "/timestamp",
                           "Expected a nondecreasing normalized event timestamp"});
@@ -729,7 +729,7 @@ Result<bool> Host::input(const InputEvent& event, CommandSource source, TextShap
         if (!call) return {std::nullopt, std::move(call.diagnostics)};
         return completed(execute(*call.value, text));
     };
-    if (const auto* committed = std::get_if<tessera::TextInput>(&event.data)) {
+    if (const auto* committed = std::get_if<kumihimo::TextInput>(&event.data)) {
         if (editing) return edit(TextEditInsert{committed->text});
         return {false, {}};
     }

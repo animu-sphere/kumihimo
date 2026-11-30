@@ -1,8 +1,8 @@
 #pragma once
 
-#include <tessera/layout/layout_box.hpp>
+#include <kumihimo/layout/layout_box.hpp>
 
-namespace tessera::detail {
+namespace kumihimo::detail {
 
 // Clip recorded for the children of `parent`: its own clip, narrowed by its padding box when it clips or
 // scrolls.
@@ -15,4 +15,4 @@ inline std::optional<Rect> descendant_clip(const LayoutBox& parent, Overflow ove
 // Shared layout-consumer validation. No renderer or input implementation dependency.
 std::vector<Diagnostic> validate_layout_snapshot(const UiTree*, std::span<const ResolvedStyle>, const LayoutResult*);
 
-} // namespace tessera::detail
+} // namespace kumihimo::detail

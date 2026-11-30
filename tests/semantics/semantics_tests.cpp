@@ -1,29 +1,29 @@
-#include <tessera/input/focus.hpp>
-#include <tessera/semantics/semantics.hpp>
-#include <tessera/style/style_sheet.hpp>
+#include <kumihimo/input/focus.hpp>
+#include <kumihimo/semantics/semantics.hpp>
+#include <kumihimo/style/style_sheet.hpp>
 #include "../check.hpp"
 #include <iostream>
 #include <memory>
 #include <utility>
 
-using tessera::test::check;
-using tessera::test::has;
+using kumihimo::test::check;
+using kumihimo::test::has;
 using namespace std::chrono_literals;
 
 namespace {
 
-tessera::UiNode box(std::vector<tessera::UiNode> children = {}) {
-    tessera::UiNode result;
+kumihimo::UiNode box(std::vector<kumihimo::UiNode> children = {}) {
+    kumihimo::UiNode result;
     result.children = std::move(children);
     return result;
 }
-tessera::UiNode text(std::string value) {
-    tessera::UiNode result;
-    result.kind = tessera::NodeKind::text;
+kumihimo::UiNode text(std::string value) {
+    kumihimo::UiNode result;
+    result.kind = kumihimo::NodeKind::text;
     result.properties["text"] = std::move(value);
     return result;
 }
-tessera::UiNode button(std::string id, std::string caption, std::string action) {
+kumihimo::UiNode button(std::string id, std::string caption, std::string action) {
     auto result = box({text(std::move(caption))});
     result.id = std::move(id);
     result.events["activate"] = std::move(action);
@@ -32,11 +32,11 @@ tessera::UiNode button(std::string id, std::string caption, std::string action) 
 
 // Preorder: 0 menu, 1 title, 2 start, 3 "Start", 4 options, 5 "Options", 6 quit, 7 "Quit",
 // 8 hint box, 9 quit-hint (display none), 10 footer (hidden), 11 "Version 1".
-tessera::UiDocument menu() {
-    tessera::UiDocument document;
+kumihimo::UiDocument menu() {
+    kumihimo::UiDocument document;
     auto& root = document.root;
     root.id = "menu";
-    root.properties["labelled_by"] = tessera::NodeReference{"title"};
+    root.properties["labelled_by"] = kumihimo::NodeReference{"title"};
     auto title = text("Main Menu");
     title.id = "title";
     auto start = button("start", "Start", "start-game");
@@ -44,7 +44,7 @@ tessera::UiDocument menu() {
     auto options = button("options", "Options", "open-options");
     options.properties["disabled"] = true;
     auto quit = button("quit", "Quit", "quit-game");
-    quit.properties["labelled_by"] = tessera::NodeReference{"quit-hint"};
+    quit.properties["labelled_by"] = kumihimo::NodeReference{"quit-hint"};
     auto hint = text("Leave game");
     hint.id = "quit-hint";
     root.children = {std::move(title), std::move(start),       std::move(options),
@@ -53,36 +53,36 @@ tessera::UiDocument menu() {
 }
 
 struct Fixture {
-    std::unique_ptr<tessera::UiTree> tree;
-    std::vector<tessera::ResolvedStyle> styles;
-    tessera::PlaceholderTextShaper shaper;
-    tessera::LayoutResult layout;
+    std::unique_ptr<kumihimo::UiTree> tree;
+    std::vector<kumihimo::ResolvedStyle> styles;
+    kumihimo::PlaceholderTextShaper shaper;
+    kumihimo::LayoutResult layout;
 
-    explicit Fixture(const tessera::UiDocument& document = menu()) {
-        auto created = tessera::UiTree::create(document, {{"start-game", "open-options", "quit-game"}});
+    explicit Fixture(const kumihimo::UiDocument& document = menu()) {
+        auto created = kumihimo::UiTree::create(document, {{"start-game", "open-options", "quit-game"}});
         check(static_cast<bool>(created), "Fixture tree rejected");
         tree = std::move(*created.value);
         styles.resize(tree->size());
         if (tree->size() == 12) {
-            styles[9].display = tessera::Display::none;
-            styles[10].visibility = tessera::Visibility::hidden;
+            styles[9].display = kumihimo::Display::none;
+            styles[10].visibility = kumihimo::Visibility::hidden;
         }
-        auto result = tessera::compute_layout({tree.get(), styles, {200, 200}, &shaper});
+        auto result = kumihimo::compute_layout({tree.get(), styles, {200, 200}, &shaper});
         check(static_cast<bool>(result), "Fixture layout rejected");
         layout = std::move(*result.value);
     }
-    tessera::NodeHandle node(std::uint32_t index) const { return {tree->root().tree, index}; }
-    tessera::SemanticInput input(std::optional<tessera::NodeHandle> focused = {}) const {
+    kumihimo::NodeHandle node(std::uint32_t index) const { return {tree->root().tree, index}; }
+    kumihimo::SemanticInput input(std::optional<kumihimo::NodeHandle> focused = {}) const {
         return {tree.get(), styles, &layout, focused};
     }
-    tessera::SemanticTree project(std::optional<tessera::NodeHandle> focused = {}) const {
-        auto result = tessera::build_semantic_tree(input(focused));
+    kumihimo::SemanticTree project(std::optional<kumihimo::NodeHandle> focused = {}) const {
+        auto result = kumihimo::build_semantic_tree(input(focused));
         check(result && result.diagnostics.empty(), "Valid semantic projection rejected or warned");
         return std::move(*result.value);
     }
-    tessera::Result<tessera::ActionRequest> invoke(tessera::NodeHandle target,
-                                                   std::string_view binding = "activate") const {
-        return tessera::request_semantic_action(input(), target, binding);
+    kumihimo::Result<kumihimo::ActionRequest> invoke(kumihimo::NodeHandle target,
+                                                     std::string_view binding = "activate") const {
+        return kumihimo::request_semantic_action(input(), target, binding);
     }
 };
 
@@ -91,11 +91,11 @@ void projection_derives_roles_names_states_and_actions() {
     const auto semantics = fixture.project();
     const auto& nodes = semantics.nodes;
     check(nodes.size() == 6, "Labels, flattened boxes, hidden boxes, and display-none nodes must have no entries");
-    using Role = tessera::SemanticRole;
-    using Source = tessera::NameSource;
+    using Role = kumihimo::SemanticRole;
+    using Source = kumihimo::NameSource;
 
     check(nodes[0].node == fixture.node(0) && nodes[0].id == "menu" && nodes[0].role == Role::root &&
-              nodes[0].parent == tessera::no_semantic_parent && nodes[0].layout_box == 0,
+              nodes[0].parent == kumihimo::no_semantic_parent && nodes[0].layout_box == 0,
           "Root entry identity");
     check(nodes[0].name == "Main Menu" && nodes[0].name_source == Source::relationship &&
               nodes[0].labelled_by == fixture.node(1),
@@ -104,7 +104,7 @@ void projection_derives_roles_names_states_and_actions() {
               nodes[1].name_source == Source::content && nodes[1].parent == 0 && nodes[1].actions.empty(),
           "Text outside a button is a text entry");
 
-    const std::vector<tessera::SemanticAction> start_actions{{"activate", "start-game"}};
+    const std::vector<kumihimo::SemanticAction> start_actions{{"activate", "start-game"}};
     check(nodes[2].node == fixture.node(2) && nodes[2].role == Role::button && nodes[2].name == "Start" &&
               nodes[2].name_source == Source::content && nodes[2].enabled && nodes[2].focusable &&
               nodes[2].actions == start_actions && nodes[2].layout_box == 2 && !nodes[2].labelled_by,
@@ -127,7 +127,7 @@ void projection_derives_roles_names_states_and_actions() {
 
 void nesting_fallback_and_missing_names() {
     // 0 root, 1 outer, 2 "Outer", 3 hidden "Secret", 4 inner, 5 "Inner", 6 text button, 7 unnamed, 8 empty label.
-    tessera::UiDocument document;
+    kumihimo::UiDocument document;
     auto outer = button("outer", "Outer", "go");
     outer.children.push_back(text("Secret"));
     outer.children.push_back(button("inner", "Inner", "go"));
@@ -137,56 +137,56 @@ void nesting_fallback_and_missing_names() {
     unnamed.children.clear();
     auto empty_label = text("");
     empty_label.id = "empty";
-    unnamed.properties["labelled_by"] = tessera::NodeReference{"empty"};
+    unnamed.properties["labelled_by"] = kumihimo::NodeReference{"empty"};
     document.root.children = {std::move(outer), std::move(text_button), std::move(unnamed), std::move(empty_label)};
 
-    auto created = tessera::UiTree::create(document, {{"go"}});
+    auto created = kumihimo::UiTree::create(document, {{"go"}});
     check(static_cast<bool>(created), "Nesting tree rejected");
     const auto tree = std::move(*created.value);
-    std::vector<tessera::ResolvedStyle> styles(tree->size());
-    styles[3].visibility = tessera::Visibility::hidden;
-    tessera::PlaceholderTextShaper shaper;
-    const auto layout = tessera::compute_layout({tree.get(), styles, {200, 200}, &shaper});
+    std::vector<kumihimo::ResolvedStyle> styles(tree->size());
+    styles[3].visibility = kumihimo::Visibility::hidden;
+    kumihimo::PlaceholderTextShaper shaper;
+    const auto layout = kumihimo::compute_layout({tree.get(), styles, {200, 200}, &shaper});
     check(static_cast<bool>(layout), "Nesting layout rejected");
 
-    const auto result = tessera::build_semantic_tree({tree.get(), styles, &*layout.value});
+    const auto result = kumihimo::build_semantic_tree({tree.get(), styles, &*layout.value});
     check(static_cast<bool>(result), "Projection with warnings must still produce output");
     const auto& nodes = result.value->nodes;
     check(nodes.size() == 6, "Root, outer, inner, text button, unnamed button, and empty text");
     check(nodes[1].name == "Outer" && nodes[2].name == "Inner" && nodes[2].parent == 1,
           "Nested buttons own their own labels; hidden text does not contribute");
-    check(nodes[3].role == tessera::SemanticRole::button && nodes[3].name == "Go",
+    check(nodes[3].role == kumihimo::SemanticRole::button && nodes[3].name == "Go",
           "A Text node with an activate binding is a button named by its text");
-    check(nodes[4].name.empty() && nodes[4].name_source == tessera::NameSource::none &&
-              nodes[4].labelled_by == tessera::NodeHandle{tree->root().tree, 8},
+    check(nodes[4].name.empty() && nodes[4].name_source == kumihimo::NameSource::none &&
+              nodes[4].labelled_by == kumihimo::NodeHandle{tree->root().tree, 8},
           "An empty relationship leaves the button unnamed");
-    check(nodes[5].role == tessera::SemanticRole::text && nodes[5].name.empty(), "Empty Text remains a text entry");
+    check(nodes[5].role == kumihimo::SemanticRole::text && nodes[5].name.empty(), "Empty Text remains a text entry");
     check(result.diagnostics.size() == 1 && result.diagnostics[0].code == "missing_name" &&
-              result.diagnostics[0].severity == tessera::Severity::warning && result.diagnostics[0].path == "/nodes/7",
+              result.diagnostics[0].severity == kumihimo::Severity::warning && result.diagnostics[0].path == "/nodes/7",
           "Unnamed buttons produce a located warning");
 }
 
 void separator_names() {
     // 0 root, 1 unnamed adjustable separator, 2 static separator.
-    tessera::UiDocument document;
+    kumihimo::UiDocument document;
     auto adjustable = box();
     adjustable.properties["separator"] = true;
     adjustable.events["activate"] = "go";
     auto divider = box();
     divider.properties["separator"] = true;
     document.root.children = {std::move(adjustable), std::move(divider)};
-    auto created = tessera::UiTree::create(document, {{"go"}});
+    auto created = kumihimo::UiTree::create(document, {{"go"}});
     check(static_cast<bool>(created), "Separator tree rejected");
     const auto tree = std::move(*created.value);
-    const std::vector<tessera::ResolvedStyle> styles(tree->size());
-    tessera::PlaceholderTextShaper shaper;
-    const auto layout = tessera::compute_layout({tree.get(), styles, {200, 200}, &shaper});
+    const std::vector<kumihimo::ResolvedStyle> styles(tree->size());
+    kumihimo::PlaceholderTextShaper shaper;
+    const auto layout = kumihimo::compute_layout({tree.get(), styles, {200, 200}, &shaper});
     check(static_cast<bool>(layout), "Separator layout rejected");
-    const auto result = tessera::build_semantic_tree({tree.get(), styles, &*layout.value});
+    const auto result = kumihimo::build_semantic_tree({tree.get(), styles, &*layout.value});
     check(result && result.value->nodes.size() == 3 &&
-              result.value->nodes[1].role == tessera::SemanticRole::separator &&
+              result.value->nodes[1].role == kumihimo::SemanticRole::separator &&
               result.value->nodes[1].actions.size() == 1 &&
-              result.value->nodes[2].role == tessera::SemanticRole::separator &&
+              result.value->nodes[2].role == kumihimo::SemanticRole::separator &&
               result.value->nodes[2].actions.empty() && result.value->nodes[2].name.empty(),
           "Both separators must project, only the adjustable one with an action");
     check(result.diagnostics.size() == 1 && result.diagnostics[0].code == "missing_name" &&
@@ -199,19 +199,20 @@ void invocation_matches_pointer_activation() {
     const auto requested = fixture.invoke(fixture.node(2));
     check(requested && requested.diagnostics.empty(), "Eligible semantic activation rejected");
 
-    tessera::PointerDispatcher pointer;
-    const tessera::HitTestInput hit{fixture.tree.get(), fixture.styles, &fixture.layout};
+    kumihimo::PointerDispatcher pointer;
+    const kumihimo::HitTestInput hit{fixture.tree.get(), fixture.styles, &fixture.layout};
     const auto& rect = fixture.layout.boxes[2].border_box;
-    const tessera::Point center{rect.origin.x + rect.size.width / 2, rect.origin.y + rect.size.height / 2};
-    check(static_cast<bool>(pointer.dispatch(hit, {1ms, tessera::PointerDown{{1}, center}})), "Pointer down rejected");
-    const auto clicked = pointer.dispatch(hit, {2ms, tessera::PointerUp{{1}, center}});
+    const kumihimo::Point center{rect.origin.x + rect.size.width / 2, rect.origin.y + rect.size.height / 2};
+    check(static_cast<bool>(pointer.dispatch(hit, {1ms, kumihimo::PointerDown{{1}, center}})), "Pointer down rejected");
+    const auto clicked = pointer.dispatch(hit, {2ms, kumihimo::PointerUp{{1}, center}});
     check(clicked && clicked.value->actions.size() == 1 && clicked.value->actions[0] == *requested.value,
           "Semantic and pointer activation must produce the same ActionRequest");
 
     const auto& options = fixture.layout.boxes[4].border_box;
-    const tessera::Point disabled_center{options.origin.x + 1, options.origin.y + 1};
-    check(static_cast<bool>(pointer.dispatch(hit, {3ms, tessera::PointerDown{{1}, disabled_center}})), "Down rejected");
-    const auto disabled_click = pointer.dispatch(hit, {4ms, tessera::PointerUp{{1}, disabled_center}});
+    const kumihimo::Point disabled_center{options.origin.x + 1, options.origin.y + 1};
+    check(static_cast<bool>(pointer.dispatch(hit, {3ms, kumihimo::PointerDown{{1}, disabled_center}})),
+          "Down rejected");
+    const auto disabled_click = pointer.dispatch(hit, {4ms, kumihimo::PointerUp{{1}, disabled_center}});
     check(disabled_click && disabled_click.value->actions.empty(), "Pointer cannot activate a disabled button");
     check(has(fixture.invoke(fixture.node(4)).diagnostics, "disabled_target", "/target"),
           "Semantic invocation agrees with pointer disabled eligibility");
@@ -219,7 +220,7 @@ void invocation_matches_pointer_activation() {
 
 void invocation_rejects_ineligible_and_stale_targets() {
     const Fixture fixture;
-    const auto rejected = [](const tessera::Result<tessera::ActionRequest>& result, std::string_view code,
+    const auto rejected = [](const kumihimo::Result<kumihimo::ActionRequest>& result, std::string_view code,
                              std::string_view path) { return !result && has(result.diagnostics, code, path); };
     check(rejected(fixture.invoke(fixture.node(3)), "unsupported_action", "/binding"),
           "A button label is not a semantic action target");
@@ -240,12 +241,13 @@ void invocation_rejects_ineligible_and_stale_targets() {
 
     auto styles = fixture.styles;
     styles.pop_back();
-    const tessera::SemanticInput mismatched{fixture.tree.get(), styles, &fixture.layout};
-    const auto projected = tessera::build_semantic_tree(mismatched);
+    const kumihimo::SemanticInput mismatched{fixture.tree.get(), styles, &fixture.layout};
+    const auto projected = kumihimo::build_semantic_tree(mismatched);
     check(!projected && has(projected.diagnostics, "style_count", "/styles"), "Incoherent snapshot rejected");
-    check(rejected(tessera::request_semantic_action(mismatched, fixture.node(2), "activate"), "style_count", "/styles"),
-          "Invocation validates its snapshot");
-    check(has(tessera::validate(tessera::SemanticInput{}), "missing_input", "/tree"), "Missing inputs rejected");
+    check(
+        rejected(kumihimo::request_semantic_action(mismatched, fixture.node(2), "activate"), "style_count", "/styles"),
+        "Invocation validates its snapshot");
+    check(has(kumihimo::validate(kumihimo::SemanticInput{}), "missing_input", "/tree"), "Missing inputs rejected");
 }
 
 // Focus state must agree with focus dispatch eligibility and with `:focus` style resolution.
@@ -254,25 +256,25 @@ void focus_state_matches_dispatch_and_style() {
     document.root.children[2].properties["focusable"] = true; // Options, disabled.
     document.root.children[3].properties["focusable"] = true; // Quit.
     Fixture fixture(document);
-    constexpr tessera::Color ring{1, 0, 0, 1};
-    tessera::StyleDeclarations focus_rule;
+    constexpr kumihimo::Color ring{1, 0, 0, 1};
+    kumihimo::StyleDeclarations focus_rule;
     focus_rule.border_color = ring;
-    const tessera::StyleSheet sheet{
-        {{tessera::StyleSelector::of_type(tessera::NodeKind::box, {.focus = true}), focus_rule}}};
-    std::vector<tessera::StyleDeclarations> overrides(fixture.tree->size());
-    overrides[9].display = tessera::Display::none;
-    overrides[10].visibility = tessera::Visibility::hidden;
+    const kumihimo::StyleSheet sheet{
+        {{kumihimo::StyleSelector::of_type(kumihimo::NodeKind::box, {.focus = true}), focus_rule}}};
+    std::vector<kumihimo::StyleDeclarations> overrides(fixture.tree->size());
+    overrides[9].display = kumihimo::Display::none;
+    overrides[10].visibility = kumihimo::Visibility::hidden;
     // Resolves styles for the focus and recomputes layout, as a host does at an update point.
-    const auto settle = [&](std::optional<tessera::NodeHandle> focused) {
-        auto styles = tessera::resolve_styles({fixture.tree.get(), &sheet, {{}, {}, focused}, overrides});
+    const auto settle = [&](std::optional<kumihimo::NodeHandle> focused) {
+        auto styles = kumihimo::resolve_styles({fixture.tree.get(), &sheet, {{}, {}, focused}, overrides});
         check(static_cast<bool>(styles), "Focus styles rejected");
         fixture.styles = std::move(*styles.value);
-        auto layout = tessera::compute_layout({fixture.tree.get(), fixture.styles, {200, 200}, &fixture.shaper});
+        auto layout = kumihimo::compute_layout({fixture.tree.get(), fixture.styles, {200, 200}, &fixture.shaper});
         check(static_cast<bool>(layout), "Focus layout rejected");
         fixture.layout = std::move(*layout.value);
     };
     // Exactly the styled node is focused, and only eligible buttons report focusable.
-    const auto agrees = [&](std::optional<tessera::NodeHandle> focused, std::optional<tessera::NodeHandle> expected) {
+    const auto agrees = [&](std::optional<kumihimo::NodeHandle> focused, std::optional<kumihimo::NodeHandle> expected) {
         const auto semantics = fixture.project(focused);
         for (const auto& entry : semantics.nodes) {
             const bool styled = fixture.styles[entry.node.index].border_color == ring;
@@ -285,12 +287,12 @@ void focus_state_matches_dispatch_and_style() {
     };
 
     settle({});
-    tessera::FocusDispatcher focus;
+    kumihimo::FocusDispatcher focus;
     const std::vector<std::uint32_t> order{2, 6, 2}; // Disabled Options is skipped; traversal wraps.
     auto time = 1ms;
     for (const auto expected : order) {
         const auto moved =
-            focus.dispatch({fixture.tree.get(), fixture.styles, &fixture.layout}, {time++, tessera::FocusNext{}});
+            focus.dispatch({fixture.tree.get(), fixture.styles, &fixture.layout}, {time++, kumihimo::FocusNext{}});
         check(moved && moved.value->focused == fixture.node(expected), "Focus traversal fixture");
         settle(moved.value->focused);
         check(agrees(moved.value->focused, fixture.node(expected)), "Semantic focus follows dispatch and :focus style");
@@ -299,11 +301,11 @@ void focus_state_matches_dispatch_and_style() {
     // A disabled node supplied as focus is neither styled nor reported, without a warning.
     settle(fixture.node(4));
     check(agrees(fixture.node(4), {}), "Disabled focus is suppressed in both style and semantics");
-    check(tessera::build_semantic_tree(fixture.input(fixture.node(4))).diagnostics.empty(),
+    check(kumihimo::build_semantic_tree(fixture.input(fixture.node(4))).diagnostics.empty(),
           "Ineligible focus is not a warning");
 
     // Hiding the focused node reports no focus until the host refreshes dispatch, which recovers to Start.
-    overrides[6].visibility = tessera::Visibility::hidden;
+    overrides[6].visibility = kumihimo::Visibility::hidden;
     settle(fixture.node(6));
     check(agrees(fixture.node(6), {}), "Hidden focus has no entry and no style match on an entry");
     const auto recovered = focus.refresh({fixture.tree.get(), fixture.styles, &fixture.layout});
@@ -318,18 +320,18 @@ void focus_without_entry_and_stale_focus() {
     document.root.children[1].children[0].properties["focusable"] = true; // Start's presentational label.
     const Fixture fixture(document);
     for (const std::uint32_t index : {3u, 8u}) {
-        const auto result = tessera::build_semantic_tree(fixture.input(fixture.node(index)));
+        const auto result = kumihimo::build_semantic_tree(fixture.input(fixture.node(index)));
         check(result && result.diagnostics.size() == 1 && result.diagnostics[0].code == "focus_not_exposed" &&
-                  result.diagnostics[0].severity == tessera::Severity::warning &&
+                  result.diagnostics[0].severity == kumihimo::Severity::warning &&
                   result.diagnostics[0].path == "/nodes/" + std::to_string(index),
               "Eligible focus without an entry produces a located warning");
         for (const auto& entry : result.value->nodes) check(!entry.focused, "Focus is not moved to another entry");
     }
 
     const Fixture replacement(document);
-    const auto stale = tessera::build_semantic_tree(replacement.input(fixture.node(2)));
+    const auto stale = kumihimo::build_semantic_tree(replacement.input(fixture.node(2)));
     check(!stale && has(stale.diagnostics, "stale_target", "/focused"), "Focus from a replaced tree is rejected");
-    check(has(tessera::request_semantic_action(replacement.input(fixture.node(2)), replacement.node(2), "activate")
+    check(has(kumihimo::request_semantic_action(replacement.input(fixture.node(2)), replacement.node(2), "activate")
                   .diagnostics,
               "stale_target", "/focused"),
           "Invocation validates the supplied focus");

@@ -1,6 +1,6 @@
 # Show where a drag can drop
 
-Use `drop_targets` and `DragDropDispatchResult::targets` from [drag_drop.hpp](../../include/tessera/input/drag_drop.hpp) with the `drop_target` and `drop_over` style states from [style_sheet.hpp](../../include/tessera/style/style_sheet.hpp), with the build prerequisites from [Getting Started](getting-started.md). The [Hierarchy / Inspector application](inspector-hierarchy.md#copy-a-display-color-by-dragging) uses them while a Display color is dragged: every Hierarchy row the color could be dropped on shows a light blue border, and the row under the pointer adds a dashed ring.
+Use `drop_targets` and `DragDropDispatchResult::targets` from [drag_drop.hpp](../../include/kumihimo/input/drag_drop.hpp) with the `drop_target` and `drop_over` style states from [style_sheet.hpp](../../include/kumihimo/style/style_sheet.hpp), with the build prerequisites from [Getting Started](getting-started.md). The [Hierarchy / Inspector application](inspector-hierarchy.md#copy-a-display-color-by-dragging) uses them while a Display color is dragged: every Hierarchy row the color could be dropped on shows a light blue border, and the row under the pointer adds a dashed ring.
 
 Drop target feedback shows, as soon as a drag starts, every place that would accept it, so people can see where to go before they get there. The place under the pointer, where a release would drop, gets a stronger mark of its own.
 

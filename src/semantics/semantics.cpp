@@ -1,5 +1,5 @@
-#include <tessera/semantics/semantics.hpp>
-#include <tessera/ui/property_metadata.hpp>
+#include <kumihimo/semantics/semantics.hpp>
+#include <kumihimo/ui/property_metadata.hpp>
 #include "../detail/checks.hpp"
 #include "../detail/layout_snapshot.hpp"
 #include "../detail/targeting.hpp"
@@ -8,7 +8,7 @@
 #include <cmath>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 const std::string* text_of(const UiNode& node) {
@@ -324,4 +324,4 @@ Result<ActionRequest> request_semantic_action(const SemanticInput& input, NodeHa
     return {std::nullopt, std::move(errors)};
 }
 
-} // namespace tessera
+} // namespace kumihimo

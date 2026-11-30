@@ -97,7 +97,7 @@ jobs:
         run: ./scripts/measure-core-ci.ps1 -BuildDirectory build -Configuration Debug -Suite $env:CI_SUITE -TestParallelism 4 -TimeLimitMinutes 20
       - name: Core import compatibility (examples OFF)
         if: steps.scope.outputs.run_import == 'true'
-        # No copied applications: this host links only tessera::core.
+        # No copied applications: this host links only kumihimo::core.
         timeout-minutes: 14
         run: ./scripts/measure-core-ci.ps1 -BuildDirectory build -Configuration Debug -Suite consumer -TestParallelism 4 -TimeLimitMinutes 12
       - name: Summarize phases

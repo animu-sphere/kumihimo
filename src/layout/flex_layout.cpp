@@ -1,5 +1,5 @@
-#include <tessera/layout/layout_box.hpp>
-#include <tessera/ui/property_metadata.hpp>
+#include <kumihimo/layout/layout_box.hpp>
+#include <kumihimo/ui/property_metadata.hpp>
 #include "../detail/grid_placement.hpp"
 #include "../detail/layout_snapshot.hpp"
 #include "../detail/modal.hpp"
@@ -9,7 +9,7 @@
 #include <utility>
 #include <variant>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 // Axis helpers: `horizontal` selects width/left/right, otherwise height/top/bottom.
@@ -751,4 +751,4 @@ Result<LayoutResult> compute_layout(const LayoutInput& input) {
     return Engine(input).run(input.viewport);
 }
 
-} // namespace tessera
+} // namespace kumihimo

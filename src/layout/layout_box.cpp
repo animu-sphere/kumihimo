@@ -1,10 +1,10 @@
-#include <tessera/layout/layout_box.hpp>
+#include <kumihimo/layout/layout_box.hpp>
 #include "../detail/checks.hpp"
 #include "../detail/grid_placement.hpp"
 #include "../detail/modal.hpp"
 #include <string>
 
-namespace tessera {
+namespace kumihimo {
 
 std::vector<Diagnostic> validate(const LayoutInput& input) {
     std::vector<Diagnostic> errors;
@@ -70,4 +70,4 @@ std::vector<Diagnostic> validate(const LayoutInput& input) {
     return errors;
 }
 
-} // namespace tessera
+} // namespace kumihimo

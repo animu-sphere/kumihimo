@@ -1,5 +1,5 @@
-#include <tessera/ui/document.hpp>
-#include <tessera/ui/property_metadata.hpp>
+#include <kumihimo/ui/document.hpp>
+#include <kumihimo/ui/property_metadata.hpp>
 #include "json_detail.hpp"
 #include "../detail/collection.hpp"
 #include <algorithm>
@@ -10,7 +10,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 std::string expected(PropertyType type) {
@@ -601,4 +601,4 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
 std::vector<Diagnostic> validate(const UiDocument& document, const ValidationContext& context) {
     return detail::validate_document_parts(document.version, document.root, document.extensions, context);
 }
-} // namespace tessera
+} // namespace kumihimo

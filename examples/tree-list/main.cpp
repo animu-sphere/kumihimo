@@ -1,16 +1,16 @@
-#include <tessera/ui/authoring.hpp>
-#include <tessera/commands/execution.hpp>
-#include <tessera/input/scroll.hpp>
-#include <tessera/input/focus.hpp>
-#include <tessera/render/paint.hpp>
+#include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/commands/execution.hpp>
+#include <kumihimo/input/scroll.hpp>
+#include <kumihimo/input/focus.hpp>
+#include <kumihimo/render/paint.hpp>
 #include "../fixtures.hpp"
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
 
-using namespace tessera;
+using namespace kumihimo;
 using namespace std::chrono_literals;
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 
 namespace {
 template<class T> T take(Result<T> result) {
@@ -95,7 +95,7 @@ struct View {
 };
 } // namespace
 
-int tessera::examples::run_tree_list(const FrameObserver& observer) {
+int kumihimo::examples::run_tree_list(const FrameObserver& observer) {
     try {
         Host host;
         ui::Session session;
@@ -241,6 +241,6 @@ int tessera::examples::run_tree_list(const FrameObserver& observer) {
     }
 }
 
-#ifndef TESSERA_EXAMPLE_LIBRARY
-int main() { return tessera::examples::run_tree_list({}); }
+#ifndef KUMIHIMO_EXAMPLE_LIBRARY
+int main() { return kumihimo::examples::run_tree_list({}); }
 #endif

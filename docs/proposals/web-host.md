@@ -25,11 +25,11 @@ The WebGPU backend consumes resolved draw data. The browser host owns the canvas
 
 DOM supplies browser accessibility and integration alongside GPU visuals. It projects the common [SemanticTree](../architecture/semantics.md), not a second component model or visual renderer. Map roles/names/state/actions and semantic order from the settled generation. Bounds and visibility derive from shared logical geometry; the bridge must account for canvas placement and device scale.
 
-Synchronize browser focus with Tessera focus through [input](../architecture/input.md#focus-and-navigation). Browser and runtime changes must not produce duplicate activation, recursive focus updates, or stale targets after reload. Removal, disabled/hidden content, modal scopes, and virtualized items require defined projection and focus recovery. Screen-reader behavior and browser navigation each need adapter evidence; creating DOM nodes alone proves neither.
+Synchronize browser focus with Kumihimo focus through [input](../architecture/input.md#focus-and-navigation). Browser and runtime changes must not produce duplicate activation, recursive focus updates, or stale targets after reload. Removal, disabled/hidden content, modal scopes, and virtualized items require defined projection and focus recovery. Screen-reader behavior and browser navigation each need adapter evidence; creating DOM nodes alone proves neither.
 
 ## Proposed text editing adapter
 
-A TextInput may use a browser input/textarea or an evaluated EditContext adapter for platform editing while Tessera paints its visuals. The authoring model exposes the shared editing contract, not a browser-specific widget. Choice, capability detection, and fallback require browser evidence; no particular API is assumed universally available.
+A TextInput may use a browser input/textarea or an evaluated EditContext adapter for platform editing while Kumihimo paints its visuals. The authoring model exposes the shared editing contract, not a browser-specific widget. Choice, capability detection, and fallback require browser evidence; no particular API is assumed universally available.
 
 The adapter maps committed text, composition, replacement ranges, selection, and caret geometry through the [editing boundary](../architecture/input.md#proposed-editing-ime-and-clipboard-boundary). Translate browser index units explicitly into the runtime's declared units. Synchronize Japanese IME, focus loss/cancellation, clipboard, asynchronous paste, and readonly/disabled behavior against a document revision. Deliver each edit once, even when keyboard, composition, and input events overlap.
 

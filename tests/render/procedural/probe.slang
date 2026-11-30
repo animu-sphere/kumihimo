@@ -12,4 +12,4 @@ struct ProbeFill : IProceduralFill {
         return float4(uv, frac(input.time), parameters.alpha.value);
     }
 };
-TESSERA_PROCEDURAL_FILL(ProbeFill)
+KUMIHIMO_PROCEDURAL_FILL(ProbeFill)

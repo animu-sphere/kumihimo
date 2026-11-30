@@ -1,4 +1,4 @@
-#include <tessera/commands/execution.hpp>
+#include <kumihimo/commands/execution.hpp>
 #include "outcome.hpp"
 #include "../detail/checks.hpp"
 #include "../ui/json_detail.hpp"
@@ -6,7 +6,7 @@
 #include <new>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 CommandOutcome failure(std::vector<Diagnostic> diagnostics) {
     return {CommandOutcomeStatus::error, {}, std::move(diagnostics)};
@@ -122,4 +122,4 @@ Result<CommandExecution> CommandExecutor::execute(const CommandSnapshot& snapsho
     return {std::move(execution), {}};
 }
 
-} // namespace tessera
+} // namespace kumihimo

@@ -3,7 +3,7 @@
 #include <array>
 #include <cstdint>
 
-namespace tessera::detail {
+namespace kumihimo::detail {
 
 // Original 5x7 test marks. Bit 4 is the leftmost column; rows run top to bottom.
 // Lowercase deliberately uses uppercase marks. Unsupported scalars use a box.
@@ -62,4 +62,4 @@ inline std::array<std::uint8_t, 7> placeholder_glyph(std::uint32_t scalar) {
             return {31, 17, 17, 17, 17, 17, 31};
     }
 }
-} // namespace tessera::detail
+} // namespace kumihimo::detail

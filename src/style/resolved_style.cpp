@@ -1,10 +1,10 @@
-#include <tessera/style/resolved_style.hpp>
+#include <kumihimo/style/resolved_style.hpp>
 #include "../detail/style_checks.hpp"
 #include <cmath>
 #include <string>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 
 namespace detail {
 
@@ -118,4 +118,4 @@ std::vector<Diagnostic> validate(const ResolvedStyle& style, std::string_view pa
     return errors;
 }
 
-} // namespace tessera
+} // namespace kumihimo

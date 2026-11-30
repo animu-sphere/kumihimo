@@ -6,7 +6,7 @@
 #include <map>
 #include <set>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 std::string at(std::string_view path, std::size_t index) { return std::string(path) + "/" + std::to_string(index); }
@@ -302,4 +302,4 @@ Result<PreparedStyles> prepare_theme(const Theme* theme, const StyleSheet& sheet
 } // namespace detail
 
 std::vector<Diagnostic> validate(const Theme& theme) { return detail::prepare_theme(&theme, {}).diagnostics; }
-} // namespace tessera
+} // namespace kumihimo

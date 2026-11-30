@@ -1,16 +1,16 @@
-#include <tessera/commands/shortcuts.hpp>
-#include <tessera/commands/execution.hpp>
-#include <tessera/input/focus.hpp>
-#include <tessera/replay/replay_serialization.hpp>
+#include <kumihimo/commands/shortcuts.hpp>
+#include <kumihimo/commands/execution.hpp>
+#include <kumihimo/input/focus.hpp>
+#include <kumihimo/replay/replay_serialization.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <iostream>
 #include <limits>
 
-using namespace tessera;
+using namespace kumihimo;
 using namespace std::chrono_literals;
-using tessera::test::check;
-using tessera::test::has;
+using kumihimo::test::check;
+using kumihimo::test::has;
 
 namespace {
 CommandRegistry registry() {

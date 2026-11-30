@@ -1,8 +1,8 @@
-#include <tessera/input/collection_selection.hpp>
+#include <kumihimo/input/collection_selection.hpp>
 #include <algorithm>
 #include <set>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 using KeySet = std::set<std::string, std::less<>>;
@@ -71,4 +71,4 @@ CollectionSelection select_all(std::span<const std::string> order, const Collect
     return {arrange(order, chosen, current.keys), current.anchor};
 }
 
-} // namespace tessera
+} // namespace kumihimo

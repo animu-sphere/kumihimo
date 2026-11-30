@@ -1,22 +1,22 @@
-// A host-rendered scene shown inside Tessera UI through an external texture slot. The "renderer" here is a
+// A host-rendered scene shown inside Kumihimo UI through an external texture slot. The "renderer" here is a
 // tiny software rasterizer standing in for a 3D engine, Hydra delegate or video decoder: it owns its frames and
-// their size, Tessera owns the layout, overlay controls, input routing and composition. A GPU host follows the
+// their size, Kumihimo owns the layout, overlay controls, input routing and composition. A GPU host follows the
 // same steps with its own images; see docs/guides/external-texture.md.
-#include <tessera/render/cpu_renderer.hpp>
-#include <tessera/render/external_texture.hpp>
-#include <tessera/render/paint.hpp>
-#include <tessera/text/glyph_cache.hpp>
-#include <tessera/input/pointer.hpp>
-#include <tessera/semantics/semantics.hpp>
-#include <tessera/ui/authoring.hpp>
+#include <kumihimo/render/cpu_renderer.hpp>
+#include <kumihimo/render/external_texture.hpp>
+#include <kumihimo/render/paint.hpp>
+#include <kumihimo/text/glyph_cache.hpp>
+#include <kumihimo/input/pointer.hpp>
+#include <kumihimo/semantics/semantics.hpp>
+#include <kumihimo/ui/authoring.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
 
-using namespace tessera;
-namespace ui = tessera::authoring;
+using namespace kumihimo;
+namespace ui = kumihimo::authoring;
 using namespace std::chrono_literals;
 
 namespace {
@@ -216,7 +216,7 @@ int main() {
         require(entry != semantic.nodes.end() && entry->role == SemanticRole::image && entry->name == "Scene view",
                 "The view is a named image for assistive technology and agents");
 
-        // Toolbar click: Tessera routes it to the overlay control, never to the producer underneath.
+        // Toolbar click: Kumihimo routes it to the overlay control, never to the producer underneath.
         const auto zoom_in = view.bounds("zoom-in");
         const Point press{zoom_in.origin.x + 4, zoom_in.origin.y + 4};
         require(take(hit_test(view.hit(), press)).target == view.node("zoom-in"), "The overlay owns its pixels");

@@ -7,7 +7,7 @@ Use a [ComboBox](combobox.md) for a short fixed list that people pick from witho
 ## Compose a controlled SearchableComboBox
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 std::vector<ui::ComboBoxOption> all{
     {"none", "None", "material.none"}, {"brick", "Brick", "material.brick"},
     {"brushed_metal", "Brushed metal", "material.brushed_metal"}, {"glass", "Glass", "material.glass"}};
@@ -55,7 +55,7 @@ In UI JSON v1, the Box-only `edit_role` adds `combobox`. Like the other edit rol
 
 ## Wire input
 
-Include [popup.hpp](../../include/tessera/input/popup.hpp) and retain a `SearchableComboBoxDispatcher` constructed with the field's ID, together with the `PointerDispatcher`, `FocusDispatcher` and [`TextPointerDispatcher`](text-number-input.md#wire-input) the field's editing uses.
+Include [popup.hpp](../../include/kumihimo/input/popup.hpp) and retain a `SearchableComboBoxDispatcher` constructed with the field's ID, together with the `PointerDispatcher`, `FocusDispatcher` and [`TextPointerDispatcher`](text-number-input.md#wire-input) the field's editing uses.
 
 1. Refresh the dispatcher on every accepted view, including closed ones and views without the field, and apply its `focus`. A `dismiss` from refresh means the field disappeared or became ineligible while the list was open: close it in host state and publish.
 2. Dispatch it before ordinary pointer, text and focus input, passing current-snapshot focus. Keep at most one popup open and offer input to the open one.
@@ -70,7 +70,7 @@ Whenever the list is closed, present the chosen option's label as the query, wit
 ## Build and check
 
 ```powershell
-cmake --build build --config Debug --target tessera_searchable_combobox_tests tessera_inspector_hierarchy
+cmake --build build --config Debug --target kumihimo_searchable_combobox_tests kumihimo_inspector_hierarchy
 ctest --test-dir build -C Debug -R '^(searchable_combobox|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 

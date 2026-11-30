@@ -5,7 +5,7 @@
 ## Compose a stack
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 std::vector<ui::Toast> toasts{
     {.key = "result", .message = "Reset Cube's properties.", .severity = ui::ToastSeverity::success,
      .action_label = "Undo", .action = "edit.undo", .dismiss_action = "notice.dismiss.result"},
@@ -14,7 +14,7 @@ std::vector<ui::Toast> toasts{
 std::vector<ui::Element> content{Toolbar(), Workspace()};
 if (!toasts.empty()) content.push_back(ui::ToastStack(std::move(toasts), {.node = {.id = "notices"}}));
 for (auto& popup : popups) content.push_back(std::move(popup));
-auto form = ui::Column(std::move(content), {.id = "application", .style = {.overflow = tessera::Overflow::clip}});
+auto form = ui::Column(std::move(content), {.id = "application", .style = {.overflow = kumihimo::Overflow::clip}});
 ```
 
 Put the stack directly under the root, after ordinary content and before popups, drag previews and a Modal. Popups and dialogs then cover the toasts, and the toasts cover the content below them. The stack is an absolute Column placed against the root's padding box, so it takes no space from the content.
@@ -41,7 +41,7 @@ The stack fails with `toast_stack_id` without a stable nonempty ID, `toast_keys`
 
 ## Own the list in the host
 
-Tessera reads no clock and keeps no list of toasts: the host decides which toasts show, replaces them and removes them, and composes the stack again after each change. A few rules keep toasts useful:
+Kumihimo reads no clock and keeps no list of toasts: the host decides which toasts show, replaces them and removes them, and composes the stack again after each change. A few rules keep toasts useful:
 
 - **Replace instead of piling up.** Give each kind of notice its own key, such as `result` and `feedback`, and replace the toast with that key when a new one comes.
 - **Let results expire.** `toast_duration(severity)` returns `toast_seconds` (5) for info and success toasts, and nothing for warnings and errors, which stay until the host dismisses or replaces them. Start the time when the toast is first shown, for example on the next frame, and keep the frame timer running while a toast is waiting to expire. Start it again while focus is on one of the toast's buttons, so it never leaves under the keyboard.
@@ -56,8 +56,8 @@ In UI JSON v1 a toast is a Box with the string `live_region`, `status` or `alert
 
 ## Limits
 
-There is no clock, animation, enter or exit transition, swipe or pointer-hover pause. The stack has one placement, the bottom-right corner, and a fixed width: in a parent narrower than the width plus the inset, it overflows the parent's leading edge. Toasts are not announced to native accessibility: the roles are exposed to Tessera's semantic tree, inspection and agents only. There are no progress, icon or title parts, and no queue or count limit: the host chooses how many to show.
+There is no clock, animation, enter or exit transition, swipe or pointer-hover pause. The stack has one placement, the bottom-right corner, and a fixed width: in a parent narrower than the width plus the inset, it overflows the parent's leading edge. Toasts are not announced to native accessibility: the roles are exposed to Kumihimo's semantic tree, inspection and agents only. There are no progress, icon or title parts, and no queue or count limit: the host chooses how many to show.
 
 ## Check it
 
-`tessera_toast_tests` checks the durations, the parts, their placement and order, wrapping in a narrow stack, author classes and inset, diagnostics, the roles, names and buttons, Semantic JSON, inspection targets, UI JSON validation and encoding, and a CPU frame with hit testing. The Inspector's window-free smoke, its injected native step and its `notices` snapshot scenario use it in an application.
+`kumihimo_toast_tests` checks the durations, the parts, their placement and order, wrapping in a narrow stack, author classes and inset, diagnostics, the roles, names and buttons, Semantic JSON, inspection targets, UI JSON validation and encoding, and a CPU frame with hit testing. The Inspector's window-free smoke, its injected native step and its `notices` snapshot scenario use it in an application.

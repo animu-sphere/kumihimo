@@ -45,20 +45,20 @@ function Invoke-Phase([string]$Name, [string]$Program, [string[]]$Arguments) {
     Save-Context
     if ($nativeExit -ne 0) { throw "$Name failed with exit code $nativeExit; see $run" }
 }
-$savedOutput = [Environment]::GetEnvironmentVariable('TESSERA_GPU_OUTPUT', 'Process')
+$savedOutput = [Environment]::GetEnvironmentVariable('KUMIHIMO_GPU_OUTPUT', 'Process')
 Save-Context
 try {
     Invoke-Phase 'configure' 'cmake' (@('-S', $repo, '-B', $build, '-A', 'x64',
-        '-DBUILD_TESTING=ON', '-DTESSERA_BUILD_TESTING=ON', '-DTESSERA_BUILD_EXAMPLES=ON',
-        '-DTESSERA_BUILD_VULKAN=ON', '-DTESSERA_BUILD_FONTS=ON') + $CMakeArguments)
+        '-DBUILD_TESTING=ON', '-DKUMIHIMO_BUILD_TESTING=ON', '-DKUMIHIMO_BUILD_EXAMPLES=ON',
+        '-DKUMIHIMO_BUILD_VULKAN=ON', '-DKUMIHIMO_BUILD_FONTS=ON') + $CMakeArguments)
     Copy-Item -LiteralPath (Join-Path $build 'CMakeCache.txt') -Destination (Join-Path $run 'CMakeCache.txt')
     $selection = '^(vulkan|vulkan_ui|vulkan_menu(_fonts)?_smoke)$'
     foreach ($config in $Configuration) {
         $output = Join-Path $run $config
         New-Item -ItemType Directory -Path $output -Force | Out-Null
-        $env:TESSERA_GPU_OUTPUT = $output
+        $env:KUMIHIMO_GPU_OUTPUT = $output
         Invoke-Phase "build-$config" 'cmake' @('--build', $build, '--config', $config,
-            '--parallel', "$BuildParallelism", '--target', 'tessera_vulkan_tests', 'tessera_vulkan_menu',
+            '--parallel', "$BuildParallelism", '--target', 'kumihimo_vulkan_tests', 'kumihimo_vulkan_menu',
             '--', '/nodeReuse:false')
         $inventory = & ctest --test-dir $build -C $config -R $selection --show-only=json-v1
         if ($LASTEXITCODE -ne 0) { throw "CTest inventory failed for $config" }
@@ -84,7 +84,7 @@ try {
     $context['error'] = $_.Exception.Message
     throw
 } finally {
-    [Environment]::SetEnvironmentVariable('TESSERA_GPU_OUTPUT', $savedOutput, 'Process')
+    [Environment]::SetEnvironmentVariable('KUMIHIMO_GPU_OUTPUT', $savedOutput, 'Process')
     $context['finished_utc'] = [datetime]::UtcNow.ToString('o')
     Save-Context
     Write-Output "GPU regression evidence: $run"

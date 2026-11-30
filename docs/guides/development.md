@@ -12,13 +12,13 @@ Run these PowerShell commands from the repository root, with the toolchain recor
 cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Debug
 ctest --test-dir build -C Debug --output-on-failure
-& .\build\Debug\tessera_hello_ui.exe
-& .\build\Debug\tessera_flex_layout.exe
-& .\build\Debug\tessera_pointer_menu.exe
-& .\build\Debug\tessera_tool_panel.exe
+& .\build\Debug\kumihimo_hello_ui.exe
+& .\build\Debug\kumihimo_flex_layout.exe
+& .\build\Debug\kumihimo_pointer_menu.exe
+& .\build\Debug\kumihimo_tool_panel.exe
 ```
 
-The default configuration enables the core, tests, and examples. Build output is under `build/Debug`; CTest logs are under `build/Testing/Temporary`. Examples describe their own output and placeholders. [CMakeLists.txt](../../CMakeLists.txt) connects the [options](../../cmake/TesseraOptions.cmake), [core/compiler settings](../../cmake/TesseraCore.cmake), [examples](../../cmake/TesseraExamples.cmake), [runtime test registration](../../cmake/TesseraTesting.cmake) and [independent consumers](../../tests/cmake/register.cmake); do not mirror their complete inventory here. These modules are included at the root to preserve existing target output and test working directories.
+The default configuration enables the core, tests, and examples. Build output is under `build/Debug`; CTest logs are under `build/Testing/Temporary`. Examples describe their own output and placeholders. [CMakeLists.txt](../../CMakeLists.txt) connects the [options](../../cmake/KumihimoOptions.cmake), [core/compiler settings](../../cmake/KumihimoCore.cmake), [examples](../../cmake/KumihimoExamples.cmake), [runtime test registration](../../cmake/KumihimoTesting.cmake) and [independent consumers](../../tests/cmake/register.cmake); do not mirror their complete inventory here. These modules are included at the root to preserve existing target output and test working directories.
 
 On the documented Windows x64 Visual Studio 2026 toolchain, the optional [core-dev preset](../../CMakePresets.json) provides the same core-only development configuration:
 
@@ -35,14 +35,14 @@ The `ninja-debug` and `ninja-release` presets configure the same options as sing
 cmake --preset ninja-debug
 cmake --build --preset ninja-debug
 ctest --preset ninja-debug
-& .\build-ninja-debug\tessera_hello_ui.exe
+& .\build-ninja-debug\kumihimo_hello_ui.exe
 ```
 
 A Ninja build places executables directly in its build directory, not in a `Debug` or `Release` subdirectory; the paths elsewhere in this guide are those of the Visual Studio generator. Presets need CMake 3.21 or later; configuring without them keeps the declared 3.20 minimum.
 
 `ninja-debug-sccache` and `ninja-release-sccache` are the same builds compiled through [sccache](#compiler-cache), which must be on PATH, in `build-ninja-debug-sccache` and `build-ninja-release-sccache`. They embed Debug debug information in each object file (`/Z7`) instead of a shared compiler PDB (`/Zi`), which sccache cannot cache; the linker still writes each program's PDB.
 
-The presets are a local convenience, not a platform support claim. Project option defaults live in [TesseraOptions.cmake](../../cmake/TesseraOptions.cmake); the [measurement script](../../scripts/measure-core-ci.ps1) remains the authority for CI configuration, suite selection and parallelism and chooses the installed default Visual Studio generator unless given `-Generator ninja`. The `core-dev` preset pins the documented local Visual Studio generator; no preset selects a CI suite, and each runs the full inventory. Use ordinary configure arguments for other toolchains or optional modules.
+The presets are a local convenience, not a platform support claim. Project option defaults live in [KumihimoOptions.cmake](../../cmake/KumihimoOptions.cmake); the [measurement script](../../scripts/measure-core-ci.ps1) remains the authority for CI configuration, suite selection and parallelism and chooses the installed default Visual Studio generator unless given `-Generator ninja`. The `core-dev` preset pins the documented local Visual Studio generator; no preset selects a CI suite, and each runs the full inventory. Use ordinary configure arguments for other toolchains or optional modules.
 
 The [tool-panel example](../../examples/tool-panel/main.cpp) is a scripted, core-only component/command host with placeholder text. Its source demonstrates keyed rows, reactive updates, explicit cleanup/publication and inspection; it opens no window.
 
@@ -53,11 +53,11 @@ The [editor prototype](../../examples/editor-prototype/main.cpp) is a scripted c
 After the core build above, run it directly or through CTest:
 
 ```powershell
-& .\build\Debug\tessera_editor_prototype.exe
+& .\build\Debug\kumihimo_editor_prototype.exe
 ctest --test-dir build -C Debug -R '^editor_prototype$' --output-on-failure
 ```
 
-Use `Release` for the other configuration. The executable checks panel invariants, schema/value/source observations, metadata preservation, shared eligibility, scalar editing, gesture history/cancellation, label Undo/Redo and branch truncation, label edit/removal/type replacement/restoration, parse/validation/layout/paint rejection, keyed state/focus retention, stale targets, async removal/recreation/shutdown and deterministic replay/CPU comparison. It prints a compact result and exits nonzero on a failed assertion. Source edits and images stay in memory; it opens no window and changes no fixture file. Evidence and configuration limits belong to [support](https://github.com/animu-sphere/tessera/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#editor-label-history-evidence--2026-10-16).
+Use `Release` for the other configuration. The executable checks panel invariants, schema/value/source observations, metadata preservation, shared eligibility, scalar editing, gesture history/cancellation, label Undo/Redo and branch truncation, label edit/removal/type replacement/restoration, parse/validation/layout/paint rejection, keyed state/focus retention, stale targets, async removal/recreation/shutdown and deterministic replay/CPU comparison. It prints a compact result and exits nonzero on a failed assertion. Source edits and images stay in memory; it opens no window and changes no fixture file. Evidence and configuration limits belong to [support](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#editor-label-history-evidence--2026-10-16).
 
 ## Settings form fixture
 
@@ -66,32 +66,32 @@ The [Settings example](../../examples/settings/main.cpp) uses the [C++ form auth
 Run it through the ordinary core build:
 
 ```powershell
-& .\build\Debug\tessera_settings.exe
+& .\build\Debug\kumihimo_settings.exe
 ctest --test-dir build -C Debug -R '^(authoring|settings)$' --output-on-failure
 ```
 
-Use `Release` for the other configuration. The executable prints its command/frame observations and exits nonzero on a failed check. It uses placeholder text and synthetic glyph coverage, captures in memory, and opens no window. The [consumer boundary](../integrations/settings-app.md#implemented-form-skeleton-boundary) owns its operations and replay limits; [support](https://github.com/animu-sphere/tessera/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#c-form-authoring-evidence--2026-10-16) owns configuration/results.
+Use `Release` for the other configuration. The executable prints its command/frame observations and exits nonzero on a failed check. It uses placeholder text and synthetic glyph coverage, captures in memory, and opens no window. The [consumer boundary](../integrations/settings-app.md#implemented-form-skeleton-boundary) owns its operations and replay limits; [support](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#c-form-authoring-evidence--2026-10-16) owns configuration/results.
 
 ## Settings starter native host
 
-The [copyable Settings starter](settings-starter.md#run-in-a-windows-window) also has a Windows desktop mode, using the Windows SDK with the ordinary CPU renderer. Build `tessera_settings_starter` and run it with `--native` for interaction or `--native-smoke` for an automated window/input/presentation check. The no-argument smoke remains window-free. Configure with `-DTESSERA_TEST_NATIVE_HOST=ON` to register `settings_starter_native` under the `native` label; run it in a desktop session. The starter guide owns the complete copy/build/run commands and host limitations; [support](https://github.com/animu-sphere/tessera/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#settings-native-host-evidence--2026-11-03) records executed checks.
+The [copyable Settings starter](settings-starter.md#run-in-a-windows-window) also has a Windows desktop mode, using the Windows SDK with the ordinary CPU renderer. Build `kumihimo_settings_starter` and run it with `--native` for interaction or `--native-smoke` for an automated window/input/presentation check. The no-argument smoke remains window-free. Configure with `-DKUMIHIMO_TEST_NATIVE_HOST=ON` to register `settings_starter_native` under the `native` label; run it in a desktop session. The starter guide owns the complete copy/build/run commands and host limitations; [support](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#settings-native-host-evidence--2026-11-03) records executed checks.
 
 ## Hierarchy / Inspector reference application
 
-The [Inspector guide](inspector-hierarchy.md) owns the build/run commands and interaction scope for `tessera_inspector_hierarchy`. Its window-free `inspector_hierarchy.<case>` smokes check the select/edit/return operation and shared inspection/semantic/replay outcomes. Windows `--native` reuses the Settings CPU host; the opt-in `inspector_hierarchy_native` CTest checks injected window messages in a desktop session. No engine or OpenUSD dependency is required.
+The [Inspector guide](inspector-hierarchy.md) owns the build/run commands and interaction scope for `kumihimo_inspector_hierarchy`. Its window-free `inspector_hierarchy.<case>` smokes check the select/edit/return operation and shared inspection/semantic/replay outcomes. Windows `--native` reuses the Settings CPU host; the opt-in `inspector_hierarchy_native` CTest checks injected window messages in a desktop session. No engine or OpenUSD dependency is required.
 
 ## Focused checks and timing
 
 Use the [verification ownership and selection policy](testing.md#verification-ownership) to choose checks. After configuring the core build above, an authoring/Diagnostics change can build and run just the affected executables:
 
 ```powershell
-cmake --build build --config Debug --target tessera_authoring_tests tessera_renderer_diagnostics tessera_renderer_diagnostics_tests
+cmake --build build --config Debug --target kumihimo_authoring_tests kumihimo_renderer_diagnostics kumihimo_renderer_diagnostics_tests
 ctest --test-dir build -C Debug -R '^(authoring|renderer_diagnostics|renderer_diagnostics_contract\..*)$' --output-on-failure --no-tests=error -j 2
 ```
 
-The Diagnostics fixture registers one `renderer_diagnostics_contract.<scenario>` check per independent scenario so `ctest -j` spreads its Debug cost; `tessera_renderer_diagnostics_tests` without arguments runs every scenario in one process, and it accepts scenario names (for example `msaa outlines`) to run a subset directly.
+The Diagnostics fixture registers one `renderer_diagnostics_contract.<scenario>` check per independent scenario so `ctest -j` spreads its Debug cost; `kumihimo_renderer_diagnostics_tests` without arguments runs every scenario in one process, and it accepts scenario names (for example `msaa outlines`) to run a subset directly.
 
-Choose other target/test names from [runtime registration](../../cmake/TesseraTesting.cmake), including [independent consumers](../../tests/cmake/register.cmake), rather than copying this selection for every change. `ctest -R` selects execution only; an unrestricted build still compiles all enabled targets. The suite targets below restrict the build as well. An automatic source-import CTest configures/builds its own add_subdirectory host project. Use Release when that configuration is affected or collecting wider integration/release evidence; documentation-only changes use the [documentation check](testing.md#documentation-verification).
+Choose other target/test names from [runtime registration](../../cmake/KumihimoTesting.cmake), including [independent consumers](../../tests/cmake/register.cmake), rather than copying this selection for every change. `ctest -R` selects execution only; an unrestricted build still compiles all enabled targets. The suite targets below restrict the build as well. An automatic source-import CTest configures/builds its own add_subdirectory host project. Use Release when that configuration is affected or collecting wider integration/release evidence; documentation-only changes use the [documentation check](testing.md#documentation-verification).
 
 For a baseline, configure/build with the ordinary workflow and collect the inventory and complete test results in each configuration, without adding the focused regex:
 
@@ -110,13 +110,13 @@ Compare available hosted queue/job/step durations separately from local timing, 
 
 The [PR workflow](../../.github/workflows/ci.yml) reports documentation/metadata and the existing `Core / windows-x64 / Debug` job on every PR. Its [scope selector](../../scripts/select-ci.ps1) skips configure/build/test for documentation-only changes: Markdown anywhere, `docs/`, issue templates, the documentation checker and the license. Other changes first run `core`: examples OFF, only runtime/widget `contract` checks, four CTest workers. Selection stays inside the reporting job so documentation-only changes cannot leave a required check pending.
 
-Public headers under `include/`, CMake/build/consumer files, scripts/workflows, unknown paths or an unavailable diff additionally run `consumer` in the same build directory. It keeps examples OFF and selects only `source_consumer_add_subdirectory`: an independent minimal host linking `tessera::core`, not a copied sample application. Core objects are reused; the host retains its isolated build and serial execution.
+Public headers under `include/`, CMake/build/consumer files, scripts/workflows, unknown paths or an unavailable diff additionally run `consumer` in the same build directory. It keeps examples OFF and selects only `source_consumer_add_subdirectory`: an independent minimal host linking `kumihimo::core`, not a copied sample application. Core objects are reused; the host retains its isolated build and serial execution.
 
 There is no example-specific change detection or PR example build/run, even when examples or their fixtures change. Example compilation, all smokes and Diagnostics/Settings fixtures belong to main integration; regressions specific to those applications may therefore first appear after merge. The [selector regression checks](../../scripts/test-select-ci.ps1) cover ordinary/mixed changes, missing input and conservative core-consumer fallback. Optional Vulkan/font/native-host changes still require their dedicated checks; a core-only run does not validate those modules. FetchContent remains manual only.
 
 The [integration workflow](../../.github/workflows/integration.yml) runs every registered check in Release, and every check except the extended ones in Debug, on main pushes or manual dispatch. Its `Suite / <suite> / windows-x64 / <configuration>` jobs run the `core`, `examples`, `inspector` and `fixtures` suites, each building only its own suite target; together they hold every check except the source imports. Each add_subdirectory source consumer (`core`, `first-app`, `settings-starter`, `renderer-diagnostics`) runs as its own `Source consumer / <consumer> / windows-x64 / <configuration>` job through the [driver](../../tests/cmake/run-consumer.cmake) directly, without configuring the parent repository, and uploads its own phase record and logs. The [Nightly workflow](../../.github/workflows/nightly.yml) and the [release workflow](../../.github/workflows/release.yml) call the integration workflow with full Debug coverage, so every check still runs in Debug; the release workflow retains tag/manual release verification and publication. None of these workflows runs FetchContent; automatic coverage no longer detects regressions specific to that import branch. Optional GPU/font/native evidence follows its separate procedures. Cancel superseded PR/integration runs; do not cancel tag publication through their concurrency groups.
 
-A check is *extended* when its Debug cost is large and other checks of its suite already reach its behavior in Debug. `tessera_mark_extended_checks(<name>...)` in [test registration](../../cmake/testing/TestRegistration.cmake) adds the `extended` CTest label. The extended checks run in every Release run and, in Debug, only with full coverage:
+A check is *extended* when its Debug cost is large and other checks of its suite already reach its behavior in Debug. `kumihimo_mark_extended_checks(<name>...)` in [test registration](../../cmake/testing/TestRegistration.cmake) adds the `extended` CTest label. The extended checks run in every Release run and, in Debug, only with full coverage:
 
 | Workflow | Trigger | Debug | Release | Source consumers |
 | --- | --- | --- | --- | --- |
@@ -145,31 +145,31 @@ The measurement script configures Windows x64 with the installed default Visual 
 
 | Suite | Examples | Parent build target | CTest selection |
 | --- | --- | --- | --- |
-| `core` | OFF | `tessera_suite_core` | `suite_core` |
-| `consumer` | OFF | `tessera_core` | Only `source_consumer_add_subdirectory` |
-| `examples` | ON | `tessera_suite_examples` | `suite_examples` |
-| `inspector` | ON | `tessera_suite_inspector` | `suite_inspector` |
-| `fixtures` | ON | `tessera_suite_fixtures` | `suite_fixtures` |
-| `pr` | ON | `tessera_pr_tests` | `contract` + `smoke` |
-| `imports` | ON | `tessera_pr_tests` | `pr` + `import` |
-| `wide` | ON | `tessera_wide_tests` | No filter |
+| `core` | OFF | `kumihimo_suite_core` | `suite_core` |
+| `consumer` | OFF | `kumihimo_core` | Only `source_consumer_add_subdirectory` |
+| `examples` | ON | `kumihimo_suite_examples` | `suite_examples` |
+| `inspector` | ON | `kumihimo_suite_inspector` | `suite_inspector` |
+| `fixtures` | ON | `kumihimo_suite_fixtures` | `suite_fixtures` |
+| `pr` | ON | `kumihimo_pr_tests` | `contract` + `smoke` |
+| `imports` | ON | `kumihimo_pr_tests` | `pr` + `import` |
+| `wide` | ON | `kumihimo_wide_tests` | No filter |
 | `integration` | ON | Default build (all enabled targets) | Everything except `import` |
 | `full` | ON | Default build (all enabled targets) | No filter |
 
-[Test registration](../../cmake/testing/TestRegistration.cmake) gives each check a kind label (`contract`, `smoke`, `fixture`, `native` or `import`) and exactly one CI suite in one place. `tessera_add_check(<name> <target> <kind> <suite> [arguments...])` runs a built target, and `tessera_add_command_check(<name> <kind> <suite> <command> [arguments...])` runs a command that needs nothing built, such as a `cmake -P` driver. The suite adds its `suite_<suite>` label and, for a target, makes the suite target `tessera_suite_<suite>` build it; suite targets do not depend on each other. Each kind belongs only to the suites listed for it, and configure fails on any other pairing, on a name with characters other than letters, digits, `_`, `.` and `-`, and on a name registered twice. [TesseraTesting.cmake](../../cmake/TesseraTesting.cmake) includes one file per suite from [cmake/testing](../../cmake/testing), then the consumer registration; the optional modules register their own checks the same way. Hosted suites run in Integration; opt-in suites need a desktop session, a GPU or SDKs the hosted runners lack, and follow their own procedures:
+[Test registration](../../cmake/testing/TestRegistration.cmake) gives each check a kind label (`contract`, `smoke`, `fixture`, `native` or `import`) and exactly one CI suite in one place. `kumihimo_add_check(<name> <target> <kind> <suite> [arguments...])` runs a built target, and `kumihimo_add_command_check(<name> <kind> <suite> <command> [arguments...])` runs a command that needs nothing built, such as a `cmake -P` driver. The suite adds its `suite_<suite>` label and, for a target, makes the suite target `kumihimo_suite_<suite>` build it; suite targets do not depend on each other. Each kind belongs only to the suites listed for it, and configure fails on any other pairing, on a name with characters other than letters, digits, `_`, `.` and `-`, and on a name registered twice. [KumihimoTesting.cmake](../../cmake/KumihimoTesting.cmake) includes one file per suite from [cmake/testing](../../cmake/testing), then the consumer registration; the optional modules register their own checks the same way. Hosted suites run in Integration; opt-in suites need a desktop session, a GPU or SDKs the hosted runners lack, and follow their own procedures:
 
 | CI suite | Build target | Registered in | Checks | Integration |
 | --- | --- | --- | --- | --- |
-| `core` | `tessera_suite_core` | [ContractTests](../../cmake/testing/ContractTests.cmake) | Runtime/widget contracts and the snapshot bundle/CLI checks (`contract`) | Suite job |
-| `examples` | `tessera_suite_examples` | [ExampleTests](../../cmake/testing/ExampleTests.cmake) | Example application smokes other than the Inspector (`smoke`) | Suite job |
-| `inspector` | `tessera_suite_inspector` | [InspectorTests](../../cmake/testing/InspectorTests.cmake) | Inspector smoke cases, snapshot, capabilities, semantic-diff and invoke exports (`smoke`) | Suite job |
-| `fixtures` | `tessera_suite_fixtures` | [FixtureTests](../../cmake/testing/FixtureTests.cmake) | Renderer Diagnostics scenarios and the Settings fixture (`fixture`) | Suite job |
+| `core` | `kumihimo_suite_core` | [ContractTests](../../cmake/testing/ContractTests.cmake) | Runtime/widget contracts and the snapshot bundle/CLI checks (`contract`) | Suite job |
+| `examples` | `kumihimo_suite_examples` | [ExampleTests](../../cmake/testing/ExampleTests.cmake) | Example application smokes other than the Inspector (`smoke`) | Suite job |
+| `inspector` | `kumihimo_suite_inspector` | [InspectorTests](../../cmake/testing/InspectorTests.cmake) | Inspector smoke cases, snapshot, capabilities, semantic-diff and invoke exports (`smoke`) | Suite job |
+| `fixtures` | `kumihimo_suite_fixtures` | [FixtureTests](../../cmake/testing/FixtureTests.cmake) | Renderer Diagnostics scenarios and the Settings fixture (`fixture`) | Suite job |
 | `consumers` | None: each builds its own host | [Consumer registration](../../tests/cmake/register.cmake) | add_subdirectory source consumers (`import`) | One job per consumer |
-| `native` | `tessera_suite_native` | [NativeTests](../../cmake/testing/NativeTests.cmake) | Opted-in `TESSERA_TEST_NATIVE_HOST` desktop checks (`native`) | Opt-in |
-| `vulkan` | `tessera_suite_vulkan` | [Vulkan backend](../../backends/vulkan/CMakeLists.txt), consumer registration | GPU fixtures (`fixture`), shader-parameter rejections (`contract`), the Vulkan menu smoke (`native`) and the Vulkan source consumer (`import`) | Opt-in |
-| `fonts` | `tessera_suite_fonts` | [Fonts module](../../modules/fonts/CMakeLists.txt) | Shaping and profile contracts, the glyph raster fixture and the fonts menu smoke | Opt-in |
+| `native` | `kumihimo_suite_native` | [NativeTests](../../cmake/testing/NativeTests.cmake) | Opted-in `KUMIHIMO_TEST_NATIVE_HOST` desktop checks (`native`) | Opt-in |
+| `vulkan` | `kumihimo_suite_vulkan` | [Vulkan backend](../../backends/vulkan/CMakeLists.txt), consumer registration | GPU fixtures (`fixture`), shader-parameter rejections (`contract`), the Vulkan menu smoke (`native`) and the Vulkan source consumer (`import`) | Opt-in |
+| `fonts` | `kumihimo_suite_fonts` | [Fonts module](../../modules/fonts/CMakeLists.txt) | Shaping and profile contracts, the glyph raster fixture and the fonts menu smoke | Opt-in |
 
-The earlier targets remain as aggregates: `tessera_pr_tests` builds `core`, `examples` and `inspector`, `tessera_fixture_tests` adds `fixtures`, and `tessera_wide_tests` adds `native`. Once every check is registered, configure fails if any test in Tessera's directories was added with a plain `add_test`, and writes the suite manifest `<build>/ci-suites/<configuration>.json`: each suite with its build target and whether Integration runs it, and each check with its kind, suite, whether it is extended, target and the program CTest starts.
+The earlier targets remain as aggregates: `kumihimo_pr_tests` builds `core`, `examples` and `inspector`, `kumihimo_fixture_tests` adds `fixtures`, and `kumihimo_wide_tests` adds `native`. Once every check is registered, configure fails if any test in Kumihimo's directories was added with a plain `add_test`, and writes the suite manifest `<build>/ci-suites/<configuration>.json`: each suite with its build target and whether Integration runs it, and each check with its kind, suite, whether it is extended, target and the program CTest starts.
 
 After configure and before building, the measurement script copies that manifest to `suites.json`, writes the complete inventory to `inventory-all.json`, and the [suite check](../../scripts/check-ci-suites.ps1) fails the run unless the two agree: every test is a registered check that still carries its kind label and only its registered `suite_*` label (a later `set_tests_properties(... LABELS ...)` replaces both), carries the `extended` label exactly when it was marked extended, no test is disabled, no registered check is missing, each fixture a test requires is set up within its own suite and, unless the test is itself extended, by a check that is not extended, and the [Integration workflow](../../.github/workflows/integration.yml) runs every hosted suite in Debug and Release, with a consumer job for each consumers-suite host. The Nightly and release workflows must each call the integration workflow with `debug_coverage: full`, and one of them must run on a schedule. `phases.json` records the count per suite as `suite_tests`. After building, the check runs again on the selected inventory: CTest lists a test's command only once its program exists, so a selected check whose executable the suite target did not build fails before any test starts. After testing, a selected test that was disabled, skipped (for example through `SKIP_RETURN_CODE`), not run or never started fails the run, although CTest itself exits 0 for disabled and skipped tests. The check's [regression checks](../../scripts/test-check-ci-suites.ps1) run with the documentation checks. The script configures Vulkan and fonts OFF, so their suites are checked only by configurations that enable them. Imports configure/build their own isolated hosts during CTest. The PR `consumer` suite selects only the minimal core host; copied application imports remain in the legacy `imports`/`wide`/`full` selections, not PR CI. Selecting a narrow suite does not delete executables left by an earlier wide build, and such leftovers also satisfy the after-build check; use a fresh directory to verify that no examples were built, that a suite target builds everything its checks run, or to measure avoided compilation.
 
@@ -177,7 +177,7 @@ It saves configure/build/test commands, start and end times, durations, exit cod
 
 `-TimeLimitMinutes` sets an internal limit counted from the script's start (0, the default, sets none). No phase starts after it, and CTest receives it as `--stop-time`, which ends running tests at the limit and still writes JUnit. The [summary script](../../scripts/summarize-ci-phases.ps1) renders these records and the consumer driver's in each job summary and states how the run ended: completed, failed in a phase, stopped at the internal limit, killed while a phase was running (normally by the step limit), cancelled at the job limit, or cancelled as superseded or by hand. The last three leave a `running` phase; the job status and the job's recorded start time tell them apart. Its [checks](../../scripts/test-summarize-ci-phases.ps1) run with the documentation checks. In the PR job, CTest stops at 20 minutes for `core` and 12 for `consumer`, inside 22- and 14-minute step limits of the 40-minute job. Integration stops CTest at 40 minutes inside a 42-minute step limit of each 45-minute suite job; each consumer step has a 26-minute limit over the driver's eight-minute phase limit, inside a 30-minute job. Manual Integration dispatches take `build_parallelism` (default 4) and `test_parallelism` (default 4), each 2, 4 or 8; consumer jobs use the build value. They also take `debug_coverage` (`representative` or `full`) and `debug_only`, which runs only the Debug suite jobs as Nightly does; Release suite jobs always run full coverage. Every suite and consumer job builds with Ninja + MSVC unless the run takes `generator: visual-studio`: main pushes, the release workflow and dispatches use Ninja, and Nightly uses the Visual Studio generator, which keeps it checked ([comparison](../reference/support-matrix.md#hosted-generator-comparison-2026-11-30)). With `generator: ninja`, `compiler_cache: sccache` compiles through the [compiler cache](#compiler-cache) in a `compiler_cache_namespace` (default `v1`). Dispatches with different values on one ref run side by side instead of cancelling each other, and the calling workflow's name keeps Nightly and release runs apart from main pushes.
 
-The measurement script defaults to build parallelism two and two test workers. The PR workflow requests four test workers without changing build parallelism, and Integration four of each, following the hosted [parallelism](../reference/support-matrix.md#hosted-ci-parallelism-2026-11-30) and [generator](../reference/support-matrix.md#hosted-generator-comparison-2026-11-30) comparisons. Build parallelism means different things per generator: Visual Studio builds that many projects at once, each compiling its files one at a time, while Ninja runs that many compiler and linker processes at once across targets, so compare the generators at each parallelism rather than assume one value suits both. Import checks remain `RUN_SERIAL` in CTest, so nested builds never overlap each other or runtime checks. These settings are measurement conditions, not universal speed guarantees. Record hosted and local timings separately; Debug PR feedback does not replace full Debug/Release integration. [Support](https://github.com/animu-sphere/tessera/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#core-pr-separation-evidence--2026-11-04) records the fresh before/after comparison and its limits.
+The measurement script defaults to build parallelism two and two test workers. The PR workflow requests four test workers without changing build parallelism, and Integration four of each, following the hosted [parallelism](../reference/support-matrix.md#hosted-ci-parallelism-2026-11-30) and [generator](../reference/support-matrix.md#hosted-generator-comparison-2026-11-30) comparisons. Build parallelism means different things per generator: Visual Studio builds that many projects at once, each compiling its files one at a time, while Ninja runs that many compiler and linker processes at once across targets, so compare the generators at each parallelism rather than assume one value suits both. Import checks remain `RUN_SERIAL` in CTest, so nested builds never overlap each other or runtime checks. These settings are measurement conditions, not universal speed guarantees. Record hosted and local timings separately; Debug PR feedback does not replace full Debug/Release integration. [Support](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#core-pr-separation-evidence--2026-11-04) records the fresh before/after comparison and its limits.
 
 ### Compiler cache
 
@@ -193,53 +193,53 @@ sccache cannot cache an object that writes its debug information into a compiler
 
 The script zeroes the sccache server's statistics before the build phase, which also starts the server, so configure's compiler checks are not counted. After the build phase, even a failed one, `phases.json` records under `compiler_cache` the executable, version, cache location and mode, the backend and namespace, compile requests, hits, misses, the hit rate among them, requests sccache could not cache with its reasons, cache errors and writes; the job summary shows the version, location, hits, hit rate, uncacheable requests and cache errors. sccache keys each object by the compiler executable, its arguments and the preprocessed source, so operating system, architecture, compiler and SDK versions, configuration and flags each produce separate entries without a key of their own. Only objects are cached: no run caches or restores a build directory or its `CMakeCache.txt`. sccache compiles locally when a cache read or write fails and counts it as a miss; with `SCCACHE_IGNORE_SERVER_IO_ERROR=1`, as Integration sets, it also compiles locally when its server cannot be reached, and statistics that cannot be read are recorded as `statistics_error` instead of failing the run.
 
-In Integration, main pushes and manual dispatches with `compiler_cache: sccache` compile through the cache; Nightly, the release workflow, which validates from clean builds, and the PR workflow never read or write it. With the Visual Studio generator a dispatch takes `compiler_cache: none`. Each suite and consumer job of a cached run installs sccache 0.20.1 with the pinned [sccache action](https://github.com/mozilla-actions/sccache-action) and uses the GitHub Actions cache as its backend, under the namespace `tessera-<compiler_cache_namespace>`, `tessera-v1` for main pushes. A job whose setup fails warns and builds without the cache, and a consumer job refuses `compiler_cache` with the Visual Studio generator. GitHub keeps Actions caches per branch: a run reads its own branch's entries and the default branch's, and writes only its own branch's, so a branch dispatch never changes what a main dispatch reads, and untrusted pull-request code never writes an entry. A dispatch in a new namespace starts from an empty cache and measures a cold build; dispatching the same revision again in that namespace measures a warm one. The jobs of one run compile the same changed sources at about the same time, and the cache service keeps only one write of each object, so the job summaries report the other writes as cache errors; those objects were compiled anyway, and the next run hits them ([measurement](../reference/support-matrix.md#hosted-compiler-cache-on-a-later-revision-2026-11-30)).
+In Integration, main pushes and manual dispatches with `compiler_cache: sccache` compile through the cache; Nightly, the release workflow, which validates from clean builds, and the PR workflow never read or write it. With the Visual Studio generator a dispatch takes `compiler_cache: none`. Each suite and consumer job of a cached run installs sccache 0.20.1 with the pinned [sccache action](https://github.com/mozilla-actions/sccache-action) and uses the GitHub Actions cache as its backend, under the namespace `kumihimo-<compiler_cache_namespace>`, `kumihimo-v1` for main pushes. A job whose setup fails warns and builds without the cache, and a consumer job refuses `compiler_cache` with the Visual Studio generator. GitHub keeps Actions caches per branch: a run reads its own branch's entries and the default branch's, and writes only its own branch's, so a branch dispatch never changes what a main dispatch reads, and untrusted pull-request code never writes an entry. A dispatch in a new namespace starts from an empty cache and measures a cold build; dispatching the same revision again in that namespace measures a warm one. The jobs of one run compile the same changed sources at about the same time, and the cache service keeps only one write of each object, so the job summaries report the other writes as cache errors; those objects were compiled anyway, and the next run hits them ([measurement](../reference/support-matrix.md#hosted-compiler-cache-on-a-later-revision-2026-11-30)).
 
 The [consumer driver](../../tests/cmake/run-consumer.cmake) takes the same launcher as `COMPILER_LAUNCHER` for generators other than Visual Studio and Xcode and then also embeds Debug debug information; registered consumer checks inherit the parent configure's launcher and debug information format. With sccache, its `phases.json` records the same `compiler_cache` statistics for the host build. Support records cold and warm [local](../reference/support-matrix.md#local-compiler-cache-measurement-2026-11-30) and [hosted](../reference/support-matrix.md#hosted-compiler-cache-measurement-2026-11-30) measurements.
 
 ### Precompiled headers
 
-`-DTESSERA_PRECOMPILE_HEADERS=std` precompiles the standard library headers Tessera uses most: `tessera_core` compiles its own precompiled header, and every other target of the parent project compiled with the same options reuses one shared header; targets with their own compile options or definitions, such as the Inspector, keep their own compilation. `OFF`, the default, builds without them, and the CI workflows do not use them. A local Ninja build of every target took 18-22 % less time with them ([measurement](../reference/support-matrix.md#local-precompiled-header-measurement-2026-11-30)), but sccache cannot cache a compilation that uses a precompiled header, so use one or the other. A build with precompiled headers no longer shows a missing standard include; the ordinary build still does.
+`-DKUMIHIMO_PRECOMPILE_HEADERS=std` precompiles the standard library headers Kumihimo uses most: `kumihimo_core` compiles its own precompiled header, and every other target of the parent project compiled with the same options reuses one shared header; targets with their own compile options or definitions, such as the Inspector, keep their own compilation. `OFF`, the default, builds without them, and the CI workflows do not use them. A local Ninja build of every target took 18-22 % less time with them ([measurement](../reference/support-matrix.md#local-precompiled-header-measurement-2026-11-30)), but sccache cannot cache a compilation that uses a precompiled header, so use one or the other. A build with precompiled headers no longer shows a missing standard include; the ordinary build still does.
 
 ## Scalar CPU capture workflow
 
-The [CPU renderer and capture adapter](../architecture/rendering.md#implemented-scalar-cpu-reference-backend) are part of `tessera::core`, with no optional dependency discovery. Run their pixel/resource/runner checks through the ordinary core workflow, or isolate them:
+The [CPU renderer and capture adapter](../architecture/rendering.md#implemented-scalar-cpu-reference-backend) are part of `kumihimo::core`, with no optional dependency discovery. Run their pixel/resource/runner checks through the ordinary core workflow, or isolate them:
 
 ```powershell
 cmake -S . -B build-v030-cpu -G "Visual Studio 18 2026" -A x64 `
-    -DTESSERA_BUILD_VULKAN=OFF -DTESSERA_BUILD_FONTS=OFF
+    -DKUMIHIMO_BUILD_VULKAN=OFF -DKUMIHIMO_BUILD_FONTS=OFF
 cmake --build build-v030-cpu --config Debug --parallel 2
 ctest --test-dir build-v030-cpu -C Debug -R '^cpu_renderer$' --output-on-failure
 ```
 
 Use `Release` for the other configuration. `CpuRenderer` borrows host target bytes; `CpuFrameCapture` returns owned RGBA8 images with an optional borrowed glyph cache. Supply `frames.backend()` and `&frames` to `run_offscreen` explicitly. A glyph list without an injected cache fails; applications choose the rasterizer and image assets.
 
-To compare both Vulkan paths with CPU output, use the [optional Vulkan workflow](#optional-vulkan-workflow) and its `vulkan` CTest check. `cpu-compare-{reference,batch}-{1,2,3,4}.ppm` and the premultiplied-image scene's `cpu-compare-premultiplied-{reference,batch}-{1,2,3,4}.ppm` appear in `<build>/backends/vulkan/artifacts`. The fixture fixes bilinear clamp sampling, target format, scales, glyph data and boundary conditions; it requires a real eligible GPU and does not replace a failing device with CPU rendering. Recorded configuration and tolerances are in [support](https://github.com/animu-sphere/tessera/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#scalar-cpu-rendering-evidence--2026-10-12).
+To compare both Vulkan paths with CPU output, use the [optional Vulkan workflow](#optional-vulkan-workflow) and its `vulkan` CTest check. `cpu-compare-{reference,batch}-{1,2,3,4}.ppm` and the premultiplied-image scene's `cpu-compare-premultiplied-{reference,batch}-{1,2,3,4}.ppm` appear in `<build>/backends/vulkan/artifacts`. The fixture fixes bilinear clamp sampling, target format, scales, glyph data and boundary conditions; it requires a real eligible GPU and does not replace a failing device with CPU rendering. Recorded configuration and tolerances are in [support](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#scalar-cpu-rendering-evidence--2026-10-12).
 
 ## Snapshot bundle workflow
 
-`TESSERA_BUILD_TOOLS` builds the [snapshot bundle library](../architecture/inspection.md#implemented-snapshot-bundle-tooling) `tessera::snapshot` and the `tessera_snapshot` CLI. It is ON for standalone development builds and OFF when Tessera is embedded. Examples link the library, so enabling examples without tools is a configure error. A bundle is a directory to read or attach to a review: `g<n>/tree.txt` holds a compact node list, `g<n>/frame.png` the pixels, and the JSON members the exact values.
+`KUMIHIMO_BUILD_TOOLS` builds the [snapshot bundle library](../architecture/inspection.md#implemented-snapshot-bundle-tooling) `kumihimo::snapshot` and the `kumihimo_snapshot` CLI. It is ON for standalone development builds and OFF when Kumihimo is embedded. Examples link the library, so enabling examples without tools is a configure error. A bundle is a directory to read or attach to a review: `g<n>/tree.txt` holds a compact node list, `g<n>/frame.png` the pixels, and the JSON members the exact values.
 
 To capture a placeholder-text Replay JSON recording, here the CLI's committed fixture:
 
 ```powershell
-cmake --build build --config Release --target tessera_snapshot_cli
-& .\build\Release\tessera_snapshot.exe capture tests\tools\fixtures\menu.replay.json --out build\snapshots\menu --generation all
+cmake --build build --config Release --target kumihimo_snapshot_cli
+& .\build\Release\kumihimo_snapshot.exe capture tests\tools\fixtures\menu.replay.json --out build\snapshots\menu --generation all
 ctest --test-dir build -C Release -R '^(snapshot_bundle|snapshot_cli)$' --output-on-failure --no-tests=error
 ```
 
-Applications with their own text or glyph services write bundles in-process instead; the [Inspector's scenarios](inspector-hierarchy.md#snapshot-bundles) are the reference. Writing into a directory replaces an earlier bundle there and refuses any other content. The [owner test](../../tests/tools/snapshot_bundle_tests.cpp) rejects a CLI fixture that no longer matches its fixture recording. After changing that recording, regenerate the file with `tessera_snapshot_bundle_tests --write-fixture tests/tools/fixtures/menu.replay.json`.
+Applications with their own text or glyph services write bundles in-process instead; the [Inspector's scenarios](inspector-hierarchy.md#snapshot-bundles) are the reference. Writing into a directory replaces an earlier bundle there and refuses any other content. The [owner test](../../tests/tools/snapshot_bundle_tests.cpp) rejects a CLI fixture that no longer matches its fixture recording. After changing that recording, regenerate the file with `kumihimo_snapshot_bundle_tests --write-fixture tests/tools/fixtures/menu.replay.json`.
 
 ## Library-only workflow
 
 Use a fresh build directory for a clean library-only check:
 
 ```powershell
-cmake -S . -B build-core -G "Visual Studio 18 2026" -A x64 -DBUILD_TESTING=OFF -DTESSERA_BUILD_EXAMPLES=OFF -DTESSERA_BUILD_TOOLS=OFF
+cmake -S . -B build-core -G "Visual Studio 18 2026" -A x64 -DBUILD_TESTING=OFF -DKUMIHIMO_BUILD_EXAMPLES=OFF -DKUMIHIMO_BUILD_TOOLS=OFF
 cmake --build build-core --config Debug
 ```
 
-This produces `build-core/Debug/tessera_core.lib`. Test and tool options are independently selectable; examples require `TESSERA_BUILD_TOOLS`. Build directories are ignored by Git.
+This produces `build-core/Debug/kumihimo_core.lib`. Test and tool options are independently selectable; examples require `KUMIHIMO_BUILD_TOOLS`. Build directories are ignored by Git.
 
 ## Source-consumption workflow
 
@@ -248,33 +248,33 @@ Use an existing checkout from an independent CMake project under the [source-con
 ```cmake
 cmake_minimum_required(VERSION 3.20)
 project(MyHost LANGUAGES CXX)
-add_subdirectory("${TESSERA_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/tessera")
+add_subdirectory("${KUMIHIMO_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/kumihimo")
 add_executable(my_host main.cpp)
-target_link_libraries(my_host PRIVATE tessera::core)
+target_link_libraries(my_host PRIVATE kumihimo::core)
 ```
 
-Set `TESSERA_SOURCE_DIR` to the checkout's absolute path at configure time. For FetchContent, replace `add_subdirectory` with:
+Set `KUMIHIMO_SOURCE_DIR` to the checkout's absolute path at configure time. For FetchContent, replace `add_subdirectory` with:
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(tessera SOURCE_DIR "${TESSERA_SOURCE_DIR}")
-FetchContent_MakeAvailable(tessera)
+FetchContent_Declare(kumihimo SOURCE_DIR "${KUMIHIMO_SOURCE_DIR}")
+FetchContent_MakeAvailable(kumihimo)
 ```
 
-These forms use local source without a network fetch. Consumers can acquire and pin a source revision under their own policy. Enable `TESSERA_BUILD_VULKAN=ON` before inclusion to link `tessera::vulkan`, using the installed [optional backend prerequisites](#optional-vulkan-workflow). The backend target builds its shader artifacts; the host supplies shader words and Vulkan objects under the [renderer contract](../architecture/rendering.md#implemented-vulkan-primitive-boundary).
+These forms use local source without a network fetch. Consumers can acquire and pin a source revision under their own policy. Enable `KUMIHIMO_BUILD_VULKAN=ON` before inclusion to link `kumihimo::vulkan`, using the installed [optional backend prerequisites](#optional-vulkan-workflow). The backend target builds its shader artifacts; the host supplies shader words and Vulkan objects under the [renderer contract](../architecture/rendering.md#implemented-vulkan-primitive-boundary).
 
-`TESSERA_BUILD_TESTING` and `TESSERA_BUILD_EXAMPLES` default ON in a standalone configure and OFF when embedded. Host cache values set before inclusion override these defaults. Tessera tests require both `BUILD_TESTING` and `TESSERA_BUILD_TESTING`; an embedded host opting into them enables CTest in its own root. `BUILD_TESTING=OFF` continues to exclude all Tessera checks in standalone library-only builds. Fonts and Vulkan retain their explicit OFF defaults in either mode. [CMakeLists.txt](../../CMakeLists.txt) owns these controls; they do not modify the host's testing option.
+`KUMIHIMO_BUILD_TESTING` and `KUMIHIMO_BUILD_EXAMPLES` default ON in a standalone configure and OFF when embedded. Host cache values set before inclusion override these defaults. Kumihimo tests require both `BUILD_TESTING` and `KUMIHIMO_BUILD_TESTING`; an embedded host opting into them enables CTest in its own root. `BUILD_TESTING=OFF` continues to exclude all Kumihimo checks in standalone library-only builds. Fonts and Vulkan retain their explicit OFF defaults in either mode. [CMakeLists.txt](../../CMakeLists.txt) owns these controls; they do not modify the host's testing option.
 
 The [minimal consumer fixture](../../tests/cmake/consumer/CMakeLists.txt) has no manually supplied public include paths, C++ language settings or transitive dependencies. To run it separately:
 
 ```powershell
 cmake -S tests/cmake/consumer -B build-source-consumer -G "Visual Studio 18 2026" -A x64 `
-    -DTESSERA_SOURCE_DIR=C:/dev/tessera -DTESSERA_IMPORT_MODE=add_subdirectory
+    -DKUMIHIMO_SOURCE_DIR=C:/dev/kumihimo -DKUMIHIMO_IMPORT_MODE=add_subdirectory
 cmake --build build-source-consumer --config Debug --parallel 2
 ctest --test-dir build-source-consumer -C Debug --output-on-failure
 ```
 
-Use `-DTESSERA_IMPORT_MODE=FetchContent` in a separate build directory for the other import. To exercise optional backend linkage, add `-DCONSUMER_WITH_VULKAN=ON` and the explicit SDK/Slang cache overrides from the optional workflow below. The backend fixture rejects an empty host context and requires no GPU or native window. Use the same build and CTest commands with `Release` for that configuration.
+Use `-DKUMIHIMO_IMPORT_MODE=FetchContent` in a separate build directory for the other import. To exercise optional backend linkage, add `-DCONSUMER_WITH_VULKAN=ON` and the explicit SDK/Slang cache overrides from the optional workflow below. The backend fixture rejects an empty host context and requires no GPU or native window. Use the same build and CTest commands with `Release` for that configuration.
 
 Automatic CTest imports use add_subdirectory only, including when Vulkan is enabled. The [registration](../../tests/cmake/register.cmake) retains each application's independent copied-project check rather than relying on the minimal host for application behavior:
 
@@ -302,7 +302,7 @@ cmake -DCONSUMER=first-app -DCONFIG=Debug -DGENERATOR=Ninja -DCXX_COMPILER=cl -D
     -DCONSUMER_ROOT=build/source-consumers-ninja -P tests/cmake/run-consumer.cmake
 ```
 
-FetchContent support, its local-source project options and the manual configure/build/test commands above remain available, but no default, PR, integration or release CTest run exercises it. Run the affected consumer manually when changing or certifying that import path, including copied applications through their own guides. Removing those automatic checks reduces repeated independent builds; it is not evidence that FetchContent itself is intrinsically slower. Historical configuration evidence and current limits belong to [support](https://github.com/animu-sphere/tessera/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#source-consumption-evidence--2026-10-11).
+FetchContent support, its local-source project options and the manual configure/build/test commands above remain available, but no default, PR, integration or release CTest run exercises it. Run the affected consumer manually when changing or certifying that import path, including copied applications through their own guides. Removing those automatic checks reduces repeated independent builds; it is not evidence that FetchContent itself is intrinsically slower. Historical configuration evidence and current limits belong to [support](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#source-consumption-evidence--2026-10-11).
 
 ## Optional Vulkan workflow
 
@@ -310,15 +310,15 @@ Install the [adopted tools](../reference/dependencies.md#adopted-vulkan-choices)
 
 ```powershell
 cmake -S . -B build-vulkan -G "Visual Studio 18 2026" -A x64 `
-    -DTESSERA_BUILD_VULKAN=ON `
+    -DKUMIHIMO_BUILD_VULKAN=ON `
     -DVulkan_INCLUDE_DIR=C:/VulkanSDK/1.4.350.0/Include `
     -DVulkan_LIBRARY=C:/VulkanSDK/1.4.350.0/Lib/vulkan-1.lib `
-    -DTESSERA_SLANGC=C:/VulkanSDK/1.4.350.0/Bin/slangc.exe
+    -DKUMIHIMO_SLANGC=C:/VulkanSDK/1.4.350.0/Bin/slangc.exe
 cmake --build build-vulkan --config Debug
 ctest --test-dir build-vulkan -C Debug --output-on-failure
 ```
 
-Use the actual installed paths; explicit overrides avoid mixing an older `VULKAN_SDK` environment value with another compiler on PATH. CMake rejects compiler versions outside the adoption record. `tessera_vulkan_shaders` generates `build-vulkan/backends/vulkan/shaders/primitive.{vertex,batch,fragment,image}.spv`; the backend target depends on these artifacts. Shaders are build artifacts and are not loaded from implicit filesystem paths by the renderer: the host passes their words at construction. `tessera_add_procedural_fill(<target> <source.slang> <output.spv>)` compiles a host [procedural fill](../architecture/rendering.md#implemented-procedural-fills) against `backends/vulkan/shaders/procedural.slang`; the test fixture builds `procedural.{solid,probe}.spv` and the menu host `procedural.aurora.spv` in the same shader directory, each with its [reflected parameter manifest](../architecture/rendering.md#implemented-shader-parameter-reflection) `procedural.<name>.parameters.json`, and hosts pass the words and the loaded manifest to `register_procedural_fill`. `tessera_add_custom_shape(<target> <source.slang> <output.spv>)` likewise compiles a [custom shape](../architecture/rendering.md#implemented-custom-shapes) against `shape.slang`; the fixture builds `shape.{ellipse,rounded,probe}.spv`, the menu host `shape.blob.spv`, each with `shape.<name>.parameters.json`, and hosts pass them to `register_custom_shape`. A `Parameters` field that is not a slot type fails that artifact's build step; the `vulkan_shader_parameters` CTest checks those rejections with `slangc` and no device.
+Use the actual installed paths; explicit overrides avoid mixing an older `VULKAN_SDK` environment value with another compiler on PATH. CMake rejects compiler versions outside the adoption record. `kumihimo_vulkan_shaders` generates `build-vulkan/backends/vulkan/shaders/primitive.{vertex,batch,fragment,image}.spv`; the backend target depends on these artifacts. Shaders are build artifacts and are not loaded from implicit filesystem paths by the renderer: the host passes their words at construction. `kumihimo_add_procedural_fill(<target> <source.slang> <output.spv>)` compiles a host [procedural fill](../architecture/rendering.md#implemented-procedural-fills) against `backends/vulkan/shaders/procedural.slang`; the test fixture builds `procedural.{solid,probe}.spv` and the menu host `procedural.aurora.spv` in the same shader directory, each with its [reflected parameter manifest](../architecture/rendering.md#implemented-shader-parameter-reflection) `procedural.<name>.parameters.json`, and hosts pass the words and the loaded manifest to `register_procedural_fill`. `kumihimo_add_custom_shape(<target> <source.slang> <output.spv>)` likewise compiles a [custom shape](../architecture/rendering.md#implemented-custom-shapes) against `shape.slang`; the fixture builds `shape.{ellipse,rounded,probe}.spv`, the menu host `shape.blob.spv`, each with `shape.<name>.parameters.json`, and hosts pass them to `register_custom_shape`. A `Parameters` field that is not a slot type fails that artifact's build step; the `vulkan_shader_parameters` CTest checks those rejections with `slangc` and no device.
 
 The offscreen fixture requires an eligible Vulkan 1.1 graphics device, RGBA8 sRGB attachment/blending/sampling/transfer capabilities, coherent readback memory, and the installed Khronos validation layer. It enables synchronization validation and fails on validation errors. PPM images appear under `build-vulkan/backends/vulkan/artifacts`, including `glyph-scale-{1,2,3,4}.ppm`, `glyph-transforms.ppm`, `glyph-rejected.ppm`, `glyph-blank.ppm`, `placeholder-menu.ppm`, `procedural-<scene>-{reference,batch}-<width>.ppm`, `shape-<scene>-{reference,batch}-<width>.ppm`, and offscreen runner frames `runner-<run>-<generation>.ppm`; logs are under `build-vulkan/Testing/Temporary`. Placeholder marks need no installed fonts. This procedure does not open a window or run a native menu.
 
@@ -346,11 +346,11 @@ For a fresh core-only independence check after backend changes:
 
 ```powershell
 cmake -S . -B build-vulkan-core -G "Visual Studio 18 2026" -A x64 `
-    -DBUILD_TESTING=OFF -DTESSERA_BUILD_EXAMPLES=OFF -DTESSERA_BUILD_VULKAN=OFF
+    -DBUILD_TESTING=OFF -DKUMIHIMO_BUILD_EXAMPLES=OFF -DKUMIHIMO_BUILD_VULKAN=OFF
 cmake --build build-vulkan-core --config Debug
 ```
 
-That configuration performs no Vulkan/Slang dependency discovery or shader compilation. Actual results/configurations belong in [support](https://github.com/animu-sphere/tessera/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#vulkan-primitive-evidence--2026-10-05).
+That configuration performs no Vulkan/Slang dependency discovery or shader compilation. Actual results/configurations belong in [support](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#vulkan-primitive-evidence--2026-10-05).
 
 The same CTest workflow exercises reference and adjacent-batch paths. Use the core-only configuration above to check backend independence.
 
@@ -360,7 +360,7 @@ With examples enabled, `vulkan_ui` reuses the ordinary operations in the Stack t
 
 The fixture captures 31 named accepted states at scales 1, 1.25, 1.5 and 2: 124 cases in RGBA8 sRGB over opaque white. Procedural, scaled 5x7 marks use placeholder metrics, not real font shaping. Every case compares both Vulkan paths over the whole frame within 2/255 encoded channels, repeats the batch capture byte-for-byte, and compares with scalar CPU within the same encoded tolerance outside explicitly recorded raster-boundary pixels. Those exclusions are only pixel centers within one device subpixel unit of an axis-aligned outer/inner edge and, for hard rounded fills and borders (such as the Settings scrollbar thumb), centers within the larger of that unit and 2^-10 device pixels of the clamped rounded boundary (the inner border radius reduced by the widest side), restricted by the active clip; more than 95% of CPU pixels must remain. Transforms, ellipse, smooth and procedural fills, shadows and strokes require extending this oracle, rather than silently relaxing it. Each operation must change the initial capture.
 
-Run just that fixture after building `tessera_vulkan_tests`:
+Run just that fixture after building `kumihimo_vulkan_tests`:
 
 ```powershell
 ctest --test-dir build-vulkan -C Debug -R '^vulkan_ui$' --output-on-failure --no-tests=error
@@ -374,11 +374,11 @@ For local Windows automation, use the [driver](../../scripts/test-vulkan-ui.ps1)
     '-DVCPKG_TARGET_TRIPLET=x64-windows',
     '-DVulkan_INCLUDE_DIR=C:\VulkanSDK\1.4.350.0\Include',
     '-DVulkan_LIBRARY=C:\VulkanSDK\1.4.350.0\Lib\vulkan-1.lib',
-    '-DTESSERA_SLANGC=C:\VulkanSDK\1.4.350.0\Bin\slangc.exe'
+    '-DKUMIHIMO_SLANGC=C:\VulkanSDK\1.4.350.0\Bin\slangc.exe'
 )
 ```
 
-Use the installed paths. A previously configured combined directory can instead be passed without `CMakeArguments`; `-Configuration Debug` selects only that configuration. No dependencies are installed or fetched. Each invocation gets a distinct `gpu-regression-<UTC>-<id>` directory under the build, containing commands/exit codes/revision/worktree status in `run.json`, the CMake cache, configure/build logs, per-configuration CTest inventory/log/JUnit, original/native captures and `latest-ui.tsv`. UI artifacts include CPU/reference/batch/repeat PPMs and a PGM boundary mask for each case. Failed runs retain their own evidence and report `failed`; later runs cannot overwrite them. `TESSERA_GPU_OUTPUT` redirects the two GPU hosts into this directory and is restored afterward. Hosted CI remains core-only; this is a local hardware suite, not a provisioned GPU runner.
+Use the installed paths. A previously configured combined directory can instead be passed without `CMakeArguments`; `-Configuration Debug` selects only that configuration. No dependencies are installed or fetched. Each invocation gets a distinct `gpu-regression-<UTC>-<id>` directory under the build, containing commands/exit codes/revision/worktree status in `run.json`, the CMake cache, configure/build logs, per-configuration CTest inventory/log/JUnit, original/native captures and `latest-ui.tsv`. UI artifacts include CPU/reference/batch/repeat PPMs and a PGM boundary mask for each case. Failed runs retain their own evidence and report `failed`; later runs cannot overwrite them. `KUMIHIMO_GPU_OUTPUT` redirects the two GPU hosts into this directory and is restored afterward. Hosted CI remains core-only; this is a local hardware suite, not a provisioned GPU runner.
 
 The driver has window/GPU-free failure-path checks:
 
@@ -386,15 +386,15 @@ The driver has window/GPU-free failure-path checks:
 .\scripts\test-vulkan-ui-driver.ps1
 ```
 
-Executed configurations, measurements and limitations belong to [support](https://github.com/animu-sphere/tessera/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#latest-ui-vulkan-regression-evidence--2026-11-05).
+Executed configurations, measurements and limitations belong to [support](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#latest-ui-vulkan-regression-evidence--2026-11-05).
 
 ### Win32 Vulkan menu host
 
-With `TESSERA_BUILD_VULKAN=ON` and examples enabled on Windows, the build above also produces the [example host](../architecture/rendering.md#implemented-win32-vulkan-example-host); CTest registers its smoke as `vulkan_menu_smoke`. Run it from the repository root:
+With `KUMIHIMO_BUILD_VULKAN=ON` and examples enabled on Windows, the build above also produces the [example host](../architecture/rendering.md#implemented-win32-vulkan-example-host); CTest registers its smoke as `vulkan_menu_smoke`. Run it from the repository root:
 
 ```powershell
-& .\build-vulkan\backends\vulkan\Debug\tessera_vulkan_menu.exe          # interactive; click Quit or close the window
-& .\build-vulkan\backends\vulkan\Debug\tessera_vulkan_menu.exe --smoke  # scripted; exits 0 on success
+& .\build-vulkan\backends\vulkan\Debug\kumihimo_vulkan_menu.exe          # interactive; click Quit or close the window
+& .\build-vulkan\backends\vulkan\Debug\kumihimo_vulkan_menu.exe --smoke  # scripted; exits 0 on success
 ```
 
 The executable loads the SPIR-V artifacts, including its aurora procedural backdrop, blob badge shape and textured mosaic emblem, from the build tree's shader directory. The smoke needs an interactive desktop session, the Khronos validation layer, and a device presenting an sRGB swapchain with transfer-source usage. It writes `vulkan-menu-{1,…,6}.ppm` presentation captures to `build-vulkan/backends/vulkan/artifacts` and fails after 30 seconds if the sequence stalls. It briefly minimizes and restores the window to check the paused clock. The interactive menu's aurora, badge and emblem glint move with its clock and pause while minimized. Physical mouse activity over the window during the smoke can perturb it; the smoke reads no game controller.
@@ -405,7 +405,7 @@ A separate fresh directory reproduces the host slice's independence check:
 
 ```powershell
 cmake -S . -B build-host-core -G "Visual Studio 18 2026" -A x64 `
-    -DBUILD_TESTING=OFF -DTESSERA_BUILD_EXAMPLES=OFF -DTESSERA_BUILD_VULKAN=OFF
+    -DBUILD_TESTING=OFF -DKUMIHIMO_BUILD_EXAMPLES=OFF -DKUMIHIMO_BUILD_VULKAN=OFF
 cmake --build build-host-core --config Debug
 ```
 
@@ -413,7 +413,7 @@ A separate fresh directory reproduces the placeholder Text slice's independence 
 
 ```powershell
 cmake -S . -B build-glyph-core -G "Visual Studio 18 2026" -A x64 `
-    -DBUILD_TESTING=OFF -DTESSERA_BUILD_EXAMPLES=OFF -DTESSERA_BUILD_VULKAN=OFF
+    -DBUILD_TESTING=OFF -DKUMIHIMO_BUILD_EXAMPLES=OFF -DKUMIHIMO_BUILD_VULKAN=OFF
 cmake --build build-glyph-core --config Debug
 ```
 
@@ -429,14 +429,14 @@ Then configure a separate build directory through the vcpkg toolchain file. The 
 
 ```powershell
 cmake -S . -B build-fonts -G "Visual Studio 18 2026" -A x64 `
-    -DTESSERA_BUILD_FONTS=ON `
+    -DKUMIHIMO_BUILD_FONTS=ON `
     -DCMAKE_TOOLCHAIN_FILE=<vcpkg-root>/scripts/buildsystems/vcpkg.cmake `
     -DVCPKG_TARGET_TRIPLET=x64-windows
 cmake --build build-fonts --config Debug
 ctest --test-dir build-fonts -C Debug --output-on-failure
 ```
 
-CMake requires the pinned HarfBuzz and FreeType versions; the text service also checks the FreeType runtime version. The toolchain copies their DLLs beside `build-fonts/modules/fonts/<config>/tessera_{font_shaper,font_profile,glyph_raster}_tests.exe`; with another acquisition, put the runtime libraries on `PATH`. These tests read the committed fonts from `tests/fixtures/fonts`, with no installed or system fonts. `font_profile` checks sealed [profile services](../architecture/text.md#implemented-in-process-font-profile), repeat real-font replay/session inspection, and atlas preparation at explicit scales without a window or renderer. Raster checks compare the independent PGM references in `tests/fixtures/glyphs`, then write actual images and a wrapped mixed-script contact image to `build-fonts/modules/fonts/artifacts`; the test sets a conflicting CFF stem-darkening environment default to check the fixed per-face policy. The core `glyph_cache` test uses an injected rasterizer without FreeType. A fresh configure with the option OFF and no toolchain file, as in the library-only workflow, confirms that the core discovers no font library.
+CMake requires the pinned HarfBuzz and FreeType versions; the text service also checks the FreeType runtime version. The toolchain copies their DLLs beside `build-fonts/modules/fonts/<config>/kumihimo_{font_shaper,font_profile,glyph_raster}_tests.exe`; with another acquisition, put the runtime libraries on `PATH`. These tests read the committed fonts from `tests/fixtures/fonts`, with no installed or system fonts. `font_profile` checks sealed [profile services](../architecture/text.md#implemented-in-process-font-profile), repeat real-font replay/session inspection, and atlas preparation at explicit scales without a window or renderer. Raster checks compare the independent PGM references in `tests/fixtures/glyphs`, then write actual images and a wrapped mixed-script contact image to `build-fonts/modules/fonts/artifacts`; the test sets a conflicting CFF stem-darkening environment default to check the fixed per-face policy. The core `glyph_cache` test uses an injected rasterizer without FreeType. A fresh configure with the option OFF and no toolchain file, as in the library-only workflow, confirms that the core discovers no font library.
 
 ### Combined font and Vulkan glyph workflow
 
@@ -444,7 +444,7 @@ Enable both modules to include the real atlas image fixtures in `vulkan`. Use th
 
 ```powershell
 cmake -S . -B build-atlas-vulkan -G "Visual Studio 18 2026" -A x64 `
-    -DTESSERA_BUILD_FONTS=ON -DTESSERA_BUILD_VULKAN=ON `
+    -DKUMIHIMO_BUILD_FONTS=ON -DKUMIHIMO_BUILD_VULKAN=ON `
     -DCMAKE_TOOLCHAIN_FILE=<vcpkg-root>/scripts/buildsystems/vcpkg.cmake `
     -DVCPKG_TARGET_TRIPLET=x64-windows
 cmake --build build-atlas-vulkan --config Debug --parallel 4
@@ -458,9 +458,9 @@ The vcpkg toolchain places font DLLs beside the Vulkan test and menu executables
 On Windows with examples enabled, the combined configuration also registers `vulkan_menu_fonts_smoke`, passing the committed Noto assets explicitly. It requires the same desktop/validation/presentation capabilities as the original smoke, plus linearly sampled RGBA8 UNORM transfer destinations and coherent upload memory. It writes `vulkan-menu-real-{1,2,3,4,5}.ppm` beside the original `vulkan-menu-{1,2,3,4,5}.ppm` captures. Both native smokes share a CTest resource lock to avoid overlapping foreground focus and mouse capture. Run the real menu directly from the repository root:
 
 ```powershell
-& .\build-atlas-vulkan\backends\vulkan\Debug\tessera_vulkan_menu.exe --fonts `
+& .\build-atlas-vulkan\backends\vulkan\Debug\kumihimo_vulkan_menu.exe --fonts `
     tests/fixtures/fonts/NotoSans-Regular.ttf tests/fixtures/fonts/NotoSansJP-Regular.otf
-& .\build-atlas-vulkan\backends\vulkan\Debug\tessera_vulkan_menu.exe --smoke --fonts `
+& .\build-atlas-vulkan\backends\vulkan\Debug\kumihimo_vulkan_menu.exe --smoke --fonts `
     tests/fixtures/fonts/NotoSans-Regular.ttf tests/fixtures/fonts/NotoSansJP-Regular.otf
 ```
 
@@ -468,8 +468,8 @@ Paths may include Unicode characters and spaces (quote them as usual). Omitting 
 
 ```powershell
 cmake -S . -B build-atlas-core -G "Visual Studio 18 2026" -A x64 `
-    -DBUILD_TESTING=OFF -DTESSERA_BUILD_EXAMPLES=OFF `
-    -DTESSERA_BUILD_FONTS=OFF -DTESSERA_BUILD_VULKAN=OFF
+    -DBUILD_TESTING=OFF -DKUMIHIMO_BUILD_EXAMPLES=OFF `
+    -DKUMIHIMO_BUILD_FONTS=OFF -DKUMIHIMO_BUILD_VULKAN=OFF
 cmake --build build-atlas-core --config Debug --parallel 4
 ```
 
@@ -488,7 +488,7 @@ cmake --build build-atlas-core --config Debug --parallel 4
 4. After merging, tag the merge commit and push the tag:
 
    ```powershell
-   git tag -a vX.Y.Z -m "Tessera vX.Y.Z"
+   git tag -a vX.Y.Z -m "Kumihimo vX.Y.Z"
    git push origin vX.Y.Z
    ```
 

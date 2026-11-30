@@ -1,11 +1,11 @@
-#include <tessera/ui/component_tree_mount.hpp>
+#include <kumihimo/ui/component_tree_mount.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <iostream>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 
 namespace {
 ComponentDescription description() {

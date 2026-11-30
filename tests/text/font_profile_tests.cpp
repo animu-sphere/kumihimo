@@ -1,8 +1,8 @@
-#include <tessera/fonts/font_profile.hpp>
-#include <tessera/fonts/font_profile_serialization.hpp>
-#include <tessera/fonts/replay_fonts.hpp>
-#include <tessera/replay/replay_serialization.hpp>
-#include <tessera/render/glyph_atlas.hpp>
+#include <kumihimo/fonts/font_profile.hpp>
+#include <kumihimo/fonts/font_profile_serialization.hpp>
+#include <kumihimo/fonts/replay_fonts.hpp>
+#include <kumihimo/replay/replay_serialization.hpp>
+#include <kumihimo/render/glyph_atlas.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <fstream>
@@ -10,14 +10,14 @@
 #include <iterator>
 #include <utility>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 
 namespace {
 
 std::vector<std::byte> bytes(const char* name) {
-    std::ifstream file(std::string(TESSERA_FONT_DIR) + "/" + name, std::ios::binary);
+    std::ifstream file(std::string(KUMIHIMO_FONT_DIR) + "/" + name, std::ios::binary);
     check(file.good(), "Missing explicit font fixture");
     const std::vector<char> input{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     std::vector<std::byte> result(input.size());

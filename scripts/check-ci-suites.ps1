@@ -31,8 +31,8 @@ $ErrorActionPreference = 'Stop'
 $inventory = Get-Content -Raw -LiteralPath $InventoryPath | ConvertFrom-Json
 if (-not $inventory.PSObject.Properties['tests']) { throw "$InventoryPath is not a CTest json-v1 inventory" }
 $manifest = Get-Content -Raw -LiteralPath $ManifestPath | ConvertFrom-Json
-if (-not $manifest.PSObject.Properties['kind'] -or $manifest.kind -cne 'tesseraCiSuites') {
-    throw "$ManifestPath is not a Tessera CI suite manifest"
+if (-not $manifest.PSObject.Properties['kind'] -or $manifest.kind -cne 'kumihimoCiSuites') {
+    throw "$ManifestPath is not a Kumihimo CI suite manifest"
 }
 $known = @($manifest.suites | ForEach-Object { $_.name })
 $hosted = @($manifest.suites | Where-Object { $_.hosted } | ForEach-Object { $_.name })
@@ -80,7 +80,7 @@ foreach ($test in @($inventory.tests)) {
         continue
     }
     if (-not $registered.ContainsKey($test.name)) {
-        $problems.Add("$($test.name) is not in the suite manifest; register it with tessera_add_check or tessera_add_command_check")
+        $problems.Add("$($test.name) is not in the suite manifest; register it with kumihimo_add_check or kumihimo_add_command_check")
         continue
     }
     $check = $registered[$test.name]
@@ -95,7 +95,7 @@ foreach ($test in @($inventory.tests)) {
     if ($extended -and 'extended' -cnotin $labels) {
         $problems.Add("$($test.name) lost its extended label, so Integration Debug would run it")
     } elseif (-not $extended -and 'extended' -cin $labels) {
-        $problems.Add("$($test.name) carries the extended label without tessera_mark_extended_checks")
+        $problems.Add("$($test.name) carries the extended label without kumihimo_mark_extended_checks")
     }
     if (@(Get-TestProperty $test 'DISABLED') -contains $true) {
         $problems.Add("$($test.name) is disabled, so no suite runs it")

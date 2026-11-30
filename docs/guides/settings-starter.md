@@ -10,7 +10,7 @@ Use the compiler and CMake prerequisites from [Getting Started](getting-started.
 New-Item -ItemType Directory -Path build-settings-starter-source -Force | Out-Null
 Copy-Item examples/settings-starter/main.cpp, examples/settings-starter/CMakeLists.txt, examples/settings-starter/native_win32.hpp -Destination build-settings-starter-source
 cmake -S build-settings-starter-source -B build-settings-starter -G "Visual Studio 18 2026" -A x64 `
-    -DTESSERA_SOURCE_DIR=C:/dev/tessera
+    -DKUMIHIMO_SOURCE_DIR=C:/dev/kumihimo
 cmake --build build-settings-starter --config Debug --parallel 4 -- /nodeReuse:false
 & .\build-settings-starter\Debug\settings_starter.exe
 ctest --test-dir build-settings-starter -C Debug --output-on-failure --no-tests=error
@@ -18,20 +18,20 @@ cmake --build build-settings-starter --config Release --parallel 4 -- /nodeReuse
 ctest --test-dir build-settings-starter -C Release --output-on-failure --no-tests=error
 ```
 
-Replace `C:/dev/tessera` with the absolute checkout path. The three copied files are self-contained application sources; they may live outside the checkout. The project consumes only the public `tessera::core` target, inherits C++20 and public includes, and disables optional fonts/Vulkan. On Windows the application also links the Windows SDK's `user32` and `gdi32`. Embedded Tessera defaults exclude its tests/examples; the copied project's own default CTest runs the window-free `settings_starter` sequence.
+Replace `C:/dev/kumihimo` with the absolute checkout path. The three copied files are self-contained application sources; they may live outside the checkout. The project consumes only the public `kumihimo::core` target, inherits C++20 and public includes, and disables optional fonts/Vulkan. On Windows the application also links the Windows SDK's `user32` and `gdi32`. Embedded Kumihimo defaults exclude its tests/examples; the copied project's own default CTest runs the window-free `settings_starter` sequence.
 
 For local-source FetchContent, configure a separate directory with the same source:
 
 ```powershell
 cmake -S build-settings-starter-source -B build-settings-starter-fetch -G "Visual Studio 18 2026" -A x64 `
-    -DTESSERA_SOURCE_DIR=C:/dev/tessera -DTESSERA_IMPORT_MODE=FetchContent
+    -DKUMIHIMO_SOURCE_DIR=C:/dev/kumihimo -DKUMIHIMO_IMPORT_MODE=FetchContent
 cmake --build build-settings-starter-fetch --config Debug --parallel 4 -- /nodeReuse:false
 ctest --test-dir build-settings-starter-fetch -C Debug --output-on-failure --no-tests=error
 cmake --build build-settings-starter-fetch --config Release --parallel 4 -- /nodeReuse:false
 ctest --test-dir build-settings-starter-fetch -C Release --output-on-failure --no-tests=error
 ```
 
-No network fetch is needed for either import. Independent checks copy these exact three files through the [consumer driver](../../tests/cmake/run-consumer.cmake). Actual configurations and results belong to [support](https://github.com/animu-sphere/tessera/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#settings-native-host-evidence--2026-11-03).
+No network fetch is needed for either import. Independent checks copy these exact three files through the [consumer driver](../../tests/cmake/run-consumer.cmake). Actual configurations and results belong to [support](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#settings-native-host-evidence--2026-11-03).
 
 ## Run in a Windows window
 
@@ -42,7 +42,7 @@ From the copied project built above:
 & .\build-settings-starter\Debug\settings_starter.exe --native-smoke
 ```
 
-For the repository target, use `build/Debug/tessera_settings_starter.exe` with the same arguments. `--native` opens an interactive window; `--native-smoke` opens it, exercises the window procedure, verifies application values and presentation, then closes it. Both require a Windows desktop session. Other platforms report that the native host requires Windows; running without arguments keeps the deterministic window-free sequence described below.
+For the repository target, use `build/Debug/kumihimo_settings_starter.exe` with the same arguments. `--native` opens an interactive window; `--native-smoke` opens it, exercises the window procedure, verifies application values and presentation, then closes it. Both require a Windows desktop session. Other platforms report that the native host requires Windows; running without arguments keeps the deterministic window-free sequence described below.
 
 - Click a category or control. A primary press focuses it; TextInput clicks focus without executing an empty edit. A dotted outline marks fully visible logical focus.
 - Tab and Shift+Tab traverse all controls and reveal them inside each pane. Enter or Space activates buttons, Checkboxes and Dropdown choices. In Username, Space inserts text and Enter leaves the draft unchanged.
@@ -54,7 +54,7 @@ The host presents the ordinary CPU capture through a GDI DIB and supplies readab
 
 Drag the sidebar/editor boundary or Tab to its separator and use Left/Right or Home/End. The host displays a horizontal resize cursor over the enabled handle and during its capture. Resizing the window preserves the accepted logical sidebar width unless the editor minimum requires a clamp; growing again keeps that clamped width.
 
-To register the native smoke with CTest, configure either the copied project or repository build with `-DTESSERA_TEST_NATIVE_HOST=ON`, rebuild, then run:
+To register the native smoke with CTest, configure either the copied project or repository build with `-DKUMIHIMO_TEST_NATIVE_HOST=ON`, rebuild, then run:
 
 ```powershell
 ctest --test-dir build-settings-starter -C Debug -R '^settings_starter_native$' --output-on-failure --no-tests=error
@@ -119,7 +119,7 @@ The host registers ordinary action/command mappings for editing, toggling, Apply
 
 ## Route editing before navigation
 
-`input` validates a normalized event and refreshes focus against the accepted tree. After wheel, pointer and Dropdown dismissal routing, editing requires a present username owner, then compares that owner with eligible refreshed focus. Two empty optionals must never count as a focused field. When username is eligible and focused, committed `tessera::TextInput` becomes an insert request. Left/Right/Home/End become movement, Shift extends selection, and Backspace/Delete become erase requests. Exact Control+A, without repeat or Shift/Alt/Super, selects byte range `0:text.size()` through the same edit command. Other Control/Alt/Super modified keys are outside this mapping. Consumed editing input returns before logical navigation; other raw keys/text are ignored by this bounded host.
+`input` validates a normalized event and refreshes focus against the accepted tree. After wheel, pointer and Dropdown dismissal routing, editing requires a present username owner, then compares that owner with eligible refreshed focus. Two empty optionals must never count as a focused field. When username is eligible and focused, committed `kumihimo::TextInput` becomes an insert request. Left/Right/Home/End become movement, Shift extends selection, and Backspace/Delete become erase requests. Exact Control+A, without repeat or Shift/Alt/Super, selects byte range `0:text.size()` through the same edit command. Other Control/Alt/Super modified keys are outside this mapping. Consumed editing input returns before logical navigation; other raw keys/text are ignored by this bounded host.
 
 Normalized `Scroll` and pointer events route before editing through the pane policy below. SplitPane adjustment is consumed first when its handle owns input. The remaining logical events go to `FocusDispatcher`. The script first edits both fields and reaches Cancel by traversing through Apply; keyboard activation restores initial values while Feature remains selected. It returns to Account and clears focus before the following edit/Apply sequence. Five `FocusNext` events traverse the three choices and splitter to username; committed text inserts `本` after `Ada`. Three `FocusPrevious` events reach Feature, and keyboard `Activate` selects it. Three `FocusNext` events pass About and the splitter to reach Checkbox; activation toggles true. Two focus steps pass Theme and reach Apply for logical gamepad activation. Four previous steps pass Theme, Checkbox and the splitter to reach About for gamepad selection. The script resets focus to exercise absent username plus empty focus; committed text and supported editing keys on Feature/About leave observations and command count unchanged. From empty focus, `FocusNext`/`Activate` returns to Account, retaining the edit lifetime and 6:6 selection. Four next steps pass the other choices and splitter to username, `!` changes only the draft, and two next steps pass Theme to reach Apply. Each activated choice retains its author-ID focus after replacement. A real host maps Tab/D-pad and Enter/A into logical events and owns the monotonic clock/repeat policy; changing `CommandSource` does not poll a device.
 

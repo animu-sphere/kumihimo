@@ -1,17 +1,17 @@
 # Resize two panes through public C++ APIs
 
-Use [authoring.hpp](../../include/tessera/ui/authoring.hpp) and [split_pane.hpp](../../include/tessera/input/split_pane.hpp) with the build prerequisites from [Getting Started](getting-started.md). The complete [Settings starter](settings-starter.md#resize-the-sidebar) demonstrates command execution, staged replacement and optional Windows capture.
+Use [authoring.hpp](../../include/kumihimo/ui/authoring.hpp) and [split_pane.hpp](../../include/kumihimo/input/split_pane.hpp) with the build prerequisites from [Getting Started](getting-started.md). The complete [Settings starter](settings-starter.md#resize-the-sidebar) demonstrates command execution, staged replacement and optional Windows capture.
 
 ## Compose
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 ui::Element Inspector(float sidebar_size) {
     return ui::HorizontalSplitPane(
         ui::ScrollView({ui::Text("Categories")}, {.id = "categories"}),
         ui::ScrollView({ui::Text("Editor")}, {.id = "editor"}),
         sidebar_size, "inspector.resize",
-        {.node = {.id = "inspector", .style = {.height = tessera::Dimension::points(240)}},
+        {.node = {.id = "inspector", .style = {.height = kumihimo::Dimension::points(240)}},
          .limits = {96, 240, 8}, .label = "Resize sidebar"});
 }
 ```
@@ -24,7 +24,7 @@ Reserve `inspector-first`, `inspector-handle`, `inspector-handle-label` and `ins
 
 ## Route and accept
 
-Create one host-owned `tessera::SplitPaneDispatcher splitter("inspector", 8)`. For each normalized event, pass the current coherent `HitTestInput` and refreshed eligible focus:
+Create one host-owned `kumihimo::SplitPaneDispatcher splitter("inspector", 8)`. For each normalized event, pass the current coherent `HitTestInput` and refreshed eligible focus:
 
 ```cpp
 auto routed = splitter.dispatch(hit, event, focused);

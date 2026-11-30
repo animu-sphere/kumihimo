@@ -1,10 +1,10 @@
-#include <tessera/text/glyph_cache.hpp>
+#include <kumihimo/text/glyph_cache.hpp>
 #include <algorithm>
 #include <iterator>
 #include <list>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 
 std::vector<Diagnostic> validate(const GlyphRasterRequest& request) {
     if (request.pixel_size_64 < 64 || request.pixel_size_64 > 512 * 64)
@@ -111,4 +111,4 @@ void GlyphCache::clear() {
 }
 GlyphCacheUsage GlyphCache::usage() const { return impl_->usage; }
 
-} // namespace tessera
+} // namespace kumihimo

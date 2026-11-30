@@ -1,11 +1,11 @@
-#include <tessera/render/capture.hpp>
+#include <kumihimo/render/capture.hpp>
 #include "../detail/checks.hpp"
 #include "../ui/json_detail.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 void identity(const std::string& value, const std::string& path, detail::Checker& check) {
@@ -50,4 +50,4 @@ Result<CaptureExtent> capture_extent(Size logical_size, float device_scale) {
     return {CaptureExtent{*width, *height}, {}};
 }
 
-} // namespace tessera
+} // namespace kumihimo

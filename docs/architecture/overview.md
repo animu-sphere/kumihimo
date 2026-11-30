@@ -22,11 +22,11 @@ Use real application workflows to choose runtime extensions. A new subsystem sho
 
 | Owner | Responsibilities |
 | --- | --- |
-| Tessera | UI tree and components, style/layout, events/actions, focus/navigation, semantic projection, text interfaces, paint generation, backend contract, document serialization |
+| Kumihimo | UI tree and components, style/layout, events/actions, focus/navigation, semantic projection, text interfaces, paint generation, backend contract, document serialization |
 | animu-sphere or another host | Windows, application lifecycle/state, world simulation, input devices, GPU device/queue ownership, frame scheduling, external resource system |
 | Path-finder | Visual/structural editing, hierarchy and property panels, drag/drop authoring, source generation, preview orchestration, design-time metadata |
 
-Tessera can expose optional adapters for engine or USD-backed data. A world scene reaches UI through application/view-model bindings, rather than becoming the internal UI tree. The visual editor and full application framework remain separate products.
+Kumihimo can expose optional adapters for engine or USD-backed data. A world scene reaches UI through application/view-model bindings, rather than becoming the internal UI tree. The visual editor and full application framework remain separate products.
 
 ## Pipeline and dependency direction
 
@@ -104,6 +104,6 @@ Backends can remain modules in this repository. Split packages or repositories o
 - Packaging and ABI policy; no stable ABI promise precedes downstream evidence.
 - Incremental node mutation/allocation. The implemented owned value tree, immutable snapshots, handles, and diagnostics are defined in [UI model](ui-model.md).
 - Backend-specific render target, resize, and device-loss rules. The core submission/retirement contract is defined in [rendering](rendering.md).
-- Explicit migrations beyond [JSON v1](../../formats/tessera-ui/README.md); unsupported versions fail.
+- Explicit migrations beyond [JSON v1](../../formats/kumihimo-ui/README.md); unsupported versions fail.
 
 Resolve decisions through the relevant [milestone](../roadmap/current.md), with explicit evidence rather than assuming illustrative APIs are final.

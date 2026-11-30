@@ -1,4 +1,4 @@
-#include <tessera/ui/component.hpp>
+#include <kumihimo/ui/component.hpp>
 #include "json_detail.hpp"
 #include "component_state_detail.hpp"
 #include "component_tree_detail.hpp"
@@ -6,7 +6,7 @@
 #include <charconv>
 #include <cmath>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 using Errors = std::vector<Diagnostic>;
 using ComposedSlots = std::map<std::string, std::span<const BoundComponent>, std::less<>>;
@@ -902,4 +902,4 @@ Result<BoundComponent> lower_component_tree(const ReactiveRuntime& runtime,
     }
     return result;
 }
-} // namespace tessera
+} // namespace kumihimo

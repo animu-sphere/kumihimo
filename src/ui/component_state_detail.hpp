@@ -1,8 +1,8 @@
 #pragma once
 
-#include <tessera/ui/component_mount.hpp>
+#include <kumihimo/ui/component_mount.hpp>
 
-namespace tessera::detail {
+namespace kumihimo::detail {
 std::vector<Diagnostic> validate_component_async(const ComponentDescription&, const std::string& path);
 std::vector<Diagnostic> validate_component_async_bindings(const ComponentDescription&, const ComponentAsyncBindings&,
                                                           const std::string& path);
@@ -14,4 +14,4 @@ std::vector<Diagnostic> validate_component_cleanup_bindings(std::span<const std:
 std::vector<Diagnostic> validate_component_effects(std::span<const ComponentEffect>, const std::string& path);
 std::vector<Diagnostic> validate_component_effect_bindings(std::span<const ComponentEffect>,
                                                            const ComponentEffectBindings&, const std::string& path);
-} // namespace tessera::detail
+} // namespace kumihimo::detail

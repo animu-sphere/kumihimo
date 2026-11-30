@@ -1,10 +1,10 @@
-#include <tessera/style/style_transitions.hpp>
-#include <tessera/style/transition.hpp>
+#include <kumihimo/style/style_transitions.hpp>
+#include <kumihimo/style/transition.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 // x(s) and y(s) of a cubic Bezier from (0, 0) to (1, 1) through (x1, y1) and (x2, y2).
@@ -199,4 +199,4 @@ void StyleTransitions::clear() {
     last_.reset();
 }
 
-} // namespace tessera
+} // namespace kumihimo

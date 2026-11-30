@@ -1,11 +1,11 @@
-#include <tessera/ui/component_tree_mount.hpp>
+#include <kumihimo/ui/component_tree_mount.hpp>
 #include "component_tree_detail.hpp"
 #include "component_state_detail.hpp"
 #include "json_detail.hpp"
 #include <algorithm>
 #include <limits>
 
-namespace tessera {
+namespace kumihimo {
 struct ComponentTreeCollection::Impl {
     struct Group;
     struct Node {
@@ -221,7 +221,7 @@ struct ComponentTreeCollection::Impl {
                 auto* children = slot(node, declaration.name);
                 if (!children) {
                     auto scope = runtime.owner(node.context.instance().owner,
-                                               "__tessera_slot_" + std::to_string(node.next_slot++));
+                                               "__kumihimo_slot_" + std::to_string(node.next_slot++));
                     try {
                         node.slots.emplace_back(declaration.name, std::make_unique<Group>(scope));
                     } catch (...) {
@@ -371,4 +371,4 @@ Result<ComponentTreeUpdate> ComponentTreeCollection::reconcile(ReactiveRuntime& 
     });
     return {std::move(result), {}};
 }
-} // namespace tessera
+} // namespace kumihimo

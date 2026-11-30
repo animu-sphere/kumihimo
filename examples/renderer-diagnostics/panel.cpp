@@ -6,8 +6,8 @@
 #include <set>
 
 namespace diagnostics {
-using namespace tessera;
-namespace ui = tessera::authoring;
+using namespace kumihimo;
+namespace ui = kumihimo::authoring;
 namespace {
 std::string number(double value) {
     char buffer[64];

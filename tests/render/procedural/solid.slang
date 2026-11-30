@@ -7,4 +7,4 @@ struct SolidFill : IProceduralFill {
     };
     static float4 shade(ProceduralInput input, Parameters parameters) { return parameters.color.value; }
 };
-TESSERA_PROCEDURAL_FILL(SolidFill)
+KUMIHIMO_PROCEDURAL_FILL(SolidFill)

@@ -15,7 +15,7 @@ Start with [Getting Started](guides/getting-started.md) and [your first app](gui
 | [Integrations](integrations/) | Consumer requirements and designs |
 | [Releases](releases/README.md) | Per-version entry points into [delivery history](../CHANGELOG.md) and published source releases |
 
-Update the page whose contract, procedure or status changes; link to it elsewhere rather than copying. Completed work leaves current. Routine execution results belong in the PR/CI, not another status report. Serialized fields are owned by [JSON v1](../formats/tessera-ui/README.md).
+Update the page whose contract, procedure or status changes; link to it elsewhere rather than copying. Completed work leaves current. Routine execution results belong in the PR/CI, not another status report. Serialized fields are owned by [JSON v1](../formats/kumihimo-ui/README.md).
 
 ## Architecture
 

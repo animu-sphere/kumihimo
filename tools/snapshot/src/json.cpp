@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <system_error>
 
-namespace tessera::snapshot_detail {
+namespace kumihimo::snapshot_detail {
 
 bool valid_utf8(std::string_view text) {
     for (std::size_t i = 0; i < text.size();) {
@@ -366,4 +366,4 @@ std::string write_json(const JsonValue& value) {
     return std::visit(Writer{}, value.value);
 }
 
-} // namespace tessera::snapshot_detail
+} // namespace kumihimo::snapshot_detail

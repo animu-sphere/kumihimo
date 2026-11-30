@@ -1,11 +1,11 @@
 # TreeView and ListView
 
-The [browser example](../../examples/tree-list/main.cpp) connects folder expansion, single selection, a dependent asset list and detail text through public `tessera::core` APIs. It is a scripted/headless consumer, not a native window.
+The [browser example](../../examples/tree-list/main.cpp) connects folder expansion, single selection, a dependent asset list and detail text through public `kumihimo::core` APIs. It is a scripted/headless consumer, not a native window.
 
 ## Compose controlled collections
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 auto folders = ui::TreeView("Folders", "models", {
     {"workspace", "Workspace", "folder.all", "workspace.toggle", expanded, false, {
         {"models", "Models", "folder.models"},
@@ -46,7 +46,7 @@ auto assets = ui::ListView("Assets", ui::MultipleSelection{selected_assets}, ite
 
 Every listed key is selected and the collection carries `multiselectable`; an empty list selects nothing but stays multiselectable. Keys must be unique and name existing items, including collapsed descendants, or lowering rejects with `collection_selection`. The constructor is explicit, so `{}` still means an empty single selection. Rows, IDs, actions, navigation and drag reordering are unchanged: activation still requests the item's own command, and the host decides what it does to the selection.
 
-Include [collection_selection.hpp](../../include/tessera/input/collection_selection.hpp) for the conventional gestures. Keep a `CollectionSelection`, the selected keys plus the anchor that ranges start from, and apply each request with `select_items(order, selection, key, gesture)`:
+Include [collection_selection.hpp](../../include/kumihimo/input/collection_selection.hpp) for the conventional gestures. Keep a `CollectionSelection`, the selected keys plus the anchor that ranges start from, and apply each request with `select_items(order, selection, key, gesture)`:
 
 | Input | Gesture | Result |
 | --- | --- | --- |
@@ -62,7 +62,7 @@ Pointer activation happens on release, so take the modifiers from the `PointerUp
 
 ## Drag items to reorder
 
-Include [collection_drag.hpp](../../include/tessera/input/collection_drag.hpp) and retain a `CollectionDragDispatcher` constructed with the collection's ID to let users drag rows to a new position. The host owns the order; the dispatcher only reports where a row would land.
+Include [collection_drag.hpp](../../include/kumihimo/input/collection_drag.hpp) and retain a `CollectionDragDispatcher` constructed with the collection's ID to let users drag rows to a new position. The host owns the order; the dispatcher only reports where a row would land.
 
 1. Dispatch it before ordinary pointer routing and refresh it at every accepted view. A press on a row is not consumed, so selection by click and focus on press work as before. A press that travels 4 logical units (`CollectionDragOptions::threshold`) starts a drag; on `started`, reset the ordinary `PointerDispatcher` so the release selects nothing. Reset the dispatcher instead when the source cannot move.
 2. While dragging, each result carries `source` and `target`: a row key with `before` or `after`. Validate it against your own structure, treating positions that leave the order unchanged as no target, and show feedback with ordinary styles. `position` is the pointer for a [drag preview](drag-preview.md). The Inspector dims the source, draws a two-unit inset band on the target row's top or bottom edge and shows the dragged item's name beside the pointer.
@@ -74,9 +74,9 @@ Include [collection_drag.hpp](../../include/tessera/input/collection_drag.hpp) a
 
 ```powershell
 cmake -S . -B build
-cmake --build build --config Debug --target tessera_collection_tests tessera_tree_list --parallel 4
+cmake --build build --config Debug --target kumihimo_collection_tests kumihimo_tree_list --parallel 4
 ctest --test-dir build -C Debug -R '^(collection|tree_list)$' --output-on-failure --no-tests=error
-& .\build\Debug\tessera_tree_list.exe
+& .\build\Debug\kumihimo_tree_list.exe
 ```
 
 The [selection fixture](../../tests/input/collection_selection_tests.cpp) covers every gesture, kept and dropped hidden keys, selectable keys, the multiselectable projection through UI JSON, Semantic JSON and Replay, and rejection. The [drag fixture](../../tests/input/collection_drag_tests.cpp) covers insertion points, the threshold, click pass-through, cancellation, replacement and rejection. The [owner fixture](../../tests/input/collection_tests.cpp) covers logical hierarchy, state/actions, disabled ancestry, navigation/recovery, scroll, modal exclusion, rejection and UI/Semantic JSON and Replay v1/v2. The consumer verifies pointer/keyboard/gamepad command parity, dependent list/details, retained hidden selection, resize and focus reveal.

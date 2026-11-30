@@ -1,11 +1,11 @@
-#include <tessera/fonts/font_profile.hpp>
+#include <kumihimo/fonts/font_profile.hpp>
 #include "font_profile_detail.hpp"
 #include <algorithm>
 #include <map>
 #include <set>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 std::vector<Diagnostic> failure(std::string code, std::string path, std::string message) {
@@ -159,4 +159,4 @@ Result<GlyphRun> ProfileFontShaper::shape(std::string_view text, const TextStyle
     return shaper_.shape(text, style, constraints);
 }
 
-} // namespace tessera
+} // namespace kumihimo

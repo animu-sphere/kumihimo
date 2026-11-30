@@ -8,4 +8,4 @@ struct EllipseShape : ICustomShape {
         return length(2 * (input.position / input.size) - 1) - 1;
     }
 };
-TESSERA_CUSTOM_SHAPE(EllipseShape)
+KUMIHIMO_CUSTOM_SHAPE(EllipseShape)

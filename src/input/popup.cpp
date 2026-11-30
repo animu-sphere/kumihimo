@@ -1,11 +1,11 @@
-#include <tessera/input/popup.hpp>
+#include <kumihimo/input/popup.hpp>
 #include "../detail/popup.hpp"
 #include "../detail/targeting.hpp"
-#include <tessera/semantics/semantics.hpp>
+#include <kumihimo/semantics/semantics.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 bool cancel(const InputEvent& event) {
@@ -1028,4 +1028,4 @@ Result<TooltipDispatchResult> TooltipDispatcher::dispatch(const HitTestInput& in
     return {update(input, focused), {}};
 }
 
-} // namespace tessera
+} // namespace kumihimo

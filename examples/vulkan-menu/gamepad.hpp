@@ -3,7 +3,7 @@
 // smoke checks it with scripted samples and timestamps instead of a physical controller.
 #pragma once
 
-#include <tessera/input/event.hpp>
+#include <kumihimo/input/event.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -77,8 +77,8 @@ public:
     // Each change of held direction is one non-repeat Navigate; A and B press edges are Activate and
     // Cancel, emitted after navigation. Input already held when a sample first arrives is ignored
     // until released, so connecting or refocusing never activates or navigates.
-    std::vector<tessera::InputEvent> update(const std::optional<Sample>& sample, std::chrono::microseconds now) {
-        std::vector<tessera::InputEvent> events;
+    std::vector<kumihimo::InputEvent> update(const std::optional<Sample>& sample, std::chrono::microseconds now) {
+        std::vector<kumihimo::InputEvent> events;
         if (!sample) {
             *this = {};
             return events;
@@ -97,41 +97,41 @@ public:
             direction_ = held;
             suppressed_ = false;
             if (held) {
-                events.push_back({now, tessera::Navigate{*held, false}});
+                events.push_back({now, kumihimo::Navigate{*held, false}});
                 next_repeat_ = now + repeat_delay;
             }
         } else if (held && !suppressed_ && now >= next_repeat_) {
-            events.push_back({now, tessera::Navigate{*held, true}});
+            events.push_back({now, kumihimo::Navigate{*held, true}});
             next_repeat_ = now + repeat_interval;
         }
         const auto pressed = sample->buttons & ~buttons_;
         buttons_ = sample->buttons;
-        if (pressed & accept) events.push_back({now, tessera::Activate{}});
-        if (pressed & back) events.push_back({now, tessera::Cancel{}});
+        if (pressed & accept) events.push_back({now, kumihimo::Activate{}});
+        if (pressed & back) events.push_back({now, kumihimo::Cancel{}});
         return events;
     }
 
 private:
     // Diagonal D-pad input resolves to its vertical direction, as menus are mostly vertical.
-    static std::optional<tessera::Direction> dpad(std::uint16_t buttons) {
-        if (buttons & dpad_up) return tessera::Direction::up;
-        if (buttons & dpad_down) return tessera::Direction::down;
-        if (buttons & dpad_left) return tessera::Direction::left;
-        if (buttons & dpad_right) return tessera::Direction::right;
+    static std::optional<kumihimo::Direction> dpad(std::uint16_t buttons) {
+        if (buttons & dpad_up) return kumihimo::Direction::up;
+        if (buttons & dpad_down) return kumihimo::Direction::down;
+        if (buttons & dpad_left) return kumihimo::Direction::left;
+        if (buttons & dpad_right) return kumihimo::Direction::right;
         return std::nullopt;
     }
     // Radial dead zone with hysteresis; the dominant axis selects the direction, vertical on ties.
-    std::optional<tessera::Direction> stick(const Sample& sample) {
+    std::optional<kumihimo::Direction> stick(const Sample& sample) {
         const float x = std::max(sample.stick_x / 32767.0f, -1.0f), y = std::max(sample.stick_y / 32767.0f, -1.0f);
         engaged_ = std::hypot(x, y) > (engaged_ ? release : engage);
         if (!engaged_) return std::nullopt;
-        if (std::abs(y) >= std::abs(x)) return y > 0 ? tessera::Direction::up : tessera::Direction::down;
-        return x > 0 ? tessera::Direction::right : tessera::Direction::left;
+        if (std::abs(y) >= std::abs(x)) return y > 0 ? kumihimo::Direction::up : kumihimo::Direction::down;
+        return x > 0 ? kumihimo::Direction::right : kumihimo::Direction::left;
     }
 
     bool connected_ = false, engaged_ = false;
     std::uint16_t buttons_ = 0;
-    std::optional<tessera::Direction> direction_;
+    std::optional<kumihimo::Direction> direction_;
     bool suppressed_ = false; // The direction was held at connection and has not changed since.
     std::chrono::microseconds next_repeat_{0};
 };

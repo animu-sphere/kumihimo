@@ -5,7 +5,7 @@
 ## Compose a bar
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 std::vector<ui::StatusItem> items{
     {.key = "selection", .text = "3 items selected"},
     {.key = "check", .text = "Checking items: 8 of 17"},
@@ -40,7 +40,7 @@ The bar fails with `status_bar_id` without a stable nonempty ID, `status_bar_lab
 
 ## Own the state in the host
 
-Tessera keeps no status of its own: the host derives each item from its state and composes the bar again whenever that state changes, as it does for every other part of the view. A few rules keep the bar useful:
+Kumihimo keeps no status of its own: the host derives each item from its state and composes the bar again whenever that state changes, as it does for every other part of the view. A few rules keep the bar useful:
 
 - **Report state, not events.** A status item says how things are now, such as `2 edits`. Report what just happened, such as `Reset Cube's properties.`, with a [toast](toast.md).
 - **Keep items short and stable.** Use the same key for the same kind of state, so a [semantic diff](inspector-hierarchy.md#semantic-diff) reports a change in its text as a name change of one ID. Leave an item out while it has nothing to report, such as a check that is not running, instead of showing empty text.
@@ -55,8 +55,8 @@ In UI JSON v1 the bar is a Box with `collection_role` `status_bar`. Like a toolb
 
 ## Limits
 
-Items are text only: there are no icons, progress parts, separators between items, buttons or tooltips. Text never wraps or ends in an ellipsis; in a narrow bar the leading Row clips its last items first, while the trailing items keep their width. There is one bar per window, along its bottom, and it is not announced to native accessibility: the role is exposed to Tessera's semantic tree, inspection and agents only.
+Items are text only: there are no icons, progress parts, separators between items, buttons or tooltips. Text never wraps or ends in an ellipsis; in a narrow bar the leading Row clips its last items first, while the trailing items keep their width. There is one bar per window, along its bottom, and it is not announced to native accessibility: the role is exposed to Kumihimo's semantic tree, inspection and agents only.
 
 ## Check it
 
-`tessera_status_bar_tests` checks the parts and their order, the strip's height and placement below growing content, the leading and trailing ends, a narrow bar, author classes and styles, diagnostics, the role and text entries, Semantic JSON, an inspection target, a semantic diff of a changed item, UI JSON validation and encoding, and a CPU frame with hit testing. The Inspector's window-free smoke and its snapshot scenarios use it in an application.
+`kumihimo_status_bar_tests` checks the parts and their order, the strip's height and placement below growing content, the leading and trailing ends, a narrow bar, author classes and styles, diagnostics, the role and text entries, Semantic JSON, an inspection target, a semantic diff of a changed item, UI JSON validation and encoding, and a CPU frame with hit testing. The Inspector's window-free smoke and its snapshot scenarios use it in an application.

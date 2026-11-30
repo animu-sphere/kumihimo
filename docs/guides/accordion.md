@@ -5,7 +5,7 @@
 ## Compose controlled sections
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 auto help = ui::Accordion({
     {"items", "Items", "help.items", state.open.contains("items"), false,
      {ui::Text("Drag rows or Alt+Up/Down to reorder.")}},
@@ -44,7 +44,7 @@ In UI JSON v1, `expanded` may now also appear on a disclosure button: a Box with
 ## Build and check
 
 ```powershell
-cmake --build build --config Debug --target tessera_authoring_tests tessera_inspector_hierarchy
+cmake --build build --config Debug --target kumihimo_authoring_tests kumihimo_inspector_hierarchy
 ctest --test-dir build -C Debug -R '^(authoring|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 

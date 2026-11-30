@@ -1,11 +1,11 @@
-#include <tessera/input/text_edit.hpp>
+#include <kumihimo/input/text_edit.hpp>
 #include "../check.hpp"
 #include <iostream>
 #include <limits>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 namespace {
 template<class T> void apply(TextEditState& state, T operation, TextEditPolicy policy = {}) {
     auto result = edit_text(state, {state.owner, state.revision, std::move(operation)}, policy);

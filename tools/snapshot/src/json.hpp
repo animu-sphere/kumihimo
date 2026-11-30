@@ -2,12 +2,12 @@
 
 // Private JSON helpers of the snapshot tooling. Core's JSON machinery stays private to core; bundle members are
 // small fixed schemas, so the tooling carries its own bounded strict parser and spelling.
-#include <tessera/ui/document.hpp>
+#include <kumihimo/ui/document.hpp>
 #include <cstddef>
 #include <string>
 #include <string_view>
 
-namespace tessera::snapshot_detail {
+namespace kumihimo::snapshot_detail {
 
 inline constexpr std::size_t max_json_depth = 64;
 
@@ -23,4 +23,4 @@ std::string number(double);
 // Compact canonical spelling: object keys in map order, ", " and ": " separators, no trailing newline.
 std::string write_json(const JsonValue&);
 
-} // namespace tessera::snapshot_detail
+} // namespace kumihimo::snapshot_detail

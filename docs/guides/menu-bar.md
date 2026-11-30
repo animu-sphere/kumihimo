@@ -7,7 +7,7 @@ Use a [Menu](menu-context.md) for one menu opened from an ordinary button, and a
 ## Compose a controlled MenuBar
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 std::vector<ui::MenuBarMenu> menus{
     {"edit", "Edit", "menubar.edit", {{"undo", "Undo", "edit.undo"}, {"redo", "Redo", "edit.redo"}}},
     {"view", "View", "menubar.view",
@@ -63,7 +63,7 @@ In UI JSON v1, Box-only `collection_role` adds `menu_bar`. Its direct children a
 
 ## Wire input
 
-Include [popup.hpp](../../include/tessera/input/popup.hpp) and retain a `MenuBarDispatcher` constructed with the bar's ID, together with the ordinary `PointerDispatcher` and `FocusDispatcher`.
+Include [popup.hpp](../../include/kumihimo/input/popup.hpp) and retain a `MenuBarDispatcher` constructed with the bar's ID, together with the ordinary `PointerDispatcher` and `FocusDispatcher`.
 
 1. Refresh the dispatcher on every accepted view, including closed ones and views without the bar, and apply its `focus`. Opening a menu, or switching to another, focuses the menu's first enabled command. A submenu opened from the keyboard focuses its first enabled command, and one closed from the keyboard focuses its item; submenus the pointer opens or closes leave focus where hovering put it. A `dismiss` from refresh means the open menu's trigger or an open submenu's item became ineligible, a Modal covered it or the bar disappeared: close every menu in host state and publish.
 2. Dispatch it before ordinary pointer and focus input and before other popups, passing current-snapshot focus. Keep at most one popup open. The dispatcher remembers the last focused control outside the bar and its menus that has an author ID: its origin.
@@ -79,7 +79,7 @@ A Windows host receives F10 as `WM_SYSKEYDOWN`; translate it to `KeyDown{Key::f1
 ## Build and check
 
 ```powershell
-cmake --build build --config Debug --target tessera_menu_bar_tests tessera_inspector_hierarchy
+cmake --build build --config Debug --target kumihimo_menu_bar_tests kumihimo_inspector_hierarchy
 ctest --test-dir build -C Debug -R '^(menu_bar|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 

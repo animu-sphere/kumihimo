@@ -1,9 +1,9 @@
-#include <tessera/fonts/replay_fonts.hpp>
-#include <tessera/fonts/font_profile_serialization.hpp>
+#include <kumihimo/fonts/replay_fonts.hpp>
+#include <kumihimo/fonts/font_profile_serialization.hpp>
 #include "../../src/detail/sha256.hpp"
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 
 Result<std::string> font_profile_sha256(const FontProfile& profile) {
     auto saved = save_font_profile(profile);
@@ -32,4 +32,4 @@ std::vector<Diagnostic> verify_replay_fonts(const ReplayRecording& recording, co
     return {};
 }
 
-} // namespace tessera
+} // namespace kumihimo

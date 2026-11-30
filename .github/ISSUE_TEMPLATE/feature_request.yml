@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Check [current work](https://github.com/animu-sphere/tessera/blob/main/docs/roadmap/current.md) and the [backlog](https://github.com/animu-sphere/tessera/blob/main/docs/roadmap/backlog.md) first. Tessera grows from consumer needs, not a general widget catalog; for a contract change, name the owning boundary from the [architecture](https://github.com/animu-sphere/tessera/blob/main/docs/design/architecture.md).
+        Check [current work](https://github.com/animu-sphere/kumihimo/blob/main/docs/roadmap/current.md) and the [backlog](https://github.com/animu-sphere/kumihimo/blob/main/docs/roadmap/backlog.md) first. Kumihimo grows from consumer needs. For a contract change, name the owning boundary from the [architecture](https://github.com/animu-sphere/kumihimo/blob/main/docs/architecture/overview.md).
   - type: dropdown
     id: area
     attributes:

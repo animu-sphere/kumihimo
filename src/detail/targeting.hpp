@@ -1,13 +1,13 @@
 #pragma once
 
-#include <tessera/input/pointer.hpp>
-#include <tessera/ui/property_metadata.hpp>
+#include <kumihimo/input/pointer.hpp>
+#include <kumihimo/ui/property_metadata.hpp>
 #include "modal.hpp"
 #include "collection.hpp"
 #include "paint_order.hpp"
 #include <string_view>
 
-namespace tessera::detail {
+namespace kumihimo::detail {
 
 // Half-open containment; double subtraction avoids float overflow at a finite rectangle's far edge.
 inline bool inside(const Rect& rect, Point point) {
@@ -109,4 +109,4 @@ private:
     std::uint32_t modal_ = no_layout_parent;
 };
 
-} // namespace tessera::detail
+} // namespace kumihimo::detail

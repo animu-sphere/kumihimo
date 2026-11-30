@@ -1,9 +1,9 @@
 #pragma once
 
-#include <tessera/ui/property_metadata.hpp>
-#include <tessera/ui/tree.hpp>
+#include <kumihimo/ui/property_metadata.hpp>
+#include <kumihimo/ui/tree.hpp>
 
-namespace tessera::detail {
+namespace kumihimo::detail {
 
 inline std::string_view collection_role(const UiNode& node) {
     const auto* value = effective_property(node, property_names::collection_role);
@@ -35,4 +35,4 @@ inline bool tree_ancestor_disabled(const UiTree& tree, const UiNode& node) {
     return false;
 }
 
-} // namespace tessera::detail
+} // namespace kumihimo::detail

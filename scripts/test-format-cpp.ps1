@@ -3,7 +3,7 @@ param()
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$fixture = Join-Path ([IO.Path]::GetTempPath()) ('tessera-format-' + [guid]::NewGuid().ToString('N'))
+$fixture = Join-Path ([IO.Path]::GetTempPath()) ('kumihimo-format-' + [guid]::NewGuid().ToString('N'))
 $shell = (Get-Process -Id $PID).Path
 $utf8 = New-Object Text.UTF8Encoding($false)
 New-Item -ItemType Directory -Path (Join-Path $fixture 'scripts') -Force | Out-Null

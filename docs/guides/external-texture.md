@@ -1,13 +1,13 @@
 # Show a host-rendered texture in the UI
 
-An external texture lets an application put content that another renderer produces, such as a 3D viewport, a Hydra render delegate's frame, a game engine view or a decoded video, inside Tessera layout, under ordinary overlay controls. The producer keeps its own device work, images and frame size; Tessera keeps layout, input routing, semantics and composition. The document names only a slot, so no GPU object enters a document, style or draw list.
+An external texture lets an application put content that another renderer produces, such as a 3D viewport, a Hydra render delegate's frame, a game engine view or a decoded video, inside Kumihimo layout, under ordinary overlay controls. The producer keeps its own device work, images and frame size; Kumihimo keeps layout, input routing, semantics and composition. The document names only a slot, so no GPU object enters a document, style or draw list.
 
-[external_texture.hpp](../../include/tessera/render/external_texture.hpp) holds the host-facing calls; the [rendering contract](../architecture/rendering.md#implemented-external-textures) states the rules. The window-free [external texture example](../../examples/external-texture/main.cpp) runs every step below with a small software renderer standing in for the producer.
+[external_texture.hpp](../../include/kumihimo/render/external_texture.hpp) holds the host-facing calls; the [rendering contract](../architecture/rendering.md#implemented-external-textures) states the rules. The window-free [external texture example](../../examples/external-texture/main.cpp) runs every step below with a small software renderer standing in for the producer.
 
 ## Place the view
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 
 ui::ExternalTextureView(
     "Scene view", "scene",
@@ -29,7 +29,7 @@ ui::ExternalTextureView(
 
 The image paints above the view's background and below its inset shadow, border, outline and overlay, faded by the view's opacity. Until the host binds a frame for the slot, the view shows its background only. The image is not clipped by `corner_radius`; keep the view's corners square, or cover them with the overlay.
 
-In a UI JSON document the view is an ordinary Box with the string properties `external_texture` (the slot) and `external_texture_fit`; see the [format](../../formats/tessera-ui/README.md).
+In a UI JSON document the view is an ordinary Box with the string properties `external_texture` (the slot) and `external_texture_fit`; see the [format](../../formats/kumihimo-ui/README.md).
 
 ## Produce frames at the requested size
 
@@ -51,8 +51,8 @@ Reallocate only when the extent changes. The old image stays referenced by frame
 ## Bind the frame for paint
 
 ```cpp
-const tessera::ExternalTexture binding{"scene", producer.handle(), producer.extent()};
-tessera::PaintInput input{tree.get(), styles, &layout, &text};
+const kumihimo::ExternalTexture binding{"scene", producer.handle(), producer.extent()};
+kumihimo::PaintInput input{tree.get(), styles, &layout, &text};
 input.external_textures = {&binding, 1};
 const auto paint = take(build_paint_list(input));
 ```

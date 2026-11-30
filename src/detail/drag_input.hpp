@@ -1,8 +1,8 @@
 #pragma once
 
-#include <tessera/input/event.hpp>
+#include <kumihimo/input/event.hpp>
 
-namespace tessera::detail {
+namespace kumihimo::detail {
 
 // Unmodified Escape or logical Cancel: input that cancels a pointer drag and belongs to it.
 inline bool drag_escape(const InputEvent& event) {
@@ -18,4 +18,4 @@ inline bool drag_interrupt(const InputEvent& event) {
            std::holds_alternative<FocusPrevious>(event.data) || std::holds_alternative<Activate>(event.data);
 }
 
-} // namespace tessera::detail
+} // namespace kumihimo::detail

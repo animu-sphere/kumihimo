@@ -5,7 +5,7 @@
 ## Compose a path
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 std::vector<ui::BreadcrumbItem> steps{
     {.key = "scene", .text = "Scene", .action = "select.scene"},
     {.key = "lights", .text = "Lights", .action = "select.lights"},
@@ -44,7 +44,7 @@ A deep path can be wider than the space it has. Set `max_items` to show at most 
 
 ## Own the path in the host
 
-Tessera keeps no location of its own: the host derives the steps from its current location and composes the path again whenever it changes.
+Kumihimo keeps no location of its own: the host derives the steps from its current location and composes the path again whenever it changes.
 
 - **Go, don't toggle.** A step's command moves the location to that step, as selecting it elsewhere would. It changes no data.
 - **Move focus with the location.** After a step's command, that step becomes the current location, a Text that takes no focus. Move focus to where the location now shows, such as the item's row in a tree, so the keyboard stays useful.
@@ -62,8 +62,8 @@ In UI JSON v1 the path is a Box with `collection_role` `breadcrumb`. Like a tool
 
 ## Limits
 
-Steps are text only: there are no icons, menus inside steps, editable paths or drop targets. Text never wraps or ends in an ellipsis by itself; the host shortens names, and a narrow path clips its end, so set `max_items` where depth varies. Steps are separate Tab stops rather than one roving stop. The role is exposed to Tessera's semantic tree, inspection and agents only, not to native accessibility.
+Steps are text only: there are no icons, menus inside steps, editable paths or drop targets. Text never wraps or ends in an ellipsis by itself; the host shortens names, and a narrow path clips its end, so set `max_items` where depth varies. Steps are separate Tab stops rather than one roving stop. The role is exposed to Kumihimo's semantic tree, inspection and agents only, not to native accessibility.
 
 ## Check it
 
-`tessera_breadcrumb_tests` checks the parts and their order, ancestor buttons and the current Text, separators that pass the pointer through, the one-line layout, a narrow path, author classes, styles and separator text, a single-step path, collapsed long paths and the overflow button's name, diagnostics, the role and entries, Semantic JSON, an inspection target, semantic activation, a semantic diff of going up the path, UI JSON validation and encoding, and a CPU frame with hit testing. The Inspector's window-free smoke and its snapshot scenarios use it in an application.
+`kumihimo_breadcrumb_tests` checks the parts and their order, ancestor buttons and the current Text, separators that pass the pointer through, the one-line layout, a narrow path, author classes, styles and separator text, a single-step path, collapsed long paths and the overflow button's name, diagnostics, the role and entries, Semantic JSON, an inspection target, semantic activation, a semantic diff of going up the path, UI JSON validation and encoding, and a CPU frame with hit testing. The Inspector's window-free smoke and its snapshot scenarios use it in an application.

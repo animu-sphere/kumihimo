@@ -1,15 +1,15 @@
-#include <tessera/inspection/semantic_diff.hpp>
-#include <tessera/layout/layout_box.hpp>
-#include <tessera/text/text.hpp>
-#include <tessera/ui/serialization.hpp>
-#include <tessera/ui/tree.hpp>
+#include <kumihimo/inspection/semantic_diff.hpp>
+#include <kumihimo/layout/layout_box.hpp>
+#include <kumihimo/text/text.hpp>
+#include <kumihimo/ui/serialization.hpp>
+#include <kumihimo/ui/tree.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <iostream>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 
 namespace {
 using K = SemanticChangeKind;
@@ -90,7 +90,7 @@ void unchanged_screens_have_no_changes() {
     const auto d = diff(screen(128), screen(129));
     check(d.empty() && d.from_generation() == 128 && d.to_generation() == 129 && !d.scope() && d.kinds().empty(),
           "An unchanged screen in a later generation has no semantic changes");
-    check(saved(d) == R"({"changes":[],"format":"tessera-semantic-diff","from_generation":"128","kinds":null,)"
+    check(saved(d) == R"({"changes":[],"format":"kumihimo-semantic-diff","from_generation":"128","kinds":null,)"
                       R"("scope":null,"to_generation":"129","version":1})"
                       "\n",
           "An empty diff saves as canonical JSON with its generations");

@@ -1,9 +1,9 @@
-#include <tessera/ui/tree.hpp>
+#include <kumihimo/ui/tree.hpp>
 #include <atomic>
 #include <stdexcept>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 std::atomic<std::uint64_t> next_identity{1};
 std::uint64_t allocate_identity() {
@@ -55,4 +55,4 @@ std::optional<NodeHandle> UiTree::find(std::string_view id) const {
     if (found == ids_.end()) return std::nullopt;
     return NodeHandle{identity_, found->second};
 }
-} // namespace tessera
+} // namespace kumihimo

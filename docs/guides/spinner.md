@@ -5,7 +5,7 @@
 ## Compose a spinner
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 // `elapsed` is host seconds since the work started.
 auto busy = ui::Spinner("Loading preview", ui::spinner_step(elapsed), {.node = {.id = "preview-busy"}});
 ```
@@ -33,8 +33,8 @@ Advance the spinner from the host's frame clock, and compose it again only when 
 
 ## Limits
 
-Tessera reads no clock and adds no animation: a spinner that is not composed again stands still. Only paint changes between steps, yet each step publishes an ordinary view. The spinner has no size variants, label-less form, reduced-motion policy, live-region announcements or native accessibility.
+Kumihimo reads no clock and adds no animation: a spinner that is not composed again stands still. Only paint changes between steps, yet each step publishes an ordinary view. The spinner has no size variants, label-less form, reduced-motion policy, live-region announcements or native accessibility.
 
 ## Check it
 
-`tessera_spinner_tests` checks steps and wrapping, the parts, ring geometry and clockwise order, the fading trail, turning without geometry changes, diagnostics, the role without a value, unchanged semantics between steps, Semantic JSON, inspection targets, the document round trip and a CPU frame. The Inspector's window-free smoke and its `check-collecting` snapshot scenario use it in an application.
+`kumihimo_spinner_tests` checks steps and wrapping, the parts, ring geometry and clockwise order, the fading trail, turning without geometry changes, diagnostics, the role without a value, unchanged semantics between steps, Semantic JSON, inspection targets, the document round trip and a CPU frame. The Inspector's window-free smoke and its `check-collecting` snapshot scenario use it in an application.

@@ -1,15 +1,15 @@
 # The fixtures suite: Renderer Diagnostics scenarios and the Settings fixture.
-add_executable(tessera_renderer_diagnostics_tests tests/integrations/renderer_diagnostics_tests.cpp
+add_executable(kumihimo_renderer_diagnostics_tests tests/integrations/renderer_diagnostics_tests.cpp
     examples/renderer-diagnostics/panel.cpp examples/renderer-diagnostics/host.cpp)
-target_link_libraries(tessera_renderer_diagnostics_tests PRIVATE tessera::core)
+target_link_libraries(kumihimo_renderer_diagnostics_tests PRIVATE kumihimo::core)
 # Names match the scenario table in the fixture, which rejects unknown ones.
-set(TESSERA_DIAGNOSTICS_SCENARIOS telemetry numeric_direct numeric_ambient two_numeric_fields
+set(KUMIHIMO_DIAGNOSTICS_SCENARIOS telemetry numeric_direct numeric_ambient two_numeric_fields
     msaa outlines scene_lights material_view key_direction reset)
-foreach(scenario IN LISTS TESSERA_DIAGNOSTICS_SCENARIOS)
-    tessera_add_check(renderer_diagnostics_contract.${scenario}
-        tessera_renderer_diagnostics_tests fixture fixtures ${scenario})
+foreach(scenario IN LISTS KUMIHIMO_DIAGNOSTICS_SCENARIOS)
+    kumihimo_add_check(renderer_diagnostics_contract.${scenario}
+        kumihimo_renderer_diagnostics_tests fixture fixtures ${scenario})
 endforeach()
-tessera_add_check(settings tessera_settings fixture fixtures)
+kumihimo_add_check(settings kumihimo_settings fixture fixtures)
 # Rounded local Debug seconds schedule long fixtures first on fresh builds.
 set_tests_properties(settings PROPERTIES COST 70)
 set_tests_properties(renderer_diagnostics_contract.outlines PROPERTIES COST 22)

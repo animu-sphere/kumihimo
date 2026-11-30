@@ -1,4 +1,4 @@
-#include <tessera/semantics/semantic_snapshot.hpp>
+#include <kumihimo/semantics/semantic_snapshot.hpp>
 #include "../detail/checks.hpp"
 #include "../ui/json_detail.hpp"
 #include <algorithm>
@@ -8,7 +8,7 @@
 #include <set>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 using Object = JsonValue::Object;
 using Array = JsonValue::Array;
@@ -342,4 +342,4 @@ Result<std::string> save_semantics(const SemanticSnapshot& snapshot) {
         return {std::nullopt, {{"size_limit", Severity::error, "", "Canonical semantics exceed 16 MiB.", {}}}};
     return {std::move(result), {}};
 }
-} // namespace tessera
+} // namespace kumihimo

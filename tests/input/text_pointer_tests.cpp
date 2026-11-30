@@ -1,15 +1,15 @@
-#include <tessera/ui/authoring.hpp>
-#include <tessera/input/text_pointer.hpp>
-#include <tessera/text/text_caret.hpp>
+#include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/input/text_pointer.hpp>
+#include <kumihimo/text/text_caret.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <iostream>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 using namespace std::chrono_literals;
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 
 namespace {
 template<class T> T take(Result<T> result) {

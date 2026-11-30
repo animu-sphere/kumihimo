@@ -1,9 +1,9 @@
-#include <tessera/ui/property_metadata.hpp>
+#include <kumihimo/ui/property_metadata.hpp>
 #include <algorithm>
 #include <array>
 #include <type_traits>
 
-namespace tessera {
+namespace kumihimo {
 
 template<PropertyType type>
 using PropertyAlternative = std::variant_alternative_t<static_cast<std::size_t>(type), Property>;
@@ -100,4 +100,4 @@ const Property* effective_property(const UiNode& node, std::string_view name) no
     return descriptor && descriptor->absent_value ? &*descriptor->absent_value : nullptr;
 }
 
-} // namespace tessera
+} // namespace kumihimo

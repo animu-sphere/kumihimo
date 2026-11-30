@@ -1,12 +1,12 @@
-#include <tessera/input/scrollbar.hpp>
-#include <tessera/semantics/semantics.hpp>
+#include <kumihimo/input/scrollbar.hpp>
+#include <kumihimo/semantics/semantics.hpp>
 #include "../detail/targeting.hpp"
 #include "axis_adjustment.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 bool near(float a, float b) {
     return std::abs(a - b) <= 8 * std::numeric_limits<float>::epsilon() * std::max({1.f, std::abs(a), std::abs(b)});
@@ -194,4 +194,4 @@ Result<ScrollbarDispatchResult> ScrollbarDispatcher::dispatch(const HitTestInput
     *this = std::move(candidate);
     return {result, {}};
 }
-} // namespace tessera
+} // namespace kumihimo
