@@ -3,7 +3,7 @@
 param(
     [string]$BuildDirectory = 'build-ci',
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
-    [ValidateSet('core', 'consumer', 'pr', 'fixtures', 'imports', 'wide', 'integration', 'full')][string]$Suite = 'full',
+    [ValidateSet('core', 'consumer', 'examples', 'inspector', 'fixtures', 'pr', 'imports', 'wide', 'integration', 'full')][string]$Suite = 'full',
     [ValidateRange(1, 64)][int]$BuildParallelism = 2,
     [ValidateRange(1, 64)][int]$TestParallelism = 2,
     # Internal limit from script start; 0 disables it. CTest stops at the limit
@@ -29,16 +29,21 @@ New-Item -ItemType Directory -Force -Path $artifacts | Out-Null
 $phasesPath = Join-Path $artifacts 'phases.json'
 $junitPath = Join-Path $artifacts 'ctest.xml'
 $inventoryPath = Join-Path $artifacts 'inventory.json'
+$completeInventoryPath = Join-Path $artifacts 'inventory-all.json'
 # A rerun in the same directory must not report an earlier run's tests.
-foreach ($stale in @($junitPath, $inventoryPath, (Join-Path $artifacts 'CTestCostData.txt'))) {
+foreach ($stale in @($junitPath, $inventoryPath, $completeInventoryPath, (Join-Path $artifacts 'CTestCostData.txt'))) {
     if (Test-Path -LiteralPath $stale) { Remove-Item -LiteralPath $stale -Force }
 }
 $phases = New-Object 'System.Collections.Generic.List[object]'
+# Independent suites build their own target only; the earlier names remain
+# as aggregates of them.
 $buildTargets = @(switch ($Suite) {
-    'core' { @('tessera_pr_tests') }
+    'core' { @('tessera_suite_core') }
     'consumer' { @('tessera_core') }
+    'examples' { @('tessera_suite_examples') }
+    'inspector' { @('tessera_suite_inspector') }
+    'fixtures' { @('tessera_suite_fixtures') }
     'pr' { @('tessera_pr_tests') }
-    'fixtures' { @('tessera_fixture_tests') }
     'imports' { @('tessera_pr_tests') }
     'wide' { @('tessera_wide_tests') }
     'integration' { @() }
@@ -134,18 +139,26 @@ try {
     Invoke-Phase 'configure' 'cmake' @('-S', $repo, '-B', $build, '-A', 'x64',
         '-DBUILD_TESTING=ON', '-DTESSERA_BUILD_TESTING=ON', "-DTESSERA_BUILD_EXAMPLES=$examplesEnabled",
         '-DTESSERA_BUILD_VULKAN=OFF', '-DTESSERA_BUILD_FONTS=OFF')
+    # Before building: every configured test must belong to exactly one suite.
+    & ctest --test-dir $build -C $Configuration --show-only=json-v1 |
+        Set-Content -Encoding utf8 $completeInventoryPath
+    if ($LASTEXITCODE -ne 0) { throw 'CTest inventory failed' }
+    $context['suite_tests'] = & (Join-Path $PSScriptRoot 'check-ci-suites.ps1') -InventoryPath $completeInventoryPath
     # The Visual Studio generator maps --parallel to MSBuild /m (projects at
     # once); the project sets no /MP, so each compiler process is serial.
     $buildArguments = @('--build', $build, '--config', $Configuration, '--parallel', "$BuildParallelism")
     if ($buildTargets) { $buildArguments += @('--target') + $buildTargets }
     Invoke-Phase 'build' 'cmake' ($buildArguments + @('--', '/nodeReuse:false'))
-    # Legacy suites retain their selections. Imports build isolated hosts serially;
+    # Independent suites select their suite_<name> label; legacy suites retain
+    # their kind-label selections. Imports build isolated hosts serially;
     # integration leaves them to its consumer matrix. FetchContent is manual only.
     $selection = switch ($Suite) {
-        'core' { @('-L', '^contract$') }
+        'core' { @('-L', '^suite_core$') }
         'consumer' { @('-R', '^source_consumer_add_subdirectory$') }
+        'examples' { @('-L', '^suite_examples$') }
+        'inspector' { @('-L', '^suite_inspector$') }
+        'fixtures' { @('-L', '^suite_fixtures$') }
         'pr' { @('-L', '^(contract|smoke)$') }
-        'fixtures' { @('-L', '^(contract|smoke|fixture)$') }
         'imports' { @('-L', '^(contract|smoke|import)$') }
         'integration' { @('-LE', '^import$') }
         default { @() }

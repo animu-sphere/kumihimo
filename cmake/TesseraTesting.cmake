@@ -1,28 +1,41 @@
+# Every check belongs to exactly one CI suite. Each suite has its own build
+# target, which builds only the executables its checks run, and a suite_<name>
+# CTest label that selects them. Suites do not depend on each other.
+set(TESSERA_CI_SUITES core examples inspector fixtures native)
+foreach(suite IN LISTS TESSERA_CI_SUITES)
+    add_custom_target(tessera_suite_${suite})
+endforeach()
+# The earlier cumulative targets remain as aggregates of the suite targets.
 add_custom_target(tessera_pr_tests)
+add_dependencies(tessera_pr_tests tessera_suite_core tessera_suite_examples tessera_suite_inspector)
 add_custom_target(tessera_fixture_tests)
-add_dependencies(tessera_fixture_tests tessera_pr_tests)
+add_dependencies(tessera_fixture_tests tessera_pr_tests tessera_suite_fixtures)
 add_custom_target(tessera_wide_tests)
-add_dependencies(tessera_wide_tests tessera_fixture_tests)
+add_dependencies(tessera_wide_tests tessera_fixture_tests tessera_suite_native)
 
-# Register execution and build membership together; imports build their own hosts.
-function(tessera_add_check name target label)
-    add_test(NAME ${name} COMMAND ${target} ${ARGN})
-    set_tests_properties(${name} PROPERTIES LABELS ${label})
-    if(label STREQUAL "contract" OR label STREQUAL "smoke")
-        add_dependencies(tessera_pr_tests ${target})
-    elseif(label STREQUAL "fixture")
-        add_dependencies(tessera_fixture_tests ${target})
-    elseif(label STREQUAL "native")
-        add_dependencies(tessera_wide_tests ${target})
-    else()
-        message(FATAL_ERROR "Unknown Tessera check label '${label}' for ${name}")
+# Register execution, kind label, suite label and build membership together.
+# A kind belongs to one suite, except smoke, which examples and inspector share.
+# Imports build their own hosts and are registered in tests/cmake/register.cmake.
+function(tessera_add_check name target kind suite)
+    set(allowed_contract core)
+    set(allowed_smoke examples inspector)
+    set(allowed_fixture fixtures)
+    set(allowed_native native)
+    if(NOT DEFINED allowed_${kind})
+        message(FATAL_ERROR "Unknown Tessera check kind '${kind}' for ${name}")
     endif()
+    if(NOT suite IN_LIST allowed_${kind})
+        message(FATAL_ERROR "Tessera ${kind} check ${name} cannot belong to suite '${suite}'")
+    endif()
+    add_test(NAME ${name} COMMAND ${target} ${ARGN})
+    set_tests_properties(${name} PROPERTIES LABELS "${kind};suite_${suite}")
+    add_dependencies(tessera_suite_${suite} ${target})
 endfunction()
 
 function(tessera_add_contract_test name source)
     add_executable(tessera_${name}_tests ${source})
     target_link_libraries(tessera_${name}_tests PRIVATE tessera::core)
-    tessera_add_check(${name} tessera_${name}_tests contract)
+    tessera_add_check(${name} tessera_${name}_tests contract core)
 endfunction()
 
 tessera_add_contract_test(authoring tests/ui/authoring_tests.cpp)
@@ -74,21 +87,21 @@ tessera_add_contract_test(breadcrumb tests/ui/breadcrumb_tests.cpp)
 if(TESSERA_BUILD_TOOLS)
     add_executable(tessera_snapshot_bundle_tests tests/tools/snapshot_bundle_tests.cpp)
     target_link_libraries(tessera_snapshot_bundle_tests PRIVATE tessera::snapshot)
-    tessera_add_check(snapshot_bundle tessera_snapshot_bundle_tests contract
+    tessera_add_check(snapshot_bundle tessera_snapshot_bundle_tests contract core
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fixtures/menu.replay.json)
     # The CLI replaces its own earlier bundle, so repeated runs reuse one directory.
-    tessera_add_check(snapshot_cli tessera_snapshot_cli contract capture
+    tessera_add_check(snapshot_cli tessera_snapshot_cli contract core capture
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fixtures/menu.replay.json
         --out ${CMAKE_CURRENT_BINARY_DIR}/snapshot-cli-bundle --generation all)
     # verify and diff read the captured bundle; diff of a bundle with itself must exit 0 (equal).
-    tessera_add_check(snapshot_cli_verify tessera_snapshot_cli contract verify
+    tessera_add_check(snapshot_cli_verify tessera_snapshot_cli contract core verify
         ${CMAKE_CURRENT_BINARY_DIR}/snapshot-cli-bundle)
-    tessera_add_check(snapshot_cli_diff tessera_snapshot_cli contract diff
+    tessera_add_check(snapshot_cli_diff tessera_snapshot_cli contract core diff
         ${CMAKE_CURRENT_BINARY_DIR}/snapshot-cli-bundle ${CMAKE_CURRENT_BINARY_DIR}/snapshot-cli-bundle
         --out ${CMAKE_CURRENT_BINARY_DIR}/snapshot-cli-diff.json)
     set_tests_properties(snapshot_cli PROPERTIES FIXTURES_SETUP snapshot_cli_bundle)
     # semantic-diff of a generation's Semantic JSON with itself must exit 0 (equal).
-    tessera_add_check(snapshot_cli_semantic_diff tessera_snapshot_cli contract semantic-diff
+    tessera_add_check(snapshot_cli_semantic_diff tessera_snapshot_cli contract core semantic-diff
         ${CMAKE_CURRENT_BINARY_DIR}/snapshot-cli-bundle/g0/semantics.json
         ${CMAKE_CURRENT_BINARY_DIR}/snapshot-cli-bundle/g0/semantics.json
         --out ${CMAKE_CURRENT_BINARY_DIR}/snapshot-cli-semantic-diff.json)
@@ -96,16 +109,16 @@ if(TESSERA_BUILD_TOOLS)
         PROPERTIES FIXTURES_REQUIRED snapshot_cli_bundle)
 endif()
 if(TESSERA_BUILD_EXAMPLES)
-    tessera_add_check(first_app tessera_first_app smoke)
-    tessera_add_check(settings_starter tessera_settings_starter smoke)
+    tessera_add_check(first_app tessera_first_app smoke examples)
+    tessera_add_check(settings_starter tessera_settings_starter smoke examples)
     if(WIN32 AND TESSERA_TEST_NATIVE_HOST)
-        tessera_add_check(settings_starter_native tessera_settings_starter native --native-smoke)
-        tessera_add_check(inspector_hierarchy_native tessera_inspector_hierarchy native --native-smoke)
+        tessera_add_check(settings_starter_native tessera_settings_starter native native --native-smoke)
+        tessera_add_check(inspector_hierarchy_native tessera_inspector_hierarchy native native --native-smoke)
         # Native windows share desktop focus and OS pointer capture.
         set_tests_properties(settings_starter_native inspector_hierarchy_native
             PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
     endif()
-    tessera_add_check(renderer_diagnostics tessera_renderer_diagnostics smoke)
+    tessera_add_check(renderer_diagnostics tessera_renderer_diagnostics smoke examples)
     add_executable(tessera_renderer_diagnostics_tests tests/integrations/renderer_diagnostics_tests.cpp
         examples/renderer-diagnostics/panel.cpp examples/renderer-diagnostics/host.cpp)
     target_link_libraries(tessera_renderer_diagnostics_tests PRIVATE tessera::core)
@@ -114,23 +127,23 @@ if(TESSERA_BUILD_EXAMPLES)
         msaa outlines scene_lights material_view key_direction reset)
     foreach(scenario IN LISTS TESSERA_DIAGNOSTICS_SCENARIOS)
         tessera_add_check(renderer_diagnostics_contract.${scenario}
-            tessera_renderer_diagnostics_tests fixture ${scenario})
+            tessera_renderer_diagnostics_tests fixture fixtures ${scenario})
     endforeach()
-    tessera_add_check(hello_ui tessera_hello_ui smoke)
-    tessera_add_check(flex_layout tessera_flex_layout smoke)
-    tessera_add_check(viewport_toolbar tessera_viewport_toolbar smoke)
-    tessera_add_check(external_texture_host tessera_external_texture smoke)
-    tessera_add_check(grid_inspector tessera_grid_inspector smoke)
+    tessera_add_check(hello_ui tessera_hello_ui smoke examples)
+    tessera_add_check(flex_layout tessera_flex_layout smoke examples)
+    tessera_add_check(viewport_toolbar tessera_viewport_toolbar smoke examples)
+    tessera_add_check(external_texture_host tessera_external_texture smoke examples)
+    tessera_add_check(grid_inspector tessera_grid_inspector smoke examples)
     # One process per window-free smoke case. inspector_hierarchy_smoke_cases fails when this list and the
     # Inspector's case table disagree, so no case can drop out of CTest unnoticed.
     set(TESSERA_INSPECTOR_SMOKE_CASES transition sections help notes placement toolbar menu-bar scale position
         scrub history label reorder color-drop multiple-selection search check notice status-bar breadcrumb palette
         dock visibility shadows purpose material color appearance gradient-card analytic-fill shadow-card stacking
         inset-name outline edit-rejection composition clipboard cut workflow)
-    tessera_add_check(inspector_hierarchy_smoke_cases tessera_inspector_hierarchy smoke
+    tessera_add_check(inspector_hierarchy_smoke_cases tessera_inspector_hierarchy smoke inspector
         --smoke-cases ${TESSERA_INSPECTOR_SMOKE_CASES})
     foreach(smoke_case IN LISTS TESSERA_INSPECTOR_SMOKE_CASES)
-        tessera_add_check(inspector_hierarchy.${smoke_case} tessera_inspector_hierarchy smoke --smoke ${smoke_case})
+        tessera_add_check(inspector_hierarchy.${smoke_case} tessera_inspector_hierarchy smoke inspector --smoke ${smoke_case})
         # The slowest local serial Debug case takes 120 s; the limit leaves room for slower hosted runners.
         set_tests_properties(inspector_hierarchy.${smoke_case} PROPERTIES TIMEOUT 600)
     endforeach()
@@ -140,25 +153,25 @@ if(TESSERA_BUILD_EXAMPLES)
     set_tests_properties(inspector_hierarchy.menu-bar PROPERTIES COST 67)
     # Names match the Inspector's snapshot scenario table, which rejects unknown ones.
     foreach(scenario IN ITEMS initial edit-name ime search palette menu-bar submenu display material row-drag color-drag dock-drag docked tabbed check-collecting check check-done notices narrow)
-        tessera_add_check(inspector_hierarchy_snapshot.${scenario} tessera_inspector_hierarchy smoke
+        tessera_add_check(inspector_hierarchy_snapshot.${scenario} tessera_inspector_hierarchy smoke inspector
             --snapshot ${scenario} ${CMAKE_CURRENT_BINARY_DIR}/inspector-snapshots/${scenario})
-        tessera_add_check(inspector_hierarchy_capabilities.${scenario} tessera_inspector_hierarchy smoke
+        tessera_add_check(inspector_hierarchy_capabilities.${scenario} tessera_inspector_hierarchy smoke inspector
             --capabilities ${scenario} ${CMAKE_CURRENT_BINARY_DIR}/inspector-capabilities/${scenario}.json)
-        tessera_add_check(inspector_hierarchy_semantic_diff.${scenario} tessera_inspector_hierarchy smoke
+        tessera_add_check(inspector_hierarchy_semantic_diff.${scenario} tessera_inspector_hierarchy smoke inspector
             --semantic-diff ${scenario} ${CMAKE_CURRENT_BINARY_DIR}/inspector-semantic-diff/${scenario}.json)
     endforeach()
     # An agent's palette command after a scenario writes the resulting screen as a bundle.
-    tessera_add_check(inspector_hierarchy_invoke tessera_inspector_hierarchy smoke
+    tessera_add_check(inspector_hierarchy_invoke tessera_inspector_hierarchy smoke inspector
         --invoke edit-name edit.undo ${CMAKE_CURRENT_BINARY_DIR}/inspector-invoke/edit-name-undo)
-    tessera_add_check(popup_tooltip tessera_popup_tooltip smoke)
-    tessera_add_check(modal_dialog tessera_modal_dialog smoke)
-    tessera_add_check(tree_list tessera_tree_list smoke)
-    tessera_add_check(virtual_list tessera_virtual_list smoke)
-    tessera_add_check(menu_context tessera_menu_context smoke)
-    tessera_add_check(pointer_menu tessera_pointer_menu smoke)
-    tessera_add_check(tool_panel tessera_tool_panel smoke)
-    tessera_add_check(editor_prototype tessera_editor_prototype smoke)
-    tessera_add_check(settings tessera_settings fixture)
+    tessera_add_check(popup_tooltip tessera_popup_tooltip smoke examples)
+    tessera_add_check(modal_dialog tessera_modal_dialog smoke examples)
+    tessera_add_check(tree_list tessera_tree_list smoke examples)
+    tessera_add_check(virtual_list tessera_virtual_list smoke examples)
+    tessera_add_check(menu_context tessera_menu_context smoke examples)
+    tessera_add_check(pointer_menu tessera_pointer_menu smoke examples)
+    tessera_add_check(tool_panel tessera_tool_panel smoke examples)
+    tessera_add_check(editor_prototype tessera_editor_prototype smoke examples)
+    tessera_add_check(settings tessera_settings fixture fixtures)
     # Rounded local Debug seconds schedule long fixtures first on fresh builds.
     set_tests_properties(settings PROPERTIES COST 70)
     set_tests_properties(renderer_diagnostics_contract.outlines PROPERTIES COST 22)

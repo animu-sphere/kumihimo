@@ -11,7 +11,7 @@ on:
         options: ['2', '4', '8']
         default: '2'
       test_parallelism:
-        description: CTest workers for the core jobs
+        description: CTest workers for the suite jobs
         type: choice
         options: ['2', '4', '8']
         default: '4'
@@ -34,13 +34,16 @@ defaults:
     shell: pwsh
 
 jobs:
-  core:
-    name: Full core / windows-x64 / ${{ matrix.config }}
+  # Each CI suite builds only its own target and runs only its own checks; the
+  # suites together hold every registered check except the source imports.
+  suite:
+    name: Suite / ${{ matrix.suite }} / windows-x64 / ${{ matrix.config }}
     runs-on: windows-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
+        suite: [core, examples, inspector, fixtures]
         config: [Debug, Release]
     steps:
       - name: Record job start
@@ -48,19 +51,25 @@ jobs:
           "JOB_STARTED_UTC=$([datetime]::UtcNow.ToString('o'))" >> $env:GITHUB_ENV
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check documentation and CI selection
+        if: matrix.suite == 'core'
         run: |
           ./scripts/check-docs.ps1
           ./scripts/test-select-ci.ps1
+          ./scripts/test-check-ci-suites.ps1
           ./scripts/test-summarize-ci-phases.ps1
       - name: Check release metadata
+        if: matrix.suite == 'core'
         run: cmake -P cmake/release.cmake
-      - name: Configure, build and test full core
-        # Every registered check except the source imports, which run below.
+      - name: Configure, build and test the ${{ matrix.suite }} suite
+        # Configure fails unless every test belongs to exactly one suite.
         # CTest stops at the script's 40-minute limit; the step limit catches a
         # hung configure or build. Both leave the job time to upload records.
         timeout-minutes: 42
+        env:
+          SUITE: ${{ matrix.suite }}
+          CONFIG: ${{ matrix.config }}
         run: |
-          ./scripts/measure-core-ci.ps1 -BuildDirectory build -Configuration ${{ matrix.config }} -Suite integration `
+          ./scripts/measure-core-ci.ps1 -BuildDirectory build -Configuration $env:CONFIG -Suite $env:SUITE `
             -BuildParallelism $env:BUILD_PARALLELISM -TestParallelism $env:TEST_PARALLELISM -TimeLimitMinutes 40
       - name: Summarize phases
         if: always()
@@ -71,7 +80,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: integration-windows-x64-${{ matrix.config }}
+          name: integration-${{ matrix.suite }}-windows-x64-${{ matrix.config }}
           if-no-files-found: warn
           path: |
             build/ci-*/**
