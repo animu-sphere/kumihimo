@@ -51,6 +51,8 @@ jobs:
         run: cmake -P cmake/release.cmake
       - name: Check conservative PR selection
         run: ./scripts/test-select-ci.ps1
+      - name: Check CI suite inventory rules
+        run: ./scripts/test-check-ci-suites.ps1
       - name: Check CI phase summaries
         run: ./scripts/test-summarize-ci-phases.ps1
 
