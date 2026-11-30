@@ -1,12 +1,13 @@
 name: Release
 
-# A vX.Y.Z tag push verifies the tag against VERSION and CHANGELOG.md, builds and
-# tests the core, and publishes a source-only GitHub Release from the changelog
-# section. Manual runs perform the same checks against v<VERSION> without
-# publishing. PR metadata and core checks live in ci.yml; full main/manual
-# validation lives in integration.yml. GPU fixtures and the Win32 menu
-# smoke need a device and desktop session; their evidence is recorded locally in
-# docs/reference/support-matrix.md.
+# A vX.Y.Z tag push verifies the tag against VERSION and CHANGELOG.md, runs the
+# Integration workflow with full Debug coverage (every suite and source
+# consumer in Debug and Release, including the extended checks Integration
+# Debug leaves out), and publishes a source-only GitHub Release from the
+# changelog section. Manual runs perform the same checks against v<VERSION>
+# without publishing. PR metadata and core checks live in ci.yml. GPU fixtures
+# and the Win32 native smokes need a device and desktop session; their evidence
+# is recorded locally in docs/reference/support-matrix.md.
 on:
   push:
     tags:
@@ -25,47 +26,26 @@ env:
   RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
 
 jobs:
-  core:
-    name: Core / windows-x64 / ${{ matrix.config }}
+  metadata:
+    name: Tag, VERSION and changelog
     runs-on: windows-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        config: [Debug, Release]
-
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Verify tag, VERSION, and changelog
         run: cmake "-DTESSERA_RELEASE_TAG=${{ env.RELEASE_TAG }}" -P cmake/release.cmake
 
-      - name: Configure core
-        run: cmake -S . -B build -A x64 -DTESSERA_BUILD_VULKAN=OFF
-
-      - name: Build
-        run: cmake --build build --config ${{ matrix.config }} --parallel
-
-      - name: Test
-        run: ctest --test-dir build -C ${{ matrix.config }} --output-on-failure --no-tests=error --output-junit "${{ github.workspace }}/build/ctest.xml"
-
-      - name: Upload test log
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: core-windows-x64-${{ matrix.config }}
-          if-no-files-found: warn
-          path: |
-            build/Testing/Temporary/LastTest.log
-            build/Testing/Temporary/CTestCostData.txt
-            build/ctest.xml
-            build/source-consumers/**/configure.log
-            build/source-consumers/**/build.log
-            build/source-consumers/**/test.log
+  validate:
+    name: Full validation
+    needs: metadata
+    uses: ./.github/workflows/integration.yml
+    with:
+      debug_coverage: full
 
   publish:
     name: Publish GitHub Release
-    needs: core
+    needs: [metadata, validate]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:

@@ -36,6 +36,15 @@ try {
         'Build parallelism: 4; test parallelism: 4; 4 logical processors, 16 GB memory (Example CPU 9000); internal limit 36 min.',
         '| test | completed | 900 |', '| inspector_hierarchy.docking | run | 88.3 |', 'default (all enabled targets)')
 
+    $representative = Write-Record 'representative' ($core.Replace('<status>', 'completed').Replace('<extra>',
+        ',"coverage":"representative","extended_not_selected":["inspector_hierarchy.history","inspector_hierarchy.notes"]').Replace('<last>',
+        '{"name":"test","status":"completed","seconds":300,"exit_code":0}'))
+    Test-Summary 'representative' $representative @{ JobStatus = 'success' } @(
+        'Coverage: representative; 2 extended checks left out for Nightly and release runs.')
+    $full = Write-Record 'full' ($core.Replace('<status>', 'completed').Replace('<extra>', ',"coverage":"full"').Replace('<last>',
+        '{"name":"test","status":"completed","seconds":300,"exit_code":0}'))
+    Test-Summary 'full' $full @{ JobStatus = 'success' } @('Coverage: full.')
+
     $limited = Write-Record 'limited' ($core.Replace('<status>', 'time_limit').Replace('<extra>',
         ',"tests_failed":["virtual_list"],"tests_not_started":12').Replace('<last>',
         '{"name":"test","status":"time_limit","seconds":2000,"exit_code":8}'))

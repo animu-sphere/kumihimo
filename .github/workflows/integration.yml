@@ -1,5 +1,9 @@
 name: Integration
 
+# Main pushes run every check in Release and the representative Debug
+# selection: Debug leaves out the extended checks
+# (cmake/testing/TestRegistration.cmake). Nightly (nightly.yml) and the release
+# workflow (release.yml) call this workflow with full Debug coverage.
 on:
   push:
     branches: [main]
@@ -15,19 +19,45 @@ on:
         type: choice
         options: ['2', '4', '8']
         default: '4'
+      debug_coverage:
+        description: Debug suite coverage; full adds the extended checks
+        type: choice
+        options: [representative, full]
+        default: representative
+      debug_only:
+        description: Run only the Debug suite jobs, as Nightly does
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      build_parallelism:
+        type: string
+        default: '2'
+      test_parallelism:
+        type: string
+        default: '4'
+      debug_coverage:
+        description: representative or full
+        type: string
+        default: representative
+      debug_only:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-# Manual runs with different parallelism on one ref run side by side for
-# comparison; pushes keep cancelling superseded runs.
+# Manual runs with different inputs on one ref run side by side for
+# comparison; pushes keep cancelling superseded runs. A calling workflow's name
+# keeps its runs apart from main pushes.
 concurrency:
-  group: integration-${{ github.ref }}-${{ inputs.build_parallelism }}-${{ inputs.test_parallelism }}
+  group: integration-${{ github.workflow }}-${{ github.ref }}-${{ inputs.build_parallelism }}-${{ inputs.test_parallelism }}-${{ inputs.debug_coverage }}-${{ inputs.debug_only }}
   cancel-in-progress: true
 
 env:
   BUILD_PARALLELISM: ${{ inputs.build_parallelism || '2' }}
   TEST_PARALLELISM: ${{ inputs.test_parallelism || '4' }}
+  DEBUG_COVERAGE: ${{ inputs.debug_coverage || 'representative' }}
 
 defaults:
   run:
@@ -45,6 +75,9 @@ jobs:
       matrix:
         suite: [core, examples, inspector, fixtures]
         config: [Debug, Release]
+        # Nightly runs only the Debug half; 'none' matches no entry.
+        exclude:
+          - config: ${{ inputs.debug_only && 'Release' || 'none' }}
     steps:
       - name: Record job start
         run: |
@@ -69,8 +102,10 @@ jobs:
           SUITE: ${{ matrix.suite }}
           CONFIG: ${{ matrix.config }}
         run: |
+          # Release always runs every check; Debug follows the requested coverage.
+          $coverage = if ($env:CONFIG -eq 'Debug') { $env:DEBUG_COVERAGE } else { 'full' }
           ./scripts/measure-core-ci.ps1 -BuildDirectory build -Configuration $env:CONFIG -Suite $env:SUITE `
-            -BuildParallelism $env:BUILD_PARALLELISM -TestParallelism $env:TEST_PARALLELISM -TimeLimitMinutes 40
+            -Coverage $coverage -BuildParallelism $env:BUILD_PARALLELISM -TestParallelism $env:TEST_PARALLELISM -TimeLimitMinutes 40
       - name: Summarize phases
         if: always()
         env:
@@ -89,8 +124,10 @@ jobs:
 
   # Each independent host project configures, builds and tests Tessera itself
   # through add_subdirectory, without configuring the parent repository.
+  # Consumers have no extended checks, so Nightly's Debug-only runs skip them.
   consumer:
     name: Source consumer / ${{ matrix.consumer }} / windows-x64 / ${{ matrix.config }}
+    if: ${{ !inputs.debug_only }}
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:

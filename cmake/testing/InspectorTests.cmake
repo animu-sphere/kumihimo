@@ -17,6 +17,15 @@ set_tests_properties(inspector_hierarchy.history PROPERTIES COST 120)
 set_tests_properties(inspector_hierarchy.notes PROPERTIES COST 84)
 set_tests_properties(inspector_hierarchy.workflow PROPERTIES COST 77)
 set_tests_properties(inspector_hierarchy.menu-bar PROPERTIES COST 67)
+# Integration Debug keeps the end-to-end workflow case and every case under 60 s
+# in hosted Debug (run 46347542945), and all the exports below, which replay the
+# menus, palette, drags and docking. These cases are extended: they run in every
+# Release run, and in Debug in Nightly and the release workflow.
+set(TESSERA_INSPECTOR_EXTENDED_SMOKE_CASES history notes menu-bar color-drop material multiple-selection palette
+    scale composition purpose search scrub reorder toolbar breadcrumb cut clipboard label dock color notice position
+    visibility status-bar check sections)
+list(TRANSFORM TESSERA_INSPECTOR_EXTENDED_SMOKE_CASES PREPEND inspector_hierarchy.)
+tessera_mark_extended_checks(${TESSERA_INSPECTOR_EXTENDED_SMOKE_CASES})
 # One process per snapshot scenario writes its bundle, capability manifest and
 # semantic diff from a single run. inspector_hierarchy_snapshot_scenarios fails
 # when this list and the Inspector's scenario table disagree.

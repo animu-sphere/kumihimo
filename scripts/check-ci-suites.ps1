@@ -4,11 +4,16 @@
 #
 # For a complete inventory, taken before building: every test is a registered
 # check carrying its kind label and exactly one suite_<name> label, the one it
-# was registered with; no test is disabled; every registered check is in the
+# was registered with; a test carries the extended label exactly when it was
+# marked extended; no test is disabled; every registered check is in the
 # inventory; and every fixture a test requires is set up within its own suite,
-# so each suite runs alone. With -WorkflowPath, the Integration workflow must
-# run every hosted suite in Debug and Release, and every consumers-suite host
-# as its own job. Returns the number of tests per suite.
+# by a check that is not extended unless the requiring test is, so each suite
+# runs alone with and without its extended checks. With -WorkflowPath, the
+# Integration workflow must run every hosted suite in Debug and Release, and
+# every consumers-suite host as its own job. Each -FullCoverageWorkflowPath
+# must call the Integration workflow with full Debug coverage, and one of them
+# must run on a schedule, so the checks Integration Debug leaves out still run
+# in Debug. Returns the number of tests per suite.
 #
 # With -Built, the inventory is the selection taken after building the suite's
 # target: CTest lists a test's command only once its program exists, so every
@@ -18,6 +23,7 @@ param(
     [Parameter(Mandatory = $true)][string]$InventoryPath,
     [Parameter(Mandatory = $true)][string]$ManifestPath,
     [string]$WorkflowPath,
+    [string[]]$FullCoverageWorkflowPath = @(),
     [switch]$Built
 )
 Set-StrictMode -Version Latest
@@ -51,6 +57,12 @@ function Test-SameProgram([string]$Left, [string]$Right) {
     return $a -ceq $b
 }
 
+function Test-Extended([string]$Name) {
+    if (-not $registered.ContainsKey($Name)) { return $false }
+    $check = $registered[$Name]
+    return [bool]($check.PSObject.Properties['extended'] -and $check.extended -eq $true)
+}
+
 $problems = New-Object 'System.Collections.Generic.List[string]'
 $suiteOf = @{}
 $counts = [ordered]@{}
@@ -78,6 +90,12 @@ foreach ($test in @($inventory.tests)) {
     }
     if ($check.kind -cnotin $labels) {
         $problems.Add("$($test.name) lost its kind label '$($check.kind)'")
+    }
+    $extended = $check.PSObject.Properties['extended'] -and $check.extended -eq $true
+    if ($extended -and 'extended' -cnotin $labels) {
+        $problems.Add("$($test.name) lost its extended label, so Integration Debug would run it")
+    } elseif (-not $extended -and 'extended' -cin $labels) {
+        $problems.Add("$($test.name) carries the extended label without tessera_mark_extended_checks")
     }
     if (@(Get-TestProperty $test 'DISABLED') -contains $true) {
         $problems.Add("$($test.name) is disabled, so no suite runs it")
@@ -116,6 +134,10 @@ if (-not $Built) {
                 $problems.Add("$($test.name) requires fixture '$fixture', which no test sets up")
             } elseif (-not @($providers | Where-Object { $suiteOf[$_] -ceq $suite })) {
                 $problems.Add("$($test.name) in suite $suite requires fixture '$fixture', set up only by $($providers -join ', ') in another suite")
+            } elseif (-not (Test-Extended $test.name) -and
+                -not @($providers | Where-Object { $suiteOf[$_] -ceq $suite -and -not (Test-Extended $_) })) {
+                # CTest would add the setup to a representative selection anyway.
+                $problems.Add("$($test.name) requires fixture '$fixture', set up only by extended checks ($($providers -join ', '))")
             }
         }
     }
@@ -160,6 +182,24 @@ if ($WorkflowPath) {
             if ($required -cnotin $values) { $problems.Add("an Integration matrix in $WorkflowPath does not run $required") }
         }
     }
+}
+$scheduled = $false
+foreach ($path in $FullCoverageWorkflowPath) {
+    if (-not (Test-Path -LiteralPath $path)) {
+        $problems.Add("full-coverage workflow $path does not exist")
+        continue
+    }
+    $text = Get-Content -Raw -LiteralPath $path
+    if ($text -notmatch '(?m)^\s+uses:\s*\./\.github/workflows/integration\.yml\s*$') {
+        $problems.Add("$path does not call ./.github/workflows/integration.yml")
+    }
+    if ($text -notmatch '(?m)^\s+debug_coverage:\s*[''"]?full[''"]?\s*$') {
+        $problems.Add("$path does not request debug_coverage: full")
+    }
+    if ($text -match '(?m)^\s+schedule:\s*$') { $scheduled = $true }
+}
+if ($FullCoverageWorkflowPath -and -not $scheduled) {
+    $problems.Add("no full-coverage workflow ($($FullCoverageWorkflowPath -join ', ')) runs on a schedule")
 }
 if ($problems.Count -gt 0) {
     throw "CI suite inventory check failed for ${InventoryPath}:`n$($problems -join "`n")"

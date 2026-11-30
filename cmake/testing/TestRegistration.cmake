@@ -4,7 +4,9 @@
 # the executables its checks run. Suites do not depend on each other.
 #
 # Integration runs each hosted suite in Debug and Release: one job per suite,
-# and one job per source consumer for consumers. The opt-in suites need a
+# and one job per source consumer for consumers; its Debug jobs leave out the
+# extended checks, which Nightly and the release workflow run in Debug as well
+# (tessera_mark_extended_checks below). The opt-in suites need a
 # desktop session, a GPU or SDKs the hosted runners lack, and run through their
 # own procedures. scripts/check-ci-suites.ps1 compares these lists with the
 # Integration workflow, so a suite no job runs fails the inventory check.
@@ -58,6 +60,26 @@ function(tessera_register_check name kind suite target command)
     set_property(GLOBAL PROPERTY TESSERA_CHECK_SUITE_${name} ${suite})
     set_property(GLOBAL PROPERTY TESSERA_CHECK_TARGET_${name} "${target}")
     set_property(GLOBAL PROPERTY TESSERA_CHECK_COMMAND_${name} "${command}")
+endfunction()
+
+# Extended checks run in every Release run, but in Debug only with full Debug
+# coverage: the Nightly and release workflows. Integration Debug runs a
+# representative selection without them (measure-core-ci.ps1 -Coverage
+# representative). Mark only checks whose Debug cost is large and whose
+# behavior other checks in the same suite also reach in Debug.
+function(tessera_mark_extended_checks)
+    get_property(registered GLOBAL PROPERTY TESSERA_CHECKS)
+    foreach(name IN LISTS ARGN)
+        if(NOT name IN_LIST registered)
+            message(FATAL_ERROR "Cannot mark ${name} extended: it is not a registered Tessera check")
+        endif()
+        get_property(extended GLOBAL PROPERTY TESSERA_CHECK_EXTENDED_${name})
+        if(extended)
+            message(FATAL_ERROR "Tessera check ${name} is marked extended twice")
+        endif()
+        set_property(TEST ${name} APPEND PROPERTY LABELS extended)
+        set_property(GLOBAL PROPERTY TESSERA_CHECK_EXTENDED_${name} true)
+    endforeach()
 endfunction()
 
 # Runs a built target. Its suite target builds it, so the suite runs alone.
@@ -127,6 +149,10 @@ function(tessera_finish_check_registration)
         get_property(suite GLOBAL PROPERTY TESSERA_CHECK_SUITE_${name})
         get_property(target GLOBAL PROPERTY TESSERA_CHECK_TARGET_${name})
         get_property(command GLOBAL PROPERTY TESSERA_CHECK_COMMAND_${name})
+        get_property(extended GLOBAL PROPERTY TESSERA_CHECK_EXTENDED_${name})
+        if(NOT extended)
+            set(extended false)
+        endif()
         # The program CTest starts: the built file of a target, or the command.
         if(target)
             set(target_json "\"${target}\"")
@@ -136,7 +162,7 @@ function(tessera_finish_check_registration)
             string(REPLACE "\\" "\\\\" command "${command}")
             string(REPLACE "\"" "\\\"" command "${command}")
         endif()
-        list(APPEND checks "    {\"name\": \"${name}\", \"kind\": \"${kind}\", \"suite\": \"${suite}\", \"target\": ${target_json}, \"program\": \"${command}\"}")
+        list(APPEND checks "    {\"name\": \"${name}\", \"kind\": \"${kind}\", \"suite\": \"${suite}\", \"extended\": ${extended}, \"target\": ${target_json}, \"program\": \"${command}\"}")
     endforeach()
     list(JOIN suites ",\n" suites)
     list(JOIN checks ",\n" checks)
