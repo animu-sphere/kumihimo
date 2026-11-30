@@ -223,6 +223,10 @@ try {
             $sccache = Get-Command sccache -CommandType Application -ErrorAction SilentlyContinue |
                 Select-Object -First 1 -ExpandProperty Source
         }
+        # The sccache action exports SCCACHE_PATH without the .exe extension.
+        if ($sccache -and -not (Test-Path -LiteralPath $sccache -PathType Leaf) -and (Test-Path -LiteralPath "$sccache.exe" -PathType Leaf)) {
+            $sccache = "$sccache.exe"
+        }
         if (-not $sccache -or -not (Test-Path -LiteralPath $sccache -PathType Leaf)) {
             throw 'sccache was not found: set SCCACHE_PATH to sccache.exe or put it on PATH'
         }
