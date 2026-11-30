@@ -27,7 +27,7 @@ Use `Release` for the other configuration. Without arguments the executable runs
 - Drag a Hierarchy row other than Scene up or down to reorder Scene's children; a blue line marks the insertion point, the row's name follows the pointer and Escape cancels. With a row focused, Alt+Up/Down moves it one place. See [Reorder the Hierarchy](#reorder-the-hierarchy).
 - Select Cube or another row in the [TreeView](tree-list.md). Arrows move focus, Enter/Space selects, and Left/Right collapses/expands Scene. Disclosure never changes controlled selection. The selected row casts a small shadow onto the next row, even while that row is hovered; see [Selection elevation](#selection-elevation).
 - Control+click, Shift+click or Shift+arrows to select several rows; Enabled and Reset then apply to all of them. See [Multiple selection](#multiple-selection).
-- Tab to the General/Display [tabs](tabs-toolbar.md) above the properties; Left/Right switch sections. General holds Display name, Enabled, Amount, Scale, Position and Notes; Display holds Visibility, Cast shadows, Purpose, Color and Material. See [Property sections](#property-sections).
+- Tab to the [tabs](tabs-toolbar.md) above the properties and use Left/Right to switch sections. General holds Display name, Enabled, Amount, Scale, Position and Notes. Display holds Visibility, Cast shadows, Purpose, Color and Material. Use Items to [edit several items from one table](#edit-items-in-a-table).
 - Tab into the General [Grid Inspector](grid.md). Edit Display name with committed text, exact Ctrl+A, arrows, Shift selection, Home/End and Backspace/Delete; Control+arrows and Control+Backspace/Delete work by word. Click to place the caret, Shift+click to extend and drag to select; the focused editor paints its caret and selection. Text editing consumes supported keys before tree navigation.
 - Click a property caption, such as Display name or Scale, to focus the control beside it without changing it; see [Property captions](#property-captions).
 - With Display name focused, exact non-repeating Ctrl+C copies the selected committed bytes, Ctrl+X copies and then deletes the selection, and Ctrl+V replaces the selection through the ordinary name-edit command. Windows interactive mode exchanges Unicode text with the OS clipboard. Empty selection copy/cut and empty text paste do nothing. Paste rejects CR/LF, embedded NUL, malformed Unicode and results above 4096 UTF-8 bytes, preserving the accepted name and selection; diagnostics print to stderr and the window remains usable.
@@ -280,7 +280,7 @@ The window-free smoke drives an explicit clock: a hovered row presents its resti
 
 ## Property sections
 
-The property card below the selected-item button is an ordinary [Tabs](tabs-toolbar.md) element with stable ID `sections`, named Property sections. The General tab shows Display name, Enabled, Amount and Scale in the `properties` Grid; the Display tab shows Visibility, Cast shadows, Purpose and Color in a four-row Grid with the same ID and columns. The host stores the shown section once for the application, not per item, so it survives item selection. Each tab requests its own `section.<key>` command; selection-follows-focus Left/Right and pointer presses share that path, and the controls of the hidden section are not composed. Tabs show the generated blue bottom indicator; the stylesheet adds muted text, a blue selected label, hover/press backgrounds and a solid focus outline without replacing the indicator.
+The Inspector uses an ordinary [Tabs](tabs-toolbar.md) element with stable ID `sections`, named Property sections. General and Display compose their [reflected properties](#reflected-properties) in the card's `properties` Grid. Items fills the pane with the [DataGrid](#edit-items-in-a-table) below the tabs. The host stores the shown section once for the application, so it survives item selection. Each tab requests its own `section.<key>` command. Left/Right and pointer presses share that path, and the host composes only the active tab's controls. Tabs show the generated blue bottom indicator. The stylesheet adds muted text, a blue selected label, hover/press backgrounds and a solid focus outline.
 
 Rename, from the item menus or the toolbar, first shows General and then focuses the name editor. Host checks that compare focus with the name or Scale editor treat an absent control as unfocused, so the Display section disables text, clipboard and IME routing rather than matching a missing node. The window-free smoke checks the `tab_list`/`tab` roles, names and selected state, Tab entry at the selected tab and on into the panel, Shift+Tab return, one command per Right/Left with wrapping and panel replacement, the indicator, Down into the panel without selecting, pointer selection, retention across item selection and Rename returning to General. The injected native smoke selects Display with a Right arrow message before reaching Visibility, and checks that context Rename shows General again.
 
@@ -563,6 +563,12 @@ The application text service gives common wide East Asian scalars two 0.5 em pla
 
 The window-free smoke covers inline preedit, interior carets across two-cell glyphs, commit/selection replacement/cancel, late steps, Tab and pointer cancellation without redirecting to the new item, sessions outside the editor, an over-limit commit and presentation rejection/retry. The injected native smoke substitutes composition strings for an IME and checks UTF-16 conversion, a cursor inside a surrogate pair, malformed results, key suppression during a session, candidate placement, end/focus-loss cancellation, press completion and IME attachment following focus.
 
+## Edit items in a table
+
+Open **Items** beside General and Display to see all items in Hierarchy order. Select a **Name** cell or focus it and press Enter to edit in place. Name changes apply as you type and appear in the Hierarchy. Press Enter to finish and return focus to the cell. Click an **Enabled** checkbox to edit that row independently. **Scale** shows its accepted value and can be edited in General. The same Undo and Redo commands apply to edits made in either view.
+
+Tab visits each name cell and checkbox in order. The table scrolls within the Inspector and reveals the focused control. The [DataGrid guide](table.md) describes how the example composes the cells.
+
 ## Snapshot bundles
 
 `--snapshot <scenario> <directory>` runs one named scenario without a window and writes a [snapshot bundle](../architecture/inspection.md#implemented-snapshot-bundle-tooling) of the final screen. Use it to see a change without the full smoke or a desktop session:
@@ -585,6 +591,7 @@ An unknown name prints the scenario list. The scenarios are:
 | `menu-bar` | The menu bar entered with F10, moved to Item with Right and opened with Down, with Toggle enabled focused |
 | `submenu` | View opened from the bar with F10, Right, Right and Down, then Down twice to Panels and Right, with the Panels submenu beside it and Show Hierarchy panel focused |
 | `display` | Display tab with the Visibility choices |
+| `items-grid` | Items tab with Cube's inline name editor focused and Sphere's Enabled checkbox turned off |
 | `material` | The Display tab in a 960×624 window, with `metal` typed into Material: its list shows Brushed metal and Painted metal, with Painted metal active |
 | `row-drag` | Cube's row dragged and held over the lower half of the Light row, with the insertion band and the name chip |
 | `color-drag` | Cube's tinted Display color dragged from its swatch and held over the Light row, with the droppable rows' borders, the ring and preview |

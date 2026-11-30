@@ -51,6 +51,12 @@ enum class SemanticRole : std::uint8_t {
     alert,        // A Box with live_region=alert: an assertive notice, such as an error.
     status_bar,   // A Box with collection_role=status_bar: an application's state along the bottom of its window.
     breadcrumb,   // A Box with collection_role=breadcrumb: the path to the current location, its ancestors buttons.
+    table,        // A read-only table, named by its title.
+    data_grid,    // A table with host-controlled cell actions and editors.
+    table_row,    // Holds column headers or cells in column order.
+    column_header,
+    cell,
+    grid_cell,
 };
 enum class NameSource : std::uint8_t { none, relationship, content };
 
@@ -80,7 +86,7 @@ struct SemanticNode {
     std::optional<bool> expanded; // Tree branches, comboboxes, color pickers and disclosure buttons; absent for leaves.
     std::optional<std::string> value; // Text inputs/editors and number inputs: presented text, never a parsed number;
                                       // comboboxes: the selected option label, or an editable one's presented
-                                      // query; color pickers: #RRGGBB.
+                                      // query; color pickers: #RRGGBB; table cells: the accepted cell value.
     // Virtual collections only: a list/tree's logical item count and each realized item's 1-based
     // logical position, so unrealized items remain observable as a count, never as entries.
     std::optional<std::uint64_t> item_count;

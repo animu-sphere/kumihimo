@@ -1,0 +1,152 @@
+#include <kumihimo/input/focus.hpp>
+#include <kumihimo/semantics/semantic_snapshot.hpp>
+#include <kumihimo/ui/authoring.hpp>
+#include "../check.hpp"
+#include <algorithm>
+#include <iostream>
+
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
+namespace ui = kumihimo::authoring;
+
+namespace {
+template<class T> T take(Result<T> result) {
+    if (!result) {
+        std::string message;
+        for (const auto& error : result.diagnostics)
+            message += error.code + " at " + error.path + ": " + error.message + "\n";
+        throw std::runtime_error(message);
+    }
+    return std::move(*result.value);
+}
+
+const ValidationContext actions{{"edit.name", "edit.flag"}};
+const std::vector<ui::TableColumn> columns{{"name", "Name"}, {"flag", "Enabled", GridTrack::points(96)}};
+const ui::TableProps props{.node = {.id = "items", .style = {.height = Dimension::points(72)}}};
+
+struct GridView {
+    ui::Session session;
+    ui::Presentation authored;
+    std::unique_ptr<UiTree> tree;
+    std::vector<ResolvedStyle> styles;
+    PlaceholderTextShaper text;
+    LayoutResult layout;
+    GridView(ui::Element widget, float width) {
+        authored = take(session.lower(ui::Column({std::move(widget)}, {.id = "root"}), actions));
+        tree = take(
+            UiTree::create(take(load_document(take(save_document(authored.document, actions)), actions)), actions));
+        const StyleSheet sheet;
+        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles}));
+        layout = take(compute_layout({tree.get(), styles, {width, 160}, &text}));
+    }
+    SemanticInput semantic(std::optional<NodeHandle> focus = {}) const { return {tree.get(), styles, &layout, focus}; }
+    const LayoutBox& box(std::string_view id) const {
+        const auto target = tree->find(id);
+        return *std::find_if(layout.boxes.begin(), layout.boxes.end(),
+                             [&](const LayoutBox& box) { return box.node == target; });
+    }
+};
+
+const SemanticRecord& entry(const SemanticSnapshot& snapshot, std::string_view id) {
+    const auto found = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(),
+                                    [&](const SemanticRecord& record) { return record.id == id; });
+    check(found != snapshot.nodes.end(), "Missing semantic entry");
+    return *found;
+}
+
+void read_only_table() {
+    for (const float width : {140.f, 310.f}) {
+        GridView view(ui::Table("Items", columns,
+                                {{"one", {"A long name that wraps in a narrow column", "Off"}}, {"two", {"", "On"}}},
+                                props),
+                      width);
+        const auto id = ui::table_cell_id("items", "two", "name");
+        const auto flag = ui::table_cell_id("items", "one", "flag");
+        check(view.box("items-column-name").border_box.size.width == width - 96 &&
+                  view.box("items-column-flag").border_box.origin.x == view.box(flag).border_box.origin.x &&
+                  view.box(id).border_box.size.width == width - 96 && view.box("items").scroll_limit().y > 0,
+              "Header and body columns must align across widths and overflow vertically");
+        const auto snapshot = take(capture_semantics(view.semantic(), 1));
+        check(take(load_semantics(take(save_semantics(snapshot)))) == snapshot,
+              "Table roles and values must survive Semantic JSON");
+        const auto& cell = entry(snapshot, id);
+        check(entry(snapshot, "items").role == SemanticRole::table && cell.role == SemanticRole::cell &&
+                  snapshot.nodes[cell.parent].id == "items-row-two" && cell.name == "Name" && cell.value == "" &&
+                  !cell.focusable && cell.actions.empty(),
+              "An empty value remains an addressable read-only cell named by its column");
+    }
+    GridView empty(ui::Table("Items", columns, {}, props), 240);
+    check(entry(take(capture_semantics(empty.semantic(), 1)), "items-column-name").role == SemanticRole::column_header,
+          "An empty table must still expose its column headers");
+}
+
+void editable_grid() {
+    const auto name = ui::table_cell_id("items", "one", "name");
+    const auto flag = ui::table_cell_id("items", "one", "flag");
+    GridView before(ui::DataGrid("Items", columns,
+                                 {{"one", {{"Old", "edit.name"}, {"Off"}}}, {"two", {{"Another"}, {"Off"}}}}, props),
+                    280);
+    const HitTestInput hit{before.tree.get(), before.styles, &before.layout};
+    const auto target = *before.tree->find(name);
+    FocusDispatcher focus;
+    check(take(focus.dispatch(hit, {std::chrono::microseconds{1}, FocusNext{}})).focused == target &&
+              take(focus.dispatch(hit, {std::chrono::microseconds{2}, Activate{}})).actions ==
+                  std::vector<ActionRequest>{{"activate", "edit.name", target}} &&
+              take(request_semantic_action(before.semantic(), target, "activate")).action == "edit.name",
+          "An actionable grid cell must accept ordinary focus and activation requests");
+    GridView after(ui::DataGrid("Items", columns,
+                                {{"two", {{"Another"}, {"Off"}}},
+                                 {"one",
+                                  {{"New", "edit.name"},
+                                   {"On", {}, ui::Checkbox("Enabled", true, "edit.flag", {.node = {.id = "check"}})}}}},
+                                props),
+                   280);
+    const auto before_snapshot = take(capture_semantics(before.semantic(target), 1));
+    const HitTestInput new_hit{after.tree.get(), after.styles, &after.layout};
+    const auto next_focus = take(focus.refresh(new_hit)).focused;
+    check(next_focus == after.tree->find(name), "Focus must follow the cell's author ID after reordering");
+    const auto after_snapshot = take(capture_semantics(after.semantic(next_focus), 2));
+    check(take(load_semantics(take(save_semantics(after_snapshot)))) == after_snapshot,
+          "DataGrid cells and child editors must survive Semantic JSON");
+    const auto& checkbox = entry(after_snapshot, "check");
+    check(entry(after_snapshot, "items").role == SemanticRole::data_grid &&
+              entry(after_snapshot, name).role == SemanticRole::grid_cell &&
+              entry(after_snapshot, name).value == "New" && checkbox.role == SemanticRole::checkbox &&
+              checkbox.selected == true && after_snapshot.nodes[checkbox.parent].id == flag &&
+              entry(before_snapshot, name).value == "Old",
+          "The grid owns cell addresses and values, and its editor keeps ordinary checkbox semantics");
+}
+
+void invalid_tables() {
+    ui::Session session;
+    const auto lower = [&](ui::Element widget) { return session.lower(std::move(widget), actions).diagnostics; };
+    check(has(lower(ui::Table("Items", columns, {{"one", {"short row"}}}, props)), "table_cell_count", "/root"),
+          "Reject a row with a missing cell");
+    check(has(lower(ui::Table("Items", {{"name", "Name", GridTrack{}}}, {}, props)), "table_column_width", "/root"),
+          "Reject per-row content-sized tracks");
+    check(has(lower(ui::Table("Items", {columns[0], columns[0]}, {}, props)), "table_column_key", "/root"),
+          "Reject repeated column keys");
+    check(has(lower(ui::Table("Items", columns, {{"one", {"", ""}}, {"one", {"", ""}}}, props)), "table_row_key",
+              "/root"),
+          "Reject repeated row keys");
+    check(has(lower(ui::DataGrid("Items", {columns[0]}, {{"one", {{"", "edit.name", ui::Button("Edit", "edit.name")}}}},
+                                 props)),
+              "table_cell_action", "/root"),
+          "Reject an action on a cell that already contains its editor");
+    check(ui::table_cell_id("t", "a-b", "c") != ui::table_cell_id("t", "a", "b-c"),
+          "Keys containing hyphens must not collide");
+}
+} // namespace
+
+int main() {
+    try {
+        read_only_table();
+        editable_grid();
+        invalid_tables();
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

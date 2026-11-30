@@ -4,6 +4,8 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- Added [Table and DataGrid](docs/guides/table.md) authoring for keyed rows, aligned columns and scrollable data. DataGrid cells can request a host command or contain a standard control. The [Inspector's Items tab](docs/guides/inspector-hierarchy.md#edit-items-in-a-table) edits names and enabled state with Undo and Redo.
+
 - Renamed Tessera to Kumihimo, including the GitHub repository, C++ namespace and headers, CMake targets and options, command-line tools, examples, shader authoring macros, and generated format identifiers. Existing version 1 snapshot bundles and shader parameter manifests remain readable. See [migration from Tessera](docs/guides/getting-started.md#migration-from-tessera).
 
 - Integration Debug runs 36 of the 39 Inspector smoke cases again; only `history`, `notes` and `material` remain [extended](docs/guides/development.md#ci-scopes-and-reproducible-measurements). Contract validation, which runs on every frame, now spells a diagnostic path only when it reports a diagnostic instead of concatenating one for every field it checks, and input targeting keeps one byte per box instead of `std::vector<bool>`; diagnostics and their paths are unchanged. In Debug, `inspector_hierarchy.history` fell from 128 to 31 s locally, and the full Debug Inspector suite, extended checks included, tested in 375 s on one hosted runner ([profile](docs/reference/support-matrix.md#debug-inspector-cost-2026-11-30)).

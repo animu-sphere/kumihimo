@@ -488,7 +488,8 @@ struct State {
     std::string selected = "cube";                   // The item the Inspector shows; always one of the selected keys.
     CollectionSelection selection{{"cube"}, "cube"}; // The Hierarchy's multiple selection.
     bool expanded = true;
-    std::string section = "general";                       // Shown Inspector tab; shared by every item.
+    std::string section = "general"; // Shown Inspector tab; shared by every item.
+    bool editing_table_name = false;
     std::set<std::string, std::less<>> help_open{"items"}; // Expanded help topics; shared by every item.
     // The docked panels' arrangement: view state, so moving and resizing panels record no history.
     DockLayout dock = default_dock();
@@ -806,7 +807,13 @@ ValidationContext action_context(const State& state) {
     for (const auto& menu : bar_menus) context.actions.insert(std::string("menubar.") + menu.key);
     for (const auto& submenu : bar_submenus) context.actions.insert(submenu.command);
     for (const auto* action : {"check.start", "check.cancel", "check.close"}) context.actions.insert(action);
-    for (const auto& item : state.items) context.actions.insert("select." + item.id);
+    for (const auto& item : state.items) {
+        context.actions.insert("select." + item.id);
+        context.actions.insert("table.edit." + item.id);
+        context.actions.insert("table.enabled." + item.id);
+    }
+    context.actions.insert("section.items");
+    context.actions.insert("table.done");
     for (const auto& [key, label] : sections) context.actions.insert("section." + key);
     for (const auto& topic : help_topics) context.actions.insert("help." + topic.key);
     for (const auto* key : notice_keys) context.actions.insert(std::string("notice.dismiss.") + key);
@@ -831,6 +838,8 @@ const std::map<std::string, CommandText, std::less<>> command_texts{
     {"scene.toggle", {"Expand or collapse Scene", "Hierarchy", "Show or hide Scene's children."}},
     {"section.general", {"Show General", "View", "Show the General property section."}},
     {"section.display", {"Show Display", "View", "Show the Display property section."}},
+    {"section.items", {"Show Items", "View", "Show the editable items table."}},
+    {"table.done", {"Finish editing name", "Items", "Return focus to the name cell."}},
     {"help.items", {"Toggle Items help", "Help", "Open or close the Items help topic."}},
     {"help.editing", {"Toggle Text editing help", "Help", "Open or close the Text editing help topic."}},
     {"notice.dismiss.result", {"Dismiss result notice", "View", "Close the notice about the last edit."}},
@@ -873,6 +882,7 @@ const std::vector<PaletteCommand> palette_commands{
     {"scene.toggle"},
     {"section.general"},
     {"section.display"},
+    {"section.items"},
     {"dock.reset"},
     {"check.start"},
     {"check.cancel"},
@@ -945,6 +955,12 @@ CommandStates view_states(CommandStates states, const State& state) {
     if (state.search.text.empty()) states["hierarchy.clear_search"] = {false, false, "The search is empty."};
     if (state.palette) states["palette.open"] = {false, false, "The command palette is open."};
     if (state.dock == default_dock()) states["dock.reset"] = {false, false, "The panels are in their default layout."};
+    if (!state.editing_table_name) states["table.done"] = {false, false, "No table name is being edited."};
+    if (state.section != "items")
+        for (const auto& item : state.items) {
+            states["table.edit." + item.id] = {false, false, "Show Items to edit this cell."};
+            states["table.enabled." + item.id] = {false, false, "Show Items to edit this cell."};
+        }
     const bool running = state.check && state.check->running();
     if (running) states["check.start"] = {false, false, "Items are being checked."};
     if (!running) states["check.cancel"] = {false, false, "No item check is running."};
@@ -1198,7 +1214,7 @@ StyleSheet appearance(const State& state) {
              {.border_color = Color{.2f, .4f, .85f, 1}, .outline = Outline{1.5f, 1.f, {.2f, .4f, .85f, 1}}}});
     }
     // Tabs carry their own bottom indicator; the application adds feedback that leaves it intact.
-    for (const auto& [key, label] : sections) {
+    const auto section_tab = [&](const std::string& key) {
         const auto id = "sections-tab-" + key;
         sheet.rules.push_back(
             {StyleSelector::of_id(id), {.color = Color{.32f, .4f, .54f, 1}, .transition = row_motion}});
@@ -1206,9 +1222,31 @@ StyleSheet appearance(const State& state) {
         sheet.rules.push_back({StyleSelector::of_id(id, {.active = true}), {.background = Color{.8f, .87f, .98f, 1}}});
         sheet.rules.push_back(
             {StyleSelector::of_id(id, {.focus = true}), {.outline = Outline{1.5f, 1.f, {.2f, .4f, .85f, 1}}}});
-    }
+    };
+    for (const auto& [key, label] : sections) section_tab(key);
+    section_tab("items");
     sheet.rules.push_back(
         {StyleSelector::of_id("sections-tab-" + state.section), {.color = Color{.12f, .26f, .6f, 1}}});
+    if (state.section == "items") {
+        sheet.rules.push_back({StyleSelector::of_id("name-label"), {.display = Display::none}});
+        for (const auto* id : {"sections", "sections-panel"})
+            sheet.rules.push_back({StyleSelector::of_id(id), {.min_height = 0.f, .grow = 1.f, .shrink = 1.f}});
+        for (const auto& item : state.items) {
+            const auto name_cell = ui::table_cell_id("items", item.id, "name");
+            sheet.rules.push_back(
+                {StyleSelector::of_id(name_cell, {.hover = true}), {.background = Color{.9f, .94f, 1, 1}}});
+            sheet.rules.push_back({StyleSelector::of_id(name_cell, {.focus = true}),
+                                   {.outline = Outline{1.5f, 0.f, {.2f, .4f, .85f, 1}}}});
+            sheet.rules.push_back(
+                {StyleSelector::of_id("items-row-" + item.id),
+                 {.background = item.id == state.selected ? Color{.9f, .94f, 1, 1} : Color{1, 1, 1, 1}}});
+            const auto toggle = "items-enabled-" + item.id;
+            sheet.rules.push_back(
+                {StyleSelector::of_id(toggle, {.hover = true}), {.background = Color{.9f, .94f, 1, 1}}});
+            sheet.rules.push_back(
+                {StyleSelector::of_id(toggle, {.focus = true}), {.outline = Outline{1.5f, 0.f, {.2f, .4f, .85f, 1}}}});
+        }
+    }
     for (const auto* arrow : {"purpose-arrow", "material-arrow"})
         sheet.rules.push_back({StyleSelector::of_id(arrow), {.color = Color{.32f, .4f, .54f, 1}}});
     // The Display color panel controls carry the shared solid focus outline; their fills stay unchanged.
@@ -1338,9 +1376,47 @@ ui::Element Palette(const State& state, const CommandSnapshot& commands) {
                                .open = state.palette,
                                .detail = std::move(detail)});
 }
+ui::Element ItemsGrid(const State& state) {
+    std::vector<ui::DataGridRow> rows;
+    for (const auto& item : state.items) {
+        ui::DataGridCell name{item.name.text};
+        if (state.editing_table_name && state.selected == item.id)
+            name.editor = ui::TextInput(
+                "Name", item.name, "item.name",
+                {.node = {.id = "name",
+                          .classes = {"control"},
+                          .style = {.overflow = Overflow::clip, .min_height = 26.f, .padding = Edges{2, 6, 2, 6}}},
+                 .show_selection_details = false});
+        else
+            name.activate = "table.edit." + item.id;
+        const std::string enabled = item.enabled ? "On" : "Off";
+        rows.push_back({item.id,
+                        {std::move(name),
+                         {enabled,
+                          {},
+                          ui::Checkbox(enabled, item.enabled, "table.enabled." + item.id,
+                                       {.node = {.id = "items-enabled-" + item.id,
+                                                 .style = {.padding = Edges{3, 4, 3, 4}, .corner_radius = 4.f}}})},
+                         {ui::format_number(item.scale)}}});
+    }
+    return ui::DataGrid(
+        "Items",
+        {{"name", "Name"}, {"enabled", "Enabled", GridTrack::points(88)}, {"scale", "Scale", GridTrack::points(64)}},
+        std::move(rows),
+        {.node = {.id = "items",
+                  .style = {.min_height = 0.f,
+                            .border = Edges{1, 1, 1, 1},
+                            .grow = 1.f,
+                            .shrink = 1.f,
+                            .background = Color{1, 1, 1, 1},
+                            .border_color = Color{.72f, .8f, .92f, 1},
+                            .corner_radius = 6.f}},
+         .cell = {.min_height = 36.f, .border = Edges{0, 0, 1, 0}, .border_color = Color{.86f, .89f, .94f, 1}}});
+}
 ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snapshot) {
     const float height = std::max(100.f, viewport.height - 72 - menu_bar_height - status_bar_height);
     const auto& item = state.item();
+    const bool show_items = state.section == "items";
     const auto control = [](const char* id) { return ui::Props{.id = id, .classes = {"control"}}; };
     const std::vector<ui::MenuItem> commands{{"rename", "Edit display name", "item.rename"},
                                              {"enabled", "Toggle enabled", "item.enabled"}};
@@ -1367,22 +1443,34 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
                       : state.menu == OpenMenu::material ? std::optional<std::string>("material")
                                                          : std::nullopt;
     // Popup layers are composed under the root, after the item menus.
-    auto fields = take(ui::PropertyFields(
-        item_schema, observe(item),
-        {.section = state.section,
-         .control_classes = {"control"},
-         .popup = {.classes = {"popup"}},
-         .open = open,
-         .queries = {{"material", state.material_query}},
-         .active = state.material_active,
-         .hint_classes = {"muted"},
-         .captions = std::move(captions),
-         // The Slider track spans the control column; Visibility choices
-         // share a line when the column allows and wrap in narrow panes.
-         .styles = {{"amount", {.padding = Edges{6, 0, 6, 0}}},
-                    {"visibility", {.direction = FlexDirection::row, .flex_wrap = FlexWrap::wrap, .gap = 4.f}}}}));
+    auto fields =
+        show_items ? ui::PropertyFieldParts{}
+                   : take(ui::PropertyFields(
+                         item_schema, observe(item),
+                         {.section = state.section,
+                          .control_classes = {"control"},
+                          .popup = {.classes = {"popup"}},
+                          .open = open,
+                          .queries = {{"material", state.material_query}},
+                          .active = state.material_active,
+                          .hint_classes = {"muted"},
+                          .captions = std::move(captions),
+                          // The Slider track spans the control column; Visibility choices
+                          // share a line when the column allows and wrap in narrow panes.
+                          .styles = {{"amount", {.padding = Edges{6, 0, 6, 0}}},
+                                     {"visibility",
+                                      {.direction = FlexDirection::row, .flex_wrap = FlexWrap::wrap, .gap = 4.f}}}}));
     std::vector<ui::TabOption> tabs;
     for (const auto& [key, label] : sections) tabs.push_back({key, label, "section." + key});
+    tabs.push_back({"items", "Items", "section.items"});
+    auto panel =
+        show_items ? ItemsGrid(state)
+                   : ui::PropertyGrid(std::move(fields.rows), {.node = {.id = "properties", .style = {.row_gap = 12.f}},
+                                                               .caption_column = GridTrack{.maximum = 72},
+                                                               .control_column = GridTrack::fraction(1, 202),
+                                                               .caption_classes = {"muted"}});
+    auto section_tabs = ui::Tabs("Property sections", state.section, std::move(tabs), {std::move(panel)},
+                                 {.node = {.id = "sections", .style = {.gap = 12.f}}});
     std::vector<ui::Element> card{
         // The path from Scene to the shown item; an ancestor step selects that item.
         // Every step reserves a transparent border for the focus color, so the current one lines up.
@@ -1392,13 +1480,8 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
         // Names the shown item and how many others are selected; activating it keeps the selection.
         ui::Button("Selected: " + item.id +
                        (state.selection.keys.size() > 1 ? " +" + std::to_string(state.selection.keys.size() - 1) : ""),
-                   "selection.show", {.node = control("selected")}),
-        ui::Tabs("Property sections", state.section, std::move(tabs),
-                 {ui::PropertyGrid(std::move(fields.rows), {.node = {.id = "properties", .style = {.row_gap = 12.f}},
-                                                            .caption_column = GridTrack{.maximum = 72},
-                                                            .control_column = GridTrack::fraction(1, 202),
-                                                            .caption_classes = {"muted"}})},
-                 {.node = {.id = "sections", .style = {.gap = 12.f}}})};
+                   "selection.show", {.node = control("selected")})};
+    if (!show_items) card.push_back(std::move(section_tabs));
     // Straddles the card's top edge without moving the card's flow content; painted last, above it.
     if (modified(item))
         card.push_back(ui::Text("Modified", {.id = "modified-badge",
@@ -1550,29 +1633,31 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
          "dock.show.hierarchy",
          {ui::Column(std::move(pane), {.id = "hierarchy-pane",
                                        .style = {.min_height = 0.f, .gap = search_gap, .grow = 1.f, .shrink = 1.f}})}});
-    panels.push_back(
-        {"inspector",
-         "Inspector",
-         "dock.show.inspector",
-         {ui::ScrollView(
-             {ui::Column(std::move(card),
-                         {.id = "item-card",
-                          .style = {.border = Edges{1, 1, 1, 1},
-                                    .padding = Edges{12, 12, 12, 12},
-                                    .gap = 12.f,
-                                    .border_color = Color{.72f, .8f, .92f, 1},
-                                    .corner_radius = 12.f,
-                                    .background_gradient = RadialGradient{.center = {.25f, .2f},
-                                                                          .radius = {.85f, .95f},
-                                                                          .stops = {{0, {.96f, .99f, 1, 1}},
-                                                                                    {.42f, {.84f, .92f, 1, 1}},
-                                                                                    {1, {.98f, .9f, .98f, 1}}}},
-                                    .box_shadow = BoxShadow{{0, 4}, 8, {.18f, .22f, .38f, .18f}},
-                                    .background_antialias = true}}),
-              ui::HorizontalSeparator({.id = "help-separator"}),
-              ui::Accordion(std::move(help), {.node = {.id = "help"}})},
-             {.id = "inspector",
-              .style = {.min_height = 0.f, .padding = Edges{0, 6, 0, 6}, .gap = 12.f, .grow = 1.f, .shrink = 1.f}})}});
+    const ui::Props inspector_props{
+        .id = "inspector",
+        .style = {.min_height = 0.f, .padding = Edges{0, 6, 0, 6}, .gap = 12.f, .grow = 1.f, .shrink = 1.f}};
+    auto inspector =
+        show_items
+            ? ui::Column({std::move(section_tabs)}, inspector_props)
+            : ui::ScrollView(
+                  {ui::Column(std::move(card), {.id = "item-card",
+                                                .style = {.border = Edges{1, 1, 1, 1},
+                                                          .padding = Edges{12, 12, 12, 12},
+                                                          .gap = 12.f,
+                                                          .border_color = Color{.72f, .8f, .92f, 1},
+                                                          .corner_radius = 12.f,
+                                                          .background_gradient =
+                                                              RadialGradient{.center = {.25f, .2f},
+                                                                             .radius = {.85f, .95f},
+                                                                             .stops = {{0, {.96f, .99f, 1, 1}},
+                                                                                       {.42f, {.84f, .92f, 1, 1}},
+                                                                                       {1, {.98f, .9f, .98f, 1}}}},
+                                                          .box_shadow = BoxShadow{{0, 4}, 8, {.18f, .22f, .38f, .18f}},
+                                                          .background_antialias = true}}),
+                   ui::HorizontalSeparator({.id = "help-separator"}),
+                   ui::Accordion(std::move(help), {.node = {.id = "help"}})},
+                  inspector_props);
+    panels.push_back({"inspector", "Inspector", "dock.show.inspector", {std::move(inspector)}});
     std::vector<ui::Element> content{
         std::move(bar.bar),
         ui::Column(
@@ -1982,6 +2067,18 @@ public:
                 candidate.menu = OpenMenu::material;
                 candidate.material_active.reset();
             }
+        } else if (command.starts_with("table.edit.")) {
+            candidate.selected = command.substr(std::string_view("table.edit.").size());
+            candidate.selection = {{candidate.selected}, candidate.selected};
+            candidate.editing_table_name = true;
+        } else if (command == "table.done") {
+            candidate.editing_table_name = false;
+        } else if (command.starts_with("table.enabled.")) {
+            const auto key = std::string_view(command).substr(std::string_view("table.enabled.").size());
+            const auto item = std::find_if(candidate.items.begin(), candidate.items.end(),
+                                           [&](const Item& item) { return item.id == key; });
+            require(item != candidate.items.end(), "The enabled cell must name an item");
+            item->enabled = !item->enabled;
         } else if (command == "item.enabled") {
             // Every selected item takes the opposite of the shown item's value.
             const bool enabled = !candidate.item().enabled;
@@ -2176,8 +2273,11 @@ public:
             candidate.palette_active.reset();
             clear_text(candidate.palette_query);
         }
-        // The name editor lives on the General tab; accepting Rename focuses it in the new view.
+        // Rename opens the General editor, while grid activation edits the selected row in place.
         if (command == "item.rename") candidate.section = "general";
+        if (candidate.section != "items" ||
+            (candidate.selected != state.selected && !command.starts_with("table.edit.")))
+            candidate.editing_table_name = false;
         auto candidate_focus = focus;
         // Behind the open palette the name editor cannot take focus; run() focuses it once the palette closes.
         if (const auto name = view.tree->find("name"); command == "item.rename" && name && !from_palette)
@@ -2252,7 +2352,12 @@ public:
             pending_view.reset();
             ++executions;
             const auto& command = invocation.record().command;
-            if (command == "item.rename") focus_id("name");
+            if (command == "item.rename" || (command.starts_with("table.edit.") && view.tree->find("name")))
+                focus_id("name");
+            if (command == "table.done") {
+                const auto cell = ui::table_cell_id("items", state.selected, "name");
+                if (view.tree->find(cell)) focus_id(cell);
+            }
             // A history button that runs out of entries passes focus to its now-enabled partner.
             if (command == "edit.undo" && pressed == "tool-undo" && !state.history.can_undo()) focus_id("tool-redo");
             if (command == "edit.redo" && pressed == "tool-redo" && !state.history.can_redo()) focus_id("tool-undo");
@@ -2697,6 +2802,14 @@ public:
         if (const auto* key = std::get_if<KeyDown>(&event.data); key && history_key(*key, source)) return;
         if (const auto* key = std::get_if<KeyDown>(&event.data); key && clipboard_key(*key, source)) return;
         if (const auto field = focused_text(focused)) {
+            if (*field == TextField::name && state.editing_table_name)
+                if (const auto* key = std::get_if<KeyDown>(&event.data);
+                    key && key->key == Key::enter && key->modifiers == Modifiers{}) {
+                    if (!key->repeat)
+                        checked(run(take(view.commands.resolve(
+                            {view.commands.generation(), "table.done", {}, source, ++sequence}))));
+                    return;
+                }
             std::optional<float> goal;
             auto request = *field == TextField::notes ? notes_request(event, goal)
                                                       : text_edit_request(event, text_field(state, *field));
@@ -6405,9 +6518,13 @@ void sections_smoke() {
     require(focused("visibility-option-inherited"), "Tab must reach the Display panel");
     app.focus_id("sections-tab-display");
     input(KeyDown{Key::right});
-    require(app.state.section == "general" && focused("sections-tab-general"), "Right must wrap to General");
+    require(app.state.section == "items" && focused("sections-tab-items"), "Right must select Items after Display");
+    input(KeyDown{Key::right});
+    require(app.state.section == "general" && focused("sections-tab-general"), "Right must wrap from Items to General");
     input(KeyDown{Key::left});
-    require(app.state.section == "display", "Left must wrap to Display");
+    require(app.state.section == "items", "Left must wrap from General to Items");
+    input(KeyDown{Key::left});
+    require(app.state.section == "display", "Left must select Display before Items");
     input(KeyDown{Key::down});
     require(focused("visibility-option-inherited") && app.state.section == "display",
             "Down must leave the tabs into the panel without selecting");
@@ -6423,6 +6540,61 @@ void sections_smoke() {
     app.focus_id("visibility-option-inherited");
     app.action("tool-rename");
     require(app.state.section == "general" && focused("name"), "Rename must show General and focus the name editor");
+}
+void items_grid_smoke() {
+    App app;
+    std::chrono::microseconds time{};
+    const auto input = [&](auto event, CommandSource source = CommandSource::keyboard) {
+        app.input({++time, std::move(event)}, source);
+    };
+    const auto click = [&](std::string_view id) {
+        const auto point = app.view.reachable(id);
+        input(PointerDown{{1}, point}, CommandSource::pointer);
+        input(PointerUp{{1}, point}, CommandSource::pointer);
+    };
+    const auto cube = ui::table_cell_id("items", "cube", "name");
+    const auto sphere = ui::table_cell_id("items", "sphere", "enabled");
+    click("sections-tab-items");
+    require(app.observed("items").role == SemanticRole::data_grid &&
+                app.observed("items-column-name").role == SemanticRole::column_header &&
+                app.observed(cube).name == "Name" && app.observed(cube).value == "Cube" &&
+                app.observed(ui::table_cell_id("items", "cube", "scale")).value == "1",
+            "Items must expose the editable name and accepted read-only scale");
+    input(KeyDown{Key::tab});
+    require(app.focused_on(ui::table_cell_id("items", "scene", "name")), "Tab must enter the first name cell");
+    input(KeyDown{Key::down});
+    require(app.focused_on(cube), "Down must reach the name cell in the next row");
+    input(Activate{});
+    require(app.focused_on("name") && app.observed("name").value == "Cube" && !app.observed(cube).focusable,
+            "Activating the cell must focus its editor without leaving an extra Tab stop");
+    input(KeyDown{Key::a, {.control = true}});
+    input(kumihimo::TextInput{"Renamed cube"});
+    input(KeyDown{Key::enter});
+    require(app.focused_on(cube) && app.observed(cube).value == "Renamed cube" &&
+                app.observed_name("hierarchy-item-cube") == "Renamed cube" && app.state.history.cursor == 1,
+            "Name edits must update both views and Enter must return focus to the cell");
+    const bool was_enabled = app.observed_checked("items-enabled-sphere").value();
+    click("items-enabled-sphere");
+    require(app.observed_checked("items-enabled-sphere") != was_enabled &&
+                app.observed(sphere).value == (was_enabled ? "Off" : "On") && app.state.selected == "cube" &&
+                app.state.history.cursor == 2,
+            "Clicking the checkbox must edit only the addressed item and record one undoable change");
+    input(KeyDown{Key::z, {.control = true}});
+    require(app.observed_checked("items-enabled-sphere") == was_enabled && app.state.history.cursor == 1,
+            "Undo must restore the edited checkbox");
+    input(KeyDown{Key::z, {.control = true}});
+    require(app.observed(cube).value == "Cube" && app.observed_name("hierarchy-item-cube") == "Cube",
+            "Undo must restore the name in the grid and hierarchy");
+    input(KeyDown{Key::y, {.control = true}});
+    require(app.observed(cube).value == "Renamed cube", "Redo must restore the name edit");
+
+    const auto grid = app.view.center("items");
+    input(Scroll{grid, {0, 1000}}, CommandSource::pointer);
+    require(app.view.box("items").scroll->offset.y > 0, "Wheel input must scroll the grid independently");
+    const auto last = ui::table_cell_id("items", app.state.items.back().id, "name");
+    click(last);
+    require(app.focused_on("name") && app.state.selected == app.state.items.back().id,
+            "A scrolled cell must still edit its own row");
 }
 // The header tools' Separator spans the toolbar between the menu trigger and Rename, and the help's
 // Separator spans the Inspector column below the card; neither takes hits, focus or a name.
@@ -7814,6 +7986,7 @@ struct SmokeCase {
 constexpr std::array smoke_cases{
     SmokeCase{"transition", transition_smoke},
     SmokeCase{"sections", sections_smoke},
+    SmokeCase{"items-grid", items_grid_smoke},
     SmokeCase{"help", help_smoke},
     SmokeCase{"notes", notes_smoke},
     SmokeCase{"placement", placement_smoke},
@@ -7927,6 +8100,16 @@ struct SnapshotScenario {
 };
 constexpr SnapshotScenario snapshot_scenarios[] = {
     {"initial", "Launch state", [](App&, SnapshotRecorder&) {}},
+    {"items-grid", "Items table with an inline name edit",
+     [](App&, SnapshotRecorder& recorder) {
+         recorder.click("sections-tab-items");
+         recorder.record();
+         recorder.click("items-enabled-sphere");
+         recorder.click(ui::table_cell_id("items", "cube", "name"));
+         recorder.input(KeyDown{Key::a, {.control = true}});
+         recorder.input(kumihimo::TextInput{"Renamed cube"});
+         recorder.record();
+     }},
     {"edit-name", "Sphere selected from the Hierarchy, its name replaced while the name editor keeps focus",
      [](App& app, SnapshotRecorder& recorder) {
          recorder.click("hierarchy-item-sphere");
