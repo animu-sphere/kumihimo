@@ -7941,8 +7941,11 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
          app.ime({ImeStep::Kind::start});
          app.ime({ImeStep::Kind::update, "\xe3\x81\xab\xe3\x81\xbb\xe3\x82\x93\xe3\x81\x94", 12}); // nihongo
      }},
-    {"multi-select", "Cube through Light selected with Shift+click, then Extra 1 added with Control+click and shown",
+    {"multi-select",
+     "Cube through Light selected with Shift+click in a 960x624 window, then Extra 1 added with Control+click and shown",
      [](App&, SnapshotRecorder& recorder) {
+         // Extra 1 lies below the default window's Hierarchy; bundles carry no scroll offsets.
+         recorder.resize({960, 600 + status_bar_height});
          recorder.click("hierarchy-item-light", {.shift = true});
          recorder.click("hierarchy-item-extra1", {.control = true});
      }},
@@ -8064,8 +8067,9 @@ std::string snapshot_usage() {
     std::string usage =
         "Usage: tessera_inspector_hierarchy [--native | --native-smoke | --snapshot <scenario> <directory> |\n"
         "                                    --capabilities <scenario> <file> | --semantic-diff <scenario> <file> |\n"
+        "                                    --export <scenario> <directory> |\n"
         "                                    --invoke <scenario> <command> <directory> | --smoke <case> |\n"
-        "                                    --smoke-cases <case>...]\n"
+        "                                    --smoke-cases <case>... | --snapshot-scenarios <scenario>...]\n"
         "Smoke cases:";
     for (const auto& smoke_case : smoke_cases) usage += " " + std::string(smoke_case.name);
     usage += "\nSnapshot scenarios:\n";
@@ -8190,34 +8194,33 @@ void write_file(const std::string& file, const std::string& contents, std::strin
     require(static_cast<bool>(out), ("Could not write the " + std::string(what)).c_str());
 }
 
+// The manifest of the scenario's final generation, from that generation's semantics.
+void write_capabilities(App& app, const SnapshotScenario& scenario, const SemanticSnapshot& semantics,
+                        const std::string& file) {
+    const auto manifest = take(
+        capture_capabilities({"tessera_inspector_hierarchy", &app.view.commands, &semantics, snapshot_operations}));
+    write_file(file, take(save_capabilities(manifest)), "capability manifest");
+    std::cout << "Inspector capabilities for '" << scenario.name << "' written to " << file << ": "
+              << manifest.commands().size() << " commands, " << manifest.targets().size() << " targets, generation "
+              << manifest.generation() << ".\n";
+}
+
 int capabilities(std::string_view name, const std::string& file) {
     const auto* scenario = find_scenario(name);
     if (!scenario) return 2;
     App app;
     SnapshotRecorder recorder(app);
     scenario->run(app, recorder);
-    const auto semantics = accepted_semantics(app);
-    const auto manifest = take(
-        capture_capabilities({"tessera_inspector_hierarchy", &app.view.commands, &semantics, snapshot_operations}));
-    write_file(file, take(save_capabilities(manifest)), "capability manifest");
-    std::cout << "Inspector capabilities for '" << scenario->name << "' written to " << file << ": "
-              << manifest.commands().size() << " commands, " << manifest.targets().size() << " targets, generation "
-              << manifest.generation() << ".\n";
+    write_capabilities(app, *scenario, accepted_semantics(app), file);
     return 0;
 }
 
 // What a scenario changed in meaning: the launch state against the scenario's final generation.
-int semantic_diff(std::string_view name, const std::string& file) {
-    const auto* scenario = find_scenario(name);
-    if (!scenario) return 2;
-    App app;
-    SnapshotRecorder recorder(app);
-    const auto before = accepted_semantics(app);
-    scenario->run(app, recorder);
-    const auto after = accepted_semantics(app);
+void write_semantic_diff(const SnapshotScenario& scenario, const SemanticSnapshot& before,
+                         const SemanticSnapshot& after, const std::string& file) {
     const auto diff = take(diff_semantics(before, after));
     write_file(file, take(save_semantic_diff(diff)), "semantic diff");
-    std::cout << "Inspector semantic diff for '" << scenario->name << "' written to " << file << ": generation "
+    std::cout << "Inspector semantic diff for '" << scenario.name << "' written to " << file << ": generation "
               << diff.from_generation() << " -> " << diff.to_generation() << ", " << diff.changes().size()
               << " changes.\n";
     for (const auto& change : diff.changes()) {
@@ -8225,6 +8228,52 @@ int semantic_diff(std::string_view name, const std::string& file) {
         if (change.target && change.target->id) std::cout << " #" << *change.target->id;
         std::cout << '\n';
     }
+}
+
+int semantic_diff(std::string_view name, const std::string& file) {
+    const auto* scenario = find_scenario(name);
+    if (!scenario) return 2;
+    App app;
+    SnapshotRecorder recorder(app);
+    const auto before = accepted_semantics(app);
+    scenario->run(app, recorder);
+    write_semantic_diff(*scenario, before, accepted_semantics(app), file);
+    return 0;
+}
+
+// One run of a scenario for all three exports: the bundle in <directory>/snapshot, the capability manifest in
+// <directory>/capabilities.json and the semantic diff in <directory>/semantic-diff.json. Each is byte for byte
+// what --snapshot, --capabilities and --semantic-diff write for the scenario, as
+// inspector_hierarchy_export_equivalence checks, because capturing semantics changes no application state.
+int export_scenario(std::string_view name, const std::string& directory) {
+    const auto* scenario = find_scenario(name);
+    if (!scenario) return 2;
+    App app;
+    SnapshotRecorder recorder(app);
+    const auto before = accepted_semantics(app);
+    scenario->run(app, recorder);
+    const auto after = accepted_semantics(app);
+    const auto root = std::filesystem::path(directory);
+    write_capabilities(app, *scenario, after, (root / "capabilities.json").string());
+    write_semantic_diff(*scenario, before, after, (root / "semantic-diff.json").string());
+    write_bundle(app, *scenario, recorder, (root / "snapshot").string());
+    return 0;
+}
+
+// Fails unless the registered names are exactly the scenario table, so no scenario drops out of CTest.
+int snapshot_scenarios_registered(std::span<char* const> names) {
+    std::set<std::string_view> registered;
+    for (const auto* name : names) {
+        require(registered.insert(name).second,
+                ("Snapshot scenario '" + std::string(name) + "' is registered twice").c_str());
+        require(std::any_of(std::begin(snapshot_scenarios), std::end(snapshot_scenarios),
+                            [&](const SnapshotScenario& scenario) { return scenario.name == name; }),
+                ("Unknown snapshot scenario '" + std::string(name) + "'").c_str());
+    }
+    for (const auto& scenario : snapshot_scenarios)
+        require(registered.contains(scenario.name),
+                ("Snapshot scenario '" + std::string(scenario.name) + "' is not registered").c_str());
+    std::cout << "All " << std::size(snapshot_scenarios) << " Inspector snapshot scenarios are registered.\n";
     return 0;
 }
 
@@ -8853,10 +8902,13 @@ int main(int argc, char** argv) {
         if (argc == 4 && std::string_view(argv[1]) == "--snapshot") return snapshot(argv[2], argv[3]);
         if (argc == 4 && std::string_view(argv[1]) == "--capabilities") return capabilities(argv[2], argv[3]);
         if (argc == 4 && std::string_view(argv[1]) == "--semantic-diff") return semantic_diff(argv[2], argv[3]);
+        if (argc == 4 && std::string_view(argv[1]) == "--export") return export_scenario(argv[2], argv[3]);
         if (argc == 5 && std::string_view(argv[1]) == "--invoke") return invoke(argv[2], argv[3], argv[4]);
         if (argc == 3 && std::string_view(argv[1]) == "--smoke") return smoke_case(argv[2]);
         if (argc >= 3 && std::string_view(argv[1]) == "--smoke-cases")
             return smoke_cases_registered({argv + 2, static_cast<std::size_t>(argc - 2)});
+        if (argc >= 3 && std::string_view(argv[1]) == "--snapshot-scenarios")
+            return snapshot_scenarios_registered({argv + 2, static_cast<std::size_t>(argc - 2)});
         require(argc == 2 && (std::string_view(argv[1]) == "--native" || std::string_view(argv[1]) == "--native-smoke"),
                 snapshot_usage().c_str());
 #ifdef _WIN32
