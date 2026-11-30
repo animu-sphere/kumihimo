@@ -57,10 +57,10 @@ Add tests for new failure modes, state/command paths and actual regressions. One
 | --- | --- |
 | Local | Affected targets, owner tests and consumer smoke; docs-only changes use the docs checker |
 | PR | Representative core Debug contracts, examples OFF; API/build/unknown changes add the minimal independent core import |
-| Integration/periodic | The `core`, `examples`, `inspector` and `fixtures` suites in Debug/Release, one job each; each add_subdirectory import as its own job per configuration |
-| Release/platform | Metadata consistency and full Debug/Release, plus optional module/GPU/font/native evidence needed by the release claims |
+| Integration/periodic | The `core`, `examples`, `inspector` and `fixtures` suites in Debug/Release, one job each, with Debug leaving out the [extended checks](development.md#ci-scopes-and-reproducible-measurements); each add_subdirectory import as its own job per configuration. Nightly runs every Debug suite with the extended checks |
+| Release/platform | Metadata consistency and full Debug/Release, extended checks included, plus optional module/GPU/font/native evidence needed by the release claims |
 
-Repeated integration failure takes repair priority before the next release. Unavailable hardware checks are unvalidated, not replaced by compile success. FetchContent is manual when its import path changes or is recertified.
+Repeated integration or Nightly failure takes repair priority before the next release. Unavailable hardware checks are unvalidated, not replaced by compile success. FetchContent is manual when its import path changes or is recertified.
 
 ### Change selection
 

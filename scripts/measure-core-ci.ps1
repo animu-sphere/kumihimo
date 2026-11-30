@@ -6,6 +6,10 @@ param(
     [ValidateSet('core', 'consumer', 'examples', 'inspector', 'fixtures', 'pr', 'imports', 'wide', 'integration', 'full')][string]$Suite = 'full',
     [ValidateRange(1, 64)][int]$BuildParallelism = 2,
     [ValidateRange(1, 64)][int]$TestParallelism = 2,
+    # representative leaves out the checks registered as extended
+    # (tessera_mark_extended_checks); Integration Debug uses it, and Nightly
+    # and the release workflow run full coverage.
+    [ValidateSet('full', 'representative')][string]$Coverage = 'full',
     # Internal limit from script start; 0 disables it. CTest stops at the limit
     # and still writes JUnit, so CI keeps time to upload what was recorded.
     [ValidateRange(0, 1440)][int]$TimeLimitMinutes = 0
@@ -55,7 +59,7 @@ try { $memory = [int64](Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).
 $processor = $null
 try { $processor = "$(@(Get-CimInstance Win32_Processor -ErrorAction Stop)[0].Name)".Trim() } catch { }
 $context = [ordered]@{
-    configuration = $Configuration; suite = $Suite; reused_build = $reused
+    configuration = $Configuration; suite = $Suite; coverage = $Coverage; reused_build = $reused
     examples_enabled = $examplesEnabled
     build_parallelism = $BuildParallelism; test_parallelism = $TestParallelism
     time_limit_minutes = $TimeLimitMinutes
@@ -152,8 +156,10 @@ try {
     & ctest --test-dir $build -C $Configuration --show-only=json-v1 |
         Set-Content -Encoding utf8 $completeInventoryPath
     if ($LASTEXITCODE -ne 0) { throw 'CTest inventory failed' }
+    $workflows = Join-Path $repo '.github/workflows'
     $context['suite_tests'] = & $suiteCheck -InventoryPath $completeInventoryPath -ManifestPath $manifestPath `
-        -WorkflowPath (Join-Path $repo '.github/workflows/integration.yml')
+        -WorkflowPath (Join-Path $workflows 'integration.yml') `
+        -FullCoverageWorkflowPath @((Join-Path $workflows 'nightly.yml'), (Join-Path $workflows 'release.yml'))
     # The Visual Studio generator maps --parallel to MSBuild /m (projects at
     # once); the project sets no /MP, so each compiler process is serial.
     $buildArguments = @('--build', $build, '--config', $Configuration, '--parallel', "$BuildParallelism")
@@ -173,9 +179,28 @@ try {
         'integration' { @('-LE', '^import$') }
         default { @() }
     }
+    if ($Coverage -eq 'representative') {
+        # CTest keeps only the last -LE, so an existing exclusion is widened.
+        $fullSelection = @($selection)
+        $index = [array]::IndexOf($selection, '-LE')
+        if ($index -ge 0) {
+            $selection[$index + 1] = "($($selection[$index + 1]))|(^extended$)"
+        } else {
+            $selection += @('-LE', '^extended$')
+        }
+        # Recorded so every check left out here can be traced to the runs that keep it.
+        $fullInventory = & ctest --test-dir $build -C $Configuration --show-only=json-v1 @fullSelection | Out-String
+        if ($LASTEXITCODE -ne 0) { throw 'CTest inventory failed' }
+        $context['extended_not_selected'] = @(@(($fullInventory | ConvertFrom-Json).tests) | ForEach-Object { $_.name })
+    }
     & ctest --test-dir $build -C $Configuration --show-only=json-v1 @selection |
         Set-Content -Encoding utf8 $inventoryPath
     if ($LASTEXITCODE -ne 0) { throw 'CTest inventory failed' }
+    if ($context.Contains('extended_not_selected')) {
+        $selected = @{}
+        foreach ($test in @((Get-Content -Raw -LiteralPath $inventoryPath | ConvertFrom-Json).tests)) { $selected[$test.name] = $true }
+        $context['extended_not_selected'] = @($context['extended_not_selected'] | Where-Object { -not $selected.ContainsKey($_) })
+    }
     # The build produced the program of every selected test.
     & $suiteCheck -InventoryPath $inventoryPath -ManifestPath $manifestPath -Built | Out-Null
     $testArguments = @('--test-dir', $build, '-C', $Configuration,

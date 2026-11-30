@@ -14,12 +14,11 @@ Integration Debug was cancelled at its 45-minute job limit while Release took ab
 
 In order:
 
-1. Profile the slowest Debug Inspector smoke cases and exports (scenario construction, replay, layout, paint, CPU raster, image encoding, JSON) and remove the cause instead of raising timeouts. With four test workers, Debug `Full core` tests took 1252 s on one hosted runner and did not finish in 1715 s on slower ones ([comparison](../reference/support-matrix.md#hosted-ci-parallelism-2026-11-30)).
-2. Add a Nightly workflow before moving any heavy Debug check out of Integration.
-3. Compare Ninja with MSVC through `CMakePresets.json`, then opt-in `sccache`, keeping the Visual Studio generator in a scheduled job.
-4. Measure precompiled headers, include reduction, test executable consolidation and build-once/test-many separately, and adopt only what measurably helps.
+1. Profile the slowest Debug Inspector smoke cases and exports (scenario construction, replay, layout, paint, CPU raster, image encoding, JSON) and remove the cause instead of raising timeouts; a case whose Debug cost falls returns from the [extended checks](../guides/development.md#ci-scopes-and-reproducible-measurements) to Integration Debug. With four test workers, Debug `Full core` tests took 1252 s on one hosted runner and did not finish in 1715 s on slower ones ([comparison](../reference/support-matrix.md#hosted-ci-parallelism-2026-11-30)).
+2. Compare Ninja with MSVC through `CMakePresets.json`, then opt-in `sccache`, keeping the Visual Studio generator in a scheduled job.
+3. Measure precompiled headers, include reduction, test executable consolidation and build-once/test-many separately, and adopt only what measurably helps.
 
-Exit criteria: Integration Debug and Release complete every existing check without a test or job timeout, every check's new location is traceable, and each suite runs alone locally and in CI.
+Exit criteria: Integration Release and the full-coverage Debug runs of Nightly and release complete every existing check, and Integration Debug every check that is not extended, without a test or job timeout, every check's new location is traceable, and each suite runs alone locally and in CI.
 
 Implemented capabilities and limits: [support matrix](../reference/support-matrix.md).
 Delivered work: [changelog](../../CHANGELOG.md).

@@ -115,6 +115,12 @@ foreach ($file in $files) {
         $limitText = if ($limit) { "; internal limit $limit min" } else { '' }
         $lines.Add("Build target: $targetText; examples: $(Get-Value $record 'examples_enabled'); reused build: $(Get-Value $record 'reused_build').")
         $lines.Add("Build parallelism: $(Get-Value $record 'build_parallelism'); test parallelism: $(Get-Value $record 'test_parallelism'); $(Get-Value $record 'logical_processors') logical processors$memoryText$limitText.")
+        $coverage = Get-Value $record 'coverage'
+        if ($coverage) {
+            $leftOut = @(Get-List $record 'extended_not_selected')
+            $leftText = if ($leftOut) { "; $($leftOut.Count) extended checks left out for Nightly and release runs" } else { '' }
+            $lines.Add("Coverage: $coverage$leftText.")
+        }
     }
     $lines.Add('')
     $lines.Add("**$(Get-Ending $record)**")

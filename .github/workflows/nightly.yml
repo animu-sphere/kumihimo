@@ -1,0 +1,58 @@
+name: Nightly
+
+# Runs every Debug suite with full coverage, including the extended checks that
+# Integration Debug leaves out (cmake/testing/TestRegistration.cmake). Release
+# coverage and the source consumers already run on every main push. A scheduled
+# run is skipped when its commit already passed Nightly; manual runs always run.
+on:
+  schedule:
+    # 18:30 UTC is 03:30 JST, outside the usual hours of main pushes.
+    - cron: '30 18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  select:
+    name: Select revision
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.select.outputs.run }}
+    steps:
+      - name: Skip a commit that already passed
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          passed=""
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            passed=$(gh run list --workflow nightly.yml --branch "$REF_NAME" --status success \
+              --json headSha --jq '.[0].headSha' --limit 1 || true)
+          fi
+          if [ -n "$passed" ] && [ "$passed" = "$SHA" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Nightly already passed for $SHA; skipped." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  debug:
+    name: Full Debug
+    needs: select
+    if: needs.select.outputs.run == 'true'
+    uses: ./.github/workflows/integration.yml
+    with:
+      debug_coverage: full
+      debug_only: true
