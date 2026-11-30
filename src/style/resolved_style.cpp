@@ -1,15 +1,15 @@
 #include <tessera/style/resolved_style.hpp>
-#include "../detail/checks.hpp"
+#include "../detail/style_checks.hpp"
 #include <cmath>
 #include <string>
 #include <utility>
 
 namespace tessera {
 
-std::vector<Diagnostic> validate(const ResolvedStyle& style, std::string_view base) {
-    std::vector<Diagnostic> errors;
-    detail::Checker check(errors);
-    const std::string path(base);
+namespace detail {
+
+void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vector<Diagnostic>& errors) {
+    Checker check(errors);
     check.enumeration(style.display, Display::grid, path + "/display");
     check.enumeration(style.direction, FlexDirection::row, path + "/direction");
     check.enumeration(style.flex_wrap, FlexWrap::wrap, path + "/flex_wrap");
@@ -24,25 +24,27 @@ std::vector<Diagnostic> validate(const ResolvedStyle& style, std::string_view ba
     check.enumeration(style.visibility, Visibility::hidden, path + "/visibility");
     check.enumeration(style.composition, Composition::layer, path + "/composition");
 
-    auto dimension = [&](const Dimension& value, const std::string& location) {
+    auto dimension = [&](const Dimension& value, const Path& location) {
         check.enumeration(value.kind, Dimension::Kind::points, location + "/kind");
         if (value.kind == Dimension::Kind::points) check.non_negative(value.value, location + "/value");
     };
     // Maximums may be +infinity (unconstrained); a fixed size is later clamped into [min, max].
-    auto constraint = [&](float minimum, float maximum, const std::string& axis) {
-        check.non_negative(minimum, path + "/min_" + axis);
+    auto constraint = [&](float minimum, float maximum, const Path& min_path, const Path& max_path,
+                          std::string_view axis) {
+        check.non_negative(minimum, min_path);
         if (std::isnan(maximum))
-            check.error("invalid_number", path + "/max_" + axis, "Use a number or +infinity.");
+            check.error("invalid_number", max_path, "Use a number or +infinity.");
         else if (maximum < 0)
-            check.error("out_of_range", path + "/max_" + axis, "Expected a value >= 0.");
+            check.error("out_of_range", max_path, "Expected a value >= 0.");
         else if (std::isfinite(minimum) && minimum > maximum)
-            check.error("conflicting_constraints", path + "/min_" + axis,
-                        "min_" + axis + " exceeds max_" + axis + "; lower the minimum or raise the maximum.");
+            check.error("conflicting_constraints", min_path,
+                        "min_" + std::string(axis) + " exceeds max_" + std::string(axis) +
+                            "; lower the minimum or raise the maximum.");
     };
     dimension(style.width, path + "/width");
     dimension(style.height, path + "/height");
-    constraint(style.min_width, style.max_width, "width");
-    constraint(style.min_height, style.max_height, "height");
+    constraint(style.min_width, style.max_width, path + "/min_width", path + "/max_width", "width");
+    constraint(style.min_height, style.max_height, path + "/min_height", path + "/max_height", "height");
     check.edges(style.margin, path + "/margin");
     check.edges(style.border, path + "/border");
     check.edges(style.padding, path + "/padding");
@@ -51,14 +53,14 @@ std::vector<Diagnostic> validate(const ResolvedStyle& style, std::string_view ba
     check.non_negative(style.shrink, path + "/shrink");
     check.non_negative(style.column_gap, path + "/column_gap");
     check.non_negative(style.row_gap, path + "/row_gap");
-    const auto tracks = [&](const std::vector<GridTrack>& values, const std::string& location) {
+    const auto tracks = [&](const std::vector<GridTrack>& values, const Path& location) {
         if (values.size() > max_grid_tracks) {
             check.error("grid_track_bound", location, "Use at most 256 explicit tracks per axis.");
             return;
         }
         for (std::size_t i = 0; i < values.size(); ++i) {
             const auto& track = values[i];
-            const auto at = location + "/" + std::to_string(i);
+            const Path at = location.at("/", i);
             check.enumeration(track.kind, GridTrack::Kind::fraction, at + "/kind");
             check.non_negative(track.value, at + "/value");
             if (track.kind == GridTrack::Kind::fraction && track.value == 0)
@@ -104,9 +106,15 @@ std::vector<Diagnostic> validate(const ResolvedStyle& style, std::string_view ba
         check.enumeration(style.transition->easing, Easing::ease_in_out, path + "/transition/easing");
     }
 
-    auto text = validate(style.text, path + "/text");
-    errors.insert(errors.end(), text.begin(), text.end());
+    check_text_style(style.text, path + "/text", errors);
     check.color(style.color, path + "/color");
+}
+
+} // namespace detail
+
+std::vector<Diagnostic> validate(const ResolvedStyle& style, std::string_view path) {
+    std::vector<Diagnostic> errors;
+    detail::check_resolved_style(style, path, errors);
     return errors;
 }
 

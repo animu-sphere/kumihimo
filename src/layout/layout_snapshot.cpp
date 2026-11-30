@@ -1,6 +1,6 @@
 #include "../detail/layout_snapshot.hpp"
 #include "../detail/popup.hpp"
-#include "../detail/checks.hpp"
+#include "../detail/style_checks.hpp"
 #include <cmath>
 #include <string>
 
@@ -15,10 +15,8 @@ std::vector<Diagnostic> validate_layout_snapshot(const UiTree* tree, std::span<c
     if (tree && styles.size() != tree->size())
         check.error("style_count", "/styles",
                     "Provide one resolved style per tree node, indexed by NodeHandle::index.");
-    for (std::size_t i = 0; i < styles.size(); ++i) {
-        auto style = validate(styles[i], "/styles/" + std::to_string(i));
-        errors.insert(errors.end(), style.begin(), style.end());
-    }
+    const Path styles_path("/styles");
+    for (std::size_t i = 0; i < styles.size(); ++i) check_resolved_style(styles[i], styles_path.at("/", i), errors);
     if (!errors.empty()) return errors;
 
     struct Expected {
@@ -35,12 +33,13 @@ std::vector<Diagnostic> validate_layout_snapshot(const UiTree* tree, std::span<c
     };
     visit(visit, tree->root(), no_layout_parent);
     const auto& boxes = layout->boxes;
+    const Path boxes_path("/layout/boxes");
     if (boxes.size() != expected.size())
         check.error("layout_count", "/layout/boxes",
                     "Recompute layout: exactly one box per displayed node is required.");
     for (std::size_t i = 0; i < boxes.size(); ++i) {
         const auto& box = boxes[i];
-        const auto path = "/layout/boxes/" + std::to_string(i);
+        const Path path = boxes_path.at("/", i);
         check.rect(box.border_box, path + "/border_box");
         check.edges(box.border, path + "/border");
         check.edges(box.padding, path + "/padding");

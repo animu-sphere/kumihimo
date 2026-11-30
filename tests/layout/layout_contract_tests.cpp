@@ -1,8 +1,10 @@
 #include <tessera/layout/layout_box.hpp>
 #include "../check.hpp"
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <string>
 #include <vector>
 
 using tessera::test::check;
@@ -32,6 +34,33 @@ void resolved_style() {
     check(has(errors, "invalid_number", "/styles/4/background/a"), "Non-finite color accepted");
     check(has(errors, "out_of_range", "/styles/4/text/size"), "Zero font size accepted");
     check(errors.size() == 8, "Each invalid value should report exactly once");
+    const auto conflict = std::find_if(errors.begin(), errors.end(),
+                                       [](const auto& error) { return error.code == "conflicting_constraints"; });
+    check(conflict != errors.end() &&
+              conflict->message == "min_width exceeds max_width; lower the minimum or raise the maximum.",
+          "Constraint message should name both fields");
+
+    // Indexed and nested paths are spelled out only for a diagnostic; their text must not change.
+    tessera::ResolvedStyle nested;
+    nested.grid_rows = {tessera::GridTrack::points(1), tessera::GridTrack::points(-1)};
+    tessera::LinearGradient gradient;
+    gradient.end = {2, 1};
+    gradient.stops = {{0, {}}, {0.5f, {}}, {0.25f, {0, 0, 0, 2}}};
+    nested.background_gradient = gradient;
+    nested.background_procedural = tessera::ProceduralFill{"test:fill", {1.0f, tessera::Point{0, std::nanf("")}}};
+    nested.text.line_height = -1;
+    const auto paths = tessera::validate(nested, std::string("/nodes/12"));
+    check(has(paths, "out_of_range", "/nodes/12/grid_rows/1/value"), "Grid track index path changed");
+    check(has(paths, "out_of_range", "/nodes/12/background_gradient/end/x"), "Gradient endpoint path changed");
+    check(has(paths, "invalid_gradient_stops", "/nodes/12/background_gradient/stops/2/offset"),
+          "Gradient stop order path changed");
+    check(has(paths, "out_of_range", "/nodes/12/background_gradient/stops/2/color/a"),
+          "Gradient stop color path changed");
+    check(has(paths, "invalid_number", "/nodes/12/background_procedural/parameters/1/y"),
+          "Procedural parameter path changed");
+    check(has(paths, "out_of_range", "/nodes/12/text/line_height"), "Text style path changed");
+    check(paths.size() == 6, "Each nested invalid value should report exactly once");
+    check(has(tessera::validate(nested), "out_of_range", "/grid_rows/1/value"), "Default empty base path changed");
 }
 
 void layout_input() {
