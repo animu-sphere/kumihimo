@@ -75,7 +75,7 @@ Repeated integration failure takes repair priority before the next release. Unav
 | Vulkan/fonts/native host | Affected module and rendering/font/platform checks |
 | Release metadata/workflow | Metadata and affected configuration |
 
-[Runtime registration](../../cmake/TesseraTesting.cmake) and [consumer registration](../../tests/cmake/register.cmake) own membership. [Development](development.md#ci-scopes-and-reproducible-measurements) owns labels, suite selection and CI commands. Copied applications run in integration rather than PR CI; example-only regressions may first appear after merge.
+[Test registration](../../cmake/testing/TestRegistration.cmake) owns membership: every check, including the [consumers](../../tests/cmake/register.cmake) and the optional modules, registers through it into one CI suite, and configure fails on a test that does not. [Development](development.md#ci-scopes-and-reproducible-measurements) owns labels, suite selection and CI commands. Copied applications run in integration rather than PR CI; example-only regressions may first appear after merge.
 
 The opt-in Settings `native` smoke requires a desktop and verifies injected message routing, not physical-device/IME behavior. See the [starter procedure](settings-starter.md#run-in-a-windows-window).
 

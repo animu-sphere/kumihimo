@@ -67,7 +67,12 @@ function Get-Ending($Record) {
         return "Failed in $(Get-Value $phase 'name') (exit $code)."
     }
     $status = Get-Value $Record 'status'
-    if ($status -and $status -ne 'completed') { return "Ended with status $status before any phase failed." }
+    if ($status -and $status -ne 'completed') {
+        # A check between phases failed, such as the suite inventory check.
+        $message = "$(Get-Value $Record 'error')".Trim()
+        $reason = if ($message) { ": $(@($message -split "`r?`n")[0].TrimEnd(':'))" } else { ' before any phase failed' }
+        return "Ended with status $status$reason."
+    }
     return 'Completed.'
 }
 function Get-PhaseSeconds($Phase) {
@@ -123,6 +128,20 @@ foreach ($file in $files) {
     if ($failedTests) {
         $lines.Add('')
         $lines.Add("Failed or timed-out tests: $($failedTests -join ', ').")
+    }
+    # The lines after an error's first, such as each inventory problem.
+    $details = @("$(Get-Value $record 'error')" -split "`r?`n" | Select-Object -Skip 1 | Where-Object { $_.Trim() })
+    if ($details) {
+        $lines.Add('')
+        foreach ($detail in @($details | Select-Object -First 20)) { $lines.Add("- $($detail.Trim())") }
+        if ($details.Count -gt 20) { $lines.Add("- and $($details.Count - 20) more") }
+    }
+    $notRun = @(Get-List $record 'tests_not_run')
+    if ($notRun) {
+        $shown = @($notRun | Select-Object -First 20) -join ', '
+        $more = if ($notRun.Count -gt 20) { " and $($notRun.Count - 20) more" } else { '' }
+        $lines.Add('')
+        $lines.Add("Selected tests that did not run: $shown$more.")
     }
     $slowest = @(Get-List $record 'slowest_tests')
     if ($slowest) {
