@@ -579,7 +579,7 @@ An unknown name prints the scenario list. The scenarios are:
 | `initial` | Launch state |
 | `edit-name` | Sphere selected from the Hierarchy and renamed `Edited sphere`, with the name editor focused |
 | `ime` | Japanese preedit `にほんご` open at the end of the name editor |
-| `multi-select` | Cube through Light selected with Shift+click, then Extra 1 added with Control+click and shown as `Selected: extra1 +3` |
+| `multi-select` | In a 960×624 window, Cube through Light selected with Shift+click, then Extra 1 added with Control+click and shown as `Selected: extra1 +3` |
 | `search` | `extra 1` typed after Control+F, leaving Scene, Extra 1, Extra 10 and Extra 11 in the Hierarchy |
 | `palette` | The command palette opened with Control+Shift+P and filtered by `toggle`, with Toggle cast shadows active |
 | `menu-bar` | The menu bar entered with F10, moved to Item with Right and opened with Down, with Toggle enabled focused |
@@ -609,7 +609,7 @@ cmake --build build --config Release --target tessera_inspector_hierarchy tesser
 & .\build\Release\tessera_snapshot.exe diff build\snapshots\before\edit-name build\snapshots\after\edit-name --out build\snapshots\edit-name.diff.json
 ```
 
-The exit status is 0 when nothing changed and 1 when something did. The one-line summary names the first level that changed, and the report lists the changes. Semantic changes come first, such as names, values, selection, focus and actions. Layout changes come next, as border boxes, clips and scroll geometry by author ID, followed by requested actions, paint counts and the pixel count with its bounds. Different scenarios, such as `initial` and `narrow`, usually differ in viewport, so `diff` reports `incompatible` (exit status 3) instead of judging them. `tessera_snapshot verify <directory>` checks a single bundle. Each scenario drives the ordinary `App`, then records its accepted host view and host focus through a `ReplaySession`. The bundle's offscreen run therefore plays the same document and styles with the application's cell text service, declared as `inspector-cell-text`. On Windows, frames use the native host's GDI fixed-cell glyphs (`win32-gdi-fixed-cell`), so text is readable but depends on the installed Consolas and MS Gothic fonts. Other platforms use synthetic marks. Scroll offsets and pointer state reach the bundle only through the recorded document and styles. A Release scenario takes under a second; each is registered as an `inspector_hierarchy_snapshot.<scenario>` smoke.
+The exit status is 0 when nothing changed and 1 when something did. The one-line summary names the first level that changed, and the report lists the changes. Semantic changes come first, such as names, values, selection, focus and actions. Layout changes come next, as border boxes, clips and scroll geometry by author ID, followed by requested actions, paint counts and the pixel count with its bounds. Different scenarios, such as `initial` and `narrow`, usually differ in viewport, so `diff` reports `incompatible` (exit status 3) instead of judging them. `tessera_snapshot verify <directory>` checks a single bundle. Each scenario drives the ordinary `App`, then records its accepted host view and host focus through a `ReplaySession`. The bundle's offscreen run therefore plays the same document and styles with the application's cell text service, declared as `inspector-cell-text`. On Windows, frames use the native host's GDI fixed-cell glyphs (`win32-gdi-fixed-cell`), so text is readable but depends on the installed Consolas and MS Gothic fonts. Other platforms use synthetic marks. Scroll offsets and pointer state reach the bundle only through the recorded document and styles. A Release scenario takes under a second. CTest writes every scenario's bundle through the [shared export](#shared-export).
 
 ## Capability manifest
 
@@ -623,7 +623,7 @@ The exit status is 0 when nothing changed and 1 when something did. The one-line
 - `commands` lists every production command, such as `edit.undo` with `"enabled": false` and `"disabled_reason": "Nothing to undo."` at launch, the typed `item.move` with its `item` and `target` object IDs and `before`/`after` placement, and the typed `dock.move` with its `panel`, `target` and `placement`. `objects` lists the item IDs those arguments accept.
 - `targets` lists each control that can be focused or activated, with its preorder node, ID, role, name and the command its action requests, for example `hierarchy-item-sphere` selecting with `select.sphere`. Disabled controls, such as Redo with no history, are not targets.
 
-The manifest's `generation` is the Inspector's command generation, not a bundle generation index. Each `inspector_hierarchy_capabilities.<scenario>` smoke writes one.
+The manifest's `generation` is the Inspector's command generation, not a bundle generation index. CTest writes every scenario's manifest through the [shared export](#shared-export).
 
 ## Semantic diff
 
@@ -633,7 +633,7 @@ The manifest's `generation` is the Inspector's command generation, not a bundle 
 & .\build\Release\tessera_inspector_hierarchy.exe --semantic-diff edit-name build\snapshots\edit-name.semantic-diff.json
 ```
 
-For `edit-name` it reports fourteen changes from generation 2 to 7. Focus moves to `name`. `tool-undo` becomes enabled and focusable and gains its `edit.undo` action. `hierarchy-item-cube` is deselected and `hierarchy-item-sphere` is selected and renamed `Edited sphere`. The [item path](#item-path) replaces its `path-cube` step with `path-sphere`. The `selected` caption, the `name` value, the `notes` value and the [status bar's](#status-bar) `status-selection` and `status-history` items change. Position, Enabled and the other fields report nothing, so an unintended side effect would show up as an extra change. `initial` reports no changes. `display` reports the tab selection, then the Display section's fields as added and the General section's as removed. `narrow` reports the split handle's new name and the heading that the narrow header leaves out. Generations are the Inspector's command generations. Each `inspector_hierarchy_semantic_diff.<scenario>` smoke writes one.
+For `edit-name` it reports fourteen changes from generation 2 to 7. Focus moves to `name`. `tool-undo` becomes enabled and focusable and gains its `edit.undo` action. `hierarchy-item-cube` is deselected and `hierarchy-item-sphere` is selected and renamed `Edited sphere`. The [item path](#item-path) replaces its `path-cube` step with `path-sphere`. The `selected` caption, the `name` value, the `notes` value and the [status bar's](#status-bar) `status-selection` and `status-history` items change. Position, Enabled and the other fields report nothing, so an unintended side effect would show up as an extra change. `initial` reports no changes. `display` reports the tab selection, then the Display section's fields as added and the General section's as removed. `narrow` reports the split handle's new name and the heading that the narrow header leaves out. Generations are the Inspector's command generations. CTest writes every scenario's diff through the [shared export](#shared-export).
 
 To compare two bundles semantically, pass their `semantics.json` members to `tessera_snapshot semantic-diff`. Each bundle names its generation directory in `manifest.json`, for example `g1` for `edit-name` and `g2` for `narrow`. Add `--scope <id>` to compare one subtree, such as `hierarchy`, and `--kind value_changed,enabled_changed` to keep only those kinds:
 
@@ -642,6 +642,16 @@ To compare two bundles semantically, pass their `semantics.json` members to `tes
 ```
 
 This reports the Cube and Sphere selection changes and the Sphere rename. It exits 0 when nothing changed and 1 when something did. Unlike `diff`, it does not need equal viewports, so `initial` and `narrow` can be compared. Bundle semantics carry Replay generation indices, so both sides of this example are generation 1.
+
+## Shared export
+
+`--export <scenario> <directory>` runs a scenario once and writes all three files: the bundle in `<directory>/snapshot`, the capability manifest in `<directory>/capabilities.json` and the semantic diff in `<directory>/semantic-diff.json`. Each is byte for byte what `--snapshot`, `--capabilities` and `--semantic-diff` write, because capturing the launch and final semantics changes no application state. It takes about half the time of the three separate runs:
+
+```powershell
+& .\build\Release\tessera_inspector_hierarchy.exe --export edit-name build\snapshots\edit-name
+```
+
+CTest runs it once per scenario as `inspector_hierarchy_export.<scenario>`. `inspector_hierarchy_snapshot_scenarios` fails unless those names match the scenario table, so a new scenario cannot go unchecked. `inspector_hierarchy_snapshot.edit-name`, `inspector_hierarchy_capabilities.edit-name` and `inspector_hierarchy_semantic_diff.edit-name` keep the three single modes covered, and `inspector_hierarchy_export_equivalence` fails unless their files equal the `edit-name` export.
 
 ## Host and observation boundary
 
