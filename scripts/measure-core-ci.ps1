@@ -4,6 +4,11 @@ param(
     [string]$BuildDirectory = 'build-ci',
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
     [ValidateSet('core', 'consumer', 'examples', 'inspector', 'fixtures', 'pr', 'imports', 'wide', 'integration', 'full')][string]$Suite = 'full',
+    # visual-studio uses the installed default Visual Studio generator for x64.
+    # ninja imports the x64 MSVC environment unless the shell already targets
+    # x64 (import-msvc-environment.ps1) and configures a single-configuration
+    # Ninja build of -Configuration with cl.
+    [ValidateSet('visual-studio', 'ninja')][string]$Generator = 'visual-studio',
     [ValidateRange(1, 64)][int]$BuildParallelism = 2,
     [ValidateRange(1, 64)][int]$TestParallelism = 2,
     # representative leaves out the checks registered as extended
@@ -60,6 +65,7 @@ $processor = $null
 try { $processor = "$(@(Get-CimInstance Win32_Processor -ErrorAction Stop)[0].Name)".Trim() } catch { }
 $context = [ordered]@{
     configuration = $Configuration; suite = $Suite; coverage = $Coverage; reused_build = $reused
+    generator = $Generator
     examples_enabled = $examplesEnabled
     build_parallelism = $BuildParallelism; test_parallelism = $TestParallelism
     time_limit_minutes = $TimeLimitMinutes
@@ -145,9 +151,22 @@ try {
         $context['revision'] = & git -C $repo rev-parse HEAD
         $context['worktree_changes'] = @(& git -C $repo status --short)
     }
-    Invoke-Phase 'configure' 'cmake' @('-S', $repo, '-B', $build, '-A', 'x64',
+    $generatorArguments = @('-A', 'x64')
+    if ($Generator -eq 'ninja') {
+        $context['msvc_environment'] = & (Join-Path $PSScriptRoot 'import-msvc-environment.ps1')
+        $context['ninja_version'] = "$(& ninja --version)".Trim()
+        # An explicit cl, so another compiler earlier on PATH is never chosen.
+        $generatorArguments = @('-G', 'Ninja', "-DCMAKE_BUILD_TYPE=$Configuration", '-DCMAKE_CXX_COMPILER=cl')
+    }
+    Invoke-Phase 'configure' 'cmake' (@('-S', $repo, '-B', $build) + $generatorArguments + @(
         '-DBUILD_TESTING=ON', '-DTESSERA_BUILD_TESTING=ON', "-DTESSERA_BUILD_EXAMPLES=$examplesEnabled",
-        '-DTESSERA_BUILD_VULKAN=OFF', '-DTESSERA_BUILD_FONTS=OFF')
+        '-DTESSERA_BUILD_VULKAN=OFF', '-DTESSERA_BUILD_FONTS=OFF'))
+    # The generator CMake used, with the compiler it found.
+    $cache = Get-Content -LiteralPath (Join-Path $build 'CMakeCache.txt')
+    foreach ($entry in @(@('cmake_generator', 'CMAKE_GENERATOR'), @('cxx_compiler', 'CMAKE_CXX_COMPILER'))) {
+        $line = $cache | Where-Object { $_ -match "^$($entry[1]):[A-Z]+=" } | Select-Object -First 1
+        if ($line) { $context[$entry[0]] = $line.Substring($line.IndexOf('=') + 1) }
+    }
     # Before building: every configured test is a registered check of exactly
     # one suite, and Integration runs every hosted suite.
     $suiteCheck = Join-Path $PSScriptRoot 'check-ci-suites.ps1'
@@ -162,9 +181,14 @@ try {
         -FullCoverageWorkflowPath @((Join-Path $workflows 'nightly.yml'), (Join-Path $workflows 'release.yml'))
     # The Visual Studio generator maps --parallel to MSBuild /m (projects at
     # once); the project sets no /MP, so each compiler process is serial.
+    # Ninja maps it to -j: compiler and linker processes at once, across targets.
     $buildArguments = @('--build', $build, '--config', $Configuration, '--parallel', "$BuildParallelism")
     if ($buildTargets) { $buildArguments += @('--target') + $buildTargets }
-    Invoke-Phase 'build' 'cmake' ($buildArguments + @('--', '/nodeReuse:false'))
+    if ($Generator -eq 'visual-studio') {
+        # Reusable MSBuild workers must not outlive the build.
+        $buildArguments += @('--', '/nodeReuse:false')
+    }
+    Invoke-Phase 'build' 'cmake' $buildArguments
     # Independent suites select their suite_<name> label; legacy suites retain
     # their kind-label selections. Imports build isolated hosts serially;
     # integration leaves them to its consumer matrix. FetchContent is manual only.

@@ -3,7 +3,10 @@ cmake_minimum_required(VERSION 3.20)
 # checkout. Registered CTest entries pass SETTINGS from the parent configure.
 # Without SETTINGS the driver runs directly, without configuring Tessera itself:
 #   cmake -DCONSUMER=first-app -DCONFIG=Debug -P tests/cmake/run-consumer.cmake
-# Optional: CONSUMER_ROOT, PARALLEL, GENERATOR, PLATFORM, TOOLSET, TOOLCHAIN.
+# Optional: CONSUMER_ROOT, PARALLEL, GENERATOR, PLATFORM, TOOLSET, TOOLCHAIN and,
+# for generators other than Visual Studio and Xcode, CXX_COMPILER. Ninja with
+# MSVC needs the x64 developer environment (scripts/import-msvc-environment.ps1):
+#   cmake -DCONSUMER=core -DCONFIG=Debug -DGENERATOR=Ninja -DCXX_COMPILER=cl -P tests/cmake/run-consumer.cmake
 if(SETTINGS)
     include("${SETTINGS}")
 else()
@@ -16,6 +19,7 @@ else()
     set(consumer_platform "${PLATFORM}")
     set(consumer_toolset "${TOOLSET}")
     set(consumer_toolchain "${TOOLCHAIN}")
+    set(consumer_cxx "${CXX_COMPILER}")
     set(consumer_ctest "${CMAKE_CTEST_COMMAND}")
     if(WITH_VULKAN)
         message(FATAL_ERROR "The Vulkan consumer needs SETTINGS from a Vulkan-enabled configure.")

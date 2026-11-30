@@ -17,7 +17,7 @@ Missing evidence means unvalidated, not failed. Capabilities without a row have 
 
 | Configuration | Validated scope and limits |
 | --- | --- |
-| Core | Windows x64/MSVC Debug/Release, including widget owner checks and four independent add_subdirectory imports; no external runtime dependencies |
+| Core | Windows x64/MSVC Debug/Release, including widget owner checks and four independent add_subdirectory imports; no external runtime dependencies. Hosted CI uses the Visual Studio generator; Ninja + MSVC passed the same checks locally ([comparison](#local-generator-comparison-2026-11-30)) |
 | Vulkan | One Windows x64 RTX A5000 configuration, offscreen fixtures and Win32 menu smokes; no hosted GPU CI or other-driver/platform claim |
 | Fonts | HarfBuzz 10.2.0 / FreeType 2.13.3, vcpkg classic `x64-windows`, committed Noto fixtures; other acquisitions/triplets unvalidated |
 | Native input | Win32 menu: one mouse, USB DualSense and original Bluetooth Joy-Con L/R pair; Settings host uses injected window-message smokes |
@@ -153,3 +153,19 @@ Five manual Integration dispatches of revision `fa91935` on `windows-latest` (4 
 - Queue time, total runner time and the processor model were not recorded for these runs.
 
 A follow-up dispatch with the adopted defaults ([run 46304624639](https://github.com/animu-sphere/tessera/actions/runs/46304624639), build 2 / test 4, 40-minute internal limit, revision `87cbd45`) passed every job. Debug took 374 s to build and 1828 s to test on an Intel Xeon Platinum 8573C, finishing in 37.4 minutes of its 45; Release took 682 s and 114 s on an AMD EPYC 9V74. One image therefore runs on different processors, and this Debug margin is not guaranteed on a slower runner.
+
+## Local generator comparison (2026-11-30)
+
+One local sample per row of [measure-core-ci](../../scripts/measure-core-ci.ps1) on the `codex/ci-ninja-presets` changes over revision `6567ec9`: fresh build directories, build parallelism 4 and test parallelism 4, run one after another on an AMD Ryzen 9 7950X (32 logical processors, 127 GB memory) with CMake 4.4.3, MSVC 14.51.36231, Windows SDK 10.0.26100.0 and Ninja 1.12.1. `integration` builds every enabled target and runs every check except the source imports; Debug used representative coverage. Seconds are phase times from `phases.json`.
+
+| Generator | Configuration | Tests run | Configure | Build | Test |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Visual Studio 18 2026 | Release | 189 of 189 | 2.5 | 236.5 | 45.6 |
+| Ninja + MSVC | Release | 189 of 189 | 0.8 | 127.6 | 49.2 |
+| Visual Studio 18 2026 | Debug | 163 of 163 | 2.2 | 158.0 | 336.6 |
+| Ninja + MSVC | Debug | 163 of 163 | 0.8 | 103.3 | 219.7 |
+
+- Every check passed with both generators. With build parallelism 4, Ninja built in 54 % of the Visual Studio time in Release and 65 % in Debug. Visual Studio runs four projects at once with each compiling its files serially; Ninja runs four compiler processes at once across targets.
+- The Debug test phase also took less time after the Ninja build. The cause is unmeasured, and one sample on an otherwise idle desktop does not separate it from run-to-run variation.
+- The four source consumers passed through the [driver](../../tests/cmake/run-consumer.cmake) with Ninja in Debug and Release, each a separate configure, build and test of 23-61 s.
+- Hosted runners have 4 logical processors and differ in processor between runs ([above](#hosted-ci-parallelism-2026-11-30)), so these local times do not predict hosted ones. [Current work](../roadmap/current.md#ci-and-build-throughput) compares the generators by Integration dispatch before changing the CI default.
