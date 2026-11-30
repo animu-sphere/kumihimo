@@ -17,7 +17,7 @@ Missing evidence means unvalidated, not failed. Capabilities without a row have 
 
 | Configuration | Validated scope and limits |
 | --- | --- |
-| Core | Windows x64/MSVC Debug/Release, including widget owner checks and four independent add_subdirectory imports; no external runtime dependencies. Hosted CI uses the Visual Studio generator; Ninja + MSVC passed the same checks locally ([comparison](#local-generator-comparison-2026-11-30)) |
+| Core | Windows x64/MSVC Debug/Release, including widget owner checks and four independent add_subdirectory imports; no external runtime dependencies. Hosted CI uses the Visual Studio generator; Ninja + MSVC passed the same checks locally ([comparison](#local-generator-comparison-2026-11-30)), also when compiled through sccache ([measurement](#local-compiler-cache-measurement-2026-11-30)) |
 | Vulkan | One Windows x64 RTX A5000 configuration, offscreen fixtures and Win32 menu smokes; no hosted GPU CI or other-driver/platform claim |
 | Fonts | HarfBuzz 10.2.0 / FreeType 2.13.3, vcpkg classic `x64-windows`, committed Noto fixtures; other acquisitions/triplets unvalidated |
 | Native input | Win32 menu: one mouse, USB DualSense and original Bluetooth Joy-Con L/R pair; Settings host uses injected window-message smokes |
@@ -169,3 +169,46 @@ One local sample per row of [measure-core-ci](../../scripts/measure-core-ci.ps1)
 - The Debug test phase also took less time after the Ninja build. The cause is unmeasured, and one sample on an otherwise idle desktop does not separate it from run-to-run variation.
 - The four source consumers passed through the [driver](../../tests/cmake/run-consumer.cmake) with Ninja in Debug and Release, each a separate configure, build and test of 23-61 s.
 - Hosted runners have 4 logical processors and differ in processor between runs ([above](#hosted-ci-parallelism-2026-11-30)), so these local times do not predict hosted ones. [Current work](../roadmap/current.md#ci-and-build-throughput) compares the generators by Integration dispatch before changing the CI default.
+
+## Local compiler cache measurement (2026-11-30)
+
+One local sample per row of [measure-core-ci](../../scripts/measure-core-ci.ps1) `-Suite integration -Generator ninja -Coverage representative`, build parallelism 4 and test parallelism 4, on the `codex/ci-sccache` changes over revision `f0af332`, using the same machine and tools as the [generator comparison](#local-generator-comparison-2026-11-30) and sccache 0.20.1 with a local disk cache. Each run used a fresh build directory. *Cold* runs started from an empty cache directory and *warm* runs from the cache the cold run had filled. Seconds are phase times from `phases.json`; hits are out of the build's cacheable compilations.
+
+| Configuration | Compiler cache | Checks run | Build | Hits | Test |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Debug | None (`/Zi`) | 163 of 163 | 106.0 | | 272.1 |
+| Debug | sccache, cold (`/Z7`) | 163 of 163 | 126.3 | 0 of 185 | 301.7 |
+| Debug | sccache, warm (`/Z7`) | 163 of 163 | 22.2 | 185 of 185 | 313.2 |
+| Release | None | 163 of 163 | 127.5 | | 28.5 |
+| Release | sccache, cold | 163 of 163 | 138.5 | 0 of 185 | 29.0 |
+| Release | sccache, warm | 163 of 163 | 7.8 | 185 of 185 | 28.0 |
+
+- Every check passed in every run, including the Debug builds with embedded debug information. sccache reported no uncacheable compilation and no cache error.
+- A warm cache cut the build to 21 % of the uncached time in Debug and 6 % in Release; the rest is mostly linking. Filling a cold cache cost 19 % more build time in Debug and 9 % in Release.
+- Both Debug test phases after `/Z7` builds took longer than the one after the `/Zi` build. The cause is unmeasured, and one sample per row does not separate it from run-to-run variation.
+- The Debug and Release cache held 100 MB on disk.
+- Source consumers built through the [driver](../../tests/cmake/run-consumer.cmake) with `COMPILER_LAUNCHER`, in Debug from an empty cache: `core` took 27 s with 0 of 65 hits. `first-app`, in another build directory, then took 4 s with 64 of 65 hits. `core` again under another consumer root took 2 s with 65 of 65 hits. Different build directories of one checkout therefore share entries. The registered `source_consumer_add_subdirectory` check inherited the launcher from a `-Suite consumer` configure and hit 65 of 65.
+- The GitHub Actions backend stores each object as a separate cache entry over the network, so these local times do not predict hosted ones; see the [hosted measurement](#hosted-compiler-cache-measurement-2026-11-30).
+
+## Hosted compiler cache measurement (2026-11-30)
+
+Three manual Integration dispatches with `generator: ninja`, build parallelism 2, test parallelism 4 and representative Debug coverage on `windows-latest`, one sample each:
+
+- [46442211733](https://github.com/animu-sphere/tessera/actions/runs/46442211733) ran without the cache on revision `22ef8b1`.
+- [46443450066](https://github.com/animu-sphere/tessera/actions/runs/46443450066) (*cold*) ran on `e2a476d` with `compiler_cache: sccache` in the new namespace `pr241-2`.
+- [46446007785](https://github.com/animu-sphere/tessera/actions/runs/46446007785) (*warm*) repeated the cold run on the same revision and namespace about 14 minutes later.
+
+The two revisions differ only in how the script finds sccache. Build seconds are summed from each job's `phases.json`. Job time is the sum of the 16 jobs' run times from the Actions API, and elapsed time runs from the first job's start to the last job's end; neither includes queueing before a job started.
+
+| Run | Suite builds, Debug / Release | Consumer builds, Debug / Release | All builds | Hits | Cache errors | Job time | Elapsed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| No cache | 613 / 1124 | 346 / 552 | 2635 | | | 69.5 min | 10.2 min |
+| sccache, cold | 716 / 1412 | 281 / 416 | 2825 | 380 of 1288 | 413 | 73.5 min | 12.9 min |
+| sccache, warm | 173 / 196 | 103 / 80 | 552 | 1256 of 1288 | 23 | 30.2 min | 5.6 min |
+
+- All 16 jobs passed in each run. Every check ran, including in the Debug suites built with `/Z7`.
+- The warm run built in 21 % of the uncached build time. Total job time fell from 69.5 to 30.2 minutes, and elapsed time from 10.2 to 5.6 minutes. The Debug Inspector and fixture test phases (279 and 146 s) now take most of the warm run.
+- The cold run cost 7 % more build time and 4 minutes more job time than the uncached run. Its parallel jobs already shared entries: one job hit objects of the same sources that another had just written.
+- The cold run reported 413 cache errors, which sccache treats as misses. They are presumably writes the cache service rejected while 16 jobs wrote at once, and they are why the warm run still missed 32 compilations.
+- After both namespaces' runs, the repository held 652 cache entries totalling 321 MB, within the 10 GB Actions cache limit.
+- Hosted runners in one run differed in processor (AMD EPYC 7763, 9V45 and 9V74, Intel Xeon Platinum 8370C and 8573C). A single job's time therefore varies with its runner, and only the sums are compared here. Builds on a later revision, which change only part of the sources, were not measured.

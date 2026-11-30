@@ -56,6 +56,31 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
       }
+    },
+    {
+      "name": "sccache",
+      "hidden": true,
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER_LAUNCHER": "sccache",
+        "CMAKE_POLICY_DEFAULT_CMP0141": "NEW",
+        "CMAKE_MSVC_DEBUG_INFORMATION_FORMAT": "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>"
+      }
+    },
+    {
+      "name": "ninja-debug-sccache",
+      "inherits": [
+        "ninja-debug",
+        "sccache"
+      ],
+      "displayName": "Core development (Windows x64, Ninja + MSVC, Debug, sccache)"
+    },
+    {
+      "name": "ninja-release-sccache",
+      "inherits": [
+        "ninja-release",
+        "sccache"
+      ],
+      "displayName": "Core development (Windows x64, Ninja + MSVC, Release, sccache)"
     }
   ],
   "buildPresets": [
@@ -71,6 +96,14 @@
     {
       "name": "ninja-release",
       "configurePreset": "ninja-release"
+    },
+    {
+      "name": "ninja-debug-sccache",
+      "configurePreset": "ninja-debug-sccache"
+    },
+    {
+      "name": "ninja-release-sccache",
+      "configurePreset": "ninja-release-sccache"
     }
   ],
   "testPresets": [
@@ -99,6 +132,16 @@
       "name": "ninja-release",
       "inherits": "test-options",
       "configurePreset": "ninja-release"
+    },
+    {
+      "name": "ninja-debug-sccache",
+      "inherits": "test-options",
+      "configurePreset": "ninja-debug-sccache"
+    },
+    {
+      "name": "ninja-release-sccache",
+      "inherits": "test-options",
+      "configurePreset": "ninja-release-sccache"
     }
   ]
 }

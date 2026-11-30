@@ -85,6 +85,29 @@ function Get-PhaseSeconds($Phase) {
     return ''
 }
 
+# Records from runs without a compiler cache say nothing about one.
+function Get-CompilerCacheText($Record) {
+    $cache = Get-Value $Record 'compiler_cache'
+    if ($null -eq $cache) { return $null }
+    $tool = Get-Value $cache 'tool'
+    if (-not $tool -or $tool -eq 'none') { return $null }
+    $version = Get-Value $cache 'version'
+    $name = if ($version) { $version } else { $tool }
+    $where = @(@((Get-Value $cache 'backend'), (Get-Value $cache 'namespace')) | Where-Object { $_ }) -join ' '
+    if (-not $where) { $where = Get-Value $cache 'location' }
+    $text = if ($where) { "Compiler cache: $name ($where)" } else { "Compiler cache: $name" }
+    $hits = Get-Value $cache 'hits'
+    if ($null -ne $hits) {
+        $misses = Get-Value $cache 'misses'
+        $rate = Get-Value $cache 'hit_rate_percent'
+        $rateText = if ($null -ne $rate) { " ($(Format-Seconds $rate) %)" } else { '' }
+        $text += "; $hits of $([int64]$hits + [int64]$misses) cacheable compilations hit$rateText, $(Get-Value $cache 'not_cacheable') not cacheable, $(Get-Value $cache 'cache_errors') cache errors"
+    }
+    $problem = Get-Value $cache 'statistics_error'
+    if ($problem) { $text += "; statistics unavailable: $(@("$problem".Trim() -split "`r?`n")[0])" }
+    return "$text."
+}
+
 $found = foreach ($root in $Path) {
     if (Test-Path -LiteralPath $root -PathType Leaf) { Get-Item -LiteralPath $root }
     elseif (Test-Path -LiteralPath $root) { Get-ChildItem -LiteralPath $root -Recurse -Filter phases.json -File }
@@ -102,6 +125,8 @@ foreach ($file in $files) {
         $lines.Add("### Consumer $consumer / $(Get-Value $record 'configuration')")
         $lines.Add('')
         $lines.Add("Generator: $(Get-Value $record 'generator'); build parallelism: $(Get-Value $record 'build_parallelism').")
+        $cacheText = Get-CompilerCacheText $record
+        if ($cacheText) { $lines.Add($cacheText) }
     } else {
         $lines.Add("### Core $(Get-Value $record 'configuration') / $(Get-Value $record 'suite')")
         $lines.Add('')
@@ -123,6 +148,8 @@ foreach ($file in $files) {
             $environmentText = if ($environment) { "; MSVC $(Get-Value $environment 'tools_version') environment from $(Get-Value $environment 'source')" } else { '' }
             $lines.Add("Generator: $generator$environmentText.")
         }
+        $cacheText = Get-CompilerCacheText $record
+        if ($cacheText) { $lines.Add($cacheText) }
         $coverage = Get-Value $record 'coverage'
         if ($coverage) {
             $leftOut = @(Get-List $record 'extended_not_selected')
