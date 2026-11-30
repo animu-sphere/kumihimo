@@ -10,20 +10,18 @@ tessera_add_check(inspector_hierarchy_smoke_cases tessera_inspector_hierarchy sm
     --smoke-cases ${TESSERA_INSPECTOR_SMOKE_CASES})
 foreach(smoke_case IN LISTS TESSERA_INSPECTOR_SMOKE_CASES)
     tessera_add_check(inspector_hierarchy.${smoke_case} tessera_inspector_hierarchy smoke inspector --smoke ${smoke_case})
-    # The slowest local serial Debug case takes 120 s; the limit leaves room for slower hosted runners.
+    # The slowest local serial Debug case takes 31 s; the limit leaves room for slower hosted runners.
     set_tests_properties(inspector_hierarchy.${smoke_case} PROPERTIES TIMEOUT 600)
 endforeach()
-set_tests_properties(inspector_hierarchy.history PROPERTIES COST 120)
-set_tests_properties(inspector_hierarchy.notes PROPERTIES COST 84)
-set_tests_properties(inspector_hierarchy.workflow PROPERTIES COST 77)
-set_tests_properties(inspector_hierarchy.menu-bar PROPERTIES COST 67)
+set_tests_properties(inspector_hierarchy.history PROPERTIES COST 31)
+set_tests_properties(inspector_hierarchy.workflow PROPERTIES COST 26)
+set_tests_properties(inspector_hierarchy.notes PROPERTIES COST 21)
+set_tests_properties(inspector_hierarchy.menu-bar PROPERTIES COST 18)
 # Integration Debug keeps the end-to-end workflow case and every case under 60 s
-# in hosted Debug (run 46347542945), and all the exports below, which replay the
+# in hosted Debug (run 46455027496), and all the exports below, which replay the
 # menus, palette, drags and docking. These cases are extended: they run in every
 # Release run, and in Debug in Nightly and the release workflow.
-set(TESSERA_INSPECTOR_EXTENDED_SMOKE_CASES history notes menu-bar color-drop material multiple-selection palette
-    scale composition purpose search scrub reorder toolbar breadcrumb cut clipboard label dock color notice position
-    visibility status-bar check sections)
+set(TESSERA_INSPECTOR_EXTENDED_SMOKE_CASES history notes material)
 list(TRANSFORM TESSERA_INSPECTOR_EXTENDED_SMOKE_CASES PREPEND inspector_hierarchy.)
 tessera_mark_extended_checks(${TESSERA_INSPECTOR_EXTENDED_SMOKE_CASES})
 # One process per snapshot scenario writes its bundle, capability manifest and
