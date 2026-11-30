@@ -12,17 +12,6 @@ name: Integration
 # it measures a cold cache and a repeat a warm one. Only these trusted runs
 # (main pushes and dispatches) read or write the cache; the pull-request
 # workflow never uses it.
-on: Debug leaves out the extended checks
-# (cmake/testing/TestRegistration.cmake). Nightly (nightly.yml) and the release
-# workflow (release.yml) call this workflow with full Debug coverage.
-# Every run uses the Visual Studio generator unless dispatched with
-# generator: ninja, which builds the same suites and consumers with Ninja + MSVC
-# for comparison on the same revision. compiler_cache: sccache additionally
-# compiles a Ninja run through sccache with the GitHub Actions cache backend;
-# a new compiler_cache_namespace starts from an empty cache, so a first
-# dispatch in it measures a cold cache and a repeat a warm one. Only these
-# trusted runs (main pushes and dispatches) read or write the cache; the
-# pull-request workflow never uses it.
 on:
   push:
     branches: [main]
