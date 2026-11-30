@@ -122,10 +122,15 @@ function Add-TestResults {
     $context['slowest_tests'] = @($cases | Sort-Object { [double]$_.time } -Descending | Select-Object -First 10 |
         ForEach-Object { [ordered]@{ name = $_.name; seconds = [double]$_.time; status = $_.status } })
     if (Test-Path -LiteralPath $inventoryPath) {
-        $selected = @((Get-Content -Raw -LiteralPath $inventoryPath | ConvertFrom-Json).tests).Count
-        $context['tests_selected'] = $selected
+        $selected = @(@((Get-Content -Raw -LiteralPath $inventoryPath | ConvertFrom-Json).tests) | ForEach-Object { $_.name })
+        $context['tests_selected'] = $selected.Count
         # CTest omits tests it never started after the stop time.
-        $context['tests_not_started'] = [math]::Max(0, $selected - $cases.Count)
+        $context['tests_not_started'] = [math]::Max(0, $selected.Count - $cases.Count)
+        # Disabled and skipped tests leave CTest's exit code at zero, so a
+        # selected test counts as run only with a pass or fail result.
+        $ran = @{}
+        foreach ($case in $cases) { if ($case.status -in @('run', 'fail')) { $ran[$case.name] = $true } }
+        $context['tests_not_run'] = @($selected | Where-Object { -not $ran.ContainsKey($_) })
     }
 }
 try {
@@ -139,11 +144,16 @@ try {
     Invoke-Phase 'configure' 'cmake' @('-S', $repo, '-B', $build, '-A', 'x64',
         '-DBUILD_TESTING=ON', '-DTESSERA_BUILD_TESTING=ON', "-DTESSERA_BUILD_EXAMPLES=$examplesEnabled",
         '-DTESSERA_BUILD_VULKAN=OFF', '-DTESSERA_BUILD_FONTS=OFF')
-    # Before building: every configured test must belong to exactly one suite.
+    # Before building: every configured test is a registered check of exactly
+    # one suite, and Integration runs every hosted suite.
+    $suiteCheck = Join-Path $PSScriptRoot 'check-ci-suites.ps1'
+    $manifestPath = Join-Path $build "ci-suites/$Configuration.json"
+    Copy-Item -LiteralPath $manifestPath -Destination (Join-Path $artifacts 'suites.json')
     & ctest --test-dir $build -C $Configuration --show-only=json-v1 |
         Set-Content -Encoding utf8 $completeInventoryPath
     if ($LASTEXITCODE -ne 0) { throw 'CTest inventory failed' }
-    $context['suite_tests'] = & (Join-Path $PSScriptRoot 'check-ci-suites.ps1') -InventoryPath $completeInventoryPath
+    $context['suite_tests'] = & $suiteCheck -InventoryPath $completeInventoryPath -ManifestPath $manifestPath `
+        -WorkflowPath (Join-Path $repo '.github/workflows/integration.yml')
     # The Visual Studio generator maps --parallel to MSBuild /m (projects at
     # once); the project sets no /MP, so each compiler process is serial.
     $buildArguments = @('--build', $build, '--config', $Configuration, '--parallel', "$BuildParallelism")
@@ -166,6 +176,8 @@ try {
     & ctest --test-dir $build -C $Configuration --show-only=json-v1 @selection |
         Set-Content -Encoding utf8 $inventoryPath
     if ($LASTEXITCODE -ne 0) { throw 'CTest inventory failed' }
+    # The build produced the program of every selected test.
+    & $suiteCheck -InventoryPath $inventoryPath -ManifestPath $manifestPath -Built | Out-Null
     $testArguments = @('--test-dir', $build, '-C', $Configuration,
         '--output-on-failure', '--no-tests=error', '-j', "$TestParallelism",
         '--output-junit', $junitPath, '--output-log', (Join-Path $artifacts 'ctest.log'))
@@ -174,6 +186,11 @@ try {
         $testArguments += @('--stop-time', $deadline.ToLocalTime().ToString('HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture))
     }
     Invoke-Phase 'test' 'ctest' ($testArguments + $selection)
+    Add-TestResults
+    $notRun = @(if ($context.Contains('tests_not_run')) { $context['tests_not_run'] })
+    if ($notRun) {
+        throw "$($notRun.Count) selected tests passed CTest without running: $($notRun -join ', ')"
+    }
     $context['status'] = 'completed'
 } catch {
     $last = if ($phases.Count -gt 0) { $phases[$phases.Count - 1] } else { $null }

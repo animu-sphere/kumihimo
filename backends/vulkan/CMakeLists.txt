@@ -94,9 +94,9 @@ if(BUILD_TESTING AND TESSERA_BUILD_TESTING)
     target_compile_definitions(tessera_vulkan_tests PRIVATE
         TESSERA_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
         TESSERA_GPU_ARTIFACT_DIR="${CMAKE_CURRENT_BINARY_DIR}/artifacts")
-    add_test(NAME vulkan COMMAND tessera_vulkan_tests)
+    tessera_add_check(vulkan tessera_vulkan_tests fixture vulkan)
     # Parameters structs the manifest step must reject; needs slangc but no device.
-    add_test(NAME vulkan_shader_parameters COMMAND ${CMAKE_COMMAND} "-DSLANGC=${TESSERA_SLANGC}"
+    tessera_add_command_check(vulkan_shader_parameters contract vulkan ${CMAKE_COMMAND} "-DSLANGC=${TESSERA_SLANGC}"
         "-DABI=${TESSERA_VULKAN_SHADER_SOURCE_DIR}" "-DSCRIPT=${TESSERA_VULKAN_CMAKE_DIR}/shader_parameters.cmake"
         "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/shader_parameter_checks"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/render/procedural/invalid/check.cmake")
@@ -114,7 +114,7 @@ if(BUILD_TESTING AND TESSERA_BUILD_TESTING)
         if(WIN32)
             target_link_libraries(tessera_vulkan_tests PRIVATE user32 gdi32)
         endif()
-        add_test(NAME vulkan_ui COMMAND tessera_vulkan_tests --latest-ui)
+        tessera_add_check(vulkan_ui tessera_vulkan_tests fixture vulkan --latest-ui)
         set_tests_properties(vulkan_ui PROPERTIES TIMEOUT 300)
     endif()
     if(MSVC)
@@ -141,7 +141,7 @@ if(WIN32 AND TESSERA_BUILD_EXAMPLES)
         target_compile_options(tessera_vulkan_menu PRIVATE /W4 /permissive-)
     endif()
     if(BUILD_TESTING AND TESSERA_BUILD_TESTING)
-        add_test(NAME vulkan_menu_smoke COMMAND tessera_vulkan_menu --smoke)
+        tessera_add_check(vulkan_menu_smoke tessera_vulkan_menu native vulkan --smoke)
         set_tests_properties(vulkan_menu_smoke PROPERTIES RESOURCE_LOCK native_menu)
     endif()
 endif()

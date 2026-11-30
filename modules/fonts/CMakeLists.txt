@@ -27,7 +27,7 @@ if(TARGET tessera_vulkan_menu)
     target_link_libraries(tessera_vulkan_menu PRIVATE tessera::fonts)
     target_compile_definitions(tessera_vulkan_menu PRIVATE TESSERA_MENU_FONTS=1)
     if(BUILD_TESTING AND TESSERA_BUILD_TESTING)
-        add_test(NAME vulkan_menu_fonts_smoke COMMAND tessera_vulkan_menu --smoke --fonts
+        tessera_add_check(vulkan_menu_fonts_smoke tessera_vulkan_menu native fonts --smoke --fonts
             "${PROJECT_SOURCE_DIR}/tests/fixtures/fonts/NotoSans-Regular.ttf"
             "${PROJECT_SOURCE_DIR}/tests/fixtures/fonts/NotoSansJP-Regular.otf")
         # Native smokes own foreground focus/capture; they must not overlap each other.
@@ -48,7 +48,7 @@ if(BUILD_TESTING AND TESSERA_BUILD_TESTING)
     if(MSVC)
         target_compile_options(tessera_font_shaper_tests PRIVATE /W4 /permissive-)
     endif()
-    add_test(NAME font_shaper COMMAND tessera_font_shaper_tests)
+    tessera_add_check(font_shaper tessera_font_shaper_tests contract fonts)
     add_executable(tessera_font_profile_tests ../../tests/text/font_profile_tests.cpp)
     target_link_libraries(tessera_font_profile_tests PRIVATE tessera::fonts)
     target_compile_definitions(tessera_font_profile_tests PRIVATE
@@ -56,7 +56,7 @@ if(BUILD_TESTING AND TESSERA_BUILD_TESTING)
     if(MSVC)
         target_compile_options(tessera_font_profile_tests PRIVATE /W4 /permissive-)
     endif()
-    add_test(NAME font_profile COMMAND tessera_font_profile_tests)
+    tessera_add_check(font_profile tessera_font_profile_tests contract fonts)
     add_executable(tessera_glyph_raster_tests ../../tests/text/glyph_raster_tests.cpp)
     target_link_libraries(tessera_glyph_raster_tests PRIVATE tessera::fonts)
     target_compile_definitions(tessera_glyph_raster_tests PRIVATE
@@ -66,7 +66,7 @@ if(BUILD_TESTING AND TESSERA_BUILD_TESTING)
     if(MSVC)
         target_compile_options(tessera_glyph_raster_tests PRIVATE /W4 /permissive-)
     endif()
-    add_test(NAME glyph_raster COMMAND tessera_glyph_raster_tests)
+    tessera_add_check(glyph_raster tessera_glyph_raster_tests fixture fonts)
     # The fixed per-face raster policy must override this process default.
     set_tests_properties(glyph_raster PROPERTIES ENVIRONMENT "FREETYPE_PROPERTIES=cff:no-stem-darkening=0")
 endif()

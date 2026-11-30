@@ -47,6 +47,24 @@ try {
         '{"name":"build","status":"failed","seconds":30,"exit_code":1}'))
     Test-Summary 'failed' $failed @{ JobStatus = 'failure' } @('**Failed in build (exit 1).**')
 
+    # Disabled or skipped tests leave CTest's exit code at zero.
+    $notRun = Write-Record 'not-run' ($core.Replace('<status>', 'failed').Replace('<extra>',
+        ',"error":"2 selected tests passed CTest without running: stack, grid
+second line","tests_failed":[],"tests_not_run":["stack","grid"]').Replace('<last>',
+        '{"name":"test","status":"completed","seconds":90,"exit_code":0}'))
+    Test-Summary 'not run' $notRun @{ JobStatus = 'failure' } @(
+        '**Ended with status failed: 2 selected tests passed CTest without running: stack, grid.**',
+        'Selected tests that did not run: stack, grid.', '- second line')
+
+    # The inventory check fails between phases with one problem per line.
+    $inventory = Write-Record 'inventory' ($core.Replace('<status>', 'failed').Replace('<extra>',
+        ',"error":"CI suite inventory check failed for inventory-all.json:
+stray is not in the suite manifest"').Replace('<last>',
+        '{"name":"configure","status":"completed","seconds":5,"exit_code":0}'))
+    Test-Summary 'inventory' $inventory @{ JobStatus = 'failure' } @(
+        '**Ended with status failed: CI suite inventory check failed for inventory-all.json.**',
+        '- stray is not in the suite manifest')
+
     $running = Write-Record 'running' ($core.Replace('<status>', 'running').Replace('<extra>', '').Replace('<last>',
         '{"name":"test","status":"running","started_utc":"2026-11-30T00:50:00Z"}'))
     Test-Summary 'step limit' $running @{ JobStatus = 'failure' } @(
