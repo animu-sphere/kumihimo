@@ -14,7 +14,7 @@ The label is a `Value<std::string>`. The edit state and `TextInputProps::disable
 
 Both inputs require a stable nonempty ID; lowering without one fails with `text_input_id` or `number_input_id`. Reserve the generated IDs:
 
-- **TextInput.** A Column of `<id>-label`, `<id>-value` (presented text) and an unnamed `Selection <anchor>:<caret>` Text. During composition that Text reads `Composition <begin>:<end> caret <caret>` instead.
+- **TextInput.** A Column of `<id>-label` and `<id>-value` (presented text). By default an unnamed Text also shows `Selection <anchor>:<caret>` or `Composition <begin>:<end> caret <caret>`. Set `show_selection_details = false` for a compact field. The same option applies to TextEditor.
 - **NumberInput.** A Row (default gap 6, centered) of `<id>-label`, an `<id>-field` Row that grows and holds the `<id>-value` draft Text, then two 20-unit-wide presentational step parts, `<id>-decrease` (`-`) and `<id>-increase` (`+`). It shows no selection or caret; the host owns any caret presentation.
 
 Other styles, classes and source use `Props`. A malformed or foreign edit state fails at the generated value Text's `text` property, with the caller's source when supplied.

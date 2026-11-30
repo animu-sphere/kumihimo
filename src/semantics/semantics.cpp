@@ -100,6 +100,18 @@ public:
                 role = SemanticRole::status_bar;
             else if (collection == "breadcrumb")
                 role = SemanticRole::breadcrumb;
+            else if (collection == "table")
+                role = SemanticRole::table;
+            else if (collection == "data_grid")
+                role = SemanticRole::data_grid;
+            else if (collection == "table_row")
+                role = SemanticRole::table_row;
+            else if (collection == "column_header")
+                role = SemanticRole::column_header;
+            else if (collection == "cell")
+                role = SemanticRole::cell;
+            else if (collection == "grid_cell")
+                role = SemanticRole::grid_cell;
             else if (collection == "combobox")
                 role = SemanticRole::combobox;
             else if (collection == "listbox")
@@ -155,6 +167,9 @@ public:
                                                            tree_.nodes[inherited].role == SemanticRole::combobox ||
                                                            tree_.nodes[inherited].role == SemanticRole::color_picker ||
                                                            tree_.nodes[inherited].role == SemanticRole::option ||
+                                                           tree_.nodes[inherited].role == SemanticRole::column_header ||
+                                                           tree_.nodes[inherited].role == SemanticRole::cell ||
+                                                           tree_.nodes[inherited].role == SemanticRole::grid_cell ||
                                                            tree_.nodes[inherited].role == SemanticRole::progress_bar ||
                                                            tree_.nodes[inherited].role == SemanticRole::status ||
                                                            tree_.nodes[inherited].role == SemanticRole::alert)))
@@ -265,7 +280,10 @@ Result<SemanticTree> build_semantic_tree(const SemanticInput& input) {
              entry.role == SemanticRole::text_editor || entry.role == SemanticRole::search_input ||
              entry.role == SemanticRole::progress_bar || entry.role == SemanticRole::menu_bar ||
              entry.role == SemanticRole::status || entry.role == SemanticRole::alert ||
-             entry.role == SemanticRole::status_bar || entry.role == SemanticRole::breadcrumb) &&
+             entry.role == SemanticRole::status_bar || entry.role == SemanticRole::breadcrumb ||
+             entry.role == SemanticRole::table || entry.role == SemanticRole::data_grid ||
+             entry.role == SemanticRole::column_header || entry.role == SemanticRole::cell ||
+             entry.role == SemanticRole::grid_cell) &&
             !static_separator && entry.name.empty())
             warnings.push_back({"missing_name",
                                 Severity::warning,

@@ -117,10 +117,11 @@ bool check_control_roles(const UiNode& node, const std::string& path, std::strin
     if (edit && (toggle || other))
         error("edit_role", path + "/properties/edit_role",
               "Do not combine an edit role with a toggle, collection role or another semantic role marker.");
-    if ((edit || role == "combobox" || role == "color_picker") != node.properties.contains(property_names::edit_value))
+    if ((edit || role == "combobox" || role == "color_picker" || detail::table_value_role(role)) !=
+        node.properties.contains(property_names::edit_value))
         error("edit_value", path + "/properties/edit_value",
-              "Give each text input or editor, number or search input, combobox and color picker its presented "
-              "value, and values only to them.");
+              "Give each text input or editor, number or search input, combobox, color picker and table cell "
+              "its value, and values only to them.");
     if (edit && !node.events.contains("activate"))
         error("edit_action", path + "/events/activate",
               "Give each text input or editor, number or search input and editable combobox a registered command.");
@@ -387,11 +388,33 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
         }
         if (node.properties.contains(property_names::collection_role) && !detail::collection_owner_role(role) &&
             !detail::collection_item(role) && role != "toolbar" && role != "combobox" && role != "group" &&
-            role != "color_picker" && role != "menu_bar" && role != "status_bar" && role != "breadcrumb")
+            role != "color_picker" && role != "menu_bar" && role != "status_bar" && role != "breadcrumb" &&
+            !detail::table_owner_role(role) && !detail::table_value_role(role) && role != "table_row" &&
+            role != "column_header")
             error("collection_role", path + "/properties/collection_role",
                   "Choose list, tree, menu, radio_group, tab_list, listbox, toolbar, combobox, group, color_picker, "
-                  "menu_bar, status_bar, breadcrumb, list_item, tree_item, menu_item, radio, tab or option.");
+                  "menu_bar, status_bar, breadcrumb, list_item, tree_item, menu_item, radio, tab, option, table, "
+                  "data_grid, table_row, column_header, cell or grid_cell.");
         const auto parent_role = parent ? detail::collection_role(*parent) : std::string_view{};
+        if ((role == "table_row" && !detail::table_owner_role(parent_role)) ||
+            ((detail::table_value_role(role) || role == "column_header") && parent_role != "table_row"))
+            error("table_parent", path, "Place table rows inside tables or grids and cells inside their rows.");
+        const bool interactive = !node.events.empty() || marked(property_names::focusable);
+        if ((detail::table_owner_role(role) || role == "table_row" || role == "column_header" || role == "cell") &&
+            interactive)
+            error("table_action", path, "Put interactive controls and actions in DataGrid cells.");
+        if (((detail::table_owner_role(parent_role) && role != "table_row") || parent_role == "column_header" ||
+             parent_role == "cell") &&
+            (node.kind != NodeKind::text || interactive))
+            error("table_child", path, "Use table rows and noninteractive Text in tables, and Text in static cells.");
+        if (role == "table_row") {
+            const std::string_view cell_role = parent_role == "data_grid" ? "grid_cell" : "cell";
+            for (const auto& child : node.children) {
+                const auto child_role = detail::collection_role(child);
+                if (child_role != "column_header" && child_role != cell_role)
+                    error("table_child", path, "Use column headers or matching cells directly inside table rows.");
+            }
+        }
         if ((role == "list_item" && parent_role != "list") || (role == "tree_item" && parent_role != "tree") ||
             (role == "menu_item" && parent_role != "menu") || (role == "radio" && parent_role != "radio_group") ||
             (role == "tab" && parent_role != "tab_list") || (role == "option" && parent_role != "listbox"))

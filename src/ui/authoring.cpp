@@ -74,7 +74,7 @@ struct Lowerer {
     static void add_number_input_parts(ElementData& owner, Value<std::string> label, const Value<TextEditState>& draft,
                                        std::optional<Overflow> overflow = {});
     static void add_edit_column_parts(ElementData& owner, Value<std::string> label, const Value<TextEditState>& value,
-                                      TextLines lines);
+                                      TextLines lines, bool show_selection_details);
     static Element presence_part(std::shared_ptr<ElementData> part, const Value<TextEditState>& query, bool when_empty);
     static Element split_pane(Element, Element, float, std::string, SplitPaneProps, FlexDirection);
     static Element tabs(std::string, std::string, std::vector<TabOption>, std::vector<Element>, CollectionProps,
@@ -84,6 +84,7 @@ struct Lowerer {
     static Element scrollbar(bool horizontal, std::string, float, ScrollGeometry, std::string, ScrollbarProps);
     static Element collection(std::string, ChosenKeys, std::vector<TreeItem>, CollectionProps, std::string_view);
     static Element flat_collection(std::string, ChosenKeys, std::vector<ListItem>, CollectionProps, std::string_view);
+    static Element table(std::string, std::vector<TableColumn>, std::vector<DataGridRow>, TableProps, bool);
     static std::shared_ptr<ElementData> collection_row(const std::string& prefix,
                                                        const std::optional<SourceLocation>& source,
                                                        const TreeItem& value, std::size_t depth, bool disabled,
@@ -730,15 +731,17 @@ std::shared_ptr<detail::ElementData> edit_part_text(const Value<TextEditState>& 
 
 // A labelled column of <id>-label, <id>-value and the unnamed selection Text.
 void detail::Lowerer::add_edit_column_parts(ElementData& owner, Value<std::string> label,
-                                            const Value<TextEditState>& value, TextLines lines) {
+                                            const Value<TextEditState>& value, TextLines lines,
+                                            bool show_selection_details) {
     owner.props.style.direction = FlexDirection::column;
     const auto prefix = owner.props.id.value_or("");
     const auto& source = owner.props.source;
     owner.children.push_back(Text(std::move(label), {.id = prefix + "-label", .source = source}));
     owner.children.push_back(
         Element(edit_part_text(value, ElementData::EditPart::value, prefix + "-value", source, lines)));
-    owner.children.push_back(
-        Element(edit_part_text(value, ElementData::EditPart::selection, std::nullopt, source, lines)));
+    if (show_selection_details)
+        owner.children.push_back(
+            Element(edit_part_text(value, ElementData::EditPart::selection, std::nullopt, source, lines)));
 }
 
 void detail::Lowerer::add_number_input_parts(ElementData& owner, Value<std::string> label,
@@ -756,14 +759,16 @@ void detail::Lowerer::add_number_input_parts(ElementData& owner, Value<std::stri
 Element TextInput(Value<std::string> label, Value<TextEditState> value, std::string action, TextInputProps props) {
     auto data = edit_owner("text_input", "TextInput", value, std::move(action), std::move(props.node),
                            std::move(props.disabled));
-    detail::Lowerer::add_edit_column_parts(*data, std::move(label), value, TextLines::single);
+    detail::Lowerer::add_edit_column_parts(*data, std::move(label), value, TextLines::single,
+                                           props.show_selection_details);
     return Element(std::move(data));
 }
 
 Element TextEditor(Value<std::string> label, Value<TextEditState> value, std::string action, TextEditorProps props) {
     auto data = edit_owner("text_editor", "TextEditor", value, std::move(action), std::move(props.node),
                            std::move(props.disabled));
-    detail::Lowerer::add_edit_column_parts(*data, std::move(label), value, TextLines::multiple);
+    detail::Lowerer::add_edit_column_parts(*data, std::move(label), value, TextLines::multiple,
+                                           props.show_selection_details);
     return Element(std::move(data));
 }
 
@@ -1678,6 +1683,127 @@ Element Grid(std::vector<Element> children, Props props) {
     data->props = std::move(props);
     data->children = std::move(children);
     return Element(std::move(data));
+}
+
+std::string table_cell_id(std::string_view table, std::string_view row, std::string_view column) {
+    return std::string(table) + "-cell-" + std::to_string(row.size()) + "-" + std::string(row) + "-" +
+           std::string(column);
+}
+
+Element detail::Lowerer::table(std::string label, std::vector<TableColumn> columns, std::vector<DataGridRow> rows,
+                               TableProps props, bool editable) {
+    auto owner = std::make_shared<ElementData>();
+    owner->props = std::move(props.node);
+    const auto prefix = owner->props.id.value_or("");
+    const auto& source = owner->props.source;
+    const auto error = [&](const char* code, const char* message) {
+        owner->diagnostics.push_back({code, Severity::error, {}, message});
+    };
+    if (prefix.empty()) error("table_id", "Give the table a stable nonempty author ID.");
+    if (label.empty()) error("table_label", "Give the table a nonempty label.");
+    if (columns.empty() || columns.size() > max_grid_tracks)
+        error("table_columns", "Give the table between 1 and 256 columns.");
+    if (!owner->diagnostics.empty()) return Element(std::move(owner));
+    // Count the owner, title and every row with its cell Boxes and Text nodes. The document
+    // limit also covers the surrounding tree and any extra descendants supplied as editors.
+    if (rows.size() >= (max_document_nodes - 2) / (1 + 2 * columns.size())) {
+        error("table_limit", "Keep the table within document node limits.");
+        return Element(std::move(owner));
+    }
+    std::set<std::string> column_keys;
+    std::vector<GridTrack> widths;
+    for (const auto& column : columns) {
+        if (column.key.empty() || !column_keys.insert(column.key).second)
+            error("table_column_key", "Give each table column a unique nonempty key.");
+        if (column.label.empty()) error("table_column_label", "Give each table column a nonempty label.");
+        if (column.width.kind != GridTrack::Kind::points && column.width.kind != GridTrack::Kind::fraction)
+            error("table_column_width", "Use point or fractional widths for table columns.");
+        widths.push_back(column.width);
+    }
+    std::set<std::string> row_keys;
+    for (const auto& row : rows) {
+        if (row.key.empty() || !row_keys.insert(row.key).second)
+            error("table_row_key", "Give each table row a unique nonempty key.");
+        if (row.cells.size() != columns.size())
+            error("table_cell_count", "Supply one cell for every table column, in column order.");
+        for (const auto& cell : row.cells)
+            if (cell.editor && !cell.activate.empty())
+                error("table_cell_action", "Put an edited cell's actions on its editor.");
+    }
+    if (!owner->diagnostics.empty()) return Element(std::move(owner));
+
+    if (!props.header.background) props.header.background = Color{.9f, .92f, .95f, 1};
+    const auto make_cell = [&](std::string id, StyleDeclarations style) {
+        auto cell = std::make_shared<ElementData>();
+        if (!style.padding) style.padding = Edges{4, 8, 4, 8};
+        if (!style.min_height) style.min_height = 30.f;
+        if (!style.justify) style.justify = Justify::center;
+        if (!style.overflow) style.overflow = Overflow::clip;
+        cell->props = {.id = std::move(id), .style = std::move(style), .source = source};
+        return cell;
+    };
+    const auto make_row = [&](std::string id) {
+        auto row = std::make_shared<ElementData>();
+        row->props = {.id = std::move(id),
+                      .style = {.display = Display::grid,
+                                .shrink = 0.f,
+                                .grid_columns = widths,
+                                .grid_rows = std::vector<GridTrack>(1)},
+                      .source = source};
+        row->properties["collection_role"] = std::string("table_row");
+        return row;
+    };
+    if (owner->props.style.display != Display::none) owner->props.style.display = Display::flex;
+    owner->props.style.direction = FlexDirection::column;
+    owner->props.style.overflow = Overflow::scroll;
+    owner->props.style.align = Align::stretch;
+    owner->properties["collection_role"] = std::string(editable ? "data_grid" : "table");
+    owner->properties["labelled_by"] = NodeReference{prefix + "-title"};
+    owner->children.push_back(
+        Text(std::move(label), {.id = prefix + "-title", .style = {.display = Display::none}, .source = source}));
+    auto header = make_row(prefix + "-header");
+    for (const auto& column : columns) {
+        auto cell = make_cell(prefix + "-column-" + column.key, props.header);
+        cell->properties["collection_role"] = std::string("column_header");
+        cell->children.push_back(Text(column.label, {.source = source}));
+        header->children.push_back(Element(std::move(cell)));
+    }
+    owner->children.push_back(Element(std::move(header)));
+    for (auto& record : rows) {
+        auto row = make_row(prefix + "-row-" + record.key);
+        for (std::size_t i = 0; i < columns.size(); ++i) {
+            const auto& column = columns[i];
+            auto& value = record.cells[i];
+            auto cell = make_cell(table_cell_id(prefix, record.key, column.key), props.cell);
+            cell->properties["collection_role"] = std::string(editable ? "grid_cell" : "cell");
+            cell->properties["labelled_by"] = NodeReference{prefix + "-column-" + column.key};
+            cell->properties["edit_value"] = value.text;
+            if (!value.activate.empty()) cell->action = std::move(value.activate);
+            if (value.editor)
+                cell->children.push_back(std::move(*value.editor));
+            else
+                cell->children.push_back(Text(std::move(value.text), {.source = source}));
+            row->children.push_back(Element(std::move(cell)));
+        }
+        owner->children.push_back(Element(std::move(row)));
+    }
+    return Element(std::move(owner));
+}
+
+Element Table(std::string label, std::vector<TableColumn> columns, std::vector<TableRow> rows, TableProps props) {
+    std::vector<DataGridRow> display;
+    display.reserve(rows.size());
+    for (auto& row : rows) {
+        std::vector<DataGridCell> cells;
+        cells.reserve(row.cells.size());
+        for (auto& text : row.cells) cells.push_back({std::move(text)});
+        display.push_back({std::move(row.key), std::move(cells)});
+    }
+    return detail::Lowerer::table(std::move(label), std::move(columns), std::move(display), std::move(props), false);
+}
+
+Element DataGrid(std::string label, std::vector<TableColumn> columns, std::vector<DataGridRow> rows, TableProps props) {
+    return detail::Lowerer::table(std::move(label), std::move(columns), std::move(rows), std::move(props), true);
 }
 
 Element PropertyGrid(std::vector<InspectorRow> rows, PropertyGridProps props) {

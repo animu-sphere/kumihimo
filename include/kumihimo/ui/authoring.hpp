@@ -59,6 +59,8 @@ using SwitchProps = CheckboxProps;
 struct TextInputProps {
     Props node;
     Value<bool> disabled = false;
+    // TextInput and TextEditor can omit the textual selection and composition details.
+    bool show_selection_details = true;
 };
 using NumberInputProps = TextInputProps;
 using TextEditorProps = TextInputProps;
@@ -537,6 +539,39 @@ Element Column(std::vector<Element> children, Props = {});
 Element Stack(std::vector<Element> children, Props = {});
 // Row-major children, one per explicit cell; no implicit tracks or spanning.
 Element Grid(std::vector<Element> children, Props = {});
+
+struct TableColumn {
+    std::string key;
+    std::string label;
+    GridTrack width = GridTrack::fraction();
+};
+struct TableRow {
+    std::string key;
+    std::vector<std::string> cells;
+};
+struct DataGridCell {
+    std::string text;
+    std::string activate;          // Makes the displayed cell focusable and requests a host command.
+    std::optional<Element> editor; // Replaces the displayed Text with an ordinary control; omit activate.
+};
+struct DataGridRow {
+    std::string key;
+    std::vector<DataGridCell> cells;
+};
+struct TableProps {
+    Props node; // Stable ID required. Its width sizes all columns and its height constrains scrolling.
+    StyleDeclarations header;
+    StyleDeclarations cell;
+};
+// A labelled, scrollable table. Each row supplies one cell per column in column order.
+// Use point or fractional column widths so every row uses the same tracks.
+Element Table(std::string label, std::vector<TableColumn>, std::vector<TableRow>, TableProps = {});
+// A table with interactive cells. The host owns values, command execution and editor lifetime.
+// Static, actionable and edited cells all keep the same address and semantic value.
+Element DataGrid(std::string label, std::vector<TableColumn>, std::vector<DataGridRow>, TableProps = {});
+// Stable author ID of a cell in either widget, including after reordering.
+std::string table_cell_id(std::string_view table, std::string_view row, std::string_view column);
+
 // One property row of a PropertyGrid: a caption in the caption column and a control in the control
 // column, or one wide element spanning both.
 class InspectorRow final {

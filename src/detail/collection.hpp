@@ -21,6 +21,9 @@ inline bool collection_owner_role(std::string_view role) {
            role == "listbox";
 }
 
+inline bool table_owner_role(std::string_view role) { return role == "table" || role == "data_grid"; }
+inline bool table_value_role(std::string_view role) { return role == "cell" || role == "grid_cell"; }
+
 // Items whose group is one sequential focus stop and whose movement requests selection.
 inline bool roving_item(std::string_view role) { return role == "radio" || role == "tab"; }
 
