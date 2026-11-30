@@ -9,6 +9,12 @@ param(
     # x64 (import-msvc-environment.ps1) and configures a single-configuration
     # Ninja build of -Configuration with cl.
     [ValidateSet('visual-studio', 'ninja')][string]$Generator = 'visual-studio',
+    # sccache compiles through the sccache launcher ($env:SCCACHE_PATH, else
+    # sccache on PATH) with debug information embedded in each object (/Z7),
+    # which sccache needs, and records the cache statistics of the build.
+    # Only Ninja honours a compiler launcher, so sccache needs -Generator ninja.
+    # A build directory keeps the cache setting it was configured with.
+    [ValidateSet('none', 'sccache')][string]$CompilerCache = 'none',
     [ValidateRange(1, 64)][int]$BuildParallelism = 2,
     [ValidateRange(1, 64)][int]$TestParallelism = 2,
     # representative leaves out the checks registered as extended
@@ -66,6 +72,7 @@ try { $processor = "$(@(Get-CimInstance Win32_Processor -ErrorAction Stop)[0].Na
 $context = [ordered]@{
     configuration = $Configuration; suite = $Suite; coverage = $Coverage; reused_build = $reused
     generator = $Generator
+    compiler_cache = [ordered]@{ tool = $CompilerCache }
     examples_enabled = $examplesEnabled
     build_parallelism = $BuildParallelism; test_parallelism = $TestParallelism
     time_limit_minutes = $TimeLimitMinutes
@@ -143,6 +150,47 @@ function Add-TestResults {
         $context['tests_not_run'] = @($selected | Where-Object { -not $ran.ContainsKey($_) })
     }
 }
+function Get-JsonValue($Object, [string]$Name) {
+    if ($null -eq $Object) { return $null }
+    $property = $Object.PSObject.Properties[$Name]
+    if ($property) { return $property.Value }
+    return $null
+}
+# sccache counts per language, such as {"C/C++": 412}.
+function Get-CountSum($Counts) {
+    $sum = [int64]0
+    if ($Counts) { foreach ($property in $Counts.PSObject.Properties) { $sum += [int64]$property.Value } }
+    return $sum
+}
+# The build's statistics from the sccache server, zeroed before the build. A
+# cache that cannot be read or written counts as a miss and the compiler runs
+# as usual, so cache errors are recorded rather than failing the run.
+function Add-CompilerCacheStatistics([string]$Sccache) {
+    $cache = $context['compiler_cache']
+    try {
+        $text = & $Sccache --show-stats --stats-format json | Out-String
+        if ($LASTEXITCODE -ne 0) { throw "sccache --show-stats exited with $LASTEXITCODE" }
+        $report = $text | ConvertFrom-Json
+        $stats = Get-JsonValue $report 'stats'
+        $hits = Get-CountSum (Get-JsonValue (Get-JsonValue $stats 'cache_hits') 'counts')
+        $misses = Get-CountSum (Get-JsonValue (Get-JsonValue $stats 'cache_misses') 'counts')
+        $errors = (Get-CountSum (Get-JsonValue (Get-JsonValue $stats 'cache_errors') 'counts')) +
+            [int64](Get-JsonValue $stats 'cache_read_errors') + [int64](Get-JsonValue $stats 'cache_write_errors') +
+            [int64](Get-JsonValue $stats 'cache_timeouts')
+        $cache['location'] = Get-JsonValue $report 'cache_location'
+        $cache['mode'] = Get-JsonValue $report 'effective_cache_mode'
+        $cache['compile_requests'] = [int64](Get-JsonValue $stats 'compile_requests')
+        $cache['hits'] = $hits
+        $cache['misses'] = $misses
+        $cache['hit_rate_percent'] = if ($hits + $misses -gt 0) { [math]::Round(100.0 * $hits / ($hits + $misses), 1) } else { $null }
+        $cache['not_cacheable'] = [int64](Get-JsonValue $stats 'requests_not_cacheable')
+        $cache['not_cacheable_reasons'] = Get-JsonValue $stats 'not_cached'
+        $cache['cache_errors'] = $errors
+        $cache['cache_writes'] = [int64](Get-JsonValue $stats 'cache_writes')
+    } catch {
+        $cache['statistics_error'] = "$_"
+    }
+}
 try {
     Get-Command cmake, ctest -ErrorAction Stop | Out-Null
     $context['cmake_version'] = @(& cmake --version)[0]
@@ -158,14 +206,66 @@ try {
         # An explicit cl, so another compiler earlier on PATH is never chosen.
         $generatorArguments = @('-G', 'Ninja', "-DCMAKE_BUILD_TYPE=$Configuration", '-DCMAKE_CXX_COMPILER=cl')
     }
-    Invoke-Phase 'configure' 'cmake' (@('-S', $repo, '-B', $build) + $generatorArguments + @(
+    function Get-CacheEntry([string]$Name) {
+        $path = Join-Path $build 'CMakeCache.txt'
+        if (-not (Test-Path -LiteralPath $path)) { return $null }
+        $line = Get-Content -LiteralPath $path | Where-Object { $_ -match "^$([regex]::Escape($Name)):[A-Z]+=" } | Select-Object -First 1
+        if ($line) { return $line.Substring($line.IndexOf('=') + 1) }
+        return $null
+    }
+    $sccache = $null
+    if ($CompilerCache -eq 'sccache') {
+        if ($Generator -ne 'ninja') {
+            throw '-CompilerCache sccache needs -Generator ninja: the Visual Studio generator ignores compiler launchers'
+        }
+        $sccache = $env:SCCACHE_PATH
+        if (-not $sccache) {
+            $sccache = Get-Command sccache -CommandType Application -ErrorAction SilentlyContinue |
+                Select-Object -First 1 -ExpandProperty Source
+        }
+        if (-not $sccache -or -not (Test-Path -LiteralPath $sccache -PathType Leaf)) {
+            throw 'sccache was not found: set SCCACHE_PATH to sccache.exe or put it on PATH'
+        }
+        $sccache = [IO.Path]::GetFullPath($sccache)
+        $context['compiler_cache']['path'] = $sccache
+        $context['compiler_cache']['version'] = "$(& $sccache --version)".Trim()
+        # The GitHub Actions cache backend keeps entries of different
+        # namespaces apart, so a fresh namespace measures a cold cache.
+        if ($env:SCCACHE_GHA_ENABLED -eq 'true') {
+            $context['compiler_cache']['backend'] = 'github-actions'
+            $context['compiler_cache']['namespace'] = $env:SCCACHE_GHA_VERSION
+        }
+    }
+    # Flags cached by the first configure, such as the Debug /Zi that the
+    # embedded debug information replaces, survive a later configure, so a
+    # build directory never switches between cached and uncached builds.
+    if ($reused) {
+        $previousLauncher = Get-CacheEntry 'CMAKE_CXX_COMPILER_LAUNCHER'
+        if ([bool]$previousLauncher -ne [bool]$sccache) {
+            throw "$build was configured with compiler launcher '$previousLauncher'; use a fresh build directory for -CompilerCache $CompilerCache"
+        }
+    }
+    $cacheArguments = @()
+    if ($sccache) {
+        # CMP0141 NEW moves the debug information format out of the cached
+        # flags; Release builds carry no debug information either way.
+        $cacheArguments = @("-DCMAKE_CXX_COMPILER_LAUNCHER=$($sccache.Replace('\', '/'))",
+            '-DCMAKE_POLICY_DEFAULT_CMP0141=NEW',
+            '-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>')
+    }
+    Invoke-Phase 'configure' 'cmake' (@('-S', $repo, '-B', $build) + $generatorArguments + $cacheArguments + @(
         '-DBUILD_TESTING=ON', '-DTESSERA_BUILD_TESTING=ON', "-DTESSERA_BUILD_EXAMPLES=$examplesEnabled",
         '-DTESSERA_BUILD_VULKAN=OFF', '-DTESSERA_BUILD_FONTS=OFF'))
     # The generator CMake used, with the compiler it found.
-    $cache = Get-Content -LiteralPath (Join-Path $build 'CMakeCache.txt')
     foreach ($entry in @(@('cmake_generator', 'CMAKE_GENERATOR'), @('cxx_compiler', 'CMAKE_CXX_COMPILER'))) {
-        $line = $cache | Where-Object { $_ -match "^$($entry[1]):[A-Z]+=" } | Select-Object -First 1
-        if ($line) { $context[$entry[0]] = $line.Substring($line.IndexOf('=') + 1) }
+        $value = Get-CacheEntry $entry[1]
+        if ($value) { $context[$entry[0]] = $value }
+    }
+    # CMake takes a launcher from the environment variable of the same name
+    # on the first configure; a run without the cache must not use one.
+    $launcher = Get-CacheEntry 'CMAKE_CXX_COMPILER_LAUNCHER'
+    if ($launcher -and -not $sccache) {
+        throw "CMake configured the compiler launcher '$launcher', probably from the CMAKE_CXX_COMPILER_LAUNCHER environment variable; clear it or pass -CompilerCache sccache"
     }
     # Before building: every configured test is a registered check of exactly
     # one suite, and Integration runs every hosted suite.
@@ -188,7 +288,26 @@ try {
         # Reusable MSBuild workers must not outlive the build.
         $buildArguments += @('--', '/nodeReuse:false')
     }
-    Invoke-Phase 'build' 'cmake' $buildArguments
+    if ($sccache) {
+        # Starts the server when none runs, so configure's compiler checks
+        # stay out of the build's statistics.
+        # A server that cannot start leaves the statistics missing, not the
+        # build failing; SCCACHE_IGNORE_SERVER_IO_ERROR=1 then compiles locally.
+        try {
+            & $sccache --zero-stats 2>&1 | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "sccache --zero-stats exited with $LASTEXITCODE" }
+        } catch {
+            $context['compiler_cache']['statistics_error'] = "$_"
+        }
+    }
+    try {
+        Invoke-Phase 'build' 'cmake' $buildArguments
+    } finally {
+        if ($sccache) {
+            Add-CompilerCacheStatistics $sccache
+            Write-Phases
+        }
+    }
     # Independent suites select their suite_<name> label; legacy suites retain
     # their kind-label selections. Imports build isolated hosts serially;
     # integration leaves them to its consumer matrix. FetchContent is manual only.

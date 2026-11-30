@@ -6,7 +6,12 @@ name: Integration
 # workflow (release.yml) call this workflow with full Debug coverage.
 # Every run uses the Visual Studio generator unless dispatched with
 # generator: ninja, which builds the same suites and consumers with Ninja + MSVC
-# for comparison on the same revision.
+# for comparison on the same revision. compiler_cache: sccache additionally
+# compiles a Ninja run through sccache with the GitHub Actions cache backend;
+# a new compiler_cache_namespace starts from an empty cache, so a first
+# dispatch in it measures a cold cache and a repeat a warm one. Only these
+# trusted runs (main pushes and dispatches) read or write the cache; the
+# pull-request workflow never uses it.
 on:
   push:
     branches: [main]
@@ -36,6 +41,15 @@ on:
         type: choice
         options: [visual-studio, ninja]
         default: visual-studio
+      compiler_cache:
+        description: Compiler cache for Ninja builds (sccache needs generator ninja)
+        type: choice
+        options: [none, sccache]
+        default: none
+      compiler_cache_namespace:
+        description: sccache namespace; a new one starts from an empty cache
+        type: string
+        default: v1
   workflow_call:
     inputs:
       build_parallelism:
@@ -55,6 +69,13 @@ on:
         description: visual-studio or ninja (Ninja with MSVC)
         type: string
         default: visual-studio
+      compiler_cache:
+        description: none or sccache (with generator ninja)
+        type: string
+        default: none
+      compiler_cache_namespace:
+        type: string
+        default: v1
 
 permissions:
   contents: read
@@ -63,7 +84,7 @@ permissions:
 # comparison; pushes keep cancelling superseded runs. A calling workflow's name
 # keeps its runs apart from main pushes.
 concurrency:
-  group: integration-${{ github.workflow }}-${{ github.ref }}-${{ inputs.build_parallelism }}-${{ inputs.test_parallelism }}-${{ inputs.debug_coverage }}-${{ inputs.debug_only }}-${{ inputs.generator }}
+  group: integration-${{ github.workflow }}-${{ github.ref }}-${{ inputs.build_parallelism }}-${{ inputs.test_parallelism }}-${{ inputs.debug_coverage }}-${{ inputs.debug_only }}-${{ inputs.generator }}-${{ inputs.compiler_cache }}-${{ inputs.compiler_cache_namespace }}
   cancel-in-progress: true
 
 env:
@@ -71,6 +92,12 @@ env:
   TEST_PARALLELISM: ${{ inputs.test_parallelism || '4' }}
   DEBUG_COVERAGE: ${{ inputs.debug_coverage || 'representative' }}
   GENERATOR: ${{ inputs.generator || 'visual-studio' }}
+  COMPILER_CACHE: ${{ inputs.compiler_cache || 'none' }}
+  # Read by sccache only; the setup step exports the cache service token.
+  SCCACHE_GHA_ENABLED: ${{ inputs.compiler_cache == 'sccache' && 'true' || 'false' }}
+  SCCACHE_GHA_VERSION: tessera-${{ inputs.compiler_cache_namespace || 'v1' }}
+  # A cache server that cannot be reached falls back to compiling locally.
+  SCCACHE_IGNORE_SERVER_IO_ERROR: '1'
 
 defaults:
   run:
@@ -96,6 +123,15 @@ jobs:
         run: |
           "JOB_STARTED_UTC=$([datetime]::UtcNow.ToString('o'))" >> $env:GITHUB_ENV
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up sccache
+        id: sccache
+        if: env.COMPILER_CACHE == 'sccache'
+        # Without sccache the job builds uncached and says so.
+        continue-on-error: true
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.20.1
+          disable_annotations: true
       - name: Check documentation and CI selection
         if: matrix.suite == 'core'
         run: |
@@ -114,11 +150,17 @@ jobs:
         env:
           SUITE: ${{ matrix.suite }}
           CONFIG: ${{ matrix.config }}
+          SCCACHE_SETUP: ${{ steps.sccache.outcome }}
         run: |
           # Release always runs every check; Debug follows the requested coverage.
           $coverage = if ($env:CONFIG -eq 'Debug') { $env:DEBUG_COVERAGE } else { 'full' }
+          $cache = $env:COMPILER_CACHE
+          if ($cache -eq 'sccache' -and $env:SCCACHE_SETUP -ne 'success') {
+            Write-Output '::warning::sccache setup failed; building without the compiler cache'
+            $cache = 'none'
+          }
           ./scripts/measure-core-ci.ps1 -BuildDirectory build -Configuration $env:CONFIG -Suite $env:SUITE `
-            -Generator $env:GENERATOR -Coverage $coverage -BuildParallelism $env:BUILD_PARALLELISM -TestParallelism $env:TEST_PARALLELISM -TimeLimitMinutes 40
+            -Generator $env:GENERATOR -CompilerCache $cache -Coverage $coverage -BuildParallelism $env:BUILD_PARALLELISM -TestParallelism $env:TEST_PARALLELISM -TimeLimitMinutes 40
       - name: Summarize phases
         if: always()
         env:
@@ -128,7 +170,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: integration-${{ matrix.suite }}-windows-x64-${{ matrix.config }}-${{ env.GENERATOR }}
+          name: integration-${{ matrix.suite }}-windows-x64-${{ matrix.config }}-${{ env.GENERATOR }}${{ env.COMPILER_CACHE == 'sccache' && '-sccache' || '' }}
           if-no-files-found: warn
           path: |
             build/ci-*/**
@@ -153,12 +195,22 @@ jobs:
         run: |
           "JOB_STARTED_UTC=$([datetime]::UtcNow.ToString('o'))" >> $env:GITHUB_ENV
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up sccache
+        id: sccache
+        if: env.COMPILER_CACHE == 'sccache'
+        # Without sccache the job builds uncached and says so.
+        continue-on-error: true
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.20.1
+          disable_annotations: true
       - name: Configure, build and test ${{ matrix.consumer }}
         # Each driver phase stops itself after eight minutes.
         timeout-minutes: 26
         env:
           CONSUMER: ${{ matrix.consumer }}
           CONFIG: ${{ matrix.config }}
+          SCCACHE_SETUP: ${{ steps.sccache.outcome }}
         run: |
           # Ninja needs the MSVC environment and an explicit compiler; the
           # Visual Studio generator finds both itself and takes the platform.
@@ -166,6 +218,15 @@ jobs:
           if ($env:GENERATOR -eq 'ninja') {
             ./scripts/import-msvc-environment.ps1 | Format-List
             $generator = @('-DGENERATOR=Ninja', '-DCXX_COMPILER=cl')
+            if ($env:COMPILER_CACHE -eq 'sccache') {
+              if ($env:SCCACHE_SETUP -eq 'success') {
+                $generator += "-DCOMPILER_LAUNCHER=$($env:SCCACHE_PATH.Replace('\', '/'))"
+              } else {
+                Write-Output '::warning::sccache setup failed; building without the compiler cache'
+              }
+            }
+          } elseif ($env:COMPILER_CACHE -ne 'none') {
+            throw 'compiler_cache needs generator: ninja; the Visual Studio generator ignores compiler launchers'
           }
           cmake "-DCONSUMER=$env:CONSUMER" "-DCONFIG=$env:CONFIG" @generator "-DPARALLEL=$env:BUILD_PARALLELISM" `
             -DCONSUMER_ROOT=build/source-consumers -P tests/cmake/run-consumer.cmake
@@ -179,7 +240,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: integration-consumer-${{ matrix.consumer }}-windows-x64-${{ matrix.config }}-${{ env.GENERATOR }}
+          name: integration-consumer-${{ matrix.consumer }}-windows-x64-${{ matrix.config }}-${{ env.GENERATOR }}${{ env.COMPILER_CACHE == 'sccache' && '-sccache' || '' }}
           if-no-files-found: warn
           path: |
             build/source-consumers/**/phases.json

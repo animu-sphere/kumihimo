@@ -16,10 +16,13 @@ function Write-Record([string]$Name, [string]$Json) {
     Set-Content -Encoding utf8 -LiteralPath (Join-Path $directory 'phases.json') -Value $Json
     return (Join-Path $directory 'phases.json')
 }
-function Test-Summary([string]$Case, [string]$File, [hashtable]$Arguments, [string[]]$Expected) {
+function Test-Summary([string]$Case, [string]$File, [hashtable]$Arguments, [string[]]$Expected, [string[]]$Absent = @()) {
     $text = (& $summarize -Path $File -SummaryPath '' -Now $now @Arguments) -join "`n"
     foreach ($fragment in $Expected) {
         if (-not $text.Contains($fragment)) { $failures.Add("${Case}: missing '$fragment' in:`n$text") }
+    }
+    foreach ($fragment in $Absent) {
+        if ($text.Contains($fragment)) { $failures.Add("${Case}: unexpected '$fragment' in:`n$text") }
     }
 }
 
@@ -48,6 +51,20 @@ try {
         ',"generator":"ninja","cmake_generator":"Ninja","msvc_environment":{"source":"vcvarsall","tools_version":"14.51.36231"}').Replace('<last>',
         '{"name":"test","status":"completed","seconds":300,"exit_code":0}'))
     Test-Summary 'ninja' $ninja @{ JobStatus = 'success' } @('Generator: Ninja; MSVC 14.51.36231 environment from vcvarsall.')
+    $uncached = Write-Record 'uncached' ($core.Replace('<status>', 'completed').Replace('<extra>',
+        ',"compiler_cache":{"tool":"none"}').Replace('<last>', '{"name":"test","status":"completed","seconds":300,"exit_code":0}'))
+    Test-Summary 'no compiler cache' $uncached @{ JobStatus = 'success' } @('**Completed.**') @('Compiler cache')
+    $sccache = Write-Record 'sccache' ($core.Replace('<status>', 'completed').Replace('<extra>',
+        ',"compiler_cache":{"tool":"sccache","version":"sccache 0.20.1","backend":"github-actions","namespace":"tessera-v1",
+          "location":"GHA, name: tessera-v1","hits":380,"misses":20,"hit_rate_percent":95,"not_cacheable":3,"cache_errors":0}').Replace('<last>',
+        '{"name":"build","status":"completed","seconds":90,"exit_code":0}'))
+    Test-Summary 'sccache' $sccache @{ JobStatus = 'success' } @(
+        'Compiler cache: sccache 0.20.1 (github-actions tessera-v1); 380 of 400 cacheable compilations hit (95 %), 3 not cacheable, 0 cache errors.')
+    $unavailable = Write-Record 'sccache-unavailable' ($core.Replace('<status>', 'completed').Replace('<extra>',
+        ',"compiler_cache":{"tool":"sccache","version":"sccache 0.20.1","statistics_error":"sccache --show-stats exited with 2"}').Replace('<last>',
+        '{"name":"build","status":"completed","seconds":400,"exit_code":0}'))
+    Test-Summary 'sccache without statistics' $unavailable @{ JobStatus = 'success' } @(
+        'Compiler cache: sccache 0.20.1; statistics unavailable: sccache --show-stats exited with 2.')
     $requested = Write-Record 'requested-generator' ($core.Replace('<status>', 'failed').Replace('<extra>', ',"generator":"visual-studio"').Replace('<last>',
         '{"name":"configure","status":"failed","seconds":3,"exit_code":1}'))
     Test-Summary 'requested generator' $requested @{ JobStatus = 'failure' } @('Generator: visual-studio.')
@@ -96,6 +113,13 @@ stray is not in the suite manifest"').Replace('<last>',
       {"name":"build","status":"failed","seconds":120,"result":"1"}]}'
     Test-Summary 'consumer' $consumer @{ JobStatus = 'failure' } @('### Consumer first-app / Release',
         'build parallelism: 4.', '**Failed in build (exit 1).**')
+    $cachedConsumer = Write-Record 'cached-consumer' '{"consumer":"core","mode":"add_subdirectory","configuration":"Debug",
+      "vulkan":false,"generator":"Ninja","build_parallelism":4,
+      "compiler_cache":{"tool":"sccache","version":"sccache 0.20.1","location":"Local disk: \"C:\\cache\"","hits":0,"misses":66,
+        "hit_rate_percent":0.0,"not_cacheable":0,"cache_errors":1},"build":"b","phases":[
+      {"name":"build","status":"completed","seconds":40,"result":"0"}]}'
+    Test-Summary 'cached consumer' $cachedConsumer @{ JobStatus = 'success' } @(
+        'Compiler cache: sccache 0.20.1 (Local disk: "C:\cache"); 0 of 66 cacheable compilations hit (0 %), 0 not cacheable, 1 cache errors.')
 
     $empty = Join-Path $root 'empty'
     New-Item -ItemType Directory -Force -Path $empty | Out-Null

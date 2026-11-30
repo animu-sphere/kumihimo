@@ -17,7 +17,7 @@ Missing evidence means unvalidated, not failed. Capabilities without a row have 
 
 | Configuration | Validated scope and limits |
 | --- | --- |
-| Core | Windows x64/MSVC Debug/Release, including widget owner checks and four independent add_subdirectory imports; no external runtime dependencies. Hosted CI uses the Visual Studio generator; Ninja + MSVC passed the same checks locally ([comparison](#local-generator-comparison-2026-11-30)) |
+| Core | Windows x64/MSVC Debug/Release, including widget owner checks and four independent add_subdirectory imports; no external runtime dependencies. Hosted CI uses the Visual Studio generator; Ninja + MSVC passed the same checks locally ([comparison](#local-generator-comparison-2026-11-30)), also when compiled through sccache ([measurement](#local-compiler-cache-measurement-2026-11-30)) |
 | Vulkan | One Windows x64 RTX A5000 configuration, offscreen fixtures and Win32 menu smokes; no hosted GPU CI or other-driver/platform claim |
 | Fonts | HarfBuzz 10.2.0 / FreeType 2.13.3, vcpkg classic `x64-windows`, committed Noto fixtures; other acquisitions/triplets unvalidated |
 | Native input | Win32 menu: one mouse, USB DualSense and original Bluetooth Joy-Con L/R pair; Settings host uses injected window-message smokes |
@@ -169,3 +169,23 @@ One local sample per row of [measure-core-ci](../../scripts/measure-core-ci.ps1)
 - The Debug test phase also took less time after the Ninja build. The cause is unmeasured, and one sample on an otherwise idle desktop does not separate it from run-to-run variation.
 - The four source consumers passed through the [driver](../../tests/cmake/run-consumer.cmake) with Ninja in Debug and Release, each a separate configure, build and test of 23-61 s.
 - Hosted runners have 4 logical processors and differ in processor between runs ([above](#hosted-ci-parallelism-2026-11-30)), so these local times do not predict hosted ones. [Current work](../roadmap/current.md#ci-and-build-throughput) compares the generators by Integration dispatch before changing the CI default.
+
+## Local compiler cache measurement (2026-11-30)
+
+One local sample per row of [measure-core-ci](../../scripts/measure-core-ci.ps1) `-Suite integration -Generator ninja -Coverage representative`, build parallelism 4 and test parallelism 4, on the `codex/ci-sccache` changes over revision `f0af332`, using the same machine and tools as the [generator comparison](#local-generator-comparison-2026-11-30) and sccache 0.20.1 with a local disk cache. Each run used a fresh build directory. *Cold* runs started from an empty cache directory and *warm* runs from the cache the cold run had filled. Seconds are phase times from `phases.json`; hits are out of the build's cacheable compilations.
+
+| Configuration | Compiler cache | Checks run | Build | Hits | Test |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Debug | None (`/Zi`) | 163 of 163 | 106.0 | | 272.1 |
+| Debug | sccache, cold (`/Z7`) | 163 of 163 | 126.3 | 0 of 185 | 301.7 |
+| Debug | sccache, warm (`/Z7`) | 163 of 163 | 22.2 | 185 of 185 | 313.2 |
+| Release | None | 163 of 163 | 127.5 | | 28.5 |
+| Release | sccache, cold | 163 of 163 | 138.5 | 0 of 185 | 29.0 |
+| Release | sccache, warm | 163 of 163 | 7.8 | 185 of 185 | 28.0 |
+
+- Every check passed in every run, including the Debug builds with embedded debug information. sccache reported no uncacheable compilation and no cache error.
+- A warm cache cut the build to 21 % of the uncached time in Debug and 6 % in Release; the rest is mostly linking. Filling a cold cache cost 19 % more build time in Debug and 9 % in Release.
+- Both Debug test phases after `/Z7` builds took longer than the one after the `/Zi` build. The cause is unmeasured, and one sample per row does not separate it from run-to-run variation.
+- The Debug and Release cache held 100 MB on disk.
+- Source consumers built through the [driver](../../tests/cmake/run-consumer.cmake) with `COMPILER_LAUNCHER`, in Debug from an empty cache: `core` took 27 s with 0 of 65 hits. `first-app`, in another build directory, then took 4 s with 64 of 65 hits. `core` again under another consumer root took 2 s with 65 of 65 hits. Different build directories of one checkout therefore share entries. The registered `source_consumer_add_subdirectory` check inherited the launcher from a `-Suite consumer` configure and hit 65 of 65.
+- The GitHub Actions backend stores each object as a separate cache entry over the network, so these local times do not predict hosted ones. Hosted transfer time, hit rate and use of the repository's Actions cache limit are unmeasured; [current work](../roadmap/current.md#ci-and-build-throughput) measures them by Integration dispatch.

@@ -4,9 +4,14 @@ cmake_minimum_required(VERSION 3.20)
 # Without SETTINGS the driver runs directly, without configuring Tessera itself:
 #   cmake -DCONSUMER=first-app -DCONFIG=Debug -P tests/cmake/run-consumer.cmake
 # Optional: CONSUMER_ROOT, PARALLEL, GENERATOR, PLATFORM, TOOLSET, TOOLCHAIN and,
-# for generators other than Visual Studio and Xcode, CXX_COMPILER. Ninja with
-# MSVC needs the x64 developer environment (scripts/import-msvc-environment.ps1):
+# for generators other than Visual Studio and Xcode, CXX_COMPILER and
+# COMPILER_LAUNCHER. Ninja with MSVC needs the x64 developer environment
+# (scripts/import-msvc-environment.ps1):
 #   cmake -DCONSUMER=core -DCONFIG=Debug -DGENERATOR=Ninja -DCXX_COMPILER=cl -P tests/cmake/run-consumer.cmake
+# A COMPILER_LAUNCHER such as sccache also embeds Debug debug information in
+# each object (/Z7), which compiler caches need; registered entries inherit the
+# parent configure's launcher and debug information format instead. With
+# sccache, phases.json records the cache statistics of the build.
 if(SETTINGS)
     include("${SETTINGS}")
 else()
@@ -20,6 +25,11 @@ else()
     set(consumer_toolset "${TOOLSET}")
     set(consumer_toolchain "${TOOLCHAIN}")
     set(consumer_cxx "${CXX_COMPILER}")
+    set(consumer_launcher "${COMPILER_LAUNCHER}")
+    if(COMPILER_LAUNCHER)
+        set(consumer_cmp0141 NEW)
+        set(consumer_debug_format "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
+    endif()
     set(consumer_ctest "${CMAKE_CTEST_COMMAND}")
     if(WITH_VULKAN)
         message(FATAL_ERROR "The Vulkan consumer needs SETTINGS from a Vulkan-enabled configure.")
@@ -112,6 +122,15 @@ if(consumer_generator AND NOT consumer_generator MATCHES "^Visual Studio" AND NO
     if(consumer_make_program)
         list(APPEND configure_args "-DCMAKE_MAKE_PROGRAM:FILEPATH=${consumer_make_program}")
     endif()
+    if(consumer_launcher)
+        list(APPEND configure_args "-DCMAKE_CXX_COMPILER_LAUNCHER:STRING=${consumer_launcher}")
+    endif()
+endif()
+if(consumer_cmp0141)
+    list(APPEND configure_args "-DCMAKE_POLICY_DEFAULT_CMP0141:STRING=${consumer_cmp0141}")
+endif()
+if(consumer_debug_format)
+    list(APPEND configure_args "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT:STRING=${consumer_debug_format}")
 endif()
 if(WITH_VULKAN)
     list(APPEND configure_args "-DVulkan_INCLUDE_DIR:PATH=${consumer_vulkan_include}"
@@ -127,6 +146,8 @@ function(json_string out value)
     set(${out} "\"${value}\"" PARENT_SCOPE)
 endfunction()
 set(consumer_phases "")
+set(consumer_sccache "")
+set(consumer_cache_json "")
 function(write_phases)
     if(WITH_VULKAN)
         set(vulkan true)
@@ -136,10 +157,83 @@ function(write_phases)
     json_string(generator "${consumer_generator}")
     json_string(binary "${consumer_binary}")
     string(JOIN ",\n    " phases ${consumer_phases} ${ARGN})
+    set(cache "")
+    if(consumer_cache_json)
+        set(cache "  \"compiler_cache\": ${consumer_cache_json},\n")
+    endif()
     file(WRITE "${consumer_binary}/phases.json" "{\n  \"consumer\": \"${CONSUMER}\",\n"
         "  \"mode\": \"${MODE}\",\n  \"configuration\": \"${CONFIG}\",\n  \"vulkan\": ${vulkan},\n"
-        "  \"generator\": ${generator},\n  \"build_parallelism\": ${PARALLEL},\n"
+        "  \"generator\": ${generator},\n  \"build_parallelism\": ${PARALLEL},\n${cache}"
         "  \"build\": ${binary},\n  \"phases\": [\n    ${phases}\n  ]\n}\n")
+endfunction()
+# Sums sccache's per-language counts, such as {"C/C++": 412}, at a stats path.
+function(sum_sccache_counts out stats)
+    set(total 0)
+    string(JSON members ERROR_VARIABLE missing LENGTH "${stats}" ${ARGN} counts)
+    if(NOT missing AND members GREATER 0)
+        math(EXPR last "${members} - 1")
+        foreach(index RANGE ${last})
+            string(JSON member MEMBER "${stats}" ${ARGN} counts ${index})
+            string(JSON value GET "${stats}" ${ARGN} counts "${member}")
+            math(EXPR total "${total} + ${value}")
+        endforeach()
+    endif()
+    set(${out} ${total} PARENT_SCOPE)
+endfunction()
+# The build's statistics from the sccache server, zeroed before the build. A
+# cache that cannot be read or written counts as a miss and the compiler runs
+# as usual, so cache errors are recorded rather than failing the run.
+function(record_compiler_cache)
+    json_string(path "${consumer_sccache}")
+    execute_process(COMMAND "${consumer_sccache}" --version RESULT_VARIABLE result
+        OUTPUT_VARIABLE version ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE TIMEOUT 60)
+    json_string(version "${version}")
+    set(fields "\"tool\": \"sccache\", \"path\": ${path}, \"version\": ${version}")
+    execute_process(COMMAND "${consumer_sccache}" --show-stats --stats-format json RESULT_VARIABLE result
+        OUTPUT_VARIABLE report ERROR_VARIABLE report_error TIMEOUT 60)
+    if(NOT result STREQUAL "0" OR consumer_cache_error)
+        json_string(error "${consumer_cache_error}sccache --show-stats: ${result} ${report_error}")
+        set(consumer_cache_json "{${fields}, \"statistics_error\": ${error}}" PARENT_SCOPE)
+        return()
+    endif()
+    string(JSON stats ERROR_VARIABLE missing GET "${report}" stats)
+    if(missing)
+        json_string(error "sccache --show-stats printed no stats object: ${missing}")
+        set(consumer_cache_json "{${fields}, \"statistics_error\": ${error}}" PARENT_SCOPE)
+        return()
+    endif()
+    sum_sccache_counts(hits "${stats}" cache_hits)
+    sum_sccache_counts(misses "${stats}" cache_misses)
+    sum_sccache_counts(errors "${stats}" cache_errors)
+    # Counters a different sccache version leaves out count as zero.
+    foreach(counter compile_requests requests_not_cacheable cache_writes cache_read_errors cache_write_errors cache_timeouts)
+        string(JSON ${counter} ERROR_VARIABLE missing GET "${stats}" ${counter})
+        if(missing)
+            set(${counter} 0)
+        endif()
+    endforeach()
+    math(EXPR errors "${errors} + ${cache_read_errors} + ${cache_write_errors} + ${cache_timeouts}")
+    set(requests ${compile_requests})
+    set(not_cacheable ${requests_not_cacheable})
+    set(writes ${cache_writes})
+    string(JSON reasons ERROR_VARIABLE missing GET "${stats}" not_cached)
+    if(missing)
+        set(reasons "{}")
+    endif()
+    string(JSON location ERROR_VARIABLE missing GET "${report}" cache_location)
+    json_string(location "${location}")
+    math(EXPR lookups "${hits} + ${misses}")
+    set(rate null)
+    if(lookups GREATER 0)
+        math(EXPR permille "(1000 * ${hits} + ${lookups} / 2) / ${lookups}")
+        math(EXPR whole "${permille} / 10")
+        math(EXPR tenth "${permille} % 10")
+        set(rate "${whole}.${tenth}")
+    endif()
+    string(APPEND fields ", \"location\": ${location}, \"compile_requests\": ${requests}, \"hits\": ${hits}"
+        ", \"misses\": ${misses}, \"hit_rate_percent\": ${rate}, \"not_cacheable\": ${not_cacheable}"
+        ", \"not_cacheable_reasons\": ${reasons}, \"cache_errors\": ${errors}, \"cache_writes\": ${writes}")
+    set(consumer_cache_json "{${fields}}" PARENT_SCOPE)
 endfunction()
 macro(consumer_step phase)
     string(TIMESTAMP started_utc "%Y-%m-%dT%H:%M:%SZ" UTC)
@@ -150,6 +244,9 @@ macro(consumer_step phase)
         ERROR_FILE "${consumer_binary}/${phase}.log" TIMEOUT 480)
     string(TIMESTAMP finished "%s" UTC)
     math(EXPR seconds "${finished} - ${started}")
+    if("${phase}" STREQUAL "build" AND consumer_sccache)
+        record_compiler_cache()
+    endif()
     if(result STREQUAL "0")
         set(status completed)
     else()
@@ -173,6 +270,28 @@ set(build_args --build "${consumer_binary}" --config "${CONFIG}" --parallel "${P
 if(consumer_generator MATCHES "^Visual Studio")
     # Reusable MSBuild workers must not outlive the nested build invocation.
     list(APPEND build_args -- /nodeReuse:false)
+elseif(NOT consumer_generator STREQUAL "Xcode")
+    # Only these generators honour the launcher; statistics come from sccache.
+    file(STRINGS "${consumer_binary}/CMakeCache.txt" launcher_entry REGEX "^CMAKE_CXX_COMPILER_LAUNCHER:[A-Z]+=")
+    string(REGEX REPLACE "^CMAKE_CXX_COMPILER_LAUNCHER:[A-Z]+=" "" launcher "${launcher_entry}")
+    if(launcher)
+        list(GET launcher 0 launcher_program)
+        get_filename_component(launcher_name "${launcher_program}" NAME_WE)
+        if(launcher_name STREQUAL "sccache")
+            set(consumer_sccache "${launcher_program}")
+        endif()
+    endif()
+endif()
+set(consumer_cache_error "")
+if(consumer_sccache)
+    # Starts the server when none runs, so configure's compiler checks stay
+    # out of the build's statistics. A server that cannot start leaves the
+    # statistics missing, not the build failing.
+    execute_process(COMMAND "${consumer_sccache}" --zero-stats RESULT_VARIABLE result
+        OUTPUT_QUIET ERROR_QUIET TIMEOUT 60)
+    if(NOT result STREQUAL "0")
+        set(consumer_cache_error "sccache --zero-stats: ${result}; ")
+    endif()
 endif()
 consumer_step(build "${CMAKE_COMMAND}" ${build_args})
 consumer_step(test "${consumer_ctest}" --test-dir "${consumer_binary}" -C "${CONFIG}" --output-on-failure --no-tests=error)
