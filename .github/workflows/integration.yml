@@ -6,12 +6,12 @@ name: Integration
 # workflow (release.yml) call this workflow with full Debug coverage.
 # Runs build with Ninja + MSVC unless called or dispatched with
 # generator: visual-studio, as Nightly is, which keeps the Visual Studio
-# generator checked. compiler_cache: sccache additionally compiles a Ninja run
-# through sccache with the GitHub Actions cache backend; a new
-# compiler_cache_namespace starts from an empty cache, so a first dispatch in
-# it measures a cold cache and a repeat a warm one. Only these trusted runs
-# (main pushes and dispatches) read or write the cache; the pull-request
-# workflow never uses it.
+# generator checked. Main pushes, and dispatches with compiler_cache: sccache,
+# also compile through sccache with the GitHub Actions cache backend; Nightly
+# and the release workflow build without it. A new compiler_cache_namespace
+# starts from an empty cache, so a first dispatch in it measures a cold cache
+# and a repeat a warm one. Only these trusted runs read or write the cache; the
+# pull-request workflow never uses it.
 on:
   push:
     branches: [main]
@@ -92,9 +92,10 @@ env:
   TEST_PARALLELISM: ${{ inputs.test_parallelism || '4' }}
   DEBUG_COVERAGE: ${{ inputs.debug_coverage || 'representative' }}
   GENERATOR: ${{ inputs.generator || 'ninja' }}
-  COMPILER_CACHE: ${{ inputs.compiler_cache || 'none' }}
+  # Main pushes have no inputs and use the cache; dispatches and callers choose.
+  COMPILER_CACHE: ${{ inputs.compiler_cache || 'sccache' }}
   # Read by sccache only; the setup step exports the cache service token.
-  SCCACHE_GHA_ENABLED: ${{ inputs.compiler_cache == 'sccache' && 'true' || 'false' }}
+  SCCACHE_GHA_ENABLED: ${{ (inputs.compiler_cache || 'sccache') == 'sccache' && 'true' || 'false' }}
   SCCACHE_GHA_VERSION: tessera-${{ inputs.compiler_cache_namespace || 'v1' }}
   # A cache server that cannot be reached falls back to compiling locally.
   SCCACHE_IGNORE_SERVER_IO_ERROR: '1'

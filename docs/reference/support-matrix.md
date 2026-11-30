@@ -17,7 +17,7 @@ Missing evidence means unvalidated, not failed. Capabilities without a row have 
 
 | Configuration | Validated scope and limits |
 | --- | --- |
-| Core | Windows x64/MSVC Debug/Release, including widget owner checks and four independent add_subdirectory imports; no external runtime dependencies. Hosted CI uses the Visual Studio generator; Ninja + MSVC passed the same checks locally ([comparison](#local-generator-comparison-2026-11-30)), also when compiled through sccache ([measurement](#local-compiler-cache-measurement-2026-11-30)) |
+| Core | Windows x64/MSVC Debug/Release, including widget owner checks and four independent add_subdirectory imports; no external runtime dependencies. Hosted Integration builds with Ninja + MSVC and Nightly with the Visual Studio generator ([comparison](#hosted-generator-comparison-2026-11-30)); both generators passed the same checks locally ([comparison](#local-generator-comparison-2026-11-30)), also when compiled through sccache ([measurement](#local-compiler-cache-measurement-2026-11-30)) |
 | Vulkan | One Windows x64 RTX A5000 configuration, offscreen fixtures and Win32 menu smokes; no hosted GPU CI or other-driver/platform claim |
 | Fonts | HarfBuzz 10.2.0 / FreeType 2.13.3, vcpkg classic `x64-windows`, committed Noto fixtures; other acquisitions/triplets unvalidated |
 | Native input | Win32 menu: one mouse, USB DualSense and original Bluetooth Joy-Con L/R pair; Settings host uses injected window-message smokes |
@@ -149,7 +149,7 @@ Five manual Integration dispatches of revision `fa91935` on `windows-latest` (4 
 - Debug builds ranged from 294 to 476 s with no consistent ordering, and the consumer jobs (2-5 minutes) showed none either, so build parallelism stays 2.
 - Eight CTest workers oversubscribe four processors: Debug Inspector cases took about three times as long, and `inspector_hierarchy.history`, `.notes` and `.workflow` reached their 600-second test limit.
 - Within round 1, four workers finished the Debug tests in 1252 s while two had not finished after 1667 s, so test parallelism is 4. Release tests took 115-151 s at every setting.
-- Runners differ more than these settings: the same Debug cases took about 1.7 times as long in round 2 (`inspector_hierarchy.history` 297 s, then 508 and 516 s) at the same settings and image. The records now include the processor name so later comparisons can separate it. On the slower runners the Debug job does not finish within its limit; [current work](../roadmap/current.md#ci-and-build-throughput) removes the Debug Inspector cost rather than raising limits.
+- Runners differ more than these settings: the same Debug cases took about 1.7 times as long in round 2 (`inspector_hierarchy.history` 297 s, then 508 and 516 s) at the same settings and image. The records now include the processor name so later comparisons can separate it. On the slower runners the Debug job did not finish within its limit; the [Debug Inspector cost](#debug-inspector-cost-2026-11-30) was later removed rather than the limits raised.
 - Queue time, total runner time and the processor model were not recorded for these runs.
 
 A follow-up dispatch with the adopted defaults ([run 46304624639](https://github.com/animu-sphere/tessera/actions/runs/46304624639), build 2 / test 4, 40-minute internal limit, revision `87cbd45`) passed every job. Debug took 374 s to build and 1828 s to test on an Intel Xeon Platinum 8573C, finishing in 37.4 minutes of its 45; Release took 682 s and 114 s on an AMD EPYC 9V74. One image therefore runs on different processors, and this Debug margin is not guaranteed on a slower runner.
@@ -168,7 +168,7 @@ One local sample per row of [measure-core-ci](../../scripts/measure-core-ci.ps1)
 - Every check passed with both generators. With build parallelism 4, Ninja built in 54 % of the Visual Studio time in Release and 65 % in Debug. Visual Studio runs four projects at once with each compiling its files serially; Ninja runs four compiler processes at once across targets.
 - The Debug test phase also took less time after the Ninja build. The cause is unmeasured, and one sample on an otherwise idle desktop does not separate it from run-to-run variation.
 - The four source consumers passed through the [driver](../../tests/cmake/run-consumer.cmake) with Ninja in Debug and Release, each a separate configure, build and test of 23-61 s.
-- Hosted runners have 4 logical processors and differ in processor between runs ([above](#hosted-ci-parallelism-2026-11-30)), so these local times do not predict hosted ones. [Current work](../roadmap/current.md#ci-and-build-throughput) compares the generators by Integration dispatch before changing the CI default.
+- Hosted runners have 4 logical processors and differ in processor between runs ([above](#hosted-ci-parallelism-2026-11-30)), so these local times do not predict hosted ones. The [hosted comparison](#hosted-generator-comparison-2026-11-30) compared the generators by Integration dispatch before the CI default changed.
 
 ## Local compiler cache measurement (2026-11-30)
 
@@ -212,3 +212,74 @@ The two revisions differ only in how the script finds sccache. Build seconds are
 - The cold run reported 413 cache errors, which sccache treats as misses. They are presumably writes the cache service rejected while 16 jobs wrote at once, and they are why the warm run still missed 32 compilations.
 - After both namespaces' runs, the repository held 652 cache entries totalling 321 MB, within the 10 GB Actions cache limit.
 - Hosted runners in one run differed in processor (AMD EPYC 7763, 9V45 and 9V74, Intel Xeon Platinum 8370C and 8573C). A single job's time therefore varies with its runner, and only the sums are compared here. Builds on a later revision, which change only part of the sources, were not measured.
+
+## Debug Inspector cost (2026-11-30)
+
+A sampling profile of the Debug `tessera_inspector_hierarchy --smoke history` and `--smoke notes` cases on the machine of the [local generator comparison](#local-generator-comparison-2026-11-30) put about 80 % of their time in contract validation, which runs on every frame and nearly always passes: 63 % in the layout snapshot check alone, and about 40 % in concatenating diagnostic paths such as `/layout/boxes/3/border_box/origin/x` before each value was tested. Unoptimized heap allocation made those strings the cost. Validation now spells a path only for a diagnostic, and input targeting keeps one byte per box instead of `std::vector<bool>`; the diagnostics and their paths are unchanged. Local serial Debug seconds, one sample each:
+
+| Case | Before | Lazy paths | Also byte flags |
+| --- | ---: | ---: | ---: |
+| `history` | 128.3 | 33.5 | 30.8 |
+| `notes` | 80.0 | 22.7 | 20.6 |
+| `workflow` | 79.5 | 26.2 | 25.6 |
+| `menu-bar` | 70.5 | 19.4 | 18.0 |
+| `transition` | 11.3 | 4.0 | |
+
+The remaining time is spread over style resolution, layout, document validation and property lookup, none above a fifth of a case.
+
+## Hosted generator comparison (2026-11-30)
+
+Four Integration runs of revision `f2cad99` on `windows-latest`, all with four test workers and representative Debug coverage, started within three minutes of each other, one sample each: main push [46449743623](https://github.com/animu-sphere/tessera/actions/runs/46449743623) with the Visual Studio generator at build parallelism 2, and manual dispatches [46450195976](https://github.com/animu-sphere/tessera/actions/runs/46450195976) (Visual Studio, 4), [46450204557](https://github.com/animu-sphere/tessera/actions/runs/46450204557) (Ninja + MSVC, 2) and [46450211662](https://github.com/animu-sphere/tessera/actions/runs/46450211662) (Ninja + MSVC, 4). Build seconds are summed from each job's `phases.json`; job time and elapsed time are measured as in the [hosted compiler cache measurement](#hosted-compiler-cache-measurement-2026-11-30).
+
+| Generator | Build parallelism | Suite builds, Debug / Release | Consumer builds, Debug / Release | All builds | Job time | Elapsed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Visual Studio | 2 | 829 / 1424 | 484 / 914 | 3652 | 85.0 min | 13.0 min |
+| Visual Studio | 4 | 791 / 1111 | 601 / 990 | 3493 | 82.6 min | 10.8 min |
+| Ninja + MSVC | 2 | 595 / 1073 | 345 / 557 | 2570 | 65.7 min | 10.4 min |
+| Ninja + MSVC | 4 | 475 / 1056 | 229 / 570 | 2331 | 64.1 min | 11.4 min |
+
+- All 16 jobs passed in each run.
+- Ninja shortened every group of builds at both parallelisms: all builds took 64-74 % of the Visual Studio time and total job time fell by 18-19 minutes. Integration therefore builds with Ninja, and Nightly keeps the Visual Studio generator checked.
+- With Ninja, build parallelism 4 built Debug in 80 % (suites) and 66 % (consumers) of the time at 2, and Release in about the same time, so Integration builds at 4. With Visual Studio, 4 was faster than 2 here but slower for Release in the [earlier comparison](#hosted-ci-parallelism-2026-11-30); its order is not consistent.
+- Elapsed time follows the slowest job: the Debug Inspector or fixture tests, or the Release `core` build, on whichever runner each got. It does not separate the settings.
+
+## Local precompiled header measurement (2026-11-30)
+
+One local sample per row: fresh Ninja + MSVC build directories of every enabled target (testing, examples and tools ON, Vulkan and fonts OFF) at build parallelism 4, on the `codex/ci-debug-inspector-cost` changes over revision `b60a149`, on the machine and tools of the [local generator comparison](#local-generator-comparison-2026-11-30). Seconds are wall-clock build times.
+
+| Configuration | `TESSERA_PRECOMPILE_HEADERS` | Build |
+| --- | --- | ---: |
+| Debug | `OFF` | 104.4 |
+| Debug | `std` | 81.4 |
+| Release | `OFF` | 129.2 |
+| Release | `std` | 106.3 |
+
+- Compiling the include lines of one contract check alone took 1.64 s of the file's 2.74 s in Debug, so most of a check's compilation is its headers. Linking took 17.6 s of the 668 s that the compiler and linker processes of a Debug build ran in total, so merging check executables would save little linking; their shared headers are what a precompiled header addresses.
+- Precompiled standard library headers cut the build by 22 % in Debug and 18 % in Release, and every check passed in both. `tessera_inspector_hierarchy`, `tessera_snapshot` and the other targets with their own compile options or definitions kept their own compilation.
+- Precompiling the Tessera public headers most checks include as well made names ambiguous in a check that declares its own `TextInput`, so it changes what such files mean; it was not kept.
+- sccache 0.20.1 counted every compilation that used the precompiled header as a non-cacheable call (69 of 69), so precompiled headers and the compiler cache exclude each other.
+
+## Hosted compiler cache on a later revision (2026-11-30)
+
+Three manual Integration dispatches with Ninja + MSVC, build parallelism 4, four test workers and representative Debug coverage on `windows-latest`, one sample each:
+
+- [46455628347](https://github.com/animu-sphere/tessera/actions/runs/46455628347) (*fill*) ran on main at `f2cad99` with `compiler_cache: sccache` in the new namespace `rev-f2cad99`, so it wrote main's cache.
+- [46458411254](https://github.com/animu-sphere/tessera/actions/runs/46458411254) (*later revision*) ran on the branch at `d908911`, which changes nine source files, among them validation and targeting headers that 33 core sources include, in the same namespace, reading main's cache.
+- [46458418041](https://github.com/animu-sphere/tessera/actions/runs/46458418041) ran `d908911` without the cache, alongside the later-revision run.
+
+Build seconds, job time and elapsed time are measured as in the [first hosted measurement](#hosted-compiler-cache-measurement-2026-11-30).
+
+| Run | Revision | Suite builds, Debug / Release | Consumer builds, Debug / Release | All builds | Hits | Cache errors | Job time | Elapsed |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| sccache, fill | `f2cad99` | 534 / 1048 | 145 / 325 | 2052 | 498 of 1288 | 308 | 61.6 min | 11.9 min |
+| sccache, later revision | `d908911` | 251 / 247 | 156 / 295 | 950 | 869 of 1288 | 310 | 35.5 min | 5.4 min |
+| No cache | `d908911` | 436 / 901 | 198 / 565 | 2100 | | | 53.6 min | 8.1 min |
+
+- All 16 jobs passed in each run.
+- On the later revision the cache still hit two thirds of the compilations, and the run built in 45 % of the uncached time on the same revision, with 18 minutes less job time and 2.7 minutes less elapsed time. Main pushes therefore compile through the cache, in the namespace `v1`.
+- The cache errors match duplicate writes. Every job compiles `tessera_core`, so jobs that start together compile the same changed objects at once, and each miss either wrote its object or reported an error. The later-revision run missed 419 compilations, wrote 117 objects, about what the change touched in each configuration (64 Debug, 53 Release), and reported 310 errors. The fill run missed 394 Debug and 396 Release compilations, about twice the 185 distinct objects of an `integration` build, and reported 308 errors. The objects were compiled either way, and the next run hits the copy that was written. Avoiding the errors would mean compiling the shared objects in one job before the others start, which would delay every job to save writes that change nothing.
+- Every group of builds took less time with the cache, Release most, whose compilations take longest.
+
+## Build once, test many (2026-11-30)
+
+Estimated from the cached [later-revision run](#hosted-compiler-cache-on-a-later-revision-2026-11-30), not run: building every target once per configuration and handing the executables to the four suite jobs. The suite jobs built for 91, 84, 43 and 34 s in Debug and 83, 62, 63 and 40 s in Release, 498 s together, out of 35.5 minutes of job time. One build of every target takes at least as long as the longest suite build, the `core` suite's, so sharing it saves at most 326 s, 5.4 minutes, of job time in such a run, before the cost of moving the executables. Each suite job would instead download the executables, and its tests could start only after the shared build and its upload, so the Debug Inspector job, which takes the longest at 7 s to configure, 43 s to build and 248 s to test, would finish later. Integration keeps building each suite in its own job; the source consumers build their own hosts by design.

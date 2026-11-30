@@ -20,6 +20,9 @@ The [PR Core / main Integration split](../guides/development.md#ci-scopes-and-re
 
 - Further Diagnostics fixture reduction or finer test selection if [measurements](../guides/development.md#focused-checks-and-timing) justify the maintenance cost.
 - Required-check changes after validating replacement coverage under the [testing policy](../guides/testing.md#measurement-and-safe-reduction).
+- Include reduction in Tessera's public headers: a check's includes take most of its compilation, but [precompiling](../reference/support-matrix.md#local-precompiled-header-measurement-2026-11-30) the Tessera headers changed what some checks mean, so fewer or lighter includes are the remaining way to shorten uncached builds. Measure one header at a time.
+- Remaining Debug cost of the Inspector smoke cases, spread over style resolution, layout, document validation and property lookup ([profile](../reference/support-matrix.md#debug-inspector-cost-2026-11-30)), if `history`, `notes` and `material` are to leave the extended checks.
+- The PR workflow still builds with the Visual Studio generator and without the compiler cache, which it must not write from untrusted code; Ninja alone shortened [Integration](../reference/support-matrix.md#hosted-generator-comparison-2026-11-30) builds by about 30 %.
 
 ## Layout follow-ups
 
