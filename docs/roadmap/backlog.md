@@ -61,7 +61,7 @@ Use the common [UI model](../architecture/ui-model.md); compatibility commitment
 
 ## Later — Broader Application Model
 
-Consumer-driven application shells, [command palette](../proposals/command-palette.md), TreeTable and interactive column resizing and sorting for [Table and DataGrid](../guides/table.md). Larger collections and drag and drop beyond [moves within one collection](../architecture/input.md#implemented-collection-item-dragging) and [typed pointer drags between nodes](../architecture/input.md#implemented-typed-drag-and-drop) include keyboard and semantic drags, external OS drags, clipboard types and drag scrolling. Add resources, async patterns, context, localization, accessibility or extension boundaries as the application needs them.
+Consumer-driven application shells, [command palette](../proposals/command-palette.md), a virtual [TreeTable](../guides/tree-table.md) for large stages, and interactive column resizing and sorting for [Table and DataGrid](../guides/table.md) and TreeTable. Larger collections and drag and drop beyond [moves within one collection](../architecture/input.md#implemented-collection-item-dragging) and [typed pointer drags between nodes](../architecture/input.md#implemented-typed-drag-and-drop) include keyboard and semantic drags, external OS drags, clipboard types and drag scrolling. Add resources, async patterns, context, localization, accessibility or extension boundaries as the application needs them.
 
 See [UI model](../architecture/ui-model.md), [layout](../architecture/layout.md) and [commands](../architecture/commands.md).
 

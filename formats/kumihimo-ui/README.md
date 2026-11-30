@@ -75,6 +75,8 @@ The additive collection vocabulary remains version 1. Box-only `collection_role`
 
 Tables add the `table`, `data_grid`, `table_row`, `column_header`, `cell` and `grid_cell` values to `collection_role`. Place rows directly under `table` or `data_grid`. A row contains column headers or the corresponding body cells, `cell` for `table` and `grid_cell` for `data_grid`. The body cells require the Box-only string `edit_value` and can use `labelled_by` to refer to their column header. A grid cell can take focus and request an action or contain ordinary controls. Tables, row owners, headers and read-only cells carry no focus or bindings. The [Table and DataGrid guide](../../docs/guides/table.md) covers the generated layout and IDs.
 
+A `tree_table` collection is a tree whose items are table rows. Its direct children are noninteractive Text, one `table_row` of `column_header` entries and `tree_item` rows. Those rows follow the tree rules above, including `tree_parent`, `expanded`, `selected` and the expansion bindings, and contain only `grid_cell` entries; a `tree_item` of a plain `tree` contains none. Optional `multiselectable` also belongs to a tree table. The owner, its header row and headers carry no focus or bindings. Older readers reject the value. The [TreeTable guide](../../docs/guides/tree-table.md) covers the generated layout and IDs.
+
 - UTF-8 without BOM, compact JSON, exactly one trailing LF.
 - Every object uses ascending string byte order, including properties and metadata.
 - Child/class/metadata array order is preserved.

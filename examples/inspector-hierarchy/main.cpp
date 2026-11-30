@@ -1237,9 +1237,12 @@ StyleSheet appearance(const State& state) {
                 {StyleSelector::of_id(name_cell, {.hover = true}), {.background = Color{.9f, .94f, 1, 1}}});
             sheet.rules.push_back({StyleSelector::of_id(name_cell, {.focus = true}),
                                    {.outline = Outline{1.5f, 0.f, {.2f, .4f, .85f, 1}}}});
+            // Selected rows take the table's selected fill; every row shows hover and focus feedback.
+            const auto row_id = "items-item-" + item.id;
             sheet.rules.push_back(
-                {StyleSelector::of_id("items-row-" + item.id),
-                 {.background = item.id == state.selected ? Color{.9f, .94f, 1, 1} : Color{1, 1, 1, 1}}});
+                {StyleSelector::of_id(row_id, {.hover = true}), {.background = Color{.94f, .96f, 1, 1}}});
+            sheet.rules.push_back(
+                {StyleSelector::of_id(row_id, {.focus = true}), {.outline = Outline{1.5f, 0.f, {.2f, .4f, .85f, 1}}}});
             const auto toggle = "items-enabled-" + item.id;
             sheet.rules.push_back(
                 {StyleSelector::of_id(toggle, {.hover = true}), {.background = Color{.9f, .94f, 1, 1}}});
@@ -1376,8 +1379,15 @@ ui::Element Palette(const State& state, const CommandSnapshot& commands) {
                                .open = state.palette,
                                .detail = std::move(detail)});
 }
-ui::Element ItemsGrid(const State& state) {
-    std::vector<ui::DataGridRow> rows;
+// The Items tab: Scene and its children as a TreeTable, sharing the Hierarchy's selection, Scene's disclosure and
+// select.<id> commands. Name cells edit in place; Enabled cells hold a checkbox.
+ui::Element ItemsTable(const State& state) {
+    const auto purpose = [](std::string_view key) {
+        for (const auto& [choice, label] : purpose_choices)
+            if (choice == key) return label;
+        return std::string(key);
+    };
+    std::vector<ui::TreeTableRow> rows;
     for (const auto& item : state.items) {
         ui::DataGridCell name{item.name.text};
         if (state.editing_table_name && state.selected == item.id)
@@ -1397,12 +1407,24 @@ ui::Element ItemsGrid(const State& state) {
                           ui::Checkbox(enabled, item.enabled, "table.enabled." + item.id,
                                        {.node = {.id = "items-enabled-" + item.id,
                                                  .style = {.padding = Edges{3, 4, 3, 4}, .corner_radius = 4.f}}})},
-                         {ui::format_number(item.scale)}}});
+                         {purpose(item.purpose)},
+                         {ui::format_number(item.scale)}},
+                        "select." + item.id});
     }
-    return ui::DataGrid(
-        "Items",
-        {{"name", "Name"}, {"enabled", "Enabled", GridTrack::points(88)}, {"scale", "Scale", GridTrack::points(64)}},
-        std::move(rows),
+    // Scene is items[0] and every other item is its child.
+    auto scene = std::move(rows.front());
+    scene.toggle_action = "scene.toggle";
+    scene.expanded = state.expanded;
+    scene.children.assign(std::make_move_iterator(rows.begin() + 1), std::make_move_iterator(rows.end()));
+    std::vector<ui::TreeTableRow> tree;
+    tree.push_back(std::move(scene));
+    return ui::TreeTable(
+        "Items", ui::MultipleSelection{state.selection.keys},
+        {{"name", "Name"},
+         {"enabled", "Enabled", GridTrack::points(88)},
+         {"purpose", "Purpose", GridTrack::points(80)},
+         {"scale", "Scale", GridTrack::points(64)}},
+        std::move(tree),
         {.node = {.id = "items",
                   .style = {.min_height = 0.f,
                             .border = Edges{1, 1, 1, 1},
@@ -1411,7 +1433,8 @@ ui::Element ItemsGrid(const State& state) {
                             .background = Color{1, 1, 1, 1},
                             .border_color = Color{.72f, .8f, .92f, 1},
                             .corner_radius = 6.f}},
-         .cell = {.min_height = 36.f, .border = Edges{0, 0, 1, 0}, .border_color = Color{.86f, .89f, .94f, 1}}});
+         .cell = {.min_height = 36.f, .border = Edges{0, 0, 1, 0}, .border_color = Color{.86f, .89f, .94f, 1}},
+         .selected = {.background = Color{.9f, .94f, 1, 1}}});
 }
 ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snapshot) {
     const float height = std::max(100.f, viewport.height - 72 - menu_bar_height - status_bar_height);
@@ -1464,7 +1487,7 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
     for (const auto& [key, label] : sections) tabs.push_back({key, label, "section." + key});
     tabs.push_back({"items", "Items", "section.items"});
     auto panel =
-        show_items ? ItemsGrid(state)
+        show_items ? ItemsTable(state)
                    : ui::PropertyGrid(std::move(fields.rows), {.node = {.id = "properties", .style = {.row_gap = 12.f}},
                                                                .caption_column = GridTrack{.maximum = 72},
                                                                .control_column = GridTrack::fraction(1, 202),
@@ -6555,15 +6578,36 @@ void items_grid_smoke() {
     const auto cube = ui::table_cell_id("items", "cube", "name");
     const auto sphere = ui::table_cell_id("items", "sphere", "enabled");
     click("sections-tab-items");
-    require(app.observed("items").role == SemanticRole::data_grid &&
+    require(app.observed("items").role == SemanticRole::tree_table && app.observed("items").multiselectable == true &&
                 app.observed("items-column-name").role == SemanticRole::column_header &&
                 app.observed(cube).name == "Name" && app.observed(cube).value == "Cube" &&
+                app.observed(ui::table_cell_id("items", "cube", "purpose")).value == "Default" &&
                 app.observed(ui::table_cell_id("items", "cube", "scale")).value == "1",
-            "Items must expose the editable name and accepted read-only scale");
+            "Items must expose the editable name, the purpose and the accepted read-only scale");
+    require(app.observed("items-item-scene").role == SemanticRole::tree_item &&
+                app.observed("items-item-scene").expanded == true && app.observed("items-item-cube").selected == true &&
+                app.observed("items-item-sphere").selected == false,
+            "Item rows must be tree items sharing the Hierarchy's selection and Scene's disclosure");
     input(KeyDown{Key::tab});
-    require(app.focused_on(ui::table_cell_id("items", "scene", "name")), "Tab must enter the first name cell");
+    require(app.focused_on("items-item-scene"), "Tab must enter the Scene row");
+    input(KeyDown{Key::left});
+    require(!app.state.expanded && app.observed("items-item-scene").expanded == false &&
+                app.observed("hierarchy-item-scene").expanded == false && app.focused_on("items-item-scene"),
+            "Left must collapse Scene in both views and keep focus on its row");
+    input(KeyDown{Key::right});
+    require(app.state.expanded && app.observed("items-item-scene").expanded == true,
+            "Right must expand Scene again");
+    input(KeyDown{Key::right});
+    require(app.focused_on("items-item-cube"), "Right on the open Scene must enter its first child");
     input(KeyDown{Key::down});
-    require(app.focused_on(cube), "Down must reach the name cell in the next row");
+    input(Activate{});
+    require(app.focused_on("items-item-sphere") && app.state.selected == "sphere" &&
+                app.observed("items-item-sphere").selected == true &&
+                app.observed("hierarchy-item-sphere").selected == true,
+            "Activating a row must select its item in both views");
+    input(KeyDown{Key::up});
+    input(KeyDown{Key::tab});
+    require(app.focused_on(cube), "Tab must move from a row to its name cell");
     input(Activate{});
     require(app.focused_on("name") && app.observed("name").value == "Cube" && !app.observed(cube).focusable,
             "Activating the cell must focus its editor without leaving an extra Tab stop");
@@ -6587,6 +6631,10 @@ void items_grid_smoke() {
             "Undo must restore the name in the grid and hierarchy");
     input(KeyDown{Key::y, {.control = true}});
     require(app.observed(cube).value == "Renamed cube", "Redo must restore the name edit");
+    click(ui::table_cell_id("items", "light", "purpose"));
+    require(app.state.selected == "light" && app.focused_on("items-item-light") &&
+                app.observed("hierarchy-item-light").selected == true,
+            "Clicking a read-only cell must focus and select its row");
 
     const auto grid = app.view.center("items");
     input(Scroll{grid, {0, 1000}}, CommandSource::pointer);

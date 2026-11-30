@@ -57,6 +57,7 @@ enum class SemanticRole : std::uint8_t {
     column_header,
     cell,
     grid_cell,
+    tree_table, // A tree whose tree_item rows hold grid cells aligned under one header row.
 };
 enum class NameSource : std::uint8_t { none, relationship, content };
 

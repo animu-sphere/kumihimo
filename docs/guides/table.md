@@ -28,4 +28,4 @@ A DataGrid cell can display text, display text with an `activate` command, or co
 
 The widget ID identifies the table or grid. Headers use `<id>-column-<key>`, rows use `<id>-row-<key>`, and `table_cell_id(id, row_key, column_key)` returns the stable ID of a cell. These IDs follow the data when rows are reordered. Cells expose the column name and the text supplied by the host as their semantic value, even while a child editor presents a draft. The standard [semantic and replay tooling](../architecture/semantics.md#implemented-prototype-projection) can inspect and target the resulting controls.
 
-The [Inspector's Items tab](inspector-hierarchy.md#edit-items-in-a-table) uses a DataGrid to edit item names and enabled state. Its `items-grid` snapshot shows both kinds of edits.
+For hierarchical rows, such as a scene's prims, use a [TreeTable](tree-table.md): the same columns and cells on rows that expand, collapse and select like TreeView items. The [Inspector's Items tab](inspector-hierarchy.md#edit-items-in-a-table) uses one to edit item names and enabled state. Its `items-grid` snapshot shows both kinds of edits.
