@@ -44,6 +44,13 @@ try {
     $full = Write-Record 'full' ($core.Replace('<status>', 'completed').Replace('<extra>', ',"coverage":"full"').Replace('<last>',
         '{"name":"test","status":"completed","seconds":300,"exit_code":0}'))
     Test-Summary 'full' $full @{ JobStatus = 'success' } @('Coverage: full.')
+    $ninja = Write-Record 'ninja' ($core.Replace('<status>', 'completed').Replace('<extra>',
+        ',"generator":"ninja","cmake_generator":"Ninja","msvc_environment":{"source":"vcvarsall","tools_version":"14.51.36231"}').Replace('<last>',
+        '{"name":"test","status":"completed","seconds":300,"exit_code":0}'))
+    Test-Summary 'ninja' $ninja @{ JobStatus = 'success' } @('Generator: Ninja; MSVC 14.51.36231 environment from vcvarsall.')
+    $requested = Write-Record 'requested-generator' ($core.Replace('<status>', 'failed').Replace('<extra>', ',"generator":"visual-studio"').Replace('<last>',
+        '{"name":"configure","status":"failed","seconds":3,"exit_code":1}'))
+    Test-Summary 'requested generator' $requested @{ JobStatus = 'failure' } @('Generator: visual-studio.')
 
     $limited = Write-Record 'limited' ($core.Replace('<status>', 'time_limit').Replace('<extra>',
         ',"tests_failed":["virtual_list"],"tests_not_started":12').Replace('<last>',

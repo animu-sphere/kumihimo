@@ -4,6 +4,9 @@ name: Integration
 # selection: Debug leaves out the extended checks
 # (cmake/testing/TestRegistration.cmake). Nightly (nightly.yml) and the release
 # workflow (release.yml) call this workflow with full Debug coverage.
+# Every run uses the Visual Studio generator unless dispatched with
+# generator: ninja, which builds the same suites and consumers with Ninja + MSVC
+# for comparison on the same revision.
 on:
   push:
     branches: [main]
@@ -28,6 +31,11 @@ on:
         description: Run only the Debug suite jobs, as Nightly does
         type: boolean
         default: false
+      generator:
+        description: CMake generator for the suite and consumer builds
+        type: choice
+        options: [visual-studio, ninja]
+        default: visual-studio
   workflow_call:
     inputs:
       build_parallelism:
@@ -43,6 +51,10 @@ on:
       debug_only:
         type: boolean
         default: false
+      generator:
+        description: visual-studio or ninja (Ninja with MSVC)
+        type: string
+        default: visual-studio
 
 permissions:
   contents: read
@@ -51,13 +63,14 @@ permissions:
 # comparison; pushes keep cancelling superseded runs. A calling workflow's name
 # keeps its runs apart from main pushes.
 concurrency:
-  group: integration-${{ github.workflow }}-${{ github.ref }}-${{ inputs.build_parallelism }}-${{ inputs.test_parallelism }}-${{ inputs.debug_coverage }}-${{ inputs.debug_only }}
+  group: integration-${{ github.workflow }}-${{ github.ref }}-${{ inputs.build_parallelism }}-${{ inputs.test_parallelism }}-${{ inputs.debug_coverage }}-${{ inputs.debug_only }}-${{ inputs.generator }}
   cancel-in-progress: true
 
 env:
   BUILD_PARALLELISM: ${{ inputs.build_parallelism || '2' }}
   TEST_PARALLELISM: ${{ inputs.test_parallelism || '4' }}
   DEBUG_COVERAGE: ${{ inputs.debug_coverage || 'representative' }}
+  GENERATOR: ${{ inputs.generator || 'visual-studio' }}
 
 defaults:
   run:
@@ -105,7 +118,7 @@ jobs:
           # Release always runs every check; Debug follows the requested coverage.
           $coverage = if ($env:CONFIG -eq 'Debug') { $env:DEBUG_COVERAGE } else { 'full' }
           ./scripts/measure-core-ci.ps1 -BuildDirectory build -Configuration $env:CONFIG -Suite $env:SUITE `
-            -Coverage $coverage -BuildParallelism $env:BUILD_PARALLELISM -TestParallelism $env:TEST_PARALLELISM -TimeLimitMinutes 40
+            -Generator $env:GENERATOR -Coverage $coverage -BuildParallelism $env:BUILD_PARALLELISM -TestParallelism $env:TEST_PARALLELISM -TimeLimitMinutes 40
       - name: Summarize phases
         if: always()
         env:
@@ -115,7 +128,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: integration-${{ matrix.suite }}-windows-x64-${{ matrix.config }}
+          name: integration-${{ matrix.suite }}-windows-x64-${{ matrix.config }}-${{ env.GENERATOR }}
           if-no-files-found: warn
           path: |
             build/ci-*/**
@@ -147,7 +160,14 @@ jobs:
           CONSUMER: ${{ matrix.consumer }}
           CONFIG: ${{ matrix.config }}
         run: |
-          cmake "-DCONSUMER=$env:CONSUMER" "-DCONFIG=$env:CONFIG" -DPLATFORM=x64 "-DPARALLEL=$env:BUILD_PARALLELISM" `
+          # Ninja needs the MSVC environment and an explicit compiler; the
+          # Visual Studio generator finds both itself and takes the platform.
+          $generator = @('-DPLATFORM=x64')
+          if ($env:GENERATOR -eq 'ninja') {
+            ./scripts/import-msvc-environment.ps1 | Format-List
+            $generator = @('-DGENERATOR=Ninja', '-DCXX_COMPILER=cl')
+          }
+          cmake "-DCONSUMER=$env:CONSUMER" "-DCONFIG=$env:CONFIG" @generator "-DPARALLEL=$env:BUILD_PARALLELISM" `
             -DCONSUMER_ROOT=build/source-consumers -P tests/cmake/run-consumer.cmake
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Summarize phases
@@ -159,7 +179,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: integration-consumer-${{ matrix.consumer }}-windows-x64-${{ matrix.config }}
+          name: integration-consumer-${{ matrix.consumer }}-windows-x64-${{ matrix.config }}-${{ env.GENERATOR }}
           if-no-files-found: warn
           path: |
             build/source-consumers/**/phases.json

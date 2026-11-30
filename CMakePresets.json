@@ -1,12 +1,9 @@
 {
-  "version": 2,
+  "version": 3,
   "configurePresets": [
     {
-      "name": "core-dev",
-      "displayName": "Core development (Windows x64)",
-      "generator": "Visual Studio 18 2026",
-      "architecture": "x64",
-      "binaryDir": "${sourceDir}/build",
+      "name": "dev-options",
+      "hidden": true,
       "cacheVariables": {
         "BUILD_TESTING": "ON",
         "TESSERA_BUILD_TESTING": "ON",
@@ -15,6 +12,50 @@
         "TESSERA_BUILD_VULKAN": "OFF",
         "TESSERA_BUILD_FONTS": "OFF"
       }
+    },
+    {
+      "name": "core-dev",
+      "inherits": "dev-options",
+      "displayName": "Core development (Windows x64, Visual Studio)",
+      "generator": "Visual Studio 18 2026",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/build"
+    },
+    {
+      "name": "ninja-msvc",
+      "hidden": true,
+      "inherits": "dev-options",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-${presetName}",
+      "architecture": {
+        "value": "x64",
+        "strategy": "external"
+      },
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "cl",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    },
+    {
+      "name": "ninja-debug",
+      "inherits": "ninja-msvc",
+      "displayName": "Core development (Windows x64, Ninja + MSVC, Debug)",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "ninja-release",
+      "inherits": "ninja-msvc",
+      "displayName": "Core development (Windows x64, Ninja + MSVC, Release)",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
     }
   ],
   "buildPresets": [
@@ -22,19 +63,42 @@
       "name": "core-dev",
       "configurePreset": "core-dev",
       "configuration": "Debug"
+    },
+    {
+      "name": "ninja-debug",
+      "configurePreset": "ninja-debug"
+    },
+    {
+      "name": "ninja-release",
+      "configurePreset": "ninja-release"
     }
   ],
   "testPresets": [
     {
-      "name": "core-dev",
-      "configurePreset": "core-dev",
-      "configuration": "Debug",
+      "name": "test-options",
+      "hidden": true,
       "output": {
         "outputOnFailure": true
       },
       "execution": {
         "noTestsAction": "error"
       }
+    },
+    {
+      "name": "core-dev",
+      "inherits": "test-options",
+      "configurePreset": "core-dev",
+      "configuration": "Debug"
+    },
+    {
+      "name": "ninja-debug",
+      "inherits": "test-options",
+      "configurePreset": "ninja-debug"
+    },
+    {
+      "name": "ninja-release",
+      "inherits": "test-options",
+      "configurePreset": "ninja-release"
     }
   ]
 }

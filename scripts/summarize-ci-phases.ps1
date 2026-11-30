@@ -115,6 +115,14 @@ foreach ($file in $files) {
         $limitText = if ($limit) { "; internal limit $limit min" } else { '' }
         $lines.Add("Build target: $targetText; examples: $(Get-Value $record 'examples_enabled'); reused build: $(Get-Value $record 'reused_build').")
         $lines.Add("Build parallelism: $(Get-Value $record 'build_parallelism'); test parallelism: $(Get-Value $record 'test_parallelism'); $(Get-Value $record 'logical_processors') logical processors$memoryText$limitText.")
+        # The generator CMake used, else the one requested (records before configure).
+        $generator = Get-Value $record 'cmake_generator'
+        if (-not $generator) { $generator = Get-Value $record 'generator' }
+        if ($generator) {
+            $environment = Get-Value $record 'msvc_environment'
+            $environmentText = if ($environment) { "; MSVC $(Get-Value $environment 'tools_version') environment from $(Get-Value $environment 'source')" } else { '' }
+            $lines.Add("Generator: $generator$environmentText.")
+        }
         $coverage = Get-Value $record 'coverage'
         if ($coverage) {
             $leftOut = @(Get-List $record 'extended_not_selected')
