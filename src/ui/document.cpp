@@ -413,7 +413,7 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             (node.kind != NodeKind::text || interactive))
             error("table_child", path, "Use table rows and noninteractive Text in tables, and Text in static cells.");
         if (role == "table_row") {
-            const std::string_view cell_role = parent_role == "data_grid" ? "grid_cell"
+            const std::string_view cell_role = parent_role == "data_grid"    ? "grid_cell"
                                                : parent_role == "tree_table" ? "column_header"
                                                                              : "cell";
             for (const auto& child : node.children) {

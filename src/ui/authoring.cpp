@@ -1827,8 +1827,8 @@ Element detail::Lowerer::table(std::string label, std::vector<TableColumn> colum
         row->properties["collection_role"] = std::string("table_row");
         for (std::size_t i = 0; i < columns.size(); ++i) {
             auto& value = record.cells[i];
-            auto cell = value_cell(prefix, record.key, columns[i], value, props.cell, editable ? "grid_cell" : "cell",
-                                   source);
+            auto cell =
+                value_cell(prefix, record.key, columns[i], value, props.cell, editable ? "grid_cell" : "cell", source);
             if (value.editor)
                 cell->children.push_back(std::move(*value.editor));
             else
@@ -1957,14 +1957,12 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, std::v
                                        .align = Align::center,
                                        .padding = Edges{0, 0, 0, static_cast<float>(depth - 1) * props.indent},
                                        .gap = 4.f});
-                const StyleDeclarations marker{.justify = Justify::center,
-                                               .align = Align::center,
-                                               .width = Dimension::points(16),
-                                               .shrink = 0.f};
+                const StyleDeclarations marker{
+                    .justify = Justify::center, .align = Align::center, .width = Dimension::points(16), .shrink = 0.f};
                 if (branch) {
-                    auto toggle = Button(value.expanded ? "-" : "+", value.toggle_action,
-                                         {.node = {.id = prefix + "-toggle-" + value.key, .style = marker,
-                                                   .source = source}});
+                    auto toggle =
+                        Button(value.expanded ? "-" : "+", value.toggle_action,
+                               {.node = {.id = prefix + "-toggle-" + value.key, .style = marker, .source = source}});
                     auto toggle_data = std::make_shared<ElementData>(*toggle.data_);
                     toggle_data->properties["focusable"] = false;
                     line->children.push_back(Element(std::move(toggle_data)));

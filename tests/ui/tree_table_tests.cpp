@@ -25,11 +25,10 @@ template<class T> T take(Result<T> result) {
 }
 
 // A small USD-like stage: prims with their type and a visibility toggle.
-const ValidationContext actions{{"select", "toggle.world", "toggle.geo", "toggle.lights", "visible.world",
-                                 "rename.cube"}};
-const std::vector<ui::TableColumn> columns{{"prim", "Prim"},
-                                           {"type", "Type", GridTrack::points(96)},
-                                           {"visible", "Visible", GridTrack::points(72)}};
+const ValidationContext actions{
+    {"select", "toggle.world", "toggle.geo", "toggle.lights", "visible.world", "rename.cube"}};
+const std::vector<ui::TableColumn> columns{
+    {"prim", "Prim"}, {"type", "Type", GridTrack::points(96)}, {"visible", "Visible", GridTrack::points(72)}};
 const ui::TreeTableProps props{.node = {.id = "stage", .style = {.height = Dimension::points(240)}}};
 
 struct Stage {
@@ -42,8 +41,9 @@ struct Stage {
 
 ui::TreeTableRow prim(std::string key, std::string name, std::string type, std::vector<ui::TreeTableRow> children = {},
                       std::string toggle = {}, bool expanded = false) {
-    return {std::move(key), {{std::move(name)}, {std::move(type)}, {""}}, "select", std::move(toggle), expanded,
-            false,          std::move(children)};
+    return {
+        std::move(key),     {{std::move(name)}, {std::move(type)}, {""}}, "select", std::move(toggle), expanded, false,
+        std::move(children)};
 }
 
 std::vector<ui::TreeTableRow> stage_rows(const Stage& stage) {
@@ -53,11 +53,11 @@ std::vector<ui::TreeTableRow> stage_rows(const Stage& stage) {
                                              {.node = {.id = "rename"}, .show_selection_details = false});
     auto key = prim("key", "Key", "DistantLight");
     key.disabled = stage.key_disabled;
-    auto world = prim("world", "World", "Xform",
-                      {prim("geo", "Geo", "Scope", {std::move(cube), prim("sphere", "Sphere", "Sphere")}, "toggle.geo",
-                            stage.geo),
-                       prim("lights", "Lights", "Scope", {std::move(key)}, "toggle.lights", stage.lights)},
-                      "toggle.world", true);
+    auto world = prim(
+        "world", "World", "Xform",
+        {prim("geo", "Geo", "Scope", {std::move(cube), prim("sphere", "Sphere", "Sphere")}, "toggle.geo", stage.geo),
+         prim("lights", "Lights", "Scope", {std::move(key)}, "toggle.lights", stage.lights)},
+        "toggle.world", true);
     world.cells[2] = {stage.world_visible ? "On" : "Off",
                       {},
                       ui::Checkbox("Visible", stage.world_visible, "visible.world", {.node = {.id = "world-visible"}})};
@@ -134,19 +134,20 @@ void structure() {
     const auto cell = view.box(type)->border_box;
     check(header.origin.x == cell.origin.x && header.size.width == cell.size.width && cell.size.width == 96,
           "Body cells align with their column header");
-    const auto label = [&](const char* key) { return view.box(std::string("stage-label-") + key)->border_box.origin.x; };
+    const auto label = [&](const char* key) {
+        return view.box(std::string("stage-label-") + key)->border_box.origin.x;
+    };
     check(label("geo") - label("world") == 16 && label("cube") - label("geo") == 16 && label("sphere") == label("cube"),
           "Names indent one step per level and line up within a level");
     check(view.box("stage-item-cube")->border_box.origin.y > view.box("stage-item-geo")->border_box.origin.y &&
               view.box("stage-item-lights")->border_box.origin.y > view.box("stage-item-sphere")->border_box.origin.y,
           "Rows follow the hierarchy in preorder");
     const auto sphere = view.box("stage-item-sphere")->border_box;
-    const auto drop = take(collection_drop_target(
-        view.hit(), "stage", {sphere.origin.x + 8, sphere.origin.y + sphere.size.height * .75f}));
+    const auto drop = take(collection_drop_target(view.hit(), "stage",
+                                                  {sphere.origin.x + 8, sphere.origin.y + sphere.size.height * .75f}));
     check(drop && drop->key == "sphere" && drop->placement == DropPlacement::after,
           "Row dragging resolves drop targets on tree table rows");
-    check(ui::selectable_keys(stage_rows({})) ==
-                  std::vector<std::string>{"world", "geo", "cube", "sphere", "lights"} &&
+    check(ui::selectable_keys(stage_rows({})) == std::vector<std::string>{"world", "geo", "cube", "sphere", "lights"} &&
               ui::selectable_keys(stage_rows({.geo = false, .lights = true, .key_disabled = true})) ==
                   std::vector<std::string>{"world", "geo", "lights"},
           "Selectable keys skip collapsed and disabled rows");
@@ -170,7 +171,8 @@ void navigation() {
     check(expand.focused == view.node("stage-item-lights") && expand.actions.size() == 1 &&
               expand.actions[0].binding == "expand" && expand.actions[0].action == "toggle.lights",
           "Right on a closed branch requests expansion");
-    check(move(Direction::left).focused == view.node("stage-item-world"), "Left on a closed branch moves to its parent");
+    check(move(Direction::left).focused == view.node("stage-item-world"),
+          "Left on a closed branch moves to its parent");
     const auto collapse = move(Direction::left);
     check(collapse.actions.size() == 1 && collapse.actions[0].binding == "collapse", "Left collapses an open branch");
     check(take(focus.dispatch(hit, {1us, KeyDown{Key::end}})).focused == view.node("stage-item-lights") &&
@@ -182,8 +184,8 @@ void navigation() {
 
     // Collapsing Geo hides the focused Cube; focus recovers to its logical parent.
     (void)take(focus.focus(hit, view.node("stage-item-cube")));
-    TableView collapsed(ui::TreeTable("Stage", std::optional<std::string>("geo"), columns, stage_rows({.geo = false}),
-                                      props));
+    TableView collapsed(
+        ui::TreeTable("Stage", std::optional<std::string>("geo"), columns, stage_rows({.geo = false}), props));
     check(take(focus.refresh(collapsed.hit())).focused == collapsed.node("stage-item-geo"),
           "A hidden focused row recovers to its parent row");
 }
@@ -226,18 +228,18 @@ void invalid() {
     ui::TreeTableRow deep = prim("d0", "D", "Xform");
     for (int i = 1; i <= 64; ++i) deep = prim("d" + std::to_string(i), "D", "Xform", {std::move(deep)}, "select", true);
     check(has(lower({deep}), "collection_limit", "/root"), "Reject trees deeper than 64 levels");
-    check(has(session.lower(ui::TreeTable("Stage", std::nullopt, columns, {}, {.node = {.id = "stage"}, .indent = -1}),
-                            actions)
+    check(has(session
+                  .lower(ui::TreeTable("Stage", std::nullopt, columns, {}, {.node = {.id = "stage"}, .indent = -1}),
+                         actions)
                   .diagnostics,
               "tree_table_indent", "/root"),
           "Reject a negative indent");
 
     // Documents keep grid cells inside tree table rows and tree table headers inside tree tables.
-    const auto document =
-        take(save_document(take(ui::Session{}.lower(ui::TreeTable("Stage", std::nullopt, columns, stage_rows({}), props),
-                                                     actions))
-                               .document,
-                           actions));
+    const auto document = take(save_document(
+        take(ui::Session{}.lower(ui::TreeTable("Stage", std::nullopt, columns, stage_rows({}), props), actions))
+            .document,
+        actions));
     auto tree = document;
     for (auto at = tree.find("\"tree_table\""); at != std::string::npos; at = tree.find("\"tree_table\""))
         tree.replace(at, 12, "\"tree\"");

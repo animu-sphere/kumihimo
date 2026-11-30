@@ -6595,8 +6595,7 @@ void items_grid_smoke() {
                 app.observed("hierarchy-item-scene").expanded == false && app.focused_on("items-item-scene"),
             "Left must collapse Scene in both views and keep focus on its row");
     input(KeyDown{Key::right});
-    require(app.state.expanded && app.observed("items-item-scene").expanded == true,
-            "Right must expand Scene again");
+    require(app.state.expanded && app.observed("items-item-scene").expanded == true, "Right must expand Scene again");
     input(KeyDown{Key::right});
     require(app.focused_on("items-item-cube"), "Right on the open Scene must enter its first child");
     input(KeyDown{Key::down});
