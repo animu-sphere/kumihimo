@@ -51,6 +51,8 @@ jobs:
         run: cmake -P cmake/release.cmake
       - name: Check conservative PR selection
         run: ./scripts/test-select-ci.ps1
+      - name: Check CI phase summaries
+        run: ./scripts/test-summarize-ci-phases.ps1
 
   core:
     name: Core / windows-x64 / Debug
@@ -58,6 +60,9 @@ jobs:
     # API/build/unknown changes also configure and build an independent core host.
     timeout-minutes: 40
     steps:
+      - name: Record job start
+        run: |
+          "JOB_STARTED_UTC=$([datetime]::UtcNow.ToString('o'))" >> $env:GITHUB_ENV
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
@@ -83,13 +88,21 @@ jobs:
           "Core scope: run=$($scope.RunCore), suite=$($scope.Suite); core consumer=$($scope.RunImport)." >> $env:GITHUB_STEP_SUMMARY
       - name: Core contracts (examples OFF)
         if: steps.scope.outputs.run_core == 'true'
+        # Internal and step limits leave the job time to upload records.
+        timeout-minutes: 22
         env:
           CI_SUITE: ${{ steps.scope.outputs.suite }}
-        run: ./scripts/measure-core-ci.ps1 -BuildDirectory build -Configuration Debug -Suite $env:CI_SUITE -TestParallelism 4
+        run: ./scripts/measure-core-ci.ps1 -BuildDirectory build -Configuration Debug -Suite $env:CI_SUITE -TestParallelism 4 -TimeLimitMinutes 20
       - name: Core import compatibility (examples OFF)
         if: steps.scope.outputs.run_import == 'true'
         # No copied applications: this host links only tessera::core.
-        run: ./scripts/measure-core-ci.ps1 -BuildDirectory build -Configuration Debug -Suite consumer -TestParallelism 4
+        timeout-minutes: 14
+        run: ./scripts/measure-core-ci.ps1 -BuildDirectory build -Configuration Debug -Suite consumer -TestParallelism 4 -TimeLimitMinutes 12
+      - name: Summarize phases
+        if: always() && steps.scope.outputs.run_core == 'true'
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: ./scripts/summarize-ci-phases.ps1 -Path build -JobStatus $env:JOB_STATUS -JobStartedUtc $env:JOB_STARTED_UTC -JobTimeoutMinutes 40
       - name: Upload measurements and failures
         if: always() && steps.scope.outputs.run_core == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

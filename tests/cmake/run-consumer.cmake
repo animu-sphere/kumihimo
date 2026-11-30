@@ -138,7 +138,8 @@ function(write_phases)
         "  \"build\": ${binary},\n  \"phases\": [\n    ${phases}\n  ]\n}\n")
 endfunction()
 macro(consumer_step phase)
-    write_phases("{\"name\": \"${phase}\", \"status\": \"running\"}")
+    string(TIMESTAMP started_utc "%Y-%m-%dT%H:%M:%SZ" UTC)
+    write_phases("{\"name\": \"${phase}\", \"status\": \"running\", \"started_utc\": \"${started_utc}\"}")
     string(TIMESTAMP started "%s" UTC)
     execute_process(COMMAND ${ARGN} RESULT_VARIABLE result
         OUTPUT_FILE "${consumer_binary}/${phase}.log"
@@ -152,7 +153,7 @@ macro(consumer_step phase)
     endif()
     json_string(result_json "${result}")
     list(APPEND consumer_phases
-        "{\"name\": \"${phase}\", \"status\": \"${status}\", \"seconds\": ${seconds}, \"result\": ${result_json}}")
+        "{\"name\": \"${phase}\", \"status\": \"${status}\", \"started_utc\": \"${started_utc}\", \"seconds\": ${seconds}, \"result\": ${result_json}}")
     write_phases()
     message(STATUS "Consumer ${phase}: ${status} in ${seconds} s")
     if(NOT result STREQUAL "0")

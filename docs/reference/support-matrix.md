@@ -96,6 +96,7 @@ Core rows refer to the Windows configuration above. A Debug-only owner check is 
 | Source-aware diagnostics | Validated core Debug/Release, owned locations across validation/lowering/staging; no encoded diagnostics or source authentication | [inspection](../architecture/inspection.md) |
 | Source consumption | Validated Debug/Release static core and optional Vulkan linkage through add_subdirectory/local FetchContent; automatic checks now cover add_subdirectory only | [procedure](../guides/development.md#source-consumption-workflow) |
 | Core PR CI | Contracts with examples OFF; API/build/unknown changes add minimal core import. Full Debug/Release examples/imports remain in integration; no hosted speedup claim | [procedure](../guides/development.md#ci-scopes-and-reproducible-measurements) |
+| Hosted CI parallelism | Measured on `windows-latest` (4 logical processors, 16 GB, image win25-vs2026 20261123.321.1): build 2 and test 4 are the Integration defaults; 8 test workers fail; Debug `Full core` does not yet fit its limit on every runner | [comparison](#hosted-ci-parallelism-2026-11-30) |
 | Commands / execution | Validated in-process synchronous execution, eligibility and once-only sequences; no async executor, command recording format or palette | [commands](../architecture/commands.md) |
 | Keyboard / gamepad shortcuts | Validated core normalized chords and scopes; no native shortcut integration, multi-key sequences or recording schema | [commands](../architecture/commands.md) |
 | Edit transactions / gestures | Validated core synchronous host-owned history and gestures; no native capture adapter, automatic owner subscription, cross-command joining, async edits or serialized tokens | [commands](../architecture/commands.md) |
@@ -129,3 +130,25 @@ Core rows refer to the Windows configuration above. A Debug-only owner check is 
 | Editing / IME / clipboard | Validated core Debug/Release bounded single-line and LF multiple-line UTF-8 scalar editing, IME composition state and revision checks, and left-to-right caret rows and stops from shaped runs; no grapheme/BiDi caret, composition decoration/reconversion, core clipboard or serialized edit events | [input](../architecture/input.md) |
 
 No RPC/MCP transport, WebGPU/browser host, or perceptual snapshot comparison is implemented. Future work is in [backlog](../roadmap/backlog.md). Vulkan submission counts are not timing evidence.
+
+## Hosted CI parallelism (2026-11-30)
+
+Five manual Integration dispatches of revision `fa91935` on `windows-latest` (4 logical processors, 16 GB memory, image win25-vs2026 20261123.321.1), plus main run [46295301537](https://github.com/animu-sphere/tessera/actions/runs/46295301537) at the previous fixed 2/2, one sample per run. Seconds are phase times from each job's `phases.json`; `>` marks a test phase stopped at the 36-minute internal limit, so the true time is longer. Round 1 ran 2/2, 4/4 and 8/8 side by side; round 2 ran 2/4 and 4/4 side by side about 40 minutes later.
+
+| Run | Build / test | Debug build | Debug test | Release build | Release test |
+| --- | --- | ---: | ---: | ---: | ---: |
+| [main](https://github.com/animu-sphere/tessera/actions/runs/46295301537) | 2 / 2 | 345 | 1772 | 662 | 142 |
+| [round 1](https://github.com/animu-sphere/tessera/actions/runs/46296762222) | 2 / 2 | 476 | > 1667, 78 not started | 659 | 141 |
+| [round 1](https://github.com/animu-sphere/tessera/actions/runs/46296764890) | 4 / 4 | 294 | 1252 | 826 | 142 |
+| [round 1](https://github.com/animu-sphere/tessera/actions/runs/46296767849) | 8 / 8 | 444 | > 1700, 11 failed | 900 | 151 |
+| [round 2](https://github.com/animu-sphere/tessera/actions/runs/46300812703) | 2 / 4 | 431 | > 1715, 62 not started | 669 | 115 |
+| [round 2](https://github.com/animu-sphere/tessera/actions/runs/46300815734) | 4 / 4 | 416 | > 1725, 62 not started | 888 | 150 |
+
+- Release builds took 659-669 s at build parallelism 2 in three runs, 826 and 888 s at 4 and 900 s at 8. The cause is unmeasured; memory pressure from parallel optimizing compiles is a candidate.
+- Debug builds ranged from 294 to 476 s with no consistent ordering, and the consumer jobs (2-5 minutes) showed none either, so build parallelism stays 2.
+- Eight CTest workers oversubscribe four processors: Debug Inspector cases took about three times as long, and `inspector_hierarchy.history`, `.notes` and `.workflow` reached their 600-second test limit.
+- Within round 1, four workers finished the Debug tests in 1252 s while two had not finished after 1667 s, so test parallelism is 4. Release tests took 115-151 s at every setting.
+- Runners differ more than these settings: the same Debug cases took about 1.7 times as long in round 2 (`inspector_hierarchy.history` 297 s, then 508 and 516 s) at the same settings and image. The records now include the processor name so later comparisons can separate it. On the slower runners the Debug job does not finish within its limit; [current work](../roadmap/current.md#ci-and-build-throughput) removes the Debug Inspector cost rather than raising limits.
+- Queue time, total runner time and the processor model were not recorded for these runs.
+
+A follow-up dispatch with the adopted defaults ([run 46304624639](https://github.com/animu-sphere/tessera/actions/runs/46304624639), build 2 / test 4, 40-minute internal limit, revision `87cbd45`) passed every job. Debug took 374 s to build and 1828 s to test on an Intel Xeon Platinum 8573C, finishing in 37.4 minutes of its 45; Release took 682 s and 114 s on an AMD EPYC 9V74. One image therefore runs on different processors, and this Debug margin is not guaranteed on a slower runner.
