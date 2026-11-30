@@ -1,11 +1,11 @@
 name: Bug report
-description: Report a reproducible problem in Tessera.
+description: Report a reproducible problem in Kumihimo.
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        Check existing issues and the [support matrix](https://github.com/animu-sphere/tessera/blob/main/docs/reference/support-matrix.md) before filing; an unvalidated configuration is not necessarily a defect. Do not report vulnerabilities here; use the [private security process](https://github.com/animu-sphere/tessera/security/advisories/new).
+        Check existing issues and the [support matrix](https://github.com/animu-sphere/kumihimo/blob/main/docs/reference/support-matrix.md) before filing; an unvalidated configuration is not necessarily a defect. Do not report vulnerabilities here; use the [private security process](https://github.com/animu-sphere/kumihimo/security/advisories/new).
   - type: dropdown
     id: area
     attributes:

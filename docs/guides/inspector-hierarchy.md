@@ -7,10 +7,10 @@ The [reference application](../../examples/inspector-hierarchy/main.cpp) combine
 Use the prerequisites and core configuration from [development](development.md):
 
 ```powershell
-cmake -S . -B build -G "Visual Studio 18 2026" -A x64 -DTESSERA_TEST_NATIVE_HOST=ON
-cmake --build build --config Debug --target tessera_inspector_hierarchy
+cmake -S . -B build -G "Visual Studio 18 2026" -A x64 -DKUMIHIMO_TEST_NATIVE_HOST=ON
+cmake --build build --config Debug --target kumihimo_inspector_hierarchy
 ctest --test-dir build -C Debug -R '^inspector_hierarchy(\..+|_smoke_cases)$' --output-on-failure --no-tests=error
-& .\build\Debug\tessera_inspector_hierarchy.exe --native
+& .\build\Debug\kumihimo_inspector_hierarchy.exe --native
 ctest --test-dir build -C Debug -R '^inspector_hierarchy_native$' --output-on-failure --no-tests=error
 ```
 
@@ -119,7 +119,7 @@ Check items (`check.start`, in the palette's Hierarchy category) looks for item 
 
 When every item is checked, the box shows a summary such as `Checked 17 items: 2 issues` (`check-result`) with Close (`check-close`), and up to three `check-issue-<n>` buttons, such as `Cube casts shadows while hidden`, then a `+<n> more` line. A finding's button requests `select.<item>`, so the Inspector shows the setting to fix. Cancel (`check.cancel`) stops the check and shows `Cancelled after <n> of 17 items`. Close (`check.close`) hides the results. The commands are disabled with reasons when they do not apply: `Items are being checked.`, `No item check is running.` and `No item check results are shown.`. If Cancel had focus when the check stops, Close takes it, and closing the results focuses the shown item's row. The check is view state: it never changes item data or records history.
 
-Tessera reads no clock. `App::advance(now)` does the work due by host time `now`, starting the check's clock on its first call, and replaces the view only when the presented progress or the Spinner's step changes; `App::working()` reports whether work remains. The Windows host calls `advance` before each frame and keeps its frame timer running while `working()` is true, even with Windows animation effects switched off. A real application would run the work on a worker and report progress the same way.
+Kumihimo reads no clock. `App::advance(now)` does the work due by host time `now`, starting the check's clock on its first call, and replaces the view only when the presented progress or the Spinner's step changes; `App::working()` reports whether work remains. The Windows host calls `advance` before each frame and keeps its frame timer running while `working()` is true, even with Windows animation effects switched off. A real application would run the work on a worker and report progress the same way.
 
 The window-free smoke checks the commands' states and reasons, collecting with a Spinner and no count, its label on one line above Cancel, a step that turns the head without changing semantics, Cancel keeping focus through the switch to `0%`, `47%` after eight items with the fill covering 8/17 of the track, no publication between steps, selection during the check, the summary and findings, a finding selecting Light, Close and its focus, Cancel after three items, focus moving to Close when the check finishes and no history. The injected native smoke runs a check on the frame timer until its results show.
 
@@ -204,7 +204,7 @@ Opening, typing and moving the active row are view state, so they record no [his
 An agent runs the same rows. `--invoke <scenario> <command> <directory>` runs a [snapshot scenario](#snapshot-bundles), opens the palette, requests the row for `<command>` with the agent source, closes the palette and writes the resulting screen as a bundle:
 
 ```powershell
-& .\build\Release\tessera_inspector_hierarchy.exe --invoke edit-name edit.undo build\snapshots\edit-name-undo
+& .\build\Release\kumihimo_inspector_hierarchy.exe --invoke edit-name edit.undo build\snapshots\edit-name-undo
 ```
 
 A command the palette does not list, or lists as disabled, prints why, such as `command_disabled at /palette: The search is empty.`, writes nothing and exits with status 1. An unknown scenario exits with status 2.
@@ -235,7 +235,7 @@ The window-free smoke checks the default layout, names and the typed descriptor,
 
 ## Undo and Redo
 
-The application keeps its own edit history; Tessera stores none. An entry holds the accepted data of every item before and after one edit. That data is the Hierarchy order, name and notes text with their selections, and Enabled, Amount, Scale, Position, Visibility, Cast shadows, Purpose and Display color. Selection, the shown tab, help topics, Scene disclosure, popups, the pane split, scroll offsets and pending numeric drafts are view state and are never recorded.
+The application keeps its own edit history; Kumihimo stores none. An entry holds the accepted data of every item before and after one edit. That data is the Hierarchy order, name and notes text with their selections, and Enabled, Amount, Scale, Position, Visibility, Cast shadows, Purpose and Display color. Selection, the shown tab, help topics, Scene disclosure, popups, the pane split, scroll offsets and pending numeric drafts are view state and are never recorded.
 
 The host does not mark commands as edits. After a command runs, the host compares the candidate's item data with the accepted data, and only a change records an entry. Selecting, Rename, a Reset that changes nothing and draft-only typing record nothing. An entry is joined by the next edit only when both have the same merge key: the command, the selected item and the input that caused it.
 
@@ -568,8 +568,8 @@ The window-free smoke covers inline preedit, interior carets across two-cell gly
 `--snapshot <scenario> <directory>` runs one named scenario without a window and writes a [snapshot bundle](../architecture/inspection.md#implemented-snapshot-bundle-tooling) of the final screen. Use it to see a change without the full smoke or a desktop session:
 
 ```powershell
-cmake --build build --config Release --target tessera_inspector_hierarchy
-& .\build\Release\tessera_inspector_hierarchy.exe --snapshot edit-name build\snapshots\edit-name
+cmake --build build --config Release --target kumihimo_inspector_hierarchy
+& .\build\Release\kumihimo_inspector_hierarchy.exe --snapshot edit-name build\snapshots\edit-name
 ```
 
 An unknown name prints the scenario list. The scenarios are:
@@ -602,24 +602,24 @@ Start with `g<n>/tree.txt` for roles, IDs, names, geometry and state, then open 
 To see what a change does to a scenario, write its bundle before and after the change and [compare them](../architecture/inspection.md#implemented-snapshot-bundle-tooling):
 
 ```powershell
-cmake --build build --config Release --target tessera_inspector_hierarchy tessera_snapshot_cli
-& .\build\Release\tessera_inspector_hierarchy.exe --snapshot edit-name build\snapshots\before\edit-name
+cmake --build build --config Release --target kumihimo_inspector_hierarchy kumihimo_snapshot_cli
+& .\build\Release\kumihimo_inspector_hierarchy.exe --snapshot edit-name build\snapshots\before\edit-name
 # Make the change and rebuild, then:
-& .\build\Release\tessera_inspector_hierarchy.exe --snapshot edit-name build\snapshots\after\edit-name
-& .\build\Release\tessera_snapshot.exe diff build\snapshots\before\edit-name build\snapshots\after\edit-name --out build\snapshots\edit-name.diff.json
+& .\build\Release\kumihimo_inspector_hierarchy.exe --snapshot edit-name build\snapshots\after\edit-name
+& .\build\Release\kumihimo_snapshot.exe diff build\snapshots\before\edit-name build\snapshots\after\edit-name --out build\snapshots\edit-name.diff.json
 ```
 
-The exit status is 0 when nothing changed and 1 when something did. The one-line summary names the first level that changed, and the report lists the changes. Semantic changes come first, such as names, values, selection, focus and actions. Layout changes come next, as border boxes, clips and scroll geometry by author ID, followed by requested actions, paint counts and the pixel count with its bounds. Different scenarios, such as `initial` and `narrow`, usually differ in viewport, so `diff` reports `incompatible` (exit status 3) instead of judging them. `tessera_snapshot verify <directory>` checks a single bundle. Each scenario drives the ordinary `App`, then records its accepted host view and host focus through a `ReplaySession`. The bundle's offscreen run therefore plays the same document and styles with the application's cell text service, declared as `inspector-cell-text`. On Windows, frames use the native host's GDI fixed-cell glyphs (`win32-gdi-fixed-cell`), so text is readable but depends on the installed Consolas and MS Gothic fonts. Other platforms use synthetic marks. Scroll offsets and pointer state reach the bundle only through the recorded document and styles. A Release scenario takes under a second. CTest writes every scenario's bundle through the [shared export](#shared-export).
+The exit status is 0 when nothing changed and 1 when something did. The one-line summary names the first level that changed, and the report lists the changes. Semantic changes come first, such as names, values, selection, focus and actions. Layout changes come next, as border boxes, clips and scroll geometry by author ID, followed by requested actions, paint counts and the pixel count with its bounds. Different scenarios, such as `initial` and `narrow`, usually differ in viewport, so `diff` reports `incompatible` (exit status 3) instead of judging them. `kumihimo_snapshot verify <directory>` checks a single bundle. Each scenario drives the ordinary `App`, then records its accepted host view and host focus through a `ReplaySession`. The bundle's offscreen run therefore plays the same document and styles with the application's cell text service, declared as `inspector-cell-text`. On Windows, frames use the native host's GDI fixed-cell glyphs (`win32-gdi-fixed-cell`), so text is readable but depends on the installed Consolas and MS Gothic fonts. Other platforms use synthetic marks. Scroll offsets and pointer state reach the bundle only through the recorded document and styles. A Release scenario takes under a second. CTest writes every scenario's bundle through the [shared export](#shared-export).
 
 ## Capability manifest
 
-`--capabilities <scenario> <file>` runs the same scenario and writes a [capability manifest](../architecture/inspection.md#implemented-capability-manifest) of its final generation as `tessera-capabilities` JSON. Use it to find which commands the Inspector has, whether each is enabled and what arguments it takes, and which controls an agent could focus or activate, without reading `main.cpp`:
+`--capabilities <scenario> <file>` runs the same scenario and writes a [capability manifest](../architecture/inspection.md#implemented-capability-manifest) of its final generation as `kumihimo-capabilities` JSON. Use it to find which commands the Inspector has, whether each is enabled and what arguments it takes, and which controls an agent could focus or activate, without reading `main.cpp`:
 
 ```powershell
-& .\build\Release\tessera_inspector_hierarchy.exe --capabilities edit-name build\snapshots\edit-name.capabilities.json
+& .\build\Release\kumihimo_inspector_hierarchy.exe --capabilities edit-name build\snapshots\edit-name.capabilities.json
 ```
 
-- `operations` lists every operation. `inspect_tree` and `capture_frame` are supported through `--snapshot`, `invoke_command` through [`--invoke`](#command-palette), which runs a palette command after a scenario, and `compare_snapshots` through `tessera_snapshot diff`. The others, including `semantic_action`, are `not_declared`: this window-free adapter only runs the named scenarios and palette commands.
+- `operations` lists every operation. `inspect_tree` and `capture_frame` are supported through `--snapshot`, `invoke_command` through [`--invoke`](#command-palette), which runs a palette command after a scenario, and `compare_snapshots` through `kumihimo_snapshot diff`. The others, including `semantic_action`, are `not_declared`: this window-free adapter only runs the named scenarios and palette commands.
 - `commands` lists every production command, such as `edit.undo` with `"enabled": false` and `"disabled_reason": "Nothing to undo."` at launch, the typed `item.move` with its `item` and `target` object IDs and `before`/`after` placement, and the typed `dock.move` with its `panel`, `target` and `placement`. `objects` lists the item IDs those arguments accept.
 - `targets` lists each control that can be focused or activated, with its preorder node, ID, role, name and the command its action requests, for example `hierarchy-item-sphere` selecting with `select.sphere`. Disabled controls, such as Redo with no history, are not targets.
 
@@ -627,18 +627,18 @@ The manifest's `generation` is the Inspector's command generation, not a bundle 
 
 ## Semantic diff
 
-`--semantic-diff <scenario> <file>` captures the launch state and the scenario's final generation and writes what the scenario changed in meaning as a [semantic diff](../architecture/inspection.md#implemented-semantic-diff) (`tessera-semantic-diff` JSON). It also prints one line per change. Use it to check what an interaction did without comparing screenshots or whole trees:
+`--semantic-diff <scenario> <file>` captures the launch state and the scenario's final generation and writes what the scenario changed in meaning as a [semantic diff](../architecture/inspection.md#implemented-semantic-diff) (`kumihimo-semantic-diff` JSON). It also prints one line per change. Use it to check what an interaction did without comparing screenshots or whole trees:
 
 ```powershell
-& .\build\Release\tessera_inspector_hierarchy.exe --semantic-diff edit-name build\snapshots\edit-name.semantic-diff.json
+& .\build\Release\kumihimo_inspector_hierarchy.exe --semantic-diff edit-name build\snapshots\edit-name.semantic-diff.json
 ```
 
 For `edit-name` it reports fourteen changes from generation 2 to 7. Focus moves to `name`. `tool-undo` becomes enabled and focusable and gains its `edit.undo` action. `hierarchy-item-cube` is deselected and `hierarchy-item-sphere` is selected and renamed `Edited sphere`. The [item path](#item-path) replaces its `path-cube` step with `path-sphere`. The `selected` caption, the `name` value, the `notes` value and the [status bar's](#status-bar) `status-selection` and `status-history` items change. Position, Enabled and the other fields report nothing, so an unintended side effect would show up as an extra change. `initial` reports no changes. `display` reports the tab selection, then the Display section's fields as added and the General section's as removed. `narrow` reports the split handle's new name and the heading that the narrow header leaves out. Generations are the Inspector's command generations. CTest writes every scenario's diff through the [shared export](#shared-export).
 
-To compare two bundles semantically, pass their `semantics.json` members to `tessera_snapshot semantic-diff`. Each bundle names its generation directory in `manifest.json`, for example `g1` for `edit-name` and `g2` for `narrow`. Add `--scope <id>` to compare one subtree, such as `hierarchy`, and `--kind value_changed,enabled_changed` to keep only those kinds:
+To compare two bundles semantically, pass their `semantics.json` members to `kumihimo_snapshot semantic-diff`. Each bundle names its generation directory in `manifest.json`, for example `g1` for `edit-name` and `g2` for `narrow`. Add `--scope <id>` to compare one subtree, such as `hierarchy`, and `--kind value_changed,enabled_changed` to keep only those kinds:
 
 ```powershell
-& .\build\Release\tessera_snapshot.exe semantic-diff build\snapshots\initial\g1\semantics.json build\snapshots\edit-name\g1\semantics.json --scope hierarchy
+& .\build\Release\kumihimo_snapshot.exe semantic-diff build\snapshots\initial\g1\semantics.json build\snapshots\edit-name\g1\semantics.json --scope hierarchy
 ```
 
 This reports the Cube and Sphere selection changes and the Sphere rename. It exits 0 when nothing changed and 1 when something did. Unlike `diff`, it does not need equal viewports, so `initial` and `narrow` can be compared. Bundle semantics carry Replay generation indices, so both sides of this example are generation 1.
@@ -648,7 +648,7 @@ This reports the Cube and Sphere selection changes and the Sphere rename. It exi
 `--export <scenario> <directory>` runs a scenario once and writes all three files: the bundle in `<directory>/snapshot`, the capability manifest in `<directory>/capabilities.json` and the semantic diff in `<directory>/semantic-diff.json`. Each is byte for byte what `--snapshot`, `--capabilities` and `--semantic-diff` write, because capturing the launch and final semantics changes no application state. It takes about half the time of the three separate runs:
 
 ```powershell
-& .\build\Release\tessera_inspector_hierarchy.exe --export edit-name build\snapshots\edit-name
+& .\build\Release\kumihimo_inspector_hierarchy.exe --export edit-name build\snapshots\edit-name
 ```
 
 CTest runs it once per scenario as `inspector_hierarchy_export.<scenario>`. `inspector_hierarchy_snapshot_scenarios` fails unless those names match the scenario table, so a new scenario cannot go unchecked. `inspector_hierarchy_snapshot.edit-name`, `inspector_hierarchy_capabilities.edit-name` and `inspector_hierarchy_semantic_diff.edit-name` keep the three single modes covered, and `inspector_hierarchy_export_equivalence` fails unless their files equal the `edit-name` export.

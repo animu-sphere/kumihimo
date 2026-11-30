@@ -1,16 +1,16 @@
-#include <tessera/ui/component.hpp>
-#include <tessera/ui/keyed.hpp>
-#include <tessera/ui/serialization.hpp>
-#include <tessera/render/paint.hpp>
-#include <tessera/semantics/semantic_snapshot.hpp>
-#include <tessera/style/style_sheet.hpp>
+#include <kumihimo/ui/component.hpp>
+#include <kumihimo/ui/keyed.hpp>
+#include <kumihimo/ui/serialization.hpp>
+#include <kumihimo/render/paint.hpp>
+#include <kumihimo/semantics/semantic_snapshot.hpp>
+#include <kumihimo/style/style_sheet.hpp>
 #include "../check.hpp"
 #include <iostream>
 #include <limits>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 
 static_assert(std::is_constructible_v<ComponentValue, Signal<std::string>>);
 static_assert(std::is_constructible_v<ComponentValue, Computed<bool>>);

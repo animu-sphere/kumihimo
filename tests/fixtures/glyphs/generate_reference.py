@@ -1,4 +1,4 @@
-"""Regenerate small grayscale references directly through FreeType, without Tessera.
+"""Regenerate small grayscale references directly through FreeType, without Kumihimo.
 
 Usage: python generate_reference.py <path-to-freetype-library>
 Requires FreeType 2.13.3 and the committed sibling fonts. No Python packages needed.

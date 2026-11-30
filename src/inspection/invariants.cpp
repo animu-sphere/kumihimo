@@ -1,11 +1,11 @@
-#include <tessera/inspection/invariants.hpp>
-#include <tessera/semantics/semantic_snapshot.hpp>
+#include <kumihimo/inspection/invariants.hpp>
+#include <kumihimo/semantics/semantic_snapshot.hpp>
 #include "../detail/checks.hpp"
 #include "../ui/json_detail.hpp"
 #include <algorithm>
 #include <set>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 using Errors = std::vector<Diagnostic>;
 
@@ -269,4 +269,4 @@ Result<InvariantReport> evaluate_invariants(const InvariantInput& input) {
     }
     return {std::move(report), {}};
 }
-} // namespace tessera
+} // namespace kumihimo

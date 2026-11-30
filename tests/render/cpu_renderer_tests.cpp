@@ -1,14 +1,14 @@
-#include <tessera/render/cpu_renderer.hpp>
-#include <tessera/inspection/offscreen_runner.hpp>
+#include <kumihimo/render/cpu_renderer.hpp>
+#include <kumihimo/inspection/offscreen_runner.hpp>
 #include "../check.hpp"
 #include <array>
 #include <cmath>
 #include <iostream>
 #include <limits>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 namespace {
 std::array<std::uint8_t, 4> pixel(const CapturedImage& image, unsigned x, unsigned y) {
     const auto i = (std::size_t(y) * image.extent.width + x) * 4;

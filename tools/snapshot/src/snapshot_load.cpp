@@ -1,7 +1,7 @@
 // Reading and validating snapshot bundle v1 directories.
-#include <tessera/snapshot/snapshot_bundle.hpp>
-#include <tessera/replay/replay_serialization.hpp>
-#include <tessera/semantics/semantic_snapshot.hpp>
+#include <kumihimo/snapshot/snapshot_bundle.hpp>
+#include <kumihimo/replay/replay_serialization.hpp>
+#include <kumihimo/semantics/semantic_snapshot.hpp>
 #include "json.hpp"
 #include <algorithm>
 #include <array>
@@ -11,7 +11,7 @@
 #include <set>
 #include <system_error>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 using snapshot_detail::identity;
@@ -113,8 +113,9 @@ struct Checker {
         if (!result) return std::nullopt;
         return std::optional<std::string>(std::move(*result));
     }
-    void expect(const JsonValue* value, const std::string& path, std::string_view expected) {
-        if (const auto actual = text(value, path); actual && *actual != expected)
+    void expect(const JsonValue* value, const std::string& path, std::string_view expected,
+                std::optional<std::string_view> legacy = std::nullopt) {
+        if (const auto actual = text(value, path); actual && *actual != expected && (!legacy || *actual != *legacy))
             fail(path, "Expected \"" + std::string(expected) + "\".");
     }
     std::optional<bool> boolean(const JsonValue* value, const std::string& path) {
@@ -228,7 +229,7 @@ struct Loader {
         if (!value) return;
         const std::string p = "/" + file;
         const auto* o = c.object(&*value, p, {"format", "version", "generation", "viewport", "device_scale", "nodes"});
-        c.expect(at(o, "format"), p + "/format", "tessera-layout");
+        c.expect(at(o, "format"), p + "/format", "kumihimo-layout", "tessera-layout");
         c.version(at(o, "version"), p + "/version");
         if (const auto generation = c.integer(at(o, "generation"), p + "/generation");
             generation && *generation != g.generation)
@@ -292,7 +293,7 @@ struct Loader {
         const std::string p = "/" + file;
         const auto* o =
             c.object(&*value, p, {"format", "version", "generation", "commands", "glyphs", "time_dependent", "kinds"});
-        c.expect(at(o, "format"), p + "/format", "tessera-paint-summary");
+        c.expect(at(o, "format"), p + "/format", "kumihimo-paint-summary", "tessera-paint-summary");
         c.version(at(o, "version"), p + "/version");
         if (const auto generation = c.integer(at(o, "generation"), p + "/generation");
             generation && *generation != g.generation)
@@ -394,20 +395,20 @@ struct Loader {
                 c.expect(at(so, "unavailable"), mp + "/semantics/unavailable", "no_semantic_observation");
             } else if (const auto* ref = c.object(s, mp + "/semantics", {"path", "format", "version"})) {
                 reference(ref, mp + "/semantics", dir + "semantics.json");
-                c.expect(at(ref, "format"), mp + "/semantics/format", "tessera-semantics");
+                c.expect(at(ref, "format"), mp + "/semantics/format", "kumihimo-semantics", "tessera-semantics");
                 c.version(at(ref, "version"), mp + "/semantics/version");
                 semantics(g, dir + "semantics.json", *node_count);
             }
         }
         if (const auto* ref = c.object(at(members, "layout"), mp + "/layout", {"path", "format", "version"})) {
             reference(ref, mp + "/layout", dir + "layout.json");
-            c.expect(at(ref, "format"), mp + "/layout/format", "tessera-layout");
+            c.expect(at(ref, "format"), mp + "/layout/format", "kumihimo-layout", "tessera-layout");
             c.version(at(ref, "version"), mp + "/layout/version");
             layout(g, dir + "layout.json", *node_count, viewport ? &*viewport : nullptr, scale);
         }
         if (const auto* ref = c.object(at(members, "paint"), mp + "/paint", {"path", "format", "version"})) {
             reference(ref, mp + "/paint", dir + "paint.json");
-            c.expect(at(ref, "format"), mp + "/paint/format", "tessera-paint-summary");
+            c.expect(at(ref, "format"), mp + "/paint/format", "kumihimo-paint-summary", "tessera-paint-summary");
             c.version(at(ref, "version"), mp + "/paint/version");
             paint(g, dir + "paint.json");
         }
@@ -526,8 +527,8 @@ struct Loader {
                                   "capture", "generation_count", "members", "generations"});
         if (!m) return {std::nullopt, std::move(errors)};
         const auto format = c.text(at(m, "format"), mp + "/format");
-        if (format && *format != "tessera-snapshot-bundle") {
-            c.fail(mp + "/format", "Not a tessera snapshot bundle manifest.");
+        if (format && *format != "kumihimo-snapshot-bundle" && *format != "tessera-snapshot-bundle") {
+            c.fail(mp + "/format", "Not a kumihimo snapshot bundle manifest.");
             return {std::nullopt, std::move(errors)};
         }
         if (!c.version(at(m, "version"), mp + "/version") || !format) return {std::nullopt, std::move(errors)};
@@ -560,7 +561,7 @@ struct Loader {
             if (const auto* ref =
                     c.object(at(members, "recording"), mp + "/members/recording", {"path", "format", "version"})) {
                 reference(ref, mp + "/members/recording", "recording.json");
-                c.expect(at(ref, "format"), mp + "/members/recording/format", "tessera-replay");
+                c.expect(at(ref, "format"), mp + "/members/recording/format", "kumihimo-replay", "tessera-replay");
                 if (const auto v = c.version(at(ref, "version"), mp + "/members/recording/version", {1, 2});
                     v && declared_replay && *v != *declared_replay)
                     c.fail(mp + "/members/recording/version", "The recording version disagrees with replay_version.");
@@ -713,4 +714,4 @@ Result<LoadedSnapshotBundle> verify_snapshot_bundle(const std::filesystem::path&
     return loaded;
 }
 
-} // namespace tessera
+} // namespace kumihimo

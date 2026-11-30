@@ -1,5 +1,5 @@
-#include <tessera/fonts/font_shaper.hpp>
-#include <tessera/render/paint.hpp>
+#include <kumihimo/fonts/font_shaper.hpp>
+#include <kumihimo/render/paint.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <cmath>
@@ -9,14 +9,14 @@
 #include <iterator>
 #include <limits>
 
-using tessera::test::check;
-using tessera::test::has;
-using namespace tessera;
+using kumihimo::test::check;
+using kumihimo::test::has;
+using namespace kumihimo;
 
 namespace {
 
 std::vector<std::byte> read_font(const char* name) {
-    std::ifstream file(std::string(TESSERA_FONT_DIR) + "/" + name, std::ios::binary);
+    std::ifstream file(std::string(KUMIHIMO_FONT_DIR) + "/" + name, std::ios::binary);
     check(file.good(), "Missing fixture font");
     const std::vector<char> bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     std::vector<std::byte> data(bytes.size());
@@ -33,8 +33,8 @@ FontShaper fixture_shaper() {
 }
 
 void write_pgm(const char* name, const GlyphBitmap& bitmap) {
-    std::filesystem::create_directories(TESSERA_GLYPH_ARTIFACT_DIR);
-    std::ofstream file(std::string(TESSERA_GLYPH_ARTIFACT_DIR) + "/" + name + ".pgm", std::ios::binary);
+    std::filesystem::create_directories(KUMIHIMO_GLYPH_ARTIFACT_DIR);
+    std::ofstream file(std::string(KUMIHIMO_GLYPH_ARTIFACT_DIR) + "/" + name + ".pgm", std::ios::binary);
     file << "P5\n" << bitmap.width << ' ' << bitmap.height << "\n255\n";
     file.write(reinterpret_cast<const char*>(bitmap.coverage.data()),
                static_cast<std::streamsize>(bitmap.coverage.size()));
@@ -65,7 +65,7 @@ void image_references() {
         check(actual.width == expected.width && actual.height == expected.height && actual.left == expected.left &&
                   actual.top == expected.top,
               std::string(expected.name) + ": raster bounds/bearings differ");
-        std::ifstream file(std::string(TESSERA_GLYPH_DIR) + "/" + expected.name + ".pgm", std::ios::binary);
+        std::ifstream file(std::string(KUMIHIMO_GLYPH_DIR) + "/" + expected.name + ".pgm", std::ios::binary);
         std::string magic;
         std::uint32_t width = 0, height = 0, max = 0;
         file >> magic >> width >> height >> max;

@@ -1,6 +1,6 @@
-#include <tessera/replay/replay.hpp>
-#include <tessera/input/scroll.hpp>
-#include <tessera/render/paint.hpp>
+#include <kumihimo/replay/replay.hpp>
+#include <kumihimo/input/scroll.hpp>
+#include <kumihimo/render/paint.hpp>
 #include "replay_detail.hpp"
 #include "../detail/checks.hpp"
 #include "../ui/json_detail.hpp"
@@ -11,7 +11,7 @@
 #include <string_view>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 void relocate(std::vector<Diagnostic>& out, std::vector<Diagnostic> diagnostics, const std::string& prefix) {
@@ -856,4 +856,4 @@ std::vector<Diagnostic> compare_replay(const ReplayOutput& expected, const Repla
     return errors;
 }
 
-} // namespace tessera
+} // namespace kumihimo

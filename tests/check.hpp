@@ -1,12 +1,12 @@
 #pragma once
 
-#include <tessera/ui/document.hpp>
+#include <kumihimo/ui/document.hpp>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
 
-namespace tessera::test {
+namespace kumihimo::test {
 
 inline void check(bool condition, std::string_view message) {
     if (!condition) throw std::runtime_error(std::string(message));
@@ -21,4 +21,4 @@ inline bool has(const std::vector<Diagnostic>& diagnostics, std::string_view cod
     return false;
 }
 
-} // namespace tessera::test
+} // namespace kumihimo::test

@@ -1,4 +1,4 @@
-#include <tessera/reactive/runtime.hpp>
+#include <kumihimo/reactive/runtime.hpp>
 #include "../ui/json_detail.hpp"
 #include <algorithm>
 #include <limits>
@@ -6,7 +6,7 @@
 #include <set>
 #include <thread>
 
-namespace tessera {
+namespace kumihimo {
 ReactiveError::ReactiveError(Diagnostic diagnostic)
     : std::runtime_error(diagnostic.message), diagnostic_(std::move(diagnostic)) {}
 namespace detail {
@@ -654,4 +654,4 @@ std::vector<Diagnostic> ReactiveRuntime::deliver_effects(EffectPhase phase) {
     }
     return diagnostics;
 }
-} // namespace tessera
+} // namespace kumihimo

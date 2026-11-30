@@ -1,10 +1,10 @@
-#include <tessera/input/number_drag.hpp>
+#include <kumihimo/input/number_drag.hpp>
 #include "../detail/targeting.hpp"
-#include <tessera/semantics/semantics.hpp>
+#include <kumihimo/semantics/semantics.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 bool number_input(const UiNode& node) {
@@ -181,4 +181,4 @@ Result<NumberDragDispatchResult> NumberDragDispatcher::dispatch(const HitTestInp
     return finish({result, {}});
 }
 
-} // namespace tessera
+} // namespace kumihimo

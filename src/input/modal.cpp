@@ -1,8 +1,8 @@
-#include <tessera/input/modal.hpp>
+#include <kumihimo/input/modal.hpp>
 #include "../detail/modal.hpp"
 #include "../detail/targeting.hpp"
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 void check_modal(std::vector<Diagnostic>& errors, const HitTestInput& input, const std::string& id,
@@ -91,4 +91,4 @@ Result<ModalDispatchResult> ModalDispatcher::dispatch(const HitTestInput& input,
     return {result, {}};
 }
 
-} // namespace tessera
+} // namespace kumihimo

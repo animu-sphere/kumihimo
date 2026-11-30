@@ -1,9 +1,9 @@
-#include <tessera/ui/dock_layout.hpp>
+#include <kumihimo/ui/dock_layout.hpp>
 #include <algorithm>
 #include <cmath>
 #include <set>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 constexpr std::size_t max_dock_depth = 64;
@@ -223,4 +223,4 @@ Result<DockLayout> resize_split(const DockLayout& layout, std::string_view split
     return {std::move(result), {}};
 }
 
-} // namespace tessera
+} // namespace kumihimo

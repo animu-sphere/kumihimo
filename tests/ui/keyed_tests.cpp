@@ -1,11 +1,11 @@
-#include <tessera/ui/keyed.hpp>
+#include <kumihimo/ui/keyed.hpp>
 #include "../check.hpp"
 #include <iostream>
 #include <map>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 
 namespace {
 template<class F> void rejects(F f, std::string_view code) {

@@ -1,4 +1,4 @@
-#include <tessera/render/cpu_renderer.hpp>
+#include <kumihimo/render/cpu_renderer.hpp>
 #include "../detail/checks.hpp"
 #include "../detail/shadow.hpp"
 #include "../detail/stroke.hpp"
@@ -7,7 +7,7 @@
 #include <limits>
 #include <type_traits>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 bool byte_count(CaptureExtent e, std::size_t& bytes) {
     const auto count = std::uint64_t(e.width) * e.height;
@@ -608,4 +608,4 @@ Result<CapturedImage> CpuFrameCapture::capture(const CaptureRequest& request) {
     renderer_.retire(frame);
     return {std::move(image), std::move(diagnostics)};
 }
-} // namespace tessera
+} // namespace kumihimo

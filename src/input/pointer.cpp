@@ -1,12 +1,12 @@
-#include <tessera/input/pointer.hpp>
+#include <kumihimo/input/pointer.hpp>
 #include "../detail/checks.hpp"
 #include "../detail/layout_snapshot.hpp"
 #include "../detail/targeting.hpp"
-#include <tessera/ui/property_metadata.hpp>
+#include <kumihimo/ui/property_metadata.hpp>
 #include <type_traits>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 bool is_pointer(const InputEvent& event) {
@@ -150,4 +150,4 @@ void PointerDispatcher::reset() noexcept {
     timestamp_.reset();
 }
 
-} // namespace tessera
+} // namespace kumihimo

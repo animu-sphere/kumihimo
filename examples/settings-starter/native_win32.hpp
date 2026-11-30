@@ -1,15 +1,15 @@
 #pragma once
 
-// Optional application host. No Win32 types enter tessera::core.
+// Optional application host. No Win32 types enter kumihimo::core.
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
 #include <windowsx.h>
 #include <imm.h>
-#include <tessera/input/event.hpp>
-#include <tessera/commands/commands.hpp>
-#include <tessera/render/cpu_renderer.hpp>
+#include <kumihimo/input/event.hpp>
+#include <kumihimo/commands/commands.hpp>
+#include <kumihimo/render/cpu_renderer.hpp>
 #ifdef _MSC_VER
 #pragma comment(lib, "imm32.lib")
 #endif
@@ -29,13 +29,13 @@ inline void check(bool ok, const char* message) {
 
 // The starter retains placeholder scalar metrics. GDI supplies readable fixed-cell
 // coverage for those scalar IDs, rather than claiming a native shaping/IME service.
-class Glyphs final : public tessera::GlyphRasterizer {
+class Glyphs final : public kumihimo::GlyphRasterizer {
 public:
     // Optional cells per scalar. Two-cell scalars use a CJK-capable face so an
     // application's wide placeholder cells show whole glyphs.
     std::function<unsigned(std::uint32_t)> cells;
-    std::uint64_t face_revision(tessera::FontId font) const override { return font.value == 0 ? 1 : 0; }
-    tessera::Result<tessera::GlyphBitmap> rasterize(const tessera::GlyphRasterRequest& request) override {
+    std::uint64_t face_revision(kumihimo::FontId font) const override { return font.value == 0 ? 1 : 0; }
+    kumihimo::Result<kumihimo::GlyphBitmap> rasterize(const kumihimo::GlyphRasterRequest& request) override {
         const int size = static_cast<int>(std::lround(request.pixel_size_64 / 64.f));
         const bool wide = cells && cells(request.glyph) == 2;
         const int cell = std::max(1, static_cast<int>(std::ceil(size * .5f)));
@@ -72,8 +72,8 @@ public:
         }
         const bool drawn = TextOutW(dc, 0, top, text, count) != FALSE;
         GdiFlush(); // DIB bytes are read only after GDI's batch completes.
-        tessera::GlyphBitmap result{static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), 0, top,
-                                    std::vector<std::uint8_t>(static_cast<std::size_t>(width) * height)};
+        kumihimo::GlyphBitmap result{static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), 0, top,
+                                     std::vector<std::uint8_t>(static_cast<std::size_t>(width) * height)};
         const auto* pixels = static_cast<const std::uint8_t*>(bits);
         for (std::size_t i = 0; i < result.coverage.size(); ++i) result.coverage[i] = pixels[i * 4];
         SelectObject(dc, old_font);
@@ -88,19 +88,19 @@ public:
 
 class Window {
 public:
-    std::function<void(tessera::InputEvent, tessera::CommandSource)> input;
-    std::function<tessera::CapturedImage()> capture;
-    std::function<std::optional<tessera::Rect>()> focused;
+    std::function<void(kumihimo::InputEvent, kumihimo::CommandSource)> input;
+    std::function<kumihimo::CapturedImage()> capture;
+    std::function<std::optional<kumihimo::Rect>()> focused;
     std::function<bool()> editing;
     // Optional: whether the focused editor accepts IME composition; defaults to editing().
     // A numeric field can take committed WM_CHAR text while leaving the IME detached.
     std::function<bool()> ime_editing;
-    std::function<void(tessera::Size)> resized;
-    std::function<bool(tessera::Point)> resize_cursor;
+    std::function<void(kumihimo::Size)> resized;
+    std::function<bool(kumihimo::Point)> resize_cursor;
     // Optional: whether the point shows the vertical (top/bottom) resize cursor; resize_cursor takes precedence.
-    std::function<bool(tessera::Point)> vertical_resize_cursor;
+    std::function<bool(kumihimo::Point)> vertical_resize_cursor;
     // Optional: whether the point shows the text I-beam; a resize cursor takes precedence.
-    std::function<bool(tessera::Point)> text_cursor;
+    std::function<bool(kumihimo::Point)> text_cursor;
     // Optional: whether the presented frame is still changing with host time, checked after each presentation.
     // While it is, a frame timer repaints about every 16 ms; it stops when the application settles or the window
     // is minimized, and the next ordinary paint presents the frame for the time it runs.
@@ -117,7 +117,7 @@ public:
     };
     std::function<void(ImeEvent)> composition;
     // Logical preedit caret rectangle for composition/candidate placement.
-    std::function<std::optional<tessera::Rect>()> caret;
+    std::function<std::optional<kumihimo::Rect>()> caret;
     // Platform IME access; smoke substitutes injected strings without an IME.
     std::function<std::optional<std::wstring>(DWORD)> ime_string; // GCS_COMPSTR or GCS_RESULTSTR.
     std::function<LONG()> ime_cursor;                             // GCS_CURSORPOS in UTF-16 units.
@@ -125,8 +125,8 @@ public:
     std::optional<RECT> ime_area;                                 // Last physical client placement.
     HWND handle = nullptr;
     unsigned presentations = 0;
-    const wchar_t* title = L"Tessera Settings - drag boundary: resize, Tab: focus, wheel: scroll";
-    tessera::Size size{960, 360}; // Initial client size in logical units.
+    const wchar_t* title = L"Kumihimo Settings - drag boundary: resize, Tab: focus, wheel: scroll";
+    kumihimo::Size size{960, 360}; // Initial client size in logical units.
 
     ~Window() {
         if (handle) DestroyWindow(handle);
@@ -137,7 +137,7 @@ public:
         type.lpfnWndProc = procedure;
         type.hInstance = GetModuleHandleW(nullptr);
         type.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
-        type.lpszClassName = L"TesseraSettingsStarter";
+        type.lpszClassName = L"KumihimoSettingsStarter";
         check(RegisterClassW(&type) != 0, "Cannot register Settings window");
         const auto style = WS_OVERLAPPEDWINDOW;
         const UINT dpi = GetDpiForSystem();
@@ -191,7 +191,7 @@ public:
             return std::nullopt;
         return result;
     }
-    POINT physical(tessera::Point point) const {
+    POINT physical(kumihimo::Point point) const {
         const auto view = mapping();
         return {static_cast<LONG>(std::lround(view.x + point.x * view.scale)),
                 static_cast<LONG>(std::lround(view.y + point.y * view.scale))};
@@ -210,17 +210,17 @@ private:
         const float scale = static_cast<float>(GetDpiForWindow(handle)) / 96;
         return {0, 0, scale};
     }
-    tessera::Point logical(POINT point) const {
+    kumihimo::Point logical(POINT point) const {
         const auto view = mapping();
         return {(point.x - view.x) / view.scale, (point.y - view.y) / view.scale};
     }
-    static tessera::Modifiers modifiers() {
+    static kumihimo::Modifiers modifiers() {
         return {.shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0,
                 .control = (GetKeyState(VK_CONTROL) & 0x8000) != 0,
                 .alt = (GetKeyState(VK_MENU) & 0x8000) != 0,
                 .super = (GetKeyState(VK_LWIN) & 0x8000) != 0 || (GetKeyState(VK_RWIN) & 0x8000) != 0};
     }
-    template<class T> void send(T event, tessera::CommandSource source = tessera::CommandSource::keyboard) {
+    template<class T> void send(T event, kumihimo::CommandSource source = kumihimo::CommandSource::keyboard) {
         input(
             {std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()),
              std::move(event)},
@@ -325,7 +325,7 @@ private:
     }
     void cancel_pointer() {
         high_surrogate = 0;
-        send(tessera::PointerCancel{{1}}, tessera::CommandSource::pointer);
+        send(kumihimo::PointerCancel{{1}}, kumihimo::CommandSource::pointer);
         if (GetCapture() == handle) ReleaseCapture();
     }
     void character(wchar_t unit) {
@@ -350,7 +350,7 @@ private:
                                               static_cast<int>(utf8.size()), nullptr, nullptr);
         if (bytes > 0) {
             utf8.resize(bytes);
-            send(tessera::TextInput{std::move(utf8)});
+            send(kumihimo::TextInput{std::move(utf8)});
         }
     }
     bool keyboard(WPARAM key, LPARAM flags) {
@@ -361,84 +361,84 @@ private:
             if (key == VK_TAB) {
                 high_surrogate = 0;
                 if (mods.shift)
-                    send(tessera::FocusPrevious{});
+                    send(kumihimo::FocusPrevious{});
                 else
-                    send(tessera::FocusNext{});
+                    send(kumihimo::FocusNext{});
                 return true;
             }
             if ((key == VK_RETURN || key == VK_SPACE) && !mods.shift && !editing()) {
-                if (!repeat) send(tessera::Activate{});
+                if (!repeat) send(kumihimo::Activate{});
                 return true;
             }
         }
-        std::optional<tessera::Key> mapped;
+        std::optional<kumihimo::Key> mapped;
         switch (key) {
             case 'A':
-                mapped = tessera::Key::a;
+                mapped = kumihimo::Key::a;
                 break;
             case 'C':
-                mapped = tessera::Key::c;
+                mapped = kumihimo::Key::c;
                 break;
             case 'F':
-                mapped = tessera::Key::f;
+                mapped = kumihimo::Key::f;
                 break;
             case 'P':
-                mapped = tessera::Key::p;
+                mapped = kumihimo::Key::p;
                 break;
             case 'V':
-                mapped = tessera::Key::v;
+                mapped = kumihimo::Key::v;
                 break;
             case 'X':
-                mapped = tessera::Key::x;
+                mapped = kumihimo::Key::x;
                 break;
             case 'Y':
-                mapped = tessera::Key::y;
+                mapped = kumihimo::Key::y;
                 break;
             case 'Z':
-                mapped = tessera::Key::z;
+                mapped = kumihimo::Key::z;
                 break;
             case VK_LEFT:
-                mapped = tessera::Key::left;
+                mapped = kumihimo::Key::left;
                 break;
             case VK_RIGHT:
-                mapped = tessera::Key::right;
+                mapped = kumihimo::Key::right;
                 break;
             case VK_UP:
-                mapped = tessera::Key::up;
+                mapped = kumihimo::Key::up;
                 break;
             case VK_DOWN:
-                mapped = tessera::Key::down;
+                mapped = kumihimo::Key::down;
                 break;
             case VK_HOME:
-                mapped = tessera::Key::home;
+                mapped = kumihimo::Key::home;
                 break;
             case VK_END:
-                mapped = tessera::Key::end;
+                mapped = kumihimo::Key::end;
                 break;
             case VK_BACK:
-                mapped = tessera::Key::backspace;
+                mapped = kumihimo::Key::backspace;
                 break;
             case VK_DELETE:
-                mapped = tessera::Key::delete_key;
+                mapped = kumihimo::Key::delete_key;
                 break;
             case VK_ESCAPE:
-                mapped = tessera::Key::escape;
+                mapped = kumihimo::Key::escape;
                 break;
             case VK_RETURN: // Unshifted Return outside an editor became Activate above.
-                mapped = tessera::Key::enter;
+                mapped = kumihimo::Key::enter;
                 break;
             case VK_SPACE: // Control+Space and Shift+Space outside an editor; editors keep the character.
-                if (!editing() && (mods.control || mods.shift)) mapped = tessera::Key::space;
+                if (!editing() && (mods.control || mods.shift)) mapped = kumihimo::Key::space;
                 break;
             case VK_F1:
-                mapped = tessera::Key::f1;
+                mapped = kumihimo::Key::f1;
                 break;
             case VK_F10:
-                mapped = tessera::Key::f10;
+                mapped = kumihimo::Key::f10;
                 break;
         }
         if (!mapped) return false;
-        send(tessera::KeyDown{*mapped, mods, repeat});
+        send(kumihimo::KeyDown{*mapped, mods, repeat});
         return true;
     }
     static constexpr UINT_PTR frame_timer = 1;
@@ -522,8 +522,8 @@ private:
             case WM_ERASEBKGND:
                 return 1;
             case WM_MOUSEMOVE:
-                send(tessera::PointerMove{{1}, logical({GET_X_LPARAM(l), GET_Y_LPARAM(l)}), modifiers()},
-                     tessera::CommandSource::pointer);
+                send(kumihimo::PointerMove{{1}, logical({GET_X_LPARAM(l), GET_Y_LPARAM(l)}), modifiers()},
+                     kumihimo::CommandSource::pointer);
                 return 0;
             case WM_LBUTTONDOWN:
             case WM_RBUTTONDOWN:
@@ -532,21 +532,21 @@ private:
                 high_surrogate = 0;
                 SetFocus(handle);
                 SetCapture(handle);
-                send(tessera::PointerDown{{1},
-                                          logical({GET_X_LPARAM(l), GET_Y_LPARAM(l)}),
-                                          type == WM_LBUTTONDOWN ? tessera::PointerButton::primary
-                                                                 : tessera::PointerButton::secondary,
-                                          modifiers()},
-                     tessera::CommandSource::pointer);
+                send(kumihimo::PointerDown{{1},
+                                           logical({GET_X_LPARAM(l), GET_Y_LPARAM(l)}),
+                                           type == WM_LBUTTONDOWN ? kumihimo::PointerButton::primary
+                                                                  : kumihimo::PointerButton::secondary,
+                                           modifiers()},
+                     kumihimo::CommandSource::pointer);
                 return 0;
             case WM_LBUTTONUP:
             case WM_RBUTTONUP:
-                send(tessera::PointerUp{{1},
-                                        logical({GET_X_LPARAM(l), GET_Y_LPARAM(l)}),
-                                        type == WM_LBUTTONUP ? tessera::PointerButton::primary
-                                                             : tessera::PointerButton::secondary,
-                                        modifiers()},
-                     tessera::CommandSource::pointer);
+                send(kumihimo::PointerUp{{1},
+                                         logical({GET_X_LPARAM(l), GET_Y_LPARAM(l)}),
+                                         type == WM_LBUTTONUP ? kumihimo::PointerButton::primary
+                                                              : kumihimo::PointerButton::secondary,
+                                         modifiers()},
+                     kumihimo::CommandSource::pointer);
                 if ((w & (MK_LBUTTON | MK_RBUTTON)) == 0 && GetCapture() == handle) ReleaseCapture();
                 return 0;
             case WM_MOUSEWHEEL:
@@ -554,10 +554,10 @@ private:
                 POINT point{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
                 ScreenToClient(handle, &point);
                 const float delta = static_cast<float>(GET_WHEEL_DELTA_WPARAM(w)) / WHEEL_DELTA * 48;
-                send(tessera::Scroll{logical(point),
-                                     type == WM_MOUSEWHEEL ? tessera::Point{0, -delta} : tessera::Point{delta, 0},
-                                     modifiers()},
-                     tessera::CommandSource::pointer);
+                send(kumihimo::Scroll{logical(point),
+                                      type == WM_MOUSEWHEEL ? kumihimo::Point{0, -delta} : kumihimo::Point{delta, 0},
+                                      modifiers()},
+                     kumihimo::CommandSource::pointer);
                 return 0;
             }
             case WM_KEYDOWN:
@@ -591,7 +591,7 @@ private:
                 if (ime_session) return 0;
                 break;
             case WM_CAPTURECHANGED:
-                send(tessera::PointerCancel{{1}}, tessera::CommandSource::pointer);
+                send(kumihimo::PointerCancel{{1}}, kumihimo::CommandSource::pointer);
                 return 0;
             case WM_KILLFOCUS:
                 abandon_ime();

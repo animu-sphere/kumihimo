@@ -13,4 +13,4 @@ struct ProbeShape : ICustomShape {
         return max(input.position.x - (parameters.extent.value + input.time), input.position.y - input.size.y * expected.y);
     }
 };
-TESSERA_CUSTOM_SHAPE(ProbeShape)
+KUMIHIMO_CUSTOM_SHAPE(ProbeShape)

@@ -5,14 +5,14 @@
 ## Compose a progress bar
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 // Determinate: 8 of 17 items done.
 auto bar = ui::ProgressBar("Checking items", 8.0 / 17.0, {.node = {.id = "check-progress"}});
 // Indeterminate: the amount is not known yet.
 auto busy = ui::ProgressBar("Collecting items", std::nullopt, {.node = {.id = "check-progress"}});
 ```
 
-`progress` is the completed fraction in [0, 1], or `std::nullopt` while the amount is unknown. The host owns the work and its progress, and composes the bar again whenever the progress changes. The bar has no focus, actions or input of its own, and Tessera reads no clock: put Cancel and other controls beside it.
+`progress` is the completed fraction in [0, 1], or `std::nullopt` while the amount is unknown. The host owns the work and its progress, and composes the bar again whenever the progress changes. The bar has no focus, actions or input of its own, and Kumihimo reads no clock: put Cancel and other controls beside it.
 
 `ProgressBarProps` holds the node props and `show_value`, which is true by default. With `show_value = false` the percentage Text is left out and the bar shows only its label and track.
 
@@ -45,8 +45,8 @@ Advance the work from the host's frame clock or from a worker's progress reports
 
 ## Limits
 
-The indeterminate segment does not move by itself: Tessera reads no clock, and the bar adds no animation. For a busy indicator that turns as the host advances it, use a [Spinner](spinner.md). The bar has no vertical or circular form, buffered or segmented progress, minimum/maximum other than 0 and 1, numeric range semantics, live-region announcements or native accessibility.
+The indeterminate segment does not move by itself: Kumihimo reads no clock, and the bar adds no animation. For a busy indicator that turns as the host advances it, use a [Spinner](spinner.md). The bar has no vertical or circular form, buffered or segmented progress, minimum/maximum other than 0 and 1, numeric range semantics, live-region announcements or native accessibility.
 
 ## Check it
 
-`tessera_progress_bar_tests` checks the percentage text, the parts and their widths, indeterminate presentation, diagnostics, the role and value, Semantic JSON, inspection targets, UI JSON validation and encoding, and a CPU frame. The Inspector's window-free smoke and its `check` and `check-done` snapshot scenarios use it in an application.
+`kumihimo_progress_bar_tests` checks the percentage text, the parts and their widths, indeterminate presentation, diagnostics, the role and value, Semantic JSON, inspection targets, UI JSON validation and encoding, and a CPU frame. The Inspector's window-free smoke and its `check` and `check-done` snapshot scenarios use it in an application.

@@ -1,6 +1,6 @@
 # Show what is being dragged
 
-Use `ui::DragPreview` from [authoring.hpp](../../include/tessera/ui/authoring.hpp) with the build prerequisites from [Getting Started](getting-started.md). The [Hierarchy / Inspector application](inspector-hierarchy.md) shows one for each of its drags: a dragged Hierarchy row's name, a dragged panel tab's title and a swatch of a dragged Display color.
+Use `ui::DragPreview` from [authoring.hpp](../../include/kumihimo/ui/authoring.hpp) with the build prerequisites from [Getting Started](getting-started.md). The [Hierarchy / Inspector application](inspector-hierarchy.md) shows one for each of its drags: a dragged Hierarchy row's name, a dragged panel tab's title and a swatch of a dragged Display color.
 
 A drag preview is a small piece of content that follows the pointer while something is dragged, so people can see what they are carrying. It sits beside the pointer, not under it, so it does not hide the row, tab or insertion mark the pointer is over. Near the window's right or bottom edge it moves to the pointer's other side.
 
@@ -9,13 +9,13 @@ A drag preview is a small piece of content that follows the pointer while someth
 Put the preview directly under the root, after ordinary content and popups and before a Modal, and only while a drag is in progress:
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 std::vector<ui::Element> content{Toolbar(), Panels()};
 if (dragged)
     content.push_back(ui::DragPreview(dragged->pointer, {ui::Text(dragged->name)},
                                       {.node = {.id = "drag-preview",
-                                                .style = {.padding = tessera::Edges{4, 10, 4, 10},
-                                                          .background = tessera::Color{1, 1, 1, .94f}}}}));
+                                                .style = {.padding = kumihimo::Edges{4, 10, 4, 10},
+                                                          .background = kumihimo::Color{1, 1, 1, .94f}}}}));
 auto form = ui::Column(std::move(content), {.id = "application"});
 ```
 

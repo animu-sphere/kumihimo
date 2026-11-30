@@ -1,4 +1,4 @@
-#include <tessera/snapshot/snapshot_bundle.hpp>
+#include <kumihimo/snapshot/snapshot_bundle.hpp>
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 std::uint32_t crc32(const std::uint8_t* data, std::size_t size, std::uint32_t crc = 0) {
@@ -489,4 +489,4 @@ Result<CapturedImage> decode_png(std::string_view png) {
     return {std::move(image), {}};
 }
 
-} // namespace tessera
+} // namespace kumihimo

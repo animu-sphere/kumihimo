@@ -1,8 +1,8 @@
-#include <tessera/ui/bindings.hpp>
+#include <kumihimo/ui/bindings.hpp>
 #include "json_detail.hpp"
 #include <algorithm>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 std::string_view name(BoundProperty property) {
     switch (property) {
@@ -106,4 +106,4 @@ Result<BoundDocument> PropertyBindings::apply(const ReactiveRuntime& runtime, co
     if (!errors.empty()) return {{}, std::move(errors)};
     return {std::move(candidate), {}};
 }
-} // namespace tessera
+} // namespace kumihimo

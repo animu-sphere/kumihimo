@@ -1,5 +1,5 @@
-#include <tessera/style/style_sheet.hpp>
-#include <tessera/ui/property_metadata.hpp>
+#include <kumihimo/style/style_sheet.hpp>
+#include <kumihimo/ui/property_metadata.hpp>
 #include "../detail/collection.hpp"
 #include "../detail/checks.hpp"
 #include "../ui/json_detail.hpp"
@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <string>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 std::string index_path(std::string_view base, std::size_t index) {
@@ -240,4 +240,4 @@ Result<std::vector<ResolvedStyle>> resolve_styles(const StyleInput& input) {
     return {std::move(styles), {}};
 }
 
-} // namespace tessera
+} // namespace kumihimo

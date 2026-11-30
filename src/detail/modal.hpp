@@ -2,7 +2,7 @@
 
 #include "popup.hpp"
 
-namespace tessera::detail {
+namespace kumihimo::detail {
 
 inline bool modal(const UiNode& node) {
     const auto* value = effective_property(node, property_names::modal);
@@ -11,4 +11,4 @@ inline bool modal(const UiNode& node) {
 
 inline bool root_layer(const UiNode& node) { return popup_anchor(node) || modal(node) || drag_preview(node); }
 
-} // namespace tessera::detail
+} // namespace kumihimo::detail

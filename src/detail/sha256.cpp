@@ -2,7 +2,7 @@
 #include <array>
 #include <cstdint>
 
-namespace tessera::detail {
+namespace kumihimo::detail {
 namespace {
 
 constexpr std::array<std::uint32_t, 64> k{
@@ -70,4 +70,4 @@ std::string sha256_hex(std::string_view bytes) {
     return result;
 }
 
-} // namespace tessera::detail
+} // namespace kumihimo::detail

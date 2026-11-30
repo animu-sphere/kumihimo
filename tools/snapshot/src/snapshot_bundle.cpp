@@ -1,5 +1,5 @@
-#include <tessera/snapshot/snapshot_bundle.hpp>
-#include <tessera/replay/replay_serialization.hpp>
+#include <kumihimo/snapshot/snapshot_bundle.hpp>
+#include <kumihimo/replay/replay_serialization.hpp>
 #include "json.hpp"
 #include <algorithm>
 #include <array>
@@ -10,7 +10,7 @@
 #include <string_view>
 #include <system_error>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 using snapshot_detail::quote;
@@ -178,7 +178,7 @@ std::string layout_json(const Generation& g) {
         nodes.push_back(std::move(out));
     }
     const auto& r = *g.replay;
-    return "{\n  \"format\": \"tessera-layout\",\n  \"version\": 1,\n  \"generation\": " +
+    return "{\n  \"format\": \"kumihimo-layout\",\n  \"version\": 1,\n  \"generation\": " +
            number(std::uint64_t(g.index)) + ",\n  \"viewport\": " + pair(r.viewport.width, r.viewport.height) +
            ",\n  \"device_scale\": " + number(r.device_scale) + ",\n  \"nodes\": " + lines(nodes, "  ") + "\n}\n";
 }
@@ -196,7 +196,7 @@ std::string paint_json(const Generation& g) {
         ++counts[command.index()];
         if (const auto* run = std::get_if<DrawGlyphRun>(&command)) glyphs += run->run.glyphs.size();
     }
-    std::string out = "{\n  \"format\": \"tessera-paint-summary\",\n  \"version\": 1,\n  \"generation\": " +
+    std::string out = "{\n  \"format\": \"kumihimo-paint-summary\",\n  \"version\": 1,\n  \"generation\": " +
                       number(std::uint64_t(g.index)) +
                       ",\n  \"commands\": " + number(std::uint64_t(g.replay->paint.commands.size())) +
                       ",\n  \"glyphs\": " + number(glyphs) +
@@ -209,7 +209,7 @@ std::string paint_json(const Generation& g) {
 
 std::string tree_text(const Generation& g, const SnapshotOptions& options) {
     const auto& r = *g.replay;
-    std::string out = "# tessera snapshot g" + std::to_string(g.index) + " | viewport " + number(r.viewport.width) +
+    std::string out = "# kumihimo snapshot g" + std::to_string(g.index) + " | viewport " + number(r.viewport.width) +
                       "x" + number(r.viewport.height) + " @" + number(r.device_scale) + " | focus ";
     std::optional<std::uint32_t> focused = g.semantics ? g.semantics->focused : std::nullopt;
     if (!focused)
@@ -340,17 +340,17 @@ Result<SnapshotBundle> build_snapshot_bundle(const ReplayRecording& recording, c
             }
             add(dir + "/semantics.json", std::move(*semantics.value));
             members.push_back("\"semantics\": " +
-                              member(dir + "/semantics.json", "\"format\": \"tessera-semantics\", \"version\": " +
+                              member(dir + "/semantics.json", "\"format\": \"kumihimo-semantics\", \"version\": " +
                                                                   number(std::uint64_t(semantic_version))));
         } else {
             members.push_back("\"semantics\": {\"unavailable\": \"no_semantic_observation\"}");
         }
         add(dir + "/layout.json", layout_json(g));
         members.push_back("\"layout\": " +
-                          member(dir + "/layout.json", "\"format\": \"tessera-layout\", \"version\": 1"));
+                          member(dir + "/layout.json", "\"format\": \"kumihimo-layout\", \"version\": 1"));
         add(dir + "/paint.json", paint_json(g));
         members.push_back("\"paint\": " +
-                          member(dir + "/paint.json", "\"format\": \"tessera-paint-summary\", \"version\": 1"));
+                          member(dir + "/paint.json", "\"format\": \"kumihimo-paint-summary\", \"version\": 1"));
         add(dir + "/tree.txt", tree_text(g, options));
         members.push_back("\"tree\": " + member(dir + "/tree.txt", "\"derived\": true"));
         if (g.frame->status == FrameStatus::captured && g.frame->image) {
@@ -406,7 +406,7 @@ Result<SnapshotBundle> build_snapshot_bundle(const ReplayRecording& recording, c
                                    ? std::string("placeholder")
                                    : "font-profile:" + environment.text.id;
     std::string manifest =
-        "{\n  \"format\": \"tessera-snapshot-bundle\",\n  \"version\": " +
+        "{\n  \"format\": \"kumihimo-snapshot-bundle\",\n  \"version\": " +
         number(std::uint64_t(snapshot_bundle_version)) + ",\n  \"producer\": " + quote(options.producer) +
         ",\n  \"scenario\": " + optional_string(options.scenario) +
         ",\n  \"replay_version\": " + number(std::uint64_t(recording.version)) +
@@ -423,7 +423,7 @@ Result<SnapshotBundle> build_snapshot_bundle(const ReplayRecording& recording, c
     manifest += ",\n  \"generation_count\": " + number(std::uint64_t(generations.size())) +
                 ",\n  \"members\": {\n    \"recording\": " +
                 member("recording.json",
-                       "\"format\": \"tessera-replay\", \"version\": " + number(std::uint64_t(recording.version))) +
+                       "\"format\": \"kumihimo-replay\", \"version\": " + number(std::uint64_t(recording.version))) +
                 ",\n    \"actions\": " + member("actions.json", "\"count\": " + number(std::uint64_t(actions.size()))) +
                 ",\n    \"diagnostics\": " +
                 member("diagnostics.json", "\"count\": " + number(std::uint64_t(diagnostics.size()))) +
@@ -507,4 +507,4 @@ std::vector<Diagnostic> write_snapshot_bundle(const SnapshotBundle& bundle, cons
     return {};
 }
 
-} // namespace tessera
+} // namespace kumihimo

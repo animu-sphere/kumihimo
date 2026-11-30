@@ -1,16 +1,16 @@
-#include <tessera/ui/authoring.hpp>
-#include <tessera/commands/execution.hpp>
-#include <tessera/input/focus.hpp>
-#include <tessera/input/scroll.hpp>
-#include <tessera/render/paint.hpp>
+#include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/commands/execution.hpp>
+#include <kumihimo/input/focus.hpp>
+#include <kumihimo/input/scroll.hpp>
+#include <kumihimo/render/paint.hpp>
 #include <algorithm>
 #include <iostream>
 #include <map>
 #include <stdexcept>
 
-using namespace tessera;
+using namespace kumihimo;
 using namespace std::chrono_literals;
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 
 namespace {
 template<class T> T take(Result<T> result) {

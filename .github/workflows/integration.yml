@@ -96,7 +96,7 @@ env:
   COMPILER_CACHE: ${{ inputs.compiler_cache || 'sccache' }}
   # Read by sccache only; the setup step exports the cache service token.
   SCCACHE_GHA_ENABLED: ${{ (inputs.compiler_cache || 'sccache') == 'sccache' && 'true' || 'false' }}
-  SCCACHE_GHA_VERSION: tessera-${{ inputs.compiler_cache_namespace || 'v1' }}
+  SCCACHE_GHA_VERSION: kumihimo-${{ inputs.compiler_cache_namespace || 'v1' }}
   # A cache server that cannot be reached falls back to compiling locally.
   SCCACHE_IGNORE_SERVER_IO_ERROR: '1'
 
@@ -178,7 +178,7 @@ jobs:
             build/CMakeCache.txt
             build/Testing/Temporary/*.log
 
-  # Each independent host project configures, builds and tests Tessera itself
+  # Each independent host project configures, builds and tests Kumihimo itself
   # through add_subdirectory, without configuring the parent repository.
   # Consumers have no extended checks, so Nightly's Debug-only runs skip them.
   consumer:

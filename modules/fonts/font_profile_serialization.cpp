@@ -1,11 +1,11 @@
-#include <tessera/fonts/font_profile_serialization.hpp>
+#include <kumihimo/fonts/font_profile_serialization.hpp>
 #include "font_profile_detail.hpp"
 #include "../../src/ui/json_detail.hpp"
 #include <cmath>
 #include <limits>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 using Object = JsonValue::Object;
 using Array = JsonValue::Array;
@@ -206,4 +206,4 @@ Result<std::string> save_font_profile(const FontProfile& profile) {
                 {{"size_limit", Severity::error, "", "Canonical font profile exceeds the serialized byte limit.", {}}}};
     return {std::move(output), {}};
 }
-} // namespace tessera
+} // namespace kumihimo

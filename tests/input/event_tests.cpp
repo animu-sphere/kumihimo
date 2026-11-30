@@ -1,40 +1,40 @@
-#include <tessera/input/event.hpp>
+#include <kumihimo/input/event.hpp>
 #include "../check.hpp"
 #include <cmath>
 #include <iostream>
 
-using tessera::test::check;
-using tessera::test::has;
+using kumihimo::test::check;
+using kumihimo::test::has;
 using namespace std::chrono_literals;
 
 namespace {
 
 void normalized_events() {
-    const tessera::InputEvent valid[] = {
-        {10us, tessera::PointerDown{{1}, {12.5f, 4}, tessera::PointerButton::primary, {.shift = true}}},
-        {11us, tessera::PointerCancel{{1}}},
-        {12us, tessera::Scroll{{0, 0}, {0, -40}, {}}},
-        {13us, tessera::KeyDown{tessera::Key::f12, {.control = true}, true}},
-        {14us, tessera::TextInput{"日本"}},
-        {15us, tessera::Navigate{tessera::Direction::left, false}},
-        {16us, tessera::Activate{}},
+    const kumihimo::InputEvent valid[] = {
+        {10us, kumihimo::PointerDown{{1}, {12.5f, 4}, kumihimo::PointerButton::primary, {.shift = true}}},
+        {11us, kumihimo::PointerCancel{{1}}},
+        {12us, kumihimo::Scroll{{0, 0}, {0, -40}, {}}},
+        {13us, kumihimo::KeyDown{kumihimo::Key::f12, {.control = true}, true}},
+        {14us, kumihimo::TextInput{"日本"}},
+        {15us, kumihimo::Navigate{kumihimo::Direction::left, false}},
+        {16us, kumihimo::Activate{}},
     };
-    for (const auto& event : valid) check(tessera::validate(event).empty(), "Valid event rejected");
+    for (const auto& event : valid) check(kumihimo::validate(event).empty(), "Valid event rejected");
 
-    check(has(tessera::validate({-1us, tessera::Cancel{}}), "out_of_range", "/timestamp"),
+    check(has(kumihimo::validate({-1us, kumihimo::Cancel{}}), "out_of_range", "/timestamp"),
           "Negative timestamp accepted");
-    check(has(tessera::validate({0us, tessera::PointerMove{{}, {std::nanf(""), 0}, {}}}), "invalid_number",
+    check(has(kumihimo::validate({0us, kumihimo::PointerMove{{}, {std::nanf(""), 0}, {}}}), "invalid_number",
               "/position/x"),
           "Non-finite pointer position accepted");
-    check(has(tessera::validate({0us, tessera::Scroll{{}, {0, INFINITY}, {}}}), "invalid_number", "/delta/y"),
+    check(has(kumihimo::validate({0us, kumihimo::Scroll{{}, {0, INFINITY}, {}}}), "invalid_number", "/delta/y"),
           "Non-finite scroll delta accepted");
-    check(has(tessera::validate({0us, tessera::KeyUp{static_cast<tessera::Key>(200), {}}}), "unknown_value", "/key"),
+    check(has(kumihimo::validate({0us, kumihimo::KeyUp{static_cast<kumihimo::Key>(200), {}}}), "unknown_value", "/key"),
           "Unknown key accepted");
-    check(has(tessera::validate({0us, tessera::PointerUp{{}, {}, static_cast<tessera::PointerButton>(9), {}}}),
+    check(has(kumihimo::validate({0us, kumihimo::PointerUp{{}, {}, static_cast<kumihimo::PointerButton>(9), {}}}),
               "unknown_value", "/button"),
           "Unknown button accepted");
-    check(has(tessera::validate({0us, tessera::TextInput{""}}), "empty_text", "/text"), "Empty text input accepted");
-    check(has(tessera::validate({0us, tessera::TextInput{"\xc0\xaf"}}), "invalid_utf8", "/text"),
+    check(has(kumihimo::validate({0us, kumihimo::TextInput{""}}), "empty_text", "/text"), "Empty text input accepted");
+    check(has(kumihimo::validate({0us, kumihimo::TextInput{"\xc0\xaf"}}), "invalid_utf8", "/text"),
           "Invalid UTF-8 accepted");
 }
 

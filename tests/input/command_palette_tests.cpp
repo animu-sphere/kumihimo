@@ -1,16 +1,16 @@
-#include <tessera/ui/authoring.hpp>
-#include <tessera/input/focus.hpp>
-#include <tessera/input/modal.hpp>
-#include <tessera/input/pointer.hpp>
-#include <tessera/semantics/semantics.hpp>
+#include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/input/focus.hpp>
+#include <kumihimo/input/modal.hpp>
+#include <kumihimo/input/pointer.hpp>
+#include <kumihimo/semantics/semantics.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <iostream>
 
-using namespace tessera;
-using tessera::test::check;
+using namespace kumihimo;
+using kumihimo::test::check;
 using namespace std::chrono_literals;
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 
 namespace {
 template<class T> T take(Result<T> result) {

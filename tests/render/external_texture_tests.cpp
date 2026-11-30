@@ -1,17 +1,17 @@
-#include <tessera/render/cpu_renderer.hpp>
-#include <tessera/render/external_texture.hpp>
-#include <tessera/render/paint.hpp>
-#include <tessera/semantics/semantic_snapshot.hpp>
-#include <tessera/ui/authoring.hpp>
+#include <kumihimo/render/cpu_renderer.hpp>
+#include <kumihimo/render/external_texture.hpp>
+#include <kumihimo/render/paint.hpp>
+#include <kumihimo/semantics/semantic_snapshot.hpp>
+#include <kumihimo/ui/authoring.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
-namespace ui = tessera::authoring;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
+namespace ui = kumihimo::authoring;
 
 namespace {
 

@@ -7,4 +7,4 @@ struct ArrayFill : IProceduralFill {
     };
     static float4 shade(ProceduralInput input, Parameters parameters) { return parameters.colors[1].value; }
 };
-TESSERA_PROCEDURAL_FILL(ArrayFill)
+KUMIHIMO_PROCEDURAL_FILL(ArrayFill)

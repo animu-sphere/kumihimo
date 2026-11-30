@@ -8,7 +8,7 @@
 
 ## Implemented in-process command boundary
 
-[commands.hpp](../../include/tessera/commands/commands.hpp) defines immutable owned `CommandRegistry`, `CommandSnapshot`, and `CommandInvocation` values. Registry copies share descriptor storage and a process-unique revision; replacement registries receive a distinct revision, even for equal descriptors. There is no global registry or callback. The host reserves command namespaces and passes the registry explicitly; subtree context follows the [context proposal](ui-model.md#proposed-context).
+[commands.hpp](../../include/kumihimo/commands/commands.hpp) defines immutable owned `CommandRegistry`, `CommandSnapshot`, and `CommandInvocation` values. Registry copies share descriptor storage and a process-unique revision; replacement registries receive a distinct revision, even for equal descriptors. There is no global registry or callback. The host reserves command namespaces and passes the registry explicitly; subtree context follows the [context proposal](ui-model.md#proposed-context).
 
 `CommandRegistry::create` validates a candidate atomically. IDs have at least two dot-separated `[a-z][a-z0-9_]*` segments and at most 128 bytes. Parameter names use one such segment. A descriptor owns its ID, nonempty label, description, category, availability (`both`, `development`, or `production`), and parameter schema. Explicit action-to-command mappings resolve exact registered IDs; a label or an unmapped action cannot implicitly resolve a command. Legacy actions keep their [input contract](input.md#action-registration-and-lifetime).
 
@@ -30,7 +30,7 @@ Immediately before executing after dispatch returns, the host calls `recheck` ag
 
 ## Implemented host execution and result boundary
 
-[execution.hpp](../../include/tessera/commands/execution.hpp) defines `CommandHost`, `CommandExecutor`, `CommandOutcome`, and `CommandExecution`. The application supplies a synchronous `CommandHost::execute` implementation explicitly at each call; the registry, document and executor store no host callback. Invoke the adapter after input/core traversal returns. Its inputs, including a node invocation's coherent `SemanticInput`, remain alive until return. The adapter copies invocation identity and retains its immutable command snapshot before entering the host, so result validation uses the dispatched descriptor even if the host publishes a later snapshot.
+[execution.hpp](../../include/kumihimo/commands/execution.hpp) defines `CommandHost`, `CommandExecutor`, `CommandOutcome`, and `CommandExecution`. The application supplies a synchronous `CommandHost::execute` implementation explicitly at each call; the registry, document and executor store no host callback. Invoke the adapter after input/core traversal returns. Its inputs, including a node invocation's coherent `SemanticInput`, remain alive until return. The adapter copies invocation identity and retains its immutable command snapshot before entering the host, so result validation uses the dispatched descriptor even if the host publishes a later snapshot.
 
 The host owns one noncopyable, nonmovable executor per session, confines it to its creating UI thread, and issues increasing nonzero request sequences shared by all commands and input sources. Wrong-thread and recursive execution, and a sequence less than or equal to the highest entered execution, reject before the host runs. Registry/generation/owner recheck failures also reject before entry. Rejection returns `Result<CommandExecution>` without a value and does not consume a new sequence. Sequence gaps are allowed; accepting a higher sequence rejects every lower sequence thereafter. This constant-space rule rejects out-of-order delivery as well as duplicates, across generations and registry replacements. Sessions and sequence assignment remain host responsibilities; creating a second executor does not share deduplication state.
 
@@ -44,7 +44,7 @@ A cancellation carries no values or diagnostics. An error carries no values and 
 
 ## Implemented synchronous transaction boundary
 
-[transactions.hpp](../../include/tessera/commands/transactions.hpp) defines a host-owned `CommandTransactions` session, weak `TransactionToken`, owned `TransactionRecord`, and synchronous `TransactionHost`. The application owns mutation, undo history and merge policy. The session owns a single open edit and a command executor; it is noncopyable, nonmovable and confined to its creating UI thread. Wrong-thread and recursive entry reject before any host callback. All host calls occur explicitly after dispatch returns; no application callbacks run during core traversal.
+[transactions.hpp](../../include/kumihimo/commands/transactions.hpp) defines a host-owned `CommandTransactions` session, weak `TransactionToken`, owned `TransactionRecord`, and synchronous `TransactionHost`. The application owns mutation, undo history and merge policy. The session owns a single open edit and a command executor; it is noncopyable, nonmovable and confined to its creating UI thread. Wrong-thread and recursive entry reject before any host callback. All host calls occur explicitly after dispatch returns; no application callbacks run during core traversal.
 
 `begin` rechecks a resolved command and its coherent UI owner, validates metadata before copying, then calls the supplied host. Metadata has a nonempty UTF-8 label and optional merge hint, each within 4,096 bytes, at most 64 bounded nonempty UTF-8 affected object IDs permitted by the settled command snapshot, and an optional signed host timestamp. The owned record pairs metadata with the opening invocation, its logical request sequence, and a process-unique session identity. It has no wall-clock or history dependency. Session identity exhaustion and allocation failures throw.
 
@@ -64,7 +64,7 @@ Commit and rollback consume the token before host entry, even on failure, malfor
 
 ## Implemented edit gesture boundary
 
-[gestures.hpp](../../include/tessera/commands/gestures.hpp) defines `EditGesture`, `GestureInputResult` and `CommandGestures`; [gestures.cpp](../../src/commands/gestures.cpp) owns routing. The adapter borrows a `CommandTransactions` session that outlives it, retains one weak transaction token and an owned gesture declaration, and invokes no callbacks from destruction. Operations run on the adapter's creating UI thread after ordinary input traversal and before presentation publication; recursive or wrong-thread entry rejects with `/gesture` diagnostics. Hosts use the borrowed session for non-editing commands and its shared request sequence stream, but must not directly open or close its edit while the adapter has an active gesture. Finish or cancel before destroying the adapter, session or host.
+[gestures.hpp](../../include/kumihimo/commands/gestures.hpp) defines `EditGesture`, `GestureInputResult` and `CommandGestures`; [gestures.cpp](../../src/commands/gestures.cpp) owns routing. The adapter borrows a `CommandTransactions` session that outlives it, retains one weak transaction token and an owned gesture declaration, and invokes no callbacks from destruction. Operations run on the adapter's creating UI thread after ordinary input traversal and before presentation publication; recursive or wrong-thread entry rejects with `/gesture` diagnostics. Hosts use the borrowed session for non-editing commands and its shared request sequence stream, but must not directly open or close its edit while the adapter has an active gesture. Finish or cancel before destroying the adapter, session or host.
 
 A declaration has a nonzero host-issued `id`, optional normalized `PointerId`, declared `PointerButton`, and the transaction boundary's bounded metadata. `edit` begins and executes the first update; subsequent updates with the same declaration join the token and retain the opening command/owner under ordinary transaction checks. IDs increase and never repeat within an adapter. Delegating a begin attempt reserves its ID even when begin rejects; zero IDs or unknown buttons reject before reservation. An active gesture rejects another ID with `nested_gesture`; changing pointer, button or metadata rejects with `gesture_mismatch`, preserving the edit. Closed IDs reject with `stale_gesture`. The host classifies editing explicitly and calls no gesture operation for a non-editing command. `active` observes the open ID on the UI thread.
 
@@ -78,7 +78,7 @@ A handled terminal returns `consumed=true` and an owned closure outcome, whose s
 
 ## Implemented keyboard shortcut boundary
 
-[shortcuts.hpp](../../include/tessera/commands/shortcuts.hpp) defines immutable owned `CommandShortcuts`, `ShortcutScope` and `ShortcutBinding` values, with data-only `ShortcutRequest` and `ShortcutDispatch`. The map retains a registry revision, tree identity, parent indices and copied declarations, never borrowed UI pointers or host callbacks. Copies share the immutable map. Rebuild it when replacing the tree or registry; publishing new command observations for the same registry/tree uses the same map with a fresh request generation.
+[shortcuts.hpp](../../include/kumihimo/commands/shortcuts.hpp) defines immutable owned `CommandShortcuts`, `ShortcutScope` and `ShortcutBinding` values, with data-only `ShortcutRequest` and `ShortcutDispatch`. The map retains a registry revision, tree identity, parent indices and copied declarations, never borrowed UI pointers or host callbacks. Copies share the immutable map. Rebuild it when replacing the tree or registry; publishing new command observations for the same registry/tree uses the same map with a fresh request generation.
 
 `create` borrows a command snapshot, immutable tree and scope span. It validates the complete candidate before copying. Bounds are 64 scopes, 1,024 bindings across keyboard and [gamepad](#implemented-gamepad-shortcut-boundary) declarations in total and 128 bytes per command ID. Every command must be available in the supplied snapshot's mode, but disabled commands can be registered. Each root, including the absent global root, is unique. A chord is one declared logical `Key` and an exact match of all four `Modifiers` flags; duplicate chords within one scope reject with `shortcut_conflict` at the later chord and a message locating the earlier chord. Equal chords in distinct scopes are deliberate overrides, independent of declaration order or eligibility.
 
@@ -94,7 +94,7 @@ The [tool panel](../../examples/tool-panel/main.cpp) declares a panel-scoped log
 
 ## Implemented gamepad shortcut boundary
 
-[shortcuts.hpp](../../include/tessera/commands/shortcuts.hpp) defines `GamepadButton`, `GamepadShortcutChord`, `GamepadShortcutBinding` and `GamepadShortcutRequest`. A `ShortcutScope` holds keyboard `bindings` and `gamepad_bindings` under one root. Both use the [keyboard boundary's](#implemented-keyboard-shortcut-boundary) immutable map, total declaration bounds, activation-owner validation, focus ancestry, nearest-match precedence, repeat suppression and command/execution checks. Keyboard and gamepad conflicts are independent; identical gamepad chords within one scope produce `shortcut_conflict` at the later `/scopes/<index>/gamepad_bindings/<index>/chord`, naming the earlier location.
+[shortcuts.hpp](../../include/kumihimo/commands/shortcuts.hpp) defines `GamepadButton`, `GamepadShortcutChord`, `GamepadShortcutBinding` and `GamepadShortcutRequest`. A `ShortcutScope` holds keyboard `bindings` and `gamepad_bindings` under one root. Both use the [keyboard boundary's](#implemented-keyboard-shortcut-boundary) immutable map, total declaration bounds, activation-owner validation, focus ancestry, nearest-match precedence, repeat suppression and command/execution checks. Keyboard and gamepad conflicts are independent; identical gamepad chords within one scope produce `shortcut_conflict` at the later `/scopes/<index>/gamepad_bindings/<index>/chord`, naming the earlier location.
 
 Logical button positions are `south`, `east`, `west`, `north`, `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`, `left_shoulder`, `right_shoulder`, `left_trigger`, `right_trigger`, `left_stick`, `right_stick`, `select` and `start`, in that bit order. `gamepad_button_bit` returns the corresponding 32-bit mask, or zero for an undeclared enum. A chord names the newly pressed or repeated `button` and the exact `held` mask of other buttons from the same device/sample. The pressed button is excluded from `held`; no bits above bit 15 are accepted. Registration and dispatch reject undeclared buttons/bits with `unknown_value` and a mask containing the pressed button with `invalid_chord`, at `/chord/button` or `/chord/held` (prefixed by the declaration path during registration). An empty mask expresses a single-button chord; extra or missing held buttons never match.
 
@@ -104,7 +104,7 @@ Hosts own device selection, physical-label mapping, trigger thresholds, press-ed
 
 ## Implemented command palette
 
-[palette.hpp](../../include/tessera/commands/palette.hpp) defines `PaletteCommand`, `PaletteEntry`, `PaletteMatch` and `search_palette`. A host declares the commands a palette offers as exact command IDs with presentation-only shortcut text. `search_palette` borrows a published `CommandSnapshot` and returns owned entries pairing each matching declared command's `CommandInfo` with its shortcut, its match tier and whether a required parameter lacks a default (`needs_arguments`). It runs no callback and reads only the settled snapshot, so a person typing and an agent searching get the same entries for the same snapshot, declarations and query.
+[palette.hpp](../../include/kumihimo/commands/palette.hpp) defines `PaletteCommand`, `PaletteEntry`, `PaletteMatch` and `search_palette`. A host declares the commands a palette offers as exact command IDs with presentation-only shortcut text. `search_palette` borrows a published `CommandSnapshot` and returns owned entries pairing each matching declared command's `CommandInfo` with its shortcut, its match tier and whether a required parameter lacks a default (`needs_arguments`). It runs no callback and reads only the settled snapshot, so a person typing and an agent searching get the same entries for the same snapshot, declarations and query.
 
 Declarations the snapshot cannot discover, because they are unknown or unavailable in its mode, are left out with the same indistinguishability as `discover()`. Matching trims the query's ASCII whitespace, folds ASCII letters only and tiers label prefix, later-word prefix, label substring, `<category> <label>` substring, description or ID substring and, last, an in-order character match within the label. Entries order by tier, then declaration order; disabled entries keep their place and carry their disabled reason, and ranking keeps no history. More than 1,024 declarations, malformed or repeated IDs, shortcut text that is not valid UTF-8 within 128 bytes and a query that is not valid UTF-8 within 4,096 bytes reject atomically with located diagnostics.
 
@@ -112,7 +112,7 @@ Declarations the snapshot cannot discover, because they are unknown or unavailab
 
 ## Proposed command registry
 
-Commands are the semantic operations an application exposes, such as `file.open`, `edit.undo`, `view.frame_selection`, or `node.delete`. They decouple widgets from application functions: a menu item, toolbar button, shortcut, gamepad binding, accessibility client, agent, or replay step requests a command instead of calling the application directly. This proposal extends the in-process boundary above; it does not change [JSON v1](../../formats/tessera-ui/README.md) or the implemented [action request](input.md#action-registration-and-lifetime) contract.
+Commands are the semantic operations an application exposes, such as `file.open`, `edit.undo`, `view.frame_selection`, or `node.delete`. They decouple widgets from application functions: a menu item, toolbar button, shortcut, gamepad binding, accessibility client, agent, or replay step requests a command instead of calling the application directly. This proposal extends the in-process boundary above; it does not change [JSON v1](../../formats/kumihimo-ui/README.md) or the implemented [action request](input.md#action-registration-and-lifetime) contract.
 
 A command descriptor carries:
 
@@ -127,7 +127,7 @@ A command descriptor carries:
 | Result/error contract | Typed result or structured error returned to the requester |
 | Availability | Whether the command exists in development builds, production builds, or both |
 
-The application owns the registry contents and every implementation. Tessera stores descriptors and evaluates eligibility; it holds no callbacks inside core traversal, consistent with [action lifetime](input.md#action-registration-and-lifetime). The registry reaches a subtree through explicit [context](ui-model.md#proposed-context) rather than a global locator.
+The application owns the registry contents and every implementation. Kumihimo stores descriptors and evaluates eligibility; it holds no callbacks inside core traversal, consistent with [action lifetime](input.md#action-registration-and-lifetime). The registry reaches a subtree through explicit [context](ui-model.md#proposed-context) rather than a global locator.
 
 ## Proposed invocation path
 
@@ -170,7 +170,7 @@ Transactions are single-level: nested begin requests fail with a located diagnos
 
 Long-running commands either perform no mutation until ready and then request a discrete transaction, or explicitly keep one gesture-owned token whose cancellation requests rollback. They use [async request identities](../proposals/async-resources.md#proposed-async-state) and publish transitions only at update points. Pending execution grants no exemption from command eligibility, stale-owner rejection, or the transaction token rules.
 
-Tessera does not own application data history. It provides a common boundary so that UI-driven edits group consistently:
+Kumihimo does not own application data history. It provides a common boundary so that UI-driven edits group consistently:
 
 ```text
 begin_transaction(metadata) -> application mutations -> commit_transaction()
@@ -179,7 +179,7 @@ begin_transaction(metadata) -> application mutations -> commit_transaction()
 
 Transaction metadata includes an ID, a label, a logical sequence (and host timestamp when supplied), the source (pointer, keyboard, agent, or replay), a merge/coalesce hint, and affected object IDs. A continuous gesture such as a drag, a transform handle, or slider scrubbing forms one transaction, so a 100-frame drag is one history entry. Cancellation of a gesture rolls back. Inspectors, property editors, node editors, drag and drop, transform UI, text editing, and multi-selection edits share this boundary.
 
-The application applies mutations, keeps the undo stack, and decides merge policy. Tessera reports boundaries at defined update points and never mutates application data itself. Undo and redo are ordinary commands (`edit.undo`, `edit.redo`) whose enabled state comes from the application's history.
+The application applies mutations, keeps the undo stack, and decides merge policy. Kumihimo reports boundaries at defined update points and never mutates application data itself. Undo and redo are ordinary commands (`edit.undo`, `edit.redo`) whose enabled state comes from the application's history.
 
 ## Ownership
 

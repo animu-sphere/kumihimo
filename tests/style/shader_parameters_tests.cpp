@@ -1,21 +1,21 @@
-#include <tessera/style/shader_parameters.hpp>
+#include <kumihimo/style/shader_parameters.hpp>
 #include "../check.hpp"
 #include <iostream>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 
 namespace {
 using Kind = ProceduralValueKind;
 // The canonical form the build-time manifest step writes beside each artifact.
 constexpr std::string_view aurora =
-    R"({"format":"tessera-shader-parameters","parameters":[{"kind":"color","name":"top"},)"
+    R"({"format":"kumihimo-shader-parameters","parameters":[{"kind":"color","name":"top"},)"
     R"({"kind":"number","name":"cycles"},{"kind":"point","name":"band"}],"profile":"fill-v1","version":1})"
     "\n";
 
 std::string manifest(std::string_view profile, std::string_view parameters, std::string_view extra = "") {
-    return std::string(R"({"format":"tessera-shader-parameters","version":1,"profile":")") + std::string(profile) +
+    return std::string(R"({"format":"kumihimo-shader-parameters","version":1,"profile":")") + std::string(profile) +
            R"(","parameters":[)" + std::string(parameters) + "]" + std::string(extra) + "}";
 }
 
@@ -27,6 +27,11 @@ void canonical_round_trip() {
     check(*loaded.value == expected, "Names, kinds, slot order and profile are read");
     const auto saved = save_shader_parameters(*loaded.value);
     check(saved && *saved.value == aurora, "Saving writes the canonical bytes");
+    constexpr std::string_view format = "kumihimo-shader-parameters";
+    std::string legacy(aurora);
+    legacy.replace(legacy.find(format), format.size(), "tessera-shader-parameters");
+    const auto previous = load_shader_parameters(legacy);
+    check(previous && *previous.value == expected, "A Tessera manifest loads with the same parameters");
     check(find_parameter(expected, "band") == 2u && !find_parameter(expected, "Band"),
           "Lookup is exact and returns the slot index");
 
@@ -42,7 +47,7 @@ void canonical_round_trip() {
           "A seventeenth parameter is rejected");
 
     constexpr std::string_view textured =
-        R"({"format":"tessera-shader-parameters","parameters":[{"kind":"texture","name":"image"},)"
+        R"({"format":"kumihimo-shader-parameters","parameters":[{"kind":"texture","name":"image"},)"
         R"({"kind":"color","name":"tint"},{"kind":"texture","name":"overlay"}],"profile":"fill-texture-v1",)"
         R"("version":1})"
         "\n";
@@ -69,7 +74,7 @@ void located_rejection() {
     const auto one = R"({"name":"glow","kind":"color"})";
     check(rejects(R"({"format":"other","version":1,"profile":"fill-v1","parameters":[]})", "unknown_format", "/format"),
           "Another format is rejected");
-    check(rejects(R"({"format":"tessera-shader-parameters","version":2,"profile":"fill-v1","parameters":[]})",
+    check(rejects(R"({"format":"kumihimo-shader-parameters","version":2,"profile":"fill-v1","parameters":[]})",
                   "unsupported_version", "/version"),
           "Another version is rejected");
     check(rejects(manifest("fill-v2", one), "unknown_value", "/profile"), "Unknown profiles are rejected");

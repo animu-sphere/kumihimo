@@ -1,12 +1,12 @@
-#include <tessera/ui/authoring.hpp>
-#include <tessera/commands/execution.hpp>
-#include <tessera/input/focus.hpp>
-#include <tessera/input/scroll.hpp>
-#include <tessera/input/scrollbar.hpp>
-#include <tessera/input/split_pane.hpp>
-#include <tessera/inspection/inspection.hpp>
-#include <tessera/render/cpu_renderer.hpp>
-#include <tessera/render/paint.hpp>
+#include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/commands/execution.hpp>
+#include <kumihimo/input/focus.hpp>
+#include <kumihimo/input/scroll.hpp>
+#include <kumihimo/input/scrollbar.hpp>
+#include <kumihimo/input/split_pane.hpp>
+#include <kumihimo/inspection/inspection.hpp>
+#include <kumihimo/render/cpu_renderer.hpp>
+#include <kumihimo/render/paint.hpp>
 #include <algorithm>
 #include <iostream>
 #include <map>
@@ -17,8 +17,8 @@
 #include "native_win32.hpp"
 #endif
 
-using namespace tessera;
-namespace ui = tessera::authoring;
+using namespace kumihimo;
+namespace ui = kumihimo::authoring;
 using namespace std::chrono_literals;
 
 namespace {
@@ -282,9 +282,9 @@ struct SyntheticGlyphs final : GlyphRasterizer {
 };
 } // namespace
 
-#ifdef TESSERA_EXAMPLE_LIBRARY
+#ifdef KUMIHIMO_EXAMPLE_LIBRARY
 #include "../fixtures.hpp"
-int tessera::examples::run_settings_starter(const FrameObserver& observer) {
+int kumihimo::examples::run_settings_starter(const FrameObserver& observer) {
     const int argc = 1;
     char** argv = nullptr;
     const auto frame_observer = [&](std::string_view name, Size size, const UiDrawList& paint) {
@@ -651,7 +651,7 @@ int main(int argc, char** argv) {
                 return;
             }
             if (owner && current_focus == owner) { // An absent owner must never match an empty focus.
-                if (const auto* insert = std::get_if<tessera::TextInput>(&event.data))
+                if (const auto* insert = std::get_if<kumihimo::TextInput>(&event.data))
                     edit = TextEditInsert{insert->text};
                 if (const auto* key = std::get_if<KeyDown>(&event.data);
                     key && key->key == Key::a && key->modifiers == Modifiers{.control = true} && !key->repeat)
@@ -689,7 +689,7 @@ int main(int argc, char** argv) {
                 return; // Supported editing keys precede logical navigation.
             }
             // Other raw keys/text have no mapping in this bounded host.
-            if (std::holds_alternative<KeyDown>(event.data) || std::holds_alternative<tessera::TextInput>(event.data))
+            if (std::holds_alternative<KeyDown>(event.data) || std::holds_alternative<kumihimo::TextInput>(event.data))
                 return;
             const auto dispatched = take(focus.dispatch(accepted.hit(), event));
             for (const auto& action : dispatched.actions) operate(action, source);
@@ -1000,7 +1000,7 @@ int main(int argc, char** argv) {
         };
         auto ignore_editing = [&] {
             const auto before = observations();
-            send(tessera::TextInput{"ignored"});
+            send(kumihimo::TextInput{"ignored"});
             for (const auto key : {Key::left, Key::right, Key::home, Key::end, Key::backspace, Key::delete_key})
                 send(KeyDown{key});
             send(KeyDown{Key::a, {.control = true}});
@@ -1013,7 +1013,7 @@ int main(int argc, char** argv) {
             send(FocusNext{});
             focused(id);
         }
-        send(tessera::TextInput{"discard日😀"});
+        send(kumihimo::TextInput{"discard日😀"});
         send(FocusPrevious{});
         send(FocusPrevious{});
         send(FocusPrevious{});
@@ -1057,7 +1057,7 @@ int main(int argc, char** argv) {
             send(FocusNext{});
             focused(id);
         }
-        send(tessera::TextInput{"本"});
+        send(kumihimo::TextInput{"本"});
         focused("username");
         require(host.username.text == "Ada本" && host.username.anchor == 6 && host.username.caret == 6 &&
                     host.username.revision == edit_start + 1 && host.saves.empty(),
@@ -1130,7 +1130,7 @@ int main(int argc, char** argv) {
         focused("settings-panes-handle");
         send(FocusNext{});
         focused("username");
-        send(tessera::TextInput{"!"});
+        send(kumihimo::TextInput{"!"});
         focused("username");
         require(host.draft == SettingsData{"Ada本!", true} && host.username.revision == edit_start + 2 &&
                     host.saves == std::vector<SettingsData>{{"Ada本", true}} &&
@@ -1172,7 +1172,7 @@ int main(int argc, char** argv) {
                     sequence == command_start + 10,
                 "Select All did not publish one full UTF-8 selection command");
         const auto selected_all = observe();
-        send(tessera::TextInput{"日😀"});
+        send(kumihimo::TextInput{"日😀"});
         focused("username");
         require(host.username.text == "日😀" && host.username.anchor == 7 && host.username.caret == 7 &&
                     host.username.revision == before_select.revision + 2 && host.draft == SettingsData{"日😀", true} &&
@@ -1197,7 +1197,7 @@ int main(int argc, char** argv) {
         focused("theme-trigger");
         send(FocusPrevious{});
         focused("username");
-        send(tessera::TextInput{"!"});
+        send(kumihimo::TextInput{"!"});
         send(FocusPrevious{});
         send(FocusPrevious{});
         send(FocusPrevious{});
@@ -1296,7 +1296,7 @@ int main(int argc, char** argv) {
             require(false, "Control unreachable by keyboard");
         };
         seek("username");
-        send(tessera::TextInput{"?"});
+        send(kumihimo::TextInput{"?"});
         const auto pending_username = host.username;
         const auto before_theme = host.draft;
         seek("theme-trigger");
@@ -1443,7 +1443,7 @@ int main(int argc, char** argv) {
         seek("section-account");
         send(Activate{});
         seek("username");
-        send(tessera::TextInput{"^"});
+        send(kumihimo::TextInput{"^"});
         seek("section-feature");
         send(Activate{});
         require(host.draft.volume == 70 && host.draft.username != volume_applied.username,
@@ -1457,7 +1457,7 @@ int main(int argc, char** argv) {
         seek("section-account");
         send(Activate{});
         seek("username");
-        send(tessera::TextInput{"split"});
+        send(kumihimo::TextInput{"split"});
         seek("settings-panes-handle");
         const auto split_retained =
             std::tuple{host.selected, host.username, host.draft, host.applied, host.saves, host.result, offsets};
@@ -1503,7 +1503,7 @@ int main(int argc, char** argv) {
                     host.sidebar_size == 148,
                 "Apply lost the split or failed to save the independent draft");
         seek("username");
-        send(tessera::TextInput{"cancel"});
+        send(kumihimo::TextInput{"cancel"});
         seek("cancel");
         send(Activate{});
         require(host.draft == before_split_apply && host.sidebar_size == 148, "Cancel restored a stale split");

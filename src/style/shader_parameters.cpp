@@ -1,11 +1,11 @@
-#include <tessera/style/shader_parameters.hpp>
+#include <kumihimo/style/shader_parameters.hpp>
 #include "../detail/checks.hpp"
 #include "../ui/json_detail.hpp"
 #include <algorithm>
 #include <array>
 #include <set>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 using Object = JsonValue::Object;
 using Array = JsonValue::Array;
@@ -48,8 +48,9 @@ bool identifier(std::string_view name) {
 
 ShaderParameters read(const JsonValue& json) {
     const auto& root = object(json, "", {"format", "version", "profile", "parameters"});
-    if (as<std::string>(root.at("format"), "/format") != "tessera-shader-parameters")
-        fail("unknown_format", "/format", "Use format tessera-shader-parameters.");
+    const auto& format = as<std::string>(root.at("format"), "/format");
+    if (format != "kumihimo-shader-parameters" && format != "tessera-shader-parameters")
+        fail("unknown_format", "/format", "Use format kumihimo-shader-parameters.");
     if (as<double>(root.at("version"), "/version") != 1)
         fail("unsupported_version", "/version", "Use shader parameter manifest version 1.");
     ShaderParameters result;
@@ -122,7 +123,7 @@ Result<std::string> save_shader_parameters(const ShaderParameters& declaration) 
     for (const auto& parameter : declaration.parameters)
         parameters.push_back(JsonValue{Object{{"name", JsonValue{parameter.name}},
                                               {"kind", JsonValue{std::string(kinds[std::size_t(parameter.kind)])}}}});
-    const JsonValue root{Object{{"format", JsonValue{std::string("tessera-shader-parameters")}},
+    const JsonValue root{Object{{"format", JsonValue{std::string("kumihimo-shader-parameters")}},
                                 {"version", JsonValue{1.0}},
                                 {"profile", JsonValue{std::string(profiles[std::size_t(declaration.profile)])}},
                                 {"parameters", JsonValue{std::move(parameters)}}}};
@@ -135,4 +136,4 @@ std::optional<std::size_t> find_parameter(const ShaderParameters& declaration, s
     return std::nullopt;
 }
 
-} // namespace tessera
+} // namespace kumihimo

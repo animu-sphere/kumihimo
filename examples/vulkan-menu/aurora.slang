@@ -22,4 +22,4 @@ struct AuroraFill : IProceduralFill {
         return float4(color, 1);
     }
 };
-TESSERA_PROCEDURAL_FILL(AuroraFill)
+KUMIHIMO_PROCEDURAL_FILL(AuroraFill)

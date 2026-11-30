@@ -1,13 +1,13 @@
 #pragma once
 
-#include <tessera/layout/geometry.hpp>
-#include <tessera/style/color.hpp>
-#include <tessera/style/custom_shape.hpp>
-#include <tessera/style/gradient.hpp>
-#include <tessera/style/outline.hpp>
-#include <tessera/style/procedural_fill.hpp>
-#include <tessera/style/shadow.hpp>
-#include <tessera/ui/document.hpp>
+#include <kumihimo/layout/geometry.hpp>
+#include <kumihimo/style/color.hpp>
+#include <kumihimo/style/custom_shape.hpp>
+#include <kumihimo/style/gradient.hpp>
+#include <kumihimo/style/outline.hpp>
+#include <kumihimo/style/procedural_fill.hpp>
+#include <kumihimo/style/shadow.hpp>
+#include <kumihimo/ui/document.hpp>
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -16,7 +16,7 @@
 #include <utility>
 #include <vector>
 
-namespace tessera::detail {
+namespace kumihimo::detail {
 
 // A diagnostic path that is only spelled out when a diagnostic needs it. Validation
 // runs on every frame and nearly always passes, so building each field's path string
@@ -203,4 +203,4 @@ private:
     std::vector<Diagnostic>& out_;
 };
 
-} // namespace tessera::detail
+} // namespace kumihimo::detail

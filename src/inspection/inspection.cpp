@@ -1,12 +1,12 @@
-#include <tessera/inspection/inspection.hpp>
-#include <tessera/ui/property_metadata.hpp>
+#include <kumihimo/inspection/inspection.hpp>
+#include <kumihimo/ui/property_metadata.hpp>
 #include "../detail/checks.hpp"
 #include "../detail/paint_order.hpp"
 #include <algorithm>
 #include <charconv>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 // Half-open with double subtraction, matching hit testing.
@@ -185,4 +185,4 @@ Result<NodeHandle> resolve_target(const InspectionSnapshot& snapshot, const Insp
     return {NodeHandle{snapshot.generation, matches.front()}, {}};
 }
 
-} // namespace tessera
+} // namespace kumihimo

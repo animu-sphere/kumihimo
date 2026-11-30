@@ -7,4 +7,4 @@ struct PlainFill : IProceduralFill {
     };
     static float4 shade(ProceduralInput input, Parameters parameters) { return float4(parameters.alpha); }
 };
-TESSERA_PROCEDURAL_FILL(PlainFill)
+KUMIHIMO_PROCEDURAL_FILL(PlainFill)

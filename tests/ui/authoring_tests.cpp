@@ -1,16 +1,16 @@
-#include <tessera/ui/authoring.hpp>
-#include <tessera/input/pointer.hpp>
-#include <tessera/semantics/semantic_snapshot.hpp>
-#include <tessera/semantics/semantics.hpp>
+#include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/input/pointer.hpp>
+#include <kumihimo/semantics/semantic_snapshot.hpp>
+#include <kumihimo/semantics/semantics.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <iostream>
 #include <limits>
 
-using namespace tessera;
-using namespace tessera::authoring;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using namespace kumihimo::authoring;
+using kumihimo::test::check;
+using kumihimo::test::has;
 
 static_assert(!std::is_constructible_v<Value<std::string>, Signal<bool>>);
 static_assert(!std::is_copy_constructible_v<Session>);
@@ -743,7 +743,7 @@ void controlled_text_input() {
     const auto initial = take(make_text_edit_state(1, "日😀"));
     const auto state = ui.state("editing", initial);
     const auto disabled = ui.state("disabled", false);
-    const auto field = tessera::authoring::TextInput(
+    const auto field = kumihimo::authoring::TextInput(
         "Username", state, "toggle", {.node = {.id = "username", .source = origin}, .disabled = disabled});
     const auto first = take(ui.lower(field, actions));
     check(first.document.root.children.size() == 3 && first.styles[0].direction == FlexDirection::column &&
@@ -788,7 +788,7 @@ void controlled_text_input() {
     Session foreign;
     const auto wrong = foreign.state("editing", initial);
     const auto rejected = ui.lower(
-        tessera::authoring::TextInput("Foreign", wrong, "toggle", {.node = {.id = "foreign", .source = origin}}),
+        kumihimo::authoring::TextInput("Foreign", wrong, "toggle", {.node = {.id = "foreign", .source = origin}}),
         actions);
     check(!rejected && rejected.diagnostics[0].path == "/root/children/1/properties/text" &&
               rejected.diagnostics[0].source,
@@ -800,16 +800,16 @@ void controlled_text_input() {
     });
     auto bad = initial;
     bad.text = "multiline\n";
-    check(!ui.lower(tessera::authoring::TextInput(label, bad, "toggle", {.node = {.id = "bad"}}), actions) &&
+    check(!ui.lower(kumihimo::authoring::TextInput(label, bad, "toggle", {.node = {.id = "bad"}}), actions) &&
               reads == 0,
           "Invalid literal edit state must fail before graph evaluation");
-    check(
-        !ui.lower(tessera::authoring::TextInput("Username", initial, "unknown", {.node = {.id = "username"}}), actions),
-        "Unknown TextInput action accepted");
-    check(has(ui.lower(tessera::authoring::TextInput("Username", initial, "toggle"), actions).diagnostics,
+    check(!ui.lower(kumihimo::authoring::TextInput("Username", initial, "unknown", {.node = {.id = "username"}}),
+                    actions),
+          "Unknown TextInput action accepted");
+    check(has(ui.lower(kumihimo::authoring::TextInput("Username", initial, "toggle"), actions).diagnostics,
               "text_input_id", "/root"),
           "TextInput requires a stable ID");
-    auto deepest = tessera::authoring::TextInput("Username", initial, "toggle", {.node = {.id = "deepest"}});
+    auto deepest = kumihimo::authoring::TextInput("Username", initial, "toggle", {.node = {.id = "deepest"}});
     for (std::size_t i = 2; i < max_document_depth; ++i) deepest = Column({deepest});
     check(bool(ui.lower(deepest, actions)) && !ui.lower(Column({deepest}), actions),
           "TextInput generated children bypassed expanded bounds");

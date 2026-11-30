@@ -1,8 +1,8 @@
 #pragma once
 
-#include <tessera/commands/execution.hpp>
+#include <kumihimo/commands/execution.hpp>
 
-namespace tessera::detail {
+namespace kumihimo::detail {
 std::vector<Diagnostic> validate_command_outcome(const CommandOutcome&);
 CommandOutcome command_host_exception(std::string_view message);
-} // namespace tessera::detail
+} // namespace kumihimo::detail

@@ -1,4 +1,4 @@
-#include <tessera/vulkan/renderer.hpp>
+#include <kumihimo/vulkan/renderer.hpp>
 #include "placeholder_glyph.hpp"
 #include "../../src/detail/checks.hpp"
 #include "../../src/detail/shadow.hpp"
@@ -14,7 +14,7 @@
 #include <string>
 #include <type_traits>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 void require(VkResult result, const char* operation) {
     if (result != VK_SUCCESS)
@@ -124,7 +124,7 @@ constexpr Profile fill_profile{ShaderProfile::fill_v1,
                                true,
                                "proceduralMain",
                                "fill-v1 or fill-texture-v1",
-                               "TESSERA_PROCEDURAL_FILL",
+                               "KUMIHIMO_PROCEDURAL_FILL",
                                "procedural_abi",
                                "procedural_fill_limit",
                                "Unregister a retired procedural fill first.",
@@ -133,7 +133,7 @@ constexpr Profile shape_profile{ShaderProfile::sdf_v1,
                                 false,
                                 "shapeMain",
                                 "sdf-v1",
-                                "TESSERA_CUSTOM_SHAPE",
+                                "KUMIHIMO_CUSTOM_SHAPE",
                                 "shape_abi",
                                 "custom_shape_limit",
                                 "Unregister a retired custom shape first.",
@@ -1536,4 +1536,4 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
     p.stats = stats;
     return {};
 }
-} // namespace tessera
+} // namespace kumihimo

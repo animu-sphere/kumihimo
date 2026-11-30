@@ -1,5 +1,5 @@
-#include <tessera/render/paint.hpp>
-#include <tessera/ui/property_metadata.hpp>
+#include <kumihimo/render/paint.hpp>
+#include <kumihimo/ui/property_metadata.hpp>
 #include "../detail/checks.hpp"
 #include "../detail/layout_snapshot.hpp"
 #include "../detail/paint_order.hpp"
@@ -10,7 +10,7 @@
 #include <string>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 bool has_error(const std::vector<Diagnostic>& diagnostics) {
@@ -314,4 +314,4 @@ Result<UiDrawList> build_paint_list(const PaintInput& input) {
     return {std::move(list), std::move(diagnostics)};
 }
 
-} // namespace tessera
+} // namespace kumihimo

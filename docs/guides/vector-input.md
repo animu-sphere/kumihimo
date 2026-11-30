@@ -5,7 +5,7 @@
 ## Compose a vector
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 auto position = ui::VectorInput("Position",
                                 {{"x", "X", item.position_draft[0], "item.position.x"},
                                  {"y", "Y", item.position_draft[1], "item.position.y"},
@@ -39,7 +39,7 @@ In UI JSON v1 a group carries no activate action, and no collection role, includ
 ## Build and check
 
 ```powershell
-cmake --build build --config Debug --target tessera_vector_input_tests tessera_inspector_hierarchy
+cmake --build build --config Debug --target kumihimo_vector_input_tests kumihimo_inspector_hierarchy
 ctest --test-dir build -C Debug -R '^(vector_input|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 

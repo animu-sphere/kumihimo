@@ -2,8 +2,8 @@
 
 A command palette lets a person find and run a command by typing part of its name, and lets an agent find and run the same commands through the same rows. It has two parts that work without each other:
 
-- [`search_palette`](../../include/tessera/commands/palette.hpp) lists and ranks the commands a host declares, from a published `CommandSnapshot`. It is a pure function: the same snapshot, declarations and query always give the same entries, with each command's label, category, description, enabled state, disabled reason and shortcut text.
-- [`authoring::CommandPalette`](../../include/tessera/ui/authoring.hpp) presents those entries as a Modal holding a [SearchBox](search-box.md) and a [ListView](tree-list.md). Each row requests its command as an ordinary action, so it runs through the same eligibility, resolution and execution as a button or a shortcut.
+- [`search_palette`](../../include/kumihimo/commands/palette.hpp) lists and ranks the commands a host declares, from a published `CommandSnapshot`. It is a pure function: the same snapshot, declarations and query always give the same entries, with each command's label, category, description, enabled state, disabled reason and shortcut text.
+- [`authoring::CommandPalette`](../../include/kumihimo/ui/authoring.hpp) presents those entries as a Modal holding a [SearchBox](search-box.md) and a [ListView](tree-list.md). Each row requests its command as an ordinary action, so it runs through the same eligibility, resolution and execution as a button or a shortcut.
 
 The [Hierarchy / Inspector application](inspector-hierarchy.md#command-palette) uses both. [Commands](../architecture/commands.md#implemented-command-palette) owns the contract.
 
@@ -12,9 +12,9 @@ The [Hierarchy / Inspector application](inspector-hierarchy.md#command-palette) 
 Declare the commands the palette offers, in the order an empty query lists them, with the shortcut text to show. The text is presentation only: your shortcut routing, or [`CommandShortcuts`](../architecture/commands.md#implemented-keyboard-shortcut-boundary), still decides what a key does.
 
 ```cpp
-const std::vector<tessera::PaletteCommand> palette_commands{
+const std::vector<kumihimo::PaletteCommand> palette_commands{
     {"edit.undo", "Ctrl+Z"}, {"edit.redo", "Ctrl+Y"}, {"item.rename"}, {"item.reset"}};
-auto entries = tessera::search_palette(snapshot, palette_commands, query.text);
+auto entries = kumihimo::search_palette(snapshot, palette_commands, query.text);
 ```
 
 Give the descriptors a label, a category and a description; the palette shows the label after its category, and the description and disabled reason are what a detail line or an agent can report. A declared command the snapshot cannot discover, because it is unknown or development-only in a production snapshot, is left out, as `discover()` leaves it out. Check in your owner test that every declared command appears.
@@ -36,7 +36,7 @@ Disabled commands keep their place, so the list does not jump when a command bec
 ## Compose the palette
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 std::vector<ui::CommandPaletteItem> items;
 for (const auto& entry : entries) {
     const auto& command = entry.command.descriptor;

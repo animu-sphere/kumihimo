@@ -1,12 +1,12 @@
-#include <tessera/ui/component.hpp>
-#include <tessera/inspection/invariants.hpp>
-#include <tessera/render/paint.hpp>
+#include <kumihimo/ui/component.hpp>
+#include <kumihimo/inspection/invariants.hpp>
+#include <kumihimo/render/paint.hpp>
 #include "../check.hpp"
 #include <iostream>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 
 namespace {
 ComponentDescription sourced(std::string_view json, std::string file, std::string kind) {

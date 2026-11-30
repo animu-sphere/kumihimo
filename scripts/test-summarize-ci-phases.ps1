@@ -5,7 +5,7 @@ param()
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $summarize = Join-Path $PSScriptRoot 'summarize-ci-phases.ps1'
-$root = Join-Path ([IO.Path]::GetTempPath()) ("tessera-summary-" + [guid]::NewGuid().ToString('N'))
+$root = Join-Path ([IO.Path]::GetTempPath()) ("kumihimo-summary-" + [guid]::NewGuid().ToString('N'))
 $now = [datetime]::Parse('2026-11-30T01:00:00Z', [Globalization.CultureInfo]::InvariantCulture,
     [Globalization.DateTimeStyles]::AdjustToUniversal)
 $failures = New-Object 'System.Collections.Generic.List[string]'
@@ -55,11 +55,11 @@ try {
         ',"compiler_cache":{"tool":"none"}').Replace('<last>', '{"name":"test","status":"completed","seconds":300,"exit_code":0}'))
     Test-Summary 'no compiler cache' $uncached @{ JobStatus = 'success' } @('**Completed.**') @('Compiler cache')
     $sccache = Write-Record 'sccache' ($core.Replace('<status>', 'completed').Replace('<extra>',
-        ',"compiler_cache":{"tool":"sccache","version":"sccache 0.20.1","backend":"github-actions","namespace":"tessera-v1",
-          "location":"GHA, name: tessera-v1","hits":380,"misses":20,"hit_rate_percent":95,"not_cacheable":3,"cache_errors":0}').Replace('<last>',
+        ',"compiler_cache":{"tool":"sccache","version":"sccache 0.20.1","backend":"github-actions","namespace":"kumihimo-v1",
+          "location":"GHA, name: kumihimo-v1","hits":380,"misses":20,"hit_rate_percent":95,"not_cacheable":3,"cache_errors":0}').Replace('<last>',
         '{"name":"build","status":"completed","seconds":90,"exit_code":0}'))
     Test-Summary 'sccache' $sccache @{ JobStatus = 'success' } @(
-        'Compiler cache: sccache 0.20.1 (github-actions tessera-v1); 380 of 400 cacheable compilations hit (95 %), 3 not cacheable, 0 cache errors.')
+        'Compiler cache: sccache 0.20.1 (github-actions kumihimo-v1); 380 of 400 cacheable compilations hit (95 %), 3 not cacheable, 0 cache errors.')
     $unavailable = Write-Record 'sccache-unavailable' ($core.Replace('<status>', 'completed').Replace('<extra>',
         ',"compiler_cache":{"tool":"sccache","version":"sccache 0.20.1","statistics_error":"sccache --show-stats exited with 2"}').Replace('<last>',
         '{"name":"build","status":"completed","seconds":400,"exit_code":0}'))

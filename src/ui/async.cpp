@@ -1,10 +1,10 @@
-#include <tessera/ui/async.hpp>
+#include <kumihimo/ui/async.hpp>
 #include "json_detail.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 bool name(std::string_view text) {
     return !text.empty() && text.size() <= 256 && detail::valid_utf8(text) &&
@@ -207,4 +207,4 @@ Result<bool> AsyncValue::cancel(const AsyncAttempt& attempt) const {
     state.value->progress.reset();
     return write(std::move(*state.value));
 }
-} // namespace tessera
+} // namespace kumihimo

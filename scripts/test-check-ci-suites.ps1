@@ -3,7 +3,7 @@ param()
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $checker = Join-Path $PSScriptRoot 'check-ci-suites.ps1'
-$directory = Join-Path ([IO.Path]::GetTempPath()) "tessera-ci-suites-$([guid]::NewGuid().ToString('N'))"
+$directory = Join-Path ([IO.Path]::GetTempPath()) "kumihimo-ci-suites-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Path $directory | Out-Null
 $cmake = 'C:/Program Files/CMake/bin/cmake.exe'
 $script:cases = 0
@@ -23,17 +23,17 @@ function New-TestEntry([string]$Name, [string[]]$Labels, [string[]]$Setup = @(),
 }
 function New-Check([string]$Name, [string]$Kind, [string]$Suite, [string]$Program = "C:/build/Debug/$Name.exe",
     [switch]$Extended) {
-    $target = if ($Program -ceq $cmake) { $null } else { "tessera_${Name}" }
+    $target = if ($Program -ceq $cmake) { $null } else { "kumihimo_${Name}" }
     return [ordered]@{ name = $Name; kind = $Kind; suite = $Suite; extended = [bool]$Extended; target = $target; program = $Program }
 }
 $suites = @(
-    [ordered]@{ name = 'core'; target = 'tessera_suite_core'; hosted = $true },
-    [ordered]@{ name = 'examples'; target = 'tessera_suite_examples'; hosted = $true },
-    [ordered]@{ name = 'inspector'; target = 'tessera_suite_inspector'; hosted = $true },
-    [ordered]@{ name = 'fixtures'; target = 'tessera_suite_fixtures'; hosted = $true },
+    [ordered]@{ name = 'core'; target = 'kumihimo_suite_core'; hosted = $true },
+    [ordered]@{ name = 'examples'; target = 'kumihimo_suite_examples'; hosted = $true },
+    [ordered]@{ name = 'inspector'; target = 'kumihimo_suite_inspector'; hosted = $true },
+    [ordered]@{ name = 'fixtures'; target = 'kumihimo_suite_fixtures'; hosted = $true },
     [ordered]@{ name = 'consumers'; target = $null; hosted = $true },
-    [ordered]@{ name = 'native'; target = 'tessera_suite_native'; hosted = $false },
-    [ordered]@{ name = 'vulkan'; target = 'tessera_suite_vulkan'; hosted = $false })
+    [ordered]@{ name = 'native'; target = 'kumihimo_suite_native'; hosted = $false },
+    [ordered]@{ name = 'vulkan'; target = 'kumihimo_suite_vulkan'; hosted = $false })
 $consumerCommand = @($cmake, '-DCONFIG=Debug', '-DCONSUMER=core', '-P', 'C:/src/tests/cmake/run-consumer.cmake')
 $validTests = @(
     (New-TestEntry 'stack' @('contract', 'suite_core')),
@@ -96,7 +96,7 @@ function Invoke-Check([string]$Case, [object[]]$Tests, [object[]]$Checks = $vali
     [ordered]@{ kind = 'ctestInfo'; version = [ordered]@{ major = 1; minor = 0 }; tests = @($Tests) } |
         ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 $inventory
     $manifest = Join-Path $directory "$Case.manifest.json"
-    [ordered]@{ kind = 'tesseraCiSuites'; version = 1; configuration = 'Debug'; suites = $suites; checks = @($Checks) } |
+    [ordered]@{ kind = 'kumihimoCiSuites'; version = 1; configuration = 'Debug'; suites = $suites; checks = @($Checks) } |
         ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 $manifest
     $arguments = @{ InventoryPath = $inventory; ManifestPath = $manifest; Built = $Built }
     if ($Workflow) {
@@ -157,7 +157,7 @@ try {
         (New-TestEntry 'inspector_hierarchy.history' @('smoke', 'suite_inspector') -Command @())) } `
         'inspector_hierarchy.history lost its extended label'
     Assert-Rejected 'unmarked-extended' { Invoke-Check 'unmarked-extended' (@(Get-OtherTests 'stack') +
-        (New-TestEntry 'stack' @('contract', 'suite_core', 'extended'))) } 'stack carries the extended label without tessera_mark_extended_checks'
+        (New-TestEntry 'stack' @('contract', 'suite_core', 'extended'))) } 'stack carries the extended label without kumihimo_mark_extended_checks'
     # A manifest written before extended checks existed marks none.
     $unmarked = @($validChecks | ForEach-Object {
         $copy = [ordered]@{}
@@ -165,7 +165,7 @@ try {
         $copy
     })
     Assert-Rejected 'manifest-without-extended' { Invoke-Check 'manifest-without-extended' $validTests $unmarked } `
-        'inspector_hierarchy.history carries the extended label without tessera_mark_extended_checks'
+        'inspector_hierarchy.history carries the extended label without kumihimo_mark_extended_checks'
 
     # Registration: CTest and the manifest list the same checks.
     Assert-Rejected 'unregistered' { Invoke-Check 'unregistered' ($validTests +
@@ -204,7 +204,7 @@ try {
     $selection = @((Get-ValidTest 'stack'), (Get-ValidTest 'hello_ui'))
     Invoke-Check 'built' $selection -Built | Out-Null
     Assert-Rejected 'not-built' { Invoke-Check 'not-built' @((Get-ValidTest 'inspector_hierarchy.history')) -Built } `
-        'inspector_hierarchy.history cannot run: C:/build/Debug/inspector_hierarchy.history.exe does not exist after building tessera_inspector_hierarchy.history'
+        'inspector_hierarchy.history cannot run: C:/build/Debug/inspector_hierarchy.history.exe does not exist after building kumihimo_inspector_hierarchy.history'
 
     # Integration: every hosted suite and consumer runs in Debug and Release.
     Assert-Rejected 'suite-without-job' { Invoke-Check 'suite-without-job' $validTests -Workflow $validWorkflow.Replace(
@@ -230,7 +230,7 @@ try {
     $manifest = Join-Path $directory 'valid.manifest.json'
     Assert-Rejected 'not-inventory' { & $checker -InventoryPath $notInventory -ManifestPath $manifest } 'is not a CTest json-v1 inventory'
     $inventory = Join-Path $directory 'valid.inventory.json'
-    Assert-Rejected 'not-manifest' { & $checker -InventoryPath $inventory -ManifestPath $notInventory } 'is not a Tessera CI suite manifest'
+    Assert-Rejected 'not-manifest' { & $checker -InventoryPath $inventory -ManifestPath $notInventory } 'is not a Kumihimo CI suite manifest'
 } finally {
     Remove-Item -LiteralPath $directory -Recurse -Force -ErrorAction SilentlyContinue
 }

@@ -5,7 +5,7 @@
 ## Compose a search box
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 auto search = ui::SearchBox("Search hierarchy", state.search, "hierarchy.search",
                             {.node = {.id = "search"}, .placeholder = "Filter items"});
 auto rows = ui::filter_items(all_rows, state.search.text);
@@ -54,7 +54,7 @@ The helpers do no Unicode case folding, normalization, diacritic matching, token
 ## Build and check
 
 ```powershell
-cmake --build build --config Debug --target tessera_search_box_tests tessera_inspector_hierarchy
+cmake --build build --config Debug --target kumihimo_search_box_tests kumihimo_inspector_hierarchy
 ctest --test-dir build -C Debug -R '^(search_box|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 

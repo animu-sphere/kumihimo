@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: Report a security vulnerability
-    url: https://github.com/animu-sphere/tessera/security/advisories/new
+    url: https://github.com/animu-sphere/kumihimo/security/advisories/new
     about: Report privately; do not include vulnerability details in a public issue.

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 # Configures, builds and tests one independent host project that imports this
 # checkout. Registered CTest entries pass SETTINGS from the parent configure.
-# Without SETTINGS the driver runs directly, without configuring Tessera itself:
+# Without SETTINGS the driver runs directly, without configuring Kumihimo itself:
 #   cmake -DCONSUMER=first-app -DCONFIG=Debug -P tests/cmake/run-consumer.cmake
 # Optional: CONSUMER_ROOT, PARALLEL, GENERATOR, PLATFORM, TOOLSET, TOOLCHAIN and,
 # for generators other than Visual Studio and Xcode, CXX_COMPILER and
@@ -15,9 +15,9 @@ cmake_minimum_required(VERSION 3.20)
 if(SETTINGS)
     include("${SETTINGS}")
 else()
-    get_filename_component(tessera_source "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+    get_filename_component(kumihimo_source "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
     if(NOT CONSUMER_ROOT)
-        set(CONSUMER_ROOT "${tessera_source}/build/source-consumers")
+        set(CONSUMER_ROOT "${kumihimo_source}/build/source-consumers")
     endif()
     get_filename_component(consumer_root "${CONSUMER_ROOT}" ABSOLUTE)
     set(consumer_generator "${GENERATOR}")
@@ -62,7 +62,7 @@ if(NOT PARALLEL MATCHES "^[1-9][0-9]*$")
 endif()
 
 set(consumer_binary "${consumer_root}/${MODE}")
-set(consumer_source "${tessera_source}/tests/cmake/consumer")
+set(consumer_source "${kumihimo_source}/tests/cmake/consumer")
 if(NOT CONSUMER STREQUAL "core")
     set(consumer_binary "${consumer_root}/${CONSUMER}/${MODE}")
 endif()
@@ -83,12 +83,12 @@ if(NOT CONSUMER STREQUAL "core")
         list(APPEND copy_files panel.hpp panel.cpp host.hpp host.cpp sample_data.hpp)
     endif()
     foreach(file IN LISTS copy_files)
-        configure_file("${tessera_source}/examples/${CONSUMER}/${file}" "${consumer_source}/${file}" COPYONLY)
+        configure_file("${kumihimo_source}/examples/${CONSUMER}/${file}" "${consumer_source}/${file}" COPYONLY)
     endforeach()
 endif()
 set(configure_args
     -S "${consumer_source}" -B "${consumer_binary}"
-    "-DTESSERA_SOURCE_DIR:PATH=${tessera_source}" "-DTESSERA_IMPORT_MODE:STRING=${MODE}"
+    "-DKUMIHIMO_SOURCE_DIR:PATH=${kumihimo_source}" "-DKUMIHIMO_IMPORT_MODE:STRING=${MODE}"
     -DBUILD_SHARED_LIBS:BOOL=OFF
     -DBUILD_TESTING:BOOL=ON)
 if(consumer_generator)
@@ -135,7 +135,7 @@ endif()
 if(WITH_VULKAN)
     list(APPEND configure_args "-DVulkan_INCLUDE_DIR:PATH=${consumer_vulkan_include}"
         "-DVulkan_LIBRARY:FILEPATH=${consumer_vulkan_library}"
-        "-DTESSERA_SLANGC:FILEPATH=${consumer_slangc}")
+        "-DKUMIHIMO_SLANGC:FILEPATH=${consumer_slangc}")
 endif()
 
 # phases.json is rewritten when each phase starts and ends, so a timed-out or

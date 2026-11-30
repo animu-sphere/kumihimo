@@ -1,10 +1,10 @@
 #pragma once
 
 #include "layout_snapshot.hpp"
-#include <tessera/ui/property_metadata.hpp>
+#include <kumihimo/ui/property_metadata.hpp>
 #include <algorithm>
 
-namespace tessera::detail {
+namespace kumihimo::detail {
 
 inline const std::string* popup_anchor(const UiNode& node) {
     const auto found = node.properties.find(property_names::popup_anchor);
@@ -25,4 +25,4 @@ inline const LayoutBox* popup_anchor_box(const UiTree& tree, const LayoutResult&
     return visible.size.width > 0 && visible.size.height > 0 ? &*found : nullptr;
 }
 
-} // namespace tessera::detail
+} // namespace kumihimo::detail

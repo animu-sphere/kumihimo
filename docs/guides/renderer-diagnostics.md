@@ -1,6 +1,6 @@
 # Compose renderer telemetry and controls
 
-The [panel](../../examples/renderer-diagnostics/panel.hpp) accepts owned, backend-neutral display data. Its [composition](../../examples/renderer-diagnostics/panel.cpp) uses ordinary Text, Row, Column, Button and Checkbox values. The [host](../../examples/renderer-diagnostics/host.hpp) connects snapshot injection, disclosure, direct/ambient strength, key-direction components, MSAA, outlines, scene-lights, material-view and reset commands, controlled editing, constrained scrolling, focus reveal and synthetic camera arbitration. The [consumer contract](../integrations/renderer-diagnostics.md#implemented-telemetry-panel-boundary) owns data, identity and publication rules; [support](https://github.com/animu-sphere/tessera/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#renderer-reset-controls-evidence--2026-10-27) owns configurations and verification evidence.
+The [panel](../../examples/renderer-diagnostics/panel.hpp) accepts owned, backend-neutral display data. Its [composition](../../examples/renderer-diagnostics/panel.cpp) uses ordinary Text, Row, Column, Button and Checkbox values. The [host](../../examples/renderer-diagnostics/host.hpp) connects snapshot injection, disclosure, direct/ambient strength, key-direction components, MSAA, outlines, scene-lights, material-view and reset commands, controlled editing, constrained scrolling, focus reveal and synthetic camera arbitration. The [consumer contract](../integrations/renderer-diagnostics.md#implemented-telemetry-panel-boundary) owns data, identity and publication rules; [support](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#renderer-reset-controls-evidence--2026-10-27) owns configurations and verification evidence.
 
 ## Copy, build and run
 
@@ -13,7 +13,7 @@ Copy-Item examples/renderer-diagnostics/CMakeLists.txt, examples/renderer-diagno
     examples/renderer-diagnostics/host.hpp, examples/renderer-diagnostics/host.cpp, `
     examples/renderer-diagnostics/sample_data.hpp -Destination build-diagnostics-source
 cmake -S build-diagnostics-source -B build-diagnostics -G "Visual Studio 18 2026" -A x64 `
-    -DTESSERA_SOURCE_DIR=C:/dev/tessera
+    -DKUMIHIMO_SOURCE_DIR=C:/dev/kumihimo
 cmake --build build-diagnostics --config Debug --parallel 2 -- /nodeReuse:false
 & .\build-diagnostics\Debug\renderer_diagnostics.exe
 ctest --test-dir build-diagnostics -C Debug --output-on-failure --no-tests=error
@@ -21,11 +21,11 @@ cmake --build build-diagnostics --config Release --parallel 2 -- /nodeReuse:fals
 ctest --test-dir build-diagnostics -C Release --output-on-failure --no-tests=error
 ```
 
-Replace `C:/dev/tessera` with your absolute checkout path. The [copied CMake project](../../examples/renderer-diagnostics/CMakeLists.txt) links only `tessera::core`, inherits its C++20/include requirements and disables optional font/Vulkan discovery. Embedded Tessera defaults omit its development targets. For local-source FetchContent, use a separate binary directory:
+Replace `C:/dev/kumihimo` with your absolute checkout path. The [copied CMake project](../../examples/renderer-diagnostics/CMakeLists.txt) links only `kumihimo::core`, inherits its C++20/include requirements and disables optional font/Vulkan discovery. Embedded Kumihimo defaults omit its development targets. For local-source FetchContent, use a separate binary directory:
 
 ```powershell
 cmake -S build-diagnostics-source -B build-diagnostics-fetch -G "Visual Studio 18 2026" -A x64 `
-    -DTESSERA_SOURCE_DIR=C:/dev/tessera -DTESSERA_IMPORT_MODE=FetchContent
+    -DKUMIHIMO_SOURCE_DIR=C:/dev/kumihimo -DKUMIHIMO_IMPORT_MODE=FetchContent
 cmake --build build-diagnostics-fetch --config Debug --parallel 2 -- /nodeReuse:false
 ctest --test-dir build-diagnostics-fetch -C Debug --output-on-failure --no-tests=error
 cmake --build build-diagnostics-fetch --config Release --parallel 2 -- /nodeReuse:false

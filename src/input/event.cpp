@@ -1,9 +1,9 @@
-#include <tessera/input/event.hpp>
+#include <kumihimo/input/event.hpp>
 #include "../detail/checks.hpp"
 #include "../ui/json_detail.hpp"
 #include <type_traits>
 
-namespace tessera {
+namespace kumihimo {
 
 std::vector<Diagnostic> validate(const InputEvent& event) {
     std::vector<Diagnostic> errors;
@@ -36,4 +36,4 @@ std::vector<Diagnostic> validate(const InputEvent& event) {
     return errors;
 }
 
-} // namespace tessera
+} // namespace kumihimo

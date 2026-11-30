@@ -1,11 +1,11 @@
 # Modal and Dialog
 
-The [settings-reset example](../../examples/modal-dialog/main.cpp) uses public `tessera::core` APIs to confirm a destructive operation. It is a deterministic scripted/headless consumer, not a native window. [Authoring](../architecture/ui-model.md#implemented-c-form-authoring), [layout](../architecture/layout.md#implemented-modal-placement), [input](../architecture/input.md#implemented-modal-interaction) and [semantics](../architecture/semantics.md#implemented-prototype-projection) own the contracts.
+The [settings-reset example](../../examples/modal-dialog/main.cpp) uses public `kumihimo::core` APIs to confirm a destructive operation. It is a deterministic scripted/headless consumer, not a native window. [Authoring](../architecture/ui-model.md#implemented-c-form-authoring), [layout](../architecture/layout.md#implemented-modal-placement), [input](../architecture/input.md#implemented-modal-interaction) and [semantics](../architecture/semantics.md#implemented-prototype-projection) own the contracts.
 
 ## Compose a controlled confirmation
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 auto form = ui::Column({
     ui::Button("Reset settings...", "settings.open_reset",
         {.node = {.id = "reset"}}),
@@ -43,11 +43,11 @@ From the repository root with the documented [core toolchain](development.md#cor
 
 ```powershell
 cmake -S . -B build
-cmake --build build --config Debug --target tessera_modal_dialog tessera_modal_tests --parallel 4
+cmake --build build --config Debug --target kumihimo_modal_dialog kumihimo_modal_tests --parallel 4
 ctest --test-dir build -C Debug -R '^(modal|modal_dialog)$' --output-on-failure
-& .\build\Debug\tessera_modal_dialog.exe
+& .\build\Debug\kumihimo_modal_dialog.exe
 ```
 
 The consumer checks pointer cancellation/confirmation, keyboard opening, gamepad navigation/confirmation/Cancel, Escape, background blocking, resize, scroll/focus reveal and opener recovery. The [owner fixture](../../tests/input/modal_tests.cpp) adds CPU pixel/hit agreement, empty scope, replacement/unmount/hidden-owner recovery, invalid/stale input and UI/Semantic JSON and Replay v1/v2 preservation.
 
-No nested/stacked modals, modal-anchored Popups, presentation reparenting, native window/device, accessibility adapter, real-font capture, focus animation or automatic host-global command capture is included. The optional [latest-UI Vulkan regression](development.md#latest-ui-gpu-regression) captures this example's opening, confirmation and narrow scrolled dialog. Replay uses ordinary scope eligibility and explicit reload/host updates for controlled visibility; it does not instantiate the host-owned dismissal dispatcher. [Support](https://github.com/animu-sphere/tessera/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#modal-and-dialog-evidence--2026-11-04) owns configuration/evidence limits.
+No nested/stacked modals, modal-anchored Popups, presentation reparenting, native window/device, accessibility adapter, real-font capture, focus animation or automatic host-global command capture is included. The optional [latest-UI Vulkan regression](development.md#latest-ui-gpu-regression) captures this example's opening, confirmation and narrow scrolled dialog. Replay uses ordinary scope eligibility and explicit reload/host updates for controlled visibility; it does not instantiate the host-owned dismissal dispatcher. [Support](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#modal-and-dialog-evidence--2026-11-04) owns configuration/evidence limits.

@@ -5,24 +5,24 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include <tessera/input/text_edit.hpp>
+#include <kumihimo/input/text_edit.hpp>
 #include <algorithm>
 #include <cstring>
 #include <string_view>
 
 namespace inspector_clipboard {
-inline std::vector<tessera::Diagnostic> error(std::string code, std::string message) {
-    return {{std::move(code), tessera::Severity::error, "/clipboard", std::move(message)}};
+inline std::vector<kumihimo::Diagnostic> error(std::string code, std::string message) {
+    return {{std::move(code), kumihimo::Severity::error, "/clipboard", std::move(message)}};
 }
-inline tessera::Result<std::string> decode(std::wstring_view text) {
-    if (text.size() > tessera::max_text_edit_bytes)
+inline kumihimo::Result<std::string> decode(std::wstring_view text) {
+    if (text.size() > kumihimo::max_text_edit_bytes)
         return {std::nullopt, error("text_too_long", "Clipboard text exceeds the single-line editor limit.")};
     if (text.empty()) return {std::string{}, {}};
     const auto count = static_cast<int>(text.size());
     const int size =
         WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), count, nullptr, 0, nullptr, nullptr);
     if (!size) return {std::nullopt, error("invalid_utf16", "Clipboard text has invalid UTF-16.")};
-    if (size > tessera::max_text_edit_bytes)
+    if (size > kumihimo::max_text_edit_bytes)
         return {std::nullopt, error("text_too_long", "Clipboard text exceeds 4096 UTF-8 bytes.")};
     std::string result(size, '\0');
     if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), count, result.data(), size, nullptr, nullptr) !=
@@ -30,8 +30,8 @@ inline tessera::Result<std::string> decode(std::wstring_view text) {
         return {std::nullopt, error("clipboard_conversion", "Cannot convert clipboard text to UTF-8.")};
     return {std::move(result), {}};
 }
-inline tessera::Result<std::wstring> encode(std::string_view text) {
-    if (text.size() > tessera::max_text_edit_bytes)
+inline kumihimo::Result<std::wstring> encode(std::string_view text) {
+    if (text.size() > kumihimo::max_text_edit_bytes)
         return {std::nullopt, error("text_too_long", "Copy exceeds 4096 UTF-8 bytes.")};
     if (text.find('\0') != std::string_view::npos)
         return {std::nullopt, error("clipboard_nul", "Copy contains an embedded NUL.")};
@@ -69,7 +69,7 @@ struct Lock {
     Lock(const Lock&) = delete;
     Lock& operator=(const Lock&) = delete;
 };
-inline tessera::Result<std::string> read(HWND owner) {
+inline kumihimo::Result<std::string> read(HWND owner) {
     Access access(owner);
     if (!access.opened) return {std::nullopt, error("clipboard_unavailable", "Cannot open the Windows clipboard.")};
     const auto data = GetClipboardData(CF_UNICODETEXT);
@@ -79,14 +79,14 @@ inline tessera::Result<std::string> read(HWND owner) {
     const auto* text = static_cast<const wchar_t*>(locked.data);
     if (!text) return {std::nullopt, error("clipboard_unavailable", "Cannot lock clipboard text.")};
     // Bound the scan and allocation even when another application supplies malformed data.
-    const auto capacity = std::min<std::size_t>(bytes / sizeof(wchar_t), tessera::max_text_edit_bytes + 1);
+    const auto capacity = std::min<std::size_t>(bytes / sizeof(wchar_t), kumihimo::max_text_edit_bytes + 1);
     const auto end = std::find(text, text + capacity, L'\0');
     return end == text + capacity
-               ? tessera::Result<std::string>{std::nullopt,
-                                              error("clipboard_bounds", "Clipboard text is oversized or unterminated.")}
+               ? kumihimo::Result<std::string>{std::nullopt, error("clipboard_bounds",
+                                                                   "Clipboard text is oversized or unterminated.")}
                : decode({text, static_cast<std::size_t>(end - text)});
 }
-inline std::vector<tessera::Diagnostic> write(HWND owner, std::string_view text) {
+inline std::vector<kumihimo::Diagnostic> write(HWND owner, std::string_view text) {
     auto converted = encode(text);
     if (!converted) return std::move(converted.diagnostics);
     // Windows text uses CRLF line breaks; multiple-line notes copy with LF.

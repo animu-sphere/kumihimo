@@ -4,7 +4,7 @@
 #include <stdexcept>
 
 namespace {
-template<class T> T take(tessera::Result<T> result) {
+template<class T> T take(kumihimo::Result<T> result) {
     if (!result) {
         std::string message;
         for (const auto& error : result.diagnostics)
@@ -17,7 +17,7 @@ template<class T> T take(tessera::Result<T> result) {
 
 int main() {
     try {
-        using namespace tessera;
+        using namespace kumihimo;
         PlaceholderTextShaper text;
         auto host = take(diagnostics::Host::open(diagnostics::sample_a(), text));
         // The platform adapter supplies normalized events and a monotonic clock.
@@ -34,8 +34,8 @@ int main() {
         (void)take(host->route({std::chrono::microseconds{++tick}, KeyDown{Key::home}}, CommandSource::keyboard, text));
         (void)take(host->route({std::chrono::microseconds{++tick}, KeyDown{Key::end, {.shift = true}}},
                                CommandSource::keyboard, text));
-        (void)take(
-            host->route({std::chrono::microseconds{++tick}, tessera::TextInput{"1.5"}}, CommandSource::keyboard, text));
+        (void)take(host->route({std::chrono::microseconds{++tick}, kumihimo::TextInput{"1.5"}}, CommandSource::keyboard,
+                               text));
         (void)take(host->refresh(diagnostics::sample_c(), text));
         (void)take(
             host->route({std::chrono::microseconds{++tick}, KeyDown{Key::enter}}, CommandSource::keyboard, text));
@@ -49,8 +49,8 @@ int main() {
         (void)take(host->route({std::chrono::microseconds{++tick}, KeyDown{Key::home}}, CommandSource::keyboard, text));
         (void)take(host->route({std::chrono::microseconds{++tick}, KeyDown{Key::end, {.shift = true}}},
                                CommandSource::keyboard, text));
-        (void)take(host->route({std::chrono::microseconds{++tick}, tessera::TextInput{"0.75"}}, CommandSource::keyboard,
-                               text));
+        (void)take(host->route({std::chrono::microseconds{++tick}, kumihimo::TextInput{"0.75"}},
+                               CommandSource::keyboard, text));
         (void)take(host->refresh(diagnostics::sample_c(), text));
         (void)take(
             host->route({std::chrono::microseconds{++tick}, KeyDown{Key::enter}}, CommandSource::keyboard, text));
@@ -84,8 +84,8 @@ int main() {
         (void)take(host->route({std::chrono::microseconds{++tick}, KeyDown{Key::home}}, CommandSource::keyboard, text));
         (void)take(host->route({std::chrono::microseconds{++tick}, KeyDown{Key::end, {.shift = true}}},
                                CommandSource::keyboard, text));
-        (void)take(host->route({std::chrono::microseconds{++tick}, tessera::TextInput{"-0.5"}}, CommandSource::keyboard,
-                               text));
+        (void)take(host->route({std::chrono::microseconds{++tick}, kumihimo::TextInput{"-0.5"}},
+                               CommandSource::keyboard, text));
         (void)take(
             host->route({std::chrono::microseconds{++tick}, KeyDown{Key::enter}}, CommandSource::keyboard, text));
         const auto key_y = take(host->request_value("key_y", 0.25, CommandSource::agent));

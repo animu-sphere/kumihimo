@@ -12,4 +12,4 @@ struct ManyTextures : IProceduralFill {
         return parameters.a.sample(input.position) + parameters.d.sample(input.position);
     }
 };
-TESSERA_PROCEDURAL_FILL(ManyTextures)
+KUMIHIMO_PROCEDURAL_FILL(ManyTextures)

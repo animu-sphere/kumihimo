@@ -4,7 +4,7 @@
 #include <cmath>
 #include <string>
 
-namespace tessera::detail {
+namespace kumihimo::detail {
 
 std::vector<Diagnostic> validate_layout_snapshot(const UiTree* tree, std::span<const ResolvedStyle> styles,
                                                  const LayoutResult* layout) {
@@ -77,4 +77,4 @@ std::vector<Diagnostic> validate_layout_snapshot(const UiTree* tree, std::span<c
     return errors;
 }
 
-} // namespace tessera::detail
+} // namespace kumihimo::detail

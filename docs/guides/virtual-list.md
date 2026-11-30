@@ -1,13 +1,13 @@
 # VirtualListView and VirtualTreeView
 
-The [virtual list example](../../examples/virtual-list/main.cpp) browses a 50,000-row event log and a 20,400-item scene outline through public `tessera::core` APIs while realizing about a hundred nodes per frame. It is a scripted/headless consumer, not a native window.
+The [virtual list example](../../examples/virtual-list/main.cpp) browses a 50,000-row event log and a 20,400-item scene outline through public `kumihimo::core` APIs while realizing about a hundred nodes per frame. It is a scripted/headless consumer, not a native window.
 
 Use these collections when the rows of a [ListView or TreeView](tree-list.md) would exceed the document node limit or make every update proportional to the whole data set. Items, generated IDs, roles, selection, disclosure, commands and keyboard/gamepad navigation are the same; only the realized rows differ.
 
 ## Compose a virtual collection
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 ui::VirtualWindow window{.item_extent = 20, .viewport = pane.viewport, .offset = pane.offset, .overscan = 2};
 if (pane.focus) window.pinned.push_back(*pane.focus);
 auto log = ui::VirtualListView("Event log", selected_event, events,
@@ -30,7 +30,7 @@ At most 1024 rows are realized; a larger window fails lowering with `collection_
 
 ## Drive the window from the host
 
-Tessera keeps no window state. After each accepted layout, the host:
+Kumihimo keeps no window state. After each accepted layout, the host:
 
 1. Stores the collection's applied scroll offset and its padding-box height (border box less border) as `offset` and `viewport`.
 2. Pins the focused row's key, or none.
@@ -64,9 +64,9 @@ Only realized rows are semantic entries. The collection reports `item_count`, th
 
 ```powershell
 cmake -S . -B build
-cmake --build build --config Debug --target tessera_virtual_collection_tests tessera_virtual_list --parallel 4
+cmake --build build --config Debug --target kumihimo_virtual_collection_tests kumihimo_virtual_list --parallel 4
 ctest --test-dir build -C Debug -R '^(virtual_collection|virtual_list)$' --output-on-failure --no-tests=error
-& .\build\Debug\tessera_virtual_list.exe
+& .\build\Debug\kumihimo_virtual_list.exe
 ```
 
 The [owner fixture](../../tests/input/virtual_collection_tests.cpp) covers the bounded realized set beyond the ordinary node limit, window arithmetic, anchors and reveal, CPU pixel and geometry parity with a fully realized collection at several offsets, navigation through pinned neighbors and disabled runs, Home/End, offscreen focus, removal, tree ancestors, collapse recovery, codecs, replay and rejection. The example checks pointer, keyboard, wheel, prepend anchoring, collapse, semantic actions and resize on a real host loop.

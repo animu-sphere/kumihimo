@@ -1,28 +1,28 @@
-#include <tessera/ui/authoring.hpp>
-#include <tessera/ui/property_reflection.hpp>
-#include <tessera/ui/property_metadata.hpp>
-#include <tessera/commands/execution.hpp>
-#include <tessera/commands/palette.hpp>
-#include <tessera/input/collection_drag.hpp>
-#include <tessera/input/collection_selection.hpp>
-#include <tessera/input/dock_drag.hpp>
-#include <tessera/input/drag_drop.hpp>
-#include <tessera/input/focus.hpp>
-#include <tessera/input/modal.hpp>
-#include <tessera/input/number_drag.hpp>
-#include <tessera/input/popup.hpp>
-#include <tessera/input/scroll.hpp>
-#include <tessera/input/split_pane.hpp>
-#include <tessera/input/text_pointer.hpp>
-#include <tessera/inspection/capabilities.hpp>
-#include <tessera/inspection/semantic_diff.hpp>
-#include <tessera/inspection/inspection.hpp>
-#include <tessera/render/paint.hpp>
-#include <tessera/render/cpu_renderer.hpp>
-#include <tessera/replay/replay_serialization.hpp>
-#include <tessera/snapshot/snapshot_bundle.hpp>
-#include <tessera/style/style_transitions.hpp>
-#include <tessera/text/text_caret.hpp>
+#include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/ui/property_reflection.hpp>
+#include <kumihimo/ui/property_metadata.hpp>
+#include <kumihimo/commands/execution.hpp>
+#include <kumihimo/commands/palette.hpp>
+#include <kumihimo/input/collection_drag.hpp>
+#include <kumihimo/input/collection_selection.hpp>
+#include <kumihimo/input/dock_drag.hpp>
+#include <kumihimo/input/drag_drop.hpp>
+#include <kumihimo/input/focus.hpp>
+#include <kumihimo/input/modal.hpp>
+#include <kumihimo/input/number_drag.hpp>
+#include <kumihimo/input/popup.hpp>
+#include <kumihimo/input/scroll.hpp>
+#include <kumihimo/input/split_pane.hpp>
+#include <kumihimo/input/text_pointer.hpp>
+#include <kumihimo/inspection/capabilities.hpp>
+#include <kumihimo/inspection/semantic_diff.hpp>
+#include <kumihimo/inspection/inspection.hpp>
+#include <kumihimo/render/paint.hpp>
+#include <kumihimo/render/cpu_renderer.hpp>
+#include <kumihimo/replay/replay_serialization.hpp>
+#include <kumihimo/snapshot/snapshot_bundle.hpp>
+#include <kumihimo/style/style_transitions.hpp>
+#include <kumihimo/text/text_caret.hpp>
 #include <algorithm>
 #include <array>
 #include <filesystem>
@@ -40,9 +40,9 @@
 #include "clipboard_win32.hpp"
 #endif
 
-using namespace tessera;
+using namespace kumihimo;
 using namespace std::chrono_literals;
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 
 namespace {
 template<class T> T take(Result<T> result) {
@@ -1726,7 +1726,7 @@ std::optional<TextEditRequest> text_edit_request(const InputEvent& event, const 
     const auto request = [&state](decltype(TextEditRequest::operation) operation) {
         return TextEditRequest{state.owner, state.revision, std::move(operation)};
     };
-    if (const auto* committed = std::get_if<tessera::TextInput>(&event.data))
+    if (const auto* committed = std::get_if<kumihimo::TextInput>(&event.data))
         return request(TextEditInsert{committed->text});
     const auto* key = std::get_if<KeyDown>(&event.data);
     if (!key) return std::nullopt;
@@ -2792,7 +2792,7 @@ public:
                     break;
             }
         }
-        if (std::holds_alternative<tessera::TextInput>(event.data)) return;
+        if (std::holds_alternative<kumihimo::TextInput>(event.data)) return;
         if (const auto* key = std::get_if<KeyDown>(&event.data); key && key->key != Key::home && key->key != Key::end)
             return;
         const auto dispatched = take(focus.dispatch(view.hit(), event));
@@ -3686,7 +3686,7 @@ void search_smoke() {
     app.focus_id("hierarchy-item-camera");
     input(KeyDown{Key::f, {.control = true}});
     require(app.focused_on("search"), "Control+F must focus the search box");
-    input(tessera::TextInput{"SPH"});
+    input(kumihimo::TextInput{"SPH"});
     require(rows() == Rows{"scene", "sphere"} && app.observed_value("search") == "SPH" &&
                 !shown("search-placeholder") && shown("search-clear") &&
                 app.observed("hierarchy-item-scene").expanded == true && !app.state.history.can_undo() &&
@@ -3723,7 +3723,7 @@ void search_smoke() {
     // Control+F selects the query, so typing replaces it; Control+A then adds the visible rows.
     input(KeyDown{Key::f, {.control = true}});
     require(app.state.search.anchor == 0 && app.state.search.caret == 3, "Control+F must select the query");
-    input(tessera::TextInput{"light"});
+    input(kumihimo::TextInput{"light"});
     require(rows() == Rows{"scene", "light"}, "Typing must replace the selected query");
     app.focus_id("hierarchy-item-light");
     input(KeyDown{Key::a, {.control = true}});
@@ -3734,7 +3734,7 @@ void search_smoke() {
     // A query that matches nothing leaves an empty tree with a message; Down stays in the box.
     app.focus_id("search");
     input(KeyDown{Key::a, {.control = true}});
-    input(tessera::TextInput{"zzz"});
+    input(kumihimo::TextInput{"zzz"});
     require(rows().empty() && shown("hierarchy-empty") && app.observed("hierarchy").role == SemanticRole::tree,
             "No match must leave an empty tree and say so");
     input(KeyDown{Key::down});
@@ -3750,7 +3750,7 @@ void search_smoke() {
     require(app.executions == cleared, "Escape on an empty query must do nothing");
 
     // The clear part empties the query from the pointer and focuses the box.
-    input(tessera::TextInput{"cam"});
+    input(kumihimo::TextInput{"cam"});
     app.focus_id("hierarchy-item-camera");
     press("search-clear");
     require(rows() == all && app.state.search.text.empty() && app.focused_on("search"),
@@ -3760,12 +3760,12 @@ void search_smoke() {
     app.action("hierarchy-item-cube");
     app.focus_id("name");
     input(KeyDown{Key::end});
-    input(tessera::TextInput{"y"});
+    input(kumihimo::TextInput{"y"});
     app.focus_id("hierarchy-item-scene");
     input(KeyDown{Key::left});
     require(!app.state.expanded, "Scene must collapse");
     app.focus_id("search");
-    input(tessera::TextInput{"cube"});
+    input(kumihimo::TextInput{"cube"});
     require(app.state.expanded && rows() == Rows{"scene", "cube"}, "Starting a search must reveal matching children");
     input(KeyDown{Key::z, {.control = true}});
     require(app.state.item().name.text == "Cube" && app.state.search.text == "cube" && rows() == Rows{"scene", "cube"},
@@ -3865,7 +3865,7 @@ void notice_smoke() {
     app.action("tool-reset");
     app.focus_id("scale");
     app.input({0us, KeyDown{Key::a, {.control = true}}});
-    app.input({0us, tessera::TextInput{"2,5"}});
+    app.input({0us, kumihimo::TextInput{"2,5"}});
     app.input({0us, KeyDown{Key::enter}});
     const auto& error = app.observed("notices-feedback");
     require(error.role == SemanticRole::alert && error.name == "Scale could not finish. Enter a number from 0 to 10." &&
@@ -3960,14 +3960,14 @@ void status_bar_smoke() {
     require(status("selection") == "Light selected", "A single selection reports the item's name");
     app.action("tool-rename");
     input(KeyDown{Key::a, {.control = true}});
-    input(tessera::TextInput{"Lamp"});
+    input(kumihimo::TextInput{"Lamp"});
     require(status("selection") == "Lamp selected", "The selection reports the shown item's current name");
 
     // While searching, the item count reports how many items match. The query records no history.
     const auto history = app.state.history.entries.size();
     app.focus_id("hierarchy-item-camera");
     input(KeyDown{Key::f, {.control = true}});
-    input(tessera::TextInput{"extra 1"});
+    input(kumihimo::TextInput{"extra 1"});
     require(status("items") == "3 of 17 items match" && app.state.history.entries.size() == history,
             "A search reports how many items match");
     input(KeyDown{Key::escape});
@@ -4097,10 +4097,10 @@ void breadcrumb_smoke() {
     app.action("hierarchy-item-camera");
     app.action("tool-rename");
     input(KeyDown{Key::a, {.control = true}});
-    input(tessera::TextInput{"Main camera"});
+    input(kumihimo::TextInput{"Main camera"});
     require(steps() == Steps{"*Scene", "|", "Main camera"}, "The current location shows the renamed item");
     input(KeyDown{Key::a, {.control = true}});
-    input(tessera::TextInput{std::string(31, 'c') + "\xe3\x81\x82\xe3\x81\x84"});
+    input(kumihimo::TextInput{std::string(31, 'c') + "\xe3\x81\x82\xe3\x81\x84"});
     require(steps() == Steps{"*Scene", "|", std::string(31, 'c') + "\xe3\x81\x82\xe2\x80\xa6"},
             "A name longer than 32 characters ends with an ellipsis at a character boundary");
     input(KeyDown{Key::a, {.control = true}});
@@ -4110,7 +4110,7 @@ void breadcrumb_smoke() {
     app.action("path-scene");
     app.action("tool-rename");
     input(KeyDown{Key::a, {.control = true}});
-    input(tessera::TextInput{"Stage"});
+    input(kumihimo::TextInput{"Stage"});
     app.action("hierarchy-item-cube");
     require(steps() == Steps{"*Stage", "|", "Cube"}, "The Scene step shows Scene's current name");
 
@@ -4331,7 +4331,7 @@ void palette_smoke() {
     // Typing ranks matches: a label prefix, then category matches, then Select all, whose description
     // mentions visible rows. Up/Down move the active row, wrapping, and record nothing; Enter runs it,
     // closes the palette and returns focus to the opener.
-    input(tessera::TextInput{"vis"});
+    input(kumihimo::TextInput{"vis"});
     require(rows() == Rows{"visibility.visible", "visibility.inherited", "visibility.hidden", "hierarchy.select_all"} &&
                 active() == "visibility.visible" && app.observed_value("palette-search") == "vis",
             "Typing must rank the matching commands");
@@ -4356,14 +4356,14 @@ void palette_smoke() {
     require(app.state.palette && app.state.palette_query.text.empty() && rows() == declared &&
                 active() == "edit.undo" && app.observed("palette-list-item-edit.undo").enabled,
             "F1 must reopen the palette with an empty query and Undo enabled");
-    input(tessera::TextInput{"undo"});
+    input(kumihimo::TextInput{"undo"});
     input(KeyDown{Key::enter});
     require(!app.state.palette && app.state.item().visibility == "inherited" && app.state.history.can_redo(),
             "Undo must run from the palette");
 
     // A disabled command stays listed with its reason; Enter and a click run nothing.
     input(KeyDown{Key::f1});
-    input(tessera::TextInput{"clear"});
+    input(kumihimo::TextInput{"clear"});
     const auto before = app.executions;
     require(rows() == Rows{"hierarchy.clear_search"} && active() == "hierarchy.clear_search" &&
                 app.observed("palette-detail").name == "The search is empty.",
@@ -4377,7 +4377,7 @@ void palette_smoke() {
 
     // No match shows a message; the clear part empties the query; Escape closes without a command.
     input(KeyDown{Key::a, {.control = true}});
-    input(tessera::TextInput{"zzz"});
+    input(kumihimo::TextInput{"zzz"});
     require(rows().empty() && shown("palette-empty") && !app.view.tree->find("palette-detail"),
             "No match must leave an empty list and say so");
     input(KeyDown{Key::enter});
@@ -4392,18 +4392,18 @@ void palette_smoke() {
     // A pointer click runs a row; Rename then focuses the name editor on General.
     app.action("sections-tab-display");
     input(KeyDown{Key::f1});
-    input(tessera::TextInput{"shadow"});
+    input(kumihimo::TextInput{"shadow"});
     press("palette-list-item-item.shadows");
     require(!app.state.palette && !app.state.item().shadows, "A click must run the row's command");
     input(KeyDown{Key::f1});
-    input(tessera::TextInput{"rename"});
+    input(kumihimo::TextInput{"rename"});
     input(KeyDown{Key::enter});
     require(!app.state.palette && app.state.section == "general" && app.focused_on("name"),
             "Rename from the palette must show General and focus the name editor");
 
     // Gamepad Navigate and Activate move and run the active row.
     input(KeyDown{Key::f1});
-    input(tessera::TextInput{"help"});
+    input(kumihimo::TextInput{"help"});
     require(rows() == Rows{"help.items", "help.editing"}, "Help commands must match");
     input(Navigate{Direction::down}, CommandSource::gamepad);
     input(Activate{}, CommandSource::gamepad);
@@ -4506,7 +4506,7 @@ void composition_smoke() {
 
     app.focus_id("name");
     app.input({0us, KeyDown{Key::a, {.control = true}}});
-    app.input({0us, tessera::TextInput{std::string(max_text_edit_bytes - 3, 'x')}});
+    app.input({0us, kumihimo::TextInput{std::string(max_text_edit_bytes - 3, 'x')}});
     name = app.state.item().name;
     app.ime({Kind::start});
     app.ime({Kind::commit, "\xe3\x81\x82\xe3\x82\x8a"}); // Two scalars exceed the remaining three bytes.
@@ -4515,7 +4515,7 @@ void composition_smoke() {
                 app.feedback.find("4096 UTF-8 bytes") != std::string::npos,
             "A rejected commit must close preedit and retain committed bytes with feedback");
     app.input({0us, KeyDown{Key::a, {.control = true}}});
-    app.input({0us, tessera::TextInput{"Sphere"}});
+    app.input({0us, kumihimo::TextInput{"Sphere"}});
     app.ime({Kind::start});
     app.text.reject = true;
     const auto open = app.state.item().name;
@@ -4532,7 +4532,7 @@ void edit_rejection_smoke() {
     App app;
     app.focus_id("name");
     app.input({0us, KeyDown{Key::a, {.control = true}}});
-    app.input({0us, tessera::TextInput{"A\xe3\x81\x82\xf0\x9f\x98\x80Z"}});
+    app.input({0us, kumihimo::TextInput{"A\xe3\x81\x82\xf0\x9f\x98\x80Z"}});
     app.input({0us, KeyDown{Key::left}});
     app.input({0us, KeyDown{Key::left, {.shift = true}}});
     app.input({0us, KeyDown{Key::left, {.shift = true}}});
@@ -4546,7 +4546,7 @@ void edit_rejection_smoke() {
                 "Rejected input must retain items, selection, focus and the accepted presentation");
     };
     for (const auto& text : {std::string("two\nlines"), std::string("two\rlines"), std::string(4097, 'x')}) {
-        app.input({0us, tessera::TextInput{text}});
+        app.input({0us, kumihimo::TextInput{text}});
         require(!app.edit_diagnostics.empty() && app.feedback.starts_with("Name edit could not finish."),
                 "Rejected committed text needs recoverable host feedback");
         unchanged();
@@ -4560,7 +4560,7 @@ void edit_rejection_smoke() {
     const auto* tree = app.view.tree.get();
     app.text.reject = true;
     for (const auto& event : std::vector<InputEvent>{
-             {0us, tessera::TextInput{"retry"}}, {0us, KeyDown{Key::backspace}}, {0us, KeyDown{Key::right}}}) {
+             {0us, kumihimo::TextInput{"retry"}}, {0us, KeyDown{Key::backspace}}, {0us, KeyDown{Key::right}}}) {
         app.input(event);
         require(app.edit_diagnostics.front().code == "inspector_measurement" && !app.feedback.empty(),
                 "Rejected text, deletion and selection staging must preserve the original diagnostic");
@@ -4569,7 +4569,7 @@ void edit_rejection_smoke() {
                 "Unpresentable feedback must keep the accepted view");
     }
     app.text.reject = false;
-    app.input({0us, tessera::TextInput{"retry"}});
+    app.input({0us, kumihimo::TextInput{"retry"}});
     require(app.state.item().name.text == "AretryZ" && app.state.item().name.revision == name.revision + 1 &&
                 app.executions == executions + 1 && app.edit_diagnostics.empty() && app.feedback.empty() &&
                 !app.view.tree->find("notices"),
@@ -4577,7 +4577,7 @@ void edit_rejection_smoke() {
     const auto cube = app.state.item();
     app.action("hierarchy-item-sphere");
     app.focus_id("name");
-    app.input({0us, tessera::TextInput{"!"}});
+    app.input({0us, kumihimo::TextInput{"!"}});
     app.action("hierarchy-item-cube");
     require(app.state.item() == cube && app.state.items[2].name.text == "Sphere!",
             "Recovered editing must retain independent items across selection changes");
@@ -5429,7 +5429,7 @@ void material_smoke() {
             "Escape must close the list without choosing");
 
     executions = app.executions;
-    input(tessera::TextInput{"metal"});
+    input(kumihimo::TextInput{"metal"});
     require(app.state.menu == OpenMenu::material && options() == Keys{"brushed_metal", "painted_metal"} &&
                 active() == "brushed_metal" && app.observed_value("material") == "metal" &&
                 app.state.item().material == "none" && !app.state.history.can_undo(),
@@ -5449,7 +5449,7 @@ void material_smoke() {
                 options().size() == material_choices.size(),
             "Alt+Down must reopen every material at the chosen one");
     input(KeyDown{Key::backspace});
-    input(tessera::TextInput{"zz"});
+    input(kumihimo::TextInput{"zz"});
     require(options().empty() && shown("material-empty") && !active(), "A query without matches shows the empty text");
     input(KeyDown{Key::enter});
     require(app.state.menu == OpenMenu::material && app.state.item().material == "painted_metal",
@@ -5495,7 +5495,7 @@ void material_smoke() {
     // IME composition stays in the field while its list is open.
     app.focus_id("material");
     input(KeyDown{Key::a, {.control = true}});
-    input(tessera::TextInput{"g"});
+    input(kumihimo::TextInput{"g"});
     app.ime({ImeStep::Kind::start});
     app.ime({ImeStep::Kind::update, "\xe3\x81\x8b", 3});
     require(app.state.menu == OpenMenu::material && app.observed_value("material") == "g\xe3\x81\x8b",
@@ -5659,14 +5659,14 @@ void scale_smoke() {
             "Down must step without binary noise");
 
     input(KeyDown{Key::a, {.control = true}});
-    input(tessera::TextInput{"2.5"});
+    input(kumihimo::TextInput{"2.5"});
     require(app.state.item().scale == .9 && app.state.item().scale_draft.text == "2.5" &&
                 app.observed_value("scale") == "2.5" && caption() == "Scale *",
             "Typing must change only the draft and mark it pending");
     input(KeyDown{Key::home});
     input(KeyDown{Key::end});
     input(KeyDown{Key::backspace});
-    input(tessera::TextInput{"7"});
+    input(kumihimo::TextInput{"7"});
     require(app.state.item().scale_draft.text == "2.7", "Draft editing keys must edit the Scale text");
     executions = app.executions;
     input(KeyDown{Key::enter});
@@ -5675,7 +5675,7 @@ void scale_smoke() {
             "Enter must apply a valid draft");
 
     input(KeyDown{Key::a, {.control = true}});
-    input(tessera::TextInput{"2,5"});
+    input(kumihimo::TextInput{"2,5"});
     const auto invalid = app.state.item();
     executions = app.executions;
     for (const auto key : {Key::enter, Key::up}) {
@@ -5691,7 +5691,7 @@ void scale_smoke() {
                 caption() == "Scale",
             "Escape must restore the accepted text and clear feedback");
     input(KeyDown{Key::a, {.control = true}});
-    input(tessera::TextInput{"12"});
+    input(kumihimo::TextInput{"12"});
     input(KeyDown{Key::enter});
     require(app.state.item().scale == 2.7 && app.edit_diagnostics.front().code == "number_out_of_range",
             "An out-of-range draft must be rejected");
@@ -5717,7 +5717,7 @@ void scale_smoke() {
     input(PointerUp{{1}, field}, CommandSource::pointer);
     require(app.executions == executions && app.state.item().scale == 1.2, "Clicking the field must only focus it");
     input(KeyDown{Key::a, {.control = true}});
-    input(tessera::TextInput{"10"});
+    input(kumihimo::TextInput{"10"});
     input(KeyDown{Key::enter});
     input(KeyDown{Key::up});
     require(app.state.item().scale == 10 && app.observed_value("scale") == "10", "Steps must clamp to the maximum");
@@ -5782,7 +5782,7 @@ void position_smoke() {
 
     app.focus_id("position-x");
     input(KeyDown{Key::a, {.control = true}});
-    input(tessera::TextInput{"12.5"});
+    input(kumihimo::TextInput{"12.5"});
     require(app.state.item().position[0] == 0 && app.observed_value("position-x") == "12.5" &&
                 caption() == "Position *",
             "Typing must change only that component's draft and mark Position pending");
@@ -5792,7 +5792,7 @@ void position_smoke() {
                 app.executions == executions + 1 && app.feedback.empty(),
             "Enter must apply the focused component");
     input(KeyDown{Key::a, {.control = true}});
-    input(tessera::TextInput{"x"});
+    input(kumihimo::TextInput{"x"});
     const auto invalid = app.state.item();
     input(KeyDown{Key::enter});
     require(app.state.item() == invalid && app.edit_diagnostics.front().code == "number_syntax" &&
@@ -5890,7 +5890,7 @@ void scrub_smoke() {
             "A click on the label must only focus Scale");
 
     input(KeyDown{Key::a, {.control = true}});
-    input(tessera::TextInput{"2.5"});
+    input(kumihimo::TextInput{"2.5"});
     input(PointerDown{{1}, start});
     input(PointerMove{{1}, at(-8)});
     require(app.state.item().scale == 2.3 && app.state.item().scale_draft.text == "2.3",
@@ -5898,7 +5898,7 @@ void scrub_smoke() {
     input(PointerCancel{{1}});
     require(app.state.item().scale == 2.3 && !active("scale"), "PointerCancel must keep the last scrubbed value");
     input(KeyDown{Key::a, {.control = true}});
-    input(tessera::TextInput{"2,5"});
+    input(kumihimo::TextInput{"2,5"});
     const auto invalid = app.state.item();
     input(PointerDown{{1}, start});
     input(PointerMove{{1}, at(12)});
@@ -6848,11 +6848,11 @@ void notes_smoke() {
     // Enter and Shift+Enter insert LF through the ordinary notes command.
     auto executions = app.executions;
     input(KeyDown{Key::a, {.control = true}});
-    input(tessera::TextInput{"abcdef"});
+    input(kumihimo::TextInput{"abcdef"});
     input(KeyDown{Key::enter});
-    input(tessera::TextInput{"x"});
+    input(kumihimo::TextInput{"x"});
     input(KeyDown{Key::enter, {.shift = true}});
-    input(tessera::TextInput{"abcdef"});
+    input(kumihimo::TextInput{"abcdef"});
     require(notes().text == "abcdef\nx\nabcdef" && notes().caret == 15 &&
                 app.observed_value("notes") == "abcdef\nx\nabcdef" && app.executions == executions + 6 &&
                 app.state.item().name.text == "Cube" && app.feedback.empty(),
@@ -7020,7 +7020,7 @@ void notes_smoke() {
     // Oversized notes reject with recoverable feedback.
     app.focus_id("notes");
     const auto before = notes();
-    input(tessera::TextInput{std::string(max_text_edit_bytes, 'n')});
+    input(kumihimo::TextInput{std::string(max_text_edit_bytes, 'n')});
     require(notes() == before && app.feedback == "Notes edit could not finish. Text must fit within 4096 UTF-8 bytes.",
             "Oversized notes must reject and keep the accepted text");
 
@@ -7044,7 +7044,7 @@ void history_smoke() {
         app.input({++time, event}, source);
     };
     const auto type = [&](std::string_view text) {
-        for (const char c : text) input(tessera::TextInput{std::string(1, c)});
+        for (const char c : text) input(kumihimo::TextInput{std::string(1, c)});
     };
     const auto undo = [&] { input(KeyDown{Key::z, {.control = true}}); };
     const auto redo = [&] { input(KeyDown{Key::y, {.control = true}}); };
@@ -7673,7 +7673,7 @@ void workflow_smoke() {
     record();
     app.focus_id("name");
     input(KeyDown{Key::a, {.control = true}});
-    input(tessera::TextInput{"Edited cube"});
+    input(kumihimo::TextInput{"Edited cube"});
     const auto edited_name = app.state.item().name;
     require(app.observed_name("hierarchy-item-cube") == "Edited cube" && app.observed_value("name") == "Edited cube",
             "Accepted name must agree between Hierarchy and Inspector");
@@ -7695,7 +7695,7 @@ void workflow_smoke() {
     require(app.state.selected == "sphere" && app.state.item().name.text == "Sphere",
             "Selection must show independent values");
     app.focus_id("name");
-    input(tessera::TextInput{"!"});
+    input(kumihimo::TextInput{"!"});
     input(KeyDown{Key::home, {.shift = true}});
     const auto sphere = app.state.item();
     record();
@@ -7806,7 +7806,7 @@ void workflow_smoke() {
 }
 
 // Window-free smoke cases. Each builds its own App, so CTest runs them as separate processes; the table order is
-// the order a bare `tessera_inspector_hierarchy` run uses.
+// the order a bare `kumihimo_inspector_hierarchy` run uses.
 struct SmokeCase {
     std::string_view name;
     void (*run)();
@@ -7932,7 +7932,7 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
          recorder.click("hierarchy-item-sphere");
          app.focus_id("name");
          recorder.input(KeyDown{Key::a, {.control = true}});
-         recorder.input(tessera::TextInput{"Edited sphere"});
+         recorder.input(kumihimo::TextInput{"Edited sphere"});
      }},
     {"ime", "Japanese preedit open at the end of the name editor",
      [](App& app, SnapshotRecorder& recorder) {
@@ -7952,12 +7952,12 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
     {"search", "Hierarchy filtered by typing 'extra 1' into the focused search box",
      [](App&, SnapshotRecorder& recorder) {
          recorder.input(KeyDown{Key::f, {.control = true}});
-         recorder.input(tessera::TextInput{"extra 1"});
+         recorder.input(kumihimo::TextInput{"extra 1"});
      }},
     {"palette", "Command palette opened with Ctrl+Shift+P, filtered by 'toggle', with the second match active",
      [](App&, SnapshotRecorder& recorder) {
          recorder.input(KeyDown{Key::p, {.shift = true, .control = true}});
-         recorder.input(tessera::TextInput{"toggle"});
+         recorder.input(kumihimo::TextInput{"toggle"});
          recorder.input(KeyDown{Key::down});
      }},
     {"menu-bar", "Menu bar entered with F10, moved to Item with Right and opened with Down, Toggle enabled focused",
@@ -7986,7 +7986,7 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
          recorder.resize({960, 600 + status_bar_height});
          app.action("sections-tab-display");
          app.focus_id("material");
-         recorder.input(tessera::TextInput{"metal"});
+         recorder.input(kumihimo::TextInput{"metal"});
          recorder.input(KeyDown{Key::down});
      }},
     {"row-drag", "Cube's row dragged and held over the lower half of the Light row, with its name beside the pointer",
@@ -8056,7 +8056,7 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
          (void)app.invoke("item.reset");
          app.focus_id("scale");
          app.input({0us, KeyDown{Key::a, {.control = true}}});
-         app.input({0us, tessera::TextInput{"2,5"}});
+         app.input({0us, kumihimo::TextInput{"2,5"}});
          app.input({0us, KeyDown{Key::enter}});
      }},
     {"narrow", "Smallest supported 492x384 window with wrapped Inspector controls",
@@ -8065,7 +8065,7 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
 
 std::string snapshot_usage() {
     std::string usage =
-        "Usage: tessera_inspector_hierarchy [--native | --native-smoke | --snapshot <scenario> <directory> |\n"
+        "Usage: kumihimo_inspector_hierarchy [--native | --native-smoke | --snapshot <scenario> <directory> |\n"
         "                                    --capabilities <scenario> <file> | --semantic-diff <scenario> <file> |\n"
         "                                    --export <scenario> <directory> |\n"
         "                                    --invoke <scenario> <command> <directory> | --smoke <case> |\n"
@@ -8113,7 +8113,7 @@ void write_bundle(App& app, const SnapshotScenario& scenario, SnapshotRecorder& 
     GlyphCache cache(glyphs);
     CpuFrameCapture frames(&cache);
     auto run = take(run_offscreen({&recording, &app.text, frames.backend(), &frames}));
-    SnapshotOptions options{.producer = "tessera_inspector_hierarchy",
+    SnapshotOptions options{.producer = "kumihimo_inspector_hierarchy",
                             .scenario = std::string(scenario.name),
                             .text_service = "inspector-cell-text",
                             .glyphs = glyph_identity};
@@ -8156,26 +8156,26 @@ int invoke(std::string_view name, std::string_view command, const std::string& d
 }
 
 // What this window-free adapter offers an agent: scenario bundles for the tree and frames, palette
-// commands run after a scenario, and bundle comparison through tessera_snapshot. It injects no other
+// commands run after a scenario, and bundle comparison through kumihimo_snapshot. It injects no other
 // input, so those operations are reported as not declared; the commands and targets describe the
 // scenario's final generation.
 const CapabilityDeclaration snapshot_operations[] = {
     {.operation = CapabilityOperation::invoke_command,
-     .entry_point = "tessera_inspector_hierarchy --invoke <scenario> <command> <directory>",
+     .entry_point = "kumihimo_inspector_hierarchy --invoke <scenario> <command> <directory>",
      .request = "inspector-palette-command",
-     .result = "tessera-snapshot-bundle/1"},
+     .result = "kumihimo-snapshot-bundle/1"},
     {.operation = CapabilityOperation::inspect_tree,
-     .entry_point = "tessera_inspector_hierarchy --snapshot <scenario> <directory>",
+     .entry_point = "kumihimo_inspector_hierarchy --snapshot <scenario> <directory>",
      .request = "inspector-scenario",
-     .result = "tessera-snapshot-bundle/1"},
+     .result = "kumihimo-snapshot-bundle/1"},
     {.operation = CapabilityOperation::capture_frame,
-     .entry_point = "tessera_inspector_hierarchy --snapshot <scenario> <directory>",
+     .entry_point = "kumihimo_inspector_hierarchy --snapshot <scenario> <directory>",
      .request = "inspector-scenario",
-     .result = "tessera-snapshot-bundle/1"},
+     .result = "kumihimo-snapshot-bundle/1"},
     {.operation = CapabilityOperation::compare_snapshots,
-     .entry_point = "tessera_snapshot diff <before> <after>",
-     .request = "tessera-snapshot-bundle/1",
-     .result = "tessera-snapshot-diff/1"},
+     .entry_point = "kumihimo_snapshot diff <before> <after>",
+     .request = "kumihimo-snapshot-bundle/1",
+     .result = "kumihimo-snapshot-diff/1"},
 };
 
 // The accepted view's semantics in the Inspector's command generation, with host focus.
@@ -8198,7 +8198,7 @@ void write_file(const std::string& file, const std::string& contents, std::strin
 void write_capabilities(App& app, const SnapshotScenario& scenario, const SemanticSnapshot& semantics,
                         const std::string& file) {
     const auto manifest = take(
-        capture_capabilities({"tessera_inspector_hierarchy", &app.view.commands, &semantics, snapshot_operations}));
+        capture_capabilities({"kumihimo_inspector_hierarchy", &app.view.commands, &semantics, snapshot_operations}));
     write_file(file, take(save_capabilities(manifest)), "capability manifest");
     std::cout << "Inspector capabilities for '" << scenario.name << "' written to " << file << ": "
               << manifest.commands().size() << " commands, " << manifest.targets().size() << " targets, generation "
@@ -8287,7 +8287,7 @@ int native(bool smoke) {
     settings_native::Window window;
     app.clipboard_read = [&] { return inspector_clipboard::read(window.handle); };
     app.clipboard_write = [&](std::string_view text) { return inspector_clipboard::write(window.handle, text); };
-    window.title = L"Tessera Hierarchy / Inspector - select an item, edit its properties";
+    window.title = L"Kumihimo Hierarchy / Inspector - select an item, edit its properties";
     window.size = app.viewport;
     glyphs.cells = inspector_text::cells;
     // The error notice shows feedback in the window. Feedback uses fixed ASCII phrases, so the title shows it
@@ -8297,7 +8297,7 @@ int native(bool smoke) {
         const auto title =
             app.feedback.empty() || app.feedback_shown()
                 ? std::wstring(window.title)
-                : L"Tessera Hierarchy / Inspector - " + std::wstring(app.feedback.begin(), app.feedback.end());
+                : L"Kumihimo Hierarchy / Inspector - " + std::wstring(app.feedback.begin(), app.feedback.end());
         if (title == shown_title) return;
         shown_title = title;
         SetWindowTextW(window.handle, title.c_str());
@@ -8374,7 +8374,7 @@ int native(bool smoke) {
         };
         const std::wstring unicode{L'\x65e5', L'\x672c', L'\xd83d', L'\xde00'};
         const char* japanese = "\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e"; // Japanese kanji
-        tessera::GlyphRasterRequest wide{{0}, 0x65e5, 16 * 64}, narrow{{0}, 'N', 16 * 64};
+        kumihimo::GlyphRasterRequest wide{{0}, 0x65e5, 16 * 64}, narrow{{0}, 'N', 16 * 64};
         require(take(glyphs.rasterize(wide)).width == 2 * take(glyphs.rasterize(narrow)).width,
                 "Native glyphs must give wide Japanese scalars two cells");
         const std::string utf8 = "\xe6\x97\xa5\xe6\x9c\xac\xf0\x9f\x98\x80";

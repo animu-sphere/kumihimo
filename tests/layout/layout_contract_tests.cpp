@@ -1,4 +1,4 @@
-#include <tessera/layout/layout_box.hpp>
+#include <kumihimo/layout/layout_box.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <cmath>
@@ -7,24 +7,24 @@
 #include <string>
 #include <vector>
 
-using tessera::test::check;
-using tessera::test::has;
+using kumihimo::test::check;
+using kumihimo::test::has;
 
 namespace {
 
 void resolved_style() {
-    check(tessera::validate(tessera::ResolvedStyle{}).empty(), "Primitive defaults rejected");
-    tessera::ResolvedStyle style;
-    style.width = tessera::Dimension::points(std::nanf(""));
+    check(kumihimo::validate(kumihimo::ResolvedStyle{}).empty(), "Primitive defaults rejected");
+    kumihimo::ResolvedStyle style;
+    style.width = kumihimo::Dimension::points(std::nanf(""));
     style.min_width = 10;
     style.max_width = 5;
     style.max_height = std::nanf("");
     style.padding.left = -1;
     style.opacity = 2;
-    style.direction = static_cast<tessera::FlexDirection>(7);
+    style.direction = static_cast<kumihimo::FlexDirection>(7);
     style.background.a = std::numeric_limits<float>::infinity();
     style.text.size = 0;
-    const auto errors = tessera::validate(style, "/styles/4");
+    const auto errors = kumihimo::validate(style, "/styles/4");
     check(has(errors, "invalid_number", "/styles/4/width/value"), "Non-finite width accepted");
     check(has(errors, "conflicting_constraints", "/styles/4/min_width"), "min > max accepted");
     check(has(errors, "invalid_number", "/styles/4/max_height"), "NaN maximum accepted");
@@ -41,15 +41,15 @@ void resolved_style() {
           "Constraint message should name both fields");
 
     // Indexed and nested paths are spelled out only for a diagnostic; their text must not change.
-    tessera::ResolvedStyle nested;
-    nested.grid_rows = {tessera::GridTrack::points(1), tessera::GridTrack::points(-1)};
-    tessera::LinearGradient gradient;
+    kumihimo::ResolvedStyle nested;
+    nested.grid_rows = {kumihimo::GridTrack::points(1), kumihimo::GridTrack::points(-1)};
+    kumihimo::LinearGradient gradient;
     gradient.end = {2, 1};
     gradient.stops = {{0, {}}, {0.5f, {}}, {0.25f, {0, 0, 0, 2}}};
     nested.background_gradient = gradient;
-    nested.background_procedural = tessera::ProceduralFill{"test:fill", {1.0f, tessera::Point{0, std::nanf("")}}};
+    nested.background_procedural = kumihimo::ProceduralFill{"test:fill", {1.0f, kumihimo::Point{0, std::nanf("")}}};
     nested.text.line_height = -1;
-    const auto paths = tessera::validate(nested, std::string("/nodes/12"));
+    const auto paths = kumihimo::validate(nested, std::string("/nodes/12"));
     check(has(paths, "out_of_range", "/nodes/12/grid_rows/1/value"), "Grid track index path changed");
     check(has(paths, "out_of_range", "/nodes/12/background_gradient/end/x"), "Gradient endpoint path changed");
     check(has(paths, "invalid_gradient_stops", "/nodes/12/background_gradient/stops/2/offset"),
@@ -60,54 +60,54 @@ void resolved_style() {
           "Procedural parameter path changed");
     check(has(paths, "out_of_range", "/nodes/12/text/line_height"), "Text style path changed");
     check(paths.size() == 6, "Each nested invalid value should report exactly once");
-    check(has(tessera::validate(nested), "out_of_range", "/grid_rows/1/value"), "Default empty base path changed");
+    check(has(kumihimo::validate(nested), "out_of_range", "/grid_rows/1/value"), "Default empty base path changed");
 }
 
 void layout_input() {
-    tessera::UiDocument document;
+    kumihimo::UiDocument document;
     document.root.children.resize(2);
-    auto tree = tessera::UiTree::create(document);
+    auto tree = kumihimo::UiTree::create(document);
     check(static_cast<bool>(tree), "Tree creation failed");
-    tessera::PlaceholderTextShaper text;
-    std::vector<tessera::ResolvedStyle> styles(3);
-    tessera::LayoutInput input{tree.value->get(), styles, {640, 480}, &text};
-    check(tessera::validate(input).empty(), "Valid layout input rejected");
+    kumihimo::PlaceholderTextShaper text;
+    std::vector<kumihimo::ResolvedStyle> styles(3);
+    kumihimo::LayoutInput input{tree.value->get(), styles, {640, 480}, &text};
+    check(kumihimo::validate(input).empty(), "Valid layout input rejected");
 
     styles[1].gap = -4;
     input.styles = std::span(styles).first(2);
     input.viewport.width = std::numeric_limits<float>::infinity();
     input.text = nullptr;
-    const auto errors = tessera::validate(input);
+    const auto errors = kumihimo::validate(input);
     check(has(errors, "style_count", "/styles"), "Style count mismatch accepted");
     check(has(errors, "out_of_range", "/styles/1/gap"), "Style errors not located by node index");
     check(has(errors, "invalid_number", "/viewport/width"), "Unbounded viewport accepted");
     check(has(errors, "missing_input", "/text"), "Missing text shaper accepted");
-    check(has(tessera::validate(tessera::LayoutInput{}), "missing_input", "/tree"), "Missing tree accepted");
+    check(has(kumihimo::validate(kumihimo::LayoutInput{}), "missing_input", "/tree"), "Missing tree accepted");
 
     styles[1].gap = 0;
-    styles[2].overflow = tessera::Overflow::scroll;
-    std::vector<tessera::Point> offsets(3);
+    styles[2].overflow = kumihimo::Overflow::scroll;
+    std::vector<kumihimo::Point> offsets(3);
     input = {tree.value->get(), styles, {640, 480}, &text, offsets};
-    check(tessera::validate(input).empty(), "Valid scroll offsets rejected");
+    check(kumihimo::validate(input).empty(), "Valid scroll offsets rejected");
     offsets[1].y = std::nanf("");
     input.scroll_offsets = std::span(offsets).first(2);
-    const auto scroll = tessera::validate(input);
+    const auto scroll = kumihimo::validate(input);
     check(has(scroll, "scroll_count", "/scroll_offsets"), "Scroll offset count mismatch accepted");
     check(has(scroll, "invalid_number", "/scroll_offsets/1/y"), "Non-finite scroll offset accepted");
-    styles[2].overflow = static_cast<tessera::Overflow>(3);
-    check(has(tessera::validate(styles[2], "/styles/2"), "unknown_value", "/styles/2/overflow"),
+    styles[2].overflow = static_cast<kumihimo::Overflow>(3);
+    check(has(kumihimo::validate(styles[2], "/styles/2"), "unknown_value", "/styles/2/overflow"),
           "Unknown overflow accepted");
 }
 
 void box_geometry() {
-    tessera::LayoutBox box;
+    kumihimo::LayoutBox box;
     box.border_box = {{10, 20}, {100, 50}};
     box.border = {1, 1, 1, 1};
     box.padding = {2, 3, 4, 5};
-    check(box.padding_box() == tessera::Rect{{11, 21}, {98, 48}}, "Padding box differs");
-    check(box.content_box() == tessera::Rect{{16, 23}, {90, 42}}, "Content box differs");
+    check(box.padding_box() == kumihimo::Rect{{11, 21}, {98, 48}}, "Padding box differs");
+    check(box.content_box() == kumihimo::Rect{{16, 23}, {90, 42}}, "Content box differs");
     box.padding.left = 200;
-    check(box.content_box() == tessera::Rect{{211, 23}, {0, 42}}, "Overconstrained content box must clamp to zero");
+    check(box.content_box() == kumihimo::Rect{{211, 23}, {0, 42}}, "Overconstrained content box must clamp to zero");
 }
 
 } // namespace

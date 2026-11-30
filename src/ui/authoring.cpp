@@ -1,6 +1,6 @@
-#include <tessera/ui/authoring.hpp>
-#include <tessera/ui/property_metadata.hpp>
-#include <tessera/semantics/semantics.hpp>
+#include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/ui/property_metadata.hpp>
+#include <kumihimo/semantics/semantics.hpp>
 #include <array>
 #include <charconv>
 #include <set>
@@ -9,7 +9,7 @@
 #include <functional>
 #include <limits>
 
-namespace tessera::authoring {
+namespace kumihimo::authoring {
 namespace detail {
 struct ElementData {
     NodeKind kind = NodeKind::box;
@@ -2870,4 +2870,4 @@ Result<Presentation> Session::lower(const Element& element, const ValidationCont
     if (!lowering.errors.empty()) return finish_errors();
     return {std::move(result), {}};
 }
-} // namespace tessera::authoring
+} // namespace kumihimo::authoring

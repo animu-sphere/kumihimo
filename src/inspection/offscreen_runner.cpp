@@ -1,8 +1,8 @@
-#include <tessera/inspection/offscreen_runner.hpp>
+#include <kumihimo/inspection/offscreen_runner.hpp>
 #include <string>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 void relocate(std::vector<Diagnostic>& out, std::vector<Diagnostic> diagnostics, const std::string& prefix) {
@@ -101,4 +101,4 @@ Result<OffscreenRun> run_offscreen(const OffscreenInput& input) {
     return {std::move(run), std::move(warnings)};
 }
 
-} // namespace tessera
+} // namespace kumihimo

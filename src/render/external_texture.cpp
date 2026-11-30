@@ -1,5 +1,5 @@
-#include <tessera/render/external_texture.hpp>
-#include <tessera/ui/property_metadata.hpp>
+#include <kumihimo/render/external_texture.hpp>
+#include <kumihimo/ui/property_metadata.hpp>
 #include "../detail/checks.hpp"
 #include "../detail/layout_snapshot.hpp"
 #include "../ui/json_detail.hpp"
@@ -7,7 +7,7 @@
 #include <cmath>
 #include <limits>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 std::optional<std::uint32_t> physical(float logical, float scale) {
@@ -137,4 +137,4 @@ std::optional<Point> external_texture_texel(const ExternalTextureRequest& reques
                  float((v - texture.source.origin.y) * texture.size.height)};
 }
 
-} // namespace tessera
+} // namespace kumihimo

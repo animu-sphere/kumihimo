@@ -1,9 +1,9 @@
-#include <tessera/commands/palette.hpp>
+#include <kumihimo/commands/palette.hpp>
 #include "../ui/json_detail.hpp"
 #include <algorithm>
 #include <set>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 char fold(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
 bool space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'; }
@@ -136,4 +136,4 @@ Result<std::vector<PaletteEntry>> search_palette(const CommandSnapshot& snapshot
     return {std::move(entries), {}};
 }
 
-} // namespace tessera
+} // namespace kumihimo

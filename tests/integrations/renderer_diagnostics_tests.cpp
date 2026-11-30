@@ -1,7 +1,7 @@
 #include "../../examples/renderer-diagnostics/host.hpp"
 #include "../../examples/renderer-diagnostics/sample_data.hpp"
-#include <tessera/inspection/offscreen_runner.hpp>
-#include <tessera/render/cpu_renderer.hpp>
+#include <kumihimo/inspection/offscreen_runner.hpp>
+#include <kumihimo/render/cpu_renderer.hpp>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -13,7 +13,7 @@
 #include <string_view>
 #include <vector>
 
-using namespace tessera;
+using namespace kumihimo;
 using namespace std::chrono_literals;
 namespace panel = diagnostics;
 namespace {
@@ -655,7 +655,7 @@ void numeric_controls(panel::NumericField field) {
     click(prefix + "-input");
     require(host.setting_attempts() == start_calls, "TextInput activation committed a value");
     require(take(route(KeyDown{Key::home})) && take(route(KeyDown{Key::end, {.shift = true}})) &&
-                take(route(tessera::TextInput{"1.5"})),
+                take(route(kumihimo::TextInput{"1.5"})),
             "Keyboard direct entry failed");
     require(numeric().draft.text == "1.5" && numeric().accepted == initial && host.setting_changes() == 0,
             "Editing changed accepted setting");
@@ -872,7 +872,7 @@ void numeric_controls(panel::NumericField field) {
     reveal(prefix + "-input");
     RejectingText rejecting(false);
     const auto before_error = fixture.stable();
-    require(!route(tessera::TextInput{"2"}, CommandSource::keyboard, &rejecting) && host.last_consumed() &&
+    require(!route(kumihimo::TextInput{"2"}, CommandSource::keyboard, &rejecting) && host.last_consumed() &&
                 host.camera_events() == delivered && before_error == fixture.stable(),
             "Consumed edit error reached camera or accepted a candidate");
     require(!take(route(KeyDown{Key::f1})) && host.camera_events() == delivered + 1, "Unmapped key missed camera");
@@ -1902,7 +1902,7 @@ void key_direction_controls() {
     invoke("key-x-input");
     send(KeyDown{Key::home});
     send(KeyDown{Key::end, {.shift = true}});
-    send(tessera::TextInput{"-0.25"});
+    send(kumihimo::TextInput{"-0.25"});
     send(KeyDown{Key::enter});
     require(key.x.accepted == -0.25 && key.x.draft.text == "-0.25", "Raw keyboard component entry failed");
     execute(set("key_x", -0.0), f.text);
@@ -1978,7 +1978,7 @@ void key_direction_controls() {
     click("key-y-input");
     send(KeyDown{Key::home});
     send(KeyDown{Key::end, {.shift = true}});
-    send(tessera::TextInput{"0.75"});
+    send(kumihimo::TextInput{"0.75"});
     click("key-y-apply");
     require(key.y.accepted == 0.75 && key.y.draft.text == "0.75", "Pointer component entry failed");
     draft(Field::key_y, "0.3");

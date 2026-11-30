@@ -1,13 +1,13 @@
 #pragma once
 
-#include <tessera/style/resolved_style.hpp>
+#include <kumihimo/style/resolved_style.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <vector>
 
-namespace tessera::detail {
+namespace kumihimo::detail {
 
 struct GridCell {
     std::size_t column = 0;
@@ -55,4 +55,4 @@ inline GridPlacement place_grid(std::size_t columns, std::size_t rows, std::span
     return result;
 }
 
-} // namespace tessera::detail
+} // namespace kumihimo::detail

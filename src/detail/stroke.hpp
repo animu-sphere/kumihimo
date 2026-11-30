@@ -1,12 +1,12 @@
 #pragma once
 
-#include <tessera/render/draw_list.hpp>
+#include <kumihimo/render/draw_list.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <optional>
 
-namespace tessera::detail {
+namespace kumihimo::detail {
 
 inline std::optional<Rect> expanded_stroke_bounds(Rect rect, double x, double y) {
     const double left = double(rect.origin.x) - x, top = double(rect.origin.y) - y;
@@ -69,4 +69,4 @@ inline bool stroke_contains(double x, double y, double w, double h, double radiu
     return at < dash;
 }
 
-} // namespace tessera::detail
+} // namespace kumihimo::detail

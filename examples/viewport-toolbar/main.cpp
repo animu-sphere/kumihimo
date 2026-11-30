@@ -1,12 +1,12 @@
-#include <tessera/ui/authoring.hpp>
-#include <tessera/commands/execution.hpp>
-#include <tessera/input/focus.hpp>
+#include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/commands/execution.hpp>
+#include <kumihimo/input/focus.hpp>
 #include "../fixtures.hpp"
 #include <iostream>
 #include <stdexcept>
 
-using namespace tessera;
-namespace ui = tessera::authoring;
+using namespace kumihimo;
+namespace ui = kumihimo::authoring;
 using namespace std::chrono_literals;
 
 namespace {
@@ -86,7 +86,7 @@ struct Host final : CommandHost {
 Point center(Rect box) { return {box.origin.x + box.size.width / 2, box.origin.y + box.size.height / 2}; }
 } // namespace
 
-int tessera::examples::run_viewport_toolbar(const FrameObserver& observer) {
+int kumihimo::examples::run_viewport_toolbar(const FrameObserver& observer) {
     try {
         ui::Session session;
         Host host;
@@ -172,6 +172,6 @@ int tessera::examples::run_viewport_toolbar(const FrameObserver& observer) {
     }
 }
 
-#ifndef TESSERA_EXAMPLE_LIBRARY
-int main() { return tessera::examples::run_viewport_toolbar({}); }
+#ifndef KUMIHIMO_EXAMPLE_LIBRARY
+int main() { return kumihimo::examples::run_viewport_toolbar({}); }
 #endif

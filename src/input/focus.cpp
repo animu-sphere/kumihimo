@@ -1,4 +1,4 @@
-#include <tessera/input/focus.hpp>
+#include <kumihimo/input/focus.hpp>
 #include "../detail/checks.hpp"
 #include "../detail/layout_snapshot.hpp"
 #include "../detail/targeting.hpp"
@@ -8,7 +8,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 bool is_command(const InputEvent& event) {
@@ -414,4 +414,4 @@ void FocusDispatcher::reset() noexcept {
     timestamp_.reset();
 }
 
-} // namespace tessera
+} // namespace kumihimo

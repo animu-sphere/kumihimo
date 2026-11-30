@@ -1,11 +1,11 @@
-#include <tessera/render/glyph_atlas.hpp>
+#include <kumihimo/render/glyph_atlas.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <map>
 #include <tuple>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 Diagnostic error(std::string code, std::string path, std::string message) {
     return {std::move(code), Severity::error, std::move(path), std::move(message), {}};
@@ -153,4 +153,4 @@ Result<GlyphAtlasFrame> prepare_glyph_atlas(const UiDrawList& list, GlyphCache& 
     result.value = std::move(output);
     return result;
 }
-} // namespace tessera
+} // namespace kumihimo

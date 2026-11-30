@@ -14,4 +14,4 @@ struct RoundedShape : ICustomShape {
         return (m > 0 ? m * length(positive / m) : 0) + min(max(q.x, q.y), 0) - r;
     }
 };
-TESSERA_CUSTOM_SHAPE(RoundedShape)
+KUMIHIMO_CUSTOM_SHAPE(RoundedShape)

@@ -1,5 +1,5 @@
-#include <tessera/render/draw_list.hpp>
-#include <tessera/render/renderer.hpp>
+#include <kumihimo/render/draw_list.hpp>
+#include <kumihimo/render/renderer.hpp>
 #include "../detail/checks.hpp"
 #include "../detail/shadow.hpp"
 #include <algorithm>
@@ -7,7 +7,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 
 bool time_dependent(const UiDrawList& list) {
     return std::any_of(list.commands.begin(), list.commands.end(), [](const DrawCommand& command) {
@@ -143,4 +143,4 @@ std::vector<Diagnostic> validate(const FrameInfo& frame) {
     return errors;
 }
 
-} // namespace tessera
+} // namespace kumihimo

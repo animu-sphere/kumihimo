@@ -5,7 +5,7 @@
 // scalars two cells so Japanese names and IME preedit stay legible. This is a
 // presentation policy for the reference application, not Unicode East Asian
 // Width conformance, shaping, fallback or grapheme segmentation.
-#include <tessera/text/text.hpp>
+#include <kumihimo/text/text.hpp>
 #include <algorithm>
 #include <cstdint>
 #include <string_view>
@@ -25,20 +25,20 @@ inline unsigned cells(std::uint32_t scalar) {
     return 1;
 }
 
-class CellTextShaper final : public tessera::TextShaper {
+class CellTextShaper final : public kumihimo::TextShaper {
 public:
-    tessera::Result<tessera::TextMetrics> measure(std::string_view utf8, const tessera::TextStyle& style,
-                                                  const tessera::TextConstraints& constraints = {}) override {
+    kumihimo::Result<kumihimo::TextMetrics> measure(std::string_view utf8, const kumihimo::TextStyle& style,
+                                                    const kumihimo::TextConstraints& constraints = {}) override {
         auto shaped = shape(utf8, style, constraints);
         if (!shaped) return {std::nullopt, std::move(shaped.diagnostics)};
         return {shaped.value->metrics, {}};
     }
-    tessera::Result<tessera::GlyphRun> shape(std::string_view utf8, const tessera::TextStyle& style,
-                                             const tessera::TextConstraints& constraints = {}) override {
-        using tessera::PlaceholderTextShaper;
-        if (auto errors = tessera::validate_text_input(utf8, style, constraints); !errors.empty())
+    kumihimo::Result<kumihimo::GlyphRun> shape(std::string_view utf8, const kumihimo::TextStyle& style,
+                                               const kumihimo::TextConstraints& constraints = {}) override {
+        using kumihimo::PlaceholderTextShaper;
+        if (auto errors = kumihimo::validate_text_input(utf8, style, constraints); !errors.empty())
             return {std::nullopt, std::move(errors)};
-        tessera::GlyphRun run{style.font, style.size, {}, {}};
+        kumihimo::GlyphRun run{style.font, style.size, {}, {}};
         const float line = style.line_height.value_or(style.size * PlaceholderTextShaper::line_height_em);
         const float advance = style.size * PlaceholderTextShaper::advance_em;
         run.metrics.line_height = line;

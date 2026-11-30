@@ -1,8 +1,8 @@
-#include <tessera/style/color.hpp>
+#include <kumihimo/style/color.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace tessera {
+namespace kumihimo {
 
 bool valid(const HsvColor& color) noexcept {
     return std::isfinite(color.hue) && std::isfinite(color.saturation) && std::isfinite(color.value) &&
@@ -52,4 +52,4 @@ std::string format_hex_color(const Color& color) {
     return text;
 }
 
-} // namespace tessera
+} // namespace kumihimo

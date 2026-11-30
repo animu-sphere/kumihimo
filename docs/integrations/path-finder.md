@@ -3,20 +3,20 @@
 ## Shared model
 
 ```text
-Path-finder edits -> Tessera UI document -> validate/load -> Tessera runtime
+Path-finder edits -> Kumihimo UI document -> validate/load -> Kumihimo runtime
 ```
 
-Path-finder owns hierarchy/property editing, visual authoring, drag/drop, preview orchestration, and generated source. Tessera owns the runtime model and validation. Preview and deployed applications consume the same [UI document](../architecture/ui-model.md), not divergent editor/runtime node models.
+Path-finder owns hierarchy/property editing, visual authoring, drag/drop, preview orchestration, and generated source. Kumihimo owns the runtime model and validation. Preview and deployed applications consume the same [UI document](../architecture/ui-model.md), not divergent editor/runtime node models.
 
-The foundation uses namespaced document/node `extensions` objects for design metadata; [JSON v1](../../formats/tessera-ui/README.md) defines their semantic preservation policy. A sidecar remains an optional later editor choice. Runtime behavior does not interpret editor-only fields. This storage boundary does not implement an editor bridge or reload.
+The foundation uses namespaced document/node `extensions` objects for design metadata; [JSON v1](../../formats/kumihimo-ui/README.md) defines their semantic preservation policy. A sidecar remains an optional later editor choice. Runtime behavior does not interpret editor-only fields. This storage boundary does not implement an editor bridge or reload.
 
 For the engine-free select/edit operation, the [Hierarchy / Inspector reference application](../guides/inspector-hierarchy.md) composes TreeView, a Grid Inspector, SplitPane and item command menus with optional Windows CPU hosting. Its scene-like item data remains host-owned; it does not edit a UI document or implement the source-reload fixture below.
 
 ## Implemented source-consumption boundary
 
-[CMakeLists.txt](../../CMakeLists.txt) exposes `tessera::core` for an existing source checkout consumed with `add_subdirectory` or `FetchContent`. The target propagates public headers and the C++20 requirement; consumers link the alias without duplicating include paths or language settings. Optional `tessera::vulkan` propagates core and Vulkan SDK requirements when the host explicitly enables the backend. Source acquisition and SDK installation belong to the host; Tessera configuration downloads nothing.
+[CMakeLists.txt](../../CMakeLists.txt) exposes `kumihimo::core` for an existing source checkout consumed with `add_subdirectory` or `FetchContent`. The target propagates public headers and the C++20 requirement; consumers link the alias without duplicating include paths or language settings. Optional `kumihimo::vulkan` propagates core and Vulkan SDK requirements when the host explicitly enables the backend. Source acquisition and SDK installation belong to the host; Kumihimo configuration downloads nothing.
 
-An embedded Tessera project defaults its tests and examples off independently of the host's testing setting. Standalone builds retain their development defaults. Option controls and concrete source-build procedures belong to [development](../guides/development.md#source-consumption-workflow). The host owns application state, windows/devices and scheduling under [architecture](../architecture/overview.md#ecosystem-ownership); linking a source target supplies no preview bridge, reload transaction, installed package or ABI guarantee.
+An embedded Kumihimo project defaults its tests and examples off independently of the host's testing setting. Standalone builds retain their development defaults. Option controls and concrete source-build procedures belong to [development](../guides/development.md#source-consumption-workflow). The host owns application state, windows/devices and scheduling under [architecture](../architecture/overview.md#ecosystem-ownership); linking a source target supplies no preview bridge, reload transaction, installed package or ABI guarantee.
 
 The [consumer fixture](../../tests/cmake/consumer/CMakeLists.txt) can import the source in either mode beneath a separately named host project with its own tests enabled; automatic registration uses add_subdirectory only, with FetchContent checked manually under the [source-consumption procedure](../guides/development.md#source-consumption-workflow). Its core executable exercises ordinary document serialization and tree creation. Its optional backend executable checks linkage and empty-context rejection without creating a device or window; GPU behavior follows [rendering](../architecture/rendering.md#implemented-vulkan-primitive-boundary). The [driver](../../tests/cmake/run-consumer.cmake) keeps configure/build/test logs in isolated build directories and uses an existing local source path for FetchContent.
 
@@ -60,7 +60,7 @@ Possible mechanisms: [live reload transactions](../proposals/live-reload.md#live
 
 ## Proposed mini prototype
 
-A small editor built from ordinary Tessera components proves the shared runtime under application pressure. It contains a toolbar, keyed hierarchy/list panel, central preview, schema-driven Inspector, command palette, portal-based tooltip/dropdown/modal, string property editing, async thumbnail/resource, live reload, and an undoable edit gesture. Path-finder owns editor orchestration and host application history; these panels use Tessera's common component, input, command, inspection, and rendering contracts.
+A small editor built from ordinary Kumihimo components proves the shared runtime under application pressure. It contains a toolbar, keyed hierarchy/list panel, central preview, schema-driven Inspector, command palette, portal-based tooltip/dropdown/modal, string property editing, async thumbnail/resource, live reload, and an undoable edit gesture. Path-finder owns editor orchestration and host application history; these panels use Kumihimo's common component, input, command, inspection, and rendering contracts.
 
 The acceptance loop edits labels/styles/layout while preserving compatible state and keyed identity, rejects invalid edits while displaying the previous valid frame, and emits source diagnostics plus a coherent verified snapshot. Inspector edits use ordinary commands/transactions. Keyboard/gamepad operation, modal focus recovery, unrealized list identity, async owner removal, and repeated reload exercise the same boundaries as deployed applications.
 

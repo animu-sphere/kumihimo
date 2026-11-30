@@ -1,4 +1,4 @@
-#include <tessera/replay/replay_serialization.hpp>
+#include <kumihimo/replay/replay_serialization.hpp>
 #include "replay_detail.hpp"
 #include "../detail/checks.hpp"
 #include "../ui/json_detail.hpp"
@@ -10,7 +10,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 using Object = JsonValue::Object;
 using Array = JsonValue::Array;
@@ -1010,4 +1010,4 @@ Result<std::string> save_replay(const ReplayRecording& recording) {
     return {std::move(output), {}};
 }
 
-} // namespace tessera
+} // namespace kumihimo

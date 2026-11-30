@@ -1,10 +1,10 @@
-#include <tessera/input/collection_drag.hpp>
+#include <kumihimo/input/collection_drag.hpp>
 #include "../detail/drag_input.hpp"
 #include "../detail/targeting.hpp"
 #include <algorithm>
 #include <cmath>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 bool finite(Point point) { return std::isfinite(point.x) && std::isfinite(point.y); }
@@ -192,4 +192,4 @@ Result<CollectionDragDispatchResult> CollectionDragDispatcher::dispatch(const Hi
     return {result, {}};
 }
 
-} // namespace tessera
+} // namespace kumihimo

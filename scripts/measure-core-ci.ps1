@@ -18,7 +18,7 @@ param(
     [ValidateRange(1, 64)][int]$BuildParallelism = 2,
     [ValidateRange(1, 64)][int]$TestParallelism = 2,
     # representative leaves out the checks registered as extended
-    # (tessera_mark_extended_checks); Integration Debug uses it, and Nightly
+    # (kumihimo_mark_extended_checks); Integration Debug uses it, and Nightly
     # and the release workflow run full coverage.
     [ValidateSet('full', 'representative')][string]$Coverage = 'full',
     # Internal limit from script start; 0 disables it. CTest stops at the limit
@@ -53,14 +53,14 @@ $phases = New-Object 'System.Collections.Generic.List[object]'
 # Independent suites build their own target only; the earlier names remain
 # as aggregates of them.
 $buildTargets = @(switch ($Suite) {
-    'core' { @('tessera_suite_core') }
-    'consumer' { @('tessera_core') }
-    'examples' { @('tessera_suite_examples') }
-    'inspector' { @('tessera_suite_inspector') }
-    'fixtures' { @('tessera_suite_fixtures') }
-    'pr' { @('tessera_pr_tests') }
-    'imports' { @('tessera_pr_tests') }
-    'wide' { @('tessera_wide_tests') }
+    'core' { @('kumihimo_suite_core') }
+    'consumer' { @('kumihimo_core') }
+    'examples' { @('kumihimo_suite_examples') }
+    'inspector' { @('kumihimo_suite_inspector') }
+    'fixtures' { @('kumihimo_suite_fixtures') }
+    'pr' { @('kumihimo_pr_tests') }
+    'imports' { @('kumihimo_pr_tests') }
+    'wide' { @('kumihimo_wide_tests') }
     'integration' { @() }
     'full' { @() }
 })
@@ -258,8 +258,8 @@ try {
             '-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>')
     }
     Invoke-Phase 'configure' 'cmake' (@('-S', $repo, '-B', $build) + $generatorArguments + $cacheArguments + @(
-        '-DBUILD_TESTING=ON', '-DTESSERA_BUILD_TESTING=ON', "-DTESSERA_BUILD_EXAMPLES=$examplesEnabled",
-        '-DTESSERA_BUILD_VULKAN=OFF', '-DTESSERA_BUILD_FONTS=OFF'))
+        '-DBUILD_TESTING=ON', '-DKUMIHIMO_BUILD_TESTING=ON', "-DKUMIHIMO_BUILD_EXAMPLES=$examplesEnabled",
+        '-DKUMIHIMO_BUILD_VULKAN=OFF', '-DKUMIHIMO_BUILD_FONTS=OFF'))
     # The generator CMake used, with the compiler it found.
     foreach ($entry in @(@('cmake_generator', 'CMAKE_GENERATOR'), @('cxx_compiler', 'CMAKE_CXX_COMPILER'))) {
         $value = Get-CacheEntry $entry[1]

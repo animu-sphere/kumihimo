@@ -5,7 +5,7 @@
 ## Compose a controlled Boolean
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 auto enabled = ui::Checkbox("Enabled", item.enabled, "item.enabled", {.node = {.id = "enabled"}});
 auto shadows = ui::Switch("Cast shadows", item.shadows, "item.shadows", {.node = {.id = "shadows"}});
 ```
@@ -38,7 +38,7 @@ Replay plays normalized activation and semantic action steps through the same di
 ## Build and check
 
 ```powershell
-cmake --build build --config Debug --target tessera_toggle_tests tessera_inspector_hierarchy
+cmake --build build --config Debug --target kumihimo_toggle_tests kumihimo_inspector_hierarchy
 ctest --test-dir build -C Debug -R '^(toggle|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 

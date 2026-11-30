@@ -1,10 +1,10 @@
-#include <tessera/ui/keyed.hpp>
+#include <kumihimo/ui/keyed.hpp>
 #include "json_detail.hpp"
 #include <algorithm>
 #include <limits>
 #include <map>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 enum class Match { reuse, fresh, replace };
 
@@ -132,4 +132,4 @@ bool KeyedCollection::current(std::string_view key, std::uint64_t lifetime) cons
     const auto* instance = find(key);
     return instance && instance->lifetime == lifetime;
 }
-} // namespace tessera
+} // namespace kumihimo

@@ -1,17 +1,17 @@
-#include <tessera/commands/gestures.hpp>
-#include <tessera/reactive/runtime.hpp>
-#include <tessera/replay/replay_serialization.hpp>
-#include <tessera/render/paint.hpp>
+#include <kumihimo/commands/gestures.hpp>
+#include <kumihimo/reactive/runtime.hpp>
+#include <kumihimo/replay/replay_serialization.hpp>
+#include <kumihimo/render/paint.hpp>
 #include "../check.hpp"
 #include <functional>
 #include <iostream>
 #include <limits>
 #include <thread>
 
-using namespace tessera;
+using namespace kumihimo;
 using namespace std::chrono_literals;
-using tessera::test::check;
-using tessera::test::has;
+using kumihimo::test::check;
+using kumihimo::test::has;
 
 namespace {
 CommandRegistry registry() {

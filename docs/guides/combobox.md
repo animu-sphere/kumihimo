@@ -5,7 +5,7 @@
 ## Compose a controlled ComboBox
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 auto purpose = ui::ComboBox("Purpose", item.purpose, {
     {"default", "Default", "purpose.default"},
     {"render", "Render", "purpose.render"},
@@ -34,7 +34,7 @@ In UI JSON v1, Box-only `collection_role` adds `combobox`, `listbox` and `option
 
 ## Wire input
 
-Include [popup.hpp](../../include/tessera/input/popup.hpp) and retain a `ComboBoxDispatcher` constructed with the trigger's ID, plus ordinary `PointerDispatcher`/`FocusDispatcher` instances.
+Include [popup.hpp](../../include/kumihimo/input/popup.hpp) and retain a `ComboBoxDispatcher` constructed with the trigger's ID, plus ordinary `PointerDispatcher`/`FocusDispatcher` instances.
 
 1. Refresh the dispatcher on every accepted view, including closed ones and views without the ComboBox, and apply its `focus`. Opening requests the selected option when it is eligible, otherwise the first eligible option. Closing returns focus to an eligible trigger. A `dismiss` from refresh means the list's trigger disappeared or became ineligible while open: close it in host state and publish.
 2. Dispatch before ordinary input, passing current-snapshot focus. Keep at most one menu or list open and offer input to the open one; a closed ComboBox only reacts to Alt+Down.
@@ -48,7 +48,7 @@ Replay plays normalized `Navigate`/`Activate` and semantic action steps through 
 ## Build and check
 
 ```powershell
-cmake --build build --config Debug --target tessera_combobox_tests tessera_inspector_hierarchy
+cmake --build build --config Debug --target kumihimo_combobox_tests kumihimo_inspector_hierarchy
 ctest --test-dir build -C Debug -R '^(combobox|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 

@@ -1,44 +1,44 @@
-#include <tessera/replay/replay.hpp>
+#include <kumihimo/replay/replay.hpp>
 #include "../check.hpp"
 #include <iostream>
 #include <limits>
 #include <string>
 #include <utility>
 
-using tessera::test::check;
-using tessera::test::has;
+using kumihimo::test::check;
+using kumihimo::test::has;
 using namespace std::chrono_literals;
 
 namespace {
 
-tessera::UiNode button(std::string id, std::string caption, std::string action) {
-    tessera::UiNode label;
-    label.kind = tessera::NodeKind::text;
+kumihimo::UiNode button(std::string id, std::string caption, std::string action) {
+    kumihimo::UiNode label;
+    label.kind = kumihimo::NodeKind::text;
     label.id = id + "-label";
     label.properties["text"] = std::move(caption);
-    tessera::UiNode result;
+    kumihimo::UiNode result;
     result.id = std::move(id);
     result.events["activate"] = std::move(action);
     result.children.push_back(std::move(label));
     return result;
 }
 
-tessera::UiNode focusable(tessera::UiNode node, bool disabled = false) {
+kumihimo::UiNode focusable(kumihimo::UiNode node, bool disabled = false) {
     node.properties["focusable"] = true;
     if (disabled) node.properties["disabled"] = true;
     return node;
 }
 
-tessera::UiDocument menu(std::vector<tessera::UiNode> buttons) {
-    tessera::UiDocument document;
+kumihimo::UiDocument menu(std::vector<kumihimo::UiNode> buttons) {
+    kumihimo::UiDocument document;
     document.root.id = "menu";
     document.root.children = std::move(buttons);
     return document;
 }
 
 // Preorder styles for a root followed by button/label pairs.
-std::vector<tessera::ResolvedStyle> menu_styles(std::size_t buttons) {
-    std::vector<tessera::ResolvedStyle> styles(1 + 2 * buttons);
+std::vector<kumihimo::ResolvedStyle> menu_styles(std::size_t buttons) {
+    std::vector<kumihimo::ResolvedStyle> styles(1 + 2 * buttons);
     styles[0].padding = {12, 12, 12, 12};
     styles[0].gap = 8;
     styles[0].background = {0.05f, 0.05f, 0.05f, 1};
@@ -46,13 +46,13 @@ std::vector<tessera::ResolvedStyle> menu_styles(std::size_t buttons) {
         auto& style = styles[1 + 2 * i];
         style.padding = {8, 8, 8, 8};
         style.background = {0.2f, 0.3f, 0.5f, 1};
-        style.align = tessera::Align::center;
+        style.align = kumihimo::Align::center;
     }
     return styles;
 }
 
-tessera::ReplayRecording recording() {
-    tessera::ReplayRecording result;
+kumihimo::ReplayRecording recording() {
+    kumihimo::ReplayRecording result;
     result.context = {{"start-game", "quit-game"}};
     result.viewport = {200, 120};
     result.document = menu({button("start", "Start", "start-game"), button("quit", "Quit", "quit-game")});
@@ -60,27 +60,27 @@ tessera::ReplayRecording recording() {
     return result;
 }
 
-tessera::Point center(const tessera::ReplayBox& box) {
+kumihimo::Point center(const kumihimo::ReplayBox& box) {
     const auto& rect = box.border_box;
     return {rect.origin.x + rect.size.width / 2, rect.origin.y + rect.size.height / 2};
 }
 
-tessera::ReplayOutput play(const tessera::ReplayRecording& recording) {
-    tessera::PlaceholderTextShaper text;
-    auto result = tessera::play_replay(recording, text);
+kumihimo::ReplayOutput play(const kumihimo::ReplayRecording& recording) {
+    kumihimo::PlaceholderTextShaper text;
+    auto result = kumihimo::play_replay(recording, text);
     check(result && result.diagnostics.empty(), "Valid replay rejected");
     return std::move(*result.value);
 }
 
-tessera::Result<tessera::ReplayOutput> play_invalid(const tessera::ReplayRecording& recording) {
-    tessera::PlaceholderTextShaper text;
-    auto result = tessera::play_replay(recording, text);
+kumihimo::Result<kumihimo::ReplayOutput> play_invalid(const kumihimo::ReplayRecording& recording) {
+    kumihimo::PlaceholderTextShaper text;
+    auto result = kumihimo::play_replay(recording, text);
     check(!result && !result.diagnostics.empty(), "Invalid replay produced output");
     return result;
 }
 
 // Clicks, drag-out, resize, and reload through the ordinary tree/layout/paint/pointer path.
-tessera::ReplayRecording interaction() {
+kumihimo::ReplayRecording interaction() {
     auto result = recording();
     const auto initial = play(result);
     check(initial.generations.size() == 1 && !initial.generations[0].step && initial.actions.empty(),
@@ -89,21 +89,21 @@ tessera::ReplayRecording interaction() {
     const auto start = center(initial.generations[0].boxes.at(1));
     const auto quit = center(initial.generations[0].boxes.at(3));
     std::chrono::microseconds time{0};
-    const auto at = [&](auto data) { return tessera::InputEvent{time += 1us, std::move(data)}; };
+    const auto at = [&](auto data) { return kumihimo::InputEvent{time += 1us, std::move(data)}; };
     auto& steps = result.steps;
-    steps.push_back(at(tessera::PointerDown{{1}, start}));  // 0
-    steps.push_back(at(tessera::PointerUp{{1}, start}));    // 1: start-game
-    steps.push_back(at(tessera::PointerDown{{1}, quit}));   // 2
-    steps.push_back(at(tessera::PointerMove{{1}, {1, 1}})); // 3: drag out
-    steps.push_back(at(tessera::PointerUp{{1}, {1, 1}}));   // 4: no action
-    steps.push_back(tessera::ReplayResize{{300, 160}});     // 5: generation 1
-    steps.push_back(at(tessera::PointerDown{{1}, quit}));   // 6
-    steps.push_back(at(tessera::PointerUp{{1}, quit}));     // 7: quit-game
-    steps.push_back(at(tessera::PointerDown{{1}, start}));  // 8: held across reload
-    steps.push_back(tessera::ReplayReload{menu({button("resume", "Resume", "start-game")}), menu_styles(1)}); // 9
-    steps.push_back(at(tessera::PointerUp{{1}, start}));   // 10: press was cleared
-    steps.push_back(at(tessera::PointerDown{{1}, start})); // 11
-    steps.push_back(at(tessera::PointerUp{{1}, start}));   // 12: start-game from resume
+    steps.push_back(at(kumihimo::PointerDown{{1}, start}));  // 0
+    steps.push_back(at(kumihimo::PointerUp{{1}, start}));    // 1: start-game
+    steps.push_back(at(kumihimo::PointerDown{{1}, quit}));   // 2
+    steps.push_back(at(kumihimo::PointerMove{{1}, {1, 1}})); // 3: drag out
+    steps.push_back(at(kumihimo::PointerUp{{1}, {1, 1}}));   // 4: no action
+    steps.push_back(kumihimo::ReplayResize{{300, 160}});     // 5: generation 1
+    steps.push_back(at(kumihimo::PointerDown{{1}, quit}));   // 6
+    steps.push_back(at(kumihimo::PointerUp{{1}, quit}));     // 7: quit-game
+    steps.push_back(at(kumihimo::PointerDown{{1}, start}));  // 8: held across reload
+    steps.push_back(kumihimo::ReplayReload{menu({button("resume", "Resume", "start-game")}), menu_styles(1)}); // 9
+    steps.push_back(at(kumihimo::PointerUp{{1}, start}));   // 10: press was cleared
+    steps.push_back(at(kumihimo::PointerDown{{1}, start})); // 11
+    steps.push_back(at(kumihimo::PointerUp{{1}, start}));   // 12: start-game from resume
     return result;
 }
 
@@ -121,12 +121,12 @@ void playback_observes_geometry_paint_and_actions() {
           "Resize must relayout the root at the new viewport");
     check(before.boxes[1].border_box.size.width == 176 && resized.boxes[1].border_box.size.width == 276,
           "Stretched buttons must follow the new viewport");
-    check(before.boxes[2].parent == 1 && before.boxes[2].padding == tessera::Edges{},
+    check(before.boxes[2].parent == 1 && before.boxes[2].padding == kumihimo::Edges{},
           "Box observations must keep parent indices and edges");
     check(before.paint.commands.size() == 5 && before.paint != resized.paint,
           "Each generation must own its full paint list");
 
-    const std::vector<tessera::ReplayAction> expected{
+    const std::vector<kumihimo::ReplayAction> expected{
         {1, 0, "activate", "start-game", 1, "start"},
         {7, 1, "activate", "quit-game", 3, "quit"},
         {12, 2, "activate", "start-game", 1, "resume"},
@@ -137,65 +137,65 @@ void playback_observes_geometry_paint_and_actions() {
               output.semantics[2].nodes[1].name == "Resume",
           "Each generation must be projected once when no command runs");
     check(output == play(recording), "Repeated playback must be identical");
-    check(tessera::compare_replay(output, play(recording)).empty(), "Identical playback must compare clean");
+    check(kumihimo::compare_replay(output, play(recording)).empty(), "Identical playback must compare clean");
 }
 
 void compatible_pointer_policy_replays_replacements() {
     auto source = recording();
     source.document.root.children[0].properties["focusable"] = true;
     const auto point = center(play(source).generations[0].boxes[1]);
-    source.steps = {tessera::InputEvent{1us, tessera::PointerDown{{1}, point}}};
+    source.steps = {kumihimo::InputEvent{1us, kumihimo::PointerDown{{1}, point}}};
     for (int i = 0; i < 3; ++i) {
         auto view = source.document;
         view.root.children[0].children[0].properties["text"] = std::string("Frame ") + std::to_string(i);
-        source.steps.push_back(tessera::ReplayReload{std::move(view), source.styles});
+        source.steps.push_back(kumihimo::ReplayReload{std::move(view), source.styles});
     }
-    source.steps.push_back(tessera::InputEvent{2us, tessera::PointerUp{{1}, point}});
-    source.steps.push_back(tessera::InputEvent{3us, tessera::PointerUp{{1}, point}});
+    source.steps.push_back(kumihimo::InputEvent{2us, kumihimo::PointerUp{{1}, point}});
+    source.steps.push_back(kumihimo::InputEvent{3us, kumihimo::PointerUp{{1}, point}});
     check(play(source).actions.empty(), "Legacy replay must cancel held presses on compatible reloads");
     source.policy.compatible_pointer = true;
     auto output = play(source);
     check(output.generations.size() == 4 &&
-              output.actions == std::vector<tessera::ReplayAction>{{4, 3, "activate", "start-game", 1, "start"}} &&
+              output.actions == std::vector<kumihimo::ReplayAction>{{4, 3, "activate", "start-game", 1, "start"}} &&
               output == play(source),
           "Opted-in replay must preserve a compatible press exactly once in the current generation");
 
     auto keyboard = source;
     keyboard.steps.resize(4);
-    keyboard.steps.push_back(tessera::ReplayFocus{tessera::AuthorIdTarget{"start"}});
-    keyboard.steps.push_back(tessera::InputEvent{2us, tessera::Activate{}});
+    keyboard.steps.push_back(kumihimo::ReplayFocus{kumihimo::AuthorIdTarget{"start"}});
+    keyboard.steps.push_back(kumihimo::InputEvent{2us, kumihimo::Activate{}});
     const auto command = play(keyboard).actions;
     check(command.size() == 1 && command[0].action == output.actions[0].action &&
               command[0].binding == output.actions[0].binding && command[0].id == output.actions[0].id &&
               command[0].node == output.actions[0].node && command[0].generation == output.actions[0].generation,
           "Compatible pointer and keyboard activation must target the same ordinary command and generation");
 
-    source.steps.insert(source.steps.begin() + 2, tessera::InputEvent{1us, tessera::PointerCancel{{1}}});
+    source.steps.insert(source.steps.begin() + 2, kumihimo::InputEvent{1us, kumihimo::PointerCancel{{1}}});
     check(play(source).actions.empty(), "Replayed capture loss must not revive after later reloads");
     source.steps.erase(source.steps.begin() + 2);
-    auto& incompatible = std::get<tessera::ReplayReload>(source.steps[2]);
+    auto& incompatible = std::get<kumihimo::ReplayReload>(source.steps[2]);
     incompatible.document.root.children[0].events["activate"] = "quit-game";
     check(play(source).actions.empty(), "An incompatible binding must cancel even if a later reload restores it");
-    source.version = tessera::replay_host_version;
+    source.version = kumihimo::replay_host_version;
     check(play(source).actions.empty(), "The pointer policy must have the same cancellation behavior in replay v2");
 
     source = recording();
-    source.version = tessera::replay_host_version;
+    source.version = kumihimo::replay_host_version;
     source.policy.compatible_pointer = true;
     source.environment.host = {{"telemetry", "menu"}};
-    source.steps = {tessera::InputEvent{1us, tessera::PointerDown{{1}, point}},
-                    tessera::ReplayHostUpdate{{"telemetry", "menu", 1, tessera::ReplayReadiness::loading, false},
-                                              {source.document, source.styles}},
-                    tessera::ReplayHostUpdate{{"telemetry", "menu", 1, tessera::ReplayReadiness::ready, true},
-                                              {source.document, source.styles}},
-                    tessera::InputEvent{2us, tessera::PointerUp{{1}, point}}};
+    source.steps = {kumihimo::InputEvent{1us, kumihimo::PointerDown{{1}, point}},
+                    kumihimo::ReplayHostUpdate{{"telemetry", "menu", 1, kumihimo::ReplayReadiness::loading, false},
+                                               {source.document, source.styles}},
+                    kumihimo::ReplayHostUpdate{{"telemetry", "menu", 1, kumihimo::ReplayReadiness::ready, true},
+                                               {source.document, source.styles}},
+                    kumihimo::InputEvent{2us, kumihimo::PointerUp{{1}, point}}};
     output = play(source);
-    check(output.actions == std::vector<tessera::ReplayAction>{{3, 2, "activate", "start-game", 1, "start"}},
+    check(output.actions == std::vector<kumihimo::ReplayAction>{{3, 2, "activate", "start-game", 1, "start"}},
           "V2 host telemetry replacements must preserve capture in the same ordinary dispatcher");
     auto initial = source;
     initial.steps.clear();
-    tessera::PlaceholderTextShaper text;
-    auto session = tessera::ReplaySession::open(initial, text);
+    kumihimo::PlaceholderTextShaper text;
+    auto session = kumihimo::ReplaySession::open(initial, text);
     check(static_cast<bool>(session), "Compatible pointer replay session must open");
     for (const auto& step : source.steps)
         check(static_cast<bool>(session.value->apply(step)), "Compatible pointer replay session must accept each step");
@@ -210,14 +210,14 @@ void scroll_steps_relayout_before_clicks() {
     scrolled.document = menu({button("start", "Start", "start-game"), button("options", "Options", "start-game"),
                               button("quit", "Quit", "quit-game")});
     scrolled.styles = menu_styles(3);
-    scrolled.styles[0].overflow = tessera::Overflow::scroll;
+    scrolled.styles[0].overflow = kumihimo::Overflow::scroll;
     scrolled.viewport = {200, 60};
-    scrolled.steps = {tessera::InputEvent{1us, tessera::Scroll{{100, 30}, {0, 1000}}}};
+    scrolled.steps = {kumihimo::InputEvent{1us, kumihimo::Scroll{{100, 30}, {0, 1000}}}};
     const auto first = play(scrolled);
     check(first.generations.size() == 2 && first.generations[1].step == 0u, "A scroll step must settle a generation");
     const auto& before = first.generations[0].boxes;
     const auto& after = first.generations[1].boxes;
-    check(before[0].scroll && before[0].scroll->offset == tessera::Point{} && after[0].scroll &&
+    check(before[0].scroll && before[0].scroll->offset == kumihimo::Point{} && after[0].scroll &&
               after[0].scroll->offset.y > 0 && after[0].scroll->offset.y == after[0].scroll->extent.height - 60,
           "The routed offset must clamp at the root's limit");
     check(after[1].border_box.origin.y == before[1].border_box.origin.y - after[0].scroll->offset.y,
@@ -225,30 +225,30 @@ void scroll_steps_relayout_before_clicks() {
 
     // Preorder: menu 0, start 1, options 3, quit 5.
     const auto quit = center(after.at(5));
-    scrolled.steps.push_back(tessera::InputEvent{2us, tessera::PointerDown{{1}, quit}});
-    scrolled.steps.push_back(tessera::InputEvent{3us, tessera::PointerUp{{1}, quit}});
+    scrolled.steps.push_back(kumihimo::InputEvent{2us, kumihimo::PointerDown{{1}, quit}});
+    scrolled.steps.push_back(kumihimo::InputEvent{3us, kumihimo::PointerUp{{1}, quit}});
     const auto output = play(scrolled);
-    check(output.actions == std::vector<tessera::ReplayAction>{{2, 1, "activate", "quit-game", 5, "quit"}},
+    check(output.actions == std::vector<kumihimo::ReplayAction>{{2, 1, "activate", "quit-game", 5, "quit"}},
           "A click after scrolling must target the moved button");
     check(output == play(scrolled), "Repeated scroll playback must be identical");
 
     auto expected = output;
     expected.generations[1].boxes[0].scroll->offset.y -= 1;
-    const auto diagnostics = tessera::compare_replay(expected, output, 0.5f);
+    const auto diagnostics = kumihimo::compare_replay(expected, output, 0.5f);
     check(diagnostics.size() == 1 && has(diagnostics, "replay_mismatch", "/generations/1/boxes/0/scroll"),
           "Scroll geometry must be compared within the geometry tolerance");
-    check(tessera::compare_replay(expected, output, 1).empty(), "Scroll tolerance must accept the difference");
+    check(kumihimo::compare_replay(expected, output, 1).empty(), "Scroll tolerance must accept the difference");
 
     auto bad = scrolled;
-    bad.steps = {tessera::InputEvent{2us, tessera::Scroll{{100, 30}, {0, 5}}},
-                 tessera::InputEvent{1us, tessera::PointerMove{{1}, {1, 1}}}};
+    bad.steps = {kumihimo::InputEvent{2us, kumihimo::Scroll{{100, 30}, {0, 5}}},
+                 kumihimo::InputEvent{1us, kumihimo::PointerMove{{1}, {1, 1}}}};
     check(has(play_invalid(bad).diagnostics, "event_order", "/steps/1/timestamp"),
           "Pointer steps must not run backwards after a scroll step");
-    bad.steps = {tessera::InputEvent{2us, tessera::PointerMove{{1}, {1, 1}}},
-                 tessera::InputEvent{1us, tessera::Scroll{{100, 30}, {0, 5}}}};
+    bad.steps = {kumihimo::InputEvent{2us, kumihimo::PointerMove{{1}, {1, 1}}},
+                 kumihimo::InputEvent{1us, kumihimo::Scroll{{100, 30}, {0, 5}}}};
     check(has(play_invalid(bad).diagnostics, "event_order", "/steps/1/timestamp"),
           "Scroll steps must share the pointer timestamp stream");
-    bad.steps = {tessera::InputEvent{1us, tessera::Scroll{{100, 30}, {0, std::numeric_limits<float>::infinity()}}}};
+    bad.steps = {kumihimo::InputEvent{1us, kumihimo::Scroll{{100, 30}, {0, std::numeric_limits<float>::infinity()}}}};
     check(has(play_invalid(bad).diagnostics, "invalid_number", "/steps/0/delta/y"), "Scroll deltas must be validated");
 }
 
@@ -263,29 +263,29 @@ void logical_commands_match_clicks_and_semantics() {
     const auto start = center(initial.generations[0].boxes.at(1));
     const auto quit = center(initial.generations[0].boxes.at(3));
     std::chrono::microseconds time{0};
-    const auto at = [&](auto data) { return tessera::InputEvent{time += 1us, std::move(data)}; };
+    const auto at = [&](auto data) { return kumihimo::InputEvent{time += 1us, std::move(data)}; };
     auto clicks = keyboard;
-    clicks.steps = {at(tessera::PointerDown{{1}, quit}), at(tessera::PointerUp{{1}, quit}),
-                    at(tessera::PointerDown{{1}, start}), at(tessera::PointerUp{{1}, start})};
+    clicks.steps = {at(kumihimo::PointerDown{{1}, quit}), at(kumihimo::PointerUp{{1}, quit}),
+                    at(kumihimo::PointerDown{{1}, start}), at(kumihimo::PointerUp{{1}, start})};
     auto& steps = keyboard.steps;
-    steps.push_back(at(tessera::FocusNext{}));                        // 0: start
-    steps.push_back(at(tessera::Navigate{tessera::Direction::down})); // 1: quit
-    steps.push_back(at(tessera::Activate{}));                         // 2: quit-game
-    steps.push_back(at(tessera::FocusNext{}));                        // 3: wraps to start
-    steps.push_back(at(tessera::Activate{}));                         // 4: start-game
-    steps.push_back(at(tessera::Cancel{}));                           // 5: no binding
-    steps.push_back(at(tessera::PointerDown{{1}, quit}));             // 6
-    steps.push_back(at(tessera::PointerUp{{1}, quit}));               // 7: quit-game, focus stays
-    steps.push_back(at(tessera::Navigate{tessera::Direction::down})); // 8: quit
-    steps.push_back(tessera::ReplayReload{
+    steps.push_back(at(kumihimo::FocusNext{}));                         // 0: start
+    steps.push_back(at(kumihimo::Navigate{kumihimo::Direction::down})); // 1: quit
+    steps.push_back(at(kumihimo::Activate{}));                          // 2: quit-game
+    steps.push_back(at(kumihimo::FocusNext{}));                         // 3: wraps to start
+    steps.push_back(at(kumihimo::Activate{}));                          // 4: start-game
+    steps.push_back(at(kumihimo::Cancel{}));                            // 5: no binding
+    steps.push_back(at(kumihimo::PointerDown{{1}, quit}));              // 6
+    steps.push_back(at(kumihimo::PointerUp{{1}, quit}));                // 7: quit-game, focus stays
+    steps.push_back(at(kumihimo::Navigate{kumihimo::Direction::down})); // 8: quit
+    steps.push_back(kumihimo::ReplayReload{
         // 9: restored by ID
         menu({focusable(button("resume", "Resume", "start-game")), focusable(button("quit", "Quit", "quit-game"))}),
         menu_styles(2)});
-    steps.push_back(tessera::ReplayReload{// 10: quit disabled
-                                          menu({focusable(button("resume", "Resume", "start-game")),
-                                                focusable(button("quit", "Quit", "quit-game"), true)}),
-                                          menu_styles(2)});
-    steps.push_back(at(tessera::Activate{})); // 11: start-game from resume
+    steps.push_back(kumihimo::ReplayReload{// 10: quit disabled
+                                           menu({focusable(button("resume", "Resume", "start-game")),
+                                                 focusable(button("quit", "Quit", "quit-game"), true)}),
+                                           menu_styles(2)});
+    steps.push_back(at(kumihimo::Activate{})); // 11: start-game from resume
     const auto output = play(keyboard);
 
     const auto pointer = play(clicks).actions;
@@ -296,7 +296,7 @@ void logical_commands_match_clicks_and_semantics() {
                   command.node == pointer[i].node && command.id == pointer[i].id,
               "Commands must request exactly what clicks on the same buttons request");
     }
-    const std::vector<tessera::ReplayAction> expected{
+    const std::vector<kumihimo::ReplayAction> expected{
         {2, 0, "activate", "quit-game", 3, "quit"},
         {4, 0, "activate", "start-game", 1, "start"},
         {7, 0, "activate", "quit-game", 3, "quit"},
@@ -317,10 +317,10 @@ void logical_commands_match_clicks_and_semantics() {
         check(focused == (focus[i] ? 1u : 0u), "Exactly the focused eligible entry must report focus");
     }
     const auto& first = semantics[0].nodes;
-    check(first.size() == 3 && first[0].role == tessera::SemanticRole::root && first[0].id == "menu" &&
-              first[1].node == 1 && first[1].role == tessera::SemanticRole::button && first[1].name == "Start" &&
-              first[1].name_source == tessera::NameSource::content && first[1].parent == 0 && first[1].focusable &&
-              first[1].actions == std::vector<tessera::SemanticAction>{{"activate", "start-game"}} &&
+    check(first.size() == 3 && first[0].role == kumihimo::SemanticRole::root && first[0].id == "menu" &&
+              first[1].node == 1 && first[1].role == kumihimo::SemanticRole::button && first[1].name == "Start" &&
+              first[1].name_source == kumihimo::NameSource::content && first[1].parent == 0 && first[1].focusable &&
+              first[1].actions == std::vector<kumihimo::SemanticAction>{{"activate", "start-game"}} &&
               first[2].node == 3 && first[2].id == "quit",
           "Entries must own preorder indices, roles, names, state, and actions");
     check(semantics[1].nodes[1].focused && !semantics[1].nodes[2].focused, "FocusNext must focus Start");
@@ -333,12 +333,12 @@ void logical_commands_match_clicks_and_semantics() {
     check(output == play(keyboard), "Repeated command playback must be identical");
 
     auto bad = keyboard;
-    bad.steps = {tessera::InputEvent{2us, tessera::PointerMove{{1}, {1, 1}}},
-                 tessera::InputEvent{1us, tessera::FocusNext{}}};
+    bad.steps = {kumihimo::InputEvent{2us, kumihimo::PointerMove{{1}, {1, 1}}},
+                 kumihimo::InputEvent{1us, kumihimo::FocusNext{}}};
     check(has(play_invalid(bad).diagnostics, "event_order", "/steps/1/timestamp"),
           "Command steps must share the pointer timestamp stream");
-    bad.steps = {tessera::InputEvent{2us, tessera::FocusNext{}},
-                 tessera::InputEvent{1us, tessera::Scroll{{1, 1}, {0, 1}}}};
+    bad.steps = {kumihimo::InputEvent{2us, kumihimo::FocusNext{}},
+                 kumihimo::InputEvent{1us, kumihimo::Scroll{{1, 1}, {0, 1}}}};
     check(has(play_invalid(bad).diagnostics, "event_order", "/steps/1/timestamp"),
           "Scroll steps must not run backwards after a command step");
 
@@ -347,41 +347,41 @@ void logical_commands_match_clicks_and_semantics() {
     unnamed.document.root.children[0].children.clear();
     unnamed.styles = menu_styles(2);
     unnamed.styles.erase(unnamed.styles.begin() + 2);
-    unnamed.steps = {tessera::InputEvent{1us, tessera::FocusNext{}}};
-    tessera::PlaceholderTextShaper text;
-    const auto warned = tessera::play_replay(unnamed, text);
+    unnamed.steps = {kumihimo::InputEvent{1us, kumihimo::FocusNext{}}};
+    kumihimo::PlaceholderTextShaper text;
+    const auto warned = kumihimo::play_replay(unnamed, text);
     check(warned && warned.diagnostics.size() == 2, "Semantic warnings must accompany the output");
     for (const auto& [diagnostic, path] :
          {std::pair{warned.diagnostics[0], "/nodes/1"}, std::pair{warned.diagnostics[1], "/steps/0/nodes/1"}}) {
-        check(diagnostic.code == "missing_name" && diagnostic.severity == tessera::Severity::warning &&
+        check(diagnostic.code == "missing_name" && diagnostic.severity == kumihimo::Severity::warning &&
                   diagnostic.path == path,
               "Semantic warnings must be located under their observation");
     }
 }
 
 // Preorder: menu 0, start 1, options 3, quit 5, in a root scroll box that shows only part of the list.
-tessera::ReplayRecording scrolled_menu() {
+kumihimo::ReplayRecording scrolled_menu() {
     auto result = recording();
     result.document =
         menu({focusable(button("start", "Start", "start-game")), focusable(button("options", "Options", "start-game")),
               focusable(button("quit", "Quit", "quit-game"))});
     result.styles = menu_styles(3);
-    result.styles[0].overflow = tessera::Overflow::scroll;
+    result.styles[0].overflow = kumihimo::Overflow::scroll;
     result.viewport = {200, 60};
     return result;
 }
 
-float offset(const tessera::ReplayGeneration& generation) { return generation.boxes[0].scroll->offset.y; }
+float offset(const kumihimo::ReplayGeneration& generation) { return generation.boxes[0].scroll->offset.y; }
 
 // Focus moved by a command or focus step is revealed under the host reveal policy, and a focus step's
 // fixture-identity target is resolved in the current generation.
 void reveal_policy_scrolls_focus_into_view() {
     auto keyboard = scrolled_menu();
     keyboard.policy.reveal_focus = true;
-    keyboard.steps = {tessera::InputEvent{1us, tessera::FocusPrevious{}},                   // 0: quit, revealed
-                      tessera::ReplayFocus{tessera::AuthorIdTarget{"start"}},               // 1: start, revealed
-                      tessera::ReplayFocus{tessera::AuthorIdTarget{"start"}},               // 2: unchanged
-                      tessera::InputEvent{2us, tessera::Navigate{tessera::Direction::up}}}; // 3: stays
+    keyboard.steps = {kumihimo::InputEvent{1us, kumihimo::FocusPrevious{}},                    // 0: quit, revealed
+                      kumihimo::ReplayFocus{kumihimo::AuthorIdTarget{"start"}},                // 1: start, revealed
+                      kumihimo::ReplayFocus{kumihimo::AuthorIdTarget{"start"}},                // 2: unchanged
+                      kumihimo::InputEvent{2us, kumihimo::Navigate{kumihimo::Direction::up}}}; // 3: stays
     const auto output = play(keyboard);
     check(output.generations.size() == 3 && output.generations[1].step == 0u && output.generations[2].step == 1u,
           "Each reveal that changes an offset must settle a generation for its step");
@@ -413,17 +413,17 @@ void reveal_policy_scrolls_focus_into_view() {
           "Without the policy, focus moves without scrolling");
 
     auto bad = scrolled_menu();
-    bad.steps = {tessera::ReplayFocus{tessera::AuthorIdTarget{"missing"}}};
+    bad.steps = {kumihimo::ReplayFocus{kumihimo::AuthorIdTarget{"missing"}}};
     check(has(play_invalid(bad).diagnostics, "target_not_found", "/steps/0/target"), "Missing targets must fail");
-    bad.steps = {tessera::ReplayFocus{tessera::AuthorIdTarget{"start-label"}}};
+    bad.steps = {kumihimo::ReplayFocus{kumihimo::AuthorIdTarget{"start-label"}}};
     check(has(play_invalid(bad).diagnostics, "not_focusable", "/steps/0/target"),
           "A focus step must apply programmatic focus eligibility");
     bad.document.root.children[2].properties["disabled"] = true;
-    bad.steps = {tessera::ReplayFocus{tessera::SemanticTarget{tessera::SemanticRole::button, "Quit"}}};
+    bad.steps = {kumihimo::ReplayFocus{kumihimo::SemanticTarget{kumihimo::SemanticRole::button, "Quit"}}};
     check(has(play_invalid(bad).diagnostics, "disabled_target", "/steps/0/target"),
           "A disabled focus target must fail");
     bad = scrolled_menu();
-    bad.steps = {tessera::ReplayFocus{tessera::PathTarget{{7}}}};
+    bad.steps = {kumihimo::ReplayFocus{kumihimo::PathTarget{{7}}}};
     check(has(play_invalid(bad).diagnostics, "target_not_found", "/steps/0/target/children/0"),
           "Path diagnostics must be located under the step");
 }
@@ -436,13 +436,13 @@ void reload_reveals_recovered_focus() {
     auto shorter = scrolled_menu();
     shorter.document.root.children.pop_back();
     shorter.styles.resize(5);
-    keyboard.steps = {tessera::InputEvent{1us, tessera::FocusPrevious{}},        // 0: quit, revealed
-                      tessera::ReplayReload{keyboard.document, keyboard.styles}, // 1: quit restored
-                      tessera::ReplayReload{shorter.document, shorter.styles}};  // 2: quit removed
+    keyboard.steps = {kumihimo::InputEvent{1us, kumihimo::FocusPrevious{}},       // 0: quit, revealed
+                      kumihimo::ReplayReload{keyboard.document, keyboard.styles}, // 1: quit restored
+                      kumihimo::ReplayReload{shorter.document, shorter.styles}};  // 2: quit removed
     const auto output = play(keyboard);
     check(output.generations.size() == 4 && output.generations[2].step == 1u && output.generations[3].step == 2u,
           "A revealing reload must settle exactly one generation");
-    const auto in_view = [](const tessera::ReplayGeneration& generation, std::size_t box) {
+    const auto in_view = [](const kumihimo::ReplayGeneration& generation, std::size_t box) {
         const auto viewport = generation.boxes[0].border_box;
         const auto rect = generation.boxes.at(box).border_box;
         return offset(generation) > 0 && rect.origin.y >= -0.001f &&
@@ -469,14 +469,14 @@ void reload_reveals_recovered_focus() {
 void compatible_capture_observes_only_settled_reveal() {
     auto source = scrolled_menu();
     source.policy = {true, true, true};
-    source.steps = {tessera::InputEvent{1us, tessera::FocusPrevious{}}};
+    source.steps = {kumihimo::InputEvent{1us, kumihimo::FocusPrevious{}}};
     const auto point = center(play(source).generations.back().boxes[5]);
-    source.steps.push_back(tessera::InputEvent{2us, tessera::PointerDown{{1}, point}});
-    source.steps.push_back(tessera::ReplayReload{source.document, source.styles});
-    source.steps.push_back(tessera::InputEvent{3us, tessera::PointerUp{{1}, point}});
+    source.steps.push_back(kumihimo::InputEvent{2us, kumihimo::PointerDown{{1}, point}});
+    source.steps.push_back(kumihimo::ReplayReload{source.document, source.styles});
+    source.steps.push_back(kumihimo::InputEvent{3us, kumihimo::PointerUp{{1}, point}});
     const auto output = play(source);
     check(output.generations.size() == 3 && offset(output.generations.back()) > 0 &&
-              output.actions == std::vector<tessera::ReplayAction>{{3, 2, "activate", "quit-game", 5, "quit"}},
+              output.actions == std::vector<kumihimo::ReplayAction>{{3, 2, "activate", "quit-game", 5, "quit"}},
           "Capture must see the final revealed presentation, not a fully clipped intermediate reload layout");
     check(output == play(source), "Compatible capture with focus reveal must replay deterministically");
 }
@@ -486,14 +486,14 @@ void compatible_capture_observes_only_settled_reveal() {
 void resize_keeps_visible_focus_in_view() {
     auto keyboard = scrolled_menu();
     keyboard.policy.reveal_focus = true;
-    keyboard.steps = {tessera::InputEvent{1us, tessera::FocusPrevious{}},               // 0: quit, revealed
-                      tessera::ReplayResize{{200, 40}},                                 // 1: quit kept in view
-                      tessera::InputEvent{2us, tessera::Scroll{{100, 20}, {0, -1000}}}, // 2: scrolled to top
-                      tessera::ReplayResize{{200, 30}}};                                // 3: quit stays hidden
+    keyboard.steps = {kumihimo::InputEvent{1us, kumihimo::FocusPrevious{}},               // 0: quit, revealed
+                      kumihimo::ReplayResize{{200, 40}},                                  // 1: quit kept in view
+                      kumihimo::InputEvent{2us, kumihimo::Scroll{{100, 20}, {0, -1000}}}, // 2: scrolled to top
+                      kumihimo::ReplayResize{{200, 30}}};                                 // 3: quit stays hidden
     const auto output = play(keyboard);
     check(output.generations.size() == 5 && output.generations[2].step == 1u && output.generations[4].step == 3u,
           "A revealing resize must settle exactly one generation");
-    const auto in_view = [](const tessera::ReplayGeneration& generation, std::size_t box) {
+    const auto in_view = [](const kumihimo::ReplayGeneration& generation, std::size_t box) {
         const auto viewport = generation.boxes[0].border_box;
         const auto rect = generation.boxes.at(box).border_box;
         return rect.origin.y >= -0.001f && rect.origin.y + rect.size.height <= viewport.size.height + 0.001f;
@@ -519,7 +519,7 @@ void resize_keeps_visible_focus_in_view() {
     fractional.policy.reveal_focus = true;
     fractional.styles[0].gap = 8.2f;
     fractional.viewport = {200, 50};
-    fractional.steps = {tessera::InputEvent{1us, tessera::FocusPrevious{}}, tessera::ReplayResize{{200, 40}}};
+    fractional.steps = {kumihimo::InputEvent{1us, kumihimo::FocusPrevious{}}, kumihimo::ReplayResize{{200, 40}}};
     const auto rounded = play(fractional);
     check(rounded.generations.size() == 3 && in_view(rounded.generations[1], 5) && in_view(rounded.generations[2], 5),
           "Focus revealed within rounding of the viewport edge must stay in view across a resize");
@@ -529,11 +529,12 @@ void resize_keeps_visible_focus_in_view() {
 // ambiguous or unexposed targets fail.
 void semantic_action_steps_match_clicks() {
     auto automation = scrolled_menu();
-    automation.steps = {tessera::ReplaySemanticAction{tessera::SemanticTarget{tessera::SemanticRole::button, "Quit"}},
-                        tessera::InputEvent{1us, tessera::Scroll{{100, 30}, {0, 1000}}},
-                        tessera::ReplaySemanticAction{tessera::AuthorIdTarget{"start"}}};
+    automation.steps = {
+        kumihimo::ReplaySemanticAction{kumihimo::SemanticTarget{kumihimo::SemanticRole::button, "Quit"}},
+        kumihimo::InputEvent{1us, kumihimo::Scroll{{100, 30}, {0, 1000}}},
+        kumihimo::ReplaySemanticAction{kumihimo::AuthorIdTarget{"start"}}};
     const auto output = play(automation);
-    const std::vector<tessera::ReplayAction> expected{
+    const std::vector<kumihimo::ReplayAction> expected{
         {0, 0, "activate", "quit-game", 5, "quit"},
         {2, 1, "activate", "start-game", 1, "start"},
     };
@@ -542,25 +543,25 @@ void semantic_action_steps_match_clicks() {
 
     auto clicks = scrolled_menu();
     const auto quit = center(play(clicks).generations[0].boxes.at(5));
-    clicks.steps = {tessera::InputEvent{1us, tessera::Scroll{{100, 30}, {0, 1000}}}};
+    clicks.steps = {kumihimo::InputEvent{1us, kumihimo::Scroll{{100, 30}, {0, 1000}}}};
     const auto scrolled_quit = center(play(clicks).generations[1].boxes.at(5));
     check(quit.y > 60, "Quit must start outside the viewport");
-    clicks.steps.push_back(tessera::InputEvent{2us, tessera::PointerDown{{1}, scrolled_quit}});
-    clicks.steps.push_back(tessera::InputEvent{3us, tessera::PointerUp{{1}, scrolled_quit}});
+    clicks.steps.push_back(kumihimo::InputEvent{2us, kumihimo::PointerDown{{1}, scrolled_quit}});
+    clicks.steps.push_back(kumihimo::InputEvent{3us, kumihimo::PointerUp{{1}, scrolled_quit}});
     const auto click = play(clicks).actions.at(0);
     check(click.binding == expected[0].binding && click.action == expected[0].action &&
               click.node == expected[0].node && click.id == expected[0].id,
           "A semantic action must equal a click on the same button");
 
     auto bad = scrolled_menu();
-    bad.steps = {tessera::ReplaySemanticAction{tessera::AuthorIdTarget{"menu"}}};
+    bad.steps = {kumihimo::ReplaySemanticAction{kumihimo::AuthorIdTarget{"menu"}}};
     check(has(play_invalid(bad).diagnostics, "unsupported_action", "/steps/0/binding"),
           "A target without the binding must fail");
-    bad.steps = {tessera::ReplaySemanticAction{tessera::AuthorIdTarget{"quit"}, "cancel"}};
+    bad.steps = {kumihimo::ReplaySemanticAction{kumihimo::AuthorIdTarget{"quit"}, "cancel"}};
     check(has(play_invalid(bad).diagnostics, "unsupported_action", "/steps/0/binding"),
           "An unexposed binding must fail");
     bad.document.root.children[1].children[0].properties["text"] = std::string("Start");
-    bad.steps = {tessera::ReplaySemanticAction{tessera::SemanticTarget{tessera::SemanticRole::button, "Start"}}};
+    bad.steps = {kumihimo::ReplaySemanticAction{kumihimo::SemanticTarget{kumihimo::SemanticRole::button, "Start"}}};
     check(has(play_invalid(bad).diagnostics, "ambiguous_target", "/steps/0/target"),
           "Ambiguous role/name targets must fail");
 }
@@ -573,16 +574,16 @@ void press_policy_focuses_without_reveal() {
     const auto initial = play(pointer).generations[0].boxes;
     const auto& options = initial.at(3).border_box;
     check(options.origin.y < 60 && options.origin.y + options.size.height > 60, "Options must be partly visible");
-    const tessera::Point partly{100, (options.origin.y + 60) / 2};
+    const kumihimo::Point partly{100, (options.origin.y + 60) / 2};
     const auto start = center(initial.at(1));
     std::chrono::microseconds time{0};
-    const auto at = [&](auto data) { return tessera::InputEvent{time += 1us, std::move(data)}; };
-    pointer.steps = {at(tessera::PointerDown{{1}, partly}),                                    // 0: focus options
-                     at(tessera::PointerUp{{1}, partly}),                                      // 1: start-game
-                     at(tessera::PointerDown{{1}, partly, tessera::PointerButton::secondary}), // 2: no focus
-                     at(tessera::PointerDown{{1}, start}),                                     // 3: not focusable
-                     at(tessera::PointerUp{{1}, start}),                                       // 4: start-game
-                     at(tessera::FocusNext{})};                                                // 5: quit, revealed
+    const auto at = [&](auto data) { return kumihimo::InputEvent{time += 1us, std::move(data)}; };
+    pointer.steps = {at(kumihimo::PointerDown{{1}, partly}),                                     // 0: focus options
+                     at(kumihimo::PointerUp{{1}, partly}),                                       // 1: start-game
+                     at(kumihimo::PointerDown{{1}, partly, kumihimo::PointerButton::secondary}), // 2: no focus
+                     at(kumihimo::PointerDown{{1}, start}),                                      // 3: not focusable
+                     at(kumihimo::PointerUp{{1}, start}),                                        // 4: start-game
+                     at(kumihimo::FocusNext{})};                                                 // 5: quit, revealed
     const auto output = play(pointer);
     check(output.generations.size() == 2 && output.generations[1].step == 5u,
           "Presses must not reveal; the following command must");
@@ -597,17 +598,17 @@ void press_policy_focuses_without_reveal() {
     check(play(pointer).semantics[1].step == 5u, "Without the policy, presses must not focus");
 }
 
-tessera::ReplaySession open(tessera::ReplayRecording recording) {
-    static tessera::PlaceholderTextShaper text;
-    auto result = tessera::ReplaySession::open(std::move(recording), text);
+kumihimo::ReplaySession open(kumihimo::ReplayRecording recording) {
+    static kumihimo::PlaceholderTextShaper text;
+    auto result = kumihimo::ReplaySession::open(std::move(recording), text);
     check(result && result.diagnostics.empty(), "Valid session rejected");
     return std::move(*result.value);
 }
 
-tessera::NodeHandle resolve(const tessera::ReplaySession& session, const tessera::InspectionTarget& target) {
+kumihimo::NodeHandle resolve(const kumihimo::ReplaySession& session, const kumihimo::InspectionTarget& target) {
     const auto captured = session.capture();
     check(captured.value.has_value(), "Capture of the current generation failed");
-    const auto resolved = tessera::resolve_target(*captured.value, target);
+    const auto resolved = kumihimo::resolve_target(*captured.value, target);
     check(resolved.value.has_value(), "Target did not resolve in the captured generation");
     return *resolved.value;
 }
@@ -625,26 +626,26 @@ void session_steps_match_playback() {
 
     auto bad = recording();
     bad.version = 0;
-    tessera::PlaceholderTextShaper text;
-    const auto rejected = tessera::ReplaySession::open(bad, text);
+    kumihimo::PlaceholderTextShaper text;
+    const auto rejected = kumihimo::ReplaySession::open(bad, text);
     check(!rejected && has(rejected.diagnostics, "unsupported_version", "/version"), "Session version must be checked");
 }
 
 void rejected_reload_preserves_requested_scroll() {
     const auto source = scrolled_menu();
     auto session = open(source);
-    check(bool(session.apply(tessera::InputEvent{1us, tessera::Scroll{{100, 30}, {0, 1000}}})), "Scroll rejected");
+    check(bool(session.apply(kumihimo::InputEvent{1us, kumihimo::Scroll{{100, 30}, {0, 1000}}})), "Scroll rejected");
     const auto scrolled = offset(session.output().generations.back());
     check(scrolled > 0, "The fixture must scroll before the rejected reload");
 
-    const auto rejected = session.apply(tessera::ReplayReload{source.document, {}});
+    const auto rejected = session.apply(kumihimo::ReplayReload{source.document, {}});
     check(!rejected && has(rejected.diagnostics, "style_count", "/steps/1/styles"), "Bad reload accepted");
 
     const auto before = session.output();
     const auto captured = session.capture();
     check(bool(captured), "Capture before the rejected replacement failed");
-    auto bad_paint = tessera::ReplayReload{source.document, source.styles};
-    bad_paint.styles[0].outline = tessera::Outline{.width = std::numeric_limits<float>::max(), .color = {0, 0, 0, 1}};
+    auto bad_paint = kumihimo::ReplayReload{source.document, source.styles};
+    bad_paint.styles[0].outline = kumihimo::Outline{.width = std::numeric_limits<float>::max(), .color = {0, 0, 0, 1}};
     const auto paint_rejected = session.apply(std::move(bad_paint));
     check(!paint_rejected && has(paint_rejected.diagnostics, "geometry_overflow", "/steps/1/nodes/0/outline"),
           "A replacement that cannot paint must be rejected");
@@ -653,7 +654,7 @@ void rejected_reload_preserves_requested_scroll() {
               retained.value->generation == captured.value->generation,
           "The paint failure must preserve the current tree and accepted observations");
 
-    check(bool(session.apply(tessera::ReplayTick{1us})), "The session must settle another step after rejection");
+    check(bool(session.apply(kumihimo::ReplayTick{1us})), "The session must settle another step after rejection");
     check(offset(session.output().generations.back()) == scrolled,
           "The next layout must use the scroll offset from before the rejected reload");
     check(play(session.recording()) == session.output(), "The accepted steps must reproduce the scrolled session");
@@ -666,11 +667,11 @@ void session_consumer_rejects_stale_targets() {
     keyboard.document =
         menu({focusable(button("start", "Start", "start-game")), focusable(button("quit", "Quit", "quit-game"))});
     auto session = open(keyboard);
-    const auto quit = resolve(session, tessera::SemanticTarget{tessera::SemanticRole::button, "Quit"});
+    const auto quit = resolve(session, kumihimo::SemanticTarget{kumihimo::SemanticRole::button, "Quit"});
     check(session.invoke(quit).value == 0u && session.focus(quit).value == 1u, "Handle steps must be accepted");
     const auto& steps = session.recording().steps;
-    const auto* focused = std::get_if<tessera::ReplayFocus>(&steps[1]);
-    check(focused && std::get<tessera::AuthorIdTarget>(focused->target).id == "quit",
+    const auto* focused = std::get_if<kumihimo::ReplayFocus>(&steps[1]);
+    check(focused && std::get<kumihimo::AuthorIdTarget>(focused->target).id == "quit",
           "A handle must be recorded by author ID");
     const auto captured = session.capture();
     check(captured && captured.value->semantics.nodes[2].focused && captured.value->generation == quit.tree,
@@ -678,11 +679,11 @@ void session_consumer_rejects_stale_targets() {
 
     auto unnamed = focusable(button("anonymous", "Resume", "start-game"));
     unnamed.id.reset();
-    check(session.apply(tessera::ReplayReload{
+    check(session.apply(kumihimo::ReplayReload{
                             menu({std::move(unnamed), focusable(button("quit", "Quit", "quit-game"))}), menu_styles(2)})
                   .value == 2u,
           "Reload rejected");
-    const auto unchanged = [&](std::size_t count, const tessera::ReplayOutput& before, const char* message) {
+    const auto unchanged = [&](std::size_t count, const kumihimo::ReplayOutput& before, const char* message) {
         check(!session.closed() && session.recording().steps.size() == count && session.output() == before, message);
     };
     auto before = session.output();
@@ -692,36 +693,36 @@ void session_consumer_rejects_stale_targets() {
     stale = session.focus(quit);
     check(!stale && has(stale.diagnostics, "stale_target", "/steps/3/target"), "A stale focus handle must fail");
 
-    const auto resume = resolve(session, tessera::PathTarget{{0}});
+    const auto resume = resolve(session, kumihimo::PathTarget{{0}});
     check(session.focus(resume).value == 3u, "A current handle must be accepted after the reload");
-    const auto* path = std::get_if<tessera::ReplayFocus>(&session.recording().steps[3]);
-    check(path && std::get<tessera::PathTarget>(path->target).children == std::vector<std::uint32_t>{0},
+    const auto* path = std::get_if<kumihimo::ReplayFocus>(&session.recording().steps[3]);
+    check(path && std::get<kumihimo::PathTarget>(path->target).children == std::vector<std::uint32_t>{0},
           "A handle without an author ID must be recorded by path");
 
     before = session.output();
-    auto rejected = session.apply(tessera::ReplaySemanticAction{tessera::AuthorIdTarget{"missing"}});
+    auto rejected = session.apply(kumihimo::ReplaySemanticAction{kumihimo::AuthorIdTarget{"missing"}});
     check(!rejected && has(rejected.diagnostics, "target_not_found", "/steps/4/target"), "Missing target accepted");
     unchanged(4, before, "A missing target must leave the session unchanged");
-    check(session.apply(tessera::InputEvent{5us, tessera::PointerMove{{1}, {1, 1}}}).value.has_value(),
+    check(session.apply(kumihimo::InputEvent{5us, kumihimo::PointerMove{{1}, {1, 1}}}).value.has_value(),
           "Pointer step rejected");
     before = session.output();
-    rejected = session.apply(tessera::InputEvent{4us, tessera::Activate{}});
+    rejected = session.apply(kumihimo::InputEvent{4us, kumihimo::Activate{}});
     check(!rejected && has(rejected.diagnostics, "event_order", "/steps/5/timestamp"), "Backward time accepted");
     unchanged(5, before, "Backward time must leave the session unchanged");
-    rejected = session.apply(tessera::ReplayResize{{-1, 100}});
+    rejected = session.apply(kumihimo::ReplayResize{{-1, 100}});
     check(!rejected && has(rejected.diagnostics, "out_of_range", "/steps/5/viewport/width"), "Bad viewport accepted");
     unchanged(5, before, "A rejected resize must leave the session unchanged");
-    rejected = session.apply(tessera::ReplayReload{recording().document, menu_styles(1)});
+    rejected = session.apply(kumihimo::ReplayReload{recording().document, menu_styles(1)});
     check(!rejected && has(rejected.diagnostics, "style_count", "/steps/5/styles"), "Bad reload accepted");
     unchanged(5, before, "A rejected reload must leave the session unchanged");
 
     // The previous tree, viewport, and clock remain current after the rejections.
     check(session.invoke(resume).value == 5u &&
-              session.apply(tessera::InputEvent{5us, tessera::Scroll{{1, 1}, {0, 1}}}),
+              session.apply(kumihimo::InputEvent{5us, kumihimo::Scroll{{1, 1}, {0, 1}}}),
           "The session must stay usable after rejections");
     check(session.output().generations.back().boxes[0].border_box.size.width == 200,
           "A rejected resize must not change the viewport");
-    const std::vector<tessera::ReplayAction> expected{
+    const std::vector<kumihimo::ReplayAction> expected{
         {0, 0, "activate", "quit-game", 3, "quit"},
         {5, 1, "activate", "start-game", 1, std::nullopt},
     };
@@ -733,24 +734,24 @@ void comparison_locates_differences() {
     const auto actual = play(interaction());
     auto expected = actual;
     expected.generations[1].boxes[1].border_box.size.width += 0.25f;
-    auto diagnostics = tessera::compare_replay(expected, actual);
+    auto diagnostics = kumihimo::compare_replay(expected, actual);
     check(diagnostics.size() == 1 && has(diagnostics, "replay_mismatch", "/generations/1/boxes/1/border_box"),
           "Exact comparison must locate a geometry difference");
-    check(tessera::compare_replay(expected, actual, 0.25f).empty(), "Declared tolerance must accept the difference");
-    check(!tessera::compare_replay(expected, actual, 0.125f).empty(), "Smaller tolerance must reject the difference");
+    check(kumihimo::compare_replay(expected, actual, 0.25f).empty(), "Declared tolerance must accept the difference");
+    check(!kumihimo::compare_replay(expected, actual, 0.125f).empty(), "Smaller tolerance must reject the difference");
     expected = actual;
-    expected.generations[0].boxes[1].clip = tessera::Rect{};
-    diagnostics = tessera::compare_replay(expected, actual, 1);
+    expected.generations[0].boxes[1].clip = kumihimo::Rect{};
+    diagnostics = kumihimo::compare_replay(expected, actual, 1);
     check(diagnostics.size() == 1 && has(diagnostics, "replay_mismatch", "/generations/0/boxes/1/clip"),
           "Clip presence must be compared");
 
     expected = actual;
     expected.generations[0].boxes[4].visible = false;
     expected.generations[2].step = 8;
-    std::get<tessera::DrawRect>(expected.generations[0].paint.commands[0]).color.a = 0.5f;
+    std::get<kumihimo::DrawRect>(expected.generations[0].paint.commands[0]).color.a = 0.5f;
     expected.actions[1].action = "start-game";
     expected.actions.pop_back();
-    diagnostics = tessera::compare_replay(expected, actual, 1);
+    diagnostics = kumihimo::compare_replay(expected, actual, 1);
     check(diagnostics.size() == 5 && has(diagnostics, "replay_mismatch", "/generations/0/boxes/4/visible") &&
               has(diagnostics, "replay_mismatch", "/generations/2/step") &&
               has(diagnostics, "replay_mismatch", "/generations/0/paint/commands/0") &&
@@ -760,7 +761,7 @@ void comparison_locates_differences() {
     expected = actual;
     expected.generations.pop_back();
     expected.generations[0].paint.commands.pop_back();
-    diagnostics = tessera::compare_replay(expected, actual);
+    diagnostics = kumihimo::compare_replay(expected, actual);
     check(diagnostics.size() == 2 && has(diagnostics, "replay_mismatch", "/generations") &&
               has(diagnostics, "replay_mismatch", "/generations/0/paint/commands"),
           "Count differences must be located");
@@ -769,21 +770,21 @@ void comparison_locates_differences() {
     expected.semantics[1].focused = 1;
     expected.semantics[2].nodes[1].name = "Continue";
     expected.semantics[0].nodes.pop_back();
-    diagnostics = tessera::compare_replay(expected, actual, 1);
+    diagnostics = kumihimo::compare_replay(expected, actual, 1);
     check(diagnostics.size() == 3 && has(diagnostics, "replay_mismatch", "/semantics/1/focused") &&
               has(diagnostics, "replay_mismatch", "/semantics/2/nodes/1") &&
               has(diagnostics, "replay_mismatch", "/semantics/0/nodes"),
           "Semantic differences must be located without geometry tolerance");
     expected = actual;
     expected.semantics.pop_back();
-    diagnostics = tessera::compare_replay(expected, actual);
+    diagnostics = kumihimo::compare_replay(expected, actual);
     check(diagnostics.size() == 1 && has(diagnostics, "replay_mismatch", "/semantics"),
           "Semantic observation counts must be compared");
 
-    diagnostics = tessera::compare_replay(actual, actual, -1);
+    diagnostics = kumihimo::compare_replay(actual, actual, -1);
     check(diagnostics.size() == 1 && has(diagnostics, "out_of_range", "/geometry_tolerance"),
           "Negative tolerance accepted");
-    diagnostics = tessera::compare_replay(actual, actual, std::numeric_limits<float>::quiet_NaN());
+    diagnostics = kumihimo::compare_replay(actual, actual, std::numeric_limits<float>::quiet_NaN());
     check(diagnostics.size() == 1 && has(diagnostics, "invalid_number", "/geometry_tolerance"),
           "NaN tolerance accepted");
 }
@@ -794,7 +795,7 @@ void invalid_recordings_are_located_without_output() {
     check(has(play_invalid(bad).diagnostics, "unsupported_version", "/version"), "Replay version must be checked");
 
     bad = recording();
-    bad.steps.assign(tessera::max_replay_steps + 1, tessera::ReplayResize{{200, 120}});
+    bad.steps.assign(kumihimo::max_replay_steps + 1, kumihimo::ReplayResize{{200, 120}});
     check(has(play_invalid(bad).diagnostics, "out_of_range", "/steps"), "Step bound must be enforced");
 
     bad = recording();
@@ -811,28 +812,28 @@ void invalid_recordings_are_located_without_output() {
     check(has(play_invalid(bad).diagnostics, "out_of_range", "/viewport/width"), "Initial viewport must be checked");
 
     bad = recording();
-    bad.steps = {tessera::InputEvent{1us, tessera::KeyDown{}}};
+    bad.steps = {kumihimo::InputEvent{1us, kumihimo::KeyDown{}}};
     check(has(play_invalid(bad).diagnostics, "unsupported_event", "/steps/0/event"),
           "Keys must be rejected; hosts translate them into commands");
 
     bad = recording();
-    bad.steps = {tessera::InputEvent{2us, tessera::PointerMove{{1}, {1, 1}}}, tessera::ReplayResize{{100, 100}},
-                 tessera::InputEvent{1us, tessera::PointerMove{{1}, {1, 1}}}};
+    bad.steps = {kumihimo::InputEvent{2us, kumihimo::PointerMove{{1}, {1, 1}}}, kumihimo::ReplayResize{{100, 100}},
+                 kumihimo::InputEvent{1us, kumihimo::PointerMove{{1}, {1, 1}}}};
     check(has(play_invalid(bad).diagnostics, "event_order", "/steps/2/timestamp"),
           "The timestamp stream must survive resize steps");
 
     bad = recording();
-    bad.steps = {tessera::ReplayResize{{-1, 100}}};
+    bad.steps = {kumihimo::ReplayResize{{-1, 100}}};
     check(has(play_invalid(bad).diagnostics, "out_of_range", "/steps/0/viewport/width"), "Resize must be checked");
 
     bad = recording();
-    bad.steps = {tessera::ReplayReload{recording().document, menu_styles(1)}};
+    bad.steps = {kumihimo::ReplayReload{recording().document, menu_styles(1)}};
     check(has(play_invalid(bad).diagnostics, "style_count", "/steps/0/styles"), "Reload style count must be checked");
 
     bad = recording();
     auto document = recording().document;
     document.version = 2;
-    bad.steps = {tessera::ReplayReload{document, menu_styles(2)}};
+    bad.steps = {kumihimo::ReplayReload{document, menu_styles(2)}};
     check(has(play_invalid(bad).diagnostics, "unsupported_version", "/steps/0/document/version"),
           "Reload document diagnostics must be relocated");
 
@@ -844,15 +845,15 @@ void invalid_recordings_are_located_without_output() {
 void scale_and_time_settle_without_changing_logical_interaction() {
     auto replay = recording();
     replay.document.root.children[0].properties["focusable"] = true;
-    tessera::PlaceholderTextShaper text;
-    auto session = tessera::ReplaySession::open(replay, text);
+    kumihimo::PlaceholderTextShaper text;
+    auto session = kumihimo::ReplaySession::open(replay, text);
     check(bool(session), "Scale/time session failed to open");
-    check(bool(session.value->apply(tessera::InputEvent{10us, tessera::FocusNext{}})), "Focus failed");
+    check(bool(session.value->apply(kumihimo::InputEvent{10us, kumihimo::FocusNext{}})), "Focus failed");
     const auto captured = session.value->capture();
     const auto initial = session.value->output().generations[0];
-    check(bool(session.value->apply(tessera::ReplayScale{2})), "Scale update failed");
-    check(bool(session.value->apply(tessera::ReplayTick{25us})), "Time update failed");
-    check(bool(session.value->apply(tessera::ReplayTick{25us})), "Equal animation times rejected");
+    check(bool(session.value->apply(kumihimo::ReplayScale{2})), "Scale update failed");
+    check(bool(session.value->apply(kumihimo::ReplayTick{25us})), "Time update failed");
+    check(bool(session.value->apply(kumihimo::ReplayTick{25us})), "Equal animation times rejected");
     const auto output = session.value->output();
     check(output.generations.size() == 4 && output.generations[1].device_scale == 2 &&
               output.generations[2].animation_time == 25us,
@@ -865,22 +866,23 @@ void scale_and_time_settle_without_changing_logical_interaction() {
               session.value->output().semantics.back().focused == 1,
           "Update changed tree identity or focus");
     const auto accepted = session.value->recording();
-    check(has(session.value->apply(tessera::ReplayTick{24us}).diagnostics, "event_order", "/steps/4/time") &&
-              has(session.value->apply(tessera::ReplayScale{0}).diagnostics, "out_of_range", "/steps/4/scale") &&
-              has(session.value->apply(tessera::ReplayScale{std::numeric_limits<float>::infinity()}).diagnostics,
+    check(has(session.value->apply(kumihimo::ReplayTick{24us}).diagnostics, "event_order", "/steps/4/time") &&
+              has(session.value->apply(kumihimo::ReplayScale{0}).diagnostics, "out_of_range", "/steps/4/scale") &&
+              has(session.value->apply(kumihimo::ReplayScale{std::numeric_limits<float>::infinity()}).diagnostics,
                   "invalid_number", "/steps/4/scale"),
           "Invalid scale/time accepted");
     check(!session.value->closed() && session.value->recording() == accepted && session.value->output() == output,
           "Rejected updates changed session state");
     // The animation clock is independent of the input clock.
-    check(bool(session.value->apply(tessera::InputEvent{11us, tessera::Activate{}})), "Tick advanced the input clock");
+    check(bool(session.value->apply(kumihimo::InputEvent{11us, kumihimo::Activate{}})),
+          "Tick advanced the input clock");
     check(session.value->output().actions.back().action == "start-game", "Scale/tick changed action eligibility");
     check(play(session.value->recording()) == session.value->output(), "Accepted scale/time steps do not reproduce");
     auto changed = output;
     changed.generations[2].animation_time = 26us;
     changed.generations[1].device_scale = 1;
-    check(has(tessera::compare_replay(output, changed), "replay_mismatch", "/generations/2/animation_time") &&
-              has(tessera::compare_replay(output, changed), "replay_mismatch", "/generations/1/device_scale"),
+    check(has(kumihimo::compare_replay(output, changed), "replay_mismatch", "/generations/2/animation_time") &&
+              has(kumihimo::compare_replay(output, changed), "replay_mismatch", "/generations/1/device_scale"),
           "Comparison ignored scale/time differences");
 }
 

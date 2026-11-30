@@ -5,7 +5,7 @@
 ## Compose controlled tabs
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 auto sections = ui::Tabs("Property sections", state.section, {
     {"general", "General", "section.general"},
     {"display", "Display", "section.display"}
@@ -53,7 +53,7 @@ Replay plays normalized `Navigate`/`Activate` and semantic action steps through 
 ## Build and check
 
 ```powershell
-cmake --build build --config Debug --target tessera_tabs_tests tessera_toolbar_tests tessera_inspector_hierarchy
+cmake --build build --config Debug --target kumihimo_tabs_tests kumihimo_toolbar_tests kumihimo_inspector_hierarchy
 ctest --test-dir build -C Debug -R '^(tabs|toolbar|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 

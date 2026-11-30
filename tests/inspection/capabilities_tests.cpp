@@ -1,15 +1,15 @@
-#include <tessera/inspection/capabilities.hpp>
-#include <tessera/layout/layout_box.hpp>
-#include <tessera/text/text.hpp>
-#include <tessera/ui/serialization.hpp>
-#include <tessera/ui/tree.hpp>
+#include <kumihimo/inspection/capabilities.hpp>
+#include <kumihimo/layout/layout_box.hpp>
+#include <kumihimo/text/text.hpp>
+#include <kumihimo/ui/serialization.hpp>
+#include <kumihimo/ui/tree.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <iostream>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 
 namespace {
 constexpr std::string_view json = R"({"version":1,"root":{"type":"Box","id":"panel","children":[
@@ -80,12 +80,12 @@ const std::vector<CapabilityDeclaration> declarations{
     {.operation = CapabilityOperation::capture_frame,
      .entry_point = "fixture capture",
      .request = "fixture-scenario",
-     .result = "tessera-snapshot-bundle/1",
+     .result = "kumihimo-snapshot-bundle/1",
      .preconditions = {CapabilityPrecondition::target, CapabilityPrecondition::generation}},
     {.operation = CapabilityOperation::inspect_tree,
      .entry_point = "fixture capture",
      .request = "fixture-scenario",
-     .result = "tessera-snapshot-bundle/1"},
+     .result = "kumihimo-snapshot-bundle/1"},
     {.operation = CapabilityOperation::edit_source,
      .availability = CommandAvailability::development,
      .entry_point = "fixture edit",
@@ -120,7 +120,7 @@ void production_projection() {
     for (std::size_t i = 0; i < manifest.operations().size(); ++i)
         check(manifest.operations()[i].operation == static_cast<CapabilityOperation>(i), "Operations keep enum order");
     const auto& frame = manifest.operation(CapabilityOperation::capture_frame);
-    check(frame.status == CapabilityStatus::supported && frame.result == "tessera-snapshot-bundle/1" &&
+    check(frame.status == CapabilityStatus::supported && frame.result == "kumihimo-snapshot-bundle/1" &&
               frame.preconditions == std::vector{CapabilityPrecondition::generation, CapabilityPrecondition::target},
           "A supported operation keeps its schemas and sorted preconditions");
     const auto& edit = manifest.operation(CapabilityOperation::edit_source);
@@ -184,12 +184,12 @@ void canonical_json_and_ownership() {
     check(text == *save_capabilities(*owned).value, "Saving is deterministic");
     for (
         const auto expected : {
-            R"("format":"tessera-capabilities")",
+            R"("format":"kumihimo-capabilities")",
             R"("generation":"7")",
             R"("mode":"production")",
             R"({"operation":"inspect_properties","status":"not_declared"})",
             R"({"operation":"edit_source","status":"unavailable"})",
-            R"({"entry_point":"fixture capture","operation":"capture_frame","preconditions":["generation","target"],"request":"fixture-scenario","result":"tessera-snapshot-bundle/1","status":"supported"})",
+            R"({"entry_point":"fixture capture","operation":"capture_frame","preconditions":["generation","target"],"request":"fixture-scenario","result":"kumihimo-snapshot-bundle/1","status":"supported"})",
             R"({"choices":["before","after"],"name":"placement","required":true,"type":"enumeration"})",
             R"({"default":"a.txt","max_bytes":64,"name":"path","required":true,"type":"string"})",
             R"({"maximum":10,"minimum":0,"name":"count","required":false,"type":"number"})",

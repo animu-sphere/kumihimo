@@ -2,7 +2,7 @@
 
 ## Proposed scope
 
-Conversational applications (chat assistants, coding agents, AI workspaces) are a primary reference workload for Tessera. They are structured, asynchronous, streaming UI, not a text transcript in a scroll view. The same primitives serve IDEs, terminals, log viewers, documentation tools, dashboards, and agent control panels. This page proposes a design.
+Conversational applications (chat assistants, coding agents, AI workspaces) are a primary reference workload for Kumihimo. They are structured, asynchronous, streaming UI, not a text transcript in a scroll view. The same primitives serve IDEs, terminals, log viewers, documentation tools, dashboards, and agent control panels. This page proposes a design.
 
 Chat is one workspace primitive, not the whole application. A workspace can combine conversation with code and diffs, files, tool activity, artifacts, terminals, [node graphs](graph-editor.md), and host-owned 2D/3D or OpenUSD viewports in one native runtime.
 
@@ -17,13 +17,13 @@ application: provider adapters, networking, tool execution, persistence
 
 Only broadly reusable primitives belong in core or widgets; AI-specific views live in an optional library. Package boundaries follow [module organization](../architecture/overview.md#module-organization) and are decided with consumers.
 
-Tessera embeds no provider message schema, model name, token accounting, prompt format, or proprietary tool-call schema. Application adapters map each provider or local agent protocol into a generic conversation model. This keeps the UI independent of fast-changing model APIs, consistent with the agent-neutral [core constraints](../architecture/overview.md#purpose-and-constraints).
+Kumihimo embeds no provider message schema, model name, token accounting, prompt format, or proprietary tool-call schema. Application adapters map each provider or local agent protocol into a generic conversation model. This keeps the UI independent of fast-changing model APIs, consistent with the agent-neutral [core constraints](../architecture/overview.md#purpose-and-constraints).
 
 ## Proposed content model
 
 A message has a stable ID, a role, and an ordered list of content blocks: text, Markdown, code, image, file, tool call, tool result, citation, status, artifact, or a custom block. Messages keep parent links, so regeneration, edits, rewinds, checkpoints, and forks can form a conversation graph later while the first presentation is linear.
 
-These are application view models. They lower to ordinary components under the [UI model](../architecture/ui-model.md#common-representation) rather than adding conversation node types to the runtime. Textual content and interactive content (choice buttons, sliders, confirm/cancel prompts) can coexist in one message. Applications register renderers for custom block types (charts, forms, previews, domain inspectors) without modifying Tessera.
+These are application view models. They lower to ordinary components under the [UI model](../architecture/ui-model.md#common-representation) rather than adding conversation node types to the runtime. Textual content and interactive content (choice buttons, sliders, confirm/cancel prompts) can coexist in one message. Applications register renderers for custom block types (charts, forms, previews, domain inspectors) without modifying Kumihimo.
 
 ## Proposed list virtualization requirements
 

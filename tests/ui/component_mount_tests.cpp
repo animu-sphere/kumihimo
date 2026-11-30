@@ -1,17 +1,17 @@
-#include <tessera/ui/component_mount.hpp>
-#include <tessera/ui/async.hpp>
-#include <tessera/inspection/inspection.hpp>
-#include <tessera/render/paint.hpp>
-#include <tessera/semantics/semantic_snapshot.hpp>
+#include <kumihimo/ui/component_mount.hpp>
+#include <kumihimo/ui/async.hpp>
+#include <kumihimo/inspection/inspection.hpp>
+#include <kumihimo/render/paint.hpp>
+#include <kumihimo/semantics/semantic_snapshot.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <iostream>
 #include <limits>
 #include <thread>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 
 namespace {
 template<class F> void rejects(F f, std::string_view code) {

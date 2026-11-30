@@ -5,7 +5,7 @@
 ## Compose an editor
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 auto notes = take(make_text_edit_state(owner, "First line\nSecond", TextLines::multiple));
 auto editor = ui::TextEditor("Notes", notes, "item.notes", {.node = {.id = "notes"}});
 ```
@@ -28,7 +28,7 @@ Scalars are classified as word, punctuation, horizontal space or LF. A move to t
 
 ## Caret geometry
 
-`layout_text_carets(shaper, text, style, constraints)` in `<tessera/text/text_caret.hpp>` returns the `TextCaretLayout` of one Text box. Pass the same text, resolved `TextStyle` and content width that layout and paint use. Each `TextCaretLine` is one visual row: LF ends a hard line and wrapping ends a soft one, which is where the next row begins. Stops are shaped cluster starts plus each hard line's end, with x taken from glyph pen positions or the line's measured advance.
+`layout_text_carets(shaper, text, style, constraints)` in `<kumihimo/text/text_caret.hpp>` returns the `TextCaretLayout` of one Text box. Pass the same text, resolved `TextStyle` and content width that layout and paint use. Each `TextCaretLine` is one visual row: LF ends a hard line and wrapping ends a soft one, which is where the next row begins. Stops are shaped cluster starts plus each hard line's end, with x taken from glyph pen positions or the line's measured advance.
 
 - `line_of(offset)` returns the presenting row; a wrap boundary belongs to the following row.
 - `caret(offset)` is a 1-unit-wide, line-height-tall rectangle relative to the Text box, for candidate-window placement or a host-drawn caret.
@@ -46,7 +46,7 @@ Editing presentation is host state: it is not part of the document, semantics or
 
 ## Place the caret with the pointer
 
-`TextPointerDispatcher` in `<tessera/input/text_pointer.hpp>` captures one pointer over every TextInput and TextEditor in a snapshot. Dispatch it before ordinary pointer routing.
+`TextPointerDispatcher` in `<kumihimo/input/text_pointer.hpp>` captures one pointer over every TextInput and TextEditor in a snapshot. Dispatch it before ordinary pointer routing.
 
 - A primary press on the editor or one of its parts, other than `<id>-label`, captures the pointer, returns the owner as `focus` and reports the press position as `point`, with `extend` when Shift is held. `text_pointer_target` answers whether a position would start one, for example to show an I-beam cursor. Disabled editors are not targets.
 - Each move of the captured pointer and its primary release report the position with `extend`, so the press stays the anchor. Positions outside the editor still report; caret lookup clamps them to its rows.
@@ -71,7 +71,7 @@ In UI JSON v1, `edit_role` gains `text_editor` with the same `edit_value` and ac
 ## Build and check
 
 ```powershell
-cmake --build build --config Debug --target tessera_text_edit_tests tessera_text_caret_tests tessera_text_editor_tests tessera_text_pointer_tests tessera_paint_tests tessera_inspector_hierarchy
+cmake --build build --config Debug --target kumihimo_text_edit_tests kumihimo_text_caret_tests kumihimo_text_editor_tests kumihimo_text_pointer_tests kumihimo_paint_tests kumihimo_inspector_hierarchy
 ctest --test-dir build -C Debug -R '^(text_edit|text_caret|text_editor|text_pointer|paint|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 

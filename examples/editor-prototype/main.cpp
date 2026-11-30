@@ -1,18 +1,18 @@
-#include <tessera/commands/gestures.hpp>
-#include <tessera/input/focus.hpp>
-#include <tessera/input/text_edit.hpp>
-#include <tessera/inspection/invariants.hpp>
-#include <tessera/inspection/offscreen_runner.hpp>
-#include <tessera/render/cpu_renderer.hpp>
-#include <tessera/render/paint.hpp>
-#include <tessera/ui/component_tree_mount.hpp>
+#include <kumihimo/commands/gestures.hpp>
+#include <kumihimo/input/focus.hpp>
+#include <kumihimo/input/text_edit.hpp>
+#include <kumihimo/inspection/invariants.hpp>
+#include <kumihimo/inspection/offscreen_runner.hpp>
+#include <kumihimo/render/cpu_renderer.hpp>
+#include <kumihimo/render/paint.hpp>
+#include <kumihimo/ui/component_tree_mount.hpp>
 #include <fstream>
 #include <functional>
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
 
-using namespace tessera;
+using namespace kumihimo;
 using namespace std::chrono_literals;
 
 namespace {
@@ -282,10 +282,10 @@ struct Editor {
                                                                          {"redo-label", redo.id}}));
     }
     Editor() : registry(commands()) {
-        std::ifstream file(TESSERA_EDITOR_FIXTURE, std::ios::binary);
+        std::ifstream file(KUMIHIMO_EDITOR_FIXTURE, std::ios::binary);
         check(file.good(), "Cannot open preview fixture");
         source.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-        preview = take(load_document_with_sources(source, TESSERA_EDITOR_FIXTURE));
+        preview = take(load_document_with_sources(source, KUMIHIMO_EDITOR_FIXTURE));
         authored_label = *label(preview.document, "headline");
         check(take(load_document(take(save_document(preview.document)))) == preview.document,
               "Runtime loading must preserve editor document and node metadata");
@@ -570,7 +570,7 @@ struct Editor {
                                       TextShaper* candidate_shaper = nullptr) {
         if (auto diagnostics = reload_identity(current); !diagnostics.empty())
             return {std::nullopt, std::move(diagnostics)};
-        auto candidate = load_document_with_sources(changed, TESSERA_EDITOR_FIXTURE);
+        auto candidate = load_document_with_sources(changed, KUMIHIMO_EDITOR_FIXTURE);
         if (!candidate) return {std::nullopt, std::move(candidate.diagnostics)};
         // This consumer admits a compatible one-string edit only, not arbitrary
         // topology/type migration. Stage ordinary full-tree output before commit.
@@ -585,7 +585,7 @@ struct Editor {
                                   "/root",
                                   "This fixture admits only its selected compatible string edit.",
                                   {}};
-            diagnostic.source = DiagnosticSource{{TESSERA_EDITOR_FIXTURE, candidate.value->sources.nodes[0].span},
+            diagnostic.source = DiagnosticSource{{KUMIHIMO_EDITOR_FIXTURE, candidate.value->sources.nodes[0].span},
                                                  DiagnosticOrigin::node};
             return {std::nullopt, {std::move(diagnostic)}};
         };
@@ -616,7 +616,7 @@ struct Editor {
             auto diagnostics = failure.diagnostics;
             for (auto& diagnostic : diagnostics)
                 if (!diagnostic.source)
-                    diagnostic.source = DiagnosticSource{{TESSERA_EDITOR_FIXTURE, pointer}, DiagnosticOrigin::value};
+                    diagnostic.source = DiagnosticSource{{KUMIHIMO_EDITOR_FIXTURE, pointer}, DiagnosticOrigin::value};
             return {std::nullopt, std::move(diagnostics)};
         }
         auto selected_field = inspect_string(staged->inspection,
@@ -647,7 +647,7 @@ struct Editor {
                       {}}}};
         const auto next = redo ? history_position + 1 : history_position - 1;
         auto changed = redo ? source_history[history_position].after : source_history[next].before;
-        auto candidate = take(load_document_with_sources(changed, TESSERA_EDITOR_FIXTURE));
+        auto candidate = take(load_document_with_sources(changed, KUMIHIMO_EDITOR_FIXTURE));
         std::optional<InspectorField> field;
         auto editing = host.editing;
         std::optional<SourceSpan> origin;
@@ -669,7 +669,7 @@ struct Editor {
                 for (auto& diagnostic : restored.diagnostics)
                     if (!diagnostic.source)
                         diagnostic.source =
-                            DiagnosticSource{{TESSERA_EDITOR_FIXTURE, *origin}, DiagnosticOrigin::value};
+                            DiagnosticSource{{KUMIHIMO_EDITOR_FIXTURE, *origin}, DiagnosticOrigin::value};
                 return {std::nullopt, std::move(restored.diagnostics)};
             }
             editing = std::move(*restored.value);
@@ -685,7 +685,7 @@ struct Editor {
             for (auto& diagnostic : diagnostics)
                 if (!diagnostic.source)
                     diagnostic.source =
-                        DiagnosticSource{{TESSERA_EDITOR_FIXTURE, origin.value_or(candidate.sources.nodes[0].span)},
+                        DiagnosticSource{{KUMIHIMO_EDITOR_FIXTURE, origin.value_or(candidate.sources.nodes[0].span)},
                                          origin ? DiagnosticOrigin::value : DiagnosticOrigin::node};
             return {std::nullopt, std::move(diagnostics)};
         }
@@ -743,7 +743,7 @@ struct Editor {
                                           TextShaper* candidate_shaper = nullptr) {
         if (auto diagnostics = reload_identity(current); !diagnostics.empty())
             return {std::nullopt, std::move(diagnostics)};
-        auto candidate = load_document_with_sources(changed, TESSERA_EDITOR_FIXTURE);
+        auto candidate = load_document_with_sources(changed, KUMIHIMO_EDITOR_FIXTURE);
         if (!candidate) return {std::nullopt, std::move(candidate.diagnostics)};
         auto expected = preview.document;
         const auto* before = label(expected, "headline");
@@ -764,7 +764,7 @@ struct Editor {
             for (auto& diagnostic : diagnostics)
                 if (!diagnostic.source)
                     diagnostic.source = DiagnosticSource{
-                        {TESSERA_EDITOR_FIXTURE, candidate.value->sources.nodes[0].span}, DiagnosticOrigin::node};
+                        {KUMIHIMO_EDITOR_FIXTURE, candidate.value->sources.nodes[0].span}, DiagnosticOrigin::node};
             return {std::nullopt, std::move(diagnostics)};
         };
         if (expected == preview.document || expected != candidate.value->document)
@@ -1095,7 +1095,7 @@ void run_source_replacement(bool type_change) {
     const auto rejected = [&](Result<Presentation> result) {
         check(!result && !result.diagnostics.empty(), "Candidate must reject with diagnostics");
         for (const auto& diagnostic : result.diagnostics)
-            check(diagnostic.source && diagnostic.source->location.file == TESSERA_EDITOR_FIXTURE,
+            check(diagnostic.source && diagnostic.source->location.file == KUMIHIMO_EDITOR_FIXTURE,
                   "Rejected source/presentation diagnostics must locate the candidate");
         check(editor.source == original_source && editor.preview.document == accepted.calls[3].component.document &&
                   editor.generation == before_generation && editor.host.accepted == before_snapshot &&
@@ -1317,11 +1317,11 @@ void run() {
     const auto clicked = take(pointer.dispatch(first.hit(), {2us, PointerUp{{1}, point}}));
     check(clicked.actions.size() == 1, "Pointer selection must produce one ordinary action");
     editor.operate(first, clicked.actions[0], CommandSource::pointer);
-    check(editor.host.selection == "headline" && editor.host.field->value == "Hello Tessera",
+    check(editor.host.selection == "headline" && editor.host.field->value == "Hello Kumihimo",
           "Pointer selects preview content");
-    check(editor.host.field->file == TESSERA_EDITOR_FIXTURE &&
+    check(editor.host.field->file == KUMIHIMO_EDITOR_FIXTURE &&
               editor.source.substr(editor.host.field->span.begin,
-                                   editor.host.field->span.end - editor.host.field->span.begin) == "\"Hello Tessera\"",
+                                   editor.host.field->span.end - editor.host.field->span.begin) == "\"Hello Kumihimo\"",
           "Inspector property origin must address the authored source bytes");
     auto selected = editor.present();
     const auto value = take(resolve_target(selected.inspection, AuthorIdTarget{"inspector-value"}));
@@ -1402,7 +1402,7 @@ void run() {
     auto draft = editor.present();
     check(editor.host.history.empty() && editor.source == accepted_source &&
               std::get<std::string>(draft.tree->get(*draft.tree->find("inspector-value"))->properties.at("text")) ==
-                  "hello Tessera",
+                  "hello Kumihimo",
           "Draft updates Inspector while the accepted source stays intact");
     check(take(editor.edit_input(draft, {13us, KeyDown{Key::end}}, 1)) &&
               take(editor.edit_input(draft, {14us, TextInput{"日本😀\"\\"}}, 1)) &&
@@ -1411,7 +1411,7 @@ void run() {
     edit(draft, TextEditMove{TextMove::left, true});
     edit(draft, TextEditInsert{"!"}); // Replace the quote selection.
     const auto final_value = editor.host.editing->text;
-    check(final_value == "hello Tessera日本😀!", "Scalar insertion, deletion and selection replacement");
+    check(final_value == "hello Kumihimo日本😀!", "Scalar insertion, deletion and selection replacement");
     check(!editor.edit(draft, {before.owner, before.revision, TextEditInsert{"stale"}}, 1),
           "Stale edit revision rejects");
     const auto draft_state = *editor.host.editing;
@@ -1440,7 +1440,7 @@ void run() {
     const auto saved_edit = editor.host.saved_edit;
     const auto draft_capture = capture(draft, editor.actions);
     const auto label_source = editor.edited_source();
-    const auto label_candidate = take(load_document_with_sources(label_source, TESSERA_EDITOR_FIXTURE));
+    const auto label_candidate = take(load_document_with_sources(label_source, KUMIHIMO_EDITOR_FIXTURE));
     const auto label_tree = take(UiTree::create(label_candidate.document));
     const auto label_span = label_candidate.sources.nodes[label_tree->find("headline")->index].properties.at("text");
     const auto rejected_presentation = [&](TextShaper& failing, std::string_view code) {
@@ -1450,7 +1450,7 @@ void run() {
         bool found_cause = false;
         for (const auto& diagnostic : result.diagnostics) {
             found_cause = found_cause || diagnostic.code == code;
-            check(diagnostic.source && diagnostic.source->location.file == TESSERA_EDITOR_FIXTURE &&
+            check(diagnostic.source && diagnostic.source->location.file == KUMIHIMO_EDITOR_FIXTURE &&
                       diagnostic.source->location.span == label_span &&
                       diagnostic.source->origin == DiagnosticOrigin::value,
                   "Label presentation failure locates the candidate property value");
@@ -1475,7 +1475,7 @@ void run() {
     rejected_presentation(paint_failure, "fixture_shape");
     auto edited = take(editor.reload_label(draft, editor.edited_source(), 1));
     check(
-        editor.host.history == std::vector<std::pair<std::string, std::string>>{{"Hello Tessera", final_value}} &&
+        editor.host.history == std::vector<std::pair<std::string, std::string>>{{"Hello Kumihimo", final_value}} &&
             editor.host.field->value == final_value && editor.host.selection == "headline" &&
             editor.host.editing->owner == selected_owner &&
             editor.rows.at("headline").instance().lifetime == row_lifetime && pinned.read() &&
@@ -1488,7 +1488,7 @@ void run() {
               !request_semantic_action(edited.ui(), editor_node, "activate"),
           "Reload publishes edited property once and invalidates old targets");
     const auto authored = editor.host.field->span;
-    check(editor.source.substr(authored.begin, authored.end - authored.begin) == "\"hello Tessera日本😀!\"",
+    check(editor.source.substr(authored.begin, authored.end - authored.begin) == "\"hello Kumihimo日本😀!\"",
           "Reload Inspector points at accepted source bytes");
     const auto edited_capture = capture(edited, editor.actions);
     const auto repeated_capture = capture(edited, editor.actions);
@@ -1510,7 +1510,7 @@ void run() {
         take(editor.gestures.handle_input(edited.commands, {30us, KeyDown{Key::escape}}, editor.host, &ui));
     check(cancelled.consumed && cancelled.closure && editor.host.editing->text == final_value &&
               editor.host.history.size() == 1 &&
-              editor.source.substr(authored.begin, authored.end - authored.begin) == "\"hello Tessera日本😀!\"" &&
+              editor.source.substr(authored.begin, authored.end - authored.begin) == "\"hello Kumihimo日本😀!\"" &&
               !editor.edit(edited, {cancellation_request.owner, cancellation_request.revision, TextEditInsert{"late"}},
                            2),
           "Escape restores accepted value, advances revision and adds no history");

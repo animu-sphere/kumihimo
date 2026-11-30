@@ -1,15 +1,15 @@
-#include <tessera/ui/authoring.hpp>
-#include <tessera/input/drag_drop.hpp>
+#include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/input/drag_drop.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 using namespace std::chrono_literals;
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 
 namespace {
 template<class T> T take(Result<T> result) {
@@ -319,7 +319,7 @@ void cancellation() {
           "Another pointer's cancellation must not end the drag");
     auto result = take(drag.dispatch(f.hit(), f.scope, event(PointerCancel{{1}})));
     check(result.consumed && result.canceled && result.source && !drag.pressed(), "PointerCancel must cancel");
-    for (auto interruption : {event(KeyDown{Key::tab}), event(tessera::TextInput{"a"}), event(Navigate{Direction::up}),
+    for (auto interruption : {event(KeyDown{Key::tab}), event(kumihimo::TextInput{"a"}), event(Navigate{Direction::up}),
                               event(FocusNext{}), event(FocusPrevious{}), event(Activate{})}) {
         start();
         result = take(drag.dispatch(f.hit(), f.scope, interruption));

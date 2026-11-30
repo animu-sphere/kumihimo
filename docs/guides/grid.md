@@ -5,8 +5,8 @@
 ## Compose shared columns
 
 ```cpp
-namespace ui = tessera::authoring;
-using namespace tessera;
+namespace ui = kumihimo::authoring;
+using namespace kumihimo;
 
 auto inspector = ui::Grid({
     ui::Text("Display name"),
@@ -60,8 +60,8 @@ Each captioned row generates a Label `<target>-caption` that focuses its control
 After the [core configure procedure](development.md#core-build-workflow), with examples enabled:
 
 ```powershell
-cmake --build build --config Debug --target tessera_grid_inspector --parallel 4 -- /nodeReuse:false
-& .\build\Debug\tessera_grid_inspector.exe
+cmake --build build --config Debug --target kumihimo_grid_inspector --parallel 4 -- /nodeReuse:false
+& .\build\Debug\kumihimo_grid_inspector.exe
 ctest --test-dir build -C Debug -R '^grid_inspector$' --output-on-failure --no-tests=error
 ```
 
@@ -76,4 +76,4 @@ The window-free [Inspector](../../examples/grid-inspector/main.cpp) verifies:
 
 The host opts into `PointerSnapshotPolicy::compatible_author_ids` and refreshes pointer/focus dispatchers after every accepted presentation; stable field IDs and unchanged activation bindings preserve an ordinary click while updates continue. The [pointer contract](../architecture/input.md#implemented-pointer-dispatch) owns eligibility, cancellation and lifetime rules.
 
-The host stages session observations, style resolution and layout before accepting an edit; a returned layout failure restores the observation and retains its prior view. Allocation failures propagate; this is not generalized exception rollback. The fixture uses placeholder text metrics and no native window, physical device, real font, IME or persistence. It does not implement caret drawing or hit-to-caret placement. Selective CPU/clip/hit and Replay coverage belongs to the [owner checks](../../tests/layout/grid_tests.cpp) and [codec checks](../../tests/replay/replay_serialization_tests.cpp); tested configurations are recorded in [support](https://github.com/animu-sphere/tessera/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#grid-evidence--2026-11-04).
+The host stages session observations, style resolution and layout before accepting an edit; a returned layout failure restores the observation and retains its prior view. Allocation failures propagate; this is not generalized exception rollback. The fixture uses placeholder text metrics and no native window, physical device, real font, IME or persistence. It does not implement caret drawing or hit-to-caret placement. Selective CPU/clip/hit and Replay coverage belongs to the [owner checks](../../tests/layout/grid_tests.cpp) and [codec checks](../../tests/replay/replay_serialization_tests.cpp); tested configurations are recorded in [support](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#grid-evidence--2026-11-04).

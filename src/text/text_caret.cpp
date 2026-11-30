@@ -1,8 +1,8 @@
-#include <tessera/text/text_caret.hpp>
+#include <kumihimo/text/text_caret.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace tessera {
+namespace kumihimo {
 
 std::size_t TextCaretLayout::line_of(std::size_t offset) const {
     for (std::size_t i = 0; i < lines.size(); ++i) {
@@ -134,4 +134,4 @@ Result<TextCaretLayout> layout_text_carets(TextShaper& shaper, std::string_view 
     return {std::move(layout), {}};
 }
 
-} // namespace tessera
+} // namespace kumihimo

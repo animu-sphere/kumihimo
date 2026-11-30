@@ -1,6 +1,6 @@
 # Snapshot bundles and CLI
 
-> Partly implemented: bundle v1 capture, loading and verification, comparison, the PNG encoder and decoder, and `tessera_snapshot capture`, `verify` and `diff` are described under [snapshot bundle tooling](../architecture/inspection.md#implemented-snapshot-bundle-tooling). The remaining artifacts below, perceptual and GPU-tolerance comparison and performance counter comparison are still proposed. Active scope is in [current work](../roadmap/current.md).
+> Partly implemented: bundle v1 capture, loading and verification, comparison, the PNG encoder and decoder, and `kumihimo_snapshot capture`, `verify` and `diff` are described under [snapshot bundle tooling](../architecture/inspection.md#implemented-snapshot-bundle-tooling). The remaining artifacts below, perceptual and GPU-tolerance comparison and performance counter comparison are still proposed. Active scope is in [current work](../roadmap/current.md).
 
 ## Proposed runner and snapshot bundle
 

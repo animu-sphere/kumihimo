@@ -1,4 +1,4 @@
-#include <tessera/fonts/font_shaper.hpp>
+#include <kumihimo/fonts/font_shaper.hpp>
 #include <hb-ot.h>
 #include <hb.h>
 #include <ft2build.h>
@@ -16,7 +16,7 @@
 #include <unordered_map>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 template<class T, void (*destroy)(T*)> struct HbRelease {
@@ -651,4 +651,4 @@ Result<TextMetrics> FontShaper::measure(std::string_view utf8, const TextStyle& 
     return {shaped.value->metrics, std::move(shaped.diagnostics)};
 }
 
-} // namespace tessera
+} // namespace kumihimo

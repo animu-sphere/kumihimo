@@ -1,10 +1,10 @@
-// tessera_snapshot: captures, verifies and compares snapshot bundles without a window.
-#include <tessera/inspection/semantic_diff.hpp>
-#include <tessera/render/cpu_renderer.hpp>
-#include <tessera/replay/replay_serialization.hpp>
-#include <tessera/snapshot/snapshot_bundle.hpp>
-#include <tessera/snapshot/snapshot_diff.hpp>
-#include <tessera/text/glyph_cache.hpp>
+// kumihimo_snapshot: captures, verifies and compares snapshot bundles without a window.
+#include <kumihimo/inspection/semantic_diff.hpp>
+#include <kumihimo/render/cpu_renderer.hpp>
+#include <kumihimo/replay/replay_serialization.hpp>
+#include <kumihimo/snapshot/snapshot_bundle.hpp>
+#include <kumihimo/snapshot/snapshot_diff.hpp>
+#include <kumihimo/text/glyph_cache.hpp>
 #include <charconv>
 #include <cmath>
 #include <fstream>
@@ -18,14 +18,14 @@
 
 namespace {
 
-using namespace tessera;
+using namespace kumihimo;
 
 constexpr std::string_view usage = R"(Usage:
-  tessera_snapshot capture <recording.json> --out <directory> [--generation last|all|<g>[,<g>...]] [--core-only]
-  tessera_snapshot verify <directory>
-  tessera_snapshot diff <before> <after> [--geometry-tolerance <units>] [--pixel-threshold <0-255>]
+  kumihimo_snapshot capture <recording.json> --out <directory> [--generation last|all|<g>[,<g>...]] [--core-only]
+  kumihimo_snapshot verify <directory>
+  kumihimo_snapshot diff <before> <after> [--geometry-tolerance <units>] [--pixel-threshold <0-255>]
                         [--pixel-count <n>] [--out <report.json>]
-  tessera_snapshot semantic-diff <before.json> <after.json> [--scope <id>] [--kind <kind>[,<kind>...]]
+  kumihimo_snapshot semantic-diff <before.json> <after.json> [--scope <id>] [--kind <kind>[,<kind>...]]
                                  [--out <report.json>]
 
 capture plays a Replay JSON v1/v2 recording offscreen and writes a snapshot bundle:
@@ -35,12 +35,12 @@ capture plays a Replay JSON v1/v2 recording offscreen and writes a snapshot bund
   --core-only captures no frames. Only placeholder text recordings are reproducible here.
 verify loads a bundle and checks every member against bundle v1.
 diff verifies two bundles, reports mismatched conditions and otherwise their semantic, layout,
-  action, paint and pixel differences as tessera-snapshot-diff JSON on stdout (or in --out).
+  action, paint and pixel differences as kumihimo-snapshot-diff JSON on stdout (or in --out).
   Layout numbers within --geometry-tolerance logical units are equal (default 0). A pixel differs
   when a channel changes by more than --pixel-threshold (default 0), and frames differ when more
   than --pixel-count pixels differ (default 0).
 semantic-diff compares two Semantic JSON v1 files, such as a bundle's g<g>/semantics.json, and
-  writes what changed in meaning as tessera-semantic-diff JSON on stdout (or in --out): focus,
+  writes what changed in meaning as kumihimo-semantic-diff JSON on stdout (or in --out): focus,
   added, removed and moved entries, and role, name, state, value and action changes, matched by
   author ID. --scope compares only the subtree of one author ID; --kind reports only the listed
   kinds, such as value_changed,enabled_changed.
@@ -160,7 +160,7 @@ int capture(const Arguments& arguments) {
     print(run.diagnostics);
     if (!run) return 1;
     SnapshotOptions options;
-    options.producer = "tessera_snapshot";
+    options.producer = "kumihimo_snapshot";
     if (!arguments.core_only) options.glyphs = "synthetic-fixture";
     options.diagnostics = run.diagnostics;
     const auto selection = generations(arguments.generation, run.value->output.generations.size());

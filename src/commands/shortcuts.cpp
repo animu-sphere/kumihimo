@@ -1,4 +1,4 @@
-#include <tessera/commands/shortcuts.hpp>
+#include <kumihimo/commands/shortcuts.hpp>
 #include "../detail/checks.hpp"
 #include "../detail/targeting.hpp"
 #include <algorithm>
@@ -7,7 +7,7 @@
 #include <set>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 namespace detail {
 struct CommandShortcutData {
     std::uint64_t registry_revision, tree;
@@ -210,4 +210,4 @@ Result<ShortcutDispatch> CommandShortcuts::dispatch(const CommandSnapshot& comma
                  &ShortcutScope::gamepad_bindings, std::move(errors));
 }
 
-} // namespace tessera
+} // namespace kumihimo

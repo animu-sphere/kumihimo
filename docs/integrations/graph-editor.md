@@ -2,9 +2,9 @@
 
 ## Proposed scope
 
-Tessera should provide a domain-agnostic graph canvas for node-based editors in the style of Blender nodes, Unreal Blueprint, MaterialX graph editors, or Node-RED. It is a thin layer over ordinary components, layout, input, and custom paint, not a separate UI system. This page proposes a design.
+Kumihimo should provide a domain-agnostic graph canvas for node-based editors in the style of Blender nodes, Unreal Blueprint, MaterialX graph editors, or Node-RED. It is a thin layer over ordinary components, layout, input, and custom paint, not a separate UI system. This page proposes a design.
 
-Intended domains include material graphs (UsdShade, MaterialX, OpenPBR), USD composition, render-pass graphs, motion/retargeting pipelines, behavior graphs and state machines, physics, avatar control, and agent workflows. Each domain is application-owned and reaches Tessera through view models, as defined by [architecture](../architecture/overview.md#ecosystem-ownership); OpenUSD and domain types never enter the graph layer.
+Intended domains include material graphs (UsdShade, MaterialX, OpenPBR), USD composition, render-pass graphs, motion/retargeting pipelines, behavior graphs and state machines, physics, avatar control, and agent workflows. Each domain is application-owned and reaches Kumihimo through view models, as defined by [architecture](../architecture/overview.md#ecosystem-ownership); OpenUSD and domain types never enter the graph layer.
 
 ```text
 application graph domain (material, motion, behavior, ...)
@@ -22,7 +22,7 @@ The graph model holds semantics only: nodes with stable IDs, types, properties, 
 
 Connection validity is a domain decision. A domain compatibility query reports compatible, convertible, invalid, cycle, or multiplicity violation; the canvas presents the result but never decides it.
 
-Graph view state is separate: node positions in graph space, selection, viewport transform, collapsed state, frame/group placement, and transient interaction state. One model can then back a desktop editor, a Web editor, a read-only viewer, a minimap, or a debug view. View state persisted by a tool uses its own format version, independent of the domain schema version; Tessera fixes neither file format. Exposure to tooling follows host-declared state slots under [inspection](../architecture/inspection.md#proposed-inspection-records-and-source-mapping).
+Graph view state is separate: node positions in graph space, selection, viewport transform, collapsed state, frame/group placement, and transient interaction state. One model can then back a desktop editor, a Web editor, a read-only viewer, a minimap, or a debug view. View state persisted by a tool uses its own format version, independent of the domain schema version; Kumihimo fixes neither file format. Exposure to tooling follows host-declared state slots under [inspection](../architecture/inspection.md#proposed-inspection-records-and-source-mapping).
 
 ## Proposed canvas structure
 

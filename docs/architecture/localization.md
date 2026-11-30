@@ -20,7 +20,7 @@ Localization is UI runtime input, coordinated with text and layout through ordin
 | Resource acquisition and readiness delivery | Host through the [asset boundary](rendering.md#assets) |
 | Observation records, source mapping and snapshot comparisons | [Inspection](inspection.md#proposed-localization-observations) |
 
-Keep locale identity, catalog/formatting services, and Unicode/font services separable behind Tessera-owned interfaces. Components do not import formatter or font-library types, access translation files, or choose fallback rules. Core-only consumption must not require a locale-data library. Concrete module/package names and public signatures require a consumer and the [dependency adoption process](../reference/dependencies.md#adoption-requirements).
+Keep locale identity, catalog/formatting services, and Unicode/font services separable behind Kumihimo-owned interfaces. Components do not import formatter or font-library types, access translation files, or choose fallback rules. Core-only consumption must not require a locale-data library. Concrete module/package names and public signatures require a consumer and the [dependency adoption process](../reference/dependencies.md#adoption-requirements).
 
 ## Proposed locale context
 

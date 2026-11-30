@@ -1,15 +1,15 @@
-#include <tessera/ui/authoring.hpp>
-#include <tessera/input/modal.hpp>
-#include <tessera/input/scroll.hpp>
-#include <tessera/commands/execution.hpp>
-#include <tessera/render/paint.hpp>
+#include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/input/modal.hpp>
+#include <kumihimo/input/scroll.hpp>
+#include <kumihimo/commands/execution.hpp>
+#include <kumihimo/render/paint.hpp>
 #include "../fixtures.hpp"
 #include <iostream>
 #include <stdexcept>
 
-using namespace tessera;
+using namespace kumihimo;
 using namespace std::chrono_literals;
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 
 namespace {
 template<class T> T take(Result<T> result) {
@@ -81,7 +81,7 @@ struct View {
 };
 } // namespace
 
-int tessera::examples::run_modal_dialog(const FrameObserver& observer) {
+int kumihimo::examples::run_modal_dialog(const FrameObserver& observer) {
     try {
         Host host;
         ui::Session session;
@@ -242,6 +242,6 @@ int tessera::examples::run_modal_dialog(const FrameObserver& observer) {
     }
 }
 
-#ifndef TESSERA_EXAMPLE_LIBRARY
-int main() { return tessera::examples::run_modal_dialog({}); }
+#ifndef KUMIHIMO_EXAMPLE_LIBRARY
+int main() { return kumihimo::examples::run_modal_dialog({}); }
 #endif

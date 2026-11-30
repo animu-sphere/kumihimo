@@ -8,7 +8,7 @@
 
 ## Implemented in-process graph contract
 
-[runtime.hpp](../../include/tessera/reactive/runtime.hpp) defines `ReactiveRuntime`, `ReactiveOwner`, `Signal<T>`, `Computed<T>`, and `ReactiveError`; [runtime.cpp](../../src/reactive/runtime.cpp) owns the dependency graph. The runtime is noncopyable and nonmovable. Its operations run on its creating UI thread; background-thread entry and cross-runtime reads during calculations or equality comparisons fail. The core imports no host, renderer, text-service, or executor types.
+[runtime.hpp](../../include/kumihimo/reactive/runtime.hpp) defines `ReactiveRuntime`, `ReactiveOwner`, `Signal<T>`, `Computed<T>`, and `ReactiveError`; [runtime.cpp](../../src/reactive/runtime.cpp) owns the dependency graph. The runtime is noncopyable and nonmovable. Its operations run on its creating UI thread; background-thread entry and cross-runtime reads during calculations or equality comparisons fail. The core imports no host, renderer, text-service, or executor types.
 
 `root()` returns the runtime's explicit root owner. `owner(parent, name)` creates a child scope. `signal(owner, name, value, equal)` creates an owned source; `computed<T>(owner, name, calculate, equal)` registers a lazy cached calculation. Values and callables must be copyable for C++ `std::any`/`std::function` storage. Names are nonempty UTF-8, at most 256 bytes, unique among sibling owners or values within one owner. Diagnostics escape names as JSON-pointer segments beneath `/reactive/root`. Owner and value identities are monotonically allocated within a runtime and never reused; they are distinct from document handles and host UI generations. References are weak: they neither keep the runtime alive nor transfer ownership across scopes.
 
@@ -28,7 +28,7 @@ Bounds are 4,096 live values, 4,096 live owners including the root, and 32 neste
 
 ## Implemented settled presentation reads
 
-[runtime.hpp](../../include/tessera/reactive/runtime.hpp) exposes `check_settled()` and `snapshot(Signal<T>/Computed<T>)`; [runtime.cpp](../../src/reactive/runtime.cpp) owns their guards. These are host operations on the creating UI thread outside batches, calculations, equality comparison, cleanup delivery, and effect delivery. They neither evaluate calculations nor track dependencies, capture effects, or accept publication.
+[runtime.hpp](../../include/kumihimo/reactive/runtime.hpp) exposes `check_settled()` and `snapshot(Signal<T>/Computed<T>)`; [runtime.cpp](../../src/reactive/runtime.cpp) owns their guards. These are host operations on the creating UI thread outside batches, calculations, equality comparison, cleanup delivery, and effect delivery. They neither evaluate calculations nor track dependencies, capture effects, or accept publication.
 
 `check_settled()` uses the same graph eligibility check as `publish()`: an open batch fails with `reactive_open_batch`, and a dirty or failed calculation outside faulted boundaries fails with `reactive_unsettled` at its graph location. Calculations held by faulted boundaries do not block healthy presentation. This check changes no feedback counter or delivery record.
 
@@ -36,7 +36,7 @@ Bounds are 4,096 live values, 4,096 live owners including the root, and 32 neste
 
 ## Implemented external cleanup boundary
 
-[runtime.hpp](../../include/tessera/reactive/runtime.hpp) defines `ReactiveRuntime::on_cleanup(owner, name, callback)` and `deliver_cleanups()`; [runtime.cpp](../../src/reactive/runtime.cpp) owns registrations and their delivery queue. A registration holds a copyable, nonempty `std::function<void()>` external operation until its owner is disposed. Cleanup names follow the graph's UTF-8/name bounds, are unique among cleanup registrations within one live owner, and have a separate namespace from values and child owners. Diagnostic paths append `/cleanups/<escaped-name>` to the owner path.
+[runtime.hpp](../../include/kumihimo/reactive/runtime.hpp) defines `ReactiveRuntime::on_cleanup(owner, name, callback)` and `deliver_cleanups()`; [runtime.cpp](../../src/reactive/runtime.cpp) owns registrations and their delivery queue. A registration holds a copyable, nonempty `std::function<void()>` external operation until its owner is disposed. Cleanup names follow the graph's UTF-8/name bounds, are unique among cleanup registrations within one live owner, and have a separate namespace from values and child owners. Diagnostic paths append `/cleanups/<escaped-name>` to the owner path.
 
 Disposal moves registered callbacks into the pending queue without invocation or allocation, preserving child-first scope order, sibling creation order, and registration order within a scope. All disposed scopes and graph values are closed before disposal returns. Separate disposal calls append to the queue in call order. Repeated disposal queues nothing twice; reusing an owner or cleanup name creates a distinct registration. Captured cleanup data stays owned while queued, even after graph values and calculations have been released.
 
@@ -48,7 +48,7 @@ At most `max_reactive_cleanups` (4,096) live and pending registrations can coexi
 
 ## Implemented effect and publication boundary
 
-[runtime.hpp](../../include/tessera/reactive/runtime.hpp) defines `EffectPhase`, `ReactiveRuntime::effect<T>(owner, name, phase, calculate, apply, equal)`, `publish()`, and `deliver_effects(phase)`; [runtime.cpp](../../src/reactive/runtime.cpp) owns effect records, publication capture, and delivery.
+[runtime.hpp](../../include/kumihimo/reactive/runtime.hpp) defines `EffectPhase`, `ReactiveRuntime::effect<T>(owner, name, phase, calculate, apply, equal)`, `publish()`, and `deliver_effects(phase)`; [runtime.cpp](../../src/reactive/runtime.cpp) owns effect records, publication capture, and delivery.
 
 An effect pairs a pure tracked calculation with an external application. The calculation follows the [graph contract](#implemented-in-process-graph-contract) for dependency collection, equality, revisions, purity, failures, and flush order; no value reference reads its result. Effect names follow the graph's UTF-8/name bounds, are unique among effects within one live owner, and have a namespace separate from values, child owners, and cleanup registrations. Diagnostic paths append `/effects/<escaped-name>` to the owner path. The application receives a const reference to a published value and returns nothing or a cleanup callable. Values and callables must be copyable.
 
@@ -66,7 +66,7 @@ A publication covers the whole graph except subtrees held by [fault boundaries](
 
 ## Implemented subtree fault boundary
 
-[runtime.hpp](../../include/tessera/reactive/runtime.hpp) defines `ReactiveRuntime::boundary(parent, name)`, `faulted(owner)`, and the diagnostics returned by `flush()`; [runtime.cpp](../../src/reactive/runtime.cpp) owns fault containment and the faulted set consulted by publication.
+[runtime.hpp](../../include/kumihimo/reactive/runtime.hpp) defines `ReactiveRuntime::boundary(parent, name)`, `faulted(owner)`, and the diagnostics returned by `flush()`; [runtime.cpp](../../src/reactive/runtime.cpp) owns fault containment and the faulted set consulted by publication.
 
 A boundary is an owner scope with the same name, path, lifetime, nesting, and budget rules as `owner()`; boundaries and plain owners share the sibling owner namespace. Each calculation belongs to the region of its nearest enclosing boundary, or to the root region when none exists. The root owner is not a boundary.
 

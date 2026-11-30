@@ -1,11 +1,11 @@
-#include <tessera/text/text_caret.hpp>
+#include <kumihimo/text/text_caret.hpp>
 #include "../check.hpp"
 #include <iostream>
 #include <string>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 
 namespace {
 template<class T> T take(Result<T> result) {

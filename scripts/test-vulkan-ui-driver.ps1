@@ -3,9 +3,9 @@ param()
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $driver = Join-Path $PSScriptRoot 'test-vulkan-ui.ps1'
-$scratch = [IO.Path]::GetFullPath((Join-Path ([IO.Path]::GetTempPath()) ("tessera-gpu-driver-" + [guid]::NewGuid().ToString('N'))))
+$scratch = [IO.Path]::GetFullPath((Join-Path ([IO.Path]::GetTempPath()) ("kumihimo-gpu-driver-" + [guid]::NewGuid().ToString('N'))))
 New-Item -ItemType Directory -Path $scratch | Out-Null
-$savedOutput = [Environment]::GetEnvironmentVariable('TESSERA_GPU_OUTPUT', 'Process')
+$savedOutput = [Environment]::GetEnvironmentVariable('KUMIHIMO_GPU_OUTPUT', 'Process')
 $mockMode = ''
 $mockTests = New-Object 'System.Collections.Generic.List[string]'
 function cmake {
@@ -41,7 +41,7 @@ function ctest {
 try {
     foreach ($mockMode in @('success', 'missing', 'disabled', 'build-failure', 'test-failure', 'inventory-failure')) {
         $mockTests.Clear()
-        $env:TESSERA_GPU_OUTPUT = 'driver-environment-sentinel'
+        $env:KUMIHIMO_GPU_OUTPUT = 'driver-environment-sentinel'
         $directory = Join-Path $scratch $mockMode
         $failed = $false
         $failureMessage = ''
@@ -49,7 +49,7 @@ try {
         catch { $failed = $true; $failureMessage = $_.Exception.Message }
         $expectedSuccess = $mockMode -eq 'success'
         if ($failed -eq $expectedSuccess) { throw "Incorrect driver outcome: $mockMode ($failureMessage)" }
-        if ($env:TESSERA_GPU_OUTPUT -ne 'driver-environment-sentinel') { throw "Driver leaked output environment: $mockMode" }
+        if ($env:KUMIHIMO_GPU_OUTPUT -ne 'driver-environment-sentinel') { throw "Driver leaked output environment: $mockMode" }
         $manifests = @(Get-ChildItem -LiteralPath $directory -Filter 'run.json' -Recurse -File)
         if ($manifests.Count -ne 1) { throw "Expected one persistent run manifest: $mockMode" }
         $manifest = Get-Content -Raw -LiteralPath $manifests[0].FullName | ConvertFrom-Json
@@ -72,6 +72,6 @@ try {
     }
     Write-Output 'Vulkan UI driver checks passed: six run outcomes, empty/duplicate configuration rejection and environment restoration.'
 } finally {
-    [Environment]::SetEnvironmentVariable('TESSERA_GPU_OUTPUT', $savedOutput, 'Process')
+    [Environment]::SetEnvironmentVariable('KUMIHIMO_GPU_OUTPUT', $savedOutput, 'Process')
     Remove-Item -LiteralPath $scratch -Recurse -Force
 }

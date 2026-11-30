@@ -1,9 +1,9 @@
-#include <tessera/input/text_pointer.hpp>
+#include <kumihimo/input/text_pointer.hpp>
 #include "../detail/targeting.hpp"
-#include <tessera/semantics/semantics.hpp>
+#include <kumihimo/semantics/semantics.hpp>
 #include <cmath>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 
 bool text_field(const UiNode& node) {
@@ -135,4 +135,4 @@ Result<TextPointerDispatchResult> TextPointerDispatcher::dispatch(const HitTestI
     return {result, {}};
 }
 
-} // namespace tessera
+} // namespace kumihimo

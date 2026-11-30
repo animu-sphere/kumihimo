@@ -1,4 +1,4 @@
-#include <tessera/ui/serialization.hpp>
+#include <kumihimo/ui/serialization.hpp>
 #include "json_detail.hpp"
 #include <charconv>
 #include <cmath>
@@ -7,7 +7,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace tessera::detail {
+namespace kumihimo::detail {
 bool valid_utf8(std::string_view text) {
     for (std::size_t i = 0; i < text.size();) {
         const auto first = static_cast<unsigned char>(text[i++]);
@@ -52,9 +52,9 @@ std::string pointer_token(std::string_view value) {
     }
     return result;
 }
-} // namespace tessera::detail
+} // namespace kumihimo::detail
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 struct Failure {
     Diagnostic diagnostic;
@@ -628,4 +628,4 @@ Result<std::string> save_document(const UiDocument& document, const ValidationCo
                 {{"size_limit", Severity::error, "", "Canonical document exceeds the byte limit (4 MiB).", {}}}};
     return {std::move(output), {}};
 }
-} // namespace tessera
+} // namespace kumihimo

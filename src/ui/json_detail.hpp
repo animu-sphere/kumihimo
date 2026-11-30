@@ -1,9 +1,9 @@
 #pragma once
 
-#include <tessera/ui/document.hpp>
+#include <kumihimo/ui/document.hpp>
 #include <string_view>
 
-namespace tessera::detail {
+namespace kumihimo::detail {
 bool valid_utf8(std::string_view);
 std::vector<Diagnostic> validate_document_parts(std::uint32_t, const UiNode&, const JsonValue::Object&,
                                                 const ValidationContext&);

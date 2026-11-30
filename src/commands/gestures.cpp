@@ -1,7 +1,7 @@
-#include <tessera/commands/gestures.hpp>
+#include <kumihimo/commands/gestures.hpp>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 std::vector<Diagnostic> error(std::string code, std::string path, std::string message) {
     return {{std::move(code), Severity::error, std::move(path), std::move(message), {}}};
@@ -130,4 +130,4 @@ Result<GestureInputResult> CommandGestures::handle_input(const CommandSnapshot& 
     if (!closed) return {std::nullopt, std::move(closed.diagnostics)};
     return {GestureInputResult{true, std::move(closed.value)}, {}};
 }
-} // namespace tessera
+} // namespace kumihimo

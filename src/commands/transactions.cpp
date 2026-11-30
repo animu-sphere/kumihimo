@@ -1,4 +1,4 @@
-#include <tessera/commands/transactions.hpp>
+#include <kumihimo/commands/transactions.hpp>
 #include "outcome.hpp"
 #include "../ui/json_detail.hpp"
 #include <atomic>
@@ -8,7 +8,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace tessera {
+namespace kumihimo {
 namespace detail {
 struct TransactionState {
     TransactionRecord record;
@@ -274,4 +274,4 @@ Result<bool> CommandTransactions::recheck(const CommandSnapshot& snapshot, const
     }
     return {true, {}};
 }
-} // namespace tessera
+} // namespace kumihimo

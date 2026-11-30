@@ -1,12 +1,12 @@
-#include <tessera/ui/property_reflection.hpp>
+#include <kumihimo/ui/property_reflection.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <iostream>
 
-using namespace tessera;
-using namespace tessera::authoring;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using namespace kumihimo::authoring;
+using kumihimo::test::check;
+using kumihimo::test::has;
 
 namespace {
 

@@ -1,11 +1,11 @@
-#include <tessera/ui/component_mount.hpp>
+#include <kumihimo/ui/component_mount.hpp>
 #include "component_state_detail.hpp"
 #include "json_detail.hpp"
 #include <algorithm>
 #include <cmath>
 #include <new>
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 void error(std::vector<Diagnostic>& errors, std::string code, std::string path, std::string message) {
     errors.push_back({std::move(code), Severity::error, std::move(path), std::move(message), {}});
@@ -525,4 +525,4 @@ Result<const ComponentStateValue*> ComponentCollection::lookup(std::string_view 
         return {{}, {state_error("component_unknown_state", key, slot, "Use a declared local-state name.")}};
     return {&value->second, {}};
 }
-} // namespace tessera
+} // namespace kumihimo

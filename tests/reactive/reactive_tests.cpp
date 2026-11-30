@@ -1,10 +1,10 @@
-#include <tessera/reactive/runtime.hpp>
+#include <kumihimo/reactive/runtime.hpp>
 #include "../check.hpp"
 #include <iostream>
 #include <thread>
 
-using namespace tessera;
-using tessera::test::check;
+using namespace kumihimo;
+using kumihimo::test::check;
 
 namespace {
 template<class F> Diagnostic rejects(F f, std::string_view code) {

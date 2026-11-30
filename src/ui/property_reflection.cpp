@@ -1,10 +1,10 @@
-#include <tessera/ui/property_reflection.hpp>
+#include <kumihimo/ui/property_reflection.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <set>
 
-namespace tessera::authoring {
+namespace kumihimo::authoring {
 namespace {
 
 bool uses_choices(PropertyEditor editor) {
@@ -459,4 +459,4 @@ Result<PropertyFieldParts> PropertyFields(const PropertySchema& schema, const Pr
     return {std::move(parts), {}};
 }
 
-} // namespace tessera::authoring
+} // namespace kumihimo::authoring

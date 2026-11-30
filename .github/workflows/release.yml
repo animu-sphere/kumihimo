@@ -34,7 +34,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Verify tag, VERSION, and changelog
-        run: cmake "-DTESSERA_RELEASE_TAG=${{ env.RELEASE_TAG }}" -P cmake/release.cmake
+        run: cmake "-DKUMIHIMO_RELEASE_TAG=${{ env.RELEASE_TAG }}" -P cmake/release.cmake
 
   validate:
     name: Full validation
@@ -57,10 +57,10 @@ jobs:
       - name: Extract release notes
         run: >-
           cmake
-          "-DTESSERA_SOURCE_DIR=${{ github.workspace }}"
-          "-DTESSERA_RELEASE_TAG=${{ env.RELEASE_TAG }}"
-          "-DTESSERA_NOTES_OUTPUT=${{ runner.temp }}/notes.md"
-          "-DTESSERA_REPOSITORY_URL=${{ github.server_url }}/${{ github.repository }}"
+          "-DKUMIHIMO_SOURCE_DIR=${{ github.workspace }}"
+          "-DKUMIHIMO_RELEASE_TAG=${{ env.RELEASE_TAG }}"
+          "-DKUMIHIMO_NOTES_OUTPUT=${{ runner.temp }}/notes.md"
+          "-DKUMIHIMO_REPOSITORY_URL=${{ github.server_url }}/${{ github.repository }}"
           -P cmake/release.cmake
 
       - name: Create source-only release
@@ -72,4 +72,4 @@ jobs:
           prerelease=()
           case "$RELEASE_TAG" in v0.*) prerelease=(--prerelease) ;; esac
           gh release create "$RELEASE_TAG" --verify-tag "${prerelease[@]}" \
-            --title "Tessera $RELEASE_TAG" --notes-file "$RUNNER_TEMP/notes.md"
+            --title "Kumihimo $RELEASE_TAG" --notes-file "$RUNNER_TEMP/notes.md"

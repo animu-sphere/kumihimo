@@ -1,6 +1,6 @@
-// Tessera custom shape ABI, profile sdf-v1: one signed-distance background shape, one pass, typed
+// Kumihimo custom shape ABI, profile sdf-v1: one signed-distance background shape, one pass, typed
 // uniforms, no texture or storage-image access. A shape module includes this file, implements
-// ICustomShape with its `Parameters` struct (see parameters.slang) and expands TESSERA_CUSTOM_SHAPE
+// ICustomShape with its `Parameters` struct (see parameters.slang) and expands KUMIHIMO_CUSTOM_SHAPE
 // once to define the fragment entry point `shapeMain`.
 //
 // Coordinates: `position` is a sample point in the fill box's local logical units, before the
@@ -33,13 +33,13 @@ bool shapeCovers<S : ICustomShape>(inout ShapeInput input, S.Parameters paramete
 float4 shapeFragment<S : ICustomShape>(VertexOutput vertex) {
     // Slot widths.z holds (time, parameter count); the parameters follow it.
     uint base = uint(vertex.widths.z);
-    float4 header = tesseraFillData[base];
+    float4 header = kumihimoFillData[base];
     ShapeInput input;
     input.position = float2(0);
     input.size = vertex.rect.zw;
     input.deviceScale = vertex.transform0.w;
     input.time = header.x;
-    let parameters = tesseraLoadParameters<S.Parameters>(base + 1, uint(header.y));
+    let parameters = kumihimoLoadParameters<S.Parameters>(base + 1, uint(header.y));
     float coverage = 0;
     if ((uint(vertex.transform1.w) & 2u) != 0) {
         for (int y = 0; y < 4; ++y)
@@ -61,8 +61,8 @@ float4 shapeFragment<S : ICustomShape>(VertexOutput vertex) {
     return float4(color.rgb, color.a * coverage);
 }
 
-#define TESSERA_CUSTOM_SHAPE(SHAPE)                                                                    \
-    TESSERA_PARAMETER_DECLARATION(SHAPE.Parameters)                                                    \
+#define KUMIHIMO_CUSTOM_SHAPE(SHAPE)                                                                    \
+    KUMIHIMO_PARAMETER_DECLARATION(SHAPE.Parameters)                                                    \
     [shader("fragment")] float4 shapeMain(VertexOutput input) : SV_Target {                            \
         return shapeFragment<SHAPE>(input);                                                            \
     }

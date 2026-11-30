@@ -1,18 +1,18 @@
 # Control a ScrollView scrollbar
 
-Use [authoring.hpp](../../include/tessera/ui/authoring.hpp) and [scrollbar.hpp](../../include/tessera/input/scrollbar.hpp). The [Settings starter](settings-starter.md#scroll-the-sidebar-and-form) is a complete host with ordinary command execution, focus, wheel input and staged replacement.
+Use [authoring.hpp](../../include/kumihimo/ui/authoring.hpp) and [scrollbar.hpp](../../include/kumihimo/input/scrollbar.hpp). The [Settings starter](settings-starter.md#scroll-the-sidebar-and-form) is a complete host with ordinary command execution, focus, wheel input and staged replacement.
 
 ## Compose from accepted geometry
 
 Place `VerticalScrollbar` beside, or `HorizontalScrollbar` below, not inside, its ScrollView:
 
 ```cpp
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 auto inspector = ui::Row({
     ui::ScrollView(rows, {
         .id = "inspector",
-        .style = {.width = tessera::Dimension::points(0),
-                  .height = tessera::Dimension::points(viewport_height),
+        .style = {.width = kumihimo::Dimension::points(0),
+                  .height = kumihimo::Dimension::points(viewport_height),
                   .grow = 1.f}}),
     ui::VerticalScrollbar("Inspector scroll", viewport_height, scroll_geometry,
                           "inspector.scroll", {.node = {.id = "inspector-scrollbar"}})
@@ -24,8 +24,8 @@ auto inspector = ui::Row({
 ```cpp
 auto timeline = ui::Column({
     ui::ScrollView({ui::Row(clips)}, {.id = "timeline",
-                                      .style = {.width = tessera::Dimension::points(viewport_width),
-                                                .height = tessera::Dimension::points(120)}}),
+                                      .style = {.width = kumihimo::Dimension::points(viewport_width),
+                                                .height = kumihimo::Dimension::points(120)}}),
     ui::HorizontalScrollbar("Timeline scroll", viewport_width, scroll_geometry,
                             "timeline.scroll", {.node = {.id = "timeline-scrollbar"}})
 });
@@ -44,7 +44,7 @@ The track reserves 12 logical units across its axis by default; `node.style.widt
 Create one host-owned dispatcher:
 
 ```cpp
-tessera::ScrollbarDispatcher scrollbar("inspector-scrollbar", "inspector", 16);
+kumihimo::ScrollbarDispatcher scrollbar("inspector-scrollbar", "inspector", 16);
 auto result = scrollbar.dispatch(hit, event, focused);
 ```
 

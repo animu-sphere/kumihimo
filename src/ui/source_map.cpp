@@ -1,7 +1,7 @@
-#include <tessera/ui/serialization.hpp>
+#include <kumihimo/ui/serialization.hpp>
 #include "json_detail.hpp"
 
-namespace tessera {
+namespace kumihimo {
 namespace {
 void error(std::vector<Diagnostic>& errors, std::string code, std::string path, std::string message) {
     errors.push_back({std::move(code), Severity::error, std::move(path), std::move(message), {}});
@@ -204,4 +204,4 @@ std::vector<Diagnostic> locate_diagnostics(const UiDocument& document, const Doc
     for (std::size_t i = 0; i < diagnostics.size(); ++i) diagnostics[i].source = std::move(locations[i]);
     return {};
 }
-} // namespace tessera
+} // namespace kumihimo

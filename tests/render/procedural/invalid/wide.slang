@@ -23,4 +23,4 @@ struct WideFill : IProceduralFill {
     };
     static float4 shade(ProceduralInput input, Parameters parameters) { return float4(parameters.p16.value); }
 };
-TESSERA_PROCEDURAL_FILL(WideFill)
+KUMIHIMO_PROCEDURAL_FILL(WideFill)

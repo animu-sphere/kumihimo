@@ -1,18 +1,18 @@
-#include <tessera/input/split_pane.hpp>
-#include <tessera/ui/authoring.hpp>
-#include <tessera/semantics/semantic_snapshot.hpp>
-#include <tessera/replay/replay_serialization.hpp>
-#include <tessera/render/paint.hpp>
-#include <tessera/render/cpu_renderer.hpp>
+#include <kumihimo/input/split_pane.hpp>
+#include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/semantics/semantic_snapshot.hpp>
+#include <kumihimo/replay/replay_serialization.hpp>
+#include <kumihimo/render/paint.hpp>
+#include <kumihimo/render/cpu_renderer.hpp>
 #include "../check.hpp"
 #include <cmath>
 #include <algorithm>
 #include <iostream>
 #include <limits>
 
-using namespace tessera;
-namespace ui = tessera::authoring;
-using tessera::test::check;
+using namespace kumihimo;
+namespace ui = kumihimo::authoring;
+using kumihimo::test::check;
 
 namespace {
 template<class T> T take(Result<T> result) {

@@ -1,14 +1,14 @@
-#include <tessera/ui/authoring.hpp>
-#include <tessera/input/number_drag.hpp>
+#include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/input/number_drag.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <iostream>
 
-using namespace tessera;
-using tessera::test::check;
-using tessera::test::has;
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
 using namespace std::chrono_literals;
-namespace ui = tessera::authoring;
+namespace ui = kumihimo::authoring;
 
 namespace {
 template<class T> T take(Result<T> result) {
@@ -203,7 +203,7 @@ void cancellation() {
     check(result.consumed && result.ended && !result.canceled && !result.action && !drag.pressed(),
           "PointerCancel must end capture keeping the last request");
 
-    for (auto interruption : {key(Key::tab), event(tessera::TextInput{"5"}), event(FocusNext{}),
+    for (auto interruption : {key(Key::tab), event(kumihimo::TextInput{"5"}), event(FocusNext{}),
                               event(Navigate{Direction::up}), event(Activate{})}) {
         (void)take(drag.dispatch(f.hit(), down(start)));
         (void)take(drag.dispatch(f.hit(), move(offset(start, 12))));
