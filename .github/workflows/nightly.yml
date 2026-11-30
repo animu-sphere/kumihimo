@@ -2,7 +2,8 @@ name: Nightly
 
 # Runs every Debug suite with full coverage, including the extended checks that
 # Integration Debug leaves out (cmake/testing/TestRegistration.cmake). Release
-# coverage and the source consumers already run on every main push. A scheduled
+# coverage and the source consumers already run on every main push. Nightly
+# builds with the Visual Studio generator, which main pushes no longer use. A scheduled
 # run is skipped when its commit already passed Nightly; manual runs always run.
 on:
   schedule:
@@ -56,3 +57,4 @@ jobs:
     with:
       debug_coverage: full
       debug_only: true
+      generator: visual-studio

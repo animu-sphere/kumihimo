@@ -18,66 +18,105 @@
 
 namespace tessera::detail {
 
+// A diagnostic path that is only spelled out when a diagnostic needs it. Validation
+// runs on every frame and nearly always passes, so building each field's path string
+// eagerly would dominate unoptimized builds. A Path refers to its parent and its
+// text without owning them: keep it within the expression or scope of what it
+// refers to. Appending to a temporary Path is refused at compile time, so
+// `path + "/a" + "/b"` cannot leave a dangling parent; name the intermediate Path.
+class Path {
+public:
+    Path(const char* text) : text_(text) {}
+    Path(std::string_view text) : text_(text) {}
+    Path(const std::string& text) : text_(text) {}
+
+    // This path followed by `segment`.
+    Path operator+(std::string_view segment) const& { return Path(this, segment, no_index); }
+    Path operator+(std::string_view) && = delete;
+    // This path followed by `segment` and the decimal `index`, such as "/boxes/" and 3.
+    Path at(std::string_view segment, std::size_t index) const& { return Path(this, segment, index); }
+    Path at(std::string_view, std::size_t) && = delete;
+
+    std::string str() const {
+        std::vector<const Path*> chain;
+        for (const Path* p = this; p; p = p->parent_) chain.push_back(p);
+        std::string out;
+        for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+            out += (*it)->text_;
+            if ((*it)->index_ != no_index) out += std::to_string((*it)->index_);
+        }
+        return out;
+    }
+
+private:
+    static constexpr std::size_t no_index = static_cast<std::size_t>(-1);
+    Path(const Path* parent, std::string_view text, std::size_t index) : parent_(parent), text_(text), index_(index) {}
+
+    const Path* parent_ = nullptr;
+    std::string_view text_;
+    std::size_t index_ = no_index;
+};
+
 // Shared numeric checks for contract validation. Each value reports at most one diagnostic.
 class Checker {
 public:
     explicit Checker(std::vector<Diagnostic>& out) : out_(out) {}
 
-    void error(std::string code, std::string path, std::string message) {
-        out_.push_back({std::move(code), Severity::error, std::move(path), std::move(message), {}});
+    void error(std::string code, const Path& path, std::string message) {
+        out_.push_back({std::move(code), Severity::error, path.str(), std::move(message), {}});
     }
-    template<class Enum> void enumeration(Enum value, Enum last, std::string path) {
+    template<class Enum> void enumeration(Enum value, Enum last, const Path& path) {
         if (static_cast<unsigned>(value) > static_cast<unsigned>(last))
             error("unknown_value", std::move(path), "Use one of the declared enumeration values.");
     }
-    bool finite(float value, const std::string& path) {
+    bool finite(float value, const Path& path) {
         if (std::isfinite(value)) return true;
         error("invalid_number", path, "Numbers must be finite.");
         return false;
     }
-    void range(float value, const std::string& path, float minimum, float maximum, std::string_view expected) {
+    void range(float value, const Path& path, float minimum, float maximum, std::string_view expected) {
         if (finite(value, path) && (value < minimum || value > maximum))
             error("out_of_range", path, "Expected " + std::string(expected) + ".");
     }
-    void non_negative(float value, const std::string& path) {
+    void non_negative(float value, const Path& path) {
         if (finite(value, path) && value < 0) error("out_of_range", path, "Expected a value >= 0.");
     }
-    void positive(float value, const std::string& path) {
+    void positive(float value, const Path& path) {
         if (finite(value, path) && value <= 0) error("out_of_range", path, "Expected a value > 0.");
     }
-    void point(const Point& value, const std::string& path) {
+    void point(const Point& value, const Path& path) {
         finite(value.x, path + "/x");
         finite(value.y, path + "/y");
     }
-    void size(const Size& value, const std::string& path) {
+    void size(const Size& value, const Path& path) {
         non_negative(value.width, path + "/width");
         non_negative(value.height, path + "/height");
     }
-    void rect(const Rect& value, const std::string& path) {
+    void rect(const Rect& value, const Path& path) {
         point(value.origin, path + "/origin");
         size(value.size, path + "/size");
     }
-    void edges(const Edges& value, const std::string& path) {
+    void edges(const Edges& value, const Path& path) {
         non_negative(value.top, path + "/top");
         non_negative(value.right, path + "/right");
         non_negative(value.bottom, path + "/bottom");
         non_negative(value.left, path + "/left");
     }
-    void color(const Color& value, const std::string& path) {
+    void color(const Color& value, const Path& path) {
         range(value.r, path + "/r", 0, 1, "a component in [0, 1]");
         range(value.g, path + "/g", 0, 1, "a component in [0, 1]");
         range(value.b, path + "/b", 0, 1, "a component in [0, 1]");
         range(value.a, path + "/a", 0, 1, "a component in [0, 1]");
     }
-    void gradient(const Gradient& value, const std::string& path) {
+    void gradient(const Gradient& value, const Path& path) {
         std::visit([&](const auto& fill) { gradient_fill(fill, path); }, value);
     }
-    void shadow(const BoxShadow& value, const std::string& path) {
+    void shadow(const BoxShadow& value, const Path& path) {
         point(value.offset, path + "/offset");
         non_negative(value.softness, path + "/softness");
         color(value.color, path + "/color");
     }
-    void stroke(float width, float dash, float gap, float offset, const std::string& path) {
+    void stroke(float width, float dash, float gap, float offset, const Path& path) {
         non_negative(width, path + "/width");
         non_negative(dash, path + "/dash_length");
         non_negative(gap, path + "/gap_length");
@@ -85,16 +124,16 @@ public:
         if (dash == 0 && gap > 0)
             error("invalid_dash", path + "/dash_length", "Use a positive dash length when a gap is present.");
     }
-    void outline(const Outline& value, const std::string& path) {
+    void outline(const Outline& value, const Path& path) {
         stroke(value.width, value.dash_length, value.gap_length, value.dash_offset, path);
         non_negative(value.offset, path + "/offset");
         color(value.color, path + "/color");
     }
-    void procedural(const ProceduralFill& value, const std::string& path) {
+    void procedural(const ProceduralFill& value, const Path& path) {
         shader_request(value.shader, value.parameters, value.time, value.time_rate, path, "procedural");
         range(value.opacity, path + "/opacity", 0, 1, "an opacity in [0, 1]");
     }
-    void custom_shape(const CustomShape& value, const std::string& path) {
+    void custom_shape(const CustomShape& value, const Path& path) {
         shader_request(value.shader, value.parameters, value.time, value.time_rate, path, "shape");
     }
 
@@ -102,7 +141,7 @@ private:
     // Shared by procedural fills and custom shapes: identity, typed parameters and host-time fields.
     // `kind` names the request in messages and prefixes the parameter-limit code.
     void shader_request(const std::string& shader, const std::vector<ProceduralValue>& parameters, float time,
-                        float time_rate, const std::string& path, std::string_view kind) {
+                        float time_rate, const Path& path, std::string_view kind) {
         if (shader.empty() || shader.size() > max_procedural_shader_bytes ||
             std::any_of(shader.begin(), shader.end(), [](unsigned char c) { return c <= 0x20 || c >= 0x7f; }))
             error("invalid_identifier", path + "/shader",
@@ -111,7 +150,7 @@ private:
             error(std::string(kind) + "_parameter_limit", path + "/parameters",
                   "Use at most 16 " + std::string(kind) + " parameters.");
         for (std::size_t i = 0; i < parameters.size(); ++i) {
-            const auto at = path + "/parameters/" + std::to_string(i);
+            const Path at = path.at("/parameters/", i);
             std::visit(
                 [&](const auto& v) {
                     using V = std::decay_t<decltype(v)>;
@@ -132,11 +171,12 @@ private:
         finite(time, path + "/time");
         finite(time_rate, path + "/time_rate");
     }
-    template<class T> void gradient_fill(const T& value, const std::string& path) {
+    template<class T> void gradient_fill(const T& value, const Path& path) {
         if constexpr (std::is_same_v<T, LinearGradient>) {
             for (const auto& [point, name] : {std::pair{value.start, "/start"}, std::pair{value.end, "/end"}}) {
-                range(point.x, path + name + "/x", 0, 1, "a coordinate in [0, 1]");
-                range(point.y, path + name + "/y", 0, 1, "a coordinate in [0, 1]");
+                const Path at = path + name;
+                range(point.x, at + "/x", 0, 1, "a coordinate in [0, 1]");
+                range(point.y, at + "/y", 0, 1, "a coordinate in [0, 1]");
             }
             if (value.start == value.end)
                 error("degenerate_gradient", path + "/end", "Use distinct gradient endpoints.");
@@ -152,7 +192,7 @@ private:
             error("invalid_gradient_stops", path + "/stops",
                   "Supply at least two stops, or use the two-color shorthand.");
         for (std::size_t i = 0; i < value.stops.size(); ++i) {
-            const auto at = path + "/stops/" + std::to_string(i);
+            const Path at = path.at("/stops/", i);
             range(value.stops[i].offset, at + "/offset", 0, 1, "an offset in [0, 1]");
             color(value.stops[i].color, at + "/color");
             if (i && value.stops[i].offset < value.stops[i - 1].offset)

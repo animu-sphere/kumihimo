@@ -24,26 +24,24 @@ public:
         : input_(input), by_node_(input.tree->size(), no_layout_parent),
           paint_order_(paint_order(*input.tree, input.styles, *input.layout)) {
         const auto& boxes = input.layout->boxes;
-        disabled_.reserve(boxes.size());
-        pointer_events_.reserve(boxes.size());
+        disabled_.assign(boxes.size(), 0);
+        pointer_events_.assign(boxes.size(), 0);
+        scope_.assign(boxes.size(), 0);
         for (std::size_t i = 0; i < boxes.size(); ++i) {
             const auto& box = boxes[i];
             by_node_[box.node.index] = static_cast<std::uint32_t>(i);
-            disabled_.push_back(
-                std::get<bool>(*effective_property(*input.tree->get(box.node), property_names::disabled)) ||
-                tree_ancestor_disabled(*input.tree, *input.tree->get(box.node)) ||
-                (box.parent != no_layout_parent && disabled_[box.parent]));
-            // A drag preview never takes pointer input, so the targets under it stay reachable.
             const auto& node = *input.tree->get(box.node);
-            pointer_events_.push_back(std::get<bool>(*effective_property(node, property_names::pointer_events)) &&
-                                      !drag_preview(node) &&
-                                      (box.parent == no_layout_parent || pointer_events_[box.parent]));
-            if (modal(*input.tree->get(box.node)) && box.visible && !disabled_.back())
-                modal_ = static_cast<std::uint32_t>(i);
+            disabled_[i] = std::get<bool>(*effective_property(node, property_names::disabled)) ||
+                           tree_ancestor_disabled(*input.tree, node) ||
+                           (box.parent != no_layout_parent && disabled_[box.parent]);
+            // A drag preview never takes pointer input, so the targets under it stay reachable.
+            pointer_events_[i] = std::get<bool>(*effective_property(node, property_names::pointer_events)) &&
+                                 !drag_preview(node) && (box.parent == no_layout_parent || pointer_events_[box.parent]);
+            if (modal(node) && box.visible && !disabled_[i]) modal_ = static_cast<std::uint32_t>(i);
         }
         for (std::size_t i = 0; i < boxes.size(); ++i)
-            scope_.push_back(modal_ == no_layout_parent || i == modal_ ||
-                             (boxes[i].parent != no_layout_parent && scope_[boxes[i].parent]));
+            scope_[i] = modal_ == no_layout_parent || i == modal_ ||
+                        (boxes[i].parent != no_layout_parent && scope_[boxes[i].parent]);
     }
 
     std::optional<NodeHandle> hit(Point point) const {
@@ -103,9 +101,10 @@ public:
 private:
     const HitTestInput& input_;
     std::vector<std::uint32_t> by_node_;
-    std::vector<bool> disabled_;
-    std::vector<bool> pointer_events_;
-    std::vector<bool> scope_;
+    // One byte per box rather than std::vector<bool>, whose bit proxies are slow in unoptimized builds.
+    std::vector<unsigned char> disabled_;
+    std::vector<unsigned char> pointer_events_;
+    std::vector<unsigned char> scope_;
     std::vector<std::uint32_t> paint_order_;
     std::uint32_t modal_ = no_layout_parent;
 };

@@ -4,13 +4,13 @@ name: Integration
 # selection: Debug leaves out the extended checks
 # (cmake/testing/TestRegistration.cmake). Nightly (nightly.yml) and the release
 # workflow (release.yml) call this workflow with full Debug coverage.
-# Every run uses the Visual Studio generator unless dispatched with
-# generator: ninja, which builds the same suites and consumers with Ninja + MSVC
-# for comparison on the same revision. compiler_cache: sccache additionally
-# compiles a Ninja run through sccache with the GitHub Actions cache backend;
-# a new compiler_cache_namespace starts from an empty cache, so a first
-# dispatch in it measures a cold cache and a repeat a warm one. Only these
-# trusted runs (main pushes and dispatches) read or write the cache; the
+# Runs build with Ninja + MSVC unless called or dispatched with
+# generator: visual-studio, as Nightly is, which keeps the Visual Studio
+# generator checked. Main pushes, and dispatches with compiler_cache: sccache,
+# also compile through sccache with the GitHub Actions cache backend; Nightly
+# and the release workflow build without it. A new compiler_cache_namespace
+# starts from an empty cache, so a first dispatch in it measures a cold cache
+# and a repeat a warm one. Only these trusted runs read or write the cache; the
 # pull-request workflow never uses it.
 on:
   push:
@@ -21,7 +21,7 @@ on:
         description: Build parallelism for core and consumer builds
         type: choice
         options: ['2', '4', '8']
-        default: '2'
+        default: '4'
       test_parallelism:
         description: CTest workers for the suite jobs
         type: choice
@@ -39,8 +39,8 @@ on:
       generator:
         description: CMake generator for the suite and consumer builds
         type: choice
-        options: [visual-studio, ninja]
-        default: visual-studio
+        options: [ninja, visual-studio]
+        default: ninja
       compiler_cache:
         description: Compiler cache for Ninja builds (sccache needs generator ninja)
         type: choice
@@ -54,7 +54,7 @@ on:
     inputs:
       build_parallelism:
         type: string
-        default: '2'
+        default: '4'
       test_parallelism:
         type: string
         default: '4'
@@ -66,9 +66,9 @@ on:
         type: boolean
         default: false
       generator:
-        description: visual-studio or ninja (Ninja with MSVC)
+        description: ninja (Ninja with MSVC) or visual-studio
         type: string
-        default: visual-studio
+        default: ninja
       compiler_cache:
         description: none or sccache (with generator ninja)
         type: string
@@ -88,13 +88,14 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  BUILD_PARALLELISM: ${{ inputs.build_parallelism || '2' }}
+  BUILD_PARALLELISM: ${{ inputs.build_parallelism || '4' }}
   TEST_PARALLELISM: ${{ inputs.test_parallelism || '4' }}
   DEBUG_COVERAGE: ${{ inputs.debug_coverage || 'representative' }}
-  GENERATOR: ${{ inputs.generator || 'visual-studio' }}
-  COMPILER_CACHE: ${{ inputs.compiler_cache || 'none' }}
+  GENERATOR: ${{ inputs.generator || 'ninja' }}
+  # Main pushes have no inputs and use the cache; dispatches and callers choose.
+  COMPILER_CACHE: ${{ inputs.compiler_cache || 'sccache' }}
   # Read by sccache only; the setup step exports the cache service token.
-  SCCACHE_GHA_ENABLED: ${{ inputs.compiler_cache == 'sccache' && 'true' || 'false' }}
+  SCCACHE_GHA_ENABLED: ${{ (inputs.compiler_cache || 'sccache') == 'sccache' && 'true' || 'false' }}
   SCCACHE_GHA_VERSION: tessera-${{ inputs.compiler_cache_namespace || 'v1' }}
   # A cache server that cannot be reached falls back to compiling locally.
   SCCACHE_IGNORE_SERVER_IO_ERROR: '1'

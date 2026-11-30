@@ -1,5 +1,5 @@
 #include <tessera/text/text.hpp>
-#include "../detail/checks.hpp"
+#include "../detail/style_checks.hpp"
 #include "../ui/json_detail.hpp"
 #include <algorithm>
 #include <limits>
@@ -18,14 +18,17 @@ std::uint32_t decode(std::string_view text, std::size_t& i) {
 }
 }
 
-std::vector<Diagnostic> validate(const TextStyle& style, std::string_view base) {
-    std::vector<Diagnostic> errors;
-    detail::Checker check(errors);
-    const std::string path(base);
+void detail::check_text_style(const TextStyle& style, const Path& path, std::vector<Diagnostic>& errors) {
+    Checker check(errors);
     check.positive(style.size, path + "/size");
     if (style.line_height) check.positive(*style.line_height, path + "/line_height");
     if (style.weight < 1 || style.weight > 1000)
         check.error("out_of_range", path + "/weight", "Expected a font weight in [1, 1000].");
+}
+
+std::vector<Diagnostic> validate(const TextStyle& style, std::string_view path) {
+    std::vector<Diagnostic> errors;
+    detail::check_text_style(style, path, errors);
     return errors;
 }
 

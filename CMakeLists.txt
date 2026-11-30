@@ -30,3 +30,5 @@ endif()
 if(BUILD_TESTING AND TESSERA_BUILD_TESTING)
     include(cmake/TesseraTesting.cmake)
 endif()
+# Last, so it sees every target defined above.
+include(cmake/TesseraPrecompiledHeaders.cmake)
