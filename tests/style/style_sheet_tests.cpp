@@ -208,9 +208,8 @@ void test_custom_shapes() {
     kumihimo::ResolvedStyle combined;
     combined.background_custom_shape = blob;
     combined.background_procedural = kumihimo::ProceduralFill{"example.wave"};
-    check(
-        has(kumihimo::validate(combined, "/styles/0"), "unsupported_combination", "/styles/0/background_custom_shape"),
-        "A resolved custom shape must not be combined with a procedural fill");
+    check(kumihimo::validate(combined, "/styles/0").empty(),
+          "A resolved procedural fill may paint inside a custom shape");
 }
 
 void test_shadows() {

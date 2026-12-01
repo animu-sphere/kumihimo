@@ -254,10 +254,19 @@ void custom_shapes() {
     const auto rejected = kumihimo::build_paint_list(input);
     check(!rejected && has(rejected.diagnostics, "time_overflow", "/nodes/0/background_custom_shape/time"),
           "An evaluated shape time beyond float range must reject paint");
-    style.background_procedural = kumihimo::ProceduralFill{"example.wave"};
-    check(has(kumihimo::build_paint_list(f.input()).diagnostics, "unsupported_combination",
-              "/styles/0/background_custom_shape"),
-          "Paint must reject a custom shape combined with a procedural fill");
+    // A procedural fill paints inside the custom shape: one command carries both requests, each evaluated at
+    // host time, with the faded gradient as the fill's fallback and the built-in shape as the shape's.
+    style.background_procedural = kumihimo::ProceduralFill{"example.wave", {1.f}, .5f, .8f, .25f};
+    const auto shaped = fill_at(f, 2);
+    check(shaped.custom_shape && shaped.custom_shape->time == 5.5f && shaped.procedural &&
+              shaped.procedural->time == 1 && shaped.procedural->opacity == .4f && shaped.gradient &&
+              shaped.shape == kumihimo::FillShape::rectangle && shaped.corner_radius == 7 && f.layout == layout,
+          "A procedural fill must paint inside the custom shape in one command");
+    style.background_gradient.reset();
+    check(fill_at(f, 0).procedural && fill_at(f, 0).color.a == 0,
+          "A visible procedural fill inside a custom shape needs no visible fallback paint");
+    style.background_procedural->opacity = 0;
+    check(f.paint().commands.size() == 1, "A transparent shaped fill without fallback paint must not emit a fill");
 }
 
 void box_shadows() {

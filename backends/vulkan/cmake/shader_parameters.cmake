@@ -1,7 +1,8 @@
 # Writes a shader parameter manifest from slangc reflection JSON (script mode).
 #   cmake -DREFLECTION=<reflection.json> -DMANIFEST=<parameters.json> -DPROFILE=<fill-v1|sdf-v1>
-#         -DSOURCE=<module.slang> -P shader_parameters.cmake
-# The ABI macro declares `kumihimoParameterDeclaration` with the module's Parameters struct. Each field
+#         -DSOURCE=<module.slang> [-DDECLARATION=<uniform>] -P shader_parameters.cmake
+# The ABI macro declares `kumihimoParameterDeclaration` with the module's Parameters struct; a shaped fill
+# declares one uniform per source and names it with DECLARATION. Each field
 # must be a ProceduralNumber, ProceduralPoint or ProceduralColor, or for a procedural fill a
 # ProceduralTexture; the manifest lists their names and kinds in slot order, in the canonical JSON that
 # kumihimo::load_shader_parameters reads. A fill with one to three textures is written as fill-texture-v1.
@@ -10,6 +11,9 @@ foreach(variable IN ITEMS REFLECTION MANIFEST PROFILE SOURCE)
         message(FATAL_ERROR "shader_parameters.cmake requires -D${variable}=...")
     endif()
 endforeach()
+if(NOT DEFINED DECLARATION)
+    set(DECLARATION kumihimoParameterDeclaration)
+endif()
 file(READ "${REFLECTION}" reflection)
 string(JSON count ERROR_VARIABLE problem LENGTH "${reflection}" parameters)
 if(problem)
@@ -20,7 +24,7 @@ if(count GREATER 0)
     math(EXPR last "${count} - 1")
     foreach(i RANGE ${last})
         string(JSON name GET "${reflection}" parameters ${i} name)
-        if(name STREQUAL "kumihimoParameterDeclaration")
+        if(name STREQUAL "${DECLARATION}")
             string(JSON declaration GET "${reflection}" parameters ${i} type)
         endif()
     endforeach()

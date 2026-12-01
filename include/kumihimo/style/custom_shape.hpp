@@ -13,9 +13,10 @@ inline constexpr std::size_t max_custom_shape_parameters = 16;
 // background shape. `shader` is a logical identity with the same rules as ProceduralFill::shader;
 // backends own compilation and pipelines. The shader returns a signed distance in local logical
 // units: zero or negative is inside. Coverage stays within the fill box and uses its hard or
-// opt-in 4x4 sampling, painted with the fill's color or gradient. A backend without the shader
-// draws the built-in `shape` and `corner_radius` instead, as the declared fallback. Parameters
-// use ProceduralFill's typed slots; `time` and `time_rate` follow ProceduralFill's host-time rules.
+// opt-in 4x4 sampling, painted with the fill's color or gradient, or with a ProceduralFill requested
+// alongside it. A backend without the shader draws the built-in `shape` and `corner_radius` instead,
+// as the declared fallback. Parameters use ProceduralFill's typed slots other than textures; `time`
+// and `time_rate` follow ProceduralFill's host-time rules.
 struct CustomShape {
     std::string shader;
     std::vector<ProceduralValue> parameters;

@@ -44,8 +44,8 @@ struct DrawRect {
     // backend lacks that shader, color/gradient is the declared fallback (alpha 0 omits the fill).
     std::optional<ProceduralFill> procedural;
     // Replaces the built-in shape's coverage with a backend-registered signed-distance shader; when
-    // the backend lacks it, `shape`/`corner_radius` is the declared fallback. Profile sdf-v1 paints
-    // it with color or gradient only, so it cannot be combined with `procedural`.
+    // the backend lacks it, `shape`/`corner_radius` is the declared fallback. It paints color or
+    // gradient, or with `procedural` that fill, each part falling back on its own.
     std::optional<CustomShape> custom_shape;
     bool operator==(const DrawRect&) const = default;
 };

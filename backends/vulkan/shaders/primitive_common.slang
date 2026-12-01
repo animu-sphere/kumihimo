@@ -1,3 +1,4 @@
+#pragma once
 struct Primitive {
     float4 transform0; // a, c, tx, device scale
     float4 transform1; // b, d, ty, fill flags (1 ellipse, 2 smooth)
@@ -5,7 +6,7 @@ struct Primitive {
     float4 color; // Linear RGB, straight alpha.
     float4 widths; // Border edges, bitmap rows, gradient color/stops, stroke width/dash/gap/phase, or procedural parameter base/count/time/opacity.
     float4 source; // Image crop, bitmap rows, gradient, shadow parameters, or stroke coverage fringe.
-    float4 params; // radius or custom-shape paint, mode (0 fill, 1 border, 2 image, 3 placeholder, 4 premultiplied image, 5/6 linear, 7/8 radial, 9 outer/10 inset shadow, 11 stroke, 12 procedural, 13 custom shape), framebuffer width, height
+    float4 params; // radius, custom-shape paint or shaped-fill shape slot, mode (0 fill, 1 border, 2 image, 3 placeholder, 4 premultiplied image, 5/6 linear, 7/8 radial, 9 outer/10 inset shadow, 11 stroke, 12 procedural, 13 custom shape, 14 shaped fill), framebuffer width, height
 };
 [[vk::push_constant]] ConstantBuffer<Primitive> primitive;
 // Frame fill data: each gradient stop record is two slots (premultiplied linear-light color, then

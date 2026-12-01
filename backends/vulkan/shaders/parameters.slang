@@ -4,6 +4,7 @@
 // kumihimo_add_procedural_fill/kumihimo_add_custom_shape reflect the struct's field names and types
 // into a parameter manifest that the host registers with the artifact, so the declaration has
 // one source. Fields of other types, arrays, nested structs or more than 16 fields fail the build.
+#pragma once
 #include "primitive_common.slang"
 
 // Each slot type is one float4 slot of the request's typed values.

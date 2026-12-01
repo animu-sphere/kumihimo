@@ -9,7 +9,9 @@
 // grid; samples outside the half-open box [0, size) are never covered. Coverage reads only the sign,
 // so an inexact distance (a bound or estimate) changes nothing as long as the sign is right.
 // Paint: the command's solid color or gradient at the pixel center, as for built-in fills; coverage
-// scales alpha once before the ordinary source-over blend.
+// scales alpha once before the ordinary source-over blend. A shaped fill (shaped_fill.slang) paints the
+// same coverage with a procedural fill instead.
+#pragma once
 #include "parameters.slang"
 
 struct ShapeInput {
@@ -30,9 +32,9 @@ bool shapeCovers<S : ICustomShape>(inout ShapeInput input, S.Parameters paramete
     return S.signedDistance(input, parameters) <= 0;
 }
 
-float4 shapeFragment<S : ICustomShape>(VertexOutput vertex) {
-    // Slot widths.z holds (time, parameter count); the parameters follow it.
-    uint base = uint(vertex.widths.z);
+// Coverage of shape S at this pixel from the hard pixel center or the 4x4 grid. Slot `base` holds
+// (time, parameter count); the parameters follow it.
+float shapeCoverage<S : ICustomShape>(VertexOutput vertex, uint base) {
     float4 header = kumihimoFillData[base];
     ShapeInput input;
     input.position = float2(0);
@@ -49,6 +51,12 @@ float4 shapeFragment<S : ICustomShape>(VertexOutput vertex) {
     } else {
         coverage = shapeCovers<S>(input, parameters, pixelLocal(vertex, float2(0, 0))) ? 1 : 0;
     }
+    return coverage;
+}
+
+float4 shapeFragment<S : ICustomShape>(VertexOutput vertex) {
+    // Slot widths.z holds the shape's (time, parameter count) slot.
+    float coverage = shapeCoverage<S>(vertex, uint(vertex.widths.z));
     if (coverage == 0) discard;
     // params.x: 0 solid color, 1 linear or 2 radial gradient stops at widths.xy.
     float4 color = vertex.color;
@@ -61,8 +69,11 @@ float4 shapeFragment<S : ICustomShape>(VertexOutput vertex) {
     return float4(color.rgb, color.a * coverage);
 }
 
+// shaped_fill.slang defines this macro first, so that it names the shape type instead.
+#ifndef KUMIHIMO_CUSTOM_SHAPE
 #define KUMIHIMO_CUSTOM_SHAPE(SHAPE)                                                                    \
     KUMIHIMO_PARAMETER_DECLARATION(SHAPE.Parameters)                                                    \
     [shader("fragment")] float4 shapeMain(VertexOutput input) : SV_Target {                            \
         return shapeFragment<SHAPE>(input);                                                            \
     }
+#endif

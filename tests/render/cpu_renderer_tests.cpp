@@ -248,10 +248,18 @@ void custom_shape_fallbacks() {
     check(renderer.submit({1, {8, 8}, 1}, {{requested, plain, requested}}).empty() &&
               renderer.custom_shape_fallbacks() == 2 && renderer.procedural_fallbacks() == 0,
           "Every custom shape request must be reported as a CPU fallback");
-    requested.procedural = ProceduralFill{"example.wave"};
-    check(has(renderer.submit({2, {8, 8}, 1}, {{requested}}), "unsupported_combination", "/commands/0/custom_shape") &&
-              renderer.custom_shape_fallbacks() == 2,
-          "Rejected submissions must keep the last successful fallback count");
+    // A procedural fill inside a custom shape: both requests fall back, the declared gradient in the built-in shape.
+    requested.procedural = ProceduralFill{"example.wave", {ImageHandle{7}}};
+    check(capture(frames, {{requested}}) == capture(frames, {{plain}}),
+          "A shaped fill must fall back to the declared paint in the built-in shape without its textures");
+    check(renderer.submit({2, {8, 8}, 1}, {{requested}}).empty() && renderer.custom_shape_fallbacks() == 1 &&
+              renderer.procedural_fallbacks() == 1,
+          "Both requests of a shaped fill must be reported as CPU fallbacks");
+    requested.custom_shape->shader = "bad id";
+    check(
+        has(renderer.submit({3, {8, 8}, 1}, {{requested}}), "invalid_identifier", "/commands/0/custom_shape/shader") &&
+            renderer.custom_shape_fallbacks() == 1,
+        "Rejected submissions must keep the last successful fallback count");
 }
 
 void linear_gradients() {
