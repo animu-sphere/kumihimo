@@ -4,7 +4,7 @@
 # Inspector's case table disagree, so no case can drop out of CTest unnoticed.
 set(KUMIHIMO_INSPECTOR_SMOKE_CASES transition sections items-grid help notes placement toolbar menu-bar scale position
     scrub history label reorder color-drop multiple-selection search check notice status-bar breadcrumb palette
-    dock visibility shadows purpose material color appearance gradient-card analytic-fill shadow-card stacking
+    dock visibility shadows purpose material texture color appearance gradient-card analytic-fill shadow-card stacking
     inset-name outline edit-rejection composition clipboard cut workflow)
 kumihimo_add_check(inspector_hierarchy_smoke_cases kumihimo_inspector_hierarchy smoke inspector
     --smoke-cases ${KUMIHIMO_INSPECTOR_SMOKE_CASES})
@@ -28,7 +28,7 @@ kumihimo_mark_extended_checks(${KUMIHIMO_INSPECTOR_EXTENDED_SMOKE_CASES})
 # semantic diff from a single run. inspector_hierarchy_snapshot_scenarios fails
 # when this list and the Inspector's scenario table disagree.
 set(KUMIHIMO_INSPECTOR_SCENARIOS initial edit-name ime multi-select search palette menu-bar submenu display items-grid
-    material row-drag color-drag dock-drag docked tabbed check-collecting check check-done notices narrow)
+    material texture row-drag color-drag dock-drag docked tabbed check-collecting check check-done notices narrow)
 kumihimo_add_check(inspector_hierarchy_snapshot_scenarios kumihimo_inspector_hierarchy smoke inspector
     --snapshot-scenarios ${KUMIHIMO_INSPECTOR_SCENARIOS})
 foreach(scenario IN LISTS KUMIHIMO_INSPECTOR_SCENARIOS)

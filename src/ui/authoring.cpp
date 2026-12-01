@@ -853,6 +853,58 @@ Element SearchBox(Value<std::string> label, Value<TextEditState> query, std::str
     return Element(std::move(data));
 }
 
+Element FilePathInput(Value<std::string> label, Value<TextEditState> path, FilePathInputActions actions,
+                      FilePathInputProps props) {
+    auto data = std::make_shared<detail::ElementData>();
+    const auto prefix = props.node.id.value_or("");
+    const auto source = props.node.source;
+    if (prefix.empty())
+        data->diagnostics.push_back(
+            {"file_path_input_id", Severity::error, {}, "Give the FilePathInput a stable nonempty author ID."});
+    // The label names the group and the field without taking space, as for a SearchBox.
+    data->children.push_back(
+        Text(std::move(label), {.id = prefix + "-label", .style = {.display = Display::none}, .source = source}));
+    auto field = edit_owner("text_input", "FilePathInput path", path, std::move(actions.edit),
+                            {.id = prefix + "-path",
+                             .style = {.direction = FlexDirection::row,
+                                       .align = Align::center,
+                                       .overflow = Overflow::clip,
+                                       .grow = 1.f,
+                                       .shrink = 1.f},
+                             .source = source},
+                            false);
+    field->props.classes = props.part_classes;
+    field->properties["labelled_by"] = NodeReference{prefix + "-label"};
+    field->children.push_back(
+        Element(edit_part_text(path, detail::ElementData::EditPart::value, prefix + "-path-value", source)));
+    if (!props.placeholder.empty()) {
+        auto hint = std::make_shared<detail::ElementData>();
+        hint->kind = NodeKind::text;
+        hint->props = {.id = prefix + "-placeholder", .style = {.color = Color{.5f, .55f, .62f, 1}}, .source = source};
+        hint->text = Value<std::string>(std::move(props.placeholder));
+        field->children.push_back(detail::Lowerer::presence_part(std::move(hint), path, true));
+    }
+    auto browse = Button(std::move(props.browse_label), std::move(actions.browse),
+                         {.node = {.id = prefix + "-browse",
+                                   .classes = std::move(props.part_classes),
+                                   .style = {.shrink = 0.f},
+                                   .source = source}});
+    data->children.push_back(
+        Row({Element(std::move(field)), std::move(browse)},
+            {.id = prefix + "-row", .style = {.align = Align::center, .gap = 4.f}, .source = source}));
+    if (!props.status.empty())
+        data->children.push_back(Text(std::move(props.status), {.id = prefix + "-status", .source = source}));
+    data->props = std::move(props.node);
+    auto& style = data->props.style;
+    style.direction = FlexDirection::column;
+    if (!style.gap) style.gap = 2.f;
+    // The browse button and the path field inherit the group's disabled state.
+    data->disabled = std::move(props.disabled);
+    data->properties["collection_role"] = std::string("group");
+    data->properties["labelled_by"] = NodeReference{prefix + "-label"};
+    return Element(std::move(data));
+}
+
 Element VectorInput(Value<std::string> label, std::vector<VectorComponent> components, VectorInputProps props) {
     auto data = std::make_shared<detail::ElementData>();
     const auto prefix = props.node.id.value_or("");
@@ -1432,6 +1484,68 @@ bool search_matches(std::string_view query, std::string_view text) {
         if (i == query.size()) return true;
     }
     return false;
+}
+
+namespace {
+bool valid_extension(std::string_view extension) {
+    return !extension.empty() && std::none_of(extension.begin(), extension.end(), [](char c) {
+        const auto byte = static_cast<unsigned char>(c);
+        return byte < 0x20 || byte == 0x7f || c == '.' || c == '/' || c == '\\' || c == '*' || c == '?';
+    });
+}
+bool equal_ascii(std::string_view a, std::string_view b) {
+    return a.size() == b.size() &&
+           std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) { return fold_ascii(x) == fold_ascii(y); });
+}
+} // namespace
+
+std::vector<Diagnostic> check_file_dialog_options(const FileDialogOptions& options) {
+    std::vector<Diagnostic> diagnostics;
+    const auto error = [&](const char* code, std::string path, const char* message) {
+        diagnostics.push_back({code, Severity::error, std::move(path), message});
+    };
+    if (options.mode == FileDialogMode::choose_folder && !options.filters.empty())
+        error("file_dialog_folder_filters", "/filters", "A folder chooser takes no file type filters.");
+    for (std::size_t i = 0; i < options.filters.size(); ++i) {
+        const auto& filter = options.filters[i];
+        const auto path = "/filters/" + std::to_string(i);
+        if (filter.label.empty()) error("file_dialog_filter", path + "/label", "Give every file type filter a label.");
+        for (std::size_t e = 0; e < filter.extensions.size(); ++e)
+            if (!valid_extension(filter.extensions[e]))
+                error("file_dialog_extension", path + "/extensions/" + std::to_string(e),
+                      "Give extensions without the leading dot, separators, wildcards or control bytes, such as "
+                      "\"png\".");
+    }
+    return diagnostics;
+}
+
+FileDialogRequest file_dialog_request(const TextEditState& path, FileDialogOptions options) {
+    return {std::move(options), path.text, path.owner, path.revision};
+}
+
+Result<TextEditState> apply_file_dialog_choice(const TextEditState& path, const FileDialogRequest& request,
+                                               std::string chosen) {
+    if (path.owner != request.owner || path.revision != request.revision || path.composition)
+        return {std::nullopt,
+                {{"file_dialog_stale", Severity::error, "/path", "The path changed while the chooser was open."}}};
+    if (chosen.find('\0') != std::string::npos)
+        return {std::nullopt, {{"file_dialog_nul", Severity::error, "/chosen", "A chosen path has no NUL byte."}}};
+    auto replaced = make_text_edit_state(path.owner, std::move(chosen));
+    if (replaced) replaced.value->revision = path.revision + 1;
+    return replaced;
+}
+
+bool file_type_accepts(std::span<const FileTypeFilter> filters, std::string_view path) {
+    if (filters.empty()) return true;
+    const auto separator = path.find_last_of("/\\");
+    const auto name = separator == std::string_view::npos ? path : path.substr(separator + 1);
+    const auto dot = name.rfind('.');
+    const auto extension = dot == std::string_view::npos ? std::string_view{} : name.substr(dot + 1);
+    return std::any_of(filters.begin(), filters.end(), [&](const FileTypeFilter& filter) {
+        return filter.extensions.empty() ||
+               std::any_of(filter.extensions.begin(), filter.extensions.end(),
+                           [&](const std::string& accepted) { return equal_ascii(accepted, extension); });
+    });
 }
 
 std::vector<ListItem> filter_items(std::vector<ListItem> items, std::string_view query) {

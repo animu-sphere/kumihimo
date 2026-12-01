@@ -38,6 +38,7 @@
 #ifdef _WIN32
 #include "../settings-starter/native_win32.hpp"
 #include "clipboard_win32.hpp"
+#include "file_dialog_win32.hpp"
 #endif
 
 using namespace kumihimo;
@@ -67,6 +68,7 @@ constexpr std::uint64_t notes_owner_base = 3000;
 constexpr std::uint64_t search_owner = 4000;
 constexpr std::uint64_t palette_owner = 5000;
 constexpr std::uint64_t material_owner = 6000;
+constexpr std::uint64_t texture_owner_base = 7000;
 constexpr float search_height = 32; // The Hierarchy search box above the tree.
 constexpr float search_gap = 8;
 constexpr ui::SplitPaneLimits pane_limits{140, 320, 8};
@@ -197,7 +199,18 @@ const ui::PropertySchema item_schema = take(ui::PropertySchema::create(
                   {"plastic", "Plastic"},
                   {"rubber", "Rubber"},
                   {"wood", "Wood"}},
-      .reset = std::string("none")}}));
+      .reset = std::string("none")},
+     // An image file path, typed or chosen through the host's file chooser. Kumihimo opens no chooser and
+     // reads no file; the host checks the path and shows what it found below the field.
+     {.id = "texture",
+      .caption = "Texture",
+      .section = "display",
+      .editor = ui::PropertyEditor::file_path,
+      .command = "item.texture",
+      .file = {ui::FileDialogMode::open_file,
+               "Choose texture",
+               {{"Images", {"png", "jpg", "jpeg", "tga", "exr", "hdr"}}}},
+      .reset = std::string()}}));
 const ui::ReflectedProperty& reflected(std::string_view id) {
     const auto* property = item_schema.find(id);
     require(property != nullptr, "Inspector property is not reflected");
@@ -213,6 +226,9 @@ const std::string& material_label(std::string_view key) {
     return found->label;
 }
 const std::span<const ui::PropertySection> sections = item_schema.sections();
+// The files a window-free run finds at texture paths; the Windows host checks its disk instead.
+const std::set<std::string, std::less<>> fixture_files{"textures/brick.png", "textures/marble.jpg",
+                                                       "textures/wood.png"};
 template<class T> const T& reset_value(std::string_view id) { return std::get<T>(*reflected(id).reset); }
 // Collapsible help topics below the property card, each with its own `help.<key>` toggle.
 struct HelpTopic {
@@ -239,25 +255,27 @@ struct Item {
     std::string purpose = "default";
     HsvColor color = default_color; // Accepted HSV, keeping its hue while gray.
     std::string material = "none";
-    TextEditState notes; // Multiple-line documentation; like the name, Reset keeps it.
+    TextEditState notes;   // Multiple-line documentation; like the name, Reset keeps it.
+    TextEditState texture; // An image file path; Reset empties it.
     bool operator==(const Item&) const = default;
 };
-// Host-edited strings: the shown item's single-line display name and multiple-line notes, and the
-// Hierarchy search, command palette and Material queries, which are view state shared by every item. Each has
-// its own editor ID, command and feedback subject; all share copy/paste and IME routing.
-enum class TextField : std::uint8_t { name, notes, search, palette, material };
-constexpr std::array all_text_fields{TextField::name, TextField::notes, TextField::search, TextField::palette,
-                                     TextField::material};
+// Host-edited strings: the shown item's single-line display name, multiple-line notes and texture path, and
+// the Hierarchy search, command palette and Material queries, which are view state shared by every item. Each
+// has its own editor ID, command and feedback subject; all share copy/paste and IME routing.
+enum class TextField : std::uint8_t { name, notes, search, palette, material, texture };
+constexpr std::array all_text_fields{TextField::name,    TextField::notes,    TextField::search,
+                                     TextField::palette, TextField::material, TextField::texture};
 struct TextFieldInfo {
     const char* id;
     const char* command;
     const char* subject; // Feedback label.
 };
-constexpr std::array<TextFieldInfo, 5> text_fields{{{"name", "item.name", "Name"},
+constexpr std::array<TextFieldInfo, 6> text_fields{{{"name", "item.name", "Name"},
                                                     {"notes", "item.notes", "Notes"},
                                                     {"search", "hierarchy.search", "Search"},
                                                     {"palette-search", "palette.search", "Command search"},
-                                                    {"material", "material.search", "Material search"}}};
+                                                    {"material", "material.search", "Material search"},
+                                                    {"texture-path", "item.texture", "Texture"}}};
 const TextFieldInfo& info(TextField field) { return text_fields[static_cast<std::size_t>(field)]; }
 std::optional<TextField> text_command(std::string_view command) {
     for (const auto field : all_text_fields)
@@ -308,7 +326,8 @@ ui::PropertyObservations observe(const Item& item) {
             {"shadows", item.shadows},
             {"purpose", item.purpose},
             {"display-color", item.color},
-            {"material", item.material}};
+            {"material", item.material},
+            {"texture", item.texture}};
 }
 // True when Reset would change a property; the display name and notes have no reset value.
 bool modified(const Item& item) { return ui::modified(item_schema, observe(item)); }
@@ -320,7 +339,7 @@ struct TextData {
 };
 struct ItemData {
     std::string id;
-    TextData name, notes;
+    TextData name, notes, texture;
     bool enabled = true;
     int amount = 50;
     double scale = 1;
@@ -337,6 +356,7 @@ Document document(const std::vector<Item>& items) {
         result.push_back({item.id,
                           {item.name.text, item.name.anchor, item.name.caret},
                           {item.notes.text, item.notes.anchor, item.notes.caret},
+                          {item.texture.text, item.texture.anchor, item.texture.caret},
                           item.enabled,
                           item.amount,
                           item.scale,
@@ -349,9 +369,10 @@ Document document(const std::vector<Item>& items) {
     return result;
 }
 bool same_content(const ItemData& a, const ItemData& b) {
-    return a.id == b.id && a.name.text == b.name.text && a.notes.text == b.notes.text && a.enabled == b.enabled &&
-           a.amount == b.amount && a.scale == b.scale && a.position == b.position && a.visibility == b.visibility &&
-           a.purpose == b.purpose && a.shadows == b.shadows && a.color == b.color && a.material == b.material;
+    return a.id == b.id && a.name.text == b.name.text && a.notes.text == b.notes.text &&
+           a.texture.text == b.texture.text && a.enabled == b.enabled && a.amount == b.amount && a.scale == b.scale &&
+           a.position == b.position && a.visibility == b.visibility && a.purpose == b.purpose &&
+           a.shadows == b.shadows && a.color == b.color && a.material == b.material;
 }
 bool same_content(const Document& a, const Document& b) {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(),
@@ -525,6 +546,9 @@ struct State {
     // list, which shows the matching materials. Choosing one stores it on the shown item.
     TextEditState material_query;
     std::optional<std::string> material_active; // The highlighted material; absent means the first enabled match.
+    // What the host found at the shown item's texture path, shown below the field; empty when it is fine.
+    // View state the host recomputes before every presentation, so it is never recorded in history.
+    std::string texture_status;
     // The running or finished item check whose progress or results show below the Hierarchy; view state,
     // so it is never recorded in history.
     std::optional<ItemCheck> check;
@@ -567,6 +591,7 @@ template<class S> auto& text_field(S& state, TextField field) {
            : field == TextField::palette  ? state.palette_query
            : field == TextField::material ? state.material_query
            : field == TextField::name     ? state.item().name
+           : field == TextField::texture  ? state.item().texture
                                           : state.item().notes;
 }
 // Whether the committed query filters the Hierarchy; an open preedit does not filter until committed.
@@ -653,6 +678,7 @@ State initial_state() {
                            : state.items[i].id == "scene" ? "Root of the example stage."
                                                           : "";
         state.items[i].notes = take(make_text_edit_state(notes_owner_base + i, notes, TextLines::multiple));
+        state.items[i].texture = take(make_text_edit_state(texture_owner_base + i, ""));
     }
     state.search = take(make_text_edit_state(search_owner, ""));
     state.palette_query = take(make_text_edit_state(palette_owner, ""));
@@ -740,6 +766,7 @@ void restore(State& state, const Document& target) {
         auto item = std::move(*found);
         restore_text(item.name, data.name);
         restore_text(item.notes, data.notes);
+        restore_text(item.texture, data.texture);
         item.enabled = data.enabled;
         item.amount = data.amount;
         for (std::size_t i = 0; i < number_fields.size(); ++i) {
@@ -863,6 +890,8 @@ const std::map<std::string, CommandText, std::less<>> command_texts{
     {"palette.search", {"Search commands", "View", "Edit the command palette's query."}},
     {"material.search", {"Search materials", "Material", "Edit the Material field's query."}},
     {"material.toggle", {"Open or close materials", "Material", "Show or hide the Material list."}},
+    {"item.texture", {"Edit texture path", "Texture", "Edit the shown item's texture path."}},
+    {"item.texture.browse", {"Choose texture file", "Texture", "Open a file chooser for the shown item's texture."}},
     {"check.start",
      {"Check items", "Hierarchy", "Check every item for likely mistakes, showing progress below the Hierarchy."}},
     {"check.cancel", {"Cancel item check", "Hierarchy", "Stop the running item check."}},
@@ -877,6 +906,7 @@ const std::vector<PaletteCommand> palette_commands{
     {"item.enabled"},
     {"item.shadows"},
     {"item.reset"},
+    {"item.texture.browse"},
     {"hierarchy.select_all", "Ctrl+A"},
     {"hierarchy.clear_search"},
     {"scene.toggle"},
@@ -920,6 +950,13 @@ CommandRegistry command_registry(const ValidationContext& context) {
                            .label = "Copy display color",
                            .parameters = {{.name = "item", .type = CommandParameterType::object_id},
                                           {.name = "from", .type = CommandParameterType::object_id}}});
+    // Node-free typed command: set an item's texture path, as the file chooser's answer does.
+    descriptors.push_back({.id = "item.texture.choose",
+                           .label = "Set texture file",
+                           .description = "Set an item's texture path, as the file chooser does.",
+                           .category = "Texture",
+                           .parameters = {{.name = "item", .type = CommandParameterType::object_id},
+                                          {.name = "path", .type = CommandParameterType::string}}});
     // Node-free typed drop command: move a panel onto a stack's tabs or beside it, as a tab drop does.
     std::vector<std::string> panel_keys;
     for (const auto& [key, title] : panel_titles) panel_keys.push_back(key);
@@ -941,6 +978,7 @@ CommandStates command_states(const ValidationContext& context) {
     for (const auto& action : context.actions) states.emplace(action, CommandState{true});
     states.emplace("item.move", CommandState{true});
     states.emplace("item.color", CommandState{true});
+    states.emplace("item.texture.choose", CommandState{true});
     states.emplace("palette.open", CommandState{true});
     states.emplace("dock.move", CommandState{true});
     return states;
@@ -1250,6 +1288,8 @@ StyleSheet appearance(const State& state) {
                 {StyleSelector::of_id(toggle, {.focus = true}), {.outline = Outline{1.5f, 0.f, {.2f, .4f, .85f, 1}}}});
         }
     }
+    sheet.rules.push_back(
+        {StyleSelector::of_id("texture-status"), {.text = {.size = 12.f}, .color = Color{.7f, .2f, .16f, 1}}});
     for (const auto* arrow : {"purpose-arrow", "material-arrow"})
         sheet.rules.push_back({StyleSelector::of_id(arrow), {.color = Color{.32f, .4f, .54f, 1}}});
     // The Display color panel controls carry the shared solid focus outline; their fills stay unchanged.
@@ -1466,23 +1506,24 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
                       : state.menu == OpenMenu::material ? std::optional<std::string>("material")
                                                          : std::nullopt;
     // Popup layers are composed under the root, after the item menus.
-    auto fields =
-        show_items ? ui::PropertyFieldParts{}
-                   : take(ui::PropertyFields(
-                         item_schema, observe(item),
-                         {.section = state.section,
-                          .control_classes = {"control"},
-                          .popup = {.classes = {"popup"}},
-                          .open = open,
-                          .queries = {{"material", state.material_query}},
-                          .active = state.material_active,
-                          .hint_classes = {"muted"},
-                          .captions = std::move(captions),
-                          // The Slider track spans the control column; Visibility choices
-                          // share a line when the column allows and wrap in narrow panes.
-                          .styles = {{"amount", {.padding = Edges{6, 0, 6, 0}}},
-                                     {"visibility",
-                                      {.direction = FlexDirection::row, .flex_wrap = FlexWrap::wrap, .gap = 4.f}}}}));
+    auto fields = show_items
+                      ? ui::PropertyFieldParts{}
+                      : take(ui::PropertyFields(
+                            item_schema, observe(item),
+                            {.section = state.section,
+                             .control_classes = {"control"},
+                             .popup = {.classes = {"popup"}},
+                             .open = open,
+                             .queries = {{"material", state.material_query}},
+                             .active = state.material_active,
+                             .hint_classes = {"muted"},
+                             .captions = std::move(captions),
+                             // The Slider track spans the control column; Visibility choices
+                             // share a line when the column allows and wrap in narrow panes.
+                             .styles = {{"amount", {.padding = Edges{6, 0, 6, 0}}},
+                                        {"visibility",
+                                         {.direction = FlexDirection::row, .flex_wrap = FlexWrap::wrap, .gap = 4.f}}},
+                             .statuses = {{"texture", state.texture_status}}}));
     std::vector<ui::TabOption> tabs;
     for (const auto& [key, label] : sections) tabs.push_back({key, label, "section." + key});
     tabs.push_back({"items", "Items", "section.items"});
@@ -1955,6 +1996,61 @@ public:
     std::function<Result<std::string>()> clipboard_read;
     std::function<std::vector<Diagnostic>(std::string_view)> clipboard_write;
     std::vector<Diagnostic> clipboard_diagnostics;
+    // The host's file chooser: the chosen path, nullopt when the person cancels, or diagnostics when it
+    // cannot open. Kumihimo only describes the request; the host opens its platform chooser.
+    std::function<Result<std::optional<std::string>>(const ui::FileDialogRequest&)> file_dialog;
+    // Whether a texture path names an existing file. Window-free runs answer from fixture_files.
+    std::function<bool(std::string_view)> file_exists = [](std::string_view path) {
+        return fixture_files.contains(path);
+    };
+    // A chooser a browse command requested, until the host opens it: the item, the request and the source of
+    // the browse command, which its answer reuses.
+    struct Browse {
+        std::string item;
+        ui::FileDialogRequest request;
+        CommandSource source = CommandSource::pointer;
+    };
+    std::optional<Browse> browse;
+    // Opens the requested chooser, after dispatch returned and outside core traversal, and applies its answer.
+    void open_file_dialog() {
+        if (!browse) return;
+        const auto pending = std::move(*browse);
+        browse.reset();
+        if (!file_dialog)
+            return report(
+                "Choose texture", pending.item,
+                {{"file_dialog_unavailable", Severity::error, "/file_dialog", "No file chooser is connected."}});
+        complete_file_dialog(pending, file_dialog(pending.request));
+    }
+    // Applies a chooser's answer. A cancelled chooser changes nothing. A chosen path replaces the texture only
+    // while it is still the path the chooser started from; it runs item.texture.choose, so it is one ordinary
+    // edit with its own history entry.
+    void complete_file_dialog(const Browse& pending, Result<std::optional<std::string>> answer) {
+        if (!answer) return report("Choose texture", pending.item, answer.diagnostics);
+        if (!*answer.value) return;
+        const auto item = std::find_if(state.items.begin(), state.items.end(),
+                                       [&](const Item& item) { return item.id == pending.item; });
+        auto chosen = item == state.items.end()
+                          ? Result<TextEditState>{std::nullopt,
+                                                  {{"file_dialog_stale", Severity::error, "/path",
+                                                    "The item was removed while the chooser was open."}}}
+                          : ui::apply_file_dialog_choice(item->texture, pending.request, **answer.value);
+        if (!chosen) return report("Choose texture", pending.item, chosen.diagnostics);
+        const CommandArguments arguments{{"item", CommandObjectId{pending.item}}, {"path", chosen.value->text}};
+        const auto outcome = run(take(view.commands.resolve(
+            {view.commands.generation(), "item.texture.choose", arguments, pending.source, ++sequence})));
+        report("Choose texture", pending.item, outcome.diagnostics);
+    }
+    // What the host finds at the shown item's texture path, before every presentation: a lexical type check,
+    // then whether the file exists.
+    void present_texture(State& candidate) const {
+        const auto& path = candidate.item().texture.text;
+        candidate.texture_status = path.empty() ? std::string()
+                                   : !ui::file_type_accepts(reflected("texture").file.filters, path)
+                                       ? "Not an image file."
+                                   : file_exists && !file_exists(path) ? "File not found."
+                                                                       : std::string();
+    }
     std::vector<Diagnostic> edit_diagnostics;
     // Host feedback must not depend on successfully laying out the rejected edit.
     std::string feedback;
@@ -2132,7 +2228,25 @@ public:
                 item.purpose = reset_value<std::string>("purpose");
                 item.color = reset_value<HsvColor>("display-color");
                 item.material = reset_value<std::string>("material");
+                if (item.texture.text != reset_value<std::string>("texture")) clear_text(item.texture);
             }
+        } else if (command == "item.texture.browse") {
+            // Changes nothing: run() records the chooser request once this generation is published, and the
+            // host opens its chooser after dispatch returns.
+        } else if (command == "item.texture.choose") {
+            // The chooser's answer, or an agent's path: the named item takes it under a new revision.
+            const auto& arguments = invocation.arguments;
+            const auto& id = std::get<CommandObjectId>(arguments.at("item")).value;
+            const auto item = std::find_if(candidate.items.begin(), candidate.items.end(),
+                                           [&](const Item& item) { return item.id == id; });
+            if (item == candidate.items.end())
+                return {CommandOutcomeStatus::error,
+                        {},
+                        {{"item_texture", Severity::error, "/arguments/item", "Name an existing item."}}};
+            auto chosen = ui::apply_file_dialog_choice(item->texture, ui::file_dialog_request(item->texture, {}),
+                                                       std::get<std::string>(arguments.at("path")));
+            if (!chosen) return {CommandOutcomeStatus::error, {}, std::move(chosen.diagnostics)};
+            item->texture = std::move(*chosen.value);
         } else if (command == "item.move") {
             // Arguments are validated against the descriptor and the published item IDs.
             const auto& arguments = invocation.arguments;
@@ -2305,6 +2419,12 @@ public:
         // Behind the open palette the name editor cannot take focus; run() focuses it once the palette closes.
         if (const auto name = view.tree->find("name"); command == "item.rename" && name && !from_palette)
             (void)take(candidate_focus.focus(view.hit(), *name));
+        // A chosen Purpose closes its list and returns focus to the trigger. Focus it before staging, so the reveal
+        // keeps the trigger in view instead of whatever focus recovery would pick after the list's options.
+        if (const auto trigger = view.tree->find("purpose"); trigger && command.starts_with("purpose.") &&
+                                                             command != "purpose.toggle" &&
+                                                             state.menu == OpenMenu::purpose)
+            (void)take(candidate_focus.focus(view.hit(), *trigger));
         auto prepared = stage(candidate, viewport, offsets, candidate_focus, true);
         if (prepared && prepare_paint) {
             auto diagnostics = prepare_paint(prepared.value->paint);
@@ -2360,6 +2480,13 @@ public:
         return run(
             take(view.commands.resolve({view.commands.generation(), "item.color", arguments, source, ++sequence})));
     }
+    // Requests the typed item.texture.choose command, as an agent or the chooser's answer does.
+    CommandOutcome choose_texture(std::string_view item, std::string path,
+                                  CommandSource source = CommandSource::agent) {
+        const CommandArguments arguments{{"item", CommandObjectId{std::string(item)}}, {"path", std::move(path)}};
+        return run(take(
+            view.commands.resolve({view.commands.generation(), "item.texture.choose", arguments, source, ++sequence})));
+    }
     CommandOutcome run(const CommandInvocation& invocation, const SemanticInput* semantic = nullptr) {
         const auto pressed = focused_id();
         const auto result = take(executor.execute(view.commands, invocation, *this, semantic));
@@ -2375,6 +2502,11 @@ public:
             pending_view.reset();
             ++executions;
             const auto& command = invocation.record().command;
+            // The chooser starts from the shown item's published path; open_file_dialog() opens it.
+            if (command == "item.texture.browse")
+                browse =
+                    Browse{state.selected, ui::file_dialog_request(state.item().texture, reflected("texture").file),
+                           invocation.record().source};
             if (command == "item.rename" || (command.starts_with("table.edit.") && view.tree->find("name")))
                 focus_id("name");
             if (command == "table.done") {
@@ -3515,6 +3647,10 @@ private:
                         ui::format_number(range->maximum) + ".";
         else if (code == "invalid_utf8" || code == "invalid_utf16" || code == "clipboard_nul")
             feedback += "Use valid Unicode text.";
+        else if (code == "file_dialog_stale")
+            feedback += "The texture changed while the chooser was open.";
+        else if (code == "file_dialog_unavailable")
+            feedback += "No file chooser is available.";
         else
             feedback += "Try again.";
         if (feedback != previous) show_feedback();
@@ -3635,6 +3771,7 @@ private:
     Result<View> stage(State& candidate, Size viewport, Offsets requested, FocusDispatcher& candidate_focus,
                        bool reveal) {
         present_material(candidate);
+        present_texture(candidate);
         const auto commands = take(CommandSnapshot::publish(registry, ++generation, CommandMode::production,
                                                             view_states(eligibility, candidate), item_ids(candidate)));
         auto result = prepare(candidate, viewport, requested, commands);
@@ -5487,9 +5624,11 @@ void purpose_smoke() {
     require(app.state.menu == OpenMenu::purpose, "A press on the trigger must open the list");
     input(PointerMove{{1}, app.view.reachable("purpose-option-guide")}, CommandSource::pointer);
     require(app.focused_on("purpose-option-guide"), "Hover must focus an option");
+    const auto before = app.view.box("purpose").border_box;
     press("purpose-option-guide");
-    require(app.state.item().purpose == "guide" && app.state.menu == OpenMenu::none && app.focused_on("purpose"),
-            "A pointer press must choose an option and close the list");
+    require(app.state.item().purpose == "guide" && app.state.menu == OpenMenu::none && app.focused_on("purpose") &&
+                app.view.box("purpose").border_box == before,
+            "A pointer press must choose an option, close the list and keep the trigger where it was");
     press("purpose");
     executions = app.executions;
     press("hierarchy-item-sphere");
@@ -5662,6 +5801,146 @@ void material_smoke() {
     app.action("tool-reset");
     require(app.state.item().material == "none" && app.observed_value("material") == "None",
             "Reset must restore the material");
+}
+void texture_smoke() {
+    App app;
+    std::chrono::microseconds time{};
+    auto input = [&](auto event, CommandSource source = CommandSource::keyboard) {
+        app.input({++time, event}, source);
+    };
+    const auto status = [&] {
+        return app.view.tree->find("texture-status") ? app.text_of("texture-status") : std::string();
+    };
+    const auto replace = [&](std::string text) {
+        input(KeyDown{Key::a, {.control = true}});
+        input(kumihimo::TextInput{std::move(text)});
+    };
+    // The window-free host's chooser: it records each request and answers with `answer`, nullopt for Cancel.
+    std::vector<ui::FileDialogRequest> requests;
+    std::optional<std::string> answer = "textures/wood.png";
+    const auto chooser = [&](const ui::FileDialogRequest& request) -> Result<std::optional<std::string>> {
+        requests.push_back(request);
+        return {answer, {}};
+    };
+    app.file_dialog = chooser;
+    app.action("sections-tab-display");
+
+    const auto& group = app.observed("texture");
+    require(group.role == SemanticRole::group && group.name == "Texture" && group.actions.empty() && !group.focusable,
+            "Texture must expose a group named by its caption's property");
+    const auto& field = app.observed("texture-path");
+    require(field.role == SemanticRole::text_input && field.name == "Texture" && field.value == "" &&
+                field.actions == std::vector<SemanticAction>{{"activate", "item.texture"}},
+            "The texture path must expose an editable text_input with its path");
+    const auto& browse = app.observed("texture-browse");
+    require(browse.role == SemanticRole::button && browse.name == "Browse\xe2\x80\xa6" &&
+                browse.actions == std::vector<SemanticAction>{{"activate", "item.texture.browse"}},
+            "Browse must expose a button requesting the chooser");
+    const auto& caption = app.view.tree->get(*app.view.tree->find("texture-caption"))->properties;
+    require(caption.find("label_for")->second == Property{NodeReference{"texture-path"}} && status().empty(),
+            "The caption names the path field, and an empty path shows no status");
+
+    // Tab reaches the path field after Material, then Browse.
+    app.focus_id("material");
+    input(KeyDown{Key::tab});
+    require(app.focused_on("texture-path"), "Tab must reach the texture path after Material");
+    input(KeyDown{Key::tab});
+    require(app.focused_on("texture-browse"), "Tab must reach Browse after the texture path");
+
+    // Typing edits the path like any text field; the host checks every presented path.
+    app.focus_id("texture-path");
+    input(kumihimo::TextInput{"notes.txt"});
+    require(app.state.item().texture.text == "notes.txt" && app.observed_value("texture-path") == "notes.txt" &&
+                status() == "Not an image file." && app.view.tree->find("modified-badge"),
+            "A path of another type must show the host's type status and mark the item modified");
+    replace("textures/missing.png");
+    require(status() == "File not found.", "A missing image must show the host's file status");
+    replace("textures/brick.png");
+    require(status().empty() && app.state.history.cursor == 1,
+            "An existing image shows no status, and typing into the field is one history entry");
+
+    // Browse requests the chooser from the published path; the host opens it after dispatch.
+    app.focus_id("texture-browse");
+    input(Activate{});
+    require(app.browse && app.browse->item == "cube" && app.browse->request.initial_path == "textures/brick.png" &&
+                app.browse->request.options == reflected("texture").file &&
+                app.browse->request.owner == app.state.item().texture.owner &&
+                app.browse->request.revision == app.state.item().texture.revision &&
+                app.state.item().texture.text == "textures/brick.png" && requests.empty(),
+            "Browse must only request a chooser for the shown item's path");
+    app.open_file_dialog();
+    const auto& chosen = app.state.item().texture;
+    require(!app.browse && requests.size() == 1 && chosen.text == "textures/wood.png" &&
+                chosen.caret == chosen.text.size() && chosen.anchor == chosen.caret && app.state.history.cursor == 2 &&
+                app.observed_value("texture-path") == "textures/wood.png" && app.focused_on("texture-browse") &&
+                status().empty(),
+            "A chosen file must replace the path as one history entry and keep focus on Browse");
+
+    // Cancel changes nothing; a chooser that cannot open shows the error notice.
+    answer.reset();
+    input(Activate{});
+    app.open_file_dialog();
+    require(requests.size() == 2 && app.state.item().texture.text == "textures/wood.png" &&
+                app.state.history.cursor == 2 && app.feedback.empty(),
+            "A cancelled chooser must change nothing");
+    app.file_dialog = [](const ui::FileDialogRequest&) -> Result<std::optional<std::string>> {
+        return {std::nullopt, {{"file_dialog_show", Severity::error, "/file_dialog", "Injected failure"}}};
+    };
+    input(Activate{});
+    app.open_file_dialog();
+    require(app.feedback_shown() && app.state.item().texture.text == "textures/wood.png",
+            "A chooser failure must show the error notice and keep the path");
+    app.file_dialog = {};
+    input(Activate{});
+    app.open_file_dialog();
+    require(app.feedback.find("No file chooser") != std::string::npos, "A missing chooser must fail closed");
+
+    // An answer for a path edited while the chooser was open is stale and changes nothing.
+    app.file_dialog = chooser;
+    answer = "textures/marble.jpg";
+    input(Activate{});
+    app.focus_id("texture-path");
+    input(KeyDown{Key::backspace});
+    app.open_file_dialog();
+    require(app.state.item().texture.text == "textures/wood.pn" &&
+                app.feedback.find("changed while the chooser was open") != std::string::npos && app.feedback_shown(),
+            "A stale answer must keep the edited path and say why");
+    app.focus_id("texture-browse");
+    input(Activate{});
+    app.open_file_dialog();
+    require(app.state.item().texture.text == "textures/marble.jpg" && app.feedback.empty() && status().empty(),
+            "A later answer applies and clears the feedback");
+
+    // Undo and Redo restore the path; the command palette and agents reach the same commands.
+    const auto entries = app.state.history.cursor;
+    input(KeyDown{Key::z, {.control = true}});
+    require(app.state.item().texture.text == "textures/wood.pn" && status() == "Not an image file.",
+            "Undo must restore the previous path and its status");
+    input(KeyDown{Key::y, {.control = true}});
+    require(app.state.item().texture.text == "textures/marble.jpg" && app.state.history.cursor == entries,
+            "Redo must reapply the chosen path");
+    answer = "textures/brick.png";
+    input(KeyDown{Key::p, {.shift = true, .control = true}});
+    input(kumihimo::TextInput{"texture file"});
+    input(KeyDown{Key::enter});
+    require(app.browse && !app.state.palette, "Choose texture file in the palette must request the chooser");
+    app.open_file_dialog();
+    require(app.state.item().texture.text == "textures/brick.png", "The palette's chooser answer must apply");
+    require(app.choose_texture("sphere", "textures/marble.jpg").status == CommandOutcomeStatus::success &&
+                app.find_item("sphere")->texture.text == "textures/marble.jpg" && app.state.selected == "cube",
+            "An agent can set another item's texture without a chooser");
+    require(app.choose_texture("sphere", "a\nb").status == CommandOutcomeStatus::error &&
+                app.find_item("sphere")->texture.text == "textures/marble.jpg",
+            "A path the field would reject must reject the typed command");
+
+    // Every item keeps its own path, and Reset empties it.
+    app.action("hierarchy-item-sphere");
+    require(app.observed_value("texture-path") == "textures/marble.jpg", "Another item must show its own texture");
+    app.action("hierarchy-item-cube");
+    require(app.observed_value("texture-path") == "textures/brick.png", "Returning must show the item's texture");
+    app.action("tool-reset");
+    require(app.state.item().texture.text.empty() && app.observed_value("texture-path").empty() && status().empty(),
+            "Reset must empty the texture path");
 }
 void color_smoke() {
     App app;
@@ -8058,6 +8337,7 @@ constexpr std::array smoke_cases{
     SmokeCase{"shadows", shadows_smoke},
     SmokeCase{"purpose", purpose_smoke},
     SmokeCase{"material", material_smoke},
+    SmokeCase{"texture", texture_smoke},
     SmokeCase{"color", color_smoke},
     SmokeCase{"appearance", appearance_smoke},
     SmokeCase{"gradient-card", gradient_card_smoke},
@@ -8218,6 +8498,21 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
          app.focus_id("material");
          recorder.input(kumihimo::TextInput{"metal"});
          recorder.input(KeyDown{Key::down});
+     }},
+    {"texture", "Cube's texture chosen with Browse through the scenario's file chooser, then edited to a missing file",
+     [](App& app, SnapshotRecorder& recorder) {
+         // The window-free chooser answers with a fixture file; the Windows host opens its own.
+         app.file_dialog = [](const ui::FileDialogRequest&) -> Result<std::optional<std::string>> {
+             return {std::optional<std::string>("textures/brick.png"), {}};
+         };
+         recorder.resize({960, 600 + status_bar_height});
+         app.action("sections-tab-display");
+         recorder.click("texture-browse");
+         app.open_file_dialog();
+         recorder.record();
+         app.focus_id("texture-path");
+         for (int i = 0; i < 3; ++i) recorder.input(KeyDown{Key::backspace});
+         recorder.input(kumihimo::TextInput{"jpg"});
      }},
     {"row-drag", "Cube's row dragged and held over the lower half of the Light row, with its name beside the pointer",
      [](App& app, SnapshotRecorder& recorder) {
@@ -8517,6 +8812,10 @@ int native(bool smoke) {
     settings_native::Window window;
     app.clipboard_read = [&] { return inspector_clipboard::read(window.handle); };
     app.clipboard_write = [&](std::string_view text) { return inspector_clipboard::write(window.handle, text); };
+    app.file_dialog = [&](const ui::FileDialogRequest& request) {
+        return inspector_file_dialog::choose(window.handle, request);
+    };
+    app.file_exists = inspector_file_dialog::exists;
     window.title = L"Kumihimo Hierarchy / Inspector - select an item, edit its properties";
     window.size = app.viewport;
     glyphs.cells = inspector_text::cells;
@@ -8535,6 +8834,8 @@ int native(bool smoke) {
     window.input = [&](InputEvent event, CommandSource source) {
         const auto previous = app.feedback;
         app.input(std::move(event), source);
+        // A browse command's chooser opens once dispatch has returned; it is modal to the window.
+        app.open_file_dialog();
         feedback(previous);
     };
     window.composition = [&](settings_native::Window::ImeEvent event) {

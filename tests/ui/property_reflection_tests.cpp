@@ -95,6 +95,13 @@ std::vector<ReflectedProperty> declared() {
          .command = "material",
          .choices = {{"none", "None"}, {"brick", "Brick"}, {"brushed", "Brushed metal"}, {"painted", "Painted metal"}},
          .reset = std::string("none")},
+        {.id = "texture",
+         .caption = "Texture",
+         .section = "display",
+         .editor = PropertyEditor::file_path,
+         .command = "texture",
+         .file = {FileDialogMode::open_file, "Choose texture", {{"Images", {"png", "jpg"}}}},
+         .reset = std::string()},
     };
 }
 
@@ -114,7 +121,8 @@ PropertyObservations observed() {
             {"shadows", true},
             {"purpose", std::string("default")},
             {"color", gray},
-            {"material", std::string("none")}};
+            {"material", std::string("none")},
+            {"texture", text(8, "")}};
 }
 
 const UiNode* find(const UiNode& node, std::string_view id) {
@@ -126,15 +134,16 @@ const UiNode* find(const UiNode& node, std::string_view id) {
 
 void schema_contract() {
     const auto schema = take(PropertySchema::create(sections, declared()));
-    check(schema.properties().size() == 11 && schema.sections().size() == 2 && schema.find("scale") &&
+    check(schema.properties().size() == 12 && schema.sections().size() == 2 && schema.find("scale") &&
               schema.find("scale")->editor == PropertyEditor::number && !schema.find("Scale"),
           "A schema must keep its sections and properties and find properties by exact ID");
     const std::vector<std::string> expected{
-        "item.name",        "item.enabled",    "item.amount",          "item.scale",        "item.position.x",
-        "item.position.y",  "item.notes",      "visibility.inherited", "visibility.hidden", "item.shadows",
-        "purpose.toggle",   "purpose.default", "purpose.render",       "color.toggle",      "color.area",
-        "color.hue",        "material.search", "material.toggle",      "material.none",     "material.brick",
-        "material.brushed", "material.painted"};
+        "item.name",         "item.enabled",     "item.amount",    "item.scale",
+        "item.position.x",   "item.position.y",  "item.notes",     "visibility.inherited",
+        "visibility.hidden", "item.shadows",     "purpose.toggle", "purpose.default",
+        "purpose.render",    "color.toggle",     "color.area",     "color.hue",
+        "material.search",   "material.toggle",  "material.none",  "material.brick",
+        "material.brushed",  "material.painted", "texture",        "texture.browse"};
     check(schema.actions() == expected, "Every editor must form its actions from the base command in order");
     check(take(PropertySchema::create({}, {{.id = "a", .caption = "A", .command = "a"}})).sections().empty(),
           "A schema without sections must accept properties without one");
@@ -206,6 +215,16 @@ void schema_rejection() {
             "/properties/9/reset", "An invalid reset color must reject");
     rejects([](Properties& p, Sections&) { p[5].command = "item.position.x"; }, "property_schema_action",
             "/properties/5/command", "An action formed by two properties must reject");
+    rejects([](Properties& p, Sections&) { p[11].file.filters[0].extensions[1] = ".jpg"; }, "property_schema_file",
+            "/properties/11/file/filters/0/extensions/1", "A file chooser extension with a dot must reject");
+    rejects([](Properties& p, Sections&) { p[11].file.mode = FileDialogMode::choose_folder; }, "property_schema_file",
+            "/properties/11/file/filters", "A folder chooser with filters must reject");
+    rejects([](Properties& p, Sections&) { p[0].file.title = "Choose"; }, "property_schema_metadata",
+            "/properties/0/file", "File chooser options on a text editor must reject");
+    rejects([](Properties& p, Sections&) { p[11].reset = true; }, "property_schema_reset", "/properties/11/reset",
+            "A file path reset of the wrong alternative must reject");
+    rejects([](Properties& p, Sections&) { p[11].command = "material.search"; }, "property_schema_action",
+            "/properties/11/command", "A file path command another editor requests must reject");
 }
 
 void observation_contract() {
@@ -248,6 +267,7 @@ void observation_contract() {
                                                             {"shadows", false},
                                                             {"purpose", std::string("render")},
                                                             {"material", std::string("brick")},
+                                                            {"texture", text(8, "brick.png")},
                                                             {"color", HsvColor{0, 0, 0.6}}}) {
         values = observed();
         values[id] = value;
@@ -319,7 +339,13 @@ PropertyFieldParts handwritten(const PropertyObservations& values, std::string_v
           {.id = "shadows-caption"}},
          {"Purpose", "purpose", purpose.field, {.id = "purpose-caption"}},
          {"Color", "color", color.field, {.id = "color-caption"}},
-         {"Material", "material", material.field, {.id = "material-caption"}}},
+         {"Material", "material", material.field, {.id = "material-caption"}},
+         {"Texture",
+          "texture-path",
+          FilePathInput("Texture", std::get<TextEditState>(values.at("texture")),
+                        {.edit = "texture", .browse = "texture.browse"},
+                        {.node = {.id = "texture"}, .status = "File not found", .part_classes = {"control"}}),
+          {.id = "texture-caption"}}},
         {purpose.list, color.panel, material.list}};
 }
 
@@ -341,7 +367,8 @@ void generated_fields() {
                                      .queries = {{"material", query}},
                                      .hint_classes = {"muted"},
                                      .captions = captions,
-                                     .styles = {{"visibility", {.direction = FlexDirection::row}}}};
+                                     .styles = {{"visibility", {.direction = FlexDirection::row}}},
+                                     .statuses = {{"texture", "File not found"}}};
     const PropertyGridProps grid{.node = {.id = "properties"}, .caption_classes = {"muted"}};
     Session ui;
     for (const std::optional<std::string_view> open :
@@ -358,7 +385,7 @@ void generated_fields() {
                 return take(ui.lower(Column(std::move(root)), context));
             };
             auto parts = take(PropertyFields(schema, values, props));
-            check(std::string_view(section) == "display" ? parts.layers.size() == 3
+            check(std::string_view(section) == "display" ? parts.layers.size() == 3 && parts.rows.size() == 6
                                                          : parts.layers.empty() && parts.rows.size() == 7,
                   "Every property must generate one row, a hint its own row, and popups their layers");
             const auto generated = compose(std::move(parts));
@@ -386,7 +413,7 @@ void generated_fields() {
               find(root, "position-y")->events.at("activate") == "item.position.y" && !find(root, "visibility"),
           "Without control classes, editors keep only their own IDs and a section composes only its properties");
     const auto every = take(PropertyFields(schema, values, {.queries = {{"material", query}}}));
-    check(every.rows.size() == 12 && every.layers.size() == 3, "An empty section must compose every property");
+    check(every.rows.size() == 13 && every.layers.size() == 3, "An empty section must compose every property");
 }
 
 void fields_rejection() {
@@ -419,6 +446,9 @@ void fields_rejection() {
           "Fields must reject a composed searchable combo without a query");
     check(PropertyFields(schema, observed(), {.section = "general"}).value.has_value(),
           "A section without the searchable combo needs no query");
+    const auto status = PropertyFields(schema, observed(), {.section = "general", .statuses = {{"name", "Missing"}}});
+    check(!status && has(status.diagnostics, "property_fields_status", "/statuses/name"),
+          "Fields must reject a status for anything but a file path property");
     const auto stray =
         PropertyFields(schema, observed(), {.queries = {{"material", text(6, "")}, {"purpose", text(7, "")}}});
     check(!stray && has(stray.diagnostics, "property_fields_query", "/queries/purpose"),

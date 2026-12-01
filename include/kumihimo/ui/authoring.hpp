@@ -70,6 +70,53 @@ struct SearchBoxProps {
     // Muted <id>-placeholder Text shown while the presented query is empty; empty composes none.
     std::string placeholder;
 };
+// The chooser a FilePathInput's browse command asks the host to open. Kumihimo opens no dialog and
+// reads no file system; the host maps the mode to its platform's file or folder chooser.
+enum class FileDialogMode : std::uint8_t {
+    open_file,     // Choose one existing file.
+    save_file,     // Name a file to write, which may not exist yet.
+    choose_folder, // Choose one folder.
+};
+// One entry of a chooser's file type list: a label such as "Images" and extensions without the leading
+// dot, such as "png". Extensions compare ASCII case-insensitively. An empty extension list matches every file.
+struct FileTypeFilter {
+    std::string label;
+    std::vector<std::string> extensions;
+    bool operator==(const FileTypeFilter&) const = default;
+};
+// What a host's chooser is configured with. Folder choosers use no filters.
+struct FileDialogOptions {
+    FileDialogMode mode = FileDialogMode::open_file;
+    std::string title; // Chooser title; empty lets the host choose one.
+    std::vector<FileTypeFilter> filters;
+    bool operator==(const FileDialogOptions&) const = default;
+};
+// One browse request: the options, the committed path the chooser starts from, and the path state it was
+// made against. The host opens its chooser from it, possibly asynchronously, and applies the outcome with
+// apply_file_dialog_choice.
+struct FileDialogRequest {
+    FileDialogOptions options;
+    std::string initial_path; // The committed path text, never a preedit; the host interprets it.
+    std::uint64_t owner = 0, revision = 0;
+    bool operator==(const FileDialogRequest&) const = default;
+};
+// Commands requested by a FilePathInput.
+struct FilePathInputActions {
+    std::string edit;   // The path field's edit command: the host applies TextEditRequests to the path.
+    std::string browse; // The browse button: the host opens its chooser from a FileDialogRequest.
+};
+struct FilePathInputProps {
+    Props node;                   // Required stable ID; generated parts use it as a prefix.
+    Value<bool> disabled = false; // Disables the path field and the browse button.
+    // Muted <id>-placeholder Text shown while the presented path is empty; empty composes none.
+    std::string placeholder;
+    std::string browse_label = "Browse\xe2\x80\xa6"; // U+2026 HORIZONTAL ELLIPSIS
+    // The host's observation of the path, such as "File not found", composed as the <id>-status Text below
+    // the field while nonempty. Kumihimo does not check paths; the host does, for example with its file system.
+    std::string status;
+    // Appended to the <id>-path field and the <id>-browse button, such as a shared control class.
+    std::vector<std::string> part_classes;
+};
 // One VectorInput component: a compact number_input named by its own label, with its own
 // host-owned draft and command. The key is unique within the vector and forms generated IDs.
 struct VectorComponent {
@@ -428,6 +475,7 @@ private:
     friend Element TextEditor(Value<std::string>, Value<TextEditState>, std::string, TextEditorProps);
     friend Element NumberInput(Value<std::string>, Value<TextEditState>, std::string, NumberInputProps);
     friend Element SearchBox(Value<std::string>, Value<TextEditState>, std::string, SearchBoxProps);
+    friend Element FilePathInput(Value<std::string>, Value<TextEditState>, FilePathInputActions, FilePathInputProps);
     friend Element VectorInput(Value<std::string>, std::vector<VectorComponent>, VectorInputProps);
     friend Element Row(std::vector<Element>, Props);
     friend Element Column(std::vector<Element>, Props);
@@ -524,6 +572,16 @@ Element NumberInput(Value<std::string> label, Value<TextEditState> draft, std::s
 // and presses on <id>-clear to clearing the query, and applies the query, for example with
 // filter_items. Requires a single-line state and a stable ID.
 Element SearchBox(Value<std::string> label, Value<TextEditState> query, std::string action, SearchBoxProps = {});
+// Controlled file or folder path with host-delegated browsing: a Column projecting a group named by its
+// display-none <id>-label Text, holding an <id>-row Row with the <id>-path field and the <id>-browse
+// Button, then the <id>-status Text while props.status is nonempty. <id>-path is a text_input named by
+// <id>-label that grows and clips, holding the <id>-path-value Text and, while the presented path is
+// empty, the <id>-placeholder Text; the host edits it as a TextInput through actions.edit. <id>-browse is
+// an ordinary Button requesting actions.browse; the host answers it with file_dialog_request, its own
+// chooser and apply_file_dialog_choice. Kumihimo opens no dialog and reads no file system. Requires a
+// single-line state and a stable ID.
+Element FilePathInput(Value<std::string> label, Value<TextEditState> path, FilePathInputActions,
+                      FilePathInputProps = {});
 // Controlled 2-4 component numeric vector (vec2/vec3/vec4): a row with the <id>-label Text and an
 // <id>-fields row of components. Each component <id>-<key> holds <id>-<key>-label and an
 // <id>-<key>-field with the <id>-<key>-value draft Text, shares the fields row equally and is
@@ -736,6 +794,23 @@ std::vector<std::string> virtual_keys(const std::vector<TreeItem>&);
 // disabled branch. Pass them to select_items as the selection order.
 std::vector<std::string> selectable_keys(const std::vector<ListItem>&);
 std::vector<std::string> selectable_keys(const std::vector<TreeItem>&);
+// Diagnoses chooser options a host cannot present: a filter without a label (`file_dialog_filter`), an
+// empty extension or one holding a dot, a path separator, a wildcard or a control byte
+// (`file_dialog_extension`), and filters on a folder chooser (`file_dialog_folder_filters`).
+std::vector<Diagnostic> check_file_dialog_options(const FileDialogOptions&);
+// The request a browse command opens: the options and the path's committed text, owner and revision.
+FileDialogRequest file_dialog_request(const TextEditState& path, FileDialogOptions);
+// Replaces the path with the chosen one, selecting nothing and placing the caret at its end, under a new
+// revision. Rejects a path state other than the one the request was made against
+// (`file_dialog_stale`), so a completion after an edit, an open composition or a different owner changes
+// nothing, a choice with an embedded NUL (`file_dialog_nul`), and a choice the single-line editor would
+// reject (a line break, malformed UTF-8 or more than max_text_edit_bytes) with the text editor's
+// diagnostics. The host handles cancellation by not calling it.
+Result<TextEditState> apply_file_dialog_choice(const TextEditState& path, const FileDialogRequest&, std::string chosen);
+// Whether `path` names a file one of the filters accepts: no filters, a filter without extensions, or an
+// extension equal to the text after the last dot of the last path component, compared ASCII
+// case-insensitively. Both '/' and '\' separate components. A lexical check only: it reads no file system.
+bool file_type_accepts(std::span<const FileTypeFilter> filters, std::string_view path);
 // Whether `text` contains `query`, comparing ASCII letters case-insensitively and every other byte,
 // including UTF-8 sequences, exactly. Leading and trailing ASCII whitespace of the query is ignored;
 // an empty query matches every text. No Unicode case folding, normalization or fuzzy ranking.
