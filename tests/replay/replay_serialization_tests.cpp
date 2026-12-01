@@ -691,8 +691,8 @@ void animation_clock_declaration_round_trips() {
         check(explicit_fixed.environment.animation == kumihimo::ReplayAnimation::fixed &&
                   save(explicit_fixed) == legacy,
               "Explicit fixed must load as the default and save with canonical omission");
-        for (const auto& [encoded, code] : {std::pair{"\"animation\":\"wall\"", "unknown_value"},
-                                            std::pair{"\"animation\":1", "schema_type"}}) {
+        for (const auto& [encoded, code] :
+             {std::pair{"\"animation\":\"wall\"", "unknown_value"}, std::pair{"\"animation\":1", "schema_type"}}) {
             auto invalid = kumihimo::load_replay(changed(json, "\"animation\":\"clock\"", encoded));
             check(!invalid && has(invalid.diagnostics, code, "/environment/animation") &&
                       invalid.diagnostics[0].byte_offset.has_value(),

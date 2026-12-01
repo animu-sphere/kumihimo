@@ -924,15 +924,16 @@ void animation_clock_paints_recorded_time() {
     const kumihimo::Color clock_start[] = {rest, rest, rest, halfway, red};
     const kumihimo::Color fixed_start[] = {rest, rest, red, red, red};
     const auto near = [](kumihimo::Color a, kumihimo::Color b) {
-        return std::abs(a.r - b.r) < 1e-6f && std::abs(a.g - b.g) < 1e-6f && std::abs(a.b - b.b) < 1e-6f &&
-               a.a == b.a;
+        return std::abs(a.r - b.r) < 1e-6f && std::abs(a.g - b.g) < 1e-6f && std::abs(a.b - b.b) < 1e-6f && a.a == b.a;
     };
     for (std::size_t g = 0; g < 5; ++g) {
         const auto clocked = rects(clock.generations[g]);
         const auto still = rects(fixed.generations[g]);
         check(clocked.size() >= 2 && still.size() >= 2, "Animated replay lost its fills");
-        check(clocked[0].procedural && clocked[0].procedural->time == float(double(.5f) + 2.0 * double(
-                  std::chrono::duration<double>(clock.generations[g].animation_time).count())),
+        check(clocked[0].procedural &&
+                  clocked[0].procedural->time ==
+                      float(double(.5f) +
+                            2.0 * double(std::chrono::duration<double>(clock.generations[g].animation_time).count())),
               "Clock playback must evaluate the procedural fill at the generation's clock time");
         check(std::abs(clocked[0].procedural->time - shader_times[g]) < 1e-6f, "Unexpected evaluated shader time");
         check(still[0].procedural && still[0].procedural->time == .5f, "Fixed playback must paint at host time 0");
