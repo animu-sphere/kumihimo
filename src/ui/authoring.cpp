@@ -8,6 +8,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <span>
 
 namespace kumihimo::authoring {
 namespace detail {
@@ -3014,6 +3015,219 @@ Element Breadcrumb(std::string label, std::vector<BreadcrumbItem> items, Breadcr
     if (!style.gap) style.gap = 2.f;
     data->properties[std::string(property_names::collection_role)] = std::string("breadcrumb");
     data->properties[std::string(property_names::labelled_by)] = NodeReference{prefix + "-title"};
+    return Element(std::move(data));
+}
+
+namespace {
+// How a scalar takes part in RichText line breaking, after the fonts module's menu wrapping profile.
+enum class BreakClass : std::uint8_t { other, space, glue, hyphen, opening, nonstarter, ideographic };
+
+// Decodes the scalar at `at` and moves past it. A malformed byte reads as U+FFFD and moves one byte, so a
+// break never splits a well-formed scalar; document validation reports the malformed text.
+char32_t next_scalar(std::string_view text, std::size_t& at) {
+    const auto lead = static_cast<unsigned char>(text[at]);
+    const std::size_t length = lead < 0x80           ? 1
+                               : (lead >> 5) == 0x6  ? 2
+                               : (lead >> 4) == 0xE  ? 3
+                               : (lead >> 3) == 0x1E ? 4
+                                                     : 0;
+    if (length == 0 || at + length > text.size()) {
+        ++at;
+        return 0xFFFD;
+    }
+    char32_t value = length == 1 ? lead : lead & (0x7F >> length);
+    for (std::size_t i = 1; i < length; ++i) {
+        const auto byte = static_cast<unsigned char>(text[at + i]);
+        if ((byte & 0xC0) != 0x80) {
+            ++at;
+            return 0xFFFD;
+        }
+        value = (value << 6) | (byte & 0x3F);
+    }
+    at += length;
+    return value;
+}
+
+BreakClass break_class(char32_t c) {
+    static constexpr std::array<char32_t, 19> opening{U'(',   U'[',   U'{',   0x2018, 0x201C, 0x3008, 0x300A,
+                                                      0x300C, 0x300E, 0x3010, 0x3014, 0x3016, 0x3018, 0x301A,
+                                                      0xFF08, 0xFF3B, 0xFF5B, 0xFF5F, 0xFF62};
+    // Closing punctuation, Japanese small kana, iteration and prolonged sound marks, and ASCII
+    // !?.,:; take no line start.
+    static constexpr std::array<char32_t, 77> nonstarters{
+        U')',   U']',   U'}',   0x2019, 0x201D, 0x3009, 0x300B, 0x300D, 0x300F, 0x3011, 0x3015, 0x3017, 0x3019,
+        0x301B, 0xFF09, 0xFF3D, 0xFF5D, 0xFF60, 0xFF63, 0x3001, 0x3002, 0xFF0C, 0xFF0E, 0xFF01, 0xFF1F, 0xFF1A,
+        0xFF1B, 0x30FB, 0x2026, 0x2025, 0x3005, 0x303B, 0x309D, 0x309E, 0x30FD, 0x30FE, 0x30FC, 0x3041, 0x3043,
+        0x3045, 0x3047, 0x3049, 0x3063, 0x3083, 0x3085, 0x3087, 0x308E, 0x3095, 0x3096, 0x30A1, 0x30A3, 0x30A5,
+        0x30A7, 0x30A9, 0x30C3, 0x30E3, 0x30E5, 0x30E7, 0x30EE, 0x30F5, 0x30F6, 0xFF67, 0xFF68, 0xFF69, 0xFF6A,
+        0xFF6B, 0xFF6F, 0xFF6C, 0xFF6D, 0xFF6E, 0xFF70, U'!',   U'?',   U'.',   U',',   U':',   U';'};
+    const auto in = [&](const auto& set) { return std::find(set.begin(), set.end(), c) != set.end(); };
+    if (c == U' ' || c == 0x3000) return BreakClass::space;
+    if (c == 0xA0 || c == 0x202F || c == 0x2060 || c == 0xFEFF) return BreakClass::glue;
+    if (c == U'-' || c == 0x2010) return BreakClass::hyphen;
+    if (in(opening)) return BreakClass::opening;
+    if (in(nonstarters) || (c >= 0x31F0 && c <= 0x31FF)) return BreakClass::nonstarter;
+    if ((c >= 0x3040 && c <= 0x30FF) || (c >= 0x3400 && c <= 0x4DBF) || (c >= 0x4E00 && c <= 0x9FFF) ||
+        (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFF66 && c <= 0xFF9F))
+        return BreakClass::ideographic;
+    return BreakClass::other;
+}
+
+// Whether the text read so far ends in an opening character followed only by spaces, once `c` is read.
+bool after_opening(bool before, BreakClass c) { return c == BreakClass::space ? before : c == BreakClass::opening; }
+
+// Whether a line may break between `a` and `b`; `bound` says the text up to `a` ends in an opening
+// character followed only by spaces.
+bool break_permitted(BreakClass a, BreakClass b, bool bound) {
+    if (a == BreakClass::glue || b == BreakClass::glue) return false;
+    if (b == BreakClass::space || b == BreakClass::nonstarter || bound) return false;
+    if (a == BreakClass::space || a == BreakClass::hyphen) return true;
+    return a == BreakClass::ideographic || b == BreakClass::ideographic;
+}
+
+// One scalar of a span, a whole link or an inline element, in paragraph order. An inline element breaks
+// like a Japanese character.
+struct RichAtom {
+    std::size_t piece = 0;
+    std::size_t begin = 0, end = 0; // Byte range within a span's text.
+    BreakClass first = BreakClass::ideographic, last = BreakClass::ideographic;
+    bool bound = false; // after_opening once this atom is read.
+};
+} // namespace
+
+RichSpan Strong(std::string text) {
+    return {.text = std::move(text), .style = {.text = {.weight = std::uint16_t{700}}}};
+}
+
+Element RichText(std::vector<RichContent> content, RichTextProps props) {
+    auto data = std::make_shared<detail::ElementData>();
+    const auto prefix = props.node.id.value_or("");
+    const auto source = props.node.source;
+    auto error = [&](const char* code, const char* message) {
+        data->diagnostics.push_back({code, Severity::error, {}, message});
+    };
+    if (prefix.empty()) error("rich_text_id", "Give the RichText a stable nonempty author ID.");
+    if (content.empty()) error("rich_text_content", "Give the RichText at least one span, link or element.");
+    if (props.link.id) error("rich_text_link_id", "Leave the link ID unset; it is always generated.");
+    const auto link_color = props.link.style.color.value_or(Color{.18f, .4f, .75f, 1});
+
+    // Split the content into hard lines of atoms, classifying each for line breaking.
+    std::vector<std::vector<RichAtom>> lines(1);
+    std::size_t atoms = 0;
+    std::set<std::string, std::less<>> keys;
+    bool bound = false;
+    for (std::size_t p = 0; p < content.size() && atoms <= max_document_nodes; ++p) {
+        if (const auto* span = std::get_if<RichSpan>(&content[p])) {
+            for (std::size_t at = 0; at < span->text.size() && atoms <= max_document_nodes;) {
+                const auto begin = at;
+                const auto scalar = next_scalar(span->text, at);
+                if (scalar == U'\n') {
+                    lines.emplace_back();
+                    bound = false;
+                    continue;
+                }
+                const auto kind = break_class(scalar);
+                bound = after_opening(bound, kind);
+                lines.back().push_back({p, begin, at, kind, kind, bound});
+                ++atoms;
+            }
+        } else if (const auto* link = std::get_if<RichLink>(&content[p])) {
+            if (link->key.empty() || !keys.insert(link->key).second)
+                error("rich_link_keys", "Supply unique nonempty link keys.");
+            if (link->text.empty() || link->text.find('\n') != std::string::npos)
+                error("rich_link_text", "Give each link nonempty text on one line.");
+            if (link->action.empty()) error("rich_link_action", "Give each link the command it requests.");
+            RichAtom atom{p};
+            for (std::size_t at = 0; at < link->text.size();) {
+                const auto kind = break_class(next_scalar(link->text, at));
+                if (atom.end == 0) atom.first = kind;
+                atom.end = at;
+                atom.last = kind;
+                bound = after_opening(bound, kind);
+            }
+            atom.bound = bound;
+            lines.back().push_back(atom);
+            ++atoms;
+        } else {
+            bound = false;
+            lines.back().push_back({p});
+            ++atoms;
+        }
+    }
+    if (atoms > max_document_nodes) {
+        error("rich_text_limit", "Keep the RichText within document limits.");
+        lines.assign(1, {});
+    }
+
+    auto link_element = [&](RichLink& link) {
+        auto result = std::make_shared<detail::ElementData>();
+        const auto id = prefix + "-link-" + link.key;
+        result->props = props.link;
+        result->props.id = id;
+        if (!result->props.source) result->props.source = source;
+        auto& style = result->props.style;
+        if (!style.direction) style.direction = FlexDirection::row;
+        if (!style.shrink) style.shrink = 0.f;
+        if (!style.color) style.color = link_color;
+        result->action = std::move(link.action);
+        result->disabled = link.disabled;
+        result->properties[std::string(property_names::collection_role)] = std::string("link");
+        result->children.push_back(Text(std::move(link.text), {.source = result->props.source}));
+        // The underline sits just above the bottom of the line box, below descenders, and takes no input.
+        auto underline = std::make_shared<detail::ElementData>();
+        underline->props = {.id = id + "-underline",
+                            .style = {.height = Dimension::points(1),
+                                      .background = link_color,
+                                      .position = Position::absolute,
+                                      .left = std::optional<float>{0.f},
+                                      .right = std::optional<float>{0.f},
+                                      .bottom = std::optional<float>{2.f}},
+                            .source = result->props.source};
+        underline->properties[std::string(property_names::pointer_events)] = false;
+        result->children.push_back(Element(std::move(underline)));
+        return Element(std::move(result));
+    };
+    // A unit is the run of atoms between two permitted breaks and never wraps inside. Adjacent scalars of one
+    // span form one Text, so a unit is one Text, link or element, or a Row holding several of them.
+    auto unit = [&](std::span<const RichAtom> run) {
+        std::vector<Element> parts;
+        for (std::size_t i = 0; i < run.size();) {
+            auto& piece = content[run[i].piece];
+            if (const auto* span = std::get_if<RichSpan>(&piece)) {
+                auto end = i + 1;
+                while (end < run.size() && run[end].piece == run[i].piece) ++end;
+                parts.push_back(Text(span->text.substr(run[i].begin, run[end - 1].end - run[i].begin),
+                                     {.classes = span->classes, .style = span->style, .source = source}));
+                i = end;
+                continue;
+            }
+            if (auto* link = std::get_if<RichLink>(&piece))
+                parts.push_back(link_element(*link));
+            else
+                parts.push_back(std::move(std::get<Element>(piece)));
+            ++i;
+        }
+        if (parts.size() == 1) return std::move(parts.front());
+        return Row(std::move(parts), {.style = {.align = Align::center, .shrink = 0.f}, .source = source});
+    };
+    for (std::size_t n = 0; n < lines.size(); ++n) {
+        const auto& line = lines[n];
+        std::vector<Element> units;
+        std::size_t start = 0;
+        for (std::size_t i = 1; i <= line.size(); ++i) {
+            if (i < line.size() && !break_permitted(line[i - 1].last, line[i].first, line[i - 1].bound)) continue;
+            units.push_back(unit(std::span(line).subspan(start, i - start)));
+            start = i;
+        }
+        // An empty line keeps one line of height.
+        if (units.empty()) units.push_back(Text(std::string(), {.source = source}));
+        data->children.push_back(Row(std::move(units), {.id = prefix + "-line-" + std::to_string(n + 1),
+                                                        .style = {.flex_wrap = FlexWrap::wrap, .align = Align::center},
+                                                        .source = source}));
+    }
+    data->props = std::move(props.node);
+    data->props.style.direction = FlexDirection::column;
+    data->properties[std::string(property_names::collection_role)] = std::string("paragraph");
     return Element(std::move(data));
 }
 

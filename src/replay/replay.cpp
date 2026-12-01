@@ -573,8 +573,9 @@ std::string format(const ReplaySemanticNode& entry) {
         "checkbox",  "switch",       "text_input", "number_input",  "tab_list",     "tab",         "toolbar",
         "combobox",  "listbox",      "option",     "group",         "color_picker", "text_editor", "search_input",
         "image",     "progress_bar", "menu_bar",   "status",        "alert",        "status_bar",  "breadcrumb",
-        "table",     "data_grid",    "table_row",  "column_header", "cell",         "grid_cell",   "tree_table"};
-    static_assert(std::size(roles) == std::size_t(SemanticRole::tree_table) + 1, "Every role needs a spelling");
+        "table",     "data_grid",    "table_row",  "column_header", "cell",         "grid_cell",   "tree_table",
+        "paragraph", "link"};
+    static_assert(std::size(roles) == std::size_t(SemanticRole::link) + 1, "Every role needs a spelling");
     std::string result = std::string(roles[static_cast<int>(entry.role)]) + " '" + entry.name + "' " +
                          (entry.id ? "'" + *entry.id + "' " : "") + "#" + std::to_string(entry.node);
     if (entry.value) result += ", value '" + *entry.value + "'";

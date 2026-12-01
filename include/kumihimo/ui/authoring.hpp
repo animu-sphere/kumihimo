@@ -451,6 +451,28 @@ struct PropertyGridProps {
 // If the parent cannot hold both minima, keep them and clip the overflow.
 Result<float> split_pane_size_at(SplitPaneLimits, float available, float requested);
 
+// One styled run of a RichText paragraph, such as a word in bold. LF in its text starts a new line.
+struct RichSpan {
+    std::string text;
+    StyleDeclarations style;          // Applied to every Text the span becomes, such as text.weight or color.
+    std::vector<std::string> classes; // Appended to every Text the span becomes.
+};
+// A run in bold: weight 700.
+RichSpan Strong(std::string text);
+// A command inside a RichText paragraph. Its text stays on one line and never wraps inside.
+struct RichLink {
+    std::string key;    // Unique and nonempty within the paragraph; forms <id>-link-<key>.
+    std::string text;   // Nonempty, without LF.
+    std::string action; // The command the link requests, such as opening a page or showing a section.
+    bool disabled = false;
+};
+// One piece of a RichText paragraph: styled text, a link, or any element, such as an icon or a badge, that
+// flows with the text as one unit that never wraps inside.
+using RichContent = std::variant<RichSpan, RichLink, Element>;
+struct RichTextProps {
+    Props node; // Required stable ID; generated parts use it as a prefix.
+    Props link; // Classes, styles and source for every link; IDs are generated.
+};
 // Immutable composition values. Copying shares descriptions, never state/owners.
 class Element final {
 public:
@@ -515,12 +537,19 @@ private:
     friend Element ToastStack(std::vector<Toast>, ToastStackProps);
     friend Element StatusBar(std::string, std::vector<StatusItem>, StatusBarProps);
     friend Element Breadcrumb(std::string, std::vector<BreadcrumbItem>, BreadcrumbProps);
+    friend Element RichText(std::vector<RichContent>, RichTextProps);
     friend Element HorizontalSplitPane(Element, Element, float, std::string, SplitPaneProps);
     friend Element VerticalSplitPane(Element, Element, float, std::string, SplitPaneProps);
     friend Element DockSpace(std::string, const DockLayout&, std::vector<DockPanel>, DockSpaceProps);
 };
 
 Element Text(Value<std::string>, Props = {});
+// A read-only paragraph whose text mixes styles, links and inline elements and wraps as one flow. Text breaks
+// after spaces and hyphens and between Japanese characters, never before closing punctuation or after opening
+// punctuation; a word wider than the paragraph overflows. Each LF starts an <id>-line-<n> Row. Links are blue,
+// underlined Tab stops that request their action. Projects a paragraph named by all of its text, holding a link
+// entry for each link. Requires a stable ID.
+Element RichText(std::vector<RichContent> content, RichTextProps = {});
 // A Text naming the control with author ID `target` through `label_for`, which must resolve in the
 // document. Hosts focus the target on a primary press through label_target(); the Label adds no
 // activation, focus stop or semantic name of its own and leaves the target's name unchanged.
