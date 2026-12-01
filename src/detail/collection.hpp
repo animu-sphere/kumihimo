@@ -18,8 +18,11 @@ inline bool collection_item(std::string_view role) {
 
 inline bool collection_owner_role(std::string_view role) {
     return role == "list" || role == "tree" || role == "menu" || role == "radio_group" || role == "tab_list" ||
-           role == "listbox";
+           role == "listbox" || role == "tree_table";
 }
+
+// Collections whose items are tree items with logical parents and expansion.
+inline bool tree_owner_role(std::string_view role) { return role == "tree" || role == "tree_table"; }
 
 inline bool table_owner_role(std::string_view role) { return role == "table" || role == "data_grid"; }
 inline bool table_value_role(std::string_view role) { return role == "cell" || role == "grid_cell"; }

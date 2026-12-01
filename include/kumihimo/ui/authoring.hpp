@@ -569,8 +569,41 @@ Element Table(std::string label, std::vector<TableColumn>, std::vector<TableRow>
 // A table with interactive cells. The host owns values, command execution and editor lifetime.
 // Static, actionable and edited cells all keep the same address and semantic value.
 Element DataGrid(std::string label, std::vector<TableColumn>, std::vector<DataGridRow>, TableProps = {});
-// Stable author ID of a cell in either widget, including after reordering.
+// Stable author ID of a cell in any table widget, including after reordering.
 std::string table_cell_id(std::string_view table, std::string_view row, std::string_view column);
+
+// One row of a TreeTable: a tree item whose cells line up under the table's columns.
+struct TreeTableRow {
+    std::string key;
+    // One cell per column, in column order. The first cell shows the row's level and disclosure, and its
+    // text names the row.
+    std::vector<DataGridCell> cells;
+    std::string action;        // Requested by activating the row, for example to select it.
+    std::string toggle_action; // Required for branches; both expand/collapse request this command.
+    bool expanded = false;
+    bool disabled = false; // Also disables the row's logical descendants.
+    std::vector<TreeTableRow> children;
+};
+struct TreeTableProps {
+    Props node; // Stable ID required. Its width sizes all columns and its height constrains scrolling.
+    StyleDeclarations header;
+    StyleDeclarations cell;
+    // Instance style of each selected row, after its generated layout. Pass {} to style it from a sheet.
+    StyleDeclarations selected{.background = Color{.88f, .93f, 1, 1}};
+    float indent = 16; // Leading space per level in the first column, in logical units.
+    bool disabled = false;
+};
+// A TreeView whose rows are DataGrid rows: hierarchical data such as a scene's prims with a column per
+// property. Rows are tree items, so selection, Left/Right disclosure, Home/End, focus recovery,
+// select_items and row dragging work as for TreeView; cells work as for DataGrid. IDs: <id>-title,
+// <id>-header, <id>-column-<column>, <id>-item-<key> rows, <id>-label-<key> names, <id>-toggle-<key>
+// disclosures and table_cell_id(id, key, column) cells. Rows under a collapsed branch stay display-none.
+Element TreeTable(std::string label, std::optional<std::string> selected, std::vector<TableColumn>,
+                  std::vector<TreeTableRow>, TreeTableProps = {});
+Element TreeTable(std::string label, MultipleSelection, std::vector<TableColumn>, std::vector<TreeTableRow>,
+                  TreeTableProps = {});
+// The visible rows a user can select, in order, without disabled rows or descendants of a disabled branch.
+std::vector<std::string> selectable_keys(const std::vector<TreeTableRow>&);
 
 // One property row of a PropertyGrid: a caption in the caption column and a control in the control
 // column, or one wide element spanning both.

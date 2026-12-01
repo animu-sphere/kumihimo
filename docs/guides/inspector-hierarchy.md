@@ -280,7 +280,7 @@ The window-free smoke drives an explicit clock: a hovered row presents its resti
 
 ## Property sections
 
-The Inspector uses an ordinary [Tabs](tabs-toolbar.md) element with stable ID `sections`, named Property sections. General and Display compose their [reflected properties](#reflected-properties) in the card's `properties` Grid. Items fills the pane with the [DataGrid](#edit-items-in-a-table) below the tabs. The host stores the shown section once for the application, so it survives item selection. Each tab requests its own `section.<key>` command. Left/Right and pointer presses share that path, and the host composes only the active tab's controls. Tabs show the generated blue bottom indicator. The stylesheet adds muted text, a blue selected label, hover/press backgrounds and a solid focus outline.
+The Inspector uses an ordinary [Tabs](tabs-toolbar.md) element with stable ID `sections`, named Property sections. General and Display compose their [reflected properties](#reflected-properties) in the card's `properties` Grid. Items fills the pane with the [TreeTable](#edit-items-in-a-table) below the tabs. The host stores the shown section once for the application, so it survives item selection. Each tab requests its own `section.<key>` command. Left/Right and pointer presses share that path, and the host composes only the active tab's controls. Tabs show the generated blue bottom indicator. The stylesheet adds muted text, a blue selected label, hover/press backgrounds and a solid focus outline.
 
 Rename, from the item menus or the toolbar, first shows General and then focuses the name editor. Host checks that compare focus with the name or Scale editor treat an absent control as unfocused, so the Display section disables text, clipboard and IME routing rather than matching a missing node. The window-free smoke checks the `tab_list`/`tab` roles, names and selected state, Tab entry at the selected tab and on into the panel, Shift+Tab return, one command per Right/Left with wrapping and panel replacement, the indicator, Down into the panel without selecting, pointer selection, retention across item selection and Rename returning to General. The injected native smoke selects Display with a Right arrow message before reaching Visibility, and checks that context Rename shows General again.
 
@@ -565,9 +565,11 @@ The window-free smoke covers inline preedit, interior carets across two-cell gly
 
 ## Edit items in a table
 
-Open **Items** beside General and Display to see all items in Hierarchy order. Select a **Name** cell or focus it and press Enter to edit in place. Name changes apply as you type and appear in the Hierarchy. Press Enter to finish and return focus to the cell. Click an **Enabled** checkbox to edit that row independently. **Scale** shows its accepted value and can be edited in General. The same Undo and Redo commands apply to edits made in either view.
+Open **Items** beside General and Display to see Scene and its children as a [TreeTable](tree-table.md), with **Name**, **Enabled**, **Purpose** and **Scale** columns. Rows share the Hierarchy's selection and Scene's disclosure: click a row, or focus it and press Enter, to select its item; Control and Shift clicks change the selection as in the Hierarchy. Left collapses Scene and Right expands it, or enters its first child, in both views.
 
-Tab visits each name cell and checkbox in order. The table scrolls within the Inspector and reveals the focused control. The [DataGrid guide](table.md) describes how the example composes the cells.
+Click a **Name** cell, or focus it and press Enter, to edit in place. Name changes apply as you type and appear in the Hierarchy. Press Enter to finish and return focus to the cell. Click an **Enabled** checkbox to edit that row independently. **Purpose** and **Scale** show accepted values and can be edited in Display and General. The same Undo and Redo commands apply to edits made in either view.
+
+Tab visits each row, then its name cell and checkbox. The table scrolls within the Inspector and reveals the focused control. The [TreeTable guide](tree-table.md) describes how the example composes the rows.
 
 ## Snapshot bundles
 

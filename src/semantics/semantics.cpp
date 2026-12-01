@@ -112,6 +112,8 @@ public:
                 role = SemanticRole::cell;
             else if (collection == "grid_cell")
                 role = SemanticRole::grid_cell;
+            else if (collection == "tree_table")
+                role = SemanticRole::tree_table;
             else if (collection == "combobox")
                 role = SemanticRole::combobox;
             else if (collection == "listbox")
@@ -283,7 +285,7 @@ Result<SemanticTree> build_semantic_tree(const SemanticInput& input) {
              entry.role == SemanticRole::status_bar || entry.role == SemanticRole::breadcrumb ||
              entry.role == SemanticRole::table || entry.role == SemanticRole::data_grid ||
              entry.role == SemanticRole::column_header || entry.role == SemanticRole::cell ||
-             entry.role == SemanticRole::grid_cell) &&
+             entry.role == SemanticRole::grid_cell || entry.role == SemanticRole::tree_table) &&
             !static_separator && entry.name.empty())
             warnings.push_back({"missing_name",
                                 Severity::warning,

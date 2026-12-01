@@ -4,6 +4,8 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- Added [TreeTable](docs/guides/tree-table.md) authoring for hierarchical data such as OpenUSD prims: TreeView rows that hold DataGrid cells on shared columns, with controlled selection and disclosure, tree keyboard navigation, focus recovery, row dragging and the new 	ree_table semantic role. The [Inspector's Items tab](docs/guides/inspector-hierarchy.md#edit-items-in-a-table) now shows Scene and its children as a TreeTable with a Purpose column. Replay failure messages no longer read past the role names for table roles.
+
 - Added [Table and DataGrid](docs/guides/table.md) authoring for keyed rows, aligned columns and scrollable data. DataGrid cells can request a host command or contain a standard control. The [Inspector's Items tab](docs/guides/inspector-hierarchy.md#edit-items-in-a-table) edits names and enabled state with Undo and Redo.
 
 - Renamed Tessera to Kumihimo, including the GitHub repository, C++ namespace and headers, CMake targets and options, command-line tools, examples, shader authoring macros, and generated format identifiers. Existing version 1 snapshot bundles and shader parameter manifests remain readable. See [migration from Tessera](docs/guides/getting-started.md#migration-from-tessera).

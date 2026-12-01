@@ -394,28 +394,41 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             error("collection_role", path + "/properties/collection_role",
                   "Choose list, tree, menu, radio_group, tab_list, listbox, toolbar, combobox, group, color_picker, "
                   "menu_bar, status_bar, breadcrumb, list_item, tree_item, menu_item, radio, tab, option, table, "
-                  "data_grid, table_row, column_header, cell or grid_cell.");
+                  "data_grid, table_row, column_header, cell, grid_cell or tree_table.");
         const auto parent_role = parent ? detail::collection_role(*parent) : std::string_view{};
-        if ((role == "table_row" && !detail::table_owner_role(parent_role)) ||
-            ((detail::table_value_role(role) || role == "column_header") && parent_role != "table_row"))
-            error("table_parent", path, "Place table rows inside tables or grids and cells inside their rows.");
+        // A tree table's header is a table row of column headers; its body rows are tree items of grid cells.
+        if ((role == "table_row" && !detail::table_owner_role(parent_role) && parent_role != "tree_table") ||
+            (role == "grid_cell" && parent_role != "table_row" && parent_role != "tree_item") ||
+            ((role == "cell" || role == "column_header") && parent_role != "table_row"))
+            error("table_parent", path,
+                  "Place table rows inside tables, grids or tree tables and cells inside their rows.");
         const bool interactive = !node.events.empty() || marked(property_names::focusable);
-        if ((detail::table_owner_role(role) || role == "table_row" || role == "column_header" || role == "cell") &&
+        if ((detail::table_owner_role(role) || role == "tree_table" || role == "table_row" || role == "column_header" ||
+             role == "cell") &&
             interactive)
-            error("table_action", path, "Put interactive controls and actions in DataGrid cells.");
-        if (((detail::table_owner_role(parent_role) && role != "table_row") || parent_role == "column_header" ||
-             parent_role == "cell") &&
+            error("table_action", path, "Put interactive controls and actions in DataGrid cells or tree table rows.");
+        if (((detail::table_owner_role(parent_role) && role != "table_row") ||
+             (parent_role == "tree_table" && role != "table_row" && role != "tree_item") ||
+             parent_role == "column_header" || parent_role == "cell") &&
             (node.kind != NodeKind::text || interactive))
             error("table_child", path, "Use table rows and noninteractive Text in tables, and Text in static cells.");
         if (role == "table_row") {
-            const std::string_view cell_role = parent_role == "data_grid" ? "grid_cell" : "cell";
+            const std::string_view cell_role = parent_role == "data_grid"    ? "grid_cell"
+                                               : parent_role == "tree_table" ? "column_header"
+                                                                             : "cell";
             for (const auto& child : node.children) {
                 const auto child_role = detail::collection_role(child);
                 if (child_role != "column_header" && child_role != cell_role)
                     error("table_child", path, "Use column headers or matching cells directly inside table rows.");
             }
         }
-        if ((role == "list_item" && parent_role != "list") || (role == "tree_item" && parent_role != "tree") ||
+        // Grid cells belong in tree items only within a tree table, and there they are the only children.
+        if (role == "tree_item" && std::any_of(node.children.begin(), node.children.end(), [&](const UiNode& child) {
+                return (parent_role == "tree_table") != (detail::collection_role(child) == "grid_cell");
+            }))
+            error("table_child", path, "Give tree table rows only grid cells, and grid cells only to them.");
+        if ((role == "list_item" && parent_role != "list") ||
+            (role == "tree_item" && !detail::tree_owner_role(parent_role)) ||
             (role == "menu_item" && parent_role != "menu") || (role == "radio" && parent_role != "radio_group") ||
             (role == "tab" && parent_role != "tab_list") || (role == "option" && parent_role != "listbox"))
             error("collection_parent", path, "Place collection items directly under their matching collection.");
@@ -462,7 +475,7 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             (node.kind != NodeKind::text || !node.events.empty() || marked(property_names::focusable)))
             error("menu_child", path,
                   "Menus contain command items and noninteractive Text, not nested controls or menus.");
-        if (role == "tree_item" || parent_role == "tree") tree_entries.push_back({&node, parent, path});
+        if (role == "tree_item" || detail::tree_owner_role(parent_role)) tree_entries.push_back({&node, parent, path});
         if (node.properties.contains(property_names::tree_parent) && role != "tree_item")
             error("collection_state", path + "/properties/tree_parent", "Only tree items have a logical tree parent.");
         const bool toggle = check_control_roles(node, path, role, errors);
@@ -486,9 +499,9 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
                   "state.");
         // A multiselectable list or tree may select any number of its items.
         if (const auto found = node.properties.find(property_names::multiselectable);
-            found != node.properties.end() && role != "list" && role != "tree")
+            found != node.properties.end() && role != "list" && role != "tree" && role != "tree_table")
             error("collection_state", path + "/properties/multiselectable",
-                  "Only lists and trees allow multiple selection.");
+                  "Only lists, trees and tree tables allow multiple selection.");
         const auto multiple = [](const UiNode* owner) {
             if (!owner) return false;
             const auto found = owner->properties.find(property_names::multiselectable);

@@ -9,7 +9,7 @@ namespace {
 
 bool finite(Point point) { return std::isfinite(point.x) && std::isfinite(point.y); }
 
-// The collection node, or no node when absent; a node without a list or tree role is an error.
+// The collection node, or no node when absent; a node without a list, tree or tree table role is an error.
 Result<std::optional<NodeHandle>> collection(const HitTestInput& input, const std::string& id) {
     auto errors = validate(input);
     if (id.empty())
@@ -18,8 +18,9 @@ Result<std::optional<NodeHandle>> collection(const HitTestInput& input, const st
     const auto node = input.tree->find(id);
     if (!node) return {std::optional<NodeHandle>{}, {}};
     const auto role = detail::collection_role(*input.tree->get(*node));
-    if (role != "list" && role != "tree")
-        return {std::nullopt, {{"collection_drag_target", Severity::error, "/id", "Identify a ListView or TreeView."}}};
+    if (role != "list" && role != "tree" && role != "tree_table")
+        return {std::nullopt,
+                {{"collection_drag_target", Severity::error, "/id", "Identify a ListView, TreeView or TreeTable."}}};
     return {node, {}};
 }
 
