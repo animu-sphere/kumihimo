@@ -33,6 +33,9 @@ enum class PropertyEditor : std::uint8_t {
     // SearchableComboBox over the chosen key, showing search_options of its query; the field requests
     // `command.search` for query edits and `command.toggle`, choices `command.<key>`.
     searchable_combo,
+    // FilePathInput over a single-line TextEditState configured by `file`; the path field requests
+    // `command` for edits and the browse button `command.browse`. The host opens its chooser.
+    file_path,
 };
 
 // One choice of a choice, combo or searchable combo property; the key forms the requested action and
@@ -47,8 +50,8 @@ struct PropertyComponent {
     std::string label;
 };
 
-// The value Reset restores. Its alternative follows the editor: string for text, multiline, choice,
-// combo and searchable combo; bool for checkbox and toggle; int for slider; double for number; one double per component
+// The value Reset restores. Its alternative follows the editor: string for text, multiline, file path,
+// choice, combo and searchable combo; bool for checkbox and toggle; int for slider; double for number; one double per component
 // for vector; HsvColor for color.
 using PropertyDefault = std::variant<bool, int, double, std::vector<double>, std::string, HsvColor>;
 
@@ -64,6 +67,7 @@ struct ReflectedProperty {
     NumberRange number{};                      // Bounds and step; number and vector only.
     std::vector<PropertyChoice> choices;       // Choice, combo and searchable combo only; at least one.
     std::vector<PropertyComponent> components; // Vector only; two to four.
+    FileDialogOptions file;                    // The chooser browse opens; file path only.
     std::optional<PropertyDefault> reset;      // What Reset restores; absent means Reset keeps the value.
     std::string hint;                          // Contextual help spanning both columns after the row.
 };
@@ -79,7 +83,8 @@ class PropertySchema final {
 public:
     // Rejects empty or duplicate IDs, keys and labels, empty commands, undeclared sections, invalid
     // ranges, metadata an editor does not use, actions formed twice, and reset values of the wrong
-    // alternative or outside the range, choices or components. Codes start with `property_schema_`.
+    // alternative or outside the range, choices or components, and file chooser options that
+    // check_file_dialog_options rejects. Codes start with `property_schema_`.
     static Result<PropertySchema> create(std::vector<PropertySection> sections,
                                          std::vector<ReflectedProperty> properties);
 
@@ -104,8 +109,8 @@ struct NumberObservation {
     TextEditState draft;
     bool operator==(const NumberObservation&) const = default;
 };
-// One property's value in one generation. Its alternative follows the editor: TextEditState for text
-// and multiline; bool for checkbox and toggle; int for slider; NumberObservation for number; one
+// One property's value in one generation. Its alternative follows the editor: TextEditState for text,
+// multiline and file path; bool for checkbox and toggle; int for slider; NumberObservation for number; one
 // NumberObservation per component for vector; the chosen key for choice, combo and searchable combo;
 // HsvColor for color.
 using PropertyValue =
@@ -129,7 +134,8 @@ bool modified(const PropertySchema&, const PropertyObservations&);
 struct PropertyFieldsProps {
     std::string section; // Compose only this declared section's properties; empty composes every one.
     // Appended to every editor that is one control box. Vector and choice editors are groups whose
-    // components and options keep their own generated IDs, so they receive none.
+    // components and options keep their own generated IDs, so they receive none; a file path group
+    // passes them to its path field and browse button.
     std::vector<std::string> control_classes;
     Props popup; // Classes, styles and source of ComboBox and SearchableComboBox lists and ColorPicker panels.
     std::optional<std::string> open; // The combo, searchable combo or color property whose popup is open.
@@ -144,6 +150,9 @@ struct PropertyFieldsProps {
     std::map<std::string, Element, std::less<>> captions;
     // The instance style of a property's editor node, such as a choice group laid out in a row.
     std::map<std::string, StyleDeclarations, std::less<>> styles;
+    // The host's observation of a file path property's path, such as "File not found", by property ID;
+    // composed as its <id>-status Text while nonempty. Kumihimo reads no file system.
+    std::map<std::string, std::string, std::less<>> statuses;
 };
 // Generated Inspector parts. Compose `rows` in a PropertyGrid and `layers` directly under the root
 // after ordinary content.
@@ -154,12 +163,14 @@ struct PropertyFieldParts {
 // Generates one InspectorRow per property in declaration order, choosing each editor from the schema:
 // its ID is the property ID, its name the property's name or caption, and its actions those of
 // property_actions. Captions are Labels <id>-caption whose text gains " *" while the property is
-// pending; a vector's caption names its first component and a choice's caption its chosen option. A
+// pending; a vector's caption names its first component, a choice's caption its chosen option and a file
+// path's caption its <id>-path field. A
 // property with a hint is followed by a wide <id>-hint Text. Rejects invalid observations, an
 // undeclared section (`property_fields_section`), a caption or style for an unknown property
 // (`property_fields_caption`, `property_fields_style`), an open property without a popup
 // (`property_fields_open`), and a composed searchable combo property without a query or a query for any
-// other property (`property_fields_query`).
+// other property (`property_fields_query`), and a status for anything but a file path property
+// (`property_fields_status`).
 Result<PropertyFieldParts> PropertyFields(const PropertySchema&, const PropertyObservations&, PropertyFieldsProps = {});
 
 } // namespace kumihimo::authoring

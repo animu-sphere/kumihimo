@@ -18,7 +18,7 @@ bool has_popup(PropertyEditor editor) {
 }
 // Whether the editor is one control box that receives the control classes.
 bool single_control(PropertyEditor editor) {
-    return editor != PropertyEditor::vector && editor != PropertyEditor::choice;
+    return editor != PropertyEditor::vector && editor != PropertyEditor::choice && editor != PropertyEditor::file_path;
 }
 bool valid_range(const SliderRange& range) {
     return range.minimum < range.maximum && range.step > 0 && (range.maximum - range.minimum) % range.step == 0;
@@ -49,6 +49,7 @@ void check_reset(Checker& check, const ReflectedProperty& property, const std::s
     switch (property.editor) {
         case PropertyEditor::text:
         case PropertyEditor::multiline:
+        case PropertyEditor::file_path:
             if (!std::holds_alternative<std::string>(reset)) wrong("string");
             break;
         case PropertyEditor::checkbox:
@@ -131,6 +132,8 @@ std::vector<std::string> property_actions(const ReflectedProperty& property) {
         }
         case PropertyEditor::color:
             return {base + ".toggle", base + ".area", base + ".hue"};
+        case PropertyEditor::file_path:
+            return {base, base + ".browse"};
         default:
             return {base};
     }
@@ -199,6 +202,12 @@ Result<PropertySchema> PropertySchema::create(std::vector<PropertySection> secti
         } else if (!property.components.empty()) {
             check.error("property_schema_metadata", path + "/components", "Only vector editors use components.");
         }
+        if (property.editor == PropertyEditor::file_path) {
+            for (auto& diagnostic : check_file_dialog_options(property.file))
+                check.error("property_schema_file", path + "/file" + diagnostic.path, std::move(diagnostic.message));
+        } else if (property.file != FileDialogOptions{}) {
+            check.error("property_schema_metadata", path + "/file", "Only file path editors use file chooser options.");
+        }
         check_reset(check, property, path + "/reset");
         if (!property.command.empty())
             for (const auto& action : property_actions(property))
@@ -240,6 +249,7 @@ std::vector<Diagnostic> check_observations(const PropertySchema& schema, const P
         switch (property.editor) {
             case PropertyEditor::text:
             case PropertyEditor::multiline:
+            case PropertyEditor::file_path:
                 fits = std::holds_alternative<TextEditState>(value);
                 break;
             case PropertyEditor::checkbox:
@@ -347,6 +357,9 @@ Result<PropertyFieldParts> PropertyFields(const PropertySchema& schema, const Pr
     for (const auto& [id, query] : props.queries)
         if (const auto* property = schema.find(id); !property || property->editor != PropertyEditor::searchable_combo)
             check.error("property_fields_query", "/queries/" + id, "Give queries to searchable combo properties only.");
+    for (const auto& [id, status] : props.statuses)
+        if (const auto* property = schema.find(id); !property || property->editor != PropertyEditor::file_path)
+            check.error("property_fields_status", "/statuses/" + id, "Give statuses to file path properties only.");
     for (const auto& property : schema.properties())
         if (property.editor == PropertyEditor::searchable_combo &&
             (props.section.empty() || property.section == props.section) && !props.queries.contains(property.id))
@@ -436,6 +449,17 @@ Result<PropertyFieldParts> PropertyFields(const PropertySchema& schema, const Pr
                                         .active = open ? props.active : std::nullopt});
                 control = std::move(combo.field);
                 parts.layers.push_back(std::move(combo.list));
+                break;
+            }
+            case PropertyEditor::file_path: {
+                const auto status = props.statuses.find(property.id);
+                // The group takes no focus; its caption names the path field.
+                target = property.id + "-path";
+                control = FilePathInput(name, std::get<TextEditState>(value),
+                                        {.edit = command, .browse = command + ".browse"},
+                                        {.node = std::move(node),
+                                         .status = status == props.statuses.end() ? std::string() : status->second,
+                                         .part_classes = props.control_classes});
                 break;
             }
             case PropertyEditor::color: {
