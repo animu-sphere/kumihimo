@@ -19,13 +19,14 @@ constexpr std::array<std::string_view, 3> availability_names{"both", "developmen
 constexpr std::array<std::string_view, 2> mode_names{"development", "production"};
 constexpr std::array<std::string_view, 5> parameter_types{"boolean", "number", "string", "enumeration", "object_id"};
 // Semantic JSON v1 role spellings, in SemanticRole order.
-constexpr std::array<std::string_view, 42> role_names{
+constexpr std::array<std::string_view, 44> role_names{
     "root",      "button",       "text",       "separator",     "dialog",       "list",        "tree",
     "list_item", "tree_item",    "menu",       "menu_item",     "scrollbar",    "radio_group", "radio",
     "checkbox",  "switch",       "text_input", "number_input",  "tab_list",     "tab",         "toolbar",
     "combobox",  "listbox",      "option",     "group",         "color_picker", "text_editor", "search_input",
     "image",     "progress_bar", "menu_bar",   "status",        "alert",        "status_bar",  "breadcrumb",
-    "table",     "data_grid",    "table_row",  "column_header", "cell",         "grid_cell",   "tree_table"};
+    "table",     "data_grid",    "table_row",  "column_header", "cell",         "grid_cell",   "tree_table",
+    "paragraph", "link"};
 
 void error(std::vector<Diagnostic>& out, std::string code, std::string path, std::string message) {
     out.push_back({std::move(code), Severity::error, std::move(path), std::move(message), {}});

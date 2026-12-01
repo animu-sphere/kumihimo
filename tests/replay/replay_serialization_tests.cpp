@@ -738,7 +738,7 @@ void loading_rejects_malformed_input() {
     reject(changed(base, "{\"id\":\"start\",\"kind\":\"id\"}", "{\"children\":[-1],\"kind\":\"path\"}"), "schema_type",
            "/steps/1/target/children/0");
     reject(changed(base, "{\"id\":\"start\",\"kind\":\"id\"}",
-                   "{\"kind\":\"semantic\",\"name\":\"Start\",\"role\":\"link\"}"),
+                   "{\"kind\":\"semantic\",\"name\":\"Start\",\"role\":\"hyperlink\"}"),
            "unknown_value", "/steps/1/target/role");
     reject(changed(base, "\"type\":\"focus\"}", "\"type\":\"focus\",\"binding\":\"activate\"}"), "unknown_field",
            "/steps/1/binding");

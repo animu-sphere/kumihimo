@@ -230,15 +230,25 @@ const std::span<const ui::PropertySection> sections = item_schema.sections();
 const std::set<std::string, std::less<>> fixture_files{"textures/brick.png", "textures/marble.jpg",
                                                        "textures/wood.png"};
 template<class T> const T& reset_value(std::string_view id) { return std::get<T>(*reflected(id).reset); }
-// Collapsible help topics below the property card, each with its own `help.<key>` toggle.
+// Collapsible help topics below the property card, each with its own `help.<key>` toggle. Each line is a
+// RichText paragraph: keys are bold, and a link runs an ordinary command.
 struct HelpTopic {
     std::string key;
     std::string label;
-    std::vector<std::string> lines;
+    std::vector<std::vector<ui::RichContent>> lines;
 };
 const std::vector<HelpTopic> help_topics{
-    {"items", "Items", {"Edits are kept per item.", "Drag rows or Alt+Up/Down to reorder."}},
-    {"editing", "Text editing", {"Ctrl+A/C/X/V: select/copy/cut/paste.", "Arrows, Home/End, Backspace/Delete."}}};
+    {"items",
+     "Items",
+     {{ui::RichSpan{"Edits are kept per item."}},
+      {ui::RichSpan{"Drag rows or "}, ui::Strong("Alt+Up/Down"), ui::RichSpan{" to reorder."}},
+      {ui::RichSpan{"Edit every item in the "}, ui::RichLink{"items", "Items table", "section.items"},
+       ui::RichSpan{"."}}}},
+    {"editing",
+     "Text editing",
+     {{ui::Strong("Ctrl+A/C/X/V"), ui::RichSpan{": select/copy/cut/paste."}},
+      {ui::Strong("Arrows"), ui::RichSpan{", "}, ui::Strong("Home/End"), ui::RichSpan{", "},
+       ui::Strong("Backspace/Delete"), ui::RichSpan{"."}}}}};
 // The payload type of a Display color dragged from its swatch onto Hierarchy rows.
 constexpr std::string_view color_payload = "application/x-hsv-color";
 struct Item {
@@ -1307,6 +1317,12 @@ StyleSheet appearance(const State& state) {
         sheet.rules.push_back(
             {StyleSelector::of_id("help-panel-" + topic.key), {.padding = Edges{0, 0, 0, 8}, .gap = 4.f}});
     }
+    // Help links darken on hover and carry the shared focus outline.
+    sheet.rules.push_back({StyleSelector::of_class("help-link"), {.corner_radius = 2.f}});
+    sheet.rules.push_back(
+        {StyleSelector::of_class("help-link", {.hover = true}), {.color = Color{.12f, .26f, .6f, 1}}});
+    sheet.rules.push_back(
+        {StyleSelector::of_class("help-link", {.focus = true}), {.outline = Outline{1.5f, 1.f, {.2f, .4f, .85f, 1}}}});
     sheet.rules.push_back(
         {StyleSelector::of_id("purpose-label-" + state.item().purpose), {.color = Color{.12f, .26f, .6f, 1}}});
     sheet.rules.push_back(
@@ -1560,7 +1576,11 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
     std::vector<ui::AccordionSection> help;
     for (const auto& topic : help_topics) {
         std::vector<ui::Element> lines;
-        for (const auto& line : topic.lines) lines.push_back(ui::Text(line, {.classes = {"muted"}}));
+        for (std::size_t n = 0; n < topic.lines.size(); ++n)
+            lines.push_back(
+                ui::RichText(topic.lines[n],
+                             {.node = {.id = "help-" + topic.key + "-" + std::to_string(n + 1), .classes = {"muted"}},
+                              .link = {.classes = {"help-link"}}}));
         help.push_back({topic.key, topic.label, "help." + topic.key, state.help_open.contains(topic.key), false,
                         std::move(lines)});
     }
@@ -7839,10 +7859,36 @@ void help_smoke() {
                     app.observed("help-header-editing").expanded == false && shown("help-panel-items") &&
                     !shown("help-panel-editing"),
                 "Help must start with Items open and Text editing closed");
+        // Each help line is a RichText paragraph named by its whole text, with bold keys and a link.
+        const auto& drag = app.observed("help-items-2");
+        const auto& link = app.observed("help-items-3-link-items");
+        require(drag.role == SemanticRole::paragraph && drag.name == "Drag rows or Alt+Up/Down to reorder." &&
+                    app.observed_name("help-items-3") == "Edit every item in the Items table." &&
+                    link.role == SemanticRole::link && link.name == "Items table" && link.focusable &&
+                    link.actions.size() == 1 && link.actions[0].action == "section.items",
+                "Help lines must be paragraphs whose link runs Show Items");
+        const auto& tree = *app.view.tree;
+        const auto key = tree.children(tree.children(*tree.find("help-items-2-line-1")).at(3)).at(0);
+        require(std::get<std::string>(tree.get(key)->properties.at("text")) == "Alt+Up/Down" &&
+                    app.view.styles[key.index].text.weight == 700,
+                "Help must show key names in bold");
     }
-    app.focus_id("help-header-items");
-    input(KeyDown{Key::tab});
-    require(focused("help-header-editing"), "Tab must move from one help header to the next");
+    // The link is a Tab stop between the help headers. A press on it shows the Items table through one command.
+    {
+        app.focus_id("help-header-items");
+        input(KeyDown{Key::tab});
+        require(focused("help-items-3-link-items"), "Tab must move from the Items header to its help link");
+        input(KeyDown{Key::tab});
+        require(focused("help-header-editing"), "Tab must move from the help link to the next header");
+        const auto point = app.view.reachable("help-items-3-link-items");
+        const auto executions = app.executions;
+        input(PointerDown{{1}, point}, CommandSource::pointer);
+        input(PointerUp{{1}, point}, CommandSource::pointer);
+        require(app.state.section == "items" && app.executions == executions + 1,
+                "Pressing the help link must show the Items table through one command");
+        app.action("sections-tab-general");
+    }
+    app.focus_id("help-header-editing");
     auto executions = app.executions;
     input(Activate{});
     require(app.state.help_open.contains("editing") && app.executions == executions + 1 &&

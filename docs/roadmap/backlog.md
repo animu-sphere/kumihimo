@@ -107,7 +107,7 @@ See [localization](../architecture/localization.md), [dependency choices](../ref
 
 ## Later — Typography expansion
 
-Real-font caret/selection geometry and authored font aliases; read-only rich spans, MSDF/variable fonts; Unicode line breaking, script segmentation/BiDi, emoji and advanced OpenType; font metadata/licensing hooks.
+Real-font caret/selection geometry and authored font aliases; [RichText](../guides/rich-text.md) follow-ups: selection and copy, baseline alignment, italic and decorations, wrapping inside long words and links; MSDF/variable fonts; Unicode line breaking, script segmentation/BiDi, emoji and advanced OpenType; font metadata/licensing hooks.
 
 See [text](../architecture/text.md), [localization](#later--localization-and-international-layout) and [font licensing](../reference/dependencies.md#font-licensing).
 

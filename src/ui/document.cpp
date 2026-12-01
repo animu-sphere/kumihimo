@@ -390,11 +390,11 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             !detail::collection_item(role) && role != "toolbar" && role != "combobox" && role != "group" &&
             role != "color_picker" && role != "menu_bar" && role != "status_bar" && role != "breadcrumb" &&
             !detail::table_owner_role(role) && !detail::table_value_role(role) && role != "table_row" &&
-            role != "column_header")
+            role != "column_header" && role != "paragraph" && role != "link")
             error("collection_role", path + "/properties/collection_role",
                   "Choose list, tree, menu, radio_group, tab_list, listbox, toolbar, combobox, group, color_picker, "
                   "menu_bar, status_bar, breadcrumb, list_item, tree_item, menu_item, radio, tab, option, table, "
-                  "data_grid, table_row, column_header, cell, grid_cell or tree_table.");
+                  "data_grid, table_row, column_header, cell, grid_cell, tree_table, paragraph or link.");
         const auto parent_role = parent ? detail::collection_role(*parent) : std::string_view{};
         // A tree table's header is a table row of column headers; its body rows are tree items of grid cells.
         if ((role == "table_row" && !detail::table_owner_role(parent_role) && parent_role != "tree_table") ||
@@ -514,9 +514,15 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             error("collection_selection", path + "/properties/selected",
                   "Select at most one item in each collection unless it is a multiselectable list or tree.");
         if ((detail::collection_owner_role(role) || role == "toolbar" || role == "group" || role == "menu_bar" ||
-             role == "status_bar" || role == "breadcrumb") &&
+             role == "status_bar" || role == "breadcrumb" || role == "paragraph") &&
             node.events.contains("activate"))
             error("collection_action", path + "/events/activate", "Put actions on collection items.");
+        if (role == "link" && !node.events.contains("activate"))
+            error("link_action", path + "/events/activate", "Give each link a registered command action.");
+        // A link is one control: its content is noninteractive Text and presentational Boxes.
+        if (parent_role == "link" && (!node.events.empty() || marked(property_names::focusable) ||
+                                      node.properties.contains(property_names::collection_role)))
+            error("link_child", path, "Keep link content noninteractive Text and presentational Boxes, not controls.");
         if (role == "menu_item" && !node.events.contains("activate"))
             error("menu_action", path + "/events/activate", "Give each menu item a registered command action.");
         if (role == "radio" && !node.events.contains("activate"))

@@ -77,6 +77,8 @@ Tables add the `table`, `data_grid`, `table_row`, `column_header`, `cell` and `g
 
 A `tree_table` collection is a tree whose items are table rows. Its direct children are noninteractive Text, one `table_row` of `column_header` entries and `tree_item` rows. Those rows follow the tree rules above, including `tree_parent`, `expanded`, `selected` and the expansion bindings, and contain only `grid_cell` entries; a `tree_item` of a plain `tree` contains none. Optional `multiselectable` also belongs to a tree table. The owner, its header row and headers carry no focus or bindings. Older readers reject the value. The [TreeTable guide](../../docs/guides/tree-table.md) covers the generated layout and IDs.
 
+A RichText paragraph adds the `paragraph` and `link` values to `collection_role`. A `paragraph` holds ordinary content, such as the wrapping line Rows of a [RichText](../../docs/guides/rich-text.md), and cannot have an activate binding (`collection_action`). A `link` requires an activate action (`link_action`), takes focus like any other activate Box, and its direct children are noninteractive Text or Boxes without bindings, focus or a collection role (`link_child`). A link need not be inside a paragraph. Older readers reject these values.
+
 - UTF-8 without BOM, compact JSON, exactly one trailing LF.
 - Every object uses ascending string byte order, including properties and metadata.
 - Child/class/metadata array order is preserved.

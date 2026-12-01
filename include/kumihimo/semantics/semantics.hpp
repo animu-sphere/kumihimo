@@ -58,6 +58,8 @@ enum class SemanticRole : std::uint8_t {
     cell,
     grid_cell,
     tree_table, // A tree whose tree_item rows hold grid cells aligned under one header row.
+    paragraph,  // A Box with collection_role=paragraph, named by all its Text joined without separators.
+    link,       // A Box with collection_role=link and an activate binding, named by its Text.
 };
 enum class NameSource : std::uint8_t { none, relationship, content };
 

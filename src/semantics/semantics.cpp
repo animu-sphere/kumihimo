@@ -43,6 +43,10 @@ public:
         // A drag preview only presents the drag; its subtree has no semantic entries.
         std::vector<bool> presentation(boxes.size(), false);
         std::vector<std::string> content;
+        // Nearest paragraph entry for each box, and each entry's text joined without separators: a paragraph is
+        // named by all of its Text in order, including the text of its links and inline elements.
+        std::vector<std::uint32_t> paragraph(boxes.size(), no_semantic_parent);
+        std::vector<std::string> whole;
         for (std::size_t i = 0; i < boxes.size(); ++i) {
             const auto& box = boxes[i];
             const auto& node = *input_.tree->get(box.node);
@@ -57,6 +61,7 @@ public:
                 logical = effective_property(*input_.tree->get(parent), property_names::tree_parent);
             }
             owner[i] = inherited;
+            if (box.parent != no_layout_parent) paragraph[i] = paragraph[box.parent];
             presentation[i] =
                 detail::drag_preview(node) || (box.parent != no_layout_parent && presentation[box.parent]);
             if (!box.visible || presentation[i]) continue;
@@ -114,6 +119,10 @@ public:
                 role = SemanticRole::grid_cell;
             else if (collection == "tree_table")
                 role = SemanticRole::tree_table;
+            else if (collection == "paragraph")
+                role = SemanticRole::paragraph;
+            else if (collection == "link")
+                role = SemanticRole::link;
             else if (collection == "combobox")
                 role = SemanticRole::combobox;
             else if (collection == "listbox")
@@ -174,10 +183,13 @@ public:
                                                            tree_.nodes[inherited].role == SemanticRole::grid_cell ||
                                                            tree_.nodes[inherited].role == SemanticRole::progress_bar ||
                                                            tree_.nodes[inherited].role == SemanticRole::status ||
-                                                           tree_.nodes[inherited].role == SemanticRole::alert)))
+                                                           tree_.nodes[inherited].role == SemanticRole::alert ||
+                                                           tree_.nodes[inherited].role == SemanticRole::paragraph ||
+                                                           tree_.nodes[inherited].role == SemanticRole::link)))
                 role = SemanticRole::text;
             else if (box.parent == no_layout_parent && node.kind == NodeKind::box)
                 role = SemanticRole::root;
+            if (text && paragraph[i] != no_semantic_parent) whole[paragraph[i]] += *text;
             if (!role) {
                 // Presentational text names its button; other Boxes are flattened.
                 if (text) append(content[inherited], *text);
@@ -217,11 +229,14 @@ public:
             }
             owner[i] = static_cast<std::uint32_t>(tree_.nodes.size());
             by_node[box.node.index] = owner[i];
+            if (*role == SemanticRole::paragraph) paragraph[i] = owner[i];
             tree_.nodes.push_back(std::move(entry));
             content.emplace_back(text ? *text : std::string());
+            whole.emplace_back();
         }
         for (std::size_t i = 0; i < tree_.nodes.size(); ++i) {
             auto& entry = tree_.nodes[i];
+            if (entry.role == SemanticRole::paragraph) content[i] = std::move(whole[i]);
             if (entry.name_source != NameSource::none || content[i].empty()) continue;
             entry.name = std::move(content[i]);
             entry.name_source = NameSource::content;
@@ -285,7 +300,8 @@ Result<SemanticTree> build_semantic_tree(const SemanticInput& input) {
              entry.role == SemanticRole::status_bar || entry.role == SemanticRole::breadcrumb ||
              entry.role == SemanticRole::table || entry.role == SemanticRole::data_grid ||
              entry.role == SemanticRole::column_header || entry.role == SemanticRole::cell ||
-             entry.role == SemanticRole::grid_cell || entry.role == SemanticRole::tree_table) &&
+             entry.role == SemanticRole::grid_cell || entry.role == SemanticRole::tree_table ||
+             entry.role == SemanticRole::paragraph || entry.role == SemanticRole::link) &&
             !static_separator && entry.name.empty())
             warnings.push_back({"missing_name",
                                 Severity::warning,
