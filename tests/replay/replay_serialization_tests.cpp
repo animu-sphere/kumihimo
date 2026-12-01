@@ -672,6 +672,35 @@ void compatible_pointer_policy_round_trips() {
     }
 }
 
+void animation_clock_declaration_round_trips() {
+    for (const auto version : {kumihimo::replay_version, kumihimo::replay_host_version}) {
+        auto source = recording();
+        source.version = version;
+        source.styles[0].background_procedural = kumihimo::ProceduralFill{"kumihimo.test.wave", {}, .5f, 1, 2};
+        source.steps = {kumihimo::ReplayTick{250ms}};
+        const auto legacy = save(source);
+        check(legacy.find("\"animation\"") == std::string::npos && load(legacy) == source,
+              "The fixed default must not change legacy canonical JSON");
+        source.environment.animation = kumihimo::ReplayAnimation::clock;
+        const auto json = save(source);
+        check(json.find("\"animation\":\"clock\"") != std::string::npos && load(json) == source &&
+                  save(load(json)) == json && play(load(json)) == play(source),
+              "The clock declaration must round-trip and reproduce playback in replay v1 and v2");
+        check(play(load(legacy)) != play(source), "The clock declaration must change evaluated paint");
+        const auto explicit_fixed = load(changed(json, "\"animation\":\"clock\"", "\"animation\":\"fixed\""));
+        check(explicit_fixed.environment.animation == kumihimo::ReplayAnimation::fixed &&
+                  save(explicit_fixed) == legacy,
+              "Explicit fixed must load as the default and save with canonical omission");
+        for (const auto& [encoded, code] : {std::pair{"\"animation\":\"wall\"", "unknown_value"},
+                                            std::pair{"\"animation\":1", "schema_type"}}) {
+            auto invalid = kumihimo::load_replay(changed(json, "\"animation\":\"clock\"", encoded));
+            check(!invalid && has(invalid.diagnostics, code, "/environment/animation") &&
+                      invalid.diagnostics[0].byte_offset.has_value(),
+                  "A malformed animation declaration needs a located diagnostic");
+        }
+    }
+}
+
 void loading_rejects_malformed_input() {
     auto base_recording = recording();
     base_recording.steps.push_back(kumihimo::InputEvent{1us, kumihimo::FocusNext{}});
@@ -902,6 +931,7 @@ int main() {
         custom_shape_styles_round_trip();
         loading_rejects_malformed_input();
         compatible_pointer_policy_round_trips();
+        animation_clock_declaration_round_trips();
         saving_rejects_invalid_recordings();
         playback_checks_the_environment();
         sha256_matches_fips_vectors();

@@ -46,7 +46,8 @@ struct ReplayScale {
     bool operator==(const ReplayScale&) const = default;
 };
 // Explicit animation-clock observation/update point, independent of input timestamps. Nonnegative,
-// non-decreasing microseconds from the recording's origin; initial value is zero.
+// non-decreasing microseconds from the recording's origin; initial value is zero. Under
+// ReplayAnimation::clock the tick's generation paints at this time.
 struct ReplayTick {
     std::chrono::microseconds time{};
     bool operator==(const ReplayTick&) const = default;
@@ -102,6 +103,15 @@ struct ReplayText {
     std::string sha256; // font_profile: lowercase hex SHA-256 of the profile's canonical font profile JSON v1.
     bool operator==(const ReplayText&) const = default;
 };
+// How playback paints time-dependent output against the explicit animation clock.
+// fixed: the clock is only observed. Procedural fills and custom shapes paint at host time 0 and every node
+//        paints its accepted target style, as recordings without the declaration always have.
+// clock: each generation paints at its animation-clock time in seconds. Fills and shapes evaluate their phase
+//        and rate at that time, and property transitions ease as a StyleTransitions host presents them: a view
+//        replacement starts a track at the current clock time from the presented value, ticks advance it, and
+//        layout, input, focus, semantics and inspection keep the accepted target styles.
+enum class ReplayAnimation : std::uint8_t { fixed, clock };
+
 // Initial host configuration. Playback is logical and does not interpret locale. Scale and the explicit
 // animation clock are recorded per generation. Text assets are ready before the initial snapshot;
 // explicit v2 host slots start idle and change only through controlled host updates.
@@ -109,6 +119,7 @@ struct ReplayEnvironment {
     float scale = 1;            // Device pixels per logical unit; finite and positive.
     std::string locale = "und"; // BCP 47 tag syntax, compared exactly.
     ReplayText text;
+    ReplayAnimation animation = ReplayAnimation::fixed;
     std::vector<ReplayHostSlot> host; // v2 only, bounded declarations; v1 requires an empty vector.
     bool operator==(const ReplayEnvironment&) const = default;
 };

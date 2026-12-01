@@ -1,5 +1,6 @@
 #include <kumihimo/replay/replay.hpp>
 #include "../check.hpp"
+#include <cmath>
 #include <iostream>
 #include <limits>
 #include <string>
@@ -886,6 +887,102 @@ void scale_and_time_settle_without_changing_logical_interaction() {
           "Comparison ignored scale/time differences");
 }
 
+std::vector<kumihimo::DrawRect> rects(const kumihimo::ReplayGeneration& generation) {
+    std::vector<kumihimo::DrawRect> result;
+    for (const auto& command : generation.paint.commands)
+        if (const auto* rect = std::get_if<kumihimo::DrawRect>(&command)) result.push_back(*rect);
+    return result;
+}
+
+// The root requests a moving procedural fill; Start eases its background over 100 ms when a reload recolors it.
+// Steps: 0 tick 50 ms, 1 reload recoloring Start, 2 tick 100 ms, 3 tick 150 ms, 4 Activate on focused Start.
+kumihimo::ReplayRecording animated(kumihimo::ReplayAnimation animation) {
+    auto result = recording();
+    result.environment.animation = animation;
+    result.document.root.children[0].properties["focusable"] = true;
+    result.styles[0].background_procedural = kumihimo::ProceduralFill{"kumihimo.test.wave", {}, .5f, 1, 2};
+    result.styles[1].transition = kumihimo::Transition{{.background = true}, .1f, kumihimo::Easing::linear};
+    auto recolored = result.styles;
+    recolored[1].background = {1, 0, 0, 1};
+    result.steps.push_back(kumihimo::InputEvent{1us, kumihimo::FocusNext{}});
+    result.steps.push_back(kumihimo::ReplayTick{50ms});
+    result.steps.push_back(kumihimo::ReplayReload{result.document, recolored});
+    result.steps.push_back(kumihimo::ReplayTick{100ms});
+    result.steps.push_back(kumihimo::ReplayTick{150ms});
+    result.steps.push_back(kumihimo::InputEvent{2us, kumihimo::Activate{}});
+    return result;
+}
+
+void animation_clock_paints_recorded_time() {
+    const auto fixed = play(animated(kumihimo::ReplayAnimation::fixed));
+    const auto clock = play(animated(kumihimo::ReplayAnimation::clock));
+    // Generations: initial, tick 50 ms, reload, tick 100 ms, tick 150 ms.
+    check(fixed.generations.size() == 5 && clock.generations.size() == 5, "Animated replay generation count changed");
+    const kumihimo::Color rest{0.2f, 0.3f, 0.5f, 1}, red{1, 0, 0, 1};
+    const kumihimo::Color halfway{0.6f, 0.15f, 0.25f, 1};
+    const float shader_times[] = {.5f, .6f, .6f, .7f, .8f};
+    const kumihimo::Color clock_start[] = {rest, rest, rest, halfway, red};
+    const kumihimo::Color fixed_start[] = {rest, rest, red, red, red};
+    const auto near = [](kumihimo::Color a, kumihimo::Color b) {
+        return std::abs(a.r - b.r) < 1e-6f && std::abs(a.g - b.g) < 1e-6f && std::abs(a.b - b.b) < 1e-6f &&
+               a.a == b.a;
+    };
+    for (std::size_t g = 0; g < 5; ++g) {
+        const auto clocked = rects(clock.generations[g]);
+        const auto still = rects(fixed.generations[g]);
+        check(clocked.size() >= 2 && still.size() >= 2, "Animated replay lost its fills");
+        check(clocked[0].procedural && clocked[0].procedural->time == float(double(.5f) + 2.0 * double(
+                  std::chrono::duration<double>(clock.generations[g].animation_time).count())),
+              "Clock playback must evaluate the procedural fill at the generation's clock time");
+        check(std::abs(clocked[0].procedural->time - shader_times[g]) < 1e-6f, "Unexpected evaluated shader time");
+        check(still[0].procedural && still[0].procedural->time == .5f, "Fixed playback must paint at host time 0");
+        check(near(clocked[1].color, clock_start[g]), "Clock playback must ease Start's background");
+        check(still[1].color == fixed_start[g], "Fixed playback must paint the accepted target");
+        // Only paint follows the clock: geometry and the clock observation itself are identical.
+        check(clock.generations[g].boxes == fixed.generations[g].boxes &&
+                  clock.generations[g].animation_time == fixed.generations[g].animation_time,
+              "Animation evaluation changed geometry or the clock observation");
+    }
+    check(clock.semantics == fixed.semantics && clock.actions == fixed.actions && clock.actions.size() == 1,
+          "Animation evaluation changed semantics or actions");
+    check(play(animated(kumihimo::ReplayAnimation::clock)) == clock, "Clock playback is not reproducible");
+    check(!kumihimo::compare_replay(fixed, clock).empty(), "Comparison ignored evaluated paint");
+
+    // A session reproduces playback, and a rejected tick keeps the presented transition state.
+    auto recorded = animated(kumihimo::ReplayAnimation::clock);
+    auto steps = std::move(recorded.steps);
+    recorded.steps.clear();
+    kumihimo::PlaceholderTextShaper text;
+    auto session = kumihimo::ReplaySession::open(recorded, text);
+    check(bool(session), "Clock session failed to open");
+    for (std::size_t i = 0; i < 3; ++i) check(bool(session.value->apply(steps[i])), "Clock session step rejected");
+    const auto before = session.value->output();
+    check(has(session.value->apply(kumihimo::ReplayTick{40ms}).diagnostics, "event_order", "/steps/3/time") &&
+              session.value->output() == before && !session.value->closed(),
+          "A backwards tick changed the clock session");
+    for (std::size_t i = 3; i < steps.size(); ++i)
+        check(bool(session.value->apply(steps[i])), "Clock session step rejected");
+    check(session.value->output() == clock && play(session.value->recording()) == clock,
+          "Clock session differs from playback");
+
+    // A moving fill whose evaluated time overflows rejects the tick at its step without changing the session.
+    auto overflow = animated(kumihimo::ReplayAnimation::clock);
+    overflow.steps.clear();
+    overflow.styles[0].background_procedural->time_rate = std::numeric_limits<float>::max();
+    auto bounded = kumihimo::ReplaySession::open(overflow, text);
+    check(bool(bounded), "Overflowing session failed to open at time 0");
+    const auto initial = bounded.value->output();
+    check(has(bounded.value->apply(kumihimo::ReplayTick{10s}).diagnostics, "time_overflow",
+              "/steps/0/nodes/0/background_procedural/time") &&
+              bounded.value->output() == initial && !bounded.value->closed(),
+          "An overflowing tick was accepted or changed the session");
+
+    auto unknown = animated(kumihimo::ReplayAnimation::clock);
+    unknown.environment.animation = static_cast<kumihimo::ReplayAnimation>(7);
+    check(has(play_invalid(unknown).diagnostics, "unknown_value", "/environment/animation"),
+          "Unknown animation declarations must reject the recording");
+}
+
 } // namespace
 
 int main() {
@@ -893,6 +990,7 @@ int main() {
         playback_observes_geometry_paint_and_actions();
         compatible_pointer_policy_replays_replacements();
         scale_and_time_settle_without_changing_logical_interaction();
+        animation_clock_paints_recorded_time();
         scroll_steps_relayout_before_clicks();
         logical_commands_match_clicks_and_semantics();
         reveal_policy_scrolls_focus_into_view();

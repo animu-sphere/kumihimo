@@ -128,6 +128,7 @@ ReplayHostSlot host_slot(const JsonValue& value, const std::string& path) {
             boolean(o.at("value"), path + "/value")};
 }
 constexpr std::array<std::string_view, 2> text_kind_names{"placeholder", "font_profile"};
+constexpr std::array<std::string_view, 2> animation_names{"fixed", "clock"};
 
 Point point(const JsonValue& value, const std::string& path) {
     const auto& o = object(value, path, {"x", "y"});
@@ -539,9 +540,14 @@ ReplayRecording read(const JsonValue& value) {
                      boolean(policy.at("reveal_focus"), "/policy/reveal_focus")};
     if (policy.contains("compatible_pointer"))
         result.policy.compatible_pointer = boolean(policy.at("compatible_pointer"), "/policy/compatible_pointer");
-    const auto& environment = result.version == replay_host_version
-                                  ? object(root.at("environment"), "/environment", {"scale", "locale", "text", "host"})
-                                  : object(root.at("environment"), "/environment", {"scale", "locale", "text"});
+    const auto& environment =
+        result.version == replay_host_version
+            ? object(root.at("environment"), "/environment", {"scale", "locale", "text", "host"}, {"animation"})
+            : object(root.at("environment"), "/environment", {"scale", "locale", "text"}, {"animation"});
+    // Absent means fixed, so recordings without the declaration keep their bytes; only clock is written.
+    if (const auto field = environment.find("animation"); field != environment.end())
+        result.environment.animation =
+            choice<ReplayAnimation>(field->second, "/environment/animation", animation_names);
     if (result.version == replay_host_version) {
         const auto& slots = array(environment.at("host"), "/environment/host");
         if (slots.size() > max_replay_host_slots)
@@ -964,6 +970,8 @@ JsonValue write(const ReplayRecording& recording) {
     Object environment{{"scale", real_json(recording.environment.scale)},
                        {"locale", text(recording.environment.locale)},
                        {"text", JsonValue{std::move(text_service)}}};
+    if (recording.environment.animation != ReplayAnimation::fixed)
+        environment["animation"] = name(recording.environment.animation, animation_names);
     if (recording.version == replay_host_version) {
         Array slots;
         for (const auto& slot : recording.environment.host) slots.push_back(host_json(slot));
