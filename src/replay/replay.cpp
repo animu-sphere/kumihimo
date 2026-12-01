@@ -1,10 +1,12 @@
 #include <kumihimo/replay/replay.hpp>
 #include <kumihimo/input/scroll.hpp>
 #include <kumihimo/render/paint.hpp>
+#include <kumihimo/style/style_transitions.hpp>
 #include "replay_detail.hpp"
 #include "../detail/checks.hpp"
 #include "../ui/json_detail.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <memory>
 #include <sstream>
@@ -301,7 +303,22 @@ private:
             relocate(errors_, std::move(layout.diagnostics), at);
             return std::nullopt;
         }
-        auto paint = build_paint_list({view.tree.get(), view.styles, &*layout.value, &text_});
+        PaintInput input{view.tree.get(), view.styles, &*layout.value, &text_};
+        // Under the clock declaration, paint presents the transitions and host time of the current clock value;
+        // the view keeps its accepted target styles for layout, input, focus and semantics.
+        std::vector<ResolvedStyle> presented;
+        if (recording_.environment.animation == ReplayAnimation::clock) {
+            const auto now = std::chrono::duration<double>(state_.animation_time).count();
+            auto rejected = state_.transitions.update(*view.tree, view.styles, now);
+            if (!rejected.empty()) {
+                relocate(errors_, std::move(rejected), at);
+                return std::nullopt;
+            }
+            presented = state_.transitions.present(now);
+            input.styles = presented;
+            input.host_time = now;
+        }
+        auto paint = build_paint_list(input);
         if (!paint) {
             relocate(errors_, std::move(paint.diagnostics), at);
             return std::nullopt;
@@ -527,6 +544,7 @@ private:
         std::vector<ReplayHostSlot> host;
         std::vector<Point> offsets; // By node index; reset by reload.
         std::optional<std::chrono::microseconds> input_time;
+        StyleTransitions transitions; // Presented paint styles; used only under ReplayAnimation::clock.
     } state_;
     Snapshot current_;
     PointerDispatcher input_;
@@ -750,6 +768,7 @@ std::vector<Diagnostic> check_recording(const ReplayRecording& recording) {
                     "Use hyphen-separated subtags of 1-8 ASCII letters or digits, starting with 2-8 letters, "
                     "e.g. 'und' or 'ja-JP'.");
     check_text(recording.environment.text, check);
+    check.enumeration(recording.environment.animation, ReplayAnimation::clock, "/environment/animation");
     if (recording.version == replay_version && !recording.environment.host.empty())
         check.error("unsupported_event", "/environment/host", "Host slots require Replay version 2.");
     if (recording.environment.host.size() > max_replay_host_slots)
