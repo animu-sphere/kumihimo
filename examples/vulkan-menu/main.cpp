@@ -105,6 +105,14 @@ kumihimo::ShaderParameters parameters(const char* name) {
     return std::move(*loaded.value);
 }
 
+kumihimo::NamedShaderParameters shader_defaults(const char* manifest, kumihimo::NamedShaderParameters values = {}) {
+    const auto declaration = parameters(manifest);
+    for (const auto& parameter : declaration.parameters)
+        if (parameter.editor && parameter.editor->default_value)
+            values.try_emplace(parameter.name, *parameter.editor->default_value);
+    return values;
+}
+
 std::atomic<unsigned> validation_errors = 0;
 VKAPI_ATTR VkBool32 VKAPI_CALL debug(VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT,
                                      const VkDebugUtilsMessengerCallbackDataEXT* data, void*) {
@@ -314,11 +322,8 @@ struct Menu {
                 kumihimo::ProceduralFill{.shader = aurora,
                                          .time = aurora_phase,
                                          .time_rate = aurora_rate,
-                                         .named_parameters = kumihimo::NamedShaderParameters{{"top", screen},
-                                                                                             {"bottom", aurora_bottom},
-                                                                                             {"glow", aurora_glow},
-                                                                                             {"cycles", aurora_cycles},
-                                                                                             {"band", aurora_band}}};
+                                         .named_parameters = shader_defaults("procedural.aurora.parameters.json",
+                                                                             {{"top", screen}, {"bottom", aurora_bottom}})};
             s.text.font = menu_font;
         });
         rule(S::of_id("panel"), [](auto& s) {
@@ -346,17 +351,15 @@ struct Menu {
                                       .time_rate = blob_rate,
                                       .stroke = blob_stroke,
                                       .glow = blob_glow,
-                                      .named_parameters = kumihimo::NamedShaderParameters{{"amplitude", blob_amplitude},
-                                                                                          {"lobes", blob_lobes}}};
+                                      .named_parameters = shader_defaults("shaped.blob-aurora.shape.parameters.json")};
             s.background_procedural =
                 kumihimo::ProceduralFill{.shader = aurora,
                                          .time = badge_phase,
                                          .time_rate = badge_rate,
-                                         .named_parameters = kumihimo::NamedShaderParameters{{"top", blob_core},
-                                                                                             {"bottom", blob_rim},
-                                                                                             {"glow", badge_glow},
-                                                                                             {"cycles", badge_cycles},
-                                                                                             {"band", badge_band}}};
+                                         .named_parameters = shader_defaults(
+                                             "shaped.blob-aurora.fill.parameters.json",
+                                             {{"top", blob_core}, {"bottom", blob_rim}, {"glow", badge_glow},
+                                              {"cycles", badge_cycles}, {"band", badge_band}})};
         });
         rule(S::of_id("preview"), [](auto& s) {
             s.position = kumihimo::Position::absolute;
@@ -386,8 +389,8 @@ struct Menu {
                 .shader = mosaic,
                 .time = mosaic_phase,
                 .time_rate = mosaic_rate,
-                .named_parameters = kumihimo::NamedShaderParameters{
-                    {"tiles", mosaic_tiles}, {"grout", grout}, {"joint", mosaic_joint}, {"glint", glint}}};
+                .named_parameters = shader_defaults("procedural.mosaic.parameters.json",
+                                                    {{"tiles", mosaic_tiles}, {"grout", grout}, {"glint", glint}})};
         });
         rule(S::of_id("title"), [](auto& s) {
             s.text.size = 28.0f;
@@ -850,6 +853,12 @@ struct App {
         if (!paired.empty()) {
             print(paired);
             if (smoke) throw std::runtime_error("Badge shaped fill registration failed");
+        }
+        if (smoke) {
+            const auto declaration = renderer->shaped_fill_parameters(Menu::blob, Menu::aurora);
+            if (!declaration || renderer->custom_shape_parameters(Menu::blob) != declaration->shape ||
+                renderer->procedural_fill_parameters(Menu::aurora) != declaration->fill)
+                throw std::runtime_error("The badge manifests differ from their standalone declarations");
         }
         // Build-time fill-texture-v1 artifact and its reflected parameters (tiles, grout, joint, glint); a failed
         // registration leaves the declared grout-colored emblem.

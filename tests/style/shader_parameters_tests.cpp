@@ -1,6 +1,7 @@
 #include <kumihimo/style/shader_parameters.hpp>
 #include "../check.hpp"
 #include <iostream>
+#include <limits>
 
 using namespace kumihimo;
 using kumihimo::test::check;
@@ -74,7 +75,7 @@ void located_rejection() {
     const auto one = R"({"name":"glow","kind":"color"})";
     check(rejects(R"({"format":"other","version":1,"profile":"fill-v1","parameters":[]})", "unknown_format", "/format"),
           "Another format is rejected");
-    check(rejects(R"({"format":"kumihimo-shader-parameters","version":2,"profile":"fill-v1","parameters":[]})",
+    check(rejects(R"({"format":"kumihimo-shader-parameters","version":3,"profile":"fill-v1","parameters":[]})",
                   "unsupported_version", "/version"),
           "Another version is rejected");
     check(rejects(manifest("fill-v2", one), "unknown_value", "/profile"), "Unknown profiles are rejected");
@@ -120,12 +121,108 @@ void located_rejection() {
           "Validation rejects out-of-range enums");
     check(!save_shader_parameters(invalid), "Saving validates first");
 }
+
+void editor_metadata() {
+    const auto reflected = load_shader_parameters(manifest(
+        "fill-texture-v1", R"({"name":"alpha","kind":"number"},{"name":"offset","kind":"point"},)"
+                           R"({"name":"tint","kind":"color"},{"name":"image","kind":"texture"})"));
+    check(bool(reflected), "Unannotated declaration loads");
+    constexpr std::string_view sidecar = R"({
+        "image": {"label": "Tile image"},
+        "tint": {"default": {"r": 0.25, "g": 0.5, "b": 1, "a": 1}},
+        "alpha": {"label": "Tint opacity", "group": "外観", "description": "First line\nSecond line",
+                  "default": 0.5, "range": {"max": 1, "min": 0, "step": 0.125}},
+        "offset": {"default": {"x": -2, "y": 0.25}}
+    })";
+    const auto annotated = apply_shader_parameter_editor_metadata(*reflected.value, sidecar);
+    check(bool(annotated), "Editor metadata joins by name in reflection slot order");
+    const ShaderParameters expected{
+        ShaderProfile::fill_texture_v1,
+        {{"alpha", Kind::number, ShaderParameterEditorMetadata{.label = "Tint opacity",
+                                                              .description = "First line\nSecond line",
+                                                              .group = "外観",
+                                                              .default_value = .5f,
+                                                              .range = ShaderParameterRange{0, 1, .125f}}},
+         {"offset", Kind::point, ShaderParameterEditorMetadata{.default_value = Point{-2, .25f}}},
+         {"tint", Kind::color, ShaderParameterEditorMetadata{.default_value = Color{.25f, .5f, 1, 1}}},
+         {"image", Kind::texture, ShaderParameterEditorMetadata{.label = "Tile image"}}}};
+    check(*annotated.value == expected && !reflected.value->parameters[0].editor,
+          "Metadata has typed defaults, UTF-8 text and numeric hints");
+
+    constexpr std::string_view canonical =
+        R"({"format":"kumihimo-shader-parameters","parameters":[{"editor":{"default":0.5,)"
+        R"("description":"First line\u000aSecond line","group":"外観","label":"Tint opacity",)"
+        R"("range":{"max":1,"min":0,"step":0.125}},"kind":"number","name":"alpha"},)"
+        R"({"editor":{"default":{"x":-2,"y":0.25}},"kind":"point","name":"offset"},)"
+        R"({"editor":{"default":{"a":1,"b":1,"g":0.5,"r":0.25}},"kind":"color","name":"tint"},)"
+        R"({"editor":{"label":"Tile image"},"kind":"texture","name":"image"}],"profile":"fill-texture-v1","version":2})"
+        "\n";
+    const auto saved = save_shader_parameters(expected);
+    check(saved && *saved.value == canonical, "Saving annotated declarations emits canonical v2");
+    const auto loaded = load_shader_parameters(canonical);
+    check(loaded && *loaded.value == expected, "Annotated declarations round trip");
+    const auto replaced = apply_shader_parameter_editor_metadata(expected, R"({"alpha":{"label":"Opacity"}})");
+    check(replaced && replaced.value->parameters[0].editor == ShaderParameterEditorMetadata{.label = "Opacity"} &&
+              replaced.value->parameters[1] == expected.parameters[1],
+          "Applying metadata replaces the edited field's hints");
+
+    ShaderParameters full{ShaderProfile::fill_v1};
+    for (std::size_t i = 0; i < max_procedural_parameters; ++i)
+        full.parameters.push_back({"p" + std::to_string(i), Kind::number,
+                                   ShaderParameterEditorMetadata{
+                                       .label = std::string(max_shader_parameter_editor_text_bytes, '"'),
+                                       .description = std::string(max_shader_parameter_editor_description_bytes, '\n'),
+                                       .group = std::string(max_shader_parameter_editor_text_bytes, '\\'),
+                                       .default_value = std::numeric_limits<float>::max()}});
+    const auto full_saved = save_shader_parameters(full);
+    check(full_saved && full_saved.value->size() <= max_serialized_shader_parameters_bytes,
+          "Escaped metadata at its limits fits in the serialized bound");
+    const auto full_loaded = load_shader_parameters(*full_saved.value);
+    check(full_loaded && *full_loaded.value == full, "Maximum metadata and finite floats round trip");
+
+    const auto rejects = [&](std::string_view source, std::string_view code, std::string_view path) {
+        const auto result = apply_shader_parameter_editor_metadata(*reflected.value, source);
+        return !result && has(result.diagnostics, code, path) && result.diagnostics.front().byte_offset;
+    };
+    check(rejects(R"({"typo/~":{"label":"Oops"}})", "unknown_parameter", "/typo~1~0"),
+          "A sidecar may only annotate declared field names");
+    check(rejects(R"({"alpha":{"hint":"..."}})", "unknown_field", "/alpha/hint"), "Editor keys are checked");
+    check(rejects(R"({"alpha":{"label":""}})", "invalid_editor_text", "/alpha/label"), "Empty labels are rejected");
+    check(rejects(R"({"image":{"default":3}})", "unsupported_default", "/image/default"),
+          "Texture handles cannot be embedded as defaults");
+    check(rejects(R"({"offset":{"default":{"x":1}}})", "missing_field", "/offset/default/y"),
+          "Point defaults require both coordinates");
+    check(rejects(R"({"tint":{"default":{"r":2,"g":0,"b":0,"a":1}}})", "out_of_range", "/tint/default/r"),
+          "Color defaults have bounded channels");
+    check(rejects(R"({"alpha":{"default":1e40}})", "out_of_range", "/alpha/default"), "Float overflow is rejected");
+    check(rejects(R"({"offset":{"range":{"min":0,"max":1}}})", "unsupported_range", "/offset/range"),
+          "Ranges are limited to numbers");
+    check(rejects(R"({"alpha":{"range":{"min":1,"max":0}}})", "invalid_range", "/alpha/range/max"),
+          "Ranges must be in ascending order");
+    check(rejects(R"({"alpha":{"range":{"min":0,"max":1,"step":0}}})", "out_of_range", "/alpha/range/step"),
+          "Range steps must be positive");
+    check(rejects(R"({"alpha":{"default":2,"range":{"min":0,"max":1}}})", "out_of_range", "/alpha/default"),
+          "Number defaults must fit the editor range");
+    const auto v1 = load_shader_parameters(manifest("fill-v1", R"({"name":"alpha","kind":"number","editor":{}})"));
+    check(!v1 && has(v1.diagnostics, "unknown_field", "/parameters/0/editor"), "Editor metadata requires manifest v2");
+
+    auto invalid = expected;
+    invalid.parameters[0].editor->default_value = ImageHandle{2};
+    invalid.parameters[1].editor->default_value = Point{std::numeric_limits<float>::infinity(), 0};
+    invalid.parameters[2].editor->label = "\xff";
+    const auto rejected = save_shader_parameters(invalid);
+    check(!rejected && has(rejected.diagnostics, "default_kind", "/parameters/0/editor/default") &&
+              has(rejected.diagnostics, "invalid_number", "/parameters/1/editor/default/x") &&
+              has(rejected.diagnostics, "invalid_utf8", "/parameters/2/editor/label"),
+          "C++ declarations are validated before serialization");
+}
 } // namespace
 
 int main() {
     try {
         canonical_round_trip();
         located_rejection();
+        editor_metadata();
         std::cout << "Shader parameter checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

@@ -4,6 +4,8 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- [Shader parameter editor metadata](docs/architecture/rendering.md#implemented-shader-parameter-editor-metadata) adds labels, descriptions, groups, typed defaults and numeric editor ranges to procedural fill and custom shape manifests. The Vulkan build validates optional JSON sidecars against the reflected declarations and writes manifest v2 for annotated shaders. Unannotated shaders keep the v1 encoding. The Win32 Vulkan menu uses defaults from its aurora, blob and mosaic declarations.
+
 - Procedural fills and custom shapes accept [named shader parameters](docs/architecture/rendering.md#implemented-named-shader-parameters) in C++ styles, theme requests and Replay v1/v2. Vulkan binds the values to reflected Slang fields before recording and reports unknown names, missing values, type mismatches and unbound textures by name. Existing positional requests still work. The Win32 Vulkan menu uses named values for the aurora, blob badge and mosaic.
 
 - Custom SDF shapes can paint a centered contour stroke and a linearly fading outer glow on Vulkan, including with a procedural fill. The effects are optional in C++ styles and Replay v1/v2. The Win32 Vulkan menu shows both on its animated badge. Existing compiled artifacts support fill-only requests and can be rebuilt with the same shape and fill source to render effects. [Rendering contract](docs/architecture/rendering.md#implemented-sdf-stroke-and-glow)

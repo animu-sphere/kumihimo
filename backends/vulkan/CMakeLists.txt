@@ -35,10 +35,30 @@ endforeach()
 add_custom_target(kumihimo_vulkan_shaders DEPENDS ${shader_outputs})
 set(KUMIHIMO_VULKAN_SHADER_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shaders" CACHE INTERNAL "")
 set(KUMIHIMO_VULKAN_CMAKE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/cmake" CACHE INTERNAL "")
+add_executable(kumihimo_shader_parameter_manifest EXCLUDE_FROM_ALL cmake/shader_parameter_manifest.cpp)
+target_link_libraries(kumihimo_shader_parameter_manifest PRIVATE kumihimo::core)
+
+function(kumihimo_shader_metadata_options path out_options out_dependencies)
+    if(NOT path)
+        set(${out_options} "" PARENT_SCOPE)
+        set(${out_dependencies} "" PARENT_SCOPE)
+        return()
+    endif()
+    get_filename_component(path "${path}" ABSOLUTE)
+    set(${out_options} "-DEDITOR_METADATA=${path}"
+        "-DMANIFEST_TOOL=$<TARGET_FILE:kumihimo_shader_parameter_manifest>" PARENT_SCOPE)
+    set(${out_dependencies} "${path}" kumihimo_shader_parameter_manifest PARENT_SCOPE)
+endfunction()
+
 # Compiles one host shader module against an ABI header in shaders/ to a SPIR-V fragment artifact and
 # reflects its Parameters struct into a parameter manifest beside it: <output> with its .spv
 # extension replaced by .parameters.json (see shaders/parameters.slang and cmake/shader_parameters.cmake).
 function(kumihimo_add_fragment_artifact target source output entry header profile)
+    cmake_parse_arguments(PARSE_ARGV 6 args "" "EDITOR_METADATA" "")
+    if(args_UNPARSED_ARGUMENTS OR args_KEYWORDS_MISSING_VALUES)
+        message(FATAL_ERROR "${target}: expected optional EDITOR_METADATA <path>.")
+    endif()
+    kumihimo_shader_metadata_options("${args_EDITOR_METADATA}" metadata_options metadata_dependencies)
     get_filename_component(source "${source}" ABSOLUTE)
     get_filename_component(directory "${output}" DIRECTORY)
     string(REGEX REPLACE "[.]spv$" "" stem "${output}")
@@ -52,8 +72,9 @@ function(kumihimo_add_fragment_artifact target source output entry header profil
             -fvk-use-entrypoint-name
             -o "${output}" -reflection-json "${stem}.reflection.json"
         COMMAND ${CMAKE_COMMAND} "-DREFLECTION=${stem}.reflection.json" "-DMANIFEST=${stem}.parameters.json"
-            "-DPROFILE=${profile}" "-DSOURCE=${source}" -P "${script}"
+            "-DPROFILE=${profile}" "-DSOURCE=${source}" ${metadata_options} -P "${script}"
         DEPENDS "${source}" "${abi}/${header}" "${abi}/parameters.slang" "${abi}/primitive_common.slang" "${script}"
+            ${metadata_dependencies}
         VERBATIM)
     add_custom_target(${target} DEPENDS "${output}" "${stem}.parameters.json")
 endfunction()
@@ -61,12 +82,12 @@ endfunction()
 # artifact exposing `proceduralMain` and its parameter manifest; the host loads the manifest with
 # load_shader_parameters and passes both to register_procedural_fill.
 function(kumihimo_add_procedural_fill target source output)
-    kumihimo_add_fragment_artifact(${target} "${source}" "${output}" proceduralMain procedural.slang fill-v1)
+    kumihimo_add_fragment_artifact(${target} "${source}" "${output}" proceduralMain procedural.slang fill-v1 ${ARGN})
 endfunction()
 # Compiles one Slang custom shape (sdf-v1 ABI in shaders/shape.slang) to a SPIR-V fragment artifact
 # exposing `shapeEffectsMain` and its parameter manifest; the host passes both to register_custom_shape.
 function(kumihimo_add_custom_shape target source output)
-    kumihimo_add_fragment_artifact(${target} "${source}" "${output}" shapeEffectsMain shape.slang sdf-v1)
+    kumihimo_add_fragment_artifact(${target} "${source}" "${output}" shapeEffectsMain shape.slang sdf-v1 ${ARGN})
 endfunction()
 # Compiles one custom shape source and one procedural fill source, unchanged, into a single-pass SPIR-V
 # fragment artifact exposing `shapedFillEffectsMain` (shaders/shaped_fill.slang), with the shape's manifest
@@ -74,6 +95,12 @@ endfunction()
 # share one generated module, so their top-level names must differ. The host passes the words and both
 # manifests to register_shaped_fill.
 function(kumihimo_add_shaped_fill target shape fill output)
+    cmake_parse_arguments(PARSE_ARGV 4 args "" "SHAPE_METADATA;FILL_METADATA" "")
+    if(args_UNPARSED_ARGUMENTS OR args_KEYWORDS_MISSING_VALUES)
+        message(FATAL_ERROR "${target}: expected optional SHAPE_METADATA <path> and FILL_METADATA <path>.")
+    endif()
+    kumihimo_shader_metadata_options("${args_SHAPE_METADATA}" shape_options shape_dependencies)
+    kumihimo_shader_metadata_options("${args_FILL_METADATA}" fill_options fill_dependencies)
     get_filename_component(shape "${shape}" ABSOLUTE)
     get_filename_component(fill "${fill}" ABSOLUTE)
     get_filename_component(directory "${output}" DIRECTORY)
@@ -92,11 +119,14 @@ function(kumihimo_add_shaped_fill target shape fill output)
             -fvk-use-entrypoint-name
             -o "${output}" -reflection-json "${stem}.reflection.json"
         COMMAND ${CMAKE_COMMAND} "-DREFLECTION=${stem}.reflection.json" "-DMANIFEST=${stem}.shape.parameters.json"
-            -DPROFILE=sdf-v1 "-DSOURCE=${shape}" -DDECLARATION=kumihimoShapeParameterDeclaration -P "${script}"
+            -DPROFILE=sdf-v1 "-DSOURCE=${shape}" -DDECLARATION=kumihimoShapeParameterDeclaration ${shape_options}
+            -P "${script}"
         COMMAND ${CMAKE_COMMAND} "-DREFLECTION=${stem}.reflection.json" "-DMANIFEST=${stem}.fill.parameters.json"
-            -DPROFILE=fill-v1 "-DSOURCE=${fill}" -DDECLARATION=kumihimoFillParameterDeclaration -P "${script}"
+            -DPROFILE=fill-v1 "-DSOURCE=${fill}" -DDECLARATION=kumihimoFillParameterDeclaration ${fill_options}
+            -P "${script}"
         DEPENDS "${module}" "${shape}" "${fill}" "${abi}/shaped_fill.slang" "${abi}/shape.slang"
             "${abi}/procedural.slang" "${abi}/parameters.slang" "${abi}/primitive_common.slang" "${script}"
+            ${shape_dependencies} ${fill_dependencies}
         VERBATIM)
     add_custom_target(${target} DEPENDS "${output}" "${stem}.shape.parameters.json" "${stem}.fill.parameters.json")
 endfunction()
@@ -113,9 +143,14 @@ endif()
 if(BUILD_TESTING AND KUMIHIMO_BUILD_TESTING)
     add_executable(kumihimo_vulkan_tests ../../tests/render/vulkan_tests.cpp)
     target_link_libraries(kumihimo_vulkan_tests PRIVATE kumihimo::vulkan)
+    set(probe_metadata ../../tests/render/procedural/probe.editor.json)
     foreach(fill IN ITEMS solid probe texture)
+        set(metadata_options)
+        if(fill STREQUAL "probe")
+            set(metadata_options EDITOR_METADATA "${probe_metadata}")
+        endif()
         kumihimo_add_procedural_fill(kumihimo_vulkan_test_${fill}_fill ../../tests/render/procedural/${fill}.slang
-            "${CMAKE_CURRENT_BINARY_DIR}/shaders/procedural.${fill}.spv")
+            "${CMAKE_CURRENT_BINARY_DIR}/shaders/procedural.${fill}.spv" ${metadata_options})
         add_dependencies(kumihimo_vulkan_tests kumihimo_vulkan_test_${fill}_fill)
     endforeach()
     foreach(shape IN ITEMS ellipse rounded probe)
@@ -130,9 +165,13 @@ if(BUILD_TESTING AND KUMIHIMO_BUILD_TESTING)
         string(REPLACE "-" ";" parts "${pair}")
         list(GET parts 0 shape)
         list(GET parts 1 fill)
+        set(metadata_options)
+        if(fill STREQUAL "probe")
+            set(metadata_options FILL_METADATA "${probe_metadata}")
+        endif()
         kumihimo_add_shaped_fill(kumihimo_vulkan_test_${shape}_${fill}_shaped_fill
             ../../tests/render/shapes/${shape}.slang ../../tests/render/procedural/${fill}.slang
-            "${CMAKE_CURRENT_BINARY_DIR}/shaders/shaped.${pair}.spv")
+            "${CMAKE_CURRENT_BINARY_DIR}/shaders/shaped.${pair}.spv" ${metadata_options})
         add_dependencies(kumihimo_vulkan_tests kumihimo_vulkan_test_${shape}_${fill}_shaped_fill)
     endforeach()
     target_compile_definitions(kumihimo_vulkan_tests PRIVATE
@@ -142,6 +181,7 @@ if(BUILD_TESTING AND KUMIHIMO_BUILD_TESTING)
     # Parameters structs the manifest step must reject; needs slangc but no device.
     kumihimo_add_command_check(vulkan_shader_parameters contract vulkan ${CMAKE_COMMAND} "-DSLANGC=${KUMIHIMO_SLANGC}"
         "-DABI=${KUMIHIMO_VULKAN_SHADER_SOURCE_DIR}" "-DSCRIPT=${KUMIHIMO_VULKAN_CMAKE_DIR}/shader_parameters.cmake"
+        "-DMANIFEST_TOOL=$<TARGET_FILE:kumihimo_shader_parameter_manifest>"
         "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/shader_parameter_checks"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/render/procedural/invalid/check.cmake")
     if(KUMIHIMO_BUILD_EXAMPLES)
@@ -172,13 +212,18 @@ if(WIN32 AND KUMIHIMO_BUILD_EXAMPLES)
     add_executable(kumihimo_vulkan_menu ../../examples/vulkan-menu/main.cpp)
     target_link_libraries(kumihimo_vulkan_menu PRIVATE kumihimo::vulkan xinput dinput8 dxguid)
     kumihimo_add_procedural_fill(kumihimo_vulkan_menu_aurora ../../examples/vulkan-menu/aurora.slang
-        "${CMAKE_CURRENT_BINARY_DIR}/shaders/procedural.aurora.spv")
+        "${CMAKE_CURRENT_BINARY_DIR}/shaders/procedural.aurora.spv"
+        EDITOR_METADATA ../../examples/vulkan-menu/aurora.editor.json)
     kumihimo_add_custom_shape(kumihimo_vulkan_menu_blob ../../examples/vulkan-menu/blob.slang
-        "${CMAKE_CURRENT_BINARY_DIR}/shaders/shape.blob.spv")
+        "${CMAKE_CURRENT_BINARY_DIR}/shaders/shape.blob.spv"
+        EDITOR_METADATA ../../examples/vulkan-menu/blob.editor.json)
     kumihimo_add_procedural_fill(kumihimo_vulkan_menu_mosaic ../../examples/vulkan-menu/mosaic.slang
-        "${CMAKE_CURRENT_BINARY_DIR}/shaders/procedural.mosaic.spv")
+        "${CMAKE_CURRENT_BINARY_DIR}/shaders/procedural.mosaic.spv"
+        EDITOR_METADATA ../../examples/vulkan-menu/mosaic.editor.json)
     kumihimo_add_shaped_fill(kumihimo_vulkan_menu_badge ../../examples/vulkan-menu/blob.slang
-        ../../examples/vulkan-menu/aurora.slang "${CMAKE_CURRENT_BINARY_DIR}/shaders/shaped.blob-aurora.spv")
+        ../../examples/vulkan-menu/aurora.slang "${CMAKE_CURRENT_BINARY_DIR}/shaders/shaped.blob-aurora.spv"
+        SHAPE_METADATA ../../examples/vulkan-menu/blob.editor.json
+        FILL_METADATA ../../examples/vulkan-menu/aurora.editor.json)
     add_dependencies(kumihimo_vulkan_menu kumihimo_vulkan_menu_aurora kumihimo_vulkan_menu_blob kumihimo_vulkan_menu_mosaic
         kumihimo_vulkan_menu_badge)
     target_compile_definitions(kumihimo_vulkan_menu PRIVATE

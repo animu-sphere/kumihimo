@@ -1872,11 +1872,12 @@ void procedural_fixtures(Host& host) {
     using kumihimo::ShaderProfile;
     const auto solid_kinds = parameters("procedural.solid.parameters.json"),
                probe_kinds = parameters("procedural.probe.parameters.json");
-    // Reflection reads names, kinds and slot order from each fill's Parameters struct.
+    const kumihimo::ShaderParameterEditorMetadata alpha_editor{
+        .label = "Probe opacity", .default_value = .5f, .range = kumihimo::ShaderParameterRange{.25f, .5f}};
     check(solid_kinds == kumihimo::ShaderParameters{ShaderProfile::fill_v1, {{"color", Kind::color}}} &&
               probe_kinds == kumihimo::ShaderParameters{ShaderProfile::fill_v1,
-                                                        {{"offset", Kind::point}, {"alpha", Kind::number}}},
-          "Fill manifests reflect the declared Parameters structs");
+                                                        {{"offset", Kind::point}, {"alpha", Kind::number, alpha_editor}}},
+          "Fill manifests preserve reflected order and join editor metadata by name");
     const auto max_difference = [](const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
         check(a.size() == b.size(), "Procedural comparison sizes differ");
         int result = 0;
@@ -1944,6 +1945,11 @@ void procedural_fixtures(Host& host) {
         check(has(gpu.register_procedural_fill({"test.solid", solid, renamed}), "duplicate_parameter",
                   "/declaration/parameters/1/name"),
               "Declarations are validated at registration");
+        auto invalid_editor = probe_kinds;
+        invalid_editor.parameters[1].editor->default_value = 2.f;
+        check(has(gpu.register_procedural_fill({"test.probe", probe, invalid_editor}), "out_of_range",
+                  "/declaration/parameters/1/editor/default") && !gpu.procedural_fill_parameters("test.probe"),
+              "Invalid editor metadata is rejected at registration");
         auto shape_manifest = solid_kinds;
         shape_manifest.profile = ShaderProfile::sdf_v1;
         check(has(gpu.register_procedural_fill({"test.solid", solid, shape_manifest}), "procedural_abi",
@@ -1977,7 +1983,7 @@ void procedural_fixtures(Host& host) {
             check(max_difference(actual, expected) <= 1,
                   "Constant procedural fill must match solid coverage, clipping, transform and opacity");
 
-            // ABI probe: (position + offset) / size, frac(time), alpha parameter, over opaque black.
+            // The ABI probe renders the explicit alpha outside its suggested editor range.
             kumihimo::DrawRect probed{{{4, 4}, {16, 8}}, red};
             probed.procedural = kumihimo::ProceduralFill{"test.probe", {kumihimo::Point{2, 1}, .75f}, 2.25f, 1};
             const auto probe_pixels = render({{probed}}, "probe");

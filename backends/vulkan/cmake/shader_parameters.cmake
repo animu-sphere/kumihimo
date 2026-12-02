@@ -1,6 +1,7 @@
 # Writes a shader parameter manifest from slangc reflection JSON (script mode).
 #   cmake -DREFLECTION=<reflection.json> -DMANIFEST=<parameters.json> -DPROFILE=<fill-v1|sdf-v1>
-#         -DSOURCE=<module.slang> [-DDECLARATION=<uniform>] -P shader_parameters.cmake
+#         -DSOURCE=<module.slang> [-DDECLARATION=<uniform>]
+#         [-DEDITOR_METADATA=<metadata.json> -DMANIFEST_TOOL=<executable>] -P shader_parameters.cmake
 # The ABI macro declares `kumihimoParameterDeclaration` with the module's Parameters struct; a shaped fill
 # declares one uniform per source and names it with DECLARATION. Each field
 # must be a ProceduralNumber, ProceduralPoint or ProceduralColor, or for a procedural fill a
@@ -81,7 +82,14 @@ elseif(textures GREATER 0)
 endif()
 set(manifest
     "{\"format\":\"kumihimo-shader-parameters\",\"parameters\":[${entries}],\"profile\":\"${PROFILE}\",\"version\":1}")
-# file(WRITE) would translate the newline on Windows; the canonical form ends with one LF. CONFIGURE
-# skips an unchanged file, so touch it to stay newer than the inputs of the build step.
-file(CONFIGURE OUTPUT "${MANIFEST}" CONTENT "${manifest}\n" @ONLY NEWLINE_STYLE UNIX)
-file(TOUCH "${MANIFEST}")
+if(DEFINED EDITOR_METADATA)
+    execute_process(COMMAND "${MANIFEST_TOOL}" "${manifest}" "${EDITOR_METADATA}" "${MANIFEST}"
+        RESULT_VARIABLE generated)
+    if(NOT generated STREQUAL "0")
+        message(FATAL_ERROR "${SOURCE}: could not write the shader parameter manifest (${generated}).")
+    endif()
+else()
+    # CONFIGURE skips an unchanged file, so touch it to stay newer than the inputs of the build step.
+    file(CONFIGURE OUTPUT "${MANIFEST}" CONTENT "${manifest}\n" @ONLY NEWLINE_STYLE UNIX)
+    file(TOUCH "${MANIFEST}")
+endif()
