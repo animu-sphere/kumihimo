@@ -67,6 +67,18 @@ void invalid_lists() {
     check(has(kumihimo::validate(kumihimo::UiDrawList{{textured_shape}}), "unsupported_combination",
               "/commands/0/custom_shape/parameters/1"),
           "Custom shapes take no texture parameters");
+    procedural.procedural->named_parameters = kumihimo::NamedShaderParameters{
+        {"bad/name~", 1.f}, {"_point2", kumihimo::Point{0, std::numeric_limits<float>::infinity()}}};
+    const auto named_errors = kumihimo::validate(kumihimo::UiDrawList{{procedural}});
+    check(has(named_errors, "conflicting_parameters", "/commands/0/procedural/parameters") &&
+              has(named_errors, "invalid_identifier", "/commands/0/procedural/parameters/bad~1name~0") &&
+              has(named_errors, "invalid_number", "/commands/0/procedural/parameters/_point2/y"),
+          "Named parameters must use valid identifiers and report errors by name");
+    textured_shape.custom_shape->parameters.clear();
+    textured_shape.custom_shape->named_parameters = kumihimo::NamedShaderParameters{{"tex", kumihimo::ImageHandle{3}}};
+    check(has(kumihimo::validate(kumihimo::UiDrawList{{textured_shape}}), "unsupported_combination",
+              "/commands/0/custom_shape/parameters/tex"),
+          "Named textures are invalid for custom shapes too");
     procedural.procedural = kumihimo::ProceduralFill{"example.wave", {}, 2};
     kumihimo::UiDrawList moving{{kumihimo::DrawRect{}, procedural}};
     check(!kumihimo::time_dependent(moving) && !kumihimo::time_dependent(kumihimo::UiDrawList{}),

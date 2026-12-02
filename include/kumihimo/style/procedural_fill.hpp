@@ -5,6 +5,9 @@
 #include <kumihimo/style/image_handle.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <variant>
@@ -29,6 +32,9 @@ inline ProceduralValueKind kind_of(const ProceduralValue& value) {
 inline constexpr std::size_t max_procedural_parameters = 16;
 inline constexpr std::size_t max_procedural_shader_bytes = 128;
 
+// Values keyed by the case-sensitive field names in the shader's declaration.
+using NamedShaderParameters = std::map<std::string, ProceduralValue, std::less<>>;
+
 // Requests a backend-registered procedural fill inside the existing background shape. `shader` is a
 // logical identity (printable ASCII, no spaces); backends own compilation and pipelines. Time is in
 // seconds and Kumihimo reads no clock. In a style, `time` is the phase at host time 0 and `time_rate`
@@ -42,6 +48,8 @@ struct ProceduralFill {
     float time = 0;
     float opacity = 1;
     float time_rate = 0;
+    // When present, supplies all parameters by name and requires an empty positional vector.
+    std::optional<NamedShaderParameters> named_parameters = std::nullopt;
     bool operator==(const ProceduralFill&) const = default;
 };
 

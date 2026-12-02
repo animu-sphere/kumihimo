@@ -618,6 +618,44 @@ void custom_shape_styles_round_trip() {
           "Absent custom shapes must preserve legacy Replay bytes");
 }
 
+void named_shader_parameters_round_trip() {
+    using namespace kumihimo;
+    auto source = recording();
+    source.styles[0].background_procedural =
+        ProceduralFill{.shader = "example.texture",
+                       .time_rate = 1,
+                       .named_parameters = NamedShaderParameters{{"tiles", ImageHandle{9007199254740991ull}},
+                                                                 {"phase", .25f},
+                                                                 {"center", Point{1, -2}},
+                                                                 {"tint", Color{.1f, .2f, .3f, .4f}}}};
+    source.styles[0].background_custom_shape =
+        CustomShape{.shader = "example.blob", .named_parameters = NamedShaderParameters{}};
+    auto reload_styles = source.styles;
+    reload_styles[0].background_custom_shape->named_parameters->emplace("radius", 2.f);
+    source.steps.push_back(ReplayReload{source.document, reload_styles});
+    for (auto version : {replay_version, replay_host_version}) {
+        source.version = version;
+        const auto json = save(source);
+        check(json.find("\"parameters\":{\"center\":") != std::string::npos &&
+                  json.find("\"parameters\":{}") != std::string::npos && load(json) == source &&
+                  save(load(json)) == json && compare_replay(play(source), play(load(json))).empty(),
+              "Named parameters must round-trip canonically in initial and reloaded Replay v1/v2 styles");
+        auto rejected = load_replay(
+            changed(json, "\"radius\":{\"number\":2}", "\"radius\":{\"number\":2},\"radius\":{\"number\":3}"));
+        check(!rejected && has(rejected.diagnostics, "duplicate_member",
+                               "/steps/0/styles/0/background_custom_shape/parameters/radius"),
+              "Duplicate named parameters must reject at their JSON key");
+        rejected = load_replay(changed(json, "\"radius\":", "\"bad/radius\":"));
+        check(!rejected && has(rejected.diagnostics, "invalid_identifier",
+                               "/steps/0/styles/0/background_custom_shape/parameters/bad~1radius"),
+              "Invalid named parameters must use an escaped diagnostic key");
+    }
+    source.styles[0].background_procedural->named_parameters->at("tiles") = ImageHandle{9007199254740992ull};
+    const auto rejected = save_replay(source);
+    check(!rejected && has(rejected.diagnostics, "out_of_range", "/styles/0/background_procedural/parameters/tiles"),
+          "Named texture handles obey Replay's exact JSON integer limit");
+}
+
 void shadow_styles_round_trip() {
     auto source = recording();
     source.styles[0].box_shadow = kumihimo::BoxShadow{{-2, 4}, 7, {.2f, .3f, .4f, .5f}};
@@ -945,6 +983,7 @@ int main() {
         transition_styles_round_trip();
         procedural_styles_round_trip();
         custom_shape_styles_round_trip();
+        named_shader_parameters_round_trip();
         loading_rejects_malformed_input();
         compatible_pointer_policy_round_trips();
         animation_clock_declaration_round_trips();

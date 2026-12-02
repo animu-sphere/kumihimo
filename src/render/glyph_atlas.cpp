@@ -1,4 +1,5 @@
 #include <kumihimo/render/glyph_atlas.hpp>
+#include "../ui/json_detail.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -45,11 +46,19 @@ Result<GlyphAtlasFrame> prepare_glyph_atlas(const UiDrawList& list, GlyphCache& 
                      "Reserve atlas handles outside the source list's image handles.");
         }
         if (const auto* rect = std::get_if<DrawRect>(&list.commands[i]); rect && rect->procedural) {
-            const auto& parameters = rect->procedural->parameters;
+            const auto report_collision = [&](std::string key) {
+                fail("image_collision", path + "/procedural/parameters/" + key,
+                     "Reserve atlas handles outside the source list's procedural textures.");
+            };
+            const auto& fill = *rect->procedural;
+            const auto& parameters = fill.parameters;
             for (std::size_t j = 0; j < parameters.size(); ++j)
                 if (const auto* texture = std::get_if<ImageHandle>(&parameters[j]); texture && reserved(*texture))
-                    fail("image_collision", path + "/procedural/parameters/" + std::to_string(j),
-                         "Reserve atlas handles outside the source list's procedural textures.");
+                    report_collision(std::to_string(j));
+            if (fill.named_parameters)
+                for (const auto& [name, value] : *fill.named_parameters)
+                    if (const auto* texture = std::get_if<ImageHandle>(&value); texture && reserved(*texture))
+                        report_collision(detail::pointer_token(name));
         }
         if (const auto* run = std::get_if<DrawGlyphRun>(&list.commands[i])) {
             if (run->run.glyphs.size() > limits.glyphs - std::min(occurrences, limits.glyphs))

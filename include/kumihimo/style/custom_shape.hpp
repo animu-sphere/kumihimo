@@ -39,6 +39,8 @@ struct CustomShape {
     float time_rate = 0;
     std::optional<SdfStroke> stroke = std::nullopt;
     std::optional<SdfGlow> glow = std::nullopt;
+    // When present, supplies all parameters by name and requires an empty positional vector.
+    std::optional<NamedShaderParameters> named_parameters = std::nullopt;
     bool operator==(const CustomShape&) const = default;
 };
 

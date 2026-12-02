@@ -40,12 +40,6 @@ E choice(const JsonValue& value, const std::string& path, const std::array<std::
         if (text == names[i]) return static_cast<E>(i);
     fail("unknown_value", path, "Use a declared manifest enumeration name.");
 }
-bool identifier(std::string_view name) {
-    const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; };
-    return !name.empty() && name.size() <= max_shader_parameter_name_bytes && letter(name.front()) &&
-           std::all_of(name.begin(), name.end(), [&](char c) { return letter(c) || (c >= '0' && c <= '9'); });
-}
-
 ShaderParameters read(const JsonValue& json) {
     const auto& root = object(json, "", {"format", "version", "profile", "parameters"});
     const auto& format = as<std::string>(root.at("format"), "/format");
@@ -80,9 +74,8 @@ std::vector<Diagnostic> validate(const ShaderParameters& declaration) {
     for (std::size_t i = 0; i < declaration.parameters.size(); ++i) {
         const auto& parameter = declaration.parameters[i];
         const auto at = "/parameters/" + std::to_string(i);
-        if (!identifier(parameter.name))
-            check.error("invalid_identifier", at + "/name",
-                        "Use an ASCII identifier of 1-64 bytes: a letter or '_', then letters, digits or '_'.");
+        if (!detail::shader_parameter_identifier(parameter.name))
+            check.error("invalid_identifier", at + "/name", std::string(detail::shader_parameter_identifier_hint));
         else if (!names.insert(parameter.name).second)
             check.error("duplicate_parameter", at + "/name", "Declare each parameter name once.");
         check.enumeration(parameter.kind, ProceduralValueKind::texture, at + "/kind");

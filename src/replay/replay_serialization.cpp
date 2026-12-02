@@ -175,27 +175,35 @@ Modifiers modifiers(const JsonValue& value, const std::string& path) {
             boolean(o.at("alt"), path + "/alt"), boolean(o.at("super"), path + "/super")};
 }
 
-// Typed shader parameters shared by procedural fills and custom shapes; `kind` prefixes the bound code.
-std::vector<ProceduralValue> shader_parameters(const JsonValue& value, const std::string& path, std::string_view kind) {
-    const auto& values = array(value, path);
-    if (values.size() > max_procedural_parameters)
-        fail(std::string(kind) + "_parameter_limit", path, "Use at most 16 " + std::string(kind) + " parameters.");
-    std::vector<ProceduralValue> result;
-    for (std::size_t i = 0; i < values.size(); ++i) {
-        const auto where = path + "/" + std::to_string(i);
-        const auto& typed = as<Object>(values[i], where, "an object");
-        if (typed.contains("number"))
-            result.push_back(real(object(values[i], where, {"number"}).at("number"), where + "/number"));
-        else if (typed.contains("point"))
-            result.push_back(point(object(values[i], where, {"point"}).at("point"), where + "/point"));
-        else if (typed.contains("texture"))
-            result.push_back(ImageHandle{static_cast<std::uint64_t>(
-                integer(object(values[i], where, {"texture"}).at("texture"), where + "/texture", 1, max_exact_integer,
-                        "a positive image handle of at most 2^53 - 1"))});
-        else
-            result.push_back(color(object(values[i], where, {"color"}).at("color"), where + "/color"));
+ProceduralValue shader_value(const JsonValue& value, const std::string& path) {
+    const auto& typed = as<Object>(value, path, "an object");
+    if (typed.contains("number")) return real(object(value, path, {"number"}).at("number"), path + "/number");
+    if (typed.contains("point")) return point(object(value, path, {"point"}).at("point"), path + "/point");
+    if (typed.contains("texture")) {
+        return ImageHandle{
+            static_cast<std::uint64_t>(integer(object(value, path, {"texture"}).at("texture"), path + "/texture", 1,
+                                               max_exact_integer, "a positive image handle of at most 2^53 - 1"))};
     }
-    return result;
+    return color(object(value, path, {"color"}).at("color"), path + "/color");
+}
+
+template<class Request>
+void read_shader_parameters(Request& request, const JsonValue& value, const std::string& path, std::string_view kind) {
+    const auto check_size = [&](std::size_t size) {
+        if (size > max_procedural_parameters)
+            fail(std::string(kind) + "_parameter_limit", path, "Use at most 16 " + std::string(kind) + " parameters.");
+    };
+    if (const auto* members = std::get_if<Object>(&value.value)) {
+        check_size(members->size());
+        auto& named = request.named_parameters.emplace();
+        for (const auto& [name, entry] : *members)
+            named.emplace(name, shader_value(entry, path + "/" + detail::pointer_token(name)));
+    } else {
+        const auto& values = as<Array>(value, path, "an array or an object keyed by parameter name");
+        check_size(values.size());
+        for (std::size_t i = 0; i < values.size(); ++i)
+            request.parameters.push_back(shader_value(values[i], path + "/" + std::to_string(i)));
+    }
 }
 
 template<class Style> auto& inset_field(Style& s, std::string_view key) {
@@ -349,16 +357,15 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
                               real(fill.at("opacity"), at + "/opacity")};
         if (const auto rate = fill.find("time_rate"); rate != fill.end())
             parsed.time_rate = real(rate->second, at + "/time_rate");
-        parsed.parameters = shader_parameters(fill.at("parameters"), at + "/parameters", "procedural");
+        read_shader_parameters(parsed, fill.at("parameters"), at + "/parameters", "procedural");
         s.background_procedural = std::move(parsed);
     }
     if (const auto field = o.find("background_custom_shape"); field != o.end()) {
         const auto at = path + "/background_custom_shape";
         const auto& shape =
             object(field->second, at, {"shader", "parameters", "time"}, {"time_rate", "stroke", "glow"});
-        CustomShape parsed{string(shape.at("shader"), at + "/shader"),
-                           shader_parameters(shape.at("parameters"), at + "/parameters", "shape"),
-                           real(shape.at("time"), at + "/time")};
+        CustomShape parsed{string(shape.at("shader"), at + "/shader"), {}, real(shape.at("time"), at + "/time")};
+        read_shader_parameters(parsed, shape.at("parameters"), at + "/parameters", "shape");
         if (const auto rate = shape.find("time_rate"); rate != shape.end())
             parsed.time_rate = real(rate->second, at + "/time_rate");
         if (const auto stroke = shape.find("stroke"); stroke != shape.end()) {
@@ -629,14 +636,19 @@ std::vector<Diagnostic> check_values(const ReplayRecording& recording, bool docu
         for (std::size_t i = 0; i < values.size(); ++i) {
             relocate(errors, validate(values[i], path + "/" + std::to_string(i)), "");
             if (!values[i].background_procedural) continue;
-            const auto& parameters = values[i].background_procedural->parameters;
-            for (std::size_t j = 0; j < parameters.size(); ++j)
-                if (const auto* texture = std::get_if<ImageHandle>(&parameters[j]);
+            const auto& fill = *values[i].background_procedural;
+            const auto base = path + "/" + std::to_string(i) + "/background_procedural/parameters/";
+            const auto check_texture = [&](const ProceduralValue& value, const std::string& key) {
+                if (const auto* texture = std::get_if<ImageHandle>(&value);
                     texture && texture->value > 9007199254740991ull)
-                    check.error("out_of_range",
-                                path + "/" + std::to_string(i) + "/background_procedural/parameters/" +
-                                    std::to_string(j),
+                    check.error("out_of_range", base + key,
                                 "Texture handles must stay within 2^53 - 1 to be exact in JSON.");
+            };
+            for (std::size_t j = 0; j < fill.parameters.size(); ++j)
+                check_texture(fill.parameters[j], std::to_string(j));
+            if (fill.named_parameters)
+                for (const auto& [name, value] : *fill.named_parameters)
+                    check_texture(value, detail::pointer_token(name));
         }
     };
     styles(recording.styles, "/styles");
@@ -821,28 +833,35 @@ JsonValue style_json(const ResolvedStyle& s) {
     }
     if (s.background_shape != FillShape::rectangle) result["background_shape"] = JsonValue{std::string("ellipse")};
     if (s.background_antialias) result["background_antialias"] = JsonValue{true};
-    const auto parameters_json = [](const std::vector<ProceduralValue>& values) {
-        Array parameters;
-        for (const auto& value : values)
-            std::visit(
-                [&](const auto& v) {
+    const auto parameters_json = [](const auto& request) {
+        const auto encode = [](const ProceduralValue& value) {
+            return std::visit(
+                [](const auto& v) -> JsonValue {
                     using V = std::decay_t<decltype(v)>;
                     if constexpr (std::is_same_v<V, float>)
-                        parameters.push_back(JsonValue{Object{{"number", real_json(v)}}});
+                        return JsonValue{Object{{"number", real_json(v)}}};
                     else if constexpr (std::is_same_v<V, Point>)
-                        parameters.push_back(JsonValue{Object{{"point", point_json(v)}}});
+                        return JsonValue{Object{{"point", point_json(v)}}};
                     else if constexpr (std::is_same_v<V, Color>)
-                        parameters.push_back(JsonValue{Object{{"color", color_json(v)}}});
+                        return JsonValue{Object{{"color", color_json(v)}}};
                     else
-                        parameters.push_back(JsonValue{Object{{"texture", number(double(v.value))}}});
+                        return JsonValue{Object{{"texture", number(double(v.value))}}};
                 },
                 value);
+        };
+        if (request.named_parameters) {
+            Object parameters;
+            for (const auto& [name, value] : *request.named_parameters) parameters.emplace(name, encode(value));
+            return JsonValue{std::move(parameters)};
+        }
+        Array parameters;
+        for (const auto& value : request.parameters) parameters.push_back(encode(value));
         return JsonValue{std::move(parameters)};
     };
     if (s.background_procedural) {
         const auto& fill = *s.background_procedural;
         Object encoded{{"shader", text(fill.shader)},
-                       {"parameters", parameters_json(fill.parameters)},
+                       {"parameters", parameters_json(fill)},
                        {"time", real_json(fill.time)},
                        {"opacity", real_json(fill.opacity)}};
         if (fill.time_rate != 0) encoded["time_rate"] = real_json(fill.time_rate);
@@ -850,9 +869,8 @@ JsonValue style_json(const ResolvedStyle& s) {
     }
     if (s.background_custom_shape) {
         const auto& shape = *s.background_custom_shape;
-        Object encoded{{"shader", text(shape.shader)},
-                       {"parameters", parameters_json(shape.parameters)},
-                       {"time", real_json(shape.time)}};
+        Object encoded{
+            {"shader", text(shape.shader)}, {"parameters", parameters_json(shape)}, {"time", real_json(shape.time)}};
         if (shape.time_rate != 0) encoded["time_rate"] = real_json(shape.time_rate);
         if (shape.stroke)
             encoded["stroke"] = JsonValue{

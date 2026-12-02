@@ -707,6 +707,12 @@ void glyphs_and_runner() {
               pixel(image, 1, 2)[3] == 64 && pixel(image, 2, 2)[3] == 0,
           "Glyph baseline or linear coverage differs");
     check(capture(frames, list) == image, "Repeated glyph capture differs");
+    auto named_texture = list;
+    DrawRect textured{};
+    textured.procedural = ProceduralFill{.shader = "example.texture",
+                                         .named_parameters = NamedShaderParameters{{"tiles", ImageHandle{1}}}};
+    named_texture.commands.push_back(textured);
+    check(capture(frames, named_texture) == image, "Glyph atlas must avoid named procedural texture handles");
     CpuFrameCapture no_cache;
     check(has(no_cache.capture({0, {8, 8}, 1, {8, 8}, &list}).diagnostics, "unsupported_command", "/commands/0"),
           "Glyph without cache silently substituted");
