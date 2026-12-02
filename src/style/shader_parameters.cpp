@@ -23,8 +23,7 @@ template<class T> const T& as(const JsonValue& value, const std::string& path) {
     if (const auto* found = std::get_if<T>(&value.value)) return *found;
     fail("schema_type", path, "Use the declared shader parameter JSON type.");
 }
-const Object& object(const JsonValue& value, const std::string& path,
-                     std::initializer_list<std::string_view> required,
+const Object& object(const JsonValue& value, const std::string& path, std::initializer_list<std::string_view> required,
                      std::initializer_list<std::string_view> optional = {}) {
     const auto& result = as<Object>(value, path);
     for (const auto& [key, child] : result) {
@@ -48,26 +47,25 @@ E choice(const JsonValue& value, const std::string& path, const std::array<std::
 float number(const JsonValue& value, const std::string& path) {
     const auto real = as<double>(value, path);
     constexpr double limit = std::numeric_limits<float>::max();
-    if (real < -limit || real > limit)
-        fail("out_of_range", path, "Use a finite 32-bit floating-point number.");
+    if (real < -limit || real > limit) fail("out_of_range", path, "Use a finite 32-bit floating-point number.");
     return static_cast<float>(real);
 }
 
 ProceduralValue read_default(const JsonValue& value, ProceduralValueKind kind, const std::string& path) {
     switch (kind) {
-    case ProceduralValueKind::number:
-        return number(value, path);
-    case ProceduralValueKind::point: {
-        const auto& point = object(value, path, {"x", "y"});
-        return Point{number(point.at("x"), path + "/x"), number(point.at("y"), path + "/y")};
-    }
-    case ProceduralValueKind::color: {
-        const auto& color = object(value, path, {"r", "g", "b", "a"});
-        return Color{number(color.at("r"), path + "/r"), number(color.at("g"), path + "/g"),
-                     number(color.at("b"), path + "/b"), number(color.at("a"), path + "/a")};
-    }
-    case ProceduralValueKind::texture:
-        fail("unsupported_default", path, "Choose a texture from the host's images.");
+        case ProceduralValueKind::number:
+            return number(value, path);
+        case ProceduralValueKind::point: {
+            const auto& point = object(value, path, {"x", "y"});
+            return Point{number(point.at("x"), path + "/x"), number(point.at("y"), path + "/y")};
+        }
+        case ProceduralValueKind::color: {
+            const auto& color = object(value, path, {"r", "g", "b", "a"});
+            return Color{number(color.at("r"), path + "/r"), number(color.at("g"), path + "/g"),
+                         number(color.at("b"), path + "/b"), number(color.at("a"), path + "/a")};
+        }
+        case ProceduralValueKind::texture:
+            fail("unsupported_default", path, "Choose a texture from the host's images.");
     }
     fail("unknown_value", path, "Use a declared parameter kind.");
 }
@@ -136,7 +134,8 @@ void validate_editor(const ShaderParameterEditorMetadata& editor, ProceduralValu
         if (min_finite && max_finite) {
             if (min >= max)
                 check.error("invalid_range", range_at + "/max", "Use a maximum greater than the minimum.");
-            else if (number_default && (*number_default < min || *number_default > max) && std::isfinite(*number_default))
+            else if (number_default && (*number_default < min || *number_default > max) &&
+                     std::isfinite(*number_default))
                 check.error("out_of_range", at, "Use a default within the editor range.");
         }
         if (step) check.positive(*step, range_at + "/step");
@@ -179,13 +178,13 @@ JsonValue write_editor(const ShaderParameterEditorMetadata& editor) {
         if (const auto* number = std::get_if<float>(&value))
             result.emplace("default", JsonValue{double(*number)});
         else if (const auto* point = std::get_if<Point>(&value))
-            result.emplace("default", JsonValue{Object{{"x", JsonValue{double(point->x)}},
-                                                        {"y", JsonValue{double(point->y)}}}});
+            result.emplace("default",
+                           JsonValue{Object{{"x", JsonValue{double(point->x)}}, {"y", JsonValue{double(point->y)}}}});
         else if (const auto* color = std::get_if<Color>(&value))
             result.emplace("default", JsonValue{Object{{"a", JsonValue{double(color->a)}},
-                                                        {"b", JsonValue{double(color->b)}},
-                                                        {"g", JsonValue{double(color->g)}},
-                                                        {"r", JsonValue{double(color->r)}}}});
+                                                       {"b", JsonValue{double(color->b)}},
+                                                       {"g", JsonValue{double(color->g)}},
+                                                       {"r", JsonValue{double(color->r)}}}});
     }
     if (editor.range) {
         const auto& [min, max, step] = *editor.range;

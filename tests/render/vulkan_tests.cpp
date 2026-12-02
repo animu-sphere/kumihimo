@@ -1875,8 +1875,9 @@ void procedural_fixtures(Host& host) {
     const kumihimo::ShaderParameterEditorMetadata alpha_editor{
         .label = "Probe opacity", .default_value = .5f, .range = kumihimo::ShaderParameterRange{.25f, .5f}};
     check(solid_kinds == kumihimo::ShaderParameters{ShaderProfile::fill_v1, {{"color", Kind::color}}} &&
-              probe_kinds == kumihimo::ShaderParameters{ShaderProfile::fill_v1,
-                                                        {{"offset", Kind::point}, {"alpha", Kind::number, alpha_editor}}},
+              probe_kinds ==
+                  kumihimo::ShaderParameters{ShaderProfile::fill_v1,
+                                             {{"offset", Kind::point}, {"alpha", Kind::number, alpha_editor}}},
           "Fill manifests preserve reflected order and join editor metadata by name");
     const auto max_difference = [](const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
         check(a.size() == b.size(), "Procedural comparison sizes differ");
@@ -1948,7 +1949,8 @@ void procedural_fixtures(Host& host) {
         auto invalid_editor = probe_kinds;
         invalid_editor.parameters[1].editor->default_value = 2.f;
         check(has(gpu.register_procedural_fill({"test.probe", probe, invalid_editor}), "out_of_range",
-                  "/declaration/parameters/1/editor/default") && !gpu.procedural_fill_parameters("test.probe"),
+                  "/declaration/parameters/1/editor/default") &&
+                  !gpu.procedural_fill_parameters("test.probe"),
               "Invalid editor metadata is rejected at registration");
         auto shape_manifest = solid_kinds;
         shape_manifest.profile = ShaderProfile::sdf_v1;

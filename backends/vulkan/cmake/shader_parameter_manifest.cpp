@@ -5,8 +5,7 @@
 
 namespace {
 
-template<class T>
-bool report(const kumihimo::Result<T>& result, const std::filesystem::path& path) {
+template<class T> bool report(const kumihimo::Result<T>& result, const std::filesystem::path& path) {
     for (const auto& diagnostic : result.diagnostics)
         std::cerr << path << ": " << diagnostic.code << " at " << diagnostic.path << ": " << diagnostic.message << '\n';
     return bool(result);

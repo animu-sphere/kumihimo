@@ -123,9 +123,9 @@ void located_rejection() {
 }
 
 void editor_metadata() {
-    const auto reflected = load_shader_parameters(manifest(
-        "fill-texture-v1", R"({"name":"alpha","kind":"number"},{"name":"offset","kind":"point"},)"
-                           R"({"name":"tint","kind":"color"},{"name":"image","kind":"texture"})"));
+    const auto reflected = load_shader_parameters(
+        manifest("fill-texture-v1", R"({"name":"alpha","kind":"number"},{"name":"offset","kind":"point"},)"
+                                    R"({"name":"tint","kind":"color"},{"name":"image","kind":"texture"})"));
     check(bool(reflected), "Unannotated declaration loads");
     constexpr std::string_view sidecar = R"({
         "image": {"label": "Tile image"},
@@ -138,11 +138,12 @@ void editor_metadata() {
     check(bool(annotated), "Editor metadata joins by name in reflection slot order");
     const ShaderParameters expected{
         ShaderProfile::fill_texture_v1,
-        {{"alpha", Kind::number, ShaderParameterEditorMetadata{.label = "Tint opacity",
-                                                              .description = "First line\nSecond line",
-                                                              .group = "外観",
-                                                              .default_value = .5f,
-                                                              .range = ShaderParameterRange{0, 1, .125f}}},
+        {{"alpha", Kind::number,
+          ShaderParameterEditorMetadata{.label = "Tint opacity",
+                                        .description = "First line\nSecond line",
+                                        .group = "外観",
+                                        .default_value = .5f,
+                                        .range = ShaderParameterRange{0, 1, .125f}}},
          {"offset", Kind::point, ShaderParameterEditorMetadata{.default_value = Point{-2, .25f}}},
          {"tint", Kind::color, ShaderParameterEditorMetadata{.default_value = Color{.25f, .5f, 1, 1}}},
          {"image", Kind::texture, ShaderParameterEditorMetadata{.label = "Tile image"}}}};

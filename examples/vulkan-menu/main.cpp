@@ -318,12 +318,12 @@ struct Menu {
             s.justify = kumihimo::Justify::center;
             s.align = kumihimo::Align::center;
             s.background = screen;
-            s.background_procedural =
-                kumihimo::ProceduralFill{.shader = aurora,
-                                         .time = aurora_phase,
-                                         .time_rate = aurora_rate,
-                                         .named_parameters = shader_defaults("procedural.aurora.parameters.json",
-                                                                             {{"top", screen}, {"bottom", aurora_bottom}})};
+            s.background_procedural = kumihimo::ProceduralFill{
+                .shader = aurora,
+                .time = aurora_phase,
+                .time_rate = aurora_rate,
+                .named_parameters =
+                    shader_defaults("procedural.aurora.parameters.json", {{"top", screen}, {"bottom", aurora_bottom}})};
             s.text.font = menu_font;
         });
         rule(S::of_id("panel"), [](auto& s) {
@@ -356,10 +356,12 @@ struct Menu {
                 kumihimo::ProceduralFill{.shader = aurora,
                                          .time = badge_phase,
                                          .time_rate = badge_rate,
-                                         .named_parameters = shader_defaults(
-                                             "shaped.blob-aurora.fill.parameters.json",
-                                             {{"top", blob_core}, {"bottom", blob_rim}, {"glow", badge_glow},
-                                              {"cycles", badge_cycles}, {"band", badge_band}})};
+                                         .named_parameters = shader_defaults("shaped.blob-aurora.fill.parameters.json",
+                                                                             {{"top", blob_core},
+                                                                              {"bottom", blob_rim},
+                                                                              {"glow", badge_glow},
+                                                                              {"cycles", badge_cycles},
+                                                                              {"band", badge_band}})};
         });
         rule(S::of_id("preview"), [](auto& s) {
             s.position = kumihimo::Position::absolute;
