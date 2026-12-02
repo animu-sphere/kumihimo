@@ -267,6 +267,16 @@ void custom_shapes() {
           "A visible procedural fill inside a custom shape needs no visible fallback paint");
     style.background_procedural->opacity = 0;
     check(f.paint().commands.size() == 1, "A transparent shaped fill without fallback paint must not emit a fill");
+    style.background_custom_shape->stroke = kumihimo::SdfStroke{2, {1, 0, 0, .75f}};
+    style.background_custom_shape->glow = kumihimo::SdfGlow{4, {0, 0, 1, .5f}};
+    const auto effects = fill_at(f, 2);
+    check(effects.rect == layout.boxes[0].border_box && effects.custom_shape->time == 5.5f &&
+              effects.custom_shape->stroke == kumihimo::SdfStroke{2, {1, 0, 0, .375f}} &&
+              effects.custom_shape->glow == kumihimo::SdfGlow{4, {0, 0, 1, .25f}} && f.layout == layout,
+          "Visible effects must emit paint without a fill, with faded colors and unchanged geometry");
+    style.background_custom_shape->stroke->width = 0;
+    style.background_custom_shape->glow->color.a = 0;
+    check(f.paint().commands.size() == 1, "Invisible effects must not emit a fill");
 }
 
 void box_shadows() {

@@ -33,10 +33,13 @@ VertexOutput makeVertex(uint id, Primitive data) {
         output.local = corners[id] * (data.rect.zw + 2 * data.source.x) - data.source.x;
     if (data.params.y == 11)
         output.local = corners[id] * (data.rect.zw + 2 * data.source.xy) - data.source.xy;
-    if ((uint(data.transform1.w) & 2u) != 0) {
+    // Shape effects extend in local units; the pixel fringe is applied after that expansion.
+    float outset = data.params.y == 13 ? data.widths.w : data.params.y == 14 ? data.source.x : 0;
+    if ((uint(data.transform1.w) & 2u) != 0 || outset > 0) {
         float det = (data.transform0.x * data.transform1.y - data.transform0.y * data.transform1.x) * data.transform0.w;
         float2 fringe = float2(abs(data.transform1.y) + abs(data.transform0.y),
                                abs(data.transform1.x) + abs(data.transform0.x)) / abs(det) * .5;
+        fringe += outset;
         output.local = corners[id] * (data.rect.zw + 2 * fringe) - fringe;
     }
     float2 p = output.local + data.rect.xy;

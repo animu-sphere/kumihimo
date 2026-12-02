@@ -208,20 +208,29 @@ Result<UiDrawList> build_paint_list(const PaintInput& input) {
             time = float(evaluated);
             return true;
         };
+        bool valid_time = true;
         if (style.background_procedural) {
             fill.procedural = *style.background_procedural;
             auto& procedural = *fill.procedural;
             procedural.opacity *= opacity;
             fill_visible |= procedural.opacity > 0;
-            if (!evaluate(procedural.time, procedural.time_rate, "background_procedural")) fill_visible = false;
+            valid_time = evaluate(procedural.time, procedural.time_rate, "background_procedural");
         }
-        // The custom shape changes coverage only; color/gradient visibility decides emission.
+        // Effects can paint a visible contour even when the fill is transparent.
         if (style.background_custom_shape) {
             fill.custom_shape = *style.background_custom_shape;
-            if (!evaluate(fill.custom_shape->time, fill.custom_shape->time_rate, "background_custom_shape"))
-                fill_visible = false;
+            auto& shape = *fill.custom_shape;
+            if (shape.stroke) {
+                shape.stroke->color = faded(shape.stroke->color, opacity);
+                fill_visible |= shape.stroke->width > 0 && shape.stroke->color.a > 0;
+            }
+            if (shape.glow) {
+                shape.glow->color = faded(shape.glow->color, opacity);
+                fill_visible |= shape.glow->radius > 0 && shape.glow->color.a > 0;
+            }
+            valid_time = evaluate(shape.time, shape.time_rate, "background_custom_shape") && valid_time;
         }
-        if (fill_visible) commands.commands.push_back(std::move(fill));
+        if (fill_visible && valid_time) commands.commands.push_back(std::move(fill));
         const auto& node = *input.tree->get(box.node);
         if (const auto slot = node.properties.find(property_names::external_texture);
             slot != node.properties.end() && opacity > 0) {

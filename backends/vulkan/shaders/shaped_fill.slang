@@ -2,7 +2,7 @@
 // fill-texture-v1 procedural fill (procedural.slang) in one pass. Neither source changes: the build step
 // kumihimo_add_shaped_fill generates a module that includes this file, then the shape source, then the
 // fill source, and expands KUMIHIMO_SHAPED_FILL once to define the fragment entry point
-// `shapedFillMain`. The two sources therefore share one module, and their own top-level names must
+// `shapedFillEffectsMain`. The two sources therefore share one module, and their own top-level names must
 // differ.
 //
 // Coverage is the shape's (hard pixel center or the fixed 4x4 grid, never outside [0, size)); color is
@@ -20,9 +20,14 @@
 float4 shapedFillFragment<S : ICustomShape, F : IProceduralFill>(VertexOutput vertex) {
     // params.x holds the shape's (time, parameter count) slot; widths holds the fill's parameter base and
     // count, time and opacity as for procedural fills.
-    float coverage = shapeCoverage<S>(vertex, uint(vertex.params.x));
-    if (coverage == 0) discard;
-    return proceduralShade<F>(vertex, pixelLocal(vertex, float2(0, 0)), coverage);
+    ShapeSamples samples = shapeSamples<S>(vertex, uint(vertex.params.x));
+    if (all(samples.weights == 0)) discard;
+    if (samples.weights.y == 0 && samples.weights.z == 0)
+        return proceduralShade<F>(vertex, pixelLocal(vertex, float2(0, 0)), samples.weights.x);
+    float4 fill = float4(0);
+    if (samples.weights.x > 0)
+        fill = proceduralShade<F>(vertex, pixelLocal(vertex, float2(0, 0)), 1);
+    return samples.compose(fill);
 }
 
 // Reflection anchors for the two parameter manifests, removed from the artifact like
@@ -30,6 +35,6 @@ float4 shapedFillFragment<S : ICustomShape, F : IProceduralFill>(VertexOutput ve
 #define KUMIHIMO_SHAPED_FILL                                                                            \
     uniform KumihimoShapedFillShape.Parameters kumihimoShapeParameterDeclaration;                     \
     uniform KumihimoShapedFillFill.Parameters kumihimoFillParameterDeclaration;                       \
-    [shader("fragment")] float4 shapedFillMain(VertexOutput input) : SV_Target {                       \
+    [shader("fragment")] float4 shapedFillEffectsMain(VertexOutput input) : SV_Target {                \
         return shapedFillFragment<KumihimoShapedFillShape, KumihimoShapedFillFill>(input);             \
     }

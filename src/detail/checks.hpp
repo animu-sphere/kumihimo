@@ -135,6 +135,16 @@ public:
     }
     void custom_shape(const CustomShape& value, const Path& path) {
         shader_request(value.shader, value.parameters, value.time, value.time_rate, path, "shape");
+        if (value.stroke) {
+            const auto at = path + "/stroke";
+            non_negative(value.stroke->width, at + "/width");
+            color(value.stroke->color, at + "/color");
+        }
+        if (value.glow) {
+            const auto at = path + "/glow";
+            non_negative(value.glow->radius, at + "/radius");
+            color(value.glow->color, at + "/color");
+        }
     }
 
 private:

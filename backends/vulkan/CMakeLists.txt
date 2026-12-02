@@ -64,12 +64,12 @@ function(kumihimo_add_procedural_fill target source output)
     kumihimo_add_fragment_artifact(${target} "${source}" "${output}" proceduralMain procedural.slang fill-v1)
 endfunction()
 # Compiles one Slang custom shape (sdf-v1 ABI in shaders/shape.slang) to a SPIR-V fragment artifact
-# exposing `shapeMain` and its parameter manifest; the host passes both to register_custom_shape.
+# exposing `shapeEffectsMain` and its parameter manifest; the host passes both to register_custom_shape.
 function(kumihimo_add_custom_shape target source output)
-    kumihimo_add_fragment_artifact(${target} "${source}" "${output}" shapeMain shape.slang sdf-v1)
+    kumihimo_add_fragment_artifact(${target} "${source}" "${output}" shapeEffectsMain shape.slang sdf-v1)
 endfunction()
 # Compiles one custom shape source and one procedural fill source, unchanged, into a single-pass SPIR-V
-# fragment artifact exposing `shapedFillMain` (shaders/shaped_fill.slang), with the shape's manifest
+# fragment artifact exposing `shapedFillEffectsMain` (shaders/shaped_fill.slang), with the shape's manifest
 # <stem>.shape.parameters.json and the fill's <stem>.fill.parameters.json beside it. The two sources
 # share one generated module, so their top-level names must differ. The host passes the words and both
 # manifests to register_shaped_fill.
@@ -88,7 +88,7 @@ function(kumihimo_add_shaped_fill target shape fill output)
         BYPRODUCTS "${stem}.reflection.json"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${directory}"
         COMMAND "${KUMIHIMO_SLANGC}" "${module}" -I "${abi}"
-            -target spirv -profile spirv_1_3 -entry shapedFillMain -stage fragment
+            -target spirv -profile spirv_1_3 -entry shapedFillEffectsMain -stage fragment
             -fvk-use-entrypoint-name
             -o "${output}" -reflection-json "${stem}.reflection.json"
         COMMAND ${CMAKE_COMMAND} "-DREFLECTION=${stem}.reflection.json" "-DMANIFEST=${stem}.shape.parameters.json"
@@ -123,6 +123,9 @@ if(BUILD_TESTING AND KUMIHIMO_BUILD_TESTING)
             "${CMAKE_CURRENT_BINARY_DIR}/shaders/shape.${shape}.spv")
         add_dependencies(kumihimo_vulkan_tests kumihimo_vulkan_test_${shape}_shape)
     endforeach()
+    kumihimo_add_fragment_artifact(kumihimo_vulkan_test_legacy_shape ../../tests/render/shapes/legacy.slang
+        "${CMAKE_CURRENT_BINARY_DIR}/shaders/shape.legacy.spv" shapeMain parameters.slang sdf-v1)
+    add_dependencies(kumihimo_vulkan_tests kumihimo_vulkan_test_legacy_shape)
     foreach(pair IN ITEMS ellipse-solid ellipse-texture probe-probe)
         string(REPLACE "-" ";" parts "${pair}")
         list(GET parts 0 shape)

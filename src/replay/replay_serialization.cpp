@@ -354,12 +354,25 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
     }
     if (const auto field = o.find("background_custom_shape"); field != o.end()) {
         const auto at = path + "/background_custom_shape";
-        const auto& shape = object(field->second, at, {"shader", "parameters", "time"}, {"time_rate"});
+        const auto& shape =
+            object(field->second, at, {"shader", "parameters", "time"}, {"time_rate", "stroke", "glow"});
         CustomShape parsed{string(shape.at("shader"), at + "/shader"),
                            shader_parameters(shape.at("parameters"), at + "/parameters", "shape"),
                            real(shape.at("time"), at + "/time")};
         if (const auto rate = shape.find("time_rate"); rate != shape.end())
             parsed.time_rate = real(rate->second, at + "/time_rate");
+        if (const auto stroke = shape.find("stroke"); stroke != shape.end()) {
+            const auto where = at + "/stroke";
+            const auto& values = object(stroke->second, where, {"width", "color"});
+            parsed.stroke =
+                SdfStroke{real(values.at("width"), where + "/width"), color(values.at("color"), where + "/color")};
+        }
+        if (const auto glow = shape.find("glow"); glow != shape.end()) {
+            const auto where = at + "/glow";
+            const auto& values = object(glow->second, where, {"radius", "color"});
+            parsed.glow =
+                SdfGlow{real(values.at("radius"), where + "/radius"), color(values.at("color"), where + "/color")};
+        }
         s.background_custom_shape = std::move(parsed);
     }
     s.border_color = color(o.at("border_color"), path + "/border_color");
@@ -841,6 +854,12 @@ JsonValue style_json(const ResolvedStyle& s) {
                        {"parameters", parameters_json(shape.parameters)},
                        {"time", real_json(shape.time)}};
         if (shape.time_rate != 0) encoded["time_rate"] = real_json(shape.time_rate);
+        if (shape.stroke)
+            encoded["stroke"] = JsonValue{
+                Object{{"width", real_json(shape.stroke->width)}, {"color", color_json(shape.stroke->color)}}};
+        if (shape.glow)
+            encoded["glow"] =
+                JsonValue{Object{{"radius", real_json(shape.glow->radius)}, {"color", color_json(shape.glow->color)}}};
         result["background_custom_shape"] = JsonValue{std::move(encoded)};
     }
     if (s.transition) {

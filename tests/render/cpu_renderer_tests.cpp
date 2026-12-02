@@ -233,8 +233,10 @@ void custom_shape_fallbacks() {
     DrawRect plain{{{1.25f, 1}, {5.5f, 4}}, {.2f, .6f, .4f, .75f}, 100, {}, FillShape::ellipse, true};
     auto requested = plain;
     requested.custom_shape = CustomShape{"example.blob", {Point{1, 2}}, 2, 1};
+    requested.custom_shape->stroke = SdfStroke{2, {1, 0, 0, 1}};
+    requested.custom_shape->glow = SdfGlow{3, {0, 1, 0, 1}};
     check(capture(frames, {{requested}}) == capture(frames, {{plain}}),
-          "The CPU reference must draw the built-in fallback shape, not approximate the distance shader");
+          "The CPU reference must draw the built-in fallback shape and omit custom effects");
     plain.shape = requested.shape = FillShape::rectangle;
     plain.corner_radius = requested.corner_radius = 1.5f;
     plain.color = requested.color = {};

@@ -45,7 +45,8 @@ struct DrawRect {
     std::optional<ProceduralFill> procedural;
     // Replaces the built-in shape's coverage with a backend-registered signed-distance shader; when
     // the backend lacks it, `shape`/`corner_radius` is the declared fallback. It paints color or
-    // gradient, or with `procedural` that fill, each part falling back on its own.
+    // gradient, or with `procedural` that fill, each part falling back on its own. Optional effects
+    // extend past the box on backends that execute the shape.
     std::optional<CustomShape> custom_shape;
     bool operator==(const DrawRect&) const = default;
 };
