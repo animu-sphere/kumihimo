@@ -900,7 +900,12 @@ kumihimo::ReplayRecording animated(kumihimo::ReplayAnimation animation) {
     auto result = recording();
     result.environment.animation = animation;
     result.document.root.children[0].properties["focusable"] = true;
-    result.styles[0].background_procedural = kumihimo::ProceduralFill{"kumihimo.test.wave", {}, .5f, 1, 2};
+    result.styles[0].background_procedural =
+        kumihimo::ProceduralFill{.shader = "kumihimo.test.wave",
+                                 .time = .5f,
+                                 .time_rate = 2,
+                                 .named_parameters = kumihimo::NamedShaderParameters{{"amount", 11.f}},
+                                 .parameter_animation = {{"amount", {.keyframes = {{0, 0.f}, {.125f, 5.f}}}}}};
     result.styles[1].transition = kumihimo::Transition{{.background = true}, .1f, kumihimo::Easing::linear};
     auto recolored = result.styles;
     recolored[1].background = {1, 0, 0, 1};
@@ -921,6 +926,7 @@ void animation_clock_paints_recorded_time() {
     const kumihimo::Color rest{0.2f, 0.3f, 0.5f, 1}, red{1, 0, 0, 1};
     const kumihimo::Color halfway{0.6f, 0.15f, 0.25f, 1};
     const float shader_times[] = {.5f, .6f, .6f, .7f, .8f};
+    const float shader_amounts[] = {0, 2, 2, 4, 5};
     const kumihimo::Color clock_start[] = {rest, rest, rest, halfway, red};
     const kumihimo::Color fixed_start[] = {rest, rest, red, red, red};
     const auto near = [](kumihimo::Color a, kumihimo::Color b) {
@@ -937,6 +943,9 @@ void animation_clock_paints_recorded_time() {
               "Clock playback must evaluate the procedural fill at the generation's clock time");
         check(std::abs(clocked[0].procedural->time - shader_times[g]) < 1e-6f, "Unexpected evaluated shader time");
         check(still[0].procedural && still[0].procedural->time == .5f, "Fixed playback must paint at host time 0");
+        check(clocked[0].procedural->named_parameters->at("amount") == kumihimo::ProceduralValue{shader_amounts[g]} &&
+                  still[0].procedural->named_parameters->at("amount") == kumihimo::ProceduralValue{0.f},
+              "Clock playback must sample parameter tracks at the recorded time and fixed playback at zero");
         check(near(clocked[1].color, clock_start[g]), "Clock playback must ease Start's background");
         check(still[1].color == fixed_start[g], "Fixed playback must paint the accepted target");
         // Only paint follows the clock: geometry and the clock observation itself are identical.

@@ -3,6 +3,7 @@
 #include <kumihimo/layout/geometry.hpp>
 #include <kumihimo/style/color.hpp>
 #include <kumihimo/style/image_handle.hpp>
+#include <kumihimo/style/transition.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -35,6 +36,26 @@ inline constexpr std::size_t max_procedural_shader_bytes = 128;
 // Values keyed by the case-sensitive field names in the shader's declaration.
 using NamedShaderParameters = std::map<std::string, ProceduralValue, std::less<>>;
 
+inline constexpr std::size_t max_shader_parameter_keyframes = 64;
+
+struct ShaderParameterKeyframe {
+    float time = 0; // Host seconds from the same origin as PaintInput::host_time.
+    ProceduralValue value;
+    bool operator==(const ShaderParameterKeyframe&) const = default;
+};
+
+// Two to 64 keys starting at zero with strictly increasing times. Each key has the kind of its
+// named parameter (number, point or color). Easing applies to each interval. A repeating track
+// wraps at the last key's time; otherwise it holds the last value.
+struct ShaderParameterTrack {
+    std::vector<ShaderParameterKeyframe> keyframes;
+    Easing easing = Easing::linear;
+    bool repeat = false;
+    bool operator==(const ShaderParameterTrack&) const = default;
+};
+
+using ShaderParameterAnimation = std::map<std::string, ShaderParameterTrack, std::less<>>;
+
 // Requests a backend-registered procedural fill inside the existing background shape. `shader` is a
 // logical identity (printable ASCII, no spaces); backends own compilation and pipelines. Time is in
 // seconds and Kumihimo reads no clock. In a style, `time` is the phase at host time 0 and `time_rate`
@@ -50,6 +71,8 @@ struct ProceduralFill {
     float time_rate = 0;
     // When present, supplies all parameters by name and requires an empty positional vector.
     std::optional<NamedShaderParameters> named_parameters = std::nullopt;
+    // Paint evaluates these tracks into named_parameters. Draw commands carry only sampled values.
+    ShaderParameterAnimation parameter_animation{};
     bool operator==(const ProceduralFill&) const = default;
 };
 

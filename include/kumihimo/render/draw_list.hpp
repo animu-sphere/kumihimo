@@ -48,6 +48,7 @@ struct DrawRect {
     // gradient, or with `procedural` that fill, each part falling back on its own. Optional effects
     // extend past the box on backends that execute the shape.
     std::optional<CustomShape> custom_shape;
+    bool parameter_animation_active = false; // Paint requests further frames for sampled parameters.
     bool operator==(const DrawRect&) const = default;
 };
 // Border painted inside rect.
@@ -138,8 +139,8 @@ inline constexpr std::size_t max_draw_layer_depth = 8;
 
 std::vector<Diagnostic> validate(const UiDrawList&);
 
-// True when a procedural fill or custom shape in the list moves with host time (nonzero `time_rate`),
-// so a host showing it requests further frames; a static list needs a frame only after it changes.
+// True when a procedural fill or custom shape in the list requests further frames for shader time
+// or parameter animation. A static list needs a frame only after it changes.
 // This reports the request, not execution: a backend drawing the static fallback needs no motion frames.
 bool time_dependent(const UiDrawList&);
 

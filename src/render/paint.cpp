@@ -25,6 +25,43 @@ Color faded(Color color, float opacity) {
 
 bool has_border(const Edges& edges) { return edges.top > 0 || edges.right > 0 || edges.bottom > 0 || edges.left > 0; }
 
+ProceduralValue sample_parameter(const ShaderParameterTrack& track, double time) {
+    const auto& keys = track.keyframes;
+    if (time <= 0) return keys.front().value;
+    if (track.repeat) time = std::fmod(time, double(keys.back().time));
+    if (time >= keys.back().time) return keys.back().value;
+    const auto next = std::upper_bound(keys.begin(), keys.end(), time,
+                                       [](double at, const ShaderParameterKeyframe& key) { return at < key.time; });
+    const auto& from = *(next - 1);
+    if (time == from.time) return from.value;
+    const double progress = ease(track.easing, (time - from.time) / (double(next->time) - from.time));
+    const auto mix = [&](float a, float b) { return float(std::lerp(double(a), double(b), progress)); };
+    return std::visit(
+        [&](const auto& a) -> ProceduralValue {
+            using T = std::decay_t<decltype(a)>;
+            const auto& b = std::get<T>(next->value);
+            if constexpr (std::is_same_v<T, float>)
+                return mix(a, b);
+            else if constexpr (std::is_same_v<T, Point>)
+                return Point{mix(a.x, b.x), mix(a.y, b.y)};
+            else if constexpr (std::is_same_v<T, Color>)
+                return Color{mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b), mix(a.a, b.a)};
+            else
+                return a; // Validation excludes textures from tracks.
+        },
+        from.value);
+}
+
+template<class Request> bool sample_parameters(Request& draw, double time) {
+    bool active = false;
+    for (const auto& [name, track] : draw.parameter_animation) {
+        draw.named_parameters->at(name) = sample_parameter(track, time);
+        active |= track.repeat || time < track.keyframes.back().time;
+    }
+    draw.parameter_animation.clear();
+    return active;
+}
+
 } // namespace
 
 std::vector<Diagnostic> validate(const PaintInput& input) {
@@ -215,6 +252,8 @@ Result<UiDrawList> build_paint_list(const PaintInput& input) {
             procedural.opacity *= opacity;
             fill_visible |= procedural.opacity > 0;
             valid_time = evaluate(procedural.time, procedural.time_rate, "background_procedural");
+            const bool active = sample_parameters(procedural, input.host_time);
+            fill.parameter_animation_active = active && procedural.opacity > 0;
         }
         // Effects can paint a visible contour even when the fill is transparent.
         if (style.background_custom_shape) {
@@ -229,6 +268,7 @@ Result<UiDrawList> build_paint_list(const PaintInput& input) {
                 fill_visible |= shape.glow->radius > 0 && shape.glow->color.a > 0;
             }
             valid_time = evaluate(shape.time, shape.time_rate, "background_custom_shape") && valid_time;
+            fill.parameter_animation_active |= sample_parameters(shape, input.host_time);
         }
         if (fill_visible && valid_time) commands.commands.push_back(std::move(fill));
         const auto& node = *input.tree->get(box.node);

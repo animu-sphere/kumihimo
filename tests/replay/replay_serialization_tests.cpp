@@ -656,6 +656,45 @@ void named_shader_parameters_round_trip() {
           "Named texture handles obey Replay's exact JSON integer limit");
 }
 
+void shader_parameter_animation_round_trip() {
+    using namespace kumihimo;
+    auto source = recording();
+    source.styles[0].background_procedural = ProceduralFill{
+        .shader = "example.wave",
+        .named_parameters = NamedShaderParameters{{"center", Point{1, 2}}},
+        .parameter_animation = {
+            {"center",
+             {.keyframes = {{0, Point{1, 2}}, {1, Point{3, 4}}}, .easing = Easing::ease_in_out, .repeat = true}}}};
+    auto reload = source.styles;
+    reload[0].background_custom_shape =
+        CustomShape{.shader = "example.blob",
+                    .named_parameters = NamedShaderParameters{{"radius", 2.f}},
+                    .parameter_animation = {{"radius", {.keyframes = {{0, 2.f}, {1, 4.f}}}}}};
+    source.environment.animation = ReplayAnimation::clock;
+    source.steps.push_back(ReplayReload{source.document, reload});
+    source.steps.push_back(ReplayTick{std::chrono::milliseconds(250)});
+    for (auto version : {replay_version, replay_host_version}) {
+        source.version = version;
+        const auto json = save(source);
+        check(json.find("\"parameter_animation\":{\"center\":") != std::string::npos &&
+                  json.find("\"parameter_animation\":{\"radius\":") != std::string::npos && load(json) == source &&
+                  save(load(json)) == json && compare_replay(play(source), play(load(json))).empty(),
+              "Shader parameter tracks must round-trip in initial and reloaded Replay v1/v2 styles");
+        auto rejected = load_replay(
+            changed(json, "\"parameter_animation\":{\"radius\":", "\"parameter_animation\":{\"bad/radius\":"));
+        check(!rejected && has(rejected.diagnostics, "invalid_identifier",
+                               "/steps/0/styles/0/background_custom_shape/parameter_animation/bad~1radius"),
+              "A malformed track name must reject at its escaped JSON key");
+        rejected =
+            load_replay(changed(json, "\"time\":1,\"value\":{\"number\":4}", "\"time\":0,\"value\":{\"number\":4}"));
+        check(!rejected && has(rejected.diagnostics, "keyframe_time",
+                               "/steps/0/styles/0/background_custom_shape/parameter_animation/radius/keyframes/1/time"),
+              "Replay must reject duplicate key times at the authored keyframe");
+    }
+    check(save(recording()).find("\"parameter_animation\"") == std::string::npos,
+          "Static Replay recordings keep their canonical encoding");
+}
+
 void shadow_styles_round_trip() {
     auto source = recording();
     source.styles[0].box_shadow = kumihimo::BoxShadow{{-2, 4}, 7, {.2f, .3f, .4f, .5f}};
@@ -984,6 +1023,7 @@ int main() {
         procedural_styles_round_trip();
         custom_shape_styles_round_trip();
         named_shader_parameters_round_trip();
+        shader_parameter_animation_round_trip();
         loading_rejects_malformed_input();
         compatible_pointer_policy_round_trips();
         animation_clock_declaration_round_trips();
