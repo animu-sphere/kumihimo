@@ -18,6 +18,7 @@
 #include <kumihimo/input/scroll.hpp>
 #include <kumihimo/render/paint.hpp>
 #include <kumihimo/render/glyph_atlas.hpp>
+#include <kumihimo/replay/replay_serialization.hpp>
 #ifdef KUMIHIMO_MENU_FONTS
 #include <kumihimo/fonts/font_shaper.hpp>
 #endif
@@ -42,6 +43,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -78,12 +80,10 @@ template<class T> T take(kumihimo::Result<T> result, const char* operation) {
     return std::move(*result.value);
 }
 constexpr kumihimo::Color rgb(int r, int g, int b) { return {r / 255.0f, g / 255.0f, b / 255.0f, 1}; }
-#ifdef KUMIHIMO_MENU_FONTS
 std::string path_text(const std::filesystem::path& path) {
     const auto utf8 = path.u8string();
     return {utf8.begin(), utf8.end()};
 }
-#endif
 std::vector<std::uint32_t> shader(const char* name) {
     std::ifstream file(std::filesystem::path(KUMIHIMO_SHADER_DIR) / name, std::ios::binary | std::ios::ate);
     if (!file) throw std::runtime_error(std::string("Cannot open compiled shader ") + name);
@@ -142,7 +142,7 @@ float logical_length(std::uint32_t pixels, float scale) {
         value = std::nextafter(value, std::numeric_limits<float>::infinity());
     return value;
 }
-// Seconds of shown time for procedural motion, read from a monotonic source. Pausing freezes it, so
+// Shown time for procedural motion, read from a monotonic source. Pausing freezes it, so
 // motion resumes where it stopped instead of jumping by the hidden interval. It starts paused at 0.
 struct AnimationClock {
     std::chrono::microseconds origin{0}, paused_at{0};
@@ -155,8 +155,8 @@ struct AnimationClock {
         if (!running) origin += source - paused_at;
         running = true;
     }
-    double seconds(std::chrono::microseconds source) const {
-        return std::chrono::duration<double>((running ? source : paused_at) - origin).count();
+    std::chrono::microseconds elapsed(std::chrono::microseconds source) const {
+        return (running ? source : paused_at) - origin;
     }
 };
 // Client pixel (x, y) covers [x, x+1) x [y, y+1); its center is the rasterizer's coverage and
@@ -186,6 +186,7 @@ kumihimo::Modifiers modifiers(WPARAM wparam) {
 
 // Backend-neutral document state: JSON -> tree -> stylesheet + interaction state -> styles -> layout -> paint.
 struct Menu {
+    inline static const kumihimo::ValidationContext actions{{"start-game", "quit-game", "show-credits"}};
     static constexpr kumihimo::Color screen = rgb(18, 20, 26), panel = rgb(34, 39, 52), label = rgb(255, 255, 255);
     static constexpr kumihimo::Color idle = rgb(47, 74, 128), hover = rgb(66, 104, 176), pressed = rgb(32, 50, 88);
     static constexpr kumihimo::Color outline = rgb(90, 120, 180), focus_ring = rgb(255, 214, 102);
@@ -239,9 +240,9 @@ struct Menu {
     kumihimo::LayoutResult layout;
     kumihimo::UiDrawList paint;
     kumihimo::Size viewport;
-    std::vector<kumihimo::Point> offsets; // Host-owned requested scroll offsets by node index.
-    double host_time = 0;                 // Animation clock seconds that produced `paint`.
-    bool changed = true;                  // `paint` differs from the last presented frame.
+    std::vector<kumihimo::Point> offsets;       // Host-owned requested scroll offsets by node index.
+    std::chrono::microseconds animation_time{}; // Animation clock value used to build `paint`.
+    bool changed = true;                        // `paint` differs from the last presented frame.
 
     Menu(const std::vector<std::filesystem::path>& fonts = {}) {
         kumihimo::FontId menu_font;
@@ -287,7 +288,6 @@ struct Menu {
             throw std::runtime_error("--fonts requires a build with KUMIHIMO_BUILD_FONTS=ON");
 #endif
         }
-        const kumihimo::ValidationContext actions{{"start-game", "quit-game", "show-credits"}};
         auto document = take(kumihimo::load_document(menu_json, actions), "Menu JSON rejected");
         if (glyph_cache) {
             auto& items = document.root.children[0].children[1].children;
@@ -452,17 +452,18 @@ struct Menu {
         for (const auto& update : updates) offsets[update.container.index] = update.offset;
         resize(viewport);
     }
+    double host_time() const { return std::chrono::duration<double>(animation_time).count(); }
     void repaint() {
-        auto next = take(kumihimo::build_paint_list({tree.get(), styles, &layout, text.get(), host_time}),
+        auto next = take(kumihimo::build_paint_list({tree.get(), styles, &layout, text.get(), host_time()}),
                          "Menu paint rejected");
         if (next == paint) return;
         paint = std::move(next);
         changed = true;
     }
     // Update point for host time: motion is paint-only, so styles and layout stay as they are.
-    void advance(double time) {
-        if (time == host_time) return;
-        host_time = time;
+    void advance(std::chrono::microseconds time) {
+        if (time == animation_time) return;
+        animation_time = time;
         repaint();
     }
     // Shader time of the aurora in the current paint.
@@ -506,6 +507,110 @@ struct Menu {
     }
 };
 
+// Capture the animated scene from its first presented view. Resize, DPI and paint time are
+// sampled at presentation; button interaction and scrolling are outside this fixture.
+class ClockRecording {
+public:
+    explicit ClockRecording(std::filesystem::path path, bool smoke) : path_(std::move(path)), smoke_(smoke) {}
+
+    void presented(const Menu& menu, const kumihimo::FrameInfo& frame) {
+        if (full_) return;
+        if (recording_.steps.empty()) {
+            recording_.context = Menu::actions;
+            recording_.viewport = viewport_ = frame.logical_size;
+            recording_.environment.scale = scale_ = frame.device_scale;
+            recording_.environment.animation = kumihimo::ReplayAnimation::clock;
+            recording_.document = menu.tree->document();
+            recording_.styles = menu.styles;
+        }
+        const bool resized = viewport_ != frame.logical_size;
+        const bool scaled = scale_ != frame.device_scale;
+        if (recording_.steps.size() + resized + scaled + 1 > kumihimo::max_replay_steps) {
+            full_ = true;
+            std::cout
+                << "Animation clock recording reached the Replay step limit; saving its captured frames on exit.\n";
+            return;
+        }
+        if (resized) {
+            viewport_ = frame.logical_size;
+            recording_.steps.emplace_back(kumihimo::ReplayResize{viewport_});
+        }
+        if (scaled) {
+            scale_ = frame.device_scale;
+            recording_.steps.emplace_back(kumihimo::ReplayScale{scale_});
+        }
+        recording_.steps.emplace_back(kumihimo::ReplayTick{menu.animation_time});
+        if (smoke_) expected_.push_back({viewport_, scale_, menu.animation_time, animated_rects(menu.paint)});
+    }
+
+    void save(kumihimo::TextShaper& text) const {
+        if (recording_.steps.empty()) throw std::runtime_error("No presented frames to record");
+        const auto json = take(kumihimo::save_replay(recording_), "Clock recording serialization failed");
+        if (smoke_) verify(json, text);
+        write(json);
+        std::cout << "Saved animation clock recording to " << path_text(path_) << '\n';
+    }
+
+private:
+    struct FrameSample {
+        kumihimo::Size viewport;
+        float scale;
+        std::chrono::microseconds time;
+        std::vector<kumihimo::DrawRect> paint;
+    };
+
+    static std::vector<kumihimo::DrawRect> animated_rects(const kumihimo::UiDrawList& paint) {
+        std::vector<kumihimo::DrawRect> rects;
+        for (const auto& command : paint.commands)
+            if (const auto* rect = std::get_if<kumihimo::DrawRect>(&command);
+                rect && (rect->procedural || rect->custom_shape))
+                rects.push_back(*rect);
+        return rects;
+    }
+
+    void verify(std::string_view json, kumihimo::TextShaper& text) const {
+        const auto loaded = take(kumihimo::load_replay(json), "Clock recording could not be loaded");
+        if (loaded != recording_) throw std::runtime_error("Clock recording changed on JSON round trip");
+        const auto replayed = take(kumihimo::play_replay(loaded, text), "Clock recording playback failed");
+        std::size_t index = 0;
+        for (const auto& generation : replayed.generations) {
+            if (!generation.step || !std::holds_alternative<kumihimo::ReplayTick>(loaded.steps[*generation.step]))
+                continue;
+            const auto& expected = expected_.at(index++);
+            if (generation.animation_time != expected.time || generation.viewport != expected.viewport ||
+                generation.device_scale != expected.scale || expected.paint.size() != 3 ||
+                animated_rects(generation.paint) != expected.paint)
+                throw std::runtime_error("Clock recording did not reproduce animated paint at frame " +
+                                         std::to_string(index));
+        }
+        if (index != expected_.size()) throw std::runtime_error("Clock recording lost a presented frame");
+        std::cout << "Clock replay matched animated paint at " << index << " presented frames.\n";
+    }
+
+    void write(std::string_view json) const {
+        // Stage beside the destination so a failed write leaves any earlier recording intact.
+        const auto destination = std::filesystem::absolute(path_);
+        wchar_t temporary[MAX_PATH];
+        if (!GetTempFileNameW(destination.parent_path().c_str(), L"kum", 0, temporary))
+            throw std::runtime_error("Cannot stage clock recording in the output directory");
+        std::ofstream file(std::filesystem::path{temporary}, std::ios::binary);
+        file.write(json.data(), static_cast<std::streamsize>(json.size()));
+        file.close();
+        if (!file || !MoveFileExW(temporary, destination.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            DeleteFileW(temporary);
+            throw std::runtime_error("Cannot write clock recording to the output path");
+        }
+    }
+
+    std::filesystem::path path_;
+    bool smoke_;
+    bool full_ = false;
+    kumihimo::ReplayRecording recording_;
+    kumihimo::Size viewport_;
+    float scale_ = 1;
+    std::vector<FrameSample> expected_;
+};
+
 struct SwapchainImage {
     VkImage image = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
@@ -540,6 +645,7 @@ struct App {
     bool minimized = false, resizing = false, swapchain_dirty = true, quit = false;
     bool exposed = true; // The presented image needs a frame even if paint is unchanged.
     AnimationClock clock;
+    std::optional<ClockRecording> clock_recording;
     bool aurora_registered = false, blob_registered = false, mosaic_registered = false, badge_registered = false;
     std::chrono::microseconds smoke_clock{0}; // Smoke-only scripted source: 60 Hz frames plus 1 s per step.
     Menu menu;
@@ -604,7 +710,7 @@ struct App {
     std::optional<float> captured_blob_amplitude; // Badge rim amplitude of the previous verified capture.
     std::optional<float> captured_mosaic_time;    // Emblem glint time of the previous verified capture.
     std::uint64_t hidden_from = 0;                // Presentations when the smoke minimized the window.
-    double hidden_clock = 0;                      // Animation clock when the smoke minimized the window.
+    std::chrono::microseconds hidden_clock{};     // Animation clock when the smoke minimized the window.
 
     void fail(std::string message) {
         if (failure.empty()) failure = std::move(message);
@@ -1250,7 +1356,7 @@ struct App {
     // Presents a frame only for visible change: motion, new paint, a new swapchain or exposure.
     // Returns whether one was presented; otherwise the caller waits for messages.
     bool frame() {
-        if (moving()) menu.advance(clock.seconds(clock_source()));
+        if (moving()) menu.advance(clock.elapsed(clock_source()));
         if (!menu.changed && !exposed && !swapchain_dirty && !capture_next) return false;
         const auto before = presented;
         render();
@@ -1395,6 +1501,8 @@ struct App {
         slot_index = (slot_index + 1) % frames_in_flight;
         ++presented;
         menu.changed = exposed = false;
+        if (clock_recording && diagnostics.empty() && presented_result != VK_ERROR_OUT_OF_DATE_KHR)
+            clock_recording->presented(menu, frame);
         if (capture) {
             require(vkWaitForFences(device, 1, &slot.fence, VK_TRUE, UINT64_MAX), "wait capture fence");
             renderer->retire(slot.frame);
@@ -1569,7 +1677,7 @@ struct App {
         };
         const auto size = menu.viewport;
         const double time = menu.aurora_time();
-        if (time != float(Menu::aurora_phase + double(Menu::aurora_rate) * menu.host_time))
+        if (time != float(Menu::aurora_phase + double(Menu::aurora_rate) * menu.host_time()))
             return fail("Aurora time in " + name + " is not phase + rate * host time");
         const auto shade = [&](double u, double v, double t, int c) {
             return int(std::lround(encode(aurora_channel(Menu::screen, Menu::aurora_bottom, Menu::aurora_glow,
@@ -1599,7 +1707,7 @@ struct App {
         if (farthest < 20) fail("Aurora backdrop is indistinguishable from its solid fallback in " + name);
         if (captured_aurora_time && (time <= *captured_aurora_time || moved <= 6))
             fail("Aurora backdrop in " + name + " did not move since the previous capture");
-        std::cout << "Aurora " << name << " host time=" << menu.host_time << " s shader time=" << time << '\n';
+        std::cout << "Aurora " << name << " host time=" << menu.host_time() << " s shader time=" << time << '\n';
         captured_aurora_time = float(time);
     }
     // Independently compose the aurora, stroke and glow over the panel at each sample, then resolve
@@ -1614,9 +1722,9 @@ struct App {
         const auto& draw = menu.badge_draw();
         if (!draw.procedural) return fail("Badge fill missing from paint");
         const double fill_time = draw.procedural->time;
-        if (fill_time != float(Menu::badge_phase + double(Menu::badge_rate) * menu.host_time))
+        if (fill_time != float(Menu::badge_phase + double(Menu::badge_rate) * menu.host_time()))
             return fail("Badge fill time in " + name + " is not phase + rate * host time");
-        const double cycle = std::fmod(menu.host_time, Menu::badge_period) / Menu::badge_period;
+        const double cycle = std::fmod(menu.host_time(), Menu::badge_period) / Menu::badge_period;
         const double weight = 1 - std::abs(2 * cycle - 1);
         const float amplitude =
             float(std::lerp(double(Menu::blob_amplitude), double(Menu::blob_peak_amplitude), weight));
@@ -1716,7 +1824,7 @@ struct App {
         };
         const auto box = menu.box("emblem").border_box;
         const double time = menu.mosaic_time();
-        if (time != float(Menu::mosaic_phase + double(Menu::mosaic_rate) * menu.host_time))
+        if (time != float(Menu::mosaic_phase + double(Menu::mosaic_rate) * menu.host_time()))
             return fail("Mosaic time in " + name + " is not phase + rate * host time");
         constexpr auto cells = Menu::mosaic_cells;
         const double cell = box.size.width / cells;
@@ -2479,7 +2587,7 @@ struct App {
                 expect(list().scroll->offset.y == wheeled_from - wheel_step / 4, "Wheel outside the list scrolled it");
                 // Minimize: presentation stops and the clock pauses across a scripted 10 s hidden interval.
                 hidden_from = presented;
-                hidden_clock = clock.seconds(clock_source());
+                hidden_clock = clock.elapsed(clock_source());
                 ShowWindow(window, SW_MINIMIZE);
                 expect(minimized && !moving(), "Minimizing did not stop motion frames");
                 smoke_clock += std::chrono::seconds(10);
@@ -2487,7 +2595,8 @@ struct App {
                 break;
             case 25:
                 expect(!minimized && presented > hidden_from, "Restored menu did not resume presenting");
-                expect(menu.host_time > hidden_clock && menu.host_time - hidden_clock < 1,
+                expect(menu.animation_time > hidden_clock &&
+                           menu.animation_time - hidden_clock < std::chrono::seconds(1),
                        "Motion did not resume where it paused");
                 capture_next = true;
                 break;
@@ -2506,7 +2615,7 @@ struct App {
     void restore() {
         KillTimer(window, restore_timer);
         expect(minimized && presented == hidden_from, "Frames were presented while minimized");
-        expect(clock.seconds(clock_source()) == hidden_clock, "The animation clock advanced while minimized");
+        expect(clock.elapsed(clock_source()) == hidden_clock, "The animation clock advanced while minimized");
         ShowWindow(window, SW_RESTORE);
         expect(!minimized, "Restoring did not show the menu");
     }
@@ -2535,17 +2644,25 @@ int wmain(int argc, wchar_t** argv) {
     App app;
     try {
         std::vector<std::filesystem::path> fonts;
+        std::optional<std::filesystem::path> clock_path;
         for (int i = 1; i < argc; ++i) {
             if (std::wcscmp(argv[i], L"--smoke") == 0)
                 app.smoke = true;
             else if (std::wcscmp(argv[i], L"--joycons") == 0)
                 app.joycon_pair = true;
+            else if (std::wcscmp(argv[i], L"--record-clock") == 0 && !clock_path && i + 1 < argc)
+                clock_path.emplace(argv[++i]);
             else if (std::wcscmp(argv[i], L"--fonts") == 0 && fonts.empty() && i + 2 < argc) {
                 fonts.emplace_back(argv[++i]);
                 fonts.emplace_back(argv[++i]);
             } else
-                throw std::runtime_error(
-                    "Usage: kumihimo_vulkan_menu [--smoke] [--joycons] [--fonts <Latin.ttf/otf> <Japanese.ttf/otf>]");
+                throw std::runtime_error("Usage: kumihimo_vulkan_menu [--smoke] [--joycons] [--record-clock <file>] "
+                                         "[--fonts <Latin.ttf/otf> <Japanese.ttf/otf>]");
+        }
+        if (clock_path) {
+            if (!fonts.empty()) throw std::runtime_error("--record-clock requires the default placeholder text");
+            if (clock_path->filename().empty()) throw std::runtime_error("--record-clock requires a file path");
+            app.clock_recording.emplace(std::move(*clock_path), app.smoke);
         }
         if (!fonts.empty()) app.menu = Menu(fonts);
         if (app.joycon_pair)
@@ -2613,6 +2730,13 @@ int wmain(int argc, wchar_t** argv) {
     }
     if (validation_errors) app.fail(std::to_string(validation_errors) + " Vulkan validation errors");
     if (app.submit_errors || app.input_errors) app.fail("Rejected renderer submissions or input events");
+    if (app.failure.empty() && app.clock_recording) {
+        try {
+            app.clock_recording->save(*app.menu.text);
+        } catch (const std::exception& error) {
+            app.fail(error.what());
+        }
+    }
     if (!app.failure.empty()) {
         std::cerr << app.failure << '\n';
         return 1;

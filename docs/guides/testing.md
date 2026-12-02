@@ -99,7 +99,7 @@ Choose boundary and rejection cases from the affected [subsystem contract](../RE
 
 ## Replay fixtures
 
-Use the [replay contract](../architecture/replay.md) for controlled time/readiness and observable outputs. Start with geometry, semantics, actions and paint commands; use GPU images only for behavior those cannot prove.
+Use the [replay contract](../architecture/replay.md) for controlled time/readiness and observable outputs. The placeholder `vulkan_menu_smoke` reloads the [live clock recording](../architecture/replay.md#implemented-live-animation-clock-recording) and compares tick time, logical viewport, device scale and the three animated draw requests against each presented frame. Its scripted minimize and restore also check that hidden time produces no presentations and does not advance the clock. Start with geometry, semantics, actions and paint commands; use GPU images only for behavior those cannot prove.
 
 ## Evidence by capability kind
 

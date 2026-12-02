@@ -397,6 +397,15 @@ With `KUMIHIMO_BUILD_VULKAN=ON` and examples enabled on Windows, the build above
 & .\build-vulkan\backends\vulkan\Debug\kumihimo_vulkan_menu.exe --smoke  # scripted; exits 0 on success
 ```
 
+Add `--record-clock` with an output file in an existing directory to save a [live clock recording](../architecture/replay.md#implemented-live-animation-clock-recording) when the menu closes. Use the default placeholder text. The recording holds the scene's initial styles and the presented frames' clock, viewport and scale. The snapshot command below exports the last generation using the scalar CPU renderer's shader fallbacks.
+
+```powershell
+& .\build-vulkan\backends\vulkan\Release\kumihimo_vulkan_menu.exe --record-clock build-vulkan\menu-clock.json
+& .\build-vulkan\Release\kumihimo_snapshot.exe capture build-vulkan\menu-clock.json --out build-vulkan\menu-clock-bundle
+```
+
+CTest runs the placeholder smoke with clock recording enabled. It writes `vulkan-menu-clock-<config>.json` to `build-vulkan/backends/vulkan` after checking the Replay JSON round trip and matching the reproduced animated draw requests to the live frames.
+
 The executable loads the SPIR-V artifacts, including its aurora procedural backdrop, blob badge shape, blob-aurora badge pair and textured mosaic emblem, from the build tree's shader directory. The smoke needs an interactive desktop session, the Khronos validation layer, and a device presenting an sRGB swapchain with transfer-source usage. It writes `vulkan-menu-{1,…,6}.ppm` presentation captures to `build-vulkan/backends/vulkan/artifacts` and fails after 30 seconds if the sequence stalls. It briefly minimizes and restores the window to check the paused clock. The interactive menu's aurora, badge and emblem glint move with its clock and pause while minimized. Physical mouse activity over the window during the smoke can perturb it; the smoke reads no game controller.
 
 For the original Bluetooth Joy-Con L/R pair, run the interactive executable with `--joycons` and bring the menu window to the foreground. Both sides must be connected; use the left directions/stick to move, right A to activate, and right B to cancel. This explicitly selects the pair even when a DualSense or XInput controller is also attached. Device mapping and limits belong to the [input contract](../architecture/input.md#host-boundary).
