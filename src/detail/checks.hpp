@@ -6,8 +6,10 @@
 #include <kumihimo/style/gradient.hpp>
 #include <kumihimo/style/outline.hpp>
 #include <kumihimo/style/procedural_fill.hpp>
+#include <kumihimo/style/shader_parameters.hpp>
 #include <kumihimo/style/shadow.hpp>
 #include <kumihimo/ui/document.hpp>
+#include "../ui/json_detail.hpp"
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -17,6 +19,15 @@
 #include <vector>
 
 namespace kumihimo::detail {
+
+inline constexpr std::string_view shader_parameter_identifier_hint =
+    "Use an ASCII identifier of 1-64 bytes: a letter or '_', then letters, digits or '_'.";
+
+inline bool shader_parameter_identifier(std::string_view name) {
+    const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; };
+    return !name.empty() && name.size() <= max_shader_parameter_name_bytes && letter(name.front()) &&
+           std::all_of(name.begin(), name.end(), [&](char c) { return letter(c) || (c >= '0' && c <= '9'); });
+}
 
 // A diagnostic path that is only spelled out when a diagnostic needs it. Validation
 // runs on every frame and nearly always passes, so building each field's path string
@@ -130,11 +141,11 @@ public:
         color(value.color, path + "/color");
     }
     void procedural(const ProceduralFill& value, const Path& path) {
-        shader_request(value.shader, value.parameters, value.time, value.time_rate, path, "procedural");
+        shader_request(value, path, "procedural");
         range(value.opacity, path + "/opacity", 0, 1, "an opacity in [0, 1]");
     }
     void custom_shape(const CustomShape& value, const Path& path) {
-        shader_request(value.shader, value.parameters, value.time, value.time_rate, path, "shape");
+        shader_request(value, path, "shape");
         if (value.stroke) {
             const auto at = path + "/stroke";
             non_negative(value.stroke->width, at + "/width");
@@ -150,17 +161,20 @@ public:
 private:
     // Shared by procedural fills and custom shapes: identity, typed parameters and host-time fields.
     // `kind` names the request in messages and prefixes the parameter-limit code.
-    void shader_request(const std::string& shader, const std::vector<ProceduralValue>& parameters, float time,
-                        float time_rate, const Path& path, std::string_view kind) {
+    template<class Request> void shader_request(const Request& request, const Path& path, std::string_view kind) {
+        const auto& shader = request.shader;
         if (shader.empty() || shader.size() > max_procedural_shader_bytes ||
             std::any_of(shader.begin(), shader.end(), [](unsigned char c) { return c <= 0x20 || c >= 0x7f; }))
             error("invalid_identifier", path + "/shader",
                   "Use 1-128 printable ASCII bytes without spaces for a " + std::string(kind) + " shader identity.");
-        if (parameters.size() > max_procedural_parameters)
+        const auto& parameters = request.parameters;
+        const auto& named = request.named_parameters;
+        if (named && !parameters.empty())
+            error("conflicting_parameters", path + "/parameters", "Supply shader parameters by slot or by name.");
+        if (parameters.size() > max_procedural_parameters || (named && named->size() > max_procedural_parameters))
             error(std::string(kind) + "_parameter_limit", path + "/parameters",
                   "Use at most 16 " + std::string(kind) + " parameters.");
-        for (std::size_t i = 0; i < parameters.size(); ++i) {
-            const Path at = path.at("/parameters/", i);
+        const auto parameter = [&](const ProceduralValue& value, const Path& at) {
             std::visit(
                 [&](const auto& v) {
                     using V = std::decay_t<decltype(v)>;
@@ -176,10 +190,21 @@ private:
                     else if (!v.value)
                         error("invalid_handle", at, "Use a nonzero image handle for a texture parameter.");
                 },
-                parameters[i]);
+                value);
+        };
+        for (std::size_t i = 0; i < parameters.size(); ++i) parameter(parameters[i], path.at("/parameters/", i));
+        if (named) {
+            const auto base = path + "/parameters/";
+            for (const auto& [name, value] : *named) {
+                if (shader_parameter_identifier(name))
+                    parameter(value, base + name);
+                else
+                    error("invalid_identifier", base + pointer_token(name),
+                          std::string(shader_parameter_identifier_hint));
+            }
         }
-        finite(time, path + "/time");
-        finite(time_rate, path + "/time_rate");
+        finite(request.time, path + "/time");
+        finite(request.time_rate, path + "/time_rate");
     }
     template<class T> void gradient_fill(const T& value, const Path& path) {
         if constexpr (std::is_same_v<T, LinearGradient>) {

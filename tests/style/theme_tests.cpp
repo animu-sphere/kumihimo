@@ -317,7 +317,8 @@ void procedural_tokens() {
     const auto ui = tree();
     const ProceduralFill dusk{"kumihimo.test.wash", {red, 2.f, Point{.25f, .5f}}, .5f, .8f, 1.5f};
     auto dawn = dusk;
-    dawn.parameters = {green, 3.f, Point{.75f, .5f}};
+    dawn.parameters.clear();
+    dawn.named_parameters = NamedShaderParameters{{"color", green}, {"cycles", 3.f}, {"center", Point{.75f, .5f}}};
     dawn.time_rate = 0;
     Theme theme{{{"surface", ThemeValue{std::optional<ProceduralFill>{dusk}}},
                  {"surface-alias", ThemeReference{"surface", {}}}}};
@@ -354,7 +355,7 @@ void procedural_tokens() {
         }
         ++requests;
         fallback_kept = after && after->rect == before->rect && after->color == blue && before->color == blue &&
-                        after->procedural && after->procedural->parameters == dawn.parameters &&
+                        after->procedural && after->procedural->named_parameters == dawn.named_parameters &&
                         after->procedural->time_rate == 0 && before->procedural->time_rate == 1.5f;
     }
     check(dusk_boxes == dawn_boxes && fallback_kept && requests == 1 && differing == 0,

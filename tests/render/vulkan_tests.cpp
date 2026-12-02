@@ -2126,7 +2126,16 @@ void texture_fill_fixtures(Host& host) {
     shared(PopLayer{});
     const Rect probe_rect{{4, 4}, {16, 8}};
     const Color tint{1, .5f, 1, 1};
-    const DrawRect mixed = textured(DrawRect{probe_rect}, 3, tint, 2, .5f, {2, 1});
+    const DrawRect mixed{.rect = probe_rect,
+                         .color = {1, 0, 0, 1},
+                         .procedural =
+                             ProceduralFill{.shader = "test.texture",
+                                            .named_parameters = NamedShaderParameters{{"overlay", ImageHandle{2}},
+                                                                                      {"repeat", Point{2, 1}},
+                                                                                      {"probe", 0.f},
+                                                                                      {"weight", .5f},
+                                                                                      {"tint", tint},
+                                                                                      {"image", ImageHandle{3}}}}};
     const DrawRect sized = textured(DrawRect{probe_rect}, 3, white, 1, 0, {1, 1}, 1);
 
     for (bool batched : {false, true}) {
@@ -2232,8 +2241,9 @@ void texture_fill_fixtures(Host& host) {
                   "Texture size probe mismatch");
 
             // Unregistered texture fills draw the fallback without needing their textures bound.
-            DrawRect missing = textured(DrawRect{probe_rect}, 9, white, 9, 0, {1, 1});
+            DrawRect missing = mixed;
             missing.procedural->shader = "test.missing";
+            missing.procedural->named_parameters->at("image") = ImageHandle{9};
             missing.color = {.2f, .6f, .4f, 1};
             const auto plain_pixels = render({{DrawRect{probe_rect, missing.color}}}, "fallback-expected");
             check(max_difference(render({{missing}}, "fallback"), plain_pixels) == 0 &&
@@ -2263,6 +2273,27 @@ void texture_fill_fixtures(Host& host) {
         check(has(gpu.submit({frame, {32, 32}, 1}, {{wrong}}), "procedural_parameter_mismatch",
                   "/commands/0/procedural/parameters/1"),
               "A texture where a color is declared must reject");
+        auto named = mixed;
+        auto& values = *named.procedural->named_parameters;
+        values.erase("overlay");
+        check(has(gpu.submit({frame, {32, 32}, 1}, {{named}}), "procedural_parameter_mismatch",
+                  "/commands/0/procedural/parameters/overlay"),
+              "Missing parameters must report the declared name");
+        values["Overlay"] = ImageHandle{2};
+        check(has(gpu.submit({frame, {32, 32}, 1}, {{named}}), "procedural_parameter_mismatch",
+                  "/commands/0/procedural/parameters/Overlay"),
+              "Parameter names are case sensitive");
+        values.erase("Overlay");
+        values["overlay"] = white;
+        const auto named_kind = gpu.submit({frame, {32, 32}, 1}, {{named}});
+        check(has(named_kind, "procedural_parameter_mismatch", "/commands/0/procedural/parameters/overlay") &&
+                  named_kind.front().message == "Parameter overlay takes a texture.",
+              "Wrong named kinds must name the parameter and its type");
+        values["overlay"] = ImageHandle{9};
+        check(has(gpu.submit({frame, {32, 32}, 1}, {{named}}), "invalid_handle",
+                  "/commands/0/procedural/parameters/overlay") &&
+                  gpu.pending_uploads() == pending,
+              "Unbound named textures must reject before uploading and report the parameter name");
         DrawRect shaped{{{0, 0}, {8, 8}}, white};
         shaped.custom_shape = CustomShape{"test.shape", {ImageHandle{1}}};
         check(has(gpu.submit({frame, {32, 32}, 1}, {{shaped}}), "unsupported_combination",
@@ -2678,7 +2709,11 @@ void custom_shape_fixtures(Host& host) {
             // ABI probe over opaque black: red where x < 5.5 + time and y < size.y * 0.5, and
             // nothing unless the shader receives this device scale.
             kumihimo::DrawRect probed{{{4, 4}, {16, 8}}, red};
-            probed.custom_shape = kumihimo::CustomShape{"test.probe", {5.5f, kumihimo::Point{scale, .5f}}, 2.25f};
+            probed.custom_shape =
+                kumihimo::CustomShape{.shader = "test.probe",
+                                      .time = 2.25f,
+                                      .named_parameters = kumihimo::NamedShaderParameters{
+                                          {"expected", kumihimo::Point{scale, .5f}}, {"extent", 5.5f}}};
             const auto probe_pixels = render({{probed}}, "probe");
             for (const float x : {1.f, 6.f, 9.f, 14.f})
                 for (const float y : {1.f, 2.5f, 5.5f, 7.f}) {
@@ -2937,8 +2972,15 @@ void shaped_fill_fixtures(Host& host) {
             // unless the shape receives this device scale. Paint: ((x + 1) / 16, y / 8, fill time .375) at alpha
             // .75 * opacity .8. Swapped times or parameters move the edge or change the color.
             DrawRect probed{{{4, 4}, {16, 8}}, red};
-            probed.custom_shape = CustomShape{"test.probe", {5.5f, Point{scale, .5f}}, 2.25f};
-            probed.procedural = ProceduralFill{"test.probe", {Point{1, 0}, .75f}, 2.375f, .8f};
+            probed.custom_shape = CustomShape{
+                .shader = "test.probe",
+                .time = 2.25f,
+                .named_parameters = NamedShaderParameters{{"expected", Point{scale, .5f}}, {"extent", 5.5f}}};
+            probed.procedural =
+                ProceduralFill{.shader = "test.probe",
+                               .time = 2.375f,
+                               .opacity = .8f,
+                               .named_parameters = NamedShaderParameters{{"alpha", .75f}, {"offset", Point{1, 0}}}};
             const auto probe_pixels = render({{DrawRect{{{0, 0}, {32, 32}}, {0, 0, 0, 1}}, probed}}, "probe");
             for (const float x : {1.f, 6.f, 7.f, 9.f, 14.f})
                 for (const float y : {1.f, 2.5f, 5.5f, 7.f}) {
@@ -3003,6 +3045,12 @@ void shaped_fill_fixtures(Host& host) {
                   gpu.pending_uploads() == pending,
               "A shape parameter count mismatch must reject without uploads");
         wrong.custom_shape->parameters.clear();
+        wrong.custom_shape->named_parameters.emplace();
+        wrong.custom_shape->named_parameters->emplace("radius", 1.f);
+        check(has(gpu.submit({frame, {32, 32}, 1}, {{wrong}}), "shape_parameter_mismatch",
+                  "/commands/0/custom_shape/parameters/radius"),
+              "A shaped fill must validate names on the shape side");
+        wrong.custom_shape->named_parameters->clear();
         wrong.procedural->parameters = {1.f};
         const auto kind_errors = gpu.submit({frame, {32, 32}, 1}, {{wrong}});
         check(has(kind_errors, "procedural_parameter_mismatch", "/commands/0/procedural/parameters/0") &&

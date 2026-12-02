@@ -310,8 +310,15 @@ struct Menu {
             s.justify = kumihimo::Justify::center;
             s.align = kumihimo::Align::center;
             s.background = screen;
-            s.background_procedural = kumihimo::ProceduralFill{
-                aurora, {screen, aurora_bottom, aurora_glow, aurora_cycles, aurora_band}, aurora_phase, 1, aurora_rate};
+            s.background_procedural =
+                kumihimo::ProceduralFill{.shader = aurora,
+                                         .time = aurora_phase,
+                                         .time_rate = aurora_rate,
+                                         .named_parameters = kumihimo::NamedShaderParameters{{"top", screen},
+                                                                                             {"bottom", aurora_bottom},
+                                                                                             {"glow", aurora_glow},
+                                                                                             {"cycles", aurora_cycles},
+                                                                                             {"band", aurora_band}}};
             s.text.font = menu_font;
         });
         rule(S::of_id("panel"), [](auto& s) {
@@ -333,10 +340,23 @@ struct Menu {
             s.background_gradient = kumihimo::RadialGradient{blob_center, blob_radius, blob_core, blob_rim};
             s.background_shape = kumihimo::FillShape::ellipse;
             s.background_antialias = true;
-            s.background_custom_shape = kumihimo::CustomShape{
-                blob, {blob_lobes, blob_amplitude}, blob_phase, blob_rate, blob_stroke, blob_glow};
-            s.background_procedural = kumihimo::ProceduralFill{
-                aurora, {blob_core, blob_rim, badge_glow, badge_cycles, badge_band}, badge_phase, 1, badge_rate};
+            s.background_custom_shape =
+                kumihimo::CustomShape{.shader = blob,
+                                      .time = blob_phase,
+                                      .time_rate = blob_rate,
+                                      .stroke = blob_stroke,
+                                      .glow = blob_glow,
+                                      .named_parameters = kumihimo::NamedShaderParameters{{"amplitude", blob_amplitude},
+                                                                                          {"lobes", blob_lobes}}};
+            s.background_procedural =
+                kumihimo::ProceduralFill{.shader = aurora,
+                                         .time = badge_phase,
+                                         .time_rate = badge_rate,
+                                         .named_parameters = kumihimo::NamedShaderParameters{{"top", blob_core},
+                                                                                             {"bottom", blob_rim},
+                                                                                             {"glow", badge_glow},
+                                                                                             {"cycles", badge_cycles},
+                                                                                             {"band", badge_band}}};
         });
         rule(S::of_id("preview"), [](auto& s) {
             s.position = kumihimo::Position::absolute;
@@ -363,7 +383,11 @@ struct Menu {
             s.background = grout;
             s.background_antialias = true;
             s.background_procedural = kumihimo::ProceduralFill{
-                mosaic, {mosaic_tiles, grout, mosaic_joint, glint}, mosaic_phase, 1, mosaic_rate};
+                .shader = mosaic,
+                .time = mosaic_phase,
+                .time_rate = mosaic_rate,
+                .named_parameters = kumihimo::NamedShaderParameters{
+                    {"tiles", mosaic_tiles}, {"grout", grout}, {"joint", mosaic_joint}, {"glint", glint}}};
         });
         rule(S::of_id("title"), [](auto& s) {
             s.text.size = 28.0f;

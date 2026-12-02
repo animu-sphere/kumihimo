@@ -567,9 +567,15 @@ Result<CapturedImage> CpuFrameCapture::capture(const CaptureRequest& request) {
             for (const auto& [id, image] : renderer_.images_) advance(id);
             for (const auto& command : list->commands) {
                 if (auto image = std::get_if<DrawImage>(&command)) advance(image->image.value);
-                if (auto rect = std::get_if<DrawRect>(&command); rect && rect->procedural)
-                    for (const auto& parameter : rect->procedural->parameters)
-                        if (auto texture = std::get_if<ImageHandle>(&parameter)) advance(texture->value);
+                if (auto rect = std::get_if<DrawRect>(&command); rect && rect->procedural) {
+                    const auto& fill = *rect->procedural;
+                    const auto reserve_texture = [&](const ProceduralValue& value) {
+                        if (auto texture = std::get_if<ImageHandle>(&value)) advance(texture->value);
+                    };
+                    for (const auto& parameter : fill.parameters) reserve_texture(parameter);
+                    if (fill.named_parameters)
+                        for (const auto& binding : *fill.named_parameters) reserve_texture(binding.second);
+                }
             }
             if (exhausted)
                 return {{}, {{"image_limit", Severity::error, "/images", "No atlas handle range is available.", {}}}};

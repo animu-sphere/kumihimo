@@ -81,6 +81,12 @@ void failures() {
     check(has(prepare_glyph_atlas(textured, cache, 1, {10}, {256, 2, 4096}).diagnostics, "image_collision",
               "/commands/" + std::to_string(list.commands.size()) + "/procedural/parameters/1"),
           "Atlas handles must avoid procedural textures");
+    auto& named = *std::get<DrawRect>(textured.commands.back()).procedural;
+    named.parameters.clear();
+    named.named_parameters = NamedShaderParameters{{"tiles", ImageHandle{11}}};
+    check(has(prepare_glyph_atlas(textured, cache, 1, {10}, {256, 2, 4096}).diagnostics, "image_collision",
+              "/commands/" + std::to_string(list.commands.size()) + "/procedural/parameters/tiles"),
+          "Atlas collisions with named textures must report the parameter name");
     check(has(prepare_glyph_atlas(list, cache, 1, {10}, {3, 1, 16}).diagnostics, "out_of_range", "/limits"),
           "Invalid page size accepted");
     check(

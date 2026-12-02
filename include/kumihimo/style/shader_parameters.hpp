@@ -23,7 +23,7 @@ struct ShaderParameter {
 };
 
 // A shader's parameters in slot order, reflected from its source at build time (backends own
-// compilation and reflection). Requests naming the shader supply exactly these values, positionally.
+// compilation and reflection). Requests supply exactly these values by slot or by field name.
 struct ShaderParameters {
     ShaderProfile profile = ShaderProfile::fill_v1;
     std::vector<ShaderParameter> parameters;

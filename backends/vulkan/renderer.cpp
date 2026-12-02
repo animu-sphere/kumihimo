@@ -951,11 +951,46 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
     std::vector<Impl::Fill*> referenced_fills; // Registered fills, shapes and shaped fills.
     std::uint64_t procedural_fills = 0, procedural_fallbacks = 0, custom_shapes = 0, custom_shape_fallbacks = 0,
                   shaped_fills = 0;
-    // Parameter count and kinds must equal the registered declaration; reports at `at`.
-    const auto matches = [&](const std::vector<ProceduralValue>& values, const ShaderParameters& declaration,
-                             const std::string& at, const char* code) {
+    struct ShaderValues {
+        std::span<const ProceduralValue> ordered;
+        std::optional<std::array<ProceduralValue, max_procedural_parameters>> storage;
+    };
+    // Validate against the selected artifact and give the uploader values in declaration order.
+    const auto bind_parameters = [&](const auto& request, const ShaderParameters& declaration, const std::string& at,
+                                     const char* code, ShaderValues& bound) {
         static constexpr const char* kinds[] = {"number", "point", "color", "texture"};
         const auto& declared = declaration.parameters;
+        const auto wrong_kind = [&](const ShaderParameter& parameter, std::string_view key) {
+            errors.push_back(
+                error(code, at + "/" + std::string(key),
+                      "Parameter " + parameter.name + " takes a " + kinds[std::size_t(parameter.kind)] + "."));
+            return false;
+        };
+        if (request.named_parameters) {
+            const auto& values = *request.named_parameters;
+            for (const auto& entry : values) {
+                if (!find_parameter(declaration, entry.first)) {
+                    errors.push_back(error(code, at + "/" + entry.first,
+                                           "The registered shader does not declare parameter " + entry.first + "."));
+                    return false;
+                }
+            }
+            auto& ordered = bound.storage.emplace();
+            for (std::size_t i = 0; i < declared.size(); ++i) {
+                const auto& parameter = declared[i];
+                const auto found = values.find(parameter.name);
+                if (found == values.end()) {
+                    errors.push_back(error(code, at + "/" + parameter.name,
+                                           "Supply the declared parameter " + parameter.name + "."));
+                    return false;
+                }
+                if (kind_of(found->second) != parameter.kind) return wrong_kind(parameter, parameter.name);
+                ordered[i] = found->second;
+            }
+            bound.ordered = std::span(ordered).first(declared.size());
+            return true;
+        }
+        const auto& values = request.parameters;
         if (values.size() != declared.size()) {
             errors.push_back(error(code, at,
                                    "Supply exactly the " + std::to_string(declared.size()) +
@@ -963,12 +998,8 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
             return false;
         }
         for (std::size_t v = 0; v < values.size(); ++v)
-            if (kind_of(values[v]) != declared[v].kind) {
-                errors.push_back(
-                    error(code, at + "/" + std::to_string(v),
-                          "Parameter " + declared[v].name + " takes a " + kinds[std::size_t(declared[v].kind)] + "."));
-                return false;
-            }
+            if (kind_of(values[v]) != declared[v].kind) return wrong_kind(declared[v], std::to_string(v));
+        bound.ordered = values;
         return true;
     };
     for (std::size_t i = 0; i < list.commands.size(); ++i) {
@@ -1104,15 +1135,18 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                     // `shape` supplies custom coverage: a registered shape, or a shaped fill (`shaped`) that also
                     // supplies the procedural paint.
                     [[maybe_unused]] Impl::Fill *shape = nullptr, *shaped = nullptr;
+                    [[maybe_unused]] ShaderValues shape_values, fill_values;
                     if constexpr (std::is_same_v<T, DrawRect>) {
                         if (command.custom_shape && command.procedural) {
                             const auto found =
                                 p.shaped.find(shaped_key(command.custom_shape->shader, command.procedural->shader));
                             if (found != p.shaped.end()) {
-                                if (!matches(command.custom_shape->parameters, found->second.declaration,
-                                             path + "/custom_shape/parameters", "shape_parameter_mismatch") ||
-                                    !matches(command.procedural->parameters, found->second.fill_declaration,
-                                             path + "/procedural/parameters", "procedural_parameter_mismatch"))
+                                if (!bind_parameters(*command.custom_shape, found->second.declaration,
+                                                     path + "/custom_shape/parameters", "shape_parameter_mismatch",
+                                                     shape_values) ||
+                                    !bind_parameters(*command.procedural, found->second.fill_declaration,
+                                                     path + "/procedural/parameters", "procedural_parameter_mismatch",
+                                                     fill_values))
                                     return;
                                 shape = shaped = &found->second;
                                 referenced_fills.push_back(shaped);
@@ -1125,8 +1159,9 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                             if (found == p.shapes.end()) {
                                 ++custom_shape_fallbacks;
                             } else {
-                                if (!matches(command.custom_shape->parameters, found->second.declaration,
-                                             path + "/custom_shape/parameters", "shape_parameter_mismatch"))
+                                if (!bind_parameters(*command.custom_shape, found->second.declaration,
+                                                     path + "/custom_shape/parameters", "shape_parameter_mismatch",
+                                                     shape_values))
                                     return;
                                 shape = &found->second;
                                 referenced_fills.push_back(shape);
@@ -1240,14 +1275,14 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                         if (command.procedural) {
                             // A shaped fill paints the request; otherwise a registered custom shape paints the
                             // declared fallback, and a built-in shape the registered fill.
-                            const auto& values = command.procedural->parameters;
                             if (shaped) {
                                 fill = shaped;
                             } else if (const auto found = p.fills.find(command.procedural->shader);
                                        !shape && found != p.fills.end()) {
                                 fill = &found->second;
-                                if (!matches(values, fill->declaration, path + "/procedural/parameters",
-                                             "procedural_parameter_mismatch"))
+                                if (!bind_parameters(*command.procedural, fill->declaration,
+                                                     path + "/procedural/parameters", "procedural_parameter_mismatch",
+                                                     fill_values))
                                     return;
                                 referenced_fills.push_back(fill);
                             }
@@ -1255,13 +1290,17 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                                 ++procedural_fallbacks;
                             } else {
                                 // Textures borrow bound images like DrawImage, in parameter order.
+                                const auto& values = fill_values.ordered;
                                 std::size_t texture = 0;
                                 for (std::size_t v = 0; v < values.size(); ++v) {
                                     const auto* handle = std::get_if<ImageHandle>(&values[v]);
                                     if (!handle) continue;
                                     if (!p.images.contains(handle->value)) {
-                                        errors.push_back(error("invalid_handle",
-                                                               path + "/procedural/parameters/" + std::to_string(v),
+                                        const auto& declaration = shaped ? fill->fill_declaration : fill->declaration;
+                                        const auto key = command.procedural->named_parameters
+                                                             ? declaration.parameters[v].name
+                                                             : std::to_string(v);
+                                        errors.push_back(error("invalid_handle", path + "/procedural/parameters/" + key,
                                                                "Bind this texture to the renderer before submission."));
                                         return;
                                     }
@@ -1350,7 +1389,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                             return std::array<float, 4>{linear(c.r) * c.a, linear(c.g) * c.a, linear(c.b) * c.a, c.a};
                         };
                         // Typed values as float4 slots; colors become linear light, straight alpha.
-                        const auto slots_of = [](const std::vector<ProceduralValue>& values) {
+                        const auto slots_of = [](std::span<const ProceduralValue> values) {
                             std::vector<std::array<float, 4>> slots;
                             for (const auto& value : values)
                                 std::visit(
@@ -1444,8 +1483,8 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                         // Shape header, typed parameters, then two straight-alpha effect colors if visible.
                         const auto shape_slots = [&] {
                             const auto& request = *command.custom_shape;
-                            auto slots = slots_of(request.parameters);
-                            slots.insert(slots.begin(), {request.time, float(request.parameters.size()),
+                            auto slots = slots_of(shape_values.ordered);
+                            slots.insert(slots.begin(), {request.time, float(shape_values.ordered.size()),
                                                          stroke_half_width, glow_radius});
                             if (shape_outset > 0) {
                                 const auto linear_color = [](Color c) {
@@ -1458,7 +1497,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                         };
                         // The fill's parameters; widths holds their base and count, the time and the opacity.
                         const auto append_fill = [&] {
-                            const auto& values = command.procedural->parameters;
+                            const auto& values = fill_values.ordered;
                             data.widths = {float(2 * gradient_stops.size()), float(values.size()),
                                            command.procedural->time, command.procedural->opacity};
                             auto slots = slots_of(values);
