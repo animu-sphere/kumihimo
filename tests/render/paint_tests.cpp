@@ -1,6 +1,7 @@
 #include <kumihimo/render/paint.hpp>
 #include "../check.hpp"
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -215,6 +216,81 @@ void procedural_motion() {
     rejected = kumihimo::build_paint_list(f.input());
     check(!rejected && has(rejected.diagnostics, "invalid_number", "/styles/0/background_procedural/time_rate"),
           "Resolved styles must validate the time rate");
+}
+
+void shader_parameter_animation() {
+    using namespace kumihimo;
+    Fixture f(box({box()}));
+    auto& style = f.styles[0];
+    style.background = {0, 0, 1, 1};
+    const float limit = std::numeric_limits<float>::max();
+    const ShaderParameterTrack amount{{{0, -limit}, {1, limit}, {2, 6.f}}};
+    const ShaderParameterTrack center{{{0, Point{2, 4}}, {2, Point{6, 12}}}, Easing::linear, true};
+    const ShaderParameterTrack tint{{{0, Color{1, 0, 0, 0}}, {1, Color{0, 0, 1, 1}}}};
+    const ShaderParameterTrack radius{{{0, 2.f}, {2, 6.f}}, Easing::ease_in};
+    style.background_procedural = ProceduralFill{
+        .shader = "example.wave",
+        .named_parameters =
+            NamedShaderParameters{{"amount", 3.f}, {"center", Point{}}, {"tint", Color{}}, {"tiles", ImageHandle{7}}},
+        .parameter_animation = {{"amount", amount}, {"center", center}, {"tint", tint}}};
+    style.background_custom_shape = CustomShape{.shader = "example.shape",
+                                                .named_parameters = NamedShaderParameters{{"radius", 8.f}},
+                                                .parameter_animation = {{"radius", radius}}};
+    f.compute();
+    const auto layout = f.layout;
+    const auto early = fill_at(f, -10), middle = fill_at(f, .5), at_key = fill_at(f, 1), wrapped = fill_at(f, 2),
+               later = fill_at(f, 2.5);
+    const auto& values = *middle.procedural->named_parameters;
+    check(early == fill_at(f, 0) && middle == fill_at(f, .5) && middle.rect == early.rect &&
+              middle.color == early.color && middle.procedural->time == early.procedural->time && f.layout == layout,
+          "Parameter animation must be deterministic and affect only shader uniforms and scheduling");
+    check(values.at("amount") == ProceduralValue{0.f} && values.at("center") == ProceduralValue{Point{3, 6}} &&
+              values.at("tint") == ProceduralValue{Color{.5f, 0, .5f, .5f}} &&
+              values.at("tiles") == ProceduralValue{ImageHandle{7}} &&
+              at_key.procedural->named_parameters->at("amount") == ProceduralValue{limit},
+          "Typed shader uniforms must interpolate componentwise and reproduce exact keys");
+    const auto eased = std::get<float>(middle.custom_shape->named_parameters->at("radius"));
+    check(std::abs(eased - 2.37386f) < 1e-5f &&
+              wrapped.custom_shape->named_parameters->at("radius") == ProceduralValue{6.f} &&
+              later.custom_shape->named_parameters == wrapped.custom_shape->named_parameters &&
+              wrapped.procedural->named_parameters->at("center") == ProceduralValue{Point{2, 4}} &&
+              later.procedural->named_parameters->at("center") == values.at("center") &&
+              later.procedural->named_parameters->at("amount") == ProceduralValue{6.f},
+          "Tracks must ease each interval, wrap at the exact period or hold their last key");
+    check(middle.procedural->parameter_animation.empty() && middle.custom_shape->parameter_animation.empty() &&
+              style.background_procedural->named_parameters->at("amount") == ProceduralValue{3.f} &&
+              style.background_procedural->parameter_animation.at("amount") == amount &&
+              time_dependent(UiDrawList{{later}}),
+          "Paint must own sampled values and request frames for a repeating track");
+
+    auto& animation = style.background_procedural->parameter_animation;
+    animation.erase("center");
+    check(time_dependent(UiDrawList{{fill_at(f, 1.5)}}) && !time_dependent(UiDrawList{{fill_at(f, 2)}}),
+          "Finite tracks must stop requesting frames at the final key when no other motion remains");
+    auto invalid_draw = middle;
+    invalid_draw.procedural->parameter_animation = animation;
+    check(has(validate(UiDrawList{{invalid_draw}}), "unevaluated_animation",
+              "/commands/0/procedural/parameter_animation"),
+          "Renderers must receive sampled values");
+    style.opacity = 0;
+    check(f.paint().commands.empty() && !time_dependent(f.paint()), "Invisible tracks must not request frames");
+    style.opacity = 1;
+
+    animation["missing"] = radius;
+    animation["tiles"] = radius;
+    animation["amount"].keyframes[1] = {0, Color{}};
+    animation["tint"].keyframes[1].value = Color{2, 0, 0, 1};
+    style.background_custom_shape->parameter_animation["radius"].keyframes.resize(1);
+    const auto rejected = build_paint_list(f.input());
+    const std::string path = "/styles/0/background_procedural/parameter_animation/";
+    check(!rejected && has(rejected.diagnostics, "unknown_parameter", path + "missing") &&
+              has(rejected.diagnostics, "unsupported_combination", path + "tiles") &&
+              has(rejected.diagnostics, "keyframe_time", path + "amount/keyframes/1/time") &&
+              has(rejected.diagnostics, "parameter_kind", path + "amount/keyframes/1/value") &&
+              has(rejected.diagnostics, "out_of_range", path + "tint/keyframes/1/value/r") &&
+              has(rejected.diagnostics, "keyframe_limit",
+                  "/styles/0/background_custom_shape/parameter_animation/radius/keyframes"),
+          "Invalid parameter tracks must reject paint at the authored fields");
 }
 
 void custom_shapes() {
@@ -754,6 +830,7 @@ int main() {
         fill_shapes();
         procedural_fills();
         procedural_motion();
+        shader_parameter_animation();
         custom_shapes();
         visibility_display_and_empty();
         clip_runs();

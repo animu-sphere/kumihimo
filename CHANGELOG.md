@@ -4,6 +4,8 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- [Procedural parameter animation](docs/architecture/rendering.md#implemented-procedural-parameter-animation) adds host-time keyframes for named numbers, points and colors in procedural fills and custom shapes. Tracks support easing, looping and Replay v1/v2. The Win32 Vulkan menu animates its badge's rim amplitude and glow intensity with these tracks.
+
 - [Shader parameter editor metadata](docs/architecture/rendering.md#implemented-shader-parameter-editor-metadata) adds labels, descriptions, groups, typed defaults and numeric editor ranges to procedural fill and custom shape manifests. The Vulkan build validates optional JSON sidecars against the reflected declarations and writes manifest v2 for annotated shaders. Unannotated shaders keep the v1 encoding. The Win32 Vulkan menu uses defaults from its aurora, blob and mosaic declarations.
 
 - Procedural fills and custom shapes accept [named shader parameters](docs/architecture/rendering.md#implemented-named-shader-parameters) in C++ styles, theme requests and Replay v1/v2. Vulkan binds the values to reflected Slang fields before recording and reports unknown names, missing values, type mismatches and unbound textures by name. Existing positional requests still work. The Win32 Vulkan menu uses named values for the aurora, blob badge and mosaic.

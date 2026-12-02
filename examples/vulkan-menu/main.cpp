@@ -196,15 +196,16 @@ struct Menu {
     static constexpr float aurora_cycles = 1.5f, aurora_phase = 0.75f, aurora_rate = 0.8f;
     static constexpr kumihimo::Point aurora_band{.32f, .2f}; // Center and thickness, height fractions.
     // The title badge uses one shaped fill with a contour stroke and glow. The rim's lobes travel
-    // at `blob_rate` and the aurora wave at `badge_rate` radians per host second.
+    // in and out as the amplitude changes. The aurora wave travels at `badge_rate` radians per host second.
     static constexpr const char* blob = "kumihimo.example.blob";
     static constexpr kumihimo::Color blob_core = rgb(255, 214, 102), blob_rim = rgb(214, 84, 120);
     static constexpr float blob_size = 30, blob_inset = 14;
-    static constexpr float blob_lobes = 5, blob_amplitude = .14f, blob_phase = .5f, blob_rate = 1.3f;
+    static constexpr float blob_lobes = 5, blob_amplitude = .14f, blob_peak_amplitude = .34f, blob_phase = .5f;
     static constexpr kumihimo::Point blob_center{.38f, .34f}; // Radial gradient center, box fractions.
     static constexpr kumihimo::SdfStroke blob_stroke{1.5f, {1, .83f, .55f, .92f}};
     static constexpr kumihimo::SdfGlow blob_glow{6, {1, .37f, .58f, .63f}};
-    static constexpr kumihimo::Color badge_glow{1, 1, 1, .6f};
+    static constexpr kumihimo::Color badge_glow{1, 1, 1, .6f}, badge_dim_glow{1, 1, 1, .25f};
+    static constexpr float badge_period = 6;
     static constexpr float badge_cycles = 1, badge_phase = 0, badge_rate = 2.4f;
     static constexpr kumihimo::Point badge_band{.5f, .3f};
     // A caption pill in the panel's top padding, dimmed as one offscreen layer: its border covers its fill
@@ -348,20 +349,28 @@ struct Menu {
             s.background_custom_shape =
                 kumihimo::CustomShape{.shader = blob,
                                       .time = blob_phase,
-                                      .time_rate = blob_rate,
                                       .stroke = blob_stroke,
                                       .glow = blob_glow,
-                                      .named_parameters = shader_defaults("shaped.blob-aurora.shape.parameters.json")};
-            s.background_procedural =
-                kumihimo::ProceduralFill{.shader = aurora,
-                                         .time = badge_phase,
-                                         .time_rate = badge_rate,
-                                         .named_parameters = shader_defaults("shaped.blob-aurora.fill.parameters.json",
-                                                                             {{"top", blob_core},
-                                                                              {"bottom", blob_rim},
-                                                                              {"glow", badge_glow},
-                                                                              {"cycles", badge_cycles},
-                                                                              {"band", badge_band}})};
+                                      .named_parameters = shader_defaults("shaped.blob-aurora.shape.parameters.json"),
+                                      .parameter_animation = {{"amplitude",
+                                                               {.keyframes = {{0, blob_amplitude},
+                                                                              {badge_period / 2, blob_peak_amplitude},
+                                                                              {badge_period, blob_amplitude}},
+                                                                .repeat = true}}}};
+            s.background_procedural = kumihimo::ProceduralFill{
+                .shader = aurora,
+                .time = badge_phase,
+                .time_rate = badge_rate,
+                .named_parameters =
+                    shader_defaults("shaped.blob-aurora.fill.parameters.json", {{"top", blob_core},
+                                                                                {"bottom", blob_rim},
+                                                                                {"glow", badge_glow},
+                                                                                {"cycles", badge_cycles},
+                                                                                {"band", badge_band}}),
+                .parameter_animation = {
+                    {"glow",
+                     {.keyframes = {{0, badge_glow}, {badge_period / 2, badge_dim_glow}, {badge_period, badge_glow}},
+                      .repeat = true}}}};
         });
         rule(S::of_id("preview"), [](auto& s) {
             s.position = kumihimo::Position::absolute;
@@ -472,21 +481,12 @@ struct Menu {
                 return rect->procedural->time;
         throw std::logic_error("Mosaic emblem missing from paint");
     }
-    // Shader time of the badge's custom shape in the current paint.
-    float blob_time() const {
+    const kumihimo::DrawRect& badge_draw() const {
         for (const auto& command : paint.commands)
             if (const auto* rect = std::get_if<kumihimo::DrawRect>(&command);
                 rect && rect->custom_shape && rect->custom_shape->shader == blob)
-                return rect->custom_shape->time;
+                return *rect;
         throw std::logic_error("Blob badge missing from paint");
-    }
-    // Shader time of the aurora painting the badge in the current paint.
-    float badge_time() const {
-        for (const auto& command : paint.commands)
-            if (const auto* rect = std::get_if<kumihimo::DrawRect>(&command);
-                rect && rect->custom_shape && rect->procedural)
-                return rect->procedural->time;
-        throw std::logic_error("Badge fill missing from paint");
     }
     // Full-tree restyle for the current interaction state; changed styles re-run layout and paint.
     void show(kumihimo::InteractionState state) {
@@ -600,11 +600,11 @@ struct App {
     unsigned captures = 0;
     unsigned step = 0;
     std::uint64_t step_ready = 1;
-    std::optional<float> captured_aurora_time; // Shader time of the previous verified capture.
-    std::optional<float> captured_blob_time;   // Badge shape time of the previous verified capture.
-    std::optional<float> captured_mosaic_time; // Emblem glint time of the previous verified capture.
-    std::uint64_t hidden_from = 0;             // Presentations when the smoke minimized the window.
-    double hidden_clock = 0;                   // Animation clock when the smoke minimized the window.
+    std::optional<float> captured_aurora_time;    // Shader time of the previous verified capture.
+    std::optional<float> captured_blob_amplitude; // Badge rim amplitude of the previous verified capture.
+    std::optional<float> captured_mosaic_time;    // Emblem glint time of the previous verified capture.
+    std::uint64_t hidden_from = 0;                // Presentations when the smoke minimized the window.
+    double hidden_clock = 0;                      // Animation clock when the smoke minimized the window.
 
     void fail(std::string message) {
         if (failure.empty()) failure = std::move(message);
@@ -1611,17 +1611,28 @@ struct App {
             return int(std::lround((c <= 0.0031308 ? c * 12.92 : 1.055 * std::pow(c, 1 / 2.4) - 0.055) * 255));
         };
         const auto box = menu.box("badge").border_box;
-        const double time = menu.blob_time(), fill_time = menu.badge_time();
-        if (time != float(Menu::blob_phase + double(Menu::blob_rate) * menu.host_time))
-            return fail("Blob time in " + name + " is not phase + rate * host time");
+        const auto& draw = menu.badge_draw();
+        if (!draw.procedural) return fail("Badge fill missing from paint");
+        const double fill_time = draw.procedural->time;
         if (fill_time != float(Menu::badge_phase + double(Menu::badge_rate) * menu.host_time))
             return fail("Badge fill time in " + name + " is not phase + rate * host time");
+        const double cycle = std::fmod(menu.host_time, Menu::badge_period) / Menu::badge_period;
+        const double weight = 1 - std::abs(2 * cycle - 1);
+        const float amplitude =
+            float(std::lerp(double(Menu::blob_amplitude), double(Menu::blob_peak_amplitude), weight));
+        auto fill_glow = Menu::badge_glow;
+        fill_glow.a = float(std::lerp(double(Menu::badge_glow.a), double(Menu::badge_dim_glow.a), weight));
+        const float sampled_amplitude = std::get<float>(draw.custom_shape->named_parameters->at("amplitude"));
+        const auto sampled_glow = std::get<kumihimo::Color>(draw.procedural->named_parameters->at("glow"));
+        if (draw.custom_shape->time != Menu::blob_phase || !draw.parameter_animation_active ||
+            std::abs(sampled_amplitude - amplitude) > 1e-6f || std::abs(sampled_glow.a - fill_glow.a) > 1e-6f)
+            return fail("Badge shader parameters in " + name + " do not match the keyframes");
         const double w = box.size.width, h = box.size.height;
-        const double base = std::min(w, h) * .5 / (1 + Menu::blob_amplitude);
-        const auto distance = [&](double x, double y, double t) {
+        const auto distance = [&](double x, double y, double a) {
             const double dx = x - w * .5, dy = y - h * .5;
+            const double base = std::min(w, h) * .5 / (1 + a);
             return std::hypot(dx, dy) -
-                   base * (1 + Menu::blob_amplitude * std::sin(Menu::blob_lobes * std::atan2(dy, dx) + t));
+                   base * (1 + a * std::sin(Menu::blob_lobes * std::atan2(dy, dx) + Menu::blob_phase));
         };
         const double radius = Menu::blob_glow.radius, half = Menu::blob_stroke.width * .5;
         const auto channels = [&](kumihimo::Color color) {
@@ -1636,18 +1647,17 @@ struct App {
             for (auto px = unsigned(std::floor((box.origin.x - radius) * scale));
                  px < unsigned(std::ceil((box.origin.x + w + radius) * scale)); ++px) {
                 const double x = (px + .5) / scale - box.origin.x, y = (py + .5) / scale - box.origin.y;
-                const double d = distance(x, y, time);
+                const double d = distance(x, y, amplitude);
                 std::array<double, 3> fill{}, average{};
                 for (int c = 0; c < 3; ++c)
-                    fill[c] =
-                        std::clamp(aurora_channel(Menu::blob_core, Menu::blob_rim, Menu::badge_glow, Menu::badge_cycles,
-                                                  Menu::badge_band, x / w, y / h, fill_time, c),
-                                   0.0, 1.0);
+                    fill[c] = std::clamp(aurora_channel(Menu::blob_core, Menu::blob_rim, fill_glow, Menu::badge_cycles,
+                                                        Menu::badge_band, x / w, y / h, fill_time, c),
+                                         0.0, 1.0);
                 int fills = 0, strokes = 0, glows = 0;
                 bool stable = true;
                 for (double dy : {-.375, -.125, .125, .375})
                     for (double dx : {-.375, -.125, .125, .375}) {
-                        const double sx = x + dx / scale, sy = y + dy / scale, sd = distance(sx, sy, time);
+                        const double sx = x + dx / scale, sy = y + dy / scale, sd = distance(sx, sy, amplitude);
                         stable &= std::abs(sd) > .0001 && std::abs(std::abs(sd) - half) > .0001;
                         const bool covered = sd <= 0 && sx >= 0 && sx < w && sy >= 0 && sy < h;
                         const double stroke = std::abs(sd) <= half ? Menu::blob_stroke.color.a : 0;
@@ -1681,18 +1691,18 @@ struct App {
                 outside_glow += (x < 0 || x >= w || y < 0 || y >= h) && glows == 16 && strokes == 0;
                 const bool ellipse = std::hypot(2 * x / w - 1, 2 * y / h - 1) <= 1;
                 unlike_fallback += ellipse && fills == 0 && strokes == 0;
-                if (captured_blob_time) moved += (d < 0) != (distance(x, y, *captured_blob_time) < 0);
+                if (captured_blob_amplitude) moved += (d < 0) != (distance(x, y, *captured_blob_amplitude) < 0);
             }
         if (inside == 0 || unlike_fallback == 0)
             fail("Blob badge is indistinguishable from its ellipse fallback in " + name);
         if (stroked == 0 || outside_glow == 0) fail("Badge stroke or glow is missing in " + name);
         if (unlike_gradient == 0)
             fail("Badge aurora is indistinguishable from its radial gradient fallback in " + name);
-        if (captured_blob_time && (time <= *captured_blob_time || moved == 0))
+        if (captured_blob_amplitude && moved == 0)
             fail("Blob badge in " + name + " did not move since the previous capture");
-        std::cout << "Blob " << name << " shape time=" << time << " fill time=" << fill_time << " inside=" << inside
+        std::cout << "Blob " << name << " amplitude=" << amplitude << " fill time=" << fill_time << " inside=" << inside
                   << " stroked=" << stroked << " outside glow=" << outside_glow << " moved=" << moved << '\n';
-        captured_blob_time = float(time);
+        captured_blob_amplitude = amplitude;
     }
     // Independent double-precision evaluation of mosaic.slang at the pixel nearest each tile center and at the
     // joint between the middle columns, at the shader time this frame's paint evaluated. Every tile must show its

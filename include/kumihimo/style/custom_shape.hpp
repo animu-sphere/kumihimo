@@ -41,6 +41,7 @@ struct CustomShape {
     std::optional<SdfGlow> glow = std::nullopt;
     // When present, supplies all parameters by name and requires an empty positional vector.
     std::optional<NamedShaderParameters> named_parameters = std::nullopt;
+    ShaderParameterAnimation parameter_animation{}; // Same host-time tracks as ProceduralFill.
     bool operator==(const CustomShape&) const = default;
 };
 

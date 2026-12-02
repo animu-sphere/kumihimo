@@ -206,6 +206,35 @@ void read_shader_parameters(Request& request, const JsonValue& value, const std:
     }
 }
 
+ShaderParameterAnimation read_parameter_animation(const JsonValue& value, const std::string& path) {
+    const auto& tracks = as<Object>(value, path, "an object keyed by parameter name");
+    if (tracks.size() > max_procedural_parameters)
+        fail("parameter_animation_limit", path, "Use at most 16 shader parameter tracks.");
+    ShaderParameterAnimation result;
+    for (const auto& [name, entry] : tracks) {
+        const auto at = path + "/" + detail::pointer_token(name);
+        const auto& fields = object(entry, at, {"keyframes"}, {"easing", "repeat"});
+        const auto keys_path = at + "/keyframes";
+        const auto& keys = array(fields.at("keyframes"), keys_path);
+        if (keys.size() < 2 || keys.size() > max_shader_parameter_keyframes)
+            fail("keyframe_limit", keys_path, "Use between 2 and 64 keyframes per track.");
+        ShaderParameterTrack track;
+        if (const auto easing = fields.find("easing"); easing != fields.end())
+            track.easing = choice<Easing>(easing->second, at + "/easing", easing_names);
+        if (const auto repeat = fields.find("repeat"); repeat != fields.end())
+            track.repeat = boolean(repeat->second, at + "/repeat");
+        track.keyframes.reserve(keys.size());
+        for (std::size_t i = 0; i < keys.size(); ++i) {
+            const auto key_path = keys_path + "/" + std::to_string(i);
+            const auto& key = object(keys[i], key_path, {"time", "value"});
+            track.keyframes.push_back(
+                {real(key.at("time"), key_path + "/time"), shader_value(key.at("value"), key_path + "/value")});
+        }
+        result.emplace(name, std::move(track));
+    }
+    return result;
+}
+
 template<class Style> auto& inset_field(Style& s, std::string_view key) {
     return key == "left" ? s.left : key == "top" ? s.top : key == "right" ? s.right : s.bottom;
 }
@@ -350,7 +379,8 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
     }
     if (const auto field = o.find("background_procedural"); field != o.end()) {
         const auto at = path + "/background_procedural";
-        const auto& fill = object(field->second, at, {"shader", "parameters", "time", "opacity"}, {"time_rate"});
+        const auto& fill = object(field->second, at, {"shader", "parameters", "time", "opacity"},
+                                  {"time_rate", "parameter_animation"});
         ProceduralFill parsed{string(fill.at("shader"), at + "/shader"),
                               {},
                               real(fill.at("time"), at + "/time"),
@@ -358,16 +388,20 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
         if (const auto rate = fill.find("time_rate"); rate != fill.end())
             parsed.time_rate = real(rate->second, at + "/time_rate");
         read_shader_parameters(parsed, fill.at("parameters"), at + "/parameters", "procedural");
+        if (const auto animation = fill.find("parameter_animation"); animation != fill.end())
+            parsed.parameter_animation = read_parameter_animation(animation->second, at + "/parameter_animation");
         s.background_procedural = std::move(parsed);
     }
     if (const auto field = o.find("background_custom_shape"); field != o.end()) {
         const auto at = path + "/background_custom_shape";
-        const auto& shape =
-            object(field->second, at, {"shader", "parameters", "time"}, {"time_rate", "stroke", "glow"});
+        const auto& shape = object(field->second, at, {"shader", "parameters", "time"},
+                                   {"time_rate", "stroke", "glow", "parameter_animation"});
         CustomShape parsed{string(shape.at("shader"), at + "/shader"), {}, real(shape.at("time"), at + "/time")};
         read_shader_parameters(parsed, shape.at("parameters"), at + "/parameters", "shape");
         if (const auto rate = shape.find("time_rate"); rate != shape.end())
             parsed.time_rate = real(rate->second, at + "/time_rate");
+        if (const auto animation = shape.find("parameter_animation"); animation != shape.end())
+            parsed.parameter_animation = read_parameter_animation(animation->second, at + "/parameter_animation");
         if (const auto stroke = shape.find("stroke"); stroke != shape.end()) {
             const auto where = at + "/stroke";
             const auto& values = object(stroke->second, where, {"width", "color"});
@@ -746,6 +780,37 @@ JsonValue tracks_json(const std::vector<GridTrack>& tracks) {
     return JsonValue{std::move(result)};
 }
 
+JsonValue shader_value_json(const ProceduralValue& value) {
+    return std::visit(
+        [](const auto& v) -> JsonValue {
+            using V = std::decay_t<decltype(v)>;
+            if constexpr (std::is_same_v<V, float>)
+                return JsonValue{Object{{"number", real_json(v)}}};
+            else if constexpr (std::is_same_v<V, Point>)
+                return JsonValue{Object{{"point", point_json(v)}}};
+            else if constexpr (std::is_same_v<V, Color>)
+                return JsonValue{Object{{"color", color_json(v)}}};
+            else
+                return JsonValue{Object{{"texture", number(double(v.value))}}};
+        },
+        value);
+}
+
+JsonValue parameter_animation_json(const ShaderParameterAnimation& animation) {
+    Object tracks;
+    for (const auto& [name, track] : animation) {
+        Array keys;
+        keys.reserve(track.keyframes.size());
+        for (const auto& [time, value] : track.keyframes)
+            keys.push_back(JsonValue{Object{{"time", real_json(time)}, {"value", shader_value_json(value)}}});
+        Object encoded{{"keyframes", JsonValue{std::move(keys)}}};
+        if (track.easing != Easing::linear) encoded["easing"] = text(easing_names[std::size_t(track.easing)]);
+        if (track.repeat) encoded["repeat"] = JsonValue{true};
+        tracks.emplace(name, JsonValue{std::move(encoded)});
+    }
+    return JsonValue{std::move(tracks)};
+}
+
 JsonValue style_json(const ResolvedStyle& s) {
     Object result{
         {"display", name(s.display, display_names)},
@@ -834,28 +899,14 @@ JsonValue style_json(const ResolvedStyle& s) {
     if (s.background_shape != FillShape::rectangle) result["background_shape"] = JsonValue{std::string("ellipse")};
     if (s.background_antialias) result["background_antialias"] = JsonValue{true};
     const auto parameters_json = [](const auto& request) {
-        const auto encode = [](const ProceduralValue& value) {
-            return std::visit(
-                [](const auto& v) -> JsonValue {
-                    using V = std::decay_t<decltype(v)>;
-                    if constexpr (std::is_same_v<V, float>)
-                        return JsonValue{Object{{"number", real_json(v)}}};
-                    else if constexpr (std::is_same_v<V, Point>)
-                        return JsonValue{Object{{"point", point_json(v)}}};
-                    else if constexpr (std::is_same_v<V, Color>)
-                        return JsonValue{Object{{"color", color_json(v)}}};
-                    else
-                        return JsonValue{Object{{"texture", number(double(v.value))}}};
-                },
-                value);
-        };
         if (request.named_parameters) {
             Object parameters;
-            for (const auto& [name, value] : *request.named_parameters) parameters.emplace(name, encode(value));
+            for (const auto& [name, value] : *request.named_parameters)
+                parameters.emplace(name, shader_value_json(value));
             return JsonValue{std::move(parameters)};
         }
         Array parameters;
-        for (const auto& value : request.parameters) parameters.push_back(encode(value));
+        for (const auto& value : request.parameters) parameters.push_back(shader_value_json(value));
         return JsonValue{std::move(parameters)};
     };
     if (s.background_procedural) {
@@ -865,6 +916,8 @@ JsonValue style_json(const ResolvedStyle& s) {
                        {"time", real_json(fill.time)},
                        {"opacity", real_json(fill.opacity)}};
         if (fill.time_rate != 0) encoded["time_rate"] = real_json(fill.time_rate);
+        if (!fill.parameter_animation.empty())
+            encoded["parameter_animation"] = parameter_animation_json(fill.parameter_animation);
         result["background_procedural"] = JsonValue{std::move(encoded)};
     }
     if (s.background_custom_shape) {
@@ -872,6 +925,8 @@ JsonValue style_json(const ResolvedStyle& s) {
         Object encoded{
             {"shader", text(shape.shader)}, {"parameters", parameters_json(shape)}, {"time", real_json(shape.time)}};
         if (shape.time_rate != 0) encoded["time_rate"] = real_json(shape.time_rate);
+        if (!shape.parameter_animation.empty())
+            encoded["parameter_animation"] = parameter_animation_json(shape.parameter_animation);
         if (shape.stroke)
             encoded["stroke"] = JsonValue{
                 Object{{"width", real_json(shape.stroke->width)}, {"color", color_json(shape.stroke->color)}}};

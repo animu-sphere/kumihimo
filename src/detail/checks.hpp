@@ -140,12 +140,12 @@ public:
         non_negative(value.offset, path + "/offset");
         color(value.color, path + "/color");
     }
-    void procedural(const ProceduralFill& value, const Path& path) {
-        shader_request(value, path, "procedural");
+    void procedural(const ProceduralFill& value, const Path& path, bool draw_command = false) {
+        shader_request(value, path, "procedural", draw_command);
         range(value.opacity, path + "/opacity", 0, 1, "an opacity in [0, 1]");
     }
-    void custom_shape(const CustomShape& value, const Path& path) {
-        shader_request(value, path, "shape");
+    void custom_shape(const CustomShape& value, const Path& path, bool draw_command = false) {
+        shader_request(value, path, "shape", draw_command);
         if (value.stroke) {
             const auto at = path + "/stroke";
             non_negative(value.stroke->width, at + "/width");
@@ -161,7 +161,8 @@ public:
 private:
     // Shared by procedural fills and custom shapes: identity, typed parameters and host-time fields.
     // `kind` names the request in messages and prefixes the parameter-limit code.
-    template<class Request> void shader_request(const Request& request, const Path& path, std::string_view kind) {
+    template<class Request>
+    void shader_request(const Request& request, const Path& path, std::string_view kind, bool draw_command) {
         const auto& shader = request.shader;
         if (shader.empty() || shader.size() > max_procedural_shader_bytes ||
             std::any_of(shader.begin(), shader.end(), [](unsigned char c) { return c <= 0x20 || c >= 0x7f; }))
@@ -205,6 +206,56 @@ private:
         }
         finite(request.time, path + "/time");
         finite(request.time_rate, path + "/time_rate");
+        if (request.parameter_animation.empty()) return;
+        const auto animation_path = path + "/parameter_animation";
+        if (draw_command)
+            error("unevaluated_animation", animation_path, "Sample shader parameter tracks before drawing.");
+        else
+            shader_parameter_animation(named, request.parameter_animation, animation_path, parameter);
+    }
+
+    template<class CheckValue>
+    void shader_parameter_animation(const std::optional<NamedShaderParameters>& parameters,
+                                    const ShaderParameterAnimation& animation, const Path& path,
+                                    CheckValue check_value) {
+        if (animation.size() > max_procedural_parameters) {
+            error("parameter_animation_limit", path, "Use at most 16 shader parameter tracks.");
+            return;
+        }
+        const auto base = path + "/";
+        for (const auto& [name, track] : animation) {
+            if (!shader_parameter_identifier(name)) {
+                error("invalid_identifier", base + pointer_token(name), std::string(shader_parameter_identifier_hint));
+                continue;
+            }
+            const auto at = base + name;
+            const auto parameter = parameters ? parameters->find(name) : NamedShaderParameters::const_iterator{};
+            if (!parameters || parameter == parameters->end()) {
+                error("unknown_parameter", at, "Animate a parameter supplied by name in the shader request.");
+                continue;
+            }
+            const auto kind = kind_of(parameter->second);
+            if (kind == ProceduralValueKind::texture) {
+                error("unsupported_combination", at, "Animate numbers, points or colors.");
+                continue;
+            }
+            enumeration(track.easing, Easing::ease_in_out, at + "/easing");
+            const auto& keys = track.keyframes;
+            if (keys.size() < 2 || keys.size() > max_shader_parameter_keyframes) {
+                error("keyframe_limit", at + "/keyframes", "Use between 2 and 64 keyframes per track.");
+                continue;
+            }
+            for (std::size_t i = 0; i < keys.size(); ++i) {
+                const auto key = at.at("/keyframes/", i);
+                const auto& [time, value] = keys[i];
+                if (finite(time, key + "/time") && (i == 0 ? time != 0 : time <= keys[i - 1].time))
+                    error("keyframe_time", key + "/time", "Start at zero and use strictly increasing times.");
+                if (kind_of(value) == kind)
+                    check_value(value, key + "/value");
+                else
+                    error("parameter_kind", key + "/value", "Use the same kind as the named shader parameter.");
+            }
+        }
     }
     template<class T> void gradient_fill(const T& value, const Path& path) {
         if constexpr (std::is_same_v<T, LinearGradient>) {
