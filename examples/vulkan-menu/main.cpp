@@ -600,11 +600,11 @@ struct App {
     unsigned captures = 0;
     unsigned step = 0;
     std::uint64_t step_ready = 1;
-    std::optional<float> captured_aurora_time; // Shader time of the previous verified capture.
+    std::optional<float> captured_aurora_time;    // Shader time of the previous verified capture.
     std::optional<float> captured_blob_amplitude; // Badge rim amplitude of the previous verified capture.
-    std::optional<float> captured_mosaic_time; // Emblem glint time of the previous verified capture.
-    std::uint64_t hidden_from = 0;             // Presentations when the smoke minimized the window.
-    double hidden_clock = 0;                   // Animation clock when the smoke minimized the window.
+    std::optional<float> captured_mosaic_time;    // Emblem glint time of the previous verified capture.
+    std::uint64_t hidden_from = 0;                // Presentations when the smoke minimized the window.
+    double hidden_clock = 0;                      // Animation clock when the smoke minimized the window.
 
     void fail(std::string message) {
         if (failure.empty()) failure = std::move(message);
