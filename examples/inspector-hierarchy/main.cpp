@@ -34,6 +34,7 @@
 #include <set>
 #include <span>
 #include <stdexcept>
+#include "benchmark.hpp"
 #include "cell_text.hpp"
 #ifdef _WIN32
 #include "../settings-starter/native_win32.hpp"
@@ -671,12 +672,13 @@ std::vector<ui::StatusItem> status_items(const State& state) {
         items.push_back({"items", plural(total, " item", " items"), ui::StatusPlacement::trailing});
     return items;
 }
-State initial_state() {
+constexpr std::size_t default_extra_items = 12;
+State initial_state(std::size_t extra_items = default_extra_items) {
     State state;
     for (const auto& [id, label] : std::vector<std::pair<std::string, std::string>>{
              {"scene", "Scene"}, {"cube", "Cube"}, {"sphere", "Sphere"}, {"light", "Light"}, {"camera", "Camera"}})
         state.items.push_back({id, take(make_text_edit_state(state.items.size() + 1, label))});
-    for (int i = 0; i < 12; ++i)
+    for (std::size_t i = 0; i < extra_items; ++i)
         state.items.push_back({"extra" + std::to_string(i),
                                take(make_text_edit_state(state.items.size() + 1, "Extra " + std::to_string(i)))});
     for (std::size_t i = 0; i < state.items.size(); ++i) {
@@ -1998,7 +2000,7 @@ std::string result_message(const State& state, const CommandInvocationRecord& in
 }
 class App final : public CommandHost {
 public:
-    State state = initial_state();
+    State state;
     ValidationContext context = action_context(state);
 
 private:
@@ -2088,7 +2090,7 @@ public:
     // Layout, hit testing, focus, semantics, inspection and replay keep the accepted target styles.
     StyleTransitions transitions;
 
-    App() { refresh(); }
+    explicit App(std::size_t extra_items = default_extra_items) : state(initial_state(extra_items)) { refresh(); }
     // The paint list to present at host time `now`, in nondecreasing seconds: the accepted view's own paint
     // unless a transition is running. Each call takes the current view's styles as the targets, so a change
     // starts easing from the frame that first presents it.
@@ -8640,7 +8642,8 @@ std::string snapshot_usage() {
         "                                    --capabilities <scenario> <file> | --semantic-diff <scenario> <file> |\n"
         "                                    --export <scenario> <directory> |\n"
         "                                    --invoke <scenario> <command> <directory> | --smoke <case> |\n"
-        "                                    --smoke-cases <case>... | --snapshot-scenarios <scenario>...]\n"
+        "                                    --smoke-cases <case>... | --snapshot-scenarios <scenario>... |\n"
+        "                                    --benchmark --help]\n"
         "Smoke cases:";
     for (const auto& smoke_case : smoke_cases) usage += " " + std::string(smoke_case.name);
     usage += "\nSnapshot scenarios:\n";
@@ -8666,6 +8669,114 @@ const SnapshotScenario* find_scenario(std::string_view name) {
     if (scenario != std::end(snapshot_scenarios)) return scenario;
     std::cerr << "Unknown snapshot scenario '" << name << "'.\n" << snapshot_usage();
     return nullptr;
+}
+
+inspector_benchmark::Counters benchmark_counts(const App& app) {
+    return {{"scene_items", app.state.items.size()},
+            {"document_nodes", app.view.tree->size()},
+            {"layout_boxes", app.view.layout.boxes.size()},
+            {"semantic_entries", app.view.inspection.semantics.nodes.size()},
+            {"draw_commands", app.view.paint.commands.size()},
+            {"viewport_width", static_cast<std::size_t>(app.viewport.width)},
+            {"viewport_height", static_cast<std::size_t>(app.viewport.height)}};
+}
+
+inspector_benchmark::Counters benchmark_name_edit(inspector_benchmark::Sample& sample, std::size_t extra_items) {
+    App app(extra_items);
+    app.focus_id("name");
+    app.input({1us, KeyDown{Key::a, {.control = true}}});
+    constexpr auto name = "Edited cube";
+    const auto before = app.view.commands.generation();
+    sample.time([&] { app.input({2us, kumihimo::TextInput{name}}); });
+    require(app.state.item().name.text == name && app.observed("name").value == name && app.focused_on("name") &&
+                app.state.history.cursor == 1 && app.view.commands.generation() > before,
+            "Benchmark name edit must publish the new value, retain focus and add one history entry");
+    auto counts = benchmark_counts(app);
+    counts.emplace("edited_items", 1);
+    return counts;
+}
+
+int benchmark(std::span<char*> args) {
+    using inspector_benchmark::Sample;
+    using inspector_benchmark::Workload;
+    const std::array workloads{
+        Workload{"launch", "Construct the Inspector and publish its initial view",
+                 [](Sample& sample) {
+                     auto app = sample.time([] { return App{}; });
+                     require(app.state.selected == "cube" && app.observed("name").value == "Cube" &&
+                                 !app.view.paint.commands.empty(),
+                             "Benchmark launch must publish the initial Cube view");
+                     return benchmark_counts(app);
+                 }},
+        Workload{"name-edit", "Commit one name edit in the 17-item Inspector",
+                 [](Sample& sample) { return benchmark_name_edit(sample, default_extra_items); }},
+        Workload{"name-edit-128", "Commit the same name edit in a 128-item Inspector",
+                 [](Sample& sample) {
+                     constexpr std::size_t initial_items = 5;
+                     auto counts = benchmark_name_edit(sample, 128 - initial_items);
+                     require(counts.at("scene_items") == 128, "Benchmark scene must have 128 items");
+                     return counts;
+                 }},
+        Workload{"narrow-resize", "Resize the Inspector from its default viewport to 492 x 384",
+                 [](Sample& sample) {
+                     App app;
+                     constexpr Size narrow{492, 384};
+                     const auto before = app.view.commands.generation();
+                     sample.time([&] { app.resize(narrow); });
+                     require(app.view.box("application").border_box.size == narrow &&
+                                 app.view.commands.generation() > before && app.observed("name").value == "Cube",
+                             "Benchmark resize must publish the narrow Cube view");
+                     return benchmark_counts(app);
+                 }},
+        Workload{"layout", "Compute full layout for the initial resolved Inspector tree",
+                 [](Sample& sample) {
+                     App app;
+                     std::vector<Point> offsets(app.view.tree->size());
+                     for (const auto& box : app.view.layout.boxes)
+                         if (box.scroll) offsets[box.node.index] = box.scroll->offset;
+                     const LayoutInput input{app.view.tree.get(), app.view.styles, app.viewport, &app.text, offsets};
+                     const auto layout = take(sample.time([&] { return compute_layout(input); }));
+                     require(layout == app.view.layout, "Benchmark layout must match the accepted Inspector layout");
+                     return benchmark_counts(app);
+                 }},
+        Workload{"replay", "Play the Inspector edit-name snapshot recording in memory",
+                 [](Sample& sample) {
+                     App app;
+                     SnapshotRecorder recorder(app);
+                     find_scenario("edit-name")->run(app, recorder);
+                     recorder.record();
+                     const auto& recording = recorder.session().recording();
+                     const auto output = take(sample.time([&] { return play_replay(recording, app.text); }));
+                     require(output == recorder.session().output() && app.observed("name").value == "Edited sphere",
+                             "Benchmark replay must reproduce the incremental edit-name recording");
+                     auto counts = benchmark_counts(app);
+                     counts.emplace("replay_steps", recording.steps.size());
+                     counts.emplace("replay_generations", output.generations.size());
+                     return counts;
+                 }},
+        Workload{
+            "cpu-render", "Capture the initial Inspector paint list at device scale 1",
+            [reference = std::optional<CapturedImage>{}](Sample& sample) mutable {
+                App app;
+                SnapshotMarks glyphs;
+                GlyphCache cache(glyphs);
+                CpuFrameCapture frames(&cache);
+                const CaptureRequest request{app.view.commands.generation(), app.viewport, 1,
+                                             take(capture_extent(app.viewport, 1)), &app.view.paint};
+                auto image = take(sample.time([&] { return frames.capture(request); }));
+                const auto pixels = static_cast<std::size_t>(request.extent.width) * request.extent.height;
+                require(image.extent == request.extent && image.pixels.size() == pixels * 4 && image.pixels[3] == 255,
+                        "Benchmark CPU capture must render the full Inspector target");
+                require(!reference || *reference == image, "Benchmark CPU capture pixels varied between iterations");
+                if (!reference) reference = std::move(image);
+                auto counts = benchmark_counts(app);
+                counts.emplace("output_pixels", pixels);
+                counts.emplace("device_scale", 1);
+                return counts;
+            },
+            "cpu-scalar", "synthetic-fixture"},
+    };
+    return inspector_benchmark::run(args, workloads);
 }
 
 void write_bundle(App& app, const SnapshotScenario& scenario, SnapshotRecorder& recorder,
@@ -9476,6 +9587,8 @@ int main(int argc, char** argv) {
             smoke();
             return 0;
         }
+        if (std::string_view(argv[1]) == "--benchmark")
+            return benchmark({argv + 2, static_cast<std::size_t>(argc - 2)});
         if (argc == 4 && std::string_view(argv[1]) == "--snapshot") return snapshot(argv[2], argv[3]);
         if (argc == 4 && std::string_view(argv[1]) == "--capabilities") return capabilities(argv[2], argv[3]);
         if (argc == 4 && std::string_view(argv[1]) == "--semantic-diff") return semantic_diff(argv[2], argv[3]);
