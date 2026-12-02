@@ -1,0 +1,12 @@
+{
+  "tiles": {
+    "label": "Tile image",
+    "description": "Each texel supplies the color of one tile."
+  },
+  "joint": {
+    "label": "Grout width",
+    "description": "Width of a grout joint as a fraction of one tile.",
+    "default": 0.14,
+    "range": {"min": 0, "max": 0.5, "step": 0.01}
+  }
+}

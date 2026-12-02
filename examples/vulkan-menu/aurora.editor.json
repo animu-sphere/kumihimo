@@ -1,0 +1,21 @@
+{
+  "glow": {
+    "label": "Glow tint",
+    "group": "Wave",
+    "description": "Alpha controls the intensity of the glow.",
+    "default": {"r": 0.25, "g": 0.78, "b": 0.67, "a": 0.55}
+  },
+  "cycles": {
+    "label": "Wave cycles",
+    "group": "Wave",
+    "description": "Number of waves across the width.",
+    "default": 1.5,
+    "range": {"min": 0.25, "max": 8, "step": 0.25}
+  },
+  "band": {
+    "label": "Glow band",
+    "group": "Wave",
+    "description": "Center and half-thickness as fractions of the height.",
+    "default": {"x": 0.32, "y": 0.2}
+  }
+}

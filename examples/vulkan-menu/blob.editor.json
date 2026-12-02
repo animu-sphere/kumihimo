@@ -1,0 +1,14 @@
+{
+  "lobes": {
+    "label": "Lobes",
+    "description": "Number of lobes around the rim.",
+    "default": 5,
+    "range": {"min": 2, "max": 12, "step": 1}
+  },
+  "amplitude": {
+    "label": "Rim amplitude",
+    "description": "Ripple amplitude as a fraction of the base radius.",
+    "default": 0.14,
+    "range": {"min": 0, "max": 0.5, "step": 0.01}
+  }
+}
