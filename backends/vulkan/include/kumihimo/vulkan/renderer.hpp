@@ -59,7 +59,7 @@ struct VulkanProceduralFill {
 // which is not sandboxed, and pairs it with its own manifest.
 struct VulkanCustomShape {
     std::string_view shader;                       // Logical identity matched by CustomShape::shader.
-    std::span<const std::uint32_t> fragment_spirv; // Must expose fragment entry point shapeMain.
+    std::span<const std::uint32_t> fragment_spirv; // shapeEffectsMain, or legacy shapeMain for fills alone.
     ShaderParameters declaration;                  // Profile sdf-v1; parameters in slot order.
 };
 // A build-time compiled combination of one sdf-v1 custom shape and one fill-v1 or fill-texture-v1 procedural
@@ -69,7 +69,7 @@ struct VulkanCustomShape {
 struct VulkanShapedFill {
     std::string_view shape;                        // Matched by CustomShape::shader.
     std::string_view fill;                         // Matched by ProceduralFill::shader.
-    std::span<const std::uint32_t> fragment_spirv; // Must expose fragment entry point shapedFillMain.
+    std::span<const std::uint32_t> fragment_spirv; // shapedFillEffectsMain, or legacy shapedFillMain for fills alone.
     ShaderParameters shape_declaration;            // Profile sdf-v1; parameters in slot order.
     ShaderParameters fill_declaration;             // Profile fill-v1 or fill-texture-v1.
 };

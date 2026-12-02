@@ -2581,6 +2581,10 @@ void custom_shape_fixtures(Host& host) {
         check(gpu.register_custom_shape({"test.rounded", rounded, rounded_kinds}).empty(),
               "Rounded shape registration");
         check(gpu.register_custom_shape({"test.probe", probe, probe_kinds}).empty(), "Probe shape registration");
+        check(gpu.register_custom_shape(
+                     {"test.legacy", shader("shape.legacy.spv"), parameters("shape.legacy.parameters.json")})
+                  .empty(),
+              "Fill-only shapeMain artifacts must still register");
         check(gpu.custom_shape_parameters("test.probe") == probe_kinds && !gpu.procedural_fill_parameters("test.probe"),
               "Registered shape declarations are observable in their own identity space");
         check(has(gpu.unregister_procedural_fill("test.ellipse"), "unknown_shader", "/shader"),
@@ -2607,6 +2611,70 @@ void custom_shape_fixtures(Host& host) {
             check(max_difference(actual, expected) <= 1,
                   "Distance shapes must match built-in coverage, gradients, clipping and transforms");
 
+            // Exact box SDF: check a hard effects-only shape and a smooth, mirrored/skewed clipped fill.
+            const auto decode = [](std::uint8_t byte) {
+                const double c = double(byte) / 255;
+                return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+            };
+            for (bool smooth : {false, true}) {
+                kumihimo::DrawRect effects{{{10.1875f, 10.3125f}, {6, 8}}, {0, 0, 1, smooth ? .6f : 0}};
+                effects.antialias = smooth;
+                effects.custom_shape = kumihimo::CustomShape{"test.rounded",
+                                                             {0.f},
+                                                             0,
+                                                             0,
+                                                             kumihimo::SdfStroke{2.25f, {1, 0, 0, .5f}},
+                                                             kumihimo::SdfGlow{4, {0, 1, 0, .75f}}};
+                const kumihimo::PushClip clip{{{0, 0}, {24.375f, 32}}};
+                const kumihimo::UiDrawList scene =
+                    smooth ? kumihimo::UiDrawList{{clip, kumihimo::PushTransform{{-1, 0, .25f, 1, 31, 0}}, effects,
+                                                   kumihimo::PopTransform{}, kumihimo::PopClip{}}}
+                           : kumihimo::UiDrawList{{effects}};
+                const auto pixels = render(scene, smooth ? "effects-smooth" : "effects-hard");
+                int outside = 0, clipped = 0;
+                const int count = smooth ? 4 : 1;
+                for (unsigned py = 0; py < extent.height; ++py)
+                    for (unsigned px = 0; px < extent.width; ++px) {
+                        std::array<double, 3> result{};
+                        bool stable = true;
+                        for (int y = 0; y < count; ++y)
+                            for (int x = 0; x < count; ++x) {
+                                const double sy = (py + (y + .5) / count) / scale;
+                                const double sample_x = (px + (x + .5) / count) / scale;
+                                const double sx = smooth ? 31 + sy * .25 - sample_x : sample_x;
+                                const double lx = sx - effects.rect.origin.x, ly = sy - effects.rect.origin.y;
+                                const double dx = std::max(-lx, lx - 6), dy = std::max(-ly, ly - 8);
+                                const double d = dx <= 0 && dy <= 0 ? std::max(dx, dy)
+                                                                    : std::hypot(std::max(dx, 0.0), std::max(dy, 0.0));
+                                stable &= std::abs(d) > 1e-5 && std::abs(std::abs(d) - 1.125) > 1e-5;
+                                const double stroke = std::abs(d) <= 1.125 ? .5 : 0;
+                                const double halo = d > 0 ? .75 * std::max(0.0, 1 - d / 4) : 0;
+                                result[0] += stroke;
+                                result[1] += halo * (1 - stroke);
+                                if (d < 0) result[2] += effects.color.a * (1 - stroke);
+                            }
+                        if (!stable) continue;
+                        if (smooth && (px + .5) / scale >= clip.rect.size.width) {
+                            clipped += result[1] > 0;
+                            result = {};
+                        }
+                        outside += result[1] > 0 && result[2] == 0;
+                        const auto at = (std::size_t(py) * extent.width + px) * 4;
+                        check(pixels[at + 3] == 255, "SDF effects over opaque black must preserve opacity");
+                        for (int c = 0; c < 3; ++c) {
+                            const double want = result[c] / (count * count);
+                            const double got = decode(pixels[at + c]);
+                            // Compare in linear light so sRGB encoding does not amplify blend rounding near black.
+                            if ((want == 0 && got != 0) || std::abs(got - want) > 2.0 / 255)
+                                throw std::runtime_error("SDF stroke/glow at " + std::to_string(px) + "," +
+                                                         std::to_string(py) + " channel " + std::to_string(c) +
+                                                         ": got " + std::to_string(got) + " expected " +
+                                                         std::to_string(want));
+                        }
+                    }
+                check(outside > 0 && (!smooth || clipped > 0), "Probe must exercise outset and ancestor clipping");
+            }
+
             // ABI probe over opaque black: red where x < 5.5 + time and y < size.y * 0.5, and
             // nothing unless the shader receives this device scale.
             kumihimo::DrawRect probed{{{4, 4}, {16, 8}}, red};
@@ -2627,6 +2695,7 @@ void custom_shape_fixtures(Host& host) {
             kumihimo::DrawRect missing{{{4, 4}, {16, 8}}, translucent, 3, {}, FillShape::ellipse, true};
             const auto plain = render({{missing}}, "fallback-expected");
             missing.custom_shape = kumihimo::CustomShape{"test.missing"};
+            missing.custom_shape->glow = kumihimo::SdfGlow{3, {1, 0, 0, 1}};
             const auto fallback = render({{missing}}, "fallback");
             check(gpu.submission_stats().custom_shape_fallbacks == 1 && gpu.submission_stats().custom_shapes == 0,
                   "Unregistered shapes must be reported as fallbacks");
@@ -2645,6 +2714,23 @@ void custom_shape_fixtures(Host& host) {
         host.begin(gpu);
         const auto pending = gpu.pending_uploads();
         kumihimo::DrawRect wrong{{{0, 0}, {8, 8}}, red};
+        wrong.custom_shape = kumihimo::CustomShape{"test.legacy", {}, 4};
+        wrong.custom_shape->stroke = kumihimo::SdfStroke{1, red};
+        check(has(gpu.submit({frame, {32, 32}, 1}, {{wrong}}), "shape_effects_abi", "/commands/0/custom_shape") &&
+                  gpu.pending_uploads() == pending,
+              "A visible effect requires an effect-capable artifact");
+        wrong.custom_shape->stroke->width = 0;
+        check(gpu.submit({frame, {32, 32}, 1}, {{wrong}}).empty(), "A fill-only artifact must draw without effects");
+        const auto legacy = host.finish((std::string("shape-legacy-") + path + ".ppm").c_str());
+        pixel(legacy, 32, 2, 4, {255, 0, 0, 255}, "Legacy shape header");
+        pixel(legacy, 32, 5, 4, {0, 0, 0, 255}, "Legacy shape coverage");
+        gpu.retire(frame++);
+        host.begin(gpu);
+        wrong.custom_shape = kumihimo::CustomShape{"test.rounded", {0.f}};
+        wrong.custom_shape->glow = kumihimo::SdfGlow{std::numeric_limits<float>::max(), red};
+        check(has(gpu.submit({frame, {32, 32}, 1}, {{wrong}}), "geometry_overflow", "/commands/0") &&
+                  gpu.pending_uploads() == pending,
+              "An unrepresentable effect outset must reject before uploading anything");
         wrong.custom_shape = kumihimo::CustomShape{"test.rounded", {kumihimo::Point{1, 1}}};
         const auto kind_errors = gpu.submit({frame, {32, 32}, 1}, {{wrong}});
         check(has(kind_errors, "shape_parameter_mismatch", "/commands/0/custom_shape/parameters/0") &&

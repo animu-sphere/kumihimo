@@ -1,8 +1,7 @@
 // Menu badge: a round blob whose rim ripples with host time. `lobes` counts lobes around the rim and
 // `amplitude` is the rim amplitude as a fraction of the base radius; the base radius keeps the
-// widest lobe inside the box. The result is a distance estimate, exact only where the rim is
-// circular; sdf-v1 coverage reads only its sign. The smoke host evaluates the same formula
-// independently; keep them in sync.
+// widest lobe inside the box. The result is a radial distance estimate, used deliberately for the
+// stroke and glow as well as the fill. The smoke host evaluates the same formula independently.
 #include "shape.slang"
 
 struct BlobShape : ICustomShape {

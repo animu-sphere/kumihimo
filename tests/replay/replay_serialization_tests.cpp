@@ -582,6 +582,8 @@ void custom_shape_styles_round_trip() {
                   kumihimo::compare_replay(play(source), play(load(json))).empty(),
               "Custom shapes must round-trip identity, typed parameters and time in Replay v1/v2");
         check(json.find("\"time_rate\"") == std::string::npos, "Static shapes must omit their time rate");
+        check(json.find("\"stroke\"") == std::string::npos && json.find("\"glow\"") == std::string::npos,
+              "Absent effects must preserve the encoding of an existing shape");
         auto moving = source;
         for (auto* styles : {&moving.styles, &std::get<kumihimo::ReplayReload>(moving.steps.back()).styles})
             (*styles)[0].background_custom_shape->time_rate = 2;
@@ -598,12 +600,19 @@ void custom_shape_styles_round_trip() {
                   has(rejected.diagnostics, "invalid_identifier", "/steps/0/styles/0/background_custom_shape/shader"),
               "Replay must validate custom shape identities");
         auto shaped = source;
-        for (auto* styles : {&shaped.styles, &std::get<kumihimo::ReplayReload>(shaped.steps.back()).styles})
+        for (auto* styles : {&shaped.styles, &std::get<kumihimo::ReplayReload>(shaped.steps.back()).styles}) {
             (*styles)[0].background_procedural = kumihimo::ProceduralFill{"example.wave", {kumihimo::Point{3, 4}}, 2};
+            (*styles)[0].background_custom_shape->stroke = kumihimo::SdfStroke{2, {1, 0, 0, .75f}};
+            (*styles)[0].background_custom_shape->glow = kumihimo::SdfGlow{4, {0, 0, 1, .5f}};
+        }
         const auto shaped_json = save(shaped);
         check(load(shaped_json) == shaped && save(load(shaped_json)) == shaped_json &&
                   kumihimo::compare_replay(play(shaped), play(load(shaped_json))).empty(),
-              "A procedural fill inside a custom shape must round-trip both requests");
+              "A procedural fill inside a custom shape must round-trip both requests and the effects");
+        rejected = kumihimo::load_replay(changed(shaped_json, "\"radius\":4", "\"radius\":-4"));
+        check(!rejected &&
+                  has(rejected.diagnostics, "out_of_range", "/steps/0/styles/0/background_custom_shape/glow/radius"),
+              "A negative glow radius must reject at the Replay field");
     }
     check(save(recording()).find("\"background_custom_shape\"") == std::string::npos,
           "Absent custom shapes must preserve legacy Replay bytes");

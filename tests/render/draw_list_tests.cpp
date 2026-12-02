@@ -84,12 +84,18 @@ void invalid_lists() {
     shaped.custom_shape->parameters = {std::numeric_limits<float>::infinity(), kumihimo::Color{2, 0, 0, 1}};
     shaped.custom_shape->time = std::numeric_limits<float>::quiet_NaN();
     shaped.custom_shape->time_rate = std::numeric_limits<float>::infinity();
+    shaped.custom_shape->stroke = kumihimo::SdfStroke{-1, {1, 1, 1, 2}};
+    shaped.custom_shape->glow = kumihimo::SdfGlow{std::numeric_limits<float>::infinity(), {0, -1, 0, 1}};
     const auto shape_errors = kumihimo::validate(kumihimo::UiDrawList{{shaped}});
     check(has(shape_errors, "invalid_identifier", "/commands/0/custom_shape/shader") &&
               has(shape_errors, "invalid_number", "/commands/0/custom_shape/parameters/0") &&
               has(shape_errors, "out_of_range", "/commands/0/custom_shape/parameters/1/r") &&
               has(shape_errors, "invalid_number", "/commands/0/custom_shape/time") &&
-              has(shape_errors, "invalid_number", "/commands/0/custom_shape/time_rate"),
+              has(shape_errors, "invalid_number", "/commands/0/custom_shape/time_rate") &&
+              has(shape_errors, "out_of_range", "/commands/0/custom_shape/stroke/width") &&
+              has(shape_errors, "out_of_range", "/commands/0/custom_shape/stroke/color/a") &&
+              has(shape_errors, "invalid_number", "/commands/0/custom_shape/glow/radius") &&
+              has(shape_errors, "out_of_range", "/commands/0/custom_shape/glow/color/g"),
           "Custom shapes must use located shared shader-request validation");
     shaped.custom_shape = kumihimo::CustomShape{"example.blob", std::vector<kumihimo::ProceduralValue>(17, 0.f)};
     check(has(kumihimo::validate(kumihimo::UiDrawList{{shaped}}), "shape_parameter_limit",

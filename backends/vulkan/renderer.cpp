@@ -119,6 +119,7 @@ struct Profile {
     const char* name;      // Profile names in messages.
     const char* macro;     // ABI macro that defines the entry point.
     const char *abi_code, *limit_code, *limit_message, *unknown_message;
+    const char* effects_entry = nullptr; // The entry point used by effect-capable shape artifacts.
 };
 constexpr Profile fill_profile{ShaderProfile::fill_v1,
                                true,
@@ -137,7 +138,8 @@ constexpr Profile shape_profile{ShaderProfile::sdf_v1,
                                 "shape_abi",
                                 "custom_shape_limit",
                                 "Unregister a retired custom shape first.",
-                                "Custom shape is not registered with this renderer."};
+                                "Custom shape is not registered with this renderer.",
+                                "shapeEffectsMain"};
 // A shaped fill's artifact may sample textures when its fill declaration is fill-texture-v1.
 constexpr Profile shaped_profile{ShaderProfile::sdf_v1,
                                  true,
@@ -147,7 +149,8 @@ constexpr Profile shaped_profile{ShaderProfile::sdf_v1,
                                  "shaped_fill_abi",
                                  "shaped_fill_limit",
                                  "Unregister a retired shaped fill first.",
-                                 "Shaped fill is not registered with this renderer."};
+                                 "Shaped fill is not registered with this renderer.",
+                                 "shapedFillEffectsMain"};
 // Shaped fills are keyed by both identities; neither contains a space.
 std::string shaped_key(std::string_view shape, std::string_view fill) {
     return std::string(shape) + ' ' + std::string(fill);
@@ -155,8 +158,9 @@ std::string shaped_key(std::string_view shape, std::string_view fill) {
 // Host artifacts expose the profile's fragment entry point and bind only the profile's resources: the fill
 // data at set 1 binding 0 and, for fill-texture-v1 (`textured`), sampled 2D images and samplers at bindings
 // 0 and 1 of sets 0, 2 and 3. Other profiles declare no image or sampler types.
-std::optional<std::string> abi_problem(std::span<const std::uint32_t> code, const Profile& profile, bool textured) {
-    bool entry = false;
+std::optional<std::string> abi_problem(std::span<const std::uint32_t> code, const Profile& profile, bool textured,
+                                       bool& shape_effects) {
+    bool legacy_entry = false;
     std::map<std::uint32_t, std::uint32_t> sets, bindings; // Decorations by target id.
     for (std::size_t i = 5; i < code.size();) {
         const std::uint32_t count = code[i] >> 16, opcode = code[i] & 0xffff;
@@ -172,7 +176,8 @@ std::optional<std::string> abi_problem(std::span<const std::uint32_t> code, cons
                     else
                         name.push_back(c);
                 }
-            entry |= name == profile.entry;
+            legacy_entry |= name == profile.entry;
+            shape_effects |= profile.effects_entry && name == profile.effects_entry;
         }
         // OpTypeImage, OpTypeSampler, OpTypeSampledImage.
         if ((opcode == 25 || opcode == 26 || opcode == 27) && !textured)
@@ -186,7 +191,9 @@ std::optional<std::string> abi_problem(std::span<const std::uint32_t> code, cons
             (code[i + 2] == 34 ? sets : bindings)[code[i + 1]] = code[i + 3];
         i += count;
     }
-    if (!entry) return std::string("Expose the fragment entry point ") + profile.entry + " (" + profile.macro + ").";
+    if (!legacy_entry && !shape_effects)
+        return std::string("Expose the fragment entry point ") +
+               (profile.effects_entry ? profile.effects_entry : profile.entry) + " (" + profile.macro + ").";
     for (const auto& [id, set] : sets) {
         const auto binding = bindings.contains(id) ? bindings.at(id) : 0;
         if (!(set == 1 && binding == 0) && !(textured && set != 1 && set <= 3 && binding <= 1))
@@ -219,6 +226,7 @@ struct VulkanRenderer::Impl {
         ShaderParameters declaration;      // A shaped fill's holds its shape's parameters,
         ShaderParameters fill_declaration; // and this one its fill's.
         std::uint64_t last_use = 0;
+        bool shape_effects = false;
     };
     using Programs = std::map<std::string, Fill, std::less<>>;
     // Separate identity spaces for procedural fills, custom shapes and shaped fills (keyed by shaped_key).
@@ -556,11 +564,11 @@ struct VulkanRenderer::Impl {
         if (declared.empty() && declaration.profile != profile.profile && !samples)
             check.error(profile.abi_code, "/declaration/profile",
                         std::string("Register a ") + profile.name + " parameter manifest with this artifact.");
+        Fill created;
         if (code.size() < 5 || code[0] != 0x07230203)
             check.error("invalid_shader", "/fragment_spirv", "Provide compiled SPIR-V shader words.");
-        else if (const auto problem = abi_problem(code, profile, samples))
+        else if (const auto problem = abi_problem(code, profile, samples, created.shape_effects))
             check.error(profile.abi_code, "/fragment_spirv", *problem);
-        Fill created;
         created.declaration = declaration;
         return install(programs, std::string(identity), code, profile, limit, std::move(created), "/shader",
                        std::move(errors));
@@ -597,11 +605,12 @@ struct VulkanRenderer::Impl {
         declare(request.shape_declaration, "/shape_declaration", false);
         declare(request.fill_declaration, "/fill_declaration", true);
         const bool samples = request.fill_declaration.profile == ShaderProfile::fill_texture_v1;
+        Fill created;
         if (request.fragment_spirv.size() < 5 || request.fragment_spirv[0] != 0x07230203)
             check.error("invalid_shader", "/fragment_spirv", "Provide compiled SPIR-V shader words.");
-        else if (const auto problem = abi_problem(request.fragment_spirv, shaped_profile, samples))
+        else if (const auto problem =
+                     abi_problem(request.fragment_spirv, shaped_profile, samples, created.shape_effects))
             check.error(shaped_profile.abi_code, "/fragment_spirv", *problem);
-        Fill created;
         created.declaration = request.shape_declaration;
         created.fill_declaration = request.fill_declaration;
         return install(shaped, shaped_key(request.shape, request.fill), request.fragment_spirv, shaped_profile,
@@ -620,10 +629,11 @@ struct VulkanRenderer::Impl {
         if (!errors.empty()) return errors;
         const auto module = shader(code);
         try {
-            created.pipeline = pipeline(render_pass, vertex_module, module, profile.entry);
-            if (batch_module) created.batch = pipeline(render_pass, batch_module, module, profile.entry, true);
-            created.layer_pipeline = pipeline(layer_pass, vertex_module, module, profile.entry);
-            if (batch_module) created.layer_batch = pipeline(layer_pass, batch_module, module, profile.entry, true);
+            const auto* entry = created.shape_effects ? profile.effects_entry : profile.entry;
+            created.pipeline = pipeline(render_pass, vertex_module, module, entry);
+            if (batch_module) created.batch = pipeline(render_pass, batch_module, module, entry, true);
+            created.layer_pipeline = pipeline(layer_pass, vertex_module, module, entry);
+            if (batch_module) created.layer_batch = pipeline(layer_pass, batch_module, module, entry, true);
         } catch (...) {
             destroy(created);
             vkDestroyShaderModule(device, module, nullptr);
@@ -1087,6 +1097,8 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                 } else {
                     auto rect = command.rect;
                     std::array<float, 2> stroke_fringe{};
+                    [[maybe_unused]] float stroke_half_width = 0, glow_radius = 0;
+                    float shape_outset = 0;
                     bool smooth = std::is_same_v<T, DrawStroke>;
                     bool reconstruct = smooth;
                     // `shape` supplies custom coverage: a registered shape, or a shaped fill (`shaped`) that also
@@ -1121,6 +1133,28 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                                 ++custom_shapes;
                             }
                         }
+                        if (shape) {
+                            const auto& request = *command.custom_shape;
+                            const double stroke =
+                                request.stroke && request.stroke->color.a > 0 ? double(request.stroke->width) * .5 : 0;
+                            const float glow = request.glow && request.glow->color.a > 0 ? request.glow->radius : 0;
+                            if (stroke > 0 || glow > 0) {
+                                if (!shape->shape_effects) {
+                                    errors.push_back(error("shape_effects_abi", path + "/custom_shape",
+                                                           "Rebuild this shape or shaped fill to render SDF effects."));
+                                    return;
+                                }
+                                if ((stroke > 0 && stroke < std::numeric_limits<float>::min()) ||
+                                    (glow > 0 && !std::isnormal(glow))) {
+                                    errors.push_back(error("geometry_overflow", path + "/custom_shape",
+                                                           "SDF effect extents must fit normal shader floats."));
+                                    return;
+                                }
+                                stroke_half_width = float(stroke);
+                                glow_radius = glow;
+                                shape_outset = std::max(stroke_half_width, glow_radius);
+                            }
+                        }
                         smooth = command.antialias;
                         // Custom shapes, like hard ellipses, sample reconstructed pixel centers.
                         reconstruct = smooth || command.shape == FillShape::ellipse || shape;
@@ -1140,7 +1174,8 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                             const double det = (double(t.a) * t.d - double(t.b) * t.c) * frame.device_scale;
                             const double fx = (std::abs(double(t.d)) + std::abs(double(t.c))) / std::abs(det) * .5;
                             const double fy = (std::abs(double(t.b)) + std::abs(double(t.a))) / std::abs(det) * .5;
-                            const auto expanded = detail::expanded_stroke_bounds(rect, fx, fy);
+                            const auto expanded =
+                                detail::expanded_stroke_bounds(rect, fx + shape_outset, fy + shape_outset);
                             const float shader_det = t.a * t.d - t.b * t.c;
                             const float shader_scaled_det = shader_det * frame.device_scale;
                             bool precise = std::isnormal(shader_det) && std::isnormal(shader_scaled_det) &&
@@ -1168,7 +1203,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                                           "Smooth bounds, coverage or dash period exceed shader precision."));
                                 return;
                             }
-                            if (smooth) {
+                            if (smooth || shape_outset > 0) {
                                 rect = *expanded;
                                 stroke_fringe = {float(fx), float(fy)};
                             }
@@ -1406,11 +1441,19 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                             }
                             return true;
                         };
-                        // The shape's (time, parameter count) slot followed by its parameters.
+                        // Shape header, typed parameters, then two straight-alpha effect colors if visible.
                         const auto shape_slots = [&] {
-                            const auto& values = command.custom_shape->parameters;
-                            auto slots = slots_of(values);
-                            slots.insert(slots.begin(), {command.custom_shape->time, float(values.size()), 0, 0});
+                            const auto& request = *command.custom_shape;
+                            auto slots = slots_of(request.parameters);
+                            slots.insert(slots.begin(), {request.time, float(request.parameters.size()),
+                                                         stroke_half_width, glow_radius});
+                            if (shape_outset > 0) {
+                                const auto linear_color = [](Color c) {
+                                    return std::array<float, 4>{linear(c.r), linear(c.g), linear(c.b), c.a};
+                                };
+                                slots.push_back(linear_color(stroke_half_width > 0 ? request.stroke->color : Color{}));
+                                slots.push_back(linear_color(glow_radius > 0 ? request.glow->color : Color{}));
+                            }
                             return slots;
                         };
                         // The fill's parameters; widths holds their base and count, the time and the opacity.
@@ -1431,6 +1474,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                             // params.x holds the shape's slot; the fill's parameters follow its parameters.
                             data.params[0] = float(2 * gradient_stops.size());
                             data.params[1] = 14;
+                            data.source[0] = shape_outset;
                             if (!append_slots(shape_slots(), path + "/custom_shape/parameters") || !append_fill())
                                 return;
                         } else if (fill) {
@@ -1450,8 +1494,9 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                                     },
                                     *command.gradient))
                                 return;
-                            // Slot widths.z holds (time, parameter count), followed by the parameters.
+                            // widths.z addresses the shape header, widths.w extends the vertex quad.
                             data.widths[2] = float(2 * gradient_stops.size());
+                            data.widths[3] = shape_outset;
                             if (!append_slots(shape_slots(), path + "/custom_shape/parameters")) return;
                         } else if (command.gradient) {
                             const bool encoded = std::visit(

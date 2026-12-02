@@ -187,14 +187,15 @@ struct Menu {
     static constexpr kumihimo::Color aurora_bottom = rgb(34, 24, 58), aurora_glow{.25f, .78f, .67f, .55f};
     static constexpr float aurora_cycles = 1.5f, aurora_phase = 0.75f, aurora_rate = 0.8f;
     static constexpr kumihimo::Point aurora_band{.32f, .2f}; // Center and thickness, height fractions.
-    // Title badge outlined by blob.slang and painted by aurora.slang with its own colors, one shaped fill;
-    // its ellipse background shape and radial gradient are the declared fallbacks. The rim's lobes travel
-    // at `blob_rate` and the badge's glow at `badge_rate` radians per host second.
+    // The title badge uses one shaped fill with a contour stroke and glow. The rim's lobes travel
+    // at `blob_rate` and the aurora wave at `badge_rate` radians per host second.
     static constexpr const char* blob = "kumihimo.example.blob";
     static constexpr kumihimo::Color blob_core = rgb(255, 214, 102), blob_rim = rgb(214, 84, 120);
     static constexpr float blob_size = 30, blob_inset = 14;
     static constexpr float blob_lobes = 5, blob_amplitude = .14f, blob_phase = .5f, blob_rate = 1.3f;
     static constexpr kumihimo::Point blob_center{.38f, .34f}; // Radial gradient center, box fractions.
+    static constexpr kumihimo::SdfStroke blob_stroke{1.5f, {1, .83f, .55f, .92f}};
+    static constexpr kumihimo::SdfGlow blob_glow{6, {1, .37f, .58f, .63f}};
     static constexpr kumihimo::Color badge_glow{1, 1, 1, .6f};
     static constexpr float badge_cycles = 1, badge_phase = 0, badge_rate = 2.4f;
     static constexpr kumihimo::Point badge_band{.5f, .3f};
@@ -332,8 +333,8 @@ struct Menu {
             s.background_gradient = kumihimo::RadialGradient{blob_center, blob_radius, blob_core, blob_rim};
             s.background_shape = kumihimo::FillShape::ellipse;
             s.background_antialias = true;
-            s.background_custom_shape =
-                kumihimo::CustomShape{blob, {blob_lobes, blob_amplitude}, blob_phase, blob_rate};
+            s.background_custom_shape = kumihimo::CustomShape{
+                blob, {blob_lobes, blob_amplitude}, blob_phase, blob_rate, blob_stroke, blob_glow};
             s.background_procedural = kumihimo::ProceduralFill{
                 aurora, {blob_core, blob_rim, badge_glow, badge_cycles, badge_band}, badge_phase, 1, badge_rate};
         });
@@ -1284,11 +1285,11 @@ struct App {
             // Placeholder: the procedural backdrop, two solid batches, the shaped-fill badge, the preview
             // pill's composition, then the textured emblem; the pill's layer pass draws one more solid batch.
             // Real glyphs alternate solid/image batches. After an alignment of at most 256 bytes,
-            // uploads add 32-byte records: three for the five backdrop parameters, two for the badge's shape
-            // time plus two parameters, three for its five aurora parameters and two for the four emblem
+            // uploads add 32-byte records: three for the five backdrop parameters, three for the badge's shape
+            // header, two parameters and two effect colors, three for its aurora and two for the four emblem
             // parameters.
             const auto vertices = stats.primitives * 112;
-            constexpr std::uint64_t fill_data = 10 * 32;
+            constexpr std::uint64_t fill_data = 11 * 32;
             if ((!atlas && stats.draw_calls != 7) || stats.primitives <= stats.draw_calls ||
                 stats.upload_bytes < vertices + fill_data || stats.upload_bytes >= vertices + fill_data + 256 ||
                 renderer->pending_uploads() > frames_in_flight)
@@ -1566,12 +1567,8 @@ struct App {
         std::cout << "Aurora " << name << " host time=" << menu.host_time << " s shader time=" << time << '\n';
         captured_aurora_time = float(time);
     }
-    // Independent double-precision evaluation of blob.slang over the badge box at the shape time this
-    // frame's paint evaluated. Pixels farther than 1.5 physical pixels from the rim (the estimate's
-    // gradient stays below 1.2, so every 4x4 sample agrees) must show the badge's aurora inside, at the
-    // fill time this frame's paint evaluated, and the flat panel outside. The shape must differ from its
-    // ellipse fallback and the paint from its radial gradient fallback, and some verified pixel must lie on
-    // the other side of the rim evaluated at the previous capture's time.
+    // Independently compose the aurora, stroke and glow over the panel at each sample, then resolve
+    // the pixel. The scan includes the glow outside the badge box.
     void verify_blob(const std::vector<std::uint8_t>& pixels, const std::string& name) {
         const auto linear = [](double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
         const auto encode = [](double c) {
@@ -1591,56 +1588,75 @@ struct App {
             return std::hypot(dx, dy) -
                    base * (1 + Menu::blob_amplitude * std::sin(Menu::blob_lobes * std::atan2(dy, dx) + t));
         };
-        const double margin = 1.5 / scale;
-        int inside = 0, outside = 0, unlike_fallback = 0, unlike_gradient = 0, moved = 0;
-        for (auto py = unsigned(std::floor(box.origin.y * scale)); py < unsigned((box.origin.y + h) * scale); ++py)
-            for (auto px = unsigned(std::floor(box.origin.x * scale)); px < unsigned((box.origin.x + w) * scale);
-                 ++px) {
+        const double radius = Menu::blob_glow.radius, half = Menu::blob_stroke.width * .5;
+        const auto channels = [&](kumihimo::Color color) {
+            return std::array{linear(color.r), linear(color.g), linear(color.b)};
+        };
+        const auto panel = channels(Menu::panel), edge = channels(Menu::blob_stroke.color),
+                   glow = channels(Menu::blob_glow.color), core = channels(Menu::blob_core),
+                   rim = channels(Menu::blob_rim);
+        int inside = 0, stroked = 0, outside_glow = 0, unlike_fallback = 0, unlike_gradient = 0, moved = 0;
+        for (auto py = unsigned(std::floor((box.origin.y - radius) * scale));
+             py < unsigned(std::ceil((box.origin.y + h + radius) * scale)); ++py)
+            for (auto px = unsigned(std::floor((box.origin.x - radius) * scale));
+                 px < unsigned(std::ceil((box.origin.x + w + radius) * scale)); ++px) {
                 const double x = (px + .5) / scale - box.origin.x, y = (py + .5) / scale - box.origin.y;
-                if (x < margin || y < margin || x > w - margin || y > h - margin) continue;
                 const double d = distance(x, y, time);
-                if (std::abs(d) < margin) continue;
-                const auto at = (std::size_t(py) * extent.width + px) * 4;
-                std::array<int, 3> want;
-                if (d < 0) {
-                    const double u = (x / w - Menu::blob_center.x) / Menu::blob_radius.width,
-                                 v = (y / h - Menu::blob_center.y) / Menu::blob_radius.height;
-                    const double t = std::min(1.0, std::hypot(std::clamp(u, -1.0, 1.0), std::clamp(v, -1.0, 1.0)));
-                    const float a[3]{Menu::blob_core.r, Menu::blob_core.g, Menu::blob_core.b};
-                    const float b[3]{Menu::blob_rim.r, Menu::blob_rim.g, Menu::blob_rim.b};
-                    int difference = 0;
-                    for (int c = 0; c < 3; ++c) {
-                        want[c] =
-                            encode(aurora_channel(Menu::blob_core, Menu::blob_rim, Menu::badge_glow, Menu::badge_cycles,
-                                                  Menu::badge_band, x / w, y / h, fill_time, c));
-                        const int gradient = encode(linear(a[c]) + (linear(b[c]) - linear(a[c])) * t);
-                        difference = std::max(difference, std::abs(want[c] - gradient));
-                    }
-                    unlike_gradient += difference > 12;
-                    ++inside;
-                } else {
-                    want = {encode(linear(Menu::panel.r)), encode(linear(Menu::panel.g)),
-                            encode(linear(Menu::panel.b))};
-                    ++outside;
-                }
+                std::array<double, 3> fill{}, average{};
                 for (int c = 0; c < 3; ++c)
-                    if (std::abs(int(pixels[at + c]) - want[c]) > 3)
+                    fill[c] =
+                        std::clamp(aurora_channel(Menu::blob_core, Menu::blob_rim, Menu::badge_glow, Menu::badge_cycles,
+                                                  Menu::badge_band, x / w, y / h, fill_time, c),
+                                   0.0, 1.0);
+                int fills = 0, strokes = 0, glows = 0;
+                bool stable = true;
+                for (double dy : {-.375, -.125, .125, .375})
+                    for (double dx : {-.375, -.125, .125, .375}) {
+                        const double sx = x + dx / scale, sy = y + dy / scale, sd = distance(sx, sy, time);
+                        stable &= std::abs(sd) > .0001 && std::abs(std::abs(sd) - half) > .0001;
+                        const bool covered = sd <= 0 && sx >= 0 && sx < w && sy >= 0 && sy < h;
+                        const double stroke = std::abs(sd) <= half ? Menu::blob_stroke.color.a : 0;
+                        const double halo = sd > 0 && sd < radius ? Menu::blob_glow.color.a * (1 - sd / radius) : 0;
+                        fills += covered;
+                        strokes += stroke > 0;
+                        glows += halo > 0;
+                        for (int c = 0; c < 3; ++c) {
+                            const double under = covered ? fill[c] : std::lerp(panel[c], glow[c], halo);
+                            average[c] += std::lerp(under, edge[c], stroke) / 16;
+                        }
+                    }
+                if (!stable) continue;
+                const auto at = (std::size_t(py) * extent.width + px) * 4;
+                for (int c = 0; c < 3; ++c) {
+                    const int want = encode(average[c]);
+                    if (std::abs(int(pixels[at + c]) - want) > 3)
                         return fail("Blob badge mismatch in " + name + " at pixel " + std::to_string(px) + ',' +
                                     std::to_string(py) + " channel " + std::to_string(c) + ": got " +
-                                    std::to_string(pixels[at + c]) + " expected " + std::to_string(want[c]));
-                const double ellipse = std::hypot(2 * x / w - 1, 2 * y / h - 1) - 1;
-                unlike_fallback += (d < 0) != (ellipse <= 0) && std::abs(ellipse) * std::min(w, h) * .5 > margin;
-                // This verified pixel would have been on the other side of the previous capture's rim.
+                                    std::to_string(pixels[at + c]) + " expected " + std::to_string(want));
+                }
+                if (fills == 16 && strokes == 0) {
+                    ++inside;
+                    const double u = (x / w - Menu::blob_center.x) / Menu::blob_radius.width,
+                                 v = (y / h - Menu::blob_center.y) / Menu::blob_radius.height;
+                    const double t = std::min(1.0, std::hypot(u, v));
+                    for (int c = 0; c < 3; ++c)
+                        unlike_gradient += std::abs(encode(fill[c]) - encode(std::lerp(core[c], rim[c], t))) > 12;
+                }
+                stroked += strokes == 16;
+                outside_glow += (x < 0 || x >= w || y < 0 || y >= h) && glows == 16 && strokes == 0;
+                const bool ellipse = std::hypot(2 * x / w - 1, 2 * y / h - 1) <= 1;
+                unlike_fallback += ellipse && fills == 0 && strokes == 0;
                 if (captured_blob_time) moved += (d < 0) != (distance(x, y, *captured_blob_time) < 0);
             }
-        if (inside == 0 || outside == 0 || unlike_fallback == 0)
+        if (inside == 0 || unlike_fallback == 0)
             fail("Blob badge is indistinguishable from its ellipse fallback in " + name);
+        if (stroked == 0 || outside_glow == 0) fail("Badge stroke or glow is missing in " + name);
         if (unlike_gradient == 0)
             fail("Badge aurora is indistinguishable from its radial gradient fallback in " + name);
         if (captured_blob_time && (time <= *captured_blob_time || moved == 0))
             fail("Blob badge in " + name + " did not move since the previous capture");
         std::cout << "Blob " << name << " shape time=" << time << " fill time=" << fill_time << " inside=" << inside
-                  << " outside=" << outside << " moved=" << moved << '\n';
+                  << " stroked=" << stroked << " outside glow=" << outside_glow << " moved=" << moved << '\n';
         captured_blob_time = float(time);
     }
     // Independent double-precision evaluation of mosaic.slang at the pixel nearest each tile center and at the
