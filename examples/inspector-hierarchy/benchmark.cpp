@@ -16,7 +16,8 @@ std::size_t parse_count(std::string_view option, std::string_view source, std::s
     std::size_t value = 0;
     const auto [end, error] = std::from_chars(source.data(), source.data() + source.size(), value);
     if (error != std::errc{} || end != source.data() + source.size() || value < minimum || value > 1000)
-        throw std::runtime_error(std::string(option) + " expects an integer from " + std::to_string(minimum) + " to 1000");
+        throw std::runtime_error(std::string(option) + " expects an integer from " + std::to_string(minimum) +
+                                 " to 1000");
     return value;
 }
 
@@ -29,7 +30,8 @@ JsonValue measure(const Workload& workload, std::size_t warmup, std::size_t samp
     for (std::size_t i = 0; i < warmup + samples; ++i) {
         Sample sample;
         auto observed = workload.run(sample);
-        if (i == 0) counters = std::move(observed);
+        if (i == 0)
+            counters = std::move(observed);
         else if (observed != counters)
             throw std::runtime_error(std::string(workload.name) + ": counters varied between iterations");
         if (i < warmup) continue;
@@ -47,9 +49,12 @@ JsonValue measure(const Workload& workload, std::size_t warmup, std::size_t samp
         {"backend", {std::string(workload.backend)}},
         {"glyphs", {std::string(workload.glyphs)}},
         {"counters", {std::move(counts)}},
-        {"timing_ns", {JsonValue::Object{{"samples", {std::move(raw)}}, {"min", {times.front()}},
-                                      {"median", {median}}, {"p95", {times[(95 * samples + 99) / 100 - 1]}},
-                                      {"max", {times.back()}}}}},
+        {"timing_ns",
+         {JsonValue::Object{{"samples", {std::move(raw)}},
+                            {"min", {times.front()}},
+                            {"median", {median}},
+                            {"p95", {times[(95 * samples + 99) / 100 - 1]}},
+                            {"max", {times.back()}}}}},
     }};
 }
 } // namespace
@@ -77,16 +82,20 @@ int run(std::span<char*> args, std::span<const Workload> workloads) {
             const std::string_view option = args[i];
             if (i + 1 == args.size()) throw std::runtime_error("Missing value for " + std::string(option));
             const std::string_view value = args[i + 1];
-            if (option == "--warmup") warmup = parse_count(option, value, 0);
-            else if (option == "--samples") samples = parse_count(option, value, 1);
+            if (option == "--warmup")
+                warmup = parse_count(option, value, 0);
+            else if (option == "--samples")
+                samples = parse_count(option, value, 1);
             else if (option == "--machine" || option == "--revision") {
                 if (!kumihimo::snapshot_detail::identity(value))
-                    throw std::runtime_error(std::string(option) + " expects a 1-256 byte UTF-8 label without controls");
+                    throw std::runtime_error(std::string(option) +
+                                             " expects a 1-256 byte UTF-8 label without controls");
                 (option == "--machine" ? machine : revision) = value;
-            } else throw std::runtime_error("Unknown benchmark option " + std::string(option));
+            } else
+                throw std::runtime_error("Unknown benchmark option " + std::string(option));
         }
         if (selected != "all" && std::none_of(workloads.begin(), workloads.end(),
-                                             [&](const Workload& workload) { return workload.name == selected; }))
+                                              [&](const Workload& workload) { return workload.name == selected; }))
             throw std::runtime_error("Unknown benchmark workload " + std::string(selected));
     } catch (const std::runtime_error& error) {
         std::cerr << error.what() << "\nUsage: kumihimo_inspector_hierarchy " << usage;

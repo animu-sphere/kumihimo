@@ -8688,8 +8688,8 @@ inspector_benchmark::Counters benchmark_name_edit(inspector_benchmark::Sample& s
     constexpr auto name = "Edited cube";
     const auto before = app.view.commands.generation();
     sample.time([&] { app.input({2us, kumihimo::TextInput{name}}); });
-    require(app.state.item().name.text == name && app.observed("name").value == name &&
-                app.focused_on("name") && app.state.history.cursor == 1 && app.view.commands.generation() > before,
+    require(app.state.item().name.text == name && app.observed("name").value == name && app.focused_on("name") &&
+                app.state.history.cursor == 1 && app.view.commands.generation() > before,
             "Benchmark name edit must publish the new value, retain focus and add one history entry");
     auto counts = benchmark_counts(app);
     counts.emplace("edited_items", 1);
@@ -8754,26 +8754,27 @@ int benchmark(std::span<char*> args) {
                      counts.emplace("replay_generations", output.generations.size());
                      return counts;
                  }},
-        Workload{"cpu-render", "Capture the initial Inspector paint list at device scale 1",
-                 [reference = std::optional<CapturedImage>{}](Sample& sample) mutable {
-                     App app;
-                     SnapshotMarks glyphs;
-                     GlyphCache cache(glyphs);
-                     CpuFrameCapture frames(&cache);
-                     const CaptureRequest request{app.view.commands.generation(), app.viewport, 1,
-                                                  take(capture_extent(app.viewport, 1)), &app.view.paint};
-                     auto image = take(sample.time([&] { return frames.capture(request); }));
-                     const auto pixels = static_cast<std::size_t>(request.extent.width) * request.extent.height;
-                     require(image.extent == request.extent && image.pixels.size() == pixels * 4 &&
-                                 image.pixels[3] == 255,
-                             "Benchmark CPU capture must render the full Inspector target");
-                     require(!reference || *reference == image, "Benchmark CPU capture pixels varied between iterations");
-                     if (!reference) reference = std::move(image);
-                     auto counts = benchmark_counts(app);
-                     counts.emplace("output_pixels", pixels);
-                     counts.emplace("device_scale", 1);
-                     return counts;
-                 }, "cpu-scalar", "synthetic-fixture"},
+        Workload{
+            "cpu-render", "Capture the initial Inspector paint list at device scale 1",
+            [reference = std::optional<CapturedImage>{}](Sample& sample) mutable {
+                App app;
+                SnapshotMarks glyphs;
+                GlyphCache cache(glyphs);
+                CpuFrameCapture frames(&cache);
+                const CaptureRequest request{app.view.commands.generation(), app.viewport, 1,
+                                             take(capture_extent(app.viewport, 1)), &app.view.paint};
+                auto image = take(sample.time([&] { return frames.capture(request); }));
+                const auto pixels = static_cast<std::size_t>(request.extent.width) * request.extent.height;
+                require(image.extent == request.extent && image.pixels.size() == pixels * 4 && image.pixels[3] == 255,
+                        "Benchmark CPU capture must render the full Inspector target");
+                require(!reference || *reference == image, "Benchmark CPU capture pixels varied between iterations");
+                if (!reference) reference = std::move(image);
+                auto counts = benchmark_counts(app);
+                counts.emplace("output_pixels", pixels);
+                counts.emplace("device_scale", 1);
+                return counts;
+            },
+            "cpu-scalar", "synthetic-fixture"},
     };
     return inspector_benchmark::run(args, workloads);
 }
