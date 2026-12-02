@@ -58,13 +58,7 @@ std::vector<Diagnostic> validate(const UiDrawList& list) {
                         check.enumeration(command.shape, FillShape::ellipse, path + "/shape");
                         if (command.gradient) check.gradient(*command.gradient, path + "/gradient");
                         if (command.procedural) check.procedural(*command.procedural, path + "/procedural");
-                        if (command.custom_shape) {
-                            check.custom_shape(*command.custom_shape, path + "/custom_shape");
-                            if (command.procedural)
-                                check.error("unsupported_combination", path + "/custom_shape",
-                                            "Profile sdf-v1 paints custom shapes with color or gradient; remove the "
-                                            "procedural fill or the custom shape.");
-                        }
+                        if (command.custom_shape) check.custom_shape(*command.custom_shape, path + "/custom_shape");
                     }
                     if constexpr (std::is_same_v<T, DrawBorder>) check.edges(command.widths, path + "/widths");
                     if constexpr (std::is_same_v<T, DrawStroke>)

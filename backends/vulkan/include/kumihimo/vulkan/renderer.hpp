@@ -34,13 +34,17 @@ struct VulkanSubmissionStats {
     std::uint64_t procedural_fallbacks = 0;   // Unregistered ones, drawn with their declared fallback.
     std::uint64_t custom_shapes = 0;          // Custom-shape DrawRects executed by a registered shader.
     std::uint64_t custom_shape_fallbacks = 0; // Unregistered ones, drawn with their built-in shape.
-    std::uint64_t layers = 0;                 // Layer passes recorded into VulkanTarget::layers.
+    // DrawRects with both requests executed in one pass by a registered shaped fill; they also count in
+    // procedural_fills and custom_shapes.
+    std::uint64_t shaped_fills = 0;
+    std::uint64_t layers = 0; // Layer passes recorded into VulkanTarget::layers.
 };
 // Renderer-owned layer surfaces in existence at once; each frame's layers use surfaces no unretired frame uses.
 // A surface spans the target's pixel grid from its origin to the far edges of the layer's visible content.
 inline constexpr std::size_t max_vulkan_layers = 16;
 inline constexpr std::size_t max_vulkan_procedural_fills = 64;
 inline constexpr std::size_t max_vulkan_custom_shapes = 64;
+inline constexpr std::size_t max_vulkan_shaped_fills = 64;
 // A build-time compiled fill-v1 or fill-texture-v1 artifact and its reflected parameter manifest (see
 // kumihimo_add_procedural_fill and load_shader_parameters). Spans are borrowed for the call; the host
 // trusts the artifact's code, which is not sandboxed, and pairs it with its own manifest. Texture
@@ -57,6 +61,23 @@ struct VulkanCustomShape {
     std::string_view shader;                       // Logical identity matched by CustomShape::shader.
     std::span<const std::uint32_t> fragment_spirv; // Must expose fragment entry point shapeMain.
     ShaderParameters declaration;                  // Profile sdf-v1; parameters in slot order.
+};
+// A build-time compiled combination of one sdf-v1 custom shape and one fill-v1 or fill-texture-v1 procedural
+// fill and the two parameter manifests written beside it (see kumihimo_add_shaped_fill). It draws DrawRects that
+// request both identities. Spans are borrowed for the call; the host trusts the artifact's code, which is not
+// sandboxed, and pairs it with its own manifests.
+struct VulkanShapedFill {
+    std::string_view shape;                        // Matched by CustomShape::shader.
+    std::string_view fill;                         // Matched by ProceduralFill::shader.
+    std::span<const std::uint32_t> fragment_spirv; // Must expose fragment entry point shapedFillMain.
+    ShaderParameters shape_declaration;            // Profile sdf-v1; parameters in slot order.
+    ShaderParameters fill_declaration;             // Profile fill-v1 or fill-texture-v1.
+};
+// The declarations a shaped fill was registered with.
+struct VulkanShapedFillParameters {
+    ShaderParameters shape;
+    ShaderParameters fill;
+    bool operator==(const VulkanShapedFillParameters&) const = default;
 };
 struct VulkanTarget {
     VkCommandBuffer commands = VK_NULL_HANDLE; // Recording inside the compatible render pass.
@@ -87,9 +108,17 @@ public:
     // identity space. Submissions naming an unregistered shape draw the built-in fallback shape.
     std::vector<Diagnostic> register_custom_shape(const VulkanCustomShape&);
     std::vector<Diagnostic> unregister_custom_shape(std::string_view shader);
+    // Shaped fills follow the same rules in their own identity space, keyed by the shape and fill pair, and
+    // do not require either part to be registered on its own. A DrawRect requesting a pair without one draws
+    // the registered custom shape with the fill's fallback paint, otherwise the registered procedural fill in
+    // the built-in fallback shape, otherwise the built-in fallback of both.
+    std::vector<Diagnostic> register_shaped_fill(const VulkanShapedFill&);
+    std::vector<Diagnostic> unregister_shaped_fill(std::string_view shape, std::string_view fill);
     // The registered declaration, or no value for an unregistered identity.
     std::optional<ShaderParameters> procedural_fill_parameters(std::string_view shader) const;
     std::optional<ShaderParameters> custom_shape_parameters(std::string_view shader) const;
+    std::optional<VulkanShapedFillParameters> shaped_fill_parameters(std::string_view shape,
+                                                                     std::string_view fill) const;
     std::vector<Diagnostic> submit(const FrameInfo&, const UiDrawList&) override;
     void retire(std::uint64_t completed_frame) override;
     // Last successful submission; rejection leaves these counters unchanged.

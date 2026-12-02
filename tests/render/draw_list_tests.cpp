@@ -95,11 +95,20 @@ void invalid_lists() {
     check(has(kumihimo::validate(kumihimo::UiDrawList{{shaped}}), "shape_parameter_limit",
               "/commands/0/custom_shape/parameters"),
           "Custom shape parameters must be bounded");
+    shaped.custom_shape = kumihimo::CustomShape{"example.blob", {1.f}};
+    shaped.procedural = kumihimo::ProceduralFill{"example.wave", {kumihimo::ImageHandle{3}}, 0, .5f};
+    check(kumihimo::validate(kumihimo::UiDrawList{{shaped}}).empty(),
+          "A procedural fill, including its textures, may paint inside a custom shape");
+    shaped.procedural->parameters = {kumihimo::ImageHandle{}};
+    shaped.custom_shape->parameters = {kumihimo::ImageHandle{3}};
+    const auto shaped_errors = kumihimo::validate(kumihimo::UiDrawList{{shaped}});
+    check(shaped_errors.size() == 2 && has(shaped_errors, "invalid_handle", "/commands/0/procedural/parameters/0") &&
+              has(shaped_errors, "unsupported_combination", "/commands/0/custom_shape/parameters/0"),
+          "Each request of a shaped fill keeps its own located validation");
+    shaped.procedural->parameters.clear();
+    shaped.procedural->time_rate = 1;
     shaped.custom_shape = kumihimo::CustomShape{"example.blob"};
-    shaped.procedural = kumihimo::ProceduralFill{"example.wave"};
-    check(
-        has(kumihimo::validate(kumihimo::UiDrawList{{shaped}}), "unsupported_combination", "/commands/0/custom_shape"),
-        "Profile sdf-v1 must reject a custom shape combined with a procedural fill");
+    check(kumihimo::time_dependent(kumihimo::UiDrawList{{shaped}}), "A moving fill inside a static shape moves");
     shaped.procedural.reset();
     kumihimo::UiDrawList morphing{{shaped}};
     check(!kumihimo::time_dependent(morphing), "Static custom shapes must not request motion frames");

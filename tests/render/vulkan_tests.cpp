@@ -2640,7 +2640,7 @@ void custom_shape_fixtures(Host& host) {
                   "Gradient fallback must draw the declared gradient in the built-in shape");
         }
 
-        // Kind/count mismatches and procedural combinations reject the frame atomically.
+        // Kind/count mismatches reject the frame atomically.
         host.resize({32, 32});
         host.begin(gpu);
         const auto pending = gpu.pending_uploads();
@@ -2655,10 +2655,6 @@ void custom_shape_fixtures(Host& host) {
                   "/commands/0/custom_shape/parameters"),
               "Parameter count mismatch must reject");
         wrong.custom_shape->parameters = {2.f};
-        wrong.procedural = kumihimo::ProceduralFill{"test.solid", {blue}};
-        check(has(gpu.submit({frame, {32, 32}, 1}, {{wrong}}), "unsupported_combination", "/commands/0/custom_shape"),
-              "Custom shapes cannot be combined with procedural fills in sdf-v1");
-        wrong.procedural.reset();
         wrong.custom_shape->shader = "bad id";
         check(has(gpu.submit({frame, {32, 32}, 1}, {{wrong}}), "invalid_identifier", "/commands/0/custom_shape/shader"),
               "Draw-list validation must reject malformed identities");
@@ -2680,6 +2676,276 @@ void custom_shape_fixtures(Host& host) {
         check(gpu.submit({frame, {32, 32}, 1}, {{wrong}}).empty() && gpu.submission_stats().custom_shape_fallbacks == 1,
               "Unregistered shapes fall back after removal");
         host.finish("shape-unregistered.ppm");
+        gpu.retire(frame++);
+    }
+}
+// Shaped fills: one pass of a custom shape painted with a procedural fill. An ellipse distance painted with the
+// solid or texture fill must reproduce that fill in the built-in ellipse; a probe pair reports each source's own
+// inputs; without the pair each part falls back on its own.
+void shaped_fill_fixtures(Host& host) {
+    using namespace kumihimo;
+    using Kind = ProceduralValueKind;
+    const auto vertex = shader("primitive.vertex.spv"), fragment = shader("primitive.fragment.spv"),
+               image = shader("primitive.image.spv"), batch = shader("primitive.batch.spv");
+    const auto solid_pair = shader("shaped.ellipse-solid.spv"), texture_pair = shader("shaped.ellipse-texture.spv"),
+               probe_pair = shader("shaped.probe-probe.spv");
+    const auto solid = shader("procedural.solid.spv"), texture = shader("procedural.texture.spv"),
+               probe_shape = shader("shape.probe.spv"), ellipse = shader("shape.ellipse.spv");
+    const auto manifest = [](const std::string& pair, const char* part) {
+        return parameters(("shaped." + pair + "." + part + ".parameters.json").c_str());
+    };
+    const auto ellipse_kinds = parameters("shape.ellipse.parameters.json"),
+               probe_shape_kinds = parameters("shape.probe.parameters.json"),
+               solid_kinds = parameters("procedural.solid.parameters.json"),
+               texture_kinds = parameters("procedural.texture.parameters.json"),
+               probe_fill_kinds = parameters("procedural.probe.parameters.json");
+    check(manifest("ellipse-solid", "shape") == ellipse_kinds && manifest("ellipse-solid", "fill") == solid_kinds &&
+              manifest("ellipse-texture", "shape") == ellipse_kinds &&
+              manifest("ellipse-texture", "fill") == texture_kinds &&
+              manifest("probe-probe", "shape") == probe_shape_kinds &&
+              manifest("probe-probe", "fill") == probe_fill_kinds,
+          "Shaped fill manifests reflect each source's Parameters struct with its own profile");
+    const auto max_difference = [](const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
+        check(a.size() == b.size(), "Shaped fill comparison sizes differ");
+        int result = 0;
+        for (std::size_t i = 0; i < a.size(); ++i) result = std::max(result, std::abs(int(a[i]) - int(b[i])));
+        return result;
+    };
+    const Color blue{.1f, .4f, .8f, 1}, translucent{.2f, .6f, .4f, .75f}, red{1, 0, 0, 1}, white{1, 1, 1, 1};
+    // The built-in version runs the fill in the built-in ellipse; the shaped version declares a plain rectangle as
+    // the shape's fallback and a red fallback paint, so drawing either fallback would fail the comparison.
+    const auto solid_fill = [&](DrawRect rect, Color color, float opacity) {
+        rect.color = red;
+        rect.shape = FillShape::ellipse;
+        rect.procedural = ProceduralFill{"test.solid", {color}, 0, opacity};
+        return rect;
+    };
+    const auto texture_fill = [&](DrawRect rect, std::uint64_t handle) {
+        rect.color = red;
+        rect.shape = FillShape::ellipse;
+        rect.procedural =
+            ProceduralFill{"test.texture", {ImageHandle{handle}, white, ImageHandle{handle}, 0.f, Point{1, 1}, 0.f}};
+        return rect;
+    };
+    const auto shaped = [](DrawRect rect) {
+        rect.shape = FillShape::rectangle;
+        rect.custom_shape = CustomShape{"test.ellipse"};
+        return rect;
+    };
+    const std::vector<DrawRect> fills{
+        solid_fill({{{2.137f, 2.137f}, {12.71f, 8.71f}}}, translucent, 1),
+        solid_fill({{{17.137f, 2.137f}, {12.71f, 8.71f}}, {}, 0, {}, FillShape::rectangle, true}, blue, .6f),
+        texture_fill({{{2.5f, 12.25f}, {11.5f, 7.75f}}, {}, 0, {}, FillShape::rectangle, true}, 1),
+        texture_fill({{{17.25f, 12.5f}, {11.5f, 7.25f}}}, 2)};
+    UiDrawList builtin_list{{DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}}}};
+    UiDrawList shaped_list = builtin_list;
+    const auto both = [&](const DrawCommand& command) {
+        builtin_list.commands.push_back(command);
+        shaped_list.commands.push_back(command);
+    };
+    const auto add = [&](const DrawRect& rect) {
+        builtin_list.commands.push_back(rect);
+        shaped_list.commands.push_back(shaped(rect));
+    };
+    for (const auto& rect : fills) add(rect);
+    // Clipped/transformed coverage, and a group.
+    both(PushClip{{{1.125f, 16.125f}, {29.75f, 14.75f}}});
+    both(PushTransform{{0, 1, -1, .25f, 28.137f, 19.137f}});
+    add(solid_fill({{{0, 0}, {9.71f, 6.71f}}, {}, 0, {}, FillShape::rectangle, true}, translucent, 1));
+    both(PopTransform{});
+    both(PopClip{});
+    both(PushLayer{.6f});
+    add(texture_fill({{{4.5f, 22.25f}, {10.25f, 7.5f}}, {}, 0, {}, FillShape::rectangle, true}, 1));
+    both(PopLayer{});
+    const std::uint64_t shaped_count = fills.size() + 2;
+
+    for (bool batched : {false, true}) {
+        VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB,
+                              vertex,        fragment,    image,     8};
+        if (batched) context.batch_vertex_spirv = batch;
+        VulkanRenderer gpu(context);
+        const char* path = batched ? "batch" : "reference";
+        // Registration failures are diagnostics and register nothing.
+        const auto pair_of = [](std::string_view shape, std::string_view fill, std::span<const std::uint32_t> words,
+                                ShaderParameters shape_kinds, ShaderParameters fill_kinds) {
+            return VulkanShapedFill{shape, fill, words, std::move(shape_kinds), std::move(fill_kinds)};
+        };
+        const auto empty = gpu.register_shaped_fill(pair_of("", "bad id", solid_pair, ellipse_kinds, solid_kinds));
+        check(has(empty, "invalid_identifier", "/shape") && has(empty, "invalid_identifier", "/fill"),
+              "Shaped fill identities follow the shape and fill identity rules");
+        check(has(gpu.register_shaped_fill(pair_of("test.ellipse", "test.solid", ellipse, ellipse_kinds, solid_kinds)),
+                  "shaped_fill_abi", "/fragment_spirv"),
+              "Custom shape artifacts lack fragment shapedFillMain");
+        check(has(gpu.register_shaped_fill(pair_of("test.ellipse", "test.solid", solid, ellipse_kinds, solid_kinds)),
+                  "shaped_fill_abi", "/fragment_spirv"),
+              "Procedural fill artifacts lack fragment shapedFillMain");
+        const std::array<std::uint32_t, 5> garbage{1, 2, 3, 4, 5};
+        check(has(gpu.register_shaped_fill(pair_of("test.ellipse", "test.solid", garbage, ellipse_kinds, solid_kinds)),
+                  "invalid_shader", "/fragment_spirv"),
+              "Non-SPIR-V words must be rejected");
+        const auto swapped =
+            gpu.register_shaped_fill(pair_of("test.ellipse", "test.solid", solid_pair, solid_kinds, ellipse_kinds));
+        check(has(swapped, "shaped_fill_abi", "/shape_declaration/profile") &&
+                  has(swapped, "shaped_fill_abi", "/fill_declaration/profile"),
+              "Each declaration must have its part's profile");
+        auto unknown = solid_kinds;
+        unknown.parameters[0].kind = static_cast<Kind>(255);
+        check(has(gpu.register_shaped_fill(pair_of("test.ellipse", "test.solid", solid_pair, ellipse_kinds, unknown)),
+                  "unknown_value", "/fill_declaration/parameters/0/kind"),
+              "Declarations are validated under their own paths");
+        const auto untextured =
+            gpu.register_shaped_fill(pair_of("test.ellipse", "test.texture", texture_pair, ellipse_kinds, solid_kinds));
+        check(has(untextured, "shaped_fill_abi", "/fragment_spirv") &&
+                  untextured.front().message == "Profile fill-v1 does not permit image or sampler access.",
+              "A sampling pair registered with a fill-v1 declaration must be rejected");
+        check(!gpu.shaped_fill_parameters("test.ellipse", "test.solid") &&
+                  has(gpu.unregister_shaped_fill("test.ellipse", "test.solid"), "unknown_shader", "/shape"),
+              "Rejected registrations register nothing");
+        // The pairs need neither part registered on its own; the built-in comparison needs the fills.
+        check(gpu.register_shaped_fill(pair_of("test.ellipse", "test.solid", solid_pair, ellipse_kinds, solid_kinds))
+                      .empty() &&
+                  gpu.register_shaped_fill(
+                         pair_of("test.ellipse", "test.texture", texture_pair, ellipse_kinds, texture_kinds))
+                      .empty() &&
+                  gpu.register_shaped_fill(
+                         pair_of("test.probe", "test.probe", probe_pair, probe_shape_kinds, probe_fill_kinds))
+                      .empty(),
+              "Shaped fill registration");
+        check(gpu.register_procedural_fill({"test.solid", solid, solid_kinds}).empty() &&
+                  gpu.register_procedural_fill({"test.texture", texture, texture_kinds}).empty() &&
+                  gpu.register_custom_shape({"test.probe", probe_shape, probe_shape_kinds}).empty(),
+              "Part registration");
+        check(gpu.shaped_fill_parameters("test.ellipse", "test.texture") ==
+                      VulkanShapedFillParameters{ellipse_kinds, texture_kinds} &&
+                  !gpu.shaped_fill_parameters("test.texture", "test.ellipse") &&
+                  !gpu.custom_shape_parameters("test.ellipse"),
+              "Shaped fills have their own identity space keyed by the ordered pair");
+        check(gpu.bind_image({1}, host.texture.view, host.sampler).empty() &&
+                  gpu.bind_image({2}, host.premultiplied.view, host.sampler, ImageAlpha::premultiplied).empty(),
+              "Shaped fill image binding failed");
+
+        std::uint64_t frame = 1;
+        for (float scale : {1.0f, 1.25f, 1.5f, 2.0f}) {
+            const auto extent = *capture_extent({32, 32}, scale).value;
+            host.resize({extent.width, extent.height});
+            const auto render = [&](const UiDrawList& list, const std::string& name) {
+                host.begin(gpu);
+                const auto diagnostics = gpu.submit({frame, {32, 32}, scale}, list);
+                check(diagnostics.empty(), ("Shaped fill scene rejected: " + name).c_str());
+                auto pixels = host.finish(
+                    ("shaped-fill-" + name + "-" + path + "-" + std::to_string(extent.width) + ".ppm").c_str());
+                gpu.retire(frame++);
+                return pixels;
+            };
+            const auto expected = render(builtin_list, "builtin");
+            const auto actual = render(shaped_list, "shaped");
+            const auto stats = gpu.submission_stats();
+            check(stats.shaped_fills == shaped_count && stats.custom_shapes == shaped_count &&
+                      stats.procedural_fills == shaped_count && stats.custom_shape_fallbacks == 0 &&
+                      stats.procedural_fallbacks == 0 && stats.layers == 1,
+                  "Registered shaped fills must execute both requests without fallback");
+            check(max_difference(actual, expected) <= 1,
+                  "Shaped fills must reproduce the fill in the built-in shape under clips, transforms and layers");
+
+            // ABI probe over opaque black. Coverage: x < 5.5 + shape time 2.25 and y < size.y * 0.5, and nothing
+            // unless the shape receives this device scale. Paint: ((x + 1) / 16, y / 8, fill time .375) at alpha
+            // .75 * opacity .8. Swapped times or parameters move the edge or change the color.
+            DrawRect probed{{{4, 4}, {16, 8}}, red};
+            probed.custom_shape = CustomShape{"test.probe", {5.5f, Point{scale, .5f}}, 2.25f};
+            probed.procedural = ProceduralFill{"test.probe", {Point{1, 0}, .75f}, 2.375f, .8f};
+            const auto probe_pixels = render({{DrawRect{{{0, 0}, {32, 32}}, {0, 0, 0, 1}}, probed}}, "probe");
+            for (const float x : {1.f, 6.f, 7.f, 9.f, 14.f})
+                for (const float y : {1.f, 2.5f, 5.5f, 7.f}) {
+                    const auto px = unsigned(std::floor((4 + x + .25) * scale)),
+                               py = unsigned(std::floor((4 + y + .25) * scale));
+                    const double lx = (px + .5) / scale - 4, ly = (py + .5) / scale - 4;
+                    std::array<int, 4> want{0, 0, 0, 255};
+                    if (lx < 7.75 && ly < 4) {
+                        const double alpha = .75 * .8, channels[3]{(lx + 1) / 16, ly / 8, .375};
+                        for (int c = 0; c < 3; ++c) want[c] = int(std::lround(srgb_encode(channels[c] * alpha) * 255));
+                    }
+                    pixel(probe_pixels, extent.width, px, py, want, "Shaped fill ABI probe mismatch");
+                }
+        }
+
+        // Without the pair each part falls back on its own: a registered shape paints the fill's fallback, a
+        // registered fill paints inside the built-in fallback shape, and otherwise both fall back.
+        host.resize({32, 32});
+        const auto frame_of = [&](const UiDrawList& list, const char* name) {
+            host.begin(gpu);
+            check(gpu.submit({frame, {32, 32}, 1}, list).empty(), name);
+            auto pixels = host.finish((std::string("shaped-fill-") + name + "-" + path + ".ppm").c_str());
+            gpu.retire(frame++);
+            return pixels;
+        };
+        DrawRect partial{{{4, 4}, {16, 8}}, translucent, 3, {}, FillShape::ellipse, true};
+        partial.custom_shape = CustomShape{"test.probe", {5.5f, Point{1, .5f}}};
+        const auto shape_only = frame_of({{partial}}, "shape-only");
+        partial.procedural = ProceduralFill{"test.solid", {blue}};
+        const auto shape_fallback = frame_of({{partial}}, "shape-fallback");
+        auto stats = gpu.submission_stats();
+        check(stats.custom_shapes == 1 && stats.procedural_fallbacks == 1 && stats.shaped_fills == 0 &&
+                  stats.procedural_fills == 0 && max_difference(shape_fallback, shape_only) == 0,
+              "A registered shape without the pair must paint the fill's declared fallback");
+        partial.custom_shape->shader = "test.missing";
+        auto fill_only = partial;
+        fill_only.custom_shape.reset();
+        const auto fill_expected = frame_of({{fill_only}}, "fill-only");
+        const auto fill_fallback = frame_of({{partial}}, "fill-fallback");
+        stats = gpu.submission_stats();
+        check(stats.procedural_fills == 1 && stats.custom_shape_fallbacks == 1 && stats.custom_shapes == 0 &&
+                  max_difference(fill_fallback, fill_expected) == 0,
+              "A registered fill without the pair must paint inside the built-in fallback shape");
+        partial.procedural->shader = "test.missing";
+        auto plain = partial;
+        plain.procedural.reset();
+        plain.custom_shape.reset();
+        const auto plain_expected = frame_of({{plain}}, "plain");
+        check(max_difference(frame_of({{partial}}, "both-fallback"), plain_expected) == 0 &&
+                  gpu.submission_stats().procedural_fallbacks == 1 &&
+                  gpu.submission_stats().custom_shape_fallbacks == 1,
+              "Without the pair or either part both requests must fall back");
+
+        // Each request's parameters must match its declaration in the pair, before recording.
+        host.begin(gpu);
+        const auto pending = gpu.pending_uploads();
+        DrawRect wrong{{{0, 0}, {8, 8}}, red};
+        wrong.custom_shape = CustomShape{"test.ellipse", {1.f}};
+        wrong.procedural = ProceduralFill{"test.solid", {blue}};
+        check(has(gpu.submit({frame, {32, 32}, 1}, {{wrong}}), "shape_parameter_mismatch",
+                  "/commands/0/custom_shape/parameters") &&
+                  gpu.pending_uploads() == pending,
+              "A shape parameter count mismatch must reject without uploads");
+        wrong.custom_shape->parameters.clear();
+        wrong.procedural->parameters = {1.f};
+        const auto kind_errors = gpu.submit({frame, {32, 32}, 1}, {{wrong}});
+        check(has(kind_errors, "procedural_parameter_mismatch", "/commands/0/procedural/parameters/0") &&
+                  kind_errors.front().message == "Parameter color takes a color.",
+              "A fill parameter kind mismatch must name the declared parameter");
+        auto unbound = texture_fill(shaped(DrawRect{{{0, 0}, {8, 8}}}), 3);
+        unbound.shape = FillShape::rectangle;
+        check(
+            has(gpu.submit({frame, {32, 32}, 1}, {{unbound}}), "invalid_handle", "/commands/0/procedural/parameters/0"),
+            "A shaped fill's textures must be bound");
+        // Adjacent requests of one pair batch; an in-flight pair cannot be replaced or unregistered.
+        wrong.procedural->parameters = {blue};
+        check(gpu.submit({frame, {32, 32}, 1}, {{wrong, wrong, wrong}}).empty(), "Shaped fill batch rejected");
+        check(gpu.submission_stats().draw_calls == (batched ? 1u : 3u),
+              "Adjacent shaped fills of one pair must batch like other fills");
+        host.finish("shaped-fill-retire.ppm");
+        const auto again = pair_of("test.ellipse", "test.solid", solid_pair, ellipse_kinds, solid_kinds);
+        check(has(gpu.register_shaped_fill(again), "resource_in_use", "/shape") &&
+                  has(gpu.unregister_shaped_fill("test.ellipse", "test.solid"), "resource_in_use", "/shape"),
+              "In-flight shaped fills must not be replaced or unregistered");
+        gpu.retire(frame++);
+        check(gpu.register_shaped_fill(again).empty() &&
+                  gpu.unregister_shaped_fill("test.ellipse", "test.solid").empty(),
+              "Retired shaped fills may be replaced and unregistered");
+        host.begin(gpu);
+        check(gpu.submit({frame, {32, 32}, 1}, {{wrong}}).empty() && gpu.submission_stats().shaped_fills == 0 &&
+                  gpu.submission_stats().procedural_fills == 1 && gpu.submission_stats().custom_shape_fallbacks == 1,
+              "After removal the registered fill paints inside the fallback shape");
+        host.finish("shaped-fill-unregistered.ppm");
         gpu.retire(frame++);
     }
 }
@@ -3224,6 +3490,7 @@ int main(int argc, char** argv) {
                 procedural_fixtures(host);
                 texture_fill_fixtures(host);
                 custom_shape_fixtures(host);
+                shaped_fill_fixtures(host);
                 layer_fixtures(host);
                 external_texture_fixtures(host);
 #ifdef KUMIHIMO_REAL_GLYPH_FIXTURES

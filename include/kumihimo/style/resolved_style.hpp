@@ -133,9 +133,9 @@ struct ResolvedStyle {
     // remain the fallback a backend draws when it lacks the shader. Not inherited.
     std::optional<ProceduralFill> background_procedural;
     // Requests a backend-registered signed-distance shape for the background; background_shape and
-    // corner_radius remain the fallback a backend draws when it lacks the shader. Cannot be combined
-    // with background_procedural. Borders, shadows, outlines, layout and input stay rectangular.
-    // Not inherited.
+    // corner_radius remain the fallback a backend draws when it lacks the shader. With
+    // background_procedural, the fill paints inside it. Borders, shadows, outlines, layout and input
+    // stay rectangular. Not inherited.
     std::optional<CustomShape> background_custom_shape;
     // How a presentation eases this node's paint-only fields toward it; consumed by StyleTransitions,
     // never by layout or paint. Not inherited.

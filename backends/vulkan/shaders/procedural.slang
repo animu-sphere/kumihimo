@@ -8,7 +8,9 @@
 // Coordinates: `position` is the pixel center in the fill box's local logical units, [0, size),
 // before the current transform; ellipse/antialiased fills sample with the built-in 4x4 coverage.
 // Colors: return linear-light RGB with straight alpha; results are clamped to [0, 1], then alpha is
-// multiplied by coverage and ProceduralFill::opacity and blended source-over like solid fills.
+// multiplied by coverage and ProceduralFill::opacity and blended source-over like solid fills. A shaped
+// fill (shaped_fill.slang) takes its coverage from a custom shape instead.
+#pragma once
 #include "parameters.slang"
 
 struct ProceduralInput {
@@ -61,21 +63,29 @@ struct ProceduralTexture {
     }
 };
 
-float4 proceduralFragment<F : IProceduralFill>(VertexOutput vertex) {
-    float coverage = fillCoverage(vertex);
+// Fill F at the local pixel center `position`, its alpha scaled by `coverage` and the opacity. Slots
+// widths.xy hold the parameter base and count, widths.z the time and widths.w the opacity.
+float4 proceduralShade<F : IProceduralFill>(VertexOutput vertex, float2 position, float coverage) {
     ProceduralInput input;
-    input.position = vertex.local;
+    input.position = position;
     input.size = vertex.rect.zw;
     input.deviceScale = vertex.transform0.w;
     input.time = vertex.widths.z;
-    // Slots widths.xy hold the parameter base and count.
     let parameters = kumihimoLoadParameters<F.Parameters>(uint(vertex.widths.x), uint(vertex.widths.y));
     float4 color = saturate(F.shade(input, parameters));
     return float4(color.rgb, color.a * coverage * vertex.widths.w);
 }
 
+float4 proceduralFragment<F : IProceduralFill>(VertexOutput vertex) {
+    float coverage = fillCoverage(vertex);
+    return proceduralShade<F>(vertex, vertex.local, coverage);
+}
+
+// shaped_fill.slang defines this macro first, so that it names the fill type instead.
+#ifndef KUMIHIMO_PROCEDURAL_FILL
 #define KUMIHIMO_PROCEDURAL_FILL(FILL)                                                                  \
     KUMIHIMO_PARAMETER_DECLARATION(FILL.Parameters)                                                     \
     [shader("fragment")] float4 proceduralMain(VertexOutput input) : SV_Target {                       \
         return proceduralFragment<FILL>(input);                                                        \
     }
+#endif

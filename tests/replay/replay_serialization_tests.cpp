@@ -597,6 +597,13 @@ void custom_shape_styles_round_trip() {
         check(!rejected &&
                   has(rejected.diagnostics, "invalid_identifier", "/steps/0/styles/0/background_custom_shape/shader"),
               "Replay must validate custom shape identities");
+        auto shaped = source;
+        for (auto* styles : {&shaped.styles, &std::get<kumihimo::ReplayReload>(shaped.steps.back()).styles})
+            (*styles)[0].background_procedural = kumihimo::ProceduralFill{"example.wave", {kumihimo::Point{3, 4}}, 2};
+        const auto shaped_json = save(shaped);
+        check(load(shaped_json) == shaped && save(load(shaped_json)) == shaped_json &&
+                  kumihimo::compare_replay(play(shaped), play(load(shaped_json))).empty(),
+              "A procedural fill inside a custom shape must round-trip both requests");
     }
     check(save(recording()).find("\"background_custom_shape\"") == std::string::npos,
           "Absent custom shapes must preserve legacy Replay bytes");
