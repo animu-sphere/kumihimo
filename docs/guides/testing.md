@@ -125,6 +125,8 @@ The [latest-UI GPU procedure](development.md#latest-ui-gpu-regression) owns the 
 
 Performance follows correctness and a representative application bottleneck. Report workload, changed work versus total size, build/hardware/backend/fonts, warmup/samples and timing noise; separate deterministic counters from timing. Optimization must retain reference output, not merely improve a benchmark.
 
+The [Performance Benchmark Suite](development.md#performance-benchmark-suite) measures the Inspector's window-free workloads. `inspector_hierarchy_benchmark` exercises all workloads twice in CTest so fixture failures or inconsistent counters fail the check. Timing is recorded for comparison across controlled local runs.
+
 ### Look and effect verification
 
 For [Look extensions](../proposals/look.md), select the owners of the changed guarantees and one representative consumer:

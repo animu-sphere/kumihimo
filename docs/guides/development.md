@@ -511,6 +511,34 @@ When a backend, native host, real-font fixture, or package/export consumer lands
 
 Each example should prove one boundary and identify placeholder behavior. Scheduled examples/features belong in current or backlog, rather than a second proposed directory list here. Follow [testing](testing.md) for verification and [documentation checks](testing.md#documentation-verification) for docs-only changes.
 
+## Performance Benchmark Suite
+
+Build the [Hierarchy / Inspector application](inspector-hierarchy.md) in Release and run its window-free benchmark mode. The mode uses the ordinary Inspector host and its fixed-cell placeholder text service.
+
+```powershell
+cmake --build build --config Release --target kumihimo_inspector_hierarchy
+$benchmark = '.\build\Release\kumihimo_inspector_hierarchy.exe'
+& $benchmark --benchmark --list
+$processor = (Get-ItemPropertyValue 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0' ProcessorNameString).Trim()
+$revision = git rev-parse --short HEAD
+& $benchmark --benchmark all --machine $processor --revision $revision > build\benchmark.json
+```
+
+Pass a workload name in place of `all` to repeat just that case. Defaults are three warmups and 20 recorded samples per workload. `--warmup` accepts 0–1000 and `--samples` accepts 1–1000. `--machine` and `--revision` are optional UTF-8 labels. For a dirty checkout, label the revision with the local changes as well.
+
+| Workload | Timed operation |
+| --- | --- |
+| `launch` | Construct a fresh 17-item Inspector through publication of its first view. |
+| `name-edit`, `name-edit-128` | Commit a single text input through the normal keyboard and command path with the Cube name already focused and selected. The scenes have 17 and 128 items, respectively. |
+| `narrow-resize` | Resize the default Inspector to 492 × 384 logical units and publish the resulting view. |
+| `layout` | Run full-tree layout on the initial Inspector's resolved styles and scroll offsets. |
+| `replay` | Play the existing `edit-name` recording in memory, from the launch view through the renamed, focused Sphere. |
+| `cpu-render` | Capture the initial paint list with the scalar CPU renderer at scale 1, using synthetic glyph rasterization and a fresh glyph cache. The timed capture includes glyph atlas preparation and target allocation. |
+
+Each sample prepares its starting state outside the timed interval. The benchmark checks the published name, focus, history and resized geometry. It compares layout and Replay results with the reference fixtures and checks repeated CPU pixels. The versioned JSON report writes deterministic workload counters separately from wall-clock times. `timing_ns` contains samples in collection order, minimum, median, nearest-rank p95 and maximum. The process publishes a report after all selected checks succeed and returns a nonzero status on invalid arguments or a failed workload.
+
+For before/after measurements, keep the compiler, build configuration, machine, warmup, sample count and workload inputs fixed. Use the counters to identify workload changes, such as an edited item against a larger document tree, and compare repeated runs when shifts are close to the observed timing spread. The suite measures in-process host and core work plus scalar CPU capture. Its reporting excludes native presentation, GPU execution, real-font shaping, file IO and process startup.
+
 ## Documentation checks
 
 From the repository root:

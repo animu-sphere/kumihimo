@@ -18,8 +18,13 @@ add_executable(kumihimo_external_texture examples/external-texture/main.cpp)
 target_link_libraries(kumihimo_external_texture PRIVATE kumihimo::core)
 add_executable(kumihimo_grid_inspector examples/grid-inspector/main.cpp)
 target_link_libraries(kumihimo_grid_inspector PRIVATE kumihimo::core)
-add_executable(kumihimo_inspector_hierarchy examples/inspector-hierarchy/main.cpp)
+add_executable(kumihimo_inspector_hierarchy
+    examples/inspector-hierarchy/main.cpp examples/inspector-hierarchy/benchmark.cpp)
 target_link_libraries(kumihimo_inspector_hierarchy PRIVATE kumihimo::core kumihimo::snapshot)
+target_compile_definitions(kumihimo_inspector_hierarchy PRIVATE
+    KUMIHIMO_BENCHMARK_CONFIG="$<CONFIG>"
+    KUMIHIMO_BENCHMARK_COMPILER="${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}"
+    KUMIHIMO_BENCHMARK_SYSTEM="${CMAKE_SYSTEM_NAME}")
 # The single-file reference application exceeds the default COFF section count in MSVC Debug builds.
 if(MSVC)
     target_compile_options(kumihimo_inspector_hierarchy PRIVATE /bigobj)

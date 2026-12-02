@@ -1,5 +1,7 @@
-# The inspector suite: the Inspector's window-free smoke cases, snapshot,
-# capabilities, semantic-diff and invoke exports.
+# The inspector suite: window-free smoke cases, benchmark checks and observation exports.
+kumihimo_add_check(inspector_hierarchy_benchmark kumihimo_inspector_hierarchy smoke inspector
+    --benchmark all --warmup 0 --samples 2)
+
 # One process per window-free smoke case. inspector_hierarchy_smoke_cases fails when this list and the
 # Inspector's case table disagree, so no case can drop out of CTest unnoticed.
 set(KUMIHIMO_INSPECTOR_SMOKE_CASES transition sections items-grid help notes placement toolbar menu-bar scale position
