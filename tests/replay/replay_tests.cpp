@@ -1,5 +1,6 @@
 #include <kumihimo/replay/replay.hpp>
 #include "../check.hpp"
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -894,6 +895,51 @@ std::vector<kumihimo::DrawRect> rects(const kumihimo::ReplayGeneration& generati
     return result;
 }
 
+void geometry_animation_moves_the_input_snapshot() {
+    using namespace kumihimo;
+    auto source = recording();
+    source.environment.animation = ReplayAnimation::clock;
+    source.document.root.children[0].properties["focusable"] = true;
+    source.styles[0].padding = {};
+    source.styles[0].direction = FlexDirection::row;
+    source.styles[0].gap = 0;
+    source.styles[0].overflow = Overflow::clip;
+    for (auto index : {1, 3}) {
+        source.styles[index].width = Dimension::points(40);
+        source.styles[index].height = Dimension::points(24);
+        source.styles[index].padding = {};
+    }
+    source.styles[1].transition = Transition{{.width = true, .transform = true}, 1, Easing::linear};
+    auto targets = source.styles;
+    targets[1].width = Dimension::points(80);
+    targets[1].transform = {{120, 0}, {2, 1}};
+    source.steps = {
+        ReplayReload{source.document, targets},     ReplayTick{500ms}, InputEvent{1us, PointerDown{{1}, {110, 12}}},
+        InputEvent{2us, PointerUp{{1}, {110, 12}}}, ReplayTick{1s},    InputEvent{3us, PointerDown{{1}, {201, 12}}},
+        InputEvent{4us, PointerUp{{1}, {201, 12}}}};
+    const auto animated = play(source);
+    const auto& first = animated.generations[0];
+    const auto& halfway = animated.generations[2];
+    const auto& end = animated.generations[3];
+    check(first.boxes == animated.generations[1].boxes && halfway.boxes[1].border_box == Rect{{60, 0}, {90, 24}} &&
+              halfway.boxes[3].border_box.origin.x == 60 && end.boxes[1].border_box == Rect{{120, 0}, {160, 24}},
+          "The sampled size lays out siblings while the transform only maps the presented subtree");
+    check(halfway.boxes[2].border_box.origin.x >= 60 && halfway.boxes[2].clip == Rect{{0, 0}, {200, 120}},
+          "The label inherits the transform and keeps its root clip");
+    check(rects(halfway)[1].rect == Rect{{0, 0}, {60, 24}} &&
+              std::find(halfway.paint.commands.begin(), halfway.paint.commands.end(),
+                        DrawCommand{PushTransform{{1.5f, 0, 0, 1, 60, 0}}}) != halfway.paint.commands.end(),
+          "The replay paint uses sampled allocation and the same mapping as observed bounds");
+    check(animated.actions.size() == 1 && animated.actions.front().action == "start-game" &&
+              animated.actions.front().generation == 2 && play(source) == animated,
+          "The midpoint receives the click, the clipped part falls through and the run repeats");
+    source.environment.animation = ReplayAnimation::fixed;
+    const auto fixed = play(source);
+    check(fixed.generations[1].boxes == end.boxes && fixed.actions.size() == 1 &&
+              fixed.actions.front().action == "quit-game",
+          "Fixed playback presents the target at reload and routes the same click against it");
+}
+
 // The root requests a moving procedural fill; Start eases its background over 100 ms when a reload recolors it.
 // Steps: 0 tick 50 ms, 1 reload recoloring Start, 2 tick 100 ms, 3 tick 150 ms, 4 Activate on focused Start.
 kumihimo::ReplayRecording animated(kumihimo::ReplayAnimation animation) {
@@ -1001,6 +1047,7 @@ int main() {
         compatible_pointer_policy_replays_replacements();
         scale_and_time_settle_without_changing_logical_interaction();
         animation_clock_paints_recorded_time();
+        geometry_animation_moves_the_input_snapshot();
         scroll_steps_relayout_before_clicks();
         logical_commands_match_clicks_and_semantics();
         reveal_policy_scrolls_focus_into_view();

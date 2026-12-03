@@ -22,8 +22,21 @@ double cubic(double t, double x1, double y1, double x2, double y2) {
     return bezier((low + high) / 2, y1, y2);
 }
 
-float mix(float a, float b, double t) { return static_cast<float>(a + (double(b) - a) * t); }
+float mix(float a, float b, double t) { return static_cast<float>(std::lerp(double(a), double(b), t)); }
 Point mix(Point a, Point b, double t) { return {mix(a.x, b.x, t), mix(a.y, b.y, t)}; }
+Edges mix(Edges a, Edges b, double t) {
+    return {mix(a.top, b.top, t), mix(a.right, b.right, t), mix(a.bottom, b.bottom, t), mix(a.left, b.left, t)};
+}
+Dimension mix(Dimension a, Dimension b, double t) { return Dimension::points(mix(a.value, b.value, t)); }
+std::optional<float> mix(std::optional<float> a, std::optional<float> b, double t) { return mix(*a, *b, t); }
+BoxTransform mix(BoxTransform a, BoxTransform b, double t) {
+    return {mix(a.translation, b.translation, t), mix(a.scale, b.scale, t)};
+}
+template<class T> bool interpolates(const T&, const T&) { return true; }
+bool interpolates(Dimension a, Dimension b) {
+    return a.kind == Dimension::Kind::points && b.kind == Dimension::Kind::points;
+}
+bool interpolates(std::optional<float> a, std::optional<float> b) { return a && b; }
 float unit(double value) { return static_cast<float>(std::clamp(value, 0.0, 1.0)); }
 // Premultiplied interpolation of sRGB-encoded components, so a fade from transparent keeps the
 // target hue instead of passing through the transparent color's black.
@@ -69,6 +82,16 @@ template<class F> void each_property(const TransitionProperties& p, F&& f) {
     f(4, p.corner_radius, &ResolvedStyle::corner_radius);
     f(5, p.box_shadow, &ResolvedStyle::box_shadow);
     f(6, p.outline, &ResolvedStyle::outline);
+    f(7, p.width, &ResolvedStyle::width);
+    f(8, p.height, &ResolvedStyle::height);
+    f(9, p.margin, &ResolvedStyle::margin);
+    f(10, p.padding, &ResolvedStyle::padding);
+    f(11, p.gap, &ResolvedStyle::gap);
+    f(12, p.left, &ResolvedStyle::left);
+    f(13, p.top, &ResolvedStyle::top);
+    f(14, p.right, &ResolvedStyle::right);
+    f(15, p.bottom, &ResolvedStyle::bottom);
+    f(16, p.transform, &ResolvedStyle::transform);
 }
 
 } // namespace
@@ -129,9 +152,11 @@ std::vector<Diagnostic> StyleTransitions::update(const UiTree& tree, std::span<c
         bool tracked = false;
         each_property(transition ? transition->properties : TransitionProperties{},
                       [&](std::size_t p, bool named, auto field) {
-                          if (!named) return;
+                          if (!named || transition->duration <= 0) return;
                           if (!(old_target.*field == target.*field)) {
-                              if (transition->duration <= 0 || old_shown.*field == target.*field) return;
+                              if (now + transition->duration <= now || old_shown.*field == target.*field ||
+                                  !interpolates(old_shown.*field, target.*field))
+                                  return;
                               next.from.*field = old_shown.*field;
                               // A group keeps fading as a group while opacity eases away from its layer.
                               if (p == 0) next.from.composition = old_shown.composition;
@@ -164,9 +189,8 @@ std::vector<ResolvedStyle> StyleTransitions::present(double now) const {
         auto& shown = result[i];
         each_property(TransitionProperties::all(), [&](std::size_t p, bool, auto field) {
             const auto& track = node.tracks[p];
-            if (!track) return;
+            if (!track || now >= track->start + track->duration) return;
             const double linear = (now - track->start) / track->duration;
-            if (linear >= 1) return;
             shown.*field = mix(node.from.*field, targets_[i].*field, ease(track->easing, linear));
             if (p == 0 && node.from.composition == Composition::layer) shown.composition = Composition::layer;
         });
@@ -186,6 +210,15 @@ std::optional<double> StyleTransitions::settles_at() const {
 bool StyleTransitions::running(double now) const {
     const auto end = settles_at();
     return end && std::isfinite(now) && now < *end;
+}
+
+bool StyleTransitions::geometry_running(double now) const {
+    if (!std::isfinite(now)) return false;
+    for (const auto& node : nodes_)
+        if (node)
+            for (std::size_t i = paint_property_count; i < node->tracks.size(); ++i)
+                if (const auto& track = node->tracks[i]; track && now < track->start + track->duration) return true;
+    return false;
 }
 
 void StyleTransitions::settle() {

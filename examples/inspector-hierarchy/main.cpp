@@ -1129,6 +1129,11 @@ StyleSheet appearance(const State& state) {
          {StyleSelector::of_id("amount-fill"), {.corner_radius = 4.f}},
          {StyleSelector::of_id("amount-thumb"), {.corner_radius = 4.f}},
          {StyleSelector::of_id("shadows-track"), {.transition = toggle_motion}},
+         {StyleSelector::of_id("shadows-thumb"),
+          {.position = Position::absolute,
+           .left = state.item().shadows ? 17.f : 3.f,
+           .top = 3.f,
+           .transition = Transition{{.left = true}, .18f, Easing::ease_in_out}}},
          {StyleSelector::of_class("popup"),
           {.border = Edges{1, 1, 1, 1},
            .padding = Edges{8, 8, 8, 8},
@@ -1508,17 +1513,20 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
     // The property card is generated from the reflected schema. Only the Enabled caption is authored:
     // it carries a status mark beside its Label.
     std::map<std::string, ui::Element, std::less<>> captions;
-    captions.emplace("enabled",
-                     ui::Row({ui::Column({}, {.id = "enabled-indicator",
-                                              .style = {.width = Dimension::points(8),
-                                                        .height = Dimension::points(8),
-                                                        .background = item.enabled ? Color{.15f, .6f, .4f, 1}
-                                                                                   : Color{.55f, .6f, .68f, 1},
-                                                        .background_shape = FillShape::ellipse,
-                                                        .background_antialias = true,
-                                                        .transition = toggle_motion}}),
-                              ui::Label("Enabled", "enabled", {.id = "enabled-caption", .classes = {"muted"}})},
-                             {.style = {.align = Align::center, .gap = 4.f}}));
+    captions.emplace(
+        "enabled",
+        ui::Row({ui::Column(
+                     {}, {.id = "enabled-indicator",
+                          .style = {.width = Dimension::points(8),
+                                    .height = Dimension::points(8),
+                                    .background = item.enabled ? Color{.15f, .6f, .4f, 1} : Color{.55f, .6f, .68f, 1},
+                                    .background_shape = FillShape::ellipse,
+                                    .background_antialias = true,
+                                    .transition =
+                                        Transition{{.background = true, .transform = true}, .18f, Easing::ease_in_out},
+                                    .transform = item.enabled ? BoxTransform{} : BoxTransform{{1, 1}, {.75f, .75f}}}}),
+                 ui::Label("Enabled", "enabled", {.id = "enabled-caption", .classes = {"muted"}})},
+                {.style = {.align = Align::center, .gap = 4.f}}));
     const auto open = state.menu == OpenMenu::purpose    ? std::optional<std::string>("purpose")
                       : state.menu == OpenMenu::color    ? std::optional<std::string>("display-color")
                       : state.menu == OpenMenu::material ? std::optional<std::string>("material")
@@ -1784,6 +1792,11 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
 }
 using Offsets = std::map<std::string, Point, std::less<>>;
 struct View {
+    struct MotionFrame {
+        std::vector<ResolvedStyle> styles;
+        LayoutResult layout;
+        InspectionSnapshot inspection;
+    };
     CommandSnapshot commands;
     std::unique_ptr<UiTree> tree;
     std::vector<ResolvedStyle> styles;
@@ -1793,17 +1806,21 @@ struct View {
     std::vector<TextEditingPaint> editing; // Painted with `paint`; presentation repaints it with eased styles.
     StyleSheet sheet;
     std::vector<StyleDeclarations> overrides;
-    HitTestInput hit() const { return {tree.get(), styles, &layout}; }
-    SemanticInput semantic() const { return {tree.get(), styles, &layout}; }
+    std::optional<MotionFrame> motion;
+    const LayoutResult& presented_layout() const { return motion ? motion->layout : layout; }
+    const InspectionSnapshot& presented_inspection() const { return motion ? motion->inspection : inspection; }
+    HitTestInput hit() const { return {tree.get(), motion ? motion->styles : styles, &presented_layout()}; }
+    SemanticInput semantic() const { return {tree.get(), motion ? motion->styles : styles, &presented_layout()}; }
     const LayoutBox& box(std::string_view id) const {
         const auto node = tree->find(id);
-        const auto found = std::find_if(layout.boxes.begin(), layout.boxes.end(),
-                                        [&](const LayoutBox& box) { return node == box.node; });
-        require(found != layout.boxes.end(), "Inspector control has no layout");
+        const auto& boxes = presented_layout().boxes;
+        const auto found =
+            std::find_if(boxes.begin(), boxes.end(), [&](const LayoutBox& box) { return node == box.node; });
+        require(found != boxes.end(), "Inspector control has no layout");
         return *found;
     }
     Point center(std::string_view id) const {
-        const auto rect = box(id).border_box;
+        const auto rect = box(id).visual_bounds();
         return {rect.origin.x + rect.size.width / 2, rect.origin.y + rect.size.height / 2};
     }
     bool contains(NodeHandle owner, NodeHandle node) const {
@@ -1824,15 +1841,16 @@ struct View {
 // The focused text field's selection under its presented text and its caret above it, or, while a
 // composition is open, the preedit underlined with the caret at the preedit caret. Fields without
 // focus present no editing state.
-std::vector<TextEditingPaint> editing_paint(const View& view, std::span<const ResolvedStyle> styles, const State& state,
+std::vector<TextEditingPaint> editing_paint(const View& view, const LayoutResult& layout,
+                                            std::span<const ResolvedStyle> styles, const State& state,
                                             std::optional<NodeHandle> focused, TextShaper& text) {
     for (const auto field : all_text_fields) {
         if (!focused || focused != view.tree->find(info(field).id)) continue;
         const auto value = view.tree->find(std::string(info(field).id) + "-value");
         if (!value) return {};
-        const auto found = std::find_if(view.layout.boxes.begin(), view.layout.boxes.end(),
+        const auto found = std::find_if(layout.boxes.begin(), layout.boxes.end(),
                                         [&](const LayoutBox& box) { return box.node == *value; });
-        if (found == view.layout.boxes.end() || !found->visible) return {};
+        if (found == layout.boxes.end() || !found->visible) return {};
         const auto shown = take(display_text_edit(text_field(state, field)));
         auto carets =
             layout_text_carets(text, shown.text, styles[value->index].text, {found->content_box().size.width});
@@ -1864,7 +1882,7 @@ struct Visuals {
 Result<Visuals> prepare_visuals(const View& view, const InteractionState& state, const State& shown, TextShaper& text) {
     auto styles = resolve_styles({view.tree.get(), &view.sheet, state, view.overrides});
     if (!styles) return {std::nullopt, std::move(styles.diagnostics)};
-    auto editing = editing_paint(view, *styles.value, shown, state.focused, text);
+    auto editing = editing_paint(view, view.layout, *styles.value, shown, state.focused, text);
     auto paint = build_paint_list({view.tree.get(), *styles.value, &view.layout, &text, 0, editing});
     if (!paint) return {std::nullopt, std::move(paint.diagnostics)};
     auto inspection = capture_inspection({view.tree.get(), *styles.value, &view.layout, nullptr, state.focused});
@@ -2086,8 +2104,7 @@ public:
     }
     // Optional host resource preparation, before a command publishes its candidate.
     std::function<std::vector<Diagnostic>(const UiDrawList&)> prepare_paint;
-    // Host-clock presentation: the paint-only fields a style's transition names ease between accepted views.
-    // Layout, hit testing, focus, semantics, inspection and replay keep the accepted target styles.
+    // Host-clock presentation of the fields named by each accepted style.
     StyleTransitions transitions;
 
     explicit App(std::size_t extra_items = default_extra_items) : state(initial_state(extra_items)) { refresh(); }
@@ -2096,10 +2113,35 @@ public:
     // starts easing from the frame that first presents it.
     const UiDrawList& present(double now) {
         require(transitions.update(*view.tree, view.styles, now).empty(), "Accepted styles must be presentable");
+        const bool had_motion = view.motion.has_value();
+        view.motion.reset();
+        if (!transitions.geometry_running(now) && had_motion) (void)take(pointer.refresh(view.hit()));
         if (!transitions.running(now)) return view.paint;
-        const auto shown = transitions.present(now);
+        auto shown = transitions.present(now);
+        if (transitions.geometry_running(now)) {
+            std::vector<Point> requested(view.tree->size());
+            for (const auto& box : view.layout.boxes)
+                if (box.scroll) requested[box.node.index] = box.scroll->offset;
+            auto layout = compute_layout({view.tree.get(), shown, viewport, &text, requested});
+            if (!layout) return view.paint;
+            const HitTestInput hit{view.tree.get(), shown, &*layout.value};
+            auto next_pointer = pointer;
+            if (!next_pointer.refresh(hit)) return view.paint;
+            auto next_focus = focus;
+            auto focused = next_focus.refresh(hit);
+            if (!focused) return view.paint;
+            auto editing = editing_paint(view, *layout.value, shown, state, focused.value->focused, text);
+            auto paint = build_paint_list({view.tree.get(), shown, &*layout.value, &text, 0, editing});
+            auto inspection =
+                capture_inspection({view.tree.get(), shown, &*layout.value, nullptr, focused.value->focused});
+            if (!paint || !inspection) return view.paint;
+            view.motion = View::MotionFrame{std::move(shown), std::move(*layout.value), std::move(*inspection.value)};
+            pointer = std::move(next_pointer);
+            focus = std::move(next_focus);
+            presented = std::move(*paint.value);
+            return presented;
+        }
         auto paint = build_paint_list({view.tree.get(), shown, &view.layout, &text, 0, view.editing});
-        // A presentation that cannot paint falls back to the accepted frame rather than failing the host.
         if (!paint) return view.paint;
         presented = std::move(*paint.value);
         return presented;
@@ -3099,16 +3141,18 @@ public:
         refresh(true);
     }
     const SemanticNode& observed(std::string id) const {
-        const auto target = take(resolve_target(view.inspection, AuthorIdTarget{std::move(id)}));
-        const auto semantic = view.inspection.elements[target.index].semantic;
+        const auto& inspection = view.presented_inspection();
+        const auto target = take(resolve_target(inspection, AuthorIdTarget{std::move(id)}));
+        const auto semantic = inspection.elements[target.index].semantic;
         require(semantic.has_value(), "Inspector observation has no semantic entry");
-        return view.inspection.semantics.nodes[*semantic];
+        return inspection.semantics.nodes[*semantic];
     }
     std::string observed_name(std::string id) const { return observed(std::move(id)).name; }
     // Whether the displayed node `id` is presentation only, without a semantic entry.
     bool unobserved(std::string id) const {
-        const auto target = take(resolve_target(view.inspection, AuthorIdTarget{std::move(id)}));
-        return !view.inspection.elements[target.index].semantic.has_value();
+        const auto& inspection = view.presented_inspection();
+        const auto target = take(resolve_target(inspection, AuthorIdTarget{std::move(id)}));
+        return !inspection.elements[target.index].semantic.has_value();
     }
     // The text of the Text node `id`.
     std::string text_of(std::string_view id) const {
@@ -7979,18 +8023,46 @@ void transition_smoke() {
             "Selection fades its elevation in while stacking follows the accepted view at once");
     now += .2;
     app.present(now);
+    const auto dot_before = app.view.box("enabled-indicator").visual_bounds();
+    app.action("enabled");
+    const auto dot_target = app.view.box("enabled-indicator").visual_bounds();
+    app.present(now);
+    require(app.view.box("enabled-indicator").visual_bounds() == dot_before, "The dot starts at its previous bounds");
+    const auto& dot_frame = app.present(now + .09);
+    const auto dot_mid = app.view.box("enabled-indicator").visual_bounds();
+    require(dot_mid.size.width == (dot_before.size.width + dot_target.size.width) * .5f &&
+                app.view.box("enabled-indicator").border_box.size == Size{8, 8} &&
+                std::any_of(dot_frame.commands.begin(), dot_frame.commands.end(),
+                            [](const auto& command) { return std::holds_alternative<PushTransform>(command); }),
+            "The Enabled dot paints its intermediate transform with stable allocation");
+    now += .2;
+    app.present(now);
     // The switch track on the Display tab eases between its on and off fills with the slower toggle timing.
     app.action("sections-tab-display");
     now += .2;
     app.present(now);
     const auto on = style(app.view.styles, "shadows-track").background;
+    const auto thumb_on = app.view.box("shadows-thumb").visual_bounds();
     app.action("shadows");
     const auto off = style(app.view.styles, "shadows-track").background;
+    const auto thumb_off = app.view.box("shadows-thumb").visual_bounds();
     app.present(now);
     require(on != off && app.animating(now + .17) && !app.animating(now + .181) &&
                 style(app.transitions.present(now + .09), "shadows-track").background != off &&
                 style(app.transitions.present(now + .09), "shadows-track").background != on,
             "The switch track eases its fill over 0.18 seconds");
+    app.present(now + .09);
+    const auto thumb_mid = app.view.box("shadows-thumb").visual_bounds();
+    const auto thumb = *app.view.tree->find("shadows-thumb");
+    const auto& observed = app.view.presented_inspection().elements[thumb.index].geometry;
+    require(thumb_mid.origin.x == (thumb_on.origin.x + thumb_off.origin.x) * .5f && observed &&
+                observed->border_box == thumb_mid &&
+                take(hit_test(app.view.hit(), app.view.center("shadows-thumb"))).target == thumb &&
+                app.observed_checked("shadows") == false,
+            "The thumb's presented layout, hit and inspection agree while the accepted Switch is off");
+    now += .2;
+    require(&app.present(now) == &app.view.paint && app.view.box("shadows-thumb").visual_bounds() == thumb_off,
+            "The thumb settles exactly at its accepted position");
     // A dragged row fades out and back as one layer: the presented frame keeps the layer until opacity settles.
     app.transitions.settle();
     const auto layer_opacity = [](const UiDrawList& paint) -> std::optional<float> {
@@ -8435,7 +8507,8 @@ int smoke_cases_registered(std::span<char* const> names) {
 // Scroll offsets and hover/press state reach the bundle only through the recorded document and styles.
 class SnapshotRecorder {
 public:
-    explicit SnapshotRecorder(App& app) : app_(app), session_(take(ReplaySession::open(initial(app), app.text))) {}
+    explicit SnapshotRecorder(App& app, ReplayAnimation animation = ReplayAnimation::fixed)
+        : app_(app), session_(take(ReplaySession::open(initial(app, animation), app.text))) {}
     void record() {
         (void)take(session_.apply(app_.recorded_view()));
         if (const auto id = app_.focused_id()) (void)take(session_.apply(ReplayFocus{AuthorIdTarget{*id}}));
@@ -8444,6 +8517,7 @@ public:
         app_.resize(size);
         (void)take(session_.apply(ReplayResize{size}));
     }
+    void tick(std::chrono::microseconds time) { (void)take(session_.apply(ReplayTick{time})); }
     template<class Event> void input(Event event, CommandSource source = CommandSource::keyboard) {
         app_.input({++time_, std::move(event)}, source);
     }
@@ -8455,10 +8529,11 @@ public:
     const ReplaySession& session() const { return session_; }
 
 private:
-    static ReplayRecording initial(const App& app) {
+    static ReplayRecording initial(const App& app, ReplayAnimation animation) {
         ReplayRecording recording;
         recording.context = app.context;
         recording.viewport = app.viewport;
+        recording.environment.animation = animation;
         recording.document = app.view.tree->document();
         recording.styles = app.view.styles;
         return recording;
@@ -8472,9 +8547,19 @@ struct SnapshotScenario {
     std::string_view name;
     std::string_view summary;
     void (*run)(App&, SnapshotRecorder&);
+    ReplayAnimation animation = ReplayAnimation::fixed;
 };
 constexpr SnapshotScenario snapshot_scenarios[] = {
     {"initial", "Launch state", [](App&, SnapshotRecorder&) {}},
+    {"shadows-motion", "Cast shadows Switch halfway through turning off",
+     [](App& app, SnapshotRecorder& recorder) {
+         app.action("sections-tab-display");
+         recorder.record();
+         app.action("shadows");
+         recorder.record();
+         recorder.tick(90ms);
+     },
+     ReplayAnimation::clock},
     {"items-grid", "Items table with an inline name edit",
      [](App&, SnapshotRecorder& recorder) {
          recorder.click("sections-tab-items");
@@ -8810,7 +8895,7 @@ int snapshot(std::string_view name, const std::string& directory) {
     const auto* scenario = find_scenario(name);
     if (!scenario) return 2;
     App app;
-    SnapshotRecorder recorder(app);
+    SnapshotRecorder recorder(app, scenario->animation);
     scenario->run(app, recorder);
     write_bundle(app, *scenario, recorder, directory);
     return 0;
@@ -8823,7 +8908,7 @@ int invoke(std::string_view name, std::string_view command, const std::string& d
     const auto* scenario = find_scenario(name);
     if (!scenario) return 2;
     App app;
-    SnapshotRecorder recorder(app);
+    SnapshotRecorder recorder(app, scenario->animation);
     scenario->run(app, recorder);
     const auto outcome = app.invoke(command);
     if (outcome.status != CommandOutcomeStatus::success) {
@@ -8891,7 +8976,7 @@ int capabilities(std::string_view name, const std::string& file) {
     const auto* scenario = find_scenario(name);
     if (!scenario) return 2;
     App app;
-    SnapshotRecorder recorder(app);
+    SnapshotRecorder recorder(app, scenario->animation);
     scenario->run(app, recorder);
     write_capabilities(app, *scenario, accepted_semantics(app), file);
     return 0;
@@ -8916,7 +9001,7 @@ int semantic_diff(std::string_view name, const std::string& file) {
     const auto* scenario = find_scenario(name);
     if (!scenario) return 2;
     App app;
-    SnapshotRecorder recorder(app);
+    SnapshotRecorder recorder(app, scenario->animation);
     const auto before = accepted_semantics(app);
     scenario->run(app, recorder);
     write_semantic_diff(*scenario, before, accepted_semantics(app), file);
@@ -8931,7 +9016,7 @@ int export_scenario(std::string_view name, const std::string& directory) {
     const auto* scenario = find_scenario(name);
     if (!scenario) return 2;
     App app;
-    SnapshotRecorder recorder(app);
+    SnapshotRecorder recorder(app, scenario->animation);
     const auto before = accepted_semantics(app);
     scenario->run(app, recorder);
     const auto after = accepted_semantics(app);
@@ -9026,7 +9111,7 @@ int native(bool smoke) {
     window.focused = [&]() -> std::optional<Rect> {
         const auto focused = take(app.focus.refresh(app.view.hit())).focused;
         if (!focused || !take(scroll_into_view(app.view.hit(), *focused)).empty()) return {};
-        return app.view.box(*app.view.tree->get(*focused)->id).border_box;
+        return app.view.box(*app.view.tree->get(*focused)->id).visual_bounds();
     };
     // Text and numeric inputs take committed WM_CHAR text and Return; only the name and notes editors attach the IME.
     window.editing = [&] {

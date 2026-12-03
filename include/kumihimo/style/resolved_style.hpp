@@ -137,9 +137,10 @@ struct ResolvedStyle {
     // background_procedural, the fill paints inside it. Borders, shadows, outlines, layout and input
     // stay rectangular. Not inherited.
     std::optional<CustomShape> background_custom_shape;
-    // How a presentation eases this node's paint-only fields toward it; consumed by StyleTransitions,
-    // never by layout or paint. Not inherited.
+    // How a presentation eases this node's fields toward it. Not inherited.
     std::optional<Transition> transition;
+    // Presentation mapping of this box and its descendants, without changing their allocation. Not inherited.
+    BoxTransform transform;
 
     bool operator==(const ResolvedStyle&) const = default;
 };

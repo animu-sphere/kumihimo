@@ -21,7 +21,7 @@ struct ScrollGeometry {
     bool operator==(const ScrollGeometry&) const = default;
 };
 
-// Geometry of one displayed node, in root logical coordinates.
+// Allocation and presentation geometry of one displayed node, in root logical units.
 struct LayoutBox {
     NodeHandle node;
     std::uint32_t parent = no_layout_parent; // Index into LayoutResult::boxes.
@@ -29,14 +29,22 @@ struct LayoutBox {
     Edges border;
     Edges padding;
     bool visible = true; // Hidden boxes keep geometry but neither paint nor receive input.
-    // Intersection of every clipping ancestor's padding box; absent when no ancestor clips.
+    // Intersection of clipping ancestors' presented padding boxes; absent when no ancestor clips.
     // Paint and hit testing restrict this box to it; the box's own overflow affects only descendants.
     std::optional<Rect> clip;
     // Present exactly for Overflow::scroll boxes. Descendant geometry already includes the offset.
     std::optional<ScrollGeometry> scroll;
+    BoxTransform transform;
 
     Rect padding_box() const noexcept { return inset(border_box, border); }
     Rect content_box() const noexcept { return inset(padding_box(), padding); }
+    Rect visual_bounds() const noexcept { return transform.map(border_box); }
+    Rect visual_padding_box() const noexcept { return transform.map(padding_box()); }
+    Rect visual_content_box() const noexcept { return transform.map(content_box()); }
+    Rect visible_bounds() const noexcept {
+        const auto bounds = visual_bounds();
+        return clip ? intersect(bounds, *clip) : bounds;
+    }
     // Largest offset on each axis; zero without scroll geometry.
     Point scroll_limit() const noexcept {
         if (!scroll) return {};

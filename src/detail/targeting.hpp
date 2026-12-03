@@ -48,7 +48,7 @@ public:
         // Topmost first: the reverse of the z_index paint order.
         for (auto at = paint_order_.rbegin(); at != paint_order_.rend(); ++at) {
             const auto& box = input_.layout->boxes[*at];
-            if (eligible(*at) && pointer_events_[*at] && inside(box.border_box, point) &&
+            if (eligible(*at) && pointer_events_[*at] && inside(box.visual_bounds(), point) &&
                 (!box.clip || inside(*box.clip, point)))
                 return box.node;
         }
@@ -65,7 +65,7 @@ public:
         const auto index = by_node_[node.index];
         if (!pointer_events_[index]) return false;
         const auto& box = input_.layout->boxes[index];
-        const auto visible = box.clip ? intersect(box.border_box, *box.clip) : box.border_box;
+        const auto visible = box.visible_bounds();
         return visible.size.width > 0 && visible.size.height > 0;
     }
     bool in_scope(std::size_t box) const { return scope_[box]; }

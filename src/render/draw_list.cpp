@@ -104,7 +104,7 @@ std::vector<Diagnostic> validate(const UiDrawList& list) {
                     bool finite = true;
                     for (const auto& [value, name] : values)
                         finite = check.finite(value, path + "/transform/" + name) && finite;
-                    if (finite && t.a * t.d - t.b * t.c == 0)
+                    if (finite && double(t.a) * t.d - double(t.b) * t.c == 0)
                         check.error("singular_transform", path + "/transform", "Use an invertible transform.");
                     push({Kind::transform, axis_aligned() && t.b == 0 && t.c == 0}, path);
                 } else if constexpr (std::is_same_v<T, PushLayer>) {

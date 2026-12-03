@@ -30,7 +30,8 @@ kumihimo_mark_extended_checks(${KUMIHIMO_INSPECTOR_EXTENDED_SMOKE_CASES})
 # semantic diff from a single run. inspector_hierarchy_snapshot_scenarios fails
 # when this list and the Inspector's scenario table disagree.
 set(KUMIHIMO_INSPECTOR_SCENARIOS initial edit-name ime multi-select search palette menu-bar submenu display items-grid
-    material texture row-drag color-drag dock-drag docked tabbed check-collecting check check-done notices narrow)
+    material texture row-drag color-drag dock-drag docked tabbed check-collecting check check-done notices narrow
+    shadows-motion)
 kumihimo_add_check(inspector_hierarchy_snapshot_scenarios kumihimo_inspector_hierarchy smoke inspector
     --snapshot-scenarios ${KUMIHIMO_INSPECTOR_SCENARIOS})
 foreach(scenario IN LISTS KUMIHIMO_INSPECTOR_SCENARIOS)

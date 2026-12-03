@@ -4,8 +4,7 @@
 
 namespace kumihimo {
 
-// Paint-only resolved fields a transition may interpolate. None of them affects layout, input
-// targeting or semantics, so presenting an intermediate value needs only a new paint list.
+// Resolved fields a transition may interpolate.
 struct TransitionProperties {
     bool opacity = false;
     bool background = false;
@@ -14,10 +13,25 @@ struct TransitionProperties {
     bool corner_radius = false;
     bool box_shadow = false;
     bool outline = false;
-    bool any() const noexcept {
-        return opacity || background || border_color || color || corner_radius || box_shadow || outline;
+    bool width = false;
+    bool height = false;
+    bool margin = false;
+    bool padding = false;
+    bool gap = false;
+    bool left = false;
+    bool top = false;
+    bool right = false;
+    bool bottom = false;
+    bool transform = false;
+    constexpr bool geometry() const noexcept {
+        return width || height || margin || padding || gap || left || top || right || bottom || transform;
     }
-    static constexpr TransitionProperties all() noexcept { return {true, true, true, true, true, true, true}; }
+    bool any() const noexcept {
+        return opacity || background || border_color || color || corner_radius || box_shadow || outline || geometry();
+    }
+    static constexpr TransitionProperties all() noexcept {
+        return {true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true};
+    }
     bool operator==(const TransitionProperties&) const = default;
 };
 

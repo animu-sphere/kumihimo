@@ -11,13 +11,13 @@
 
 namespace kumihimo {
 
-// Host-owned presentation state that eases the paint-only fields named by each target style's
+// Host-owned presentation state that eases the fields named by each target style's
 // `transition` from what was presented toward a newly accepted resolved generation.
 //
 // Time is the host's clock in seconds, the same clock and origin it passes to every call; the host
-// owns pausing and scheduling. Layout, input targeting, semantics and inspection keep consuming the
-// target styles; only paint consumes presented ones. Output is a pure function of the accepted
-// targets and the times passed in, so equal inputs present equal styles.
+// owns pausing and scheduling. If geometry changes, compute layout with the presented styles and
+// give that snapshot to paint, input, semantics and inspection together. Output is a pure function
+// of the accepted targets and the times passed in, so equal inputs present equal styles.
 class StyleTransitions {
 public:
     // Accepts the resolved styles of a new generation (one per node by NodeHandle::index) at `now`.
@@ -40,6 +40,8 @@ public:
     std::optional<double> settles_at() const;
     // Whether a presentation at `now` differs from the targets, i.e. the host should schedule a frame.
     bool running(double now) const;
+    // Whether any layout/transform track is still presenting an intermediate value.
+    bool geometry_running(double now) const;
 
     // Ends every transition: later presentation returns the targets until the next change.
     void settle();
@@ -47,7 +49,8 @@ public:
     void clear();
 
 private:
-    static constexpr std::size_t property_count = 7;
+    static constexpr std::size_t paint_property_count = 7;
+    static constexpr std::size_t property_count = 17;
     struct Track {
         double start = 0;
         double duration = 0;

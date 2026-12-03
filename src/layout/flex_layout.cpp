@@ -1,5 +1,6 @@
 #include <kumihimo/layout/layout_box.hpp>
 #include <kumihimo/ui/property_metadata.hpp>
+#include "../detail/box_transform.hpp"
 #include "../detail/grid_placement.hpp"
 #include "../detail/layout_snapshot.hpp"
 #include "../detail/modal.hpp"
@@ -55,6 +56,7 @@ public:
                 limits(style, horizontal).clamp(fixed.kind == Dimension::Kind::points ? fixed.value : available);
         }
         place(0, no_layout_parent, box);
+        if (result_.boxes.empty()) return {std::nullopt, std::move(errors_)};
         place_popups(viewport);
         if (!errors_.empty()) return {std::nullopt, std::move(errors_)};
         const auto finite = [](const Rect& r) {
@@ -112,7 +114,7 @@ private:
             if (!detail::popup_anchor(node)) continue;
             const auto* anchor_box = detail::popup_anchor_box(tree_, result_, node);
             if (!anchor_box) continue;
-            const auto anchor = anchor_box->border_box;
+            const auto anchor = anchor_box->visual_bounds();
             const auto& style = styles_[child.index];
             const auto& side = std::get<std::string>(*effective_property(node, property_names::popup_side));
             const bool horizontal = side == "left" || side == "right";
@@ -452,8 +454,25 @@ private:
             parent == no_layout_parent
                 ? std::nullopt
                 : detail::descendant_clip(result_.boxes[parent], styles_[result_.boxes[parent].node.index].overflow);
+        // Popups, modals and drag previews are viewport-space layers, including when the root transforms.
+        const auto inherited = parent == no_layout_parent || detail::root_layer(*tree_.get(handle(index)))
+                                   ? BoxTransform{}
+                                   : result_.boxes[parent].transform;
+        const auto transform = detail::compose_box_transform(inherited, style.transform, border_box.origin);
+        const auto padding_box = inset(border_box, style.border);
+        if (transform != BoxTransform{} &&
+            (!detail::safe_box_transform(transform, border_box) ||
+             !detail::safe_box_transform(transform, padding_box) ||
+             !detail::safe_box_transform(transform, inset(padding_box, style.padding)))) {
+            errors_.push_back({"transform_geometry",
+                               Severity::error,
+                               node_path(index) + "/transform",
+                               "The composed transform and its bounds must fit finite logical coordinates.",
+                               {}});
+            return;
+        }
         result_.boxes.push_back({handle(index), parent, border_box, style.border, style.padding,
-                                 style.visibility == Visibility::visible, std::move(clip), std::nullopt});
+                                 style.visibility == Visibility::visible, std::move(clip), std::nullopt, transform});
         if (style.overflow == Overflow::scroll) result_.boxes[at].scroll = ScrollGeometry{};
         const auto content = result_.boxes[at].content_box();
         if (tree_.get(handle(index))->kind == NodeKind::text)

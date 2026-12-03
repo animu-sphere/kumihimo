@@ -1,5 +1,6 @@
 #include <kumihimo/style/style_sheet.hpp>
 #include <kumihimo/style/style_transitions.hpp>
+#include <kumihimo/input/scroll.hpp>
 #include <kumihimo/render/paint.hpp>
 #include <kumihimo/semantics/semantic_snapshot.hpp>
 #include "../check.hpp"
@@ -64,6 +65,64 @@ void easing_curves() {
           "Cubic presets match the CSS control points");
     check(near(ease(Easing::ease_in_out, .2) + ease(Easing::ease_in_out, .8), 1, 1e-9),
           "ease_in_out is symmetric about its midpoint");
+}
+
+void geometry_and_transform() {
+    const auto ui = tree();
+    auto styles = std::vector<ResolvedStyle>(ui->size());
+    styles[0].width = Dimension::points(120);
+    styles[0].height = Dimension::points(60);
+    styles[0].overflow = Overflow::scroll;
+    styles[0].transform = {{10, 20}, {2, 2}};
+    auto& button = styles[1];
+    button.width = Dimension::points(40);
+    button.height = Dimension::points(40);
+    button.min_height = 40;
+    button.background = blue;
+    button.transition = Transition{{.width = true, .height = true, .transform = true}, 1, Easing::linear};
+    styles[3].height = Dimension::points(40);
+    StyleTransitions transitions;
+    check(transitions.update(*ui, styles, 1).empty(), "Initial geometry is accepted");
+    button.width = Dimension::points(80);
+    button.transform = {{20, 4}, {2, 1}};
+    check(transitions.update(*ui, styles, 2).empty() && transitions.geometry_running(2.5),
+          "Fixed sizes and transform start geometry tracks");
+    const auto halfway = transitions.present(2.5);
+    check(halfway[1].width == Dimension::points(60) && halfway[1].transform == BoxTransform{{10, 2}, {1.5f, 1}},
+          "Geometry and transform interpolate at the same progress");
+    PlaceholderTextShaper text;
+    auto layout = compute_layout({ui.get(), halfway, {300, 200}, &text});
+    check(bool(layout), "Composed transforms lay out");
+    const auto& boxes = layout.value->boxes;
+    check(boxes[1].border_box == Rect{{0, 0}, {60, 40}} && boxes[1].visual_bounds() == Rect{{30, 24}, {180, 80}} &&
+              boxes[1].clip == Rect{{10, 20}, {240, 120}} && boxes[2].transform == boxes[1].transform &&
+              boxes[3].visual_bounds().origin.y == 100,
+          "Transforms compose and clips use presented geometry while siblings keep their flow");
+    const HitTestInput hit{ui.get(), halfway, &*layout.value};
+    const auto routed = route_scroll(hit, {{80, 40}, {0, 20}});
+    check(routed && routed.value->updates.size() == 1 && routed.value->updates[0].offset.y == 10,
+          "Scrolling a scaled viewport converts presented deltas to allocation offsets");
+    auto semantic = build_semantic_tree({ui.get(), halfway, &*layout.value});
+    check(semantic && semantic.value->nodes.at(1).bounds(*layout.value) == boxes[2].visual_bounds(),
+          "Semantic bounds use presented coordinates");
+    check(!build_paint_list({ui.get(), styles, &*layout.value, &text}),
+          "A target transform cannot be paired with a layout from a different sample");
+    button.width = Dimension::points(100);
+    button.height = {};
+    button.transform = {};
+    check(transitions.update(*ui, styles, 2.5).empty(), "Geometry can retarget midflight");
+    const auto reversed = transitions.present(2.5);
+    check(reversed[1].width == halfway[1].width && reversed[1].transform == halfway[1].transform &&
+              reversed[1].height.kind == Dimension::Kind::automatic && transitions.present(3.5) == styles &&
+              !transitions.geometry_running(3.5),
+          "Retargeting starts from the sampled values, automatic sizes snap and the end is exact");
+
+    StyleSheet sheet{{{StyleSelector::of_id("button"), {}, {{"transform", {"offset", {}}}}}}};
+    Theme theme{{{"offset", ThemeValue{BoxTransform{{4, 6}, {1, 2}}}}}};
+    auto resolved = resolve_styles({ui.get(), &sheet, {}, {}, &theme});
+    check(resolved && resolved.value->at(1).transform == BoxTransform{{4, 6}, {1, 2}} &&
+              resolved.value->at(2).transform == BoxTransform{},
+          "The transform token binds to the node and descendants get composition from layout");
 }
 
 std::vector<ResolvedStyle> styles_for(const UiTree& ui, Color background, std::optional<Transition> transition) {
@@ -329,6 +388,7 @@ int main() {
     try {
         layer_composition();
         easing_curves();
+        geometry_and_transform();
         interpolation_and_retargeting();
         snapping_rules();
         effects_and_paint_fields();

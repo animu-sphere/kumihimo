@@ -207,7 +207,7 @@ Result<MenuDispatchResult> MenuDispatcher::dispatch(const HitTestInput& input, c
             if (const auto* key = std::get_if<KeyDown>(&event.data);
                 key && key->key == Key::f10 && key->modifiers == Modifiers{true} && !key->repeat && focused &&
                 targeting.eligible(*focused) && descendant(input, *focused, *anchor)) {
-                const auto visible = box->clip ? intersect(box->border_box, *box->clip) : box->border_box;
+                const auto visible = box->visible_bounds();
                 result.open_at = Point{visible.origin.x, visible.origin.y + visible.size.height};
             }
         }
@@ -581,9 +581,7 @@ Result<MenuBarDispatchResult> MenuBarDispatcher::dispatch(const HitTestInput& in
                     if (detail::collection_role(*input.tree->get(child)) != "menu_item" || box == no_layout_parent)
                         continue;
                     const auto& placed = input.layout->boxes[box];
-                    if (placed.visible && detail::inside(placed.border_box, move->position) &&
-                        (!placed.clip || detail::inside(*placed.clip, move->position)))
-                        row = child;
+                    if (placed.visible && detail::inside(placed.visible_bounds(), move->position)) row = child;
                 }
                 if (!row) break;
                 result.focus = hovered_item(input, event, levels[at], "menu_item");
@@ -884,7 +882,7 @@ Result<ColorPickerDispatchResult> ColorPickerDispatcher::dispatch(const HitTestI
         return {result, {}};
     };
     const auto at = [&](bool strip, Point point) {
-        const auto content = input.layout->boxes[targeting.box(strip ? *hue : *area)].content_box();
+        const auto content = input.layout->boxes[targeting.box(strip ? *hue : *area)].visual_content_box();
         const auto fraction = [](float position, float origin, float extent) {
             return extent > 0 ? std::clamp((static_cast<double>(position) - origin) / extent, 0., 1.) : 0.;
         };
@@ -987,7 +985,7 @@ TooltipDispatchResult TooltipDispatcher::update(const HitTestInput& input, std::
     if (anchor && targeting.eligible(*anchor)) {
         const auto at = targeting.box(*anchor);
         const auto& box = input.layout->boxes[at];
-        const auto visible = box.clip ? intersect(box.border_box, *box.clip) : box.border_box;
+        const auto visible = box.visible_bounds();
         if (visible.size.width > 0 && visible.size.height > 0) {
             const auto hit = pointer_ ? targeting.hit(*pointer_) : std::nullopt;
             active = (hit && descendant(input, *hit, *anchor)) ||

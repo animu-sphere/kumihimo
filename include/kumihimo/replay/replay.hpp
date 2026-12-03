@@ -140,7 +140,7 @@ struct ReplayRecording {
 struct ReplayBox {
     std::uint32_t node = 0; // Tree preorder index within its generation.
     std::uint32_t parent = no_layout_parent;
-    Rect border_box;
+    Rect border_box; // Presented bounds in root coordinates. Border, padding and scroll use allocation units.
     Edges border;
     Edges padding;
     bool visible = true;

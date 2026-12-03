@@ -83,9 +83,12 @@ Result<std::optional<ScrollbarGeometry>> scrollbar_geometry(const HitTestInput& 
                 {{"scrollbar_structure", Severity::error, "/id", "Keep the generated thumb's scrollbar semantics."}}};
     const detail::Targeting targeting(input);
     const auto index = static_cast<std::uint32_t>(scroll - input.layout->boxes.data());
-    const auto visible = handle->clip ? intersect(view.bounds, *handle->clip) : view.bounds;
+    const auto visible = handle->visible_bounds();
     view.enabled = travel > 0 && visible.size.width > 0 && visible.size.height > 0 && targeting.eligible(index) &&
                    entry->enabled && entry->focusable && !entry->actions.empty();
+    view.track = track->visual_content_box();
+    view.bounds = handle->visual_bounds();
+    view.enabled = view.enabled && along(axis, view.track.size) > along(axis, view.bounds.size);
     return {view, {}};
 }
 
