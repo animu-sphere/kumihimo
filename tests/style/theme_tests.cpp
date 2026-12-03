@@ -131,6 +131,7 @@ void exact_types_and_destinations() {
         {"bottom", std::optional<float>{5.0f}},
         {"flex_wrap", FlexWrap::wrap},
         {"z_index", std::int32_t{-3}},
+        {"child_presence", std::optional<ChildPresence>{ChildPresence{{1, Easing::linear}, {2, Easing::ease_in}}}},
         {"background_gradient", std::optional<Gradient>{LinearGradient{{0, 0}, {1, 1}, red, blue}}}};
     Theme theme;
     StyleRule rule{StyleSelector::of_id("button"), {}};
@@ -160,6 +161,7 @@ void exact_types_and_destinations() {
     expected.opacity = 0.7f;
     expected.background = red;
     expected.background_gradient = LinearGradient{{0, 0}, {1, 1}, red, blue};
+    expected.child_presence = ChildPresence{{1, Easing::linear}, {2, Easing::ease_in}};
     expected.border_color = green;
     expected.corner_radius = 4;
     expected.text = {FontId{9}, 24, 28.0f, 600};

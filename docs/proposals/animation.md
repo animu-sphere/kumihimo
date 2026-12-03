@@ -1,12 +1,12 @@
 # Animation system
 
-> Partly implemented: [property transitions](../architecture/styling.md#implemented-property-transitions) ease paint-only fields through a host clock, and [procedural parameter tracks](../architecture/rendering.md#implemented-procedural-parameter-animation) animate named shader uniforms on that clock. The remaining scope is proposed. Active scope is in [current work](../roadmap/current.md).
+> Partly implemented. [Property transitions](../architecture/styling.md#implemented-property-transitions), [enter and exit fades](../architecture/styling.md#implemented-enter-and-exit-animation) and [procedural parameter tracks](../architecture/rendering.md#implemented-procedural-parameter-animation) share an explicit host clock. Active scope is in [current work](../roadmap/current.md).
 
 ## Proposed animation
 
 Animate resolved opacity, transforms, color, size, scroll offset and [Look parameters](look.md) through an injected host clock. No hidden wall clock or CSS animation compatibility is required. Geometry changes invalidate layout; paint-only changes need not. Complex game animation remains host-owned.
 
-[Property transitions](../architecture/styling.md#implemented-property-transitions) cover paint, numeric layout fields and [box translation and scale](../architecture/layout.md#implemented-box-transforms). Each interruption retargets from the sampled value. Geometry samples feed layout, hit testing and semantic bounds together, including in [clocked Replay](../architecture/replay.md#implemented-prototype-playback). Open work includes enter/exit transitions, scroll-offset animation, rotation and skew, per-field timing, delays and custom curves.
+[Property transitions](../architecture/styling.md#implemented-property-transitions) cover paint, numeric layout fields and [box translation and scale](../architecture/layout.md#implemented-box-transforms). Each interruption retargets from the sampled value. Geometry samples feed layout, hit testing and semantic bounds together, including in [clocked Replay](../architecture/replay.md#implemented-prototype-playback). Open work includes scroll-offset animation, rotation and skew, per-field timing, delays and custom curves.
 
 Opacity/transform and other paint-only changes may avoid layout, but compositor-only execution needs a concrete retained-render contract and evidence. Color can require repaint/upload; clip/transform changes may also affect input or semantic bounds. Do not classify all visual animations as GPU-only or skip those consumers.
 

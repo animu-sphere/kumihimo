@@ -4,6 +4,7 @@
 #include "../detail/layout_snapshot.hpp"
 #include "../detail/paint_order.hpp"
 #include "../detail/stroke.hpp"
+#include "paint_presence.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -104,17 +105,36 @@ std::vector<Diagnostic> validate(const PaintInput& input) {
     return errors;
 }
 
-Result<UiDrawList> build_paint_list(const PaintInput& input) {
+bool PresenceTransitions::running(double now) const {
+    return frame_ && std::any_of(frame_->items.begin(), frame_->items.end(),
+                                 [&](const auto& item) { return item.commands && item.fade.running(now); });
+}
+
+static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* transitions) {
     auto diagnostics = validate(input);
+    if (!detail::PaintPresence::time_valid(transitions, input.host_time))
+        diagnostics.push_back({"presence_time",
+                               Severity::error,
+                               "/host_time",
+                               "Use a host time no earlier than the previous paint pass.",
+                               {}});
     if (!diagnostics.empty()) return {std::nullopt, std::move(diagnostics)};
     const auto& boxes = input.layout->boxes;
+    const auto order = detail::paint_order(*input.tree, input.styles, *input.layout);
+    std::optional<detail::PaintPresence> presence;
+    if (transitions) presence.emplace(*transitions, input, order);
+    const auto managed = [&](std::uint32_t index) { return presence && presence->manages(index); };
+    const auto grouped = [&](std::uint32_t index) {
+        return input.styles[boxes[index].node.index].composition == Composition::layer || managed(index);
+    };
     // Opacity composes down tree preorder; emission follows the z_index paint order. A layer node's commands and
     // descendants paint inside its layer relative to it, and the layer composes with the opacity accumulated so far.
     std::vector<float> opacities, composed;
     opacities.reserve(boxes.size());
     composed.reserve(boxes.size());
     std::vector<std::size_t> subtree(boxes.size(), 1);
-    for (const auto& box : boxes) {
+    for (std::uint32_t index = 0; index < boxes.size(); ++index) {
+        const auto& box = boxes[index];
         const auto& style = input.styles[box.node.index];
         const float inherited = box.parent == no_layout_parent ? 1 : opacities[box.parent];
         composed.push_back(inherited * style.opacity);
@@ -139,6 +159,15 @@ Result<UiDrawList> build_paint_list(const PaintInput& input) {
         if (wanted && wanted != frame.base) frame.commands.push_back(PushClip{*wanted});
         frame.clip = wanted;
     };
+    const auto emit_group = [&](Frame& frame, const std::vector<DrawCommand>& commands, std::optional<Rect> clip,
+                                float opacity, bool explicit_layer) {
+        if (opacity == 0 || commands.empty()) return;
+        switch_clip(frame, clip);
+        const bool layer = explicit_layer || opacity < 1;
+        if (layer) frame.commands.push_back(PushLayer{opacity});
+        frame.commands.insert(frame.commands.end(), commands.begin(), commands.end());
+        if (layer) frame.commands.push_back(PopLayer{});
+    };
     // Closes the innermost layer: a layer that painted nothing emits nothing.
     const auto close_layer = [&] {
         auto layer = std::move(frames.back());
@@ -146,6 +175,14 @@ Result<UiDrawList> build_paint_list(const PaintInput& input) {
         switch_clip(layer, layer.base);
         if (layer.commands.empty()) return;
         auto& parent = frames.back();
+        const auto& box = boxes[layer.box];
+        if (managed(layer.box)) {
+            const bool explicit_layer = input.styles[box.node.index].composition == Composition::layer;
+            const auto& item = presence->capture(layer.box, box.clip, explicit_layer ? composed[layer.box] : 1,
+                                                 std::move(layer.commands));
+            emit_group(parent, *item.commands, item.clip, presence->opacity(item), explicit_layer);
+            return;
+        }
         switch_clip(parent, boxes[layer.box].clip);
         parent.commands.push_back(PushLayer{composed[layer.box]});
         for (auto& command : layer.commands) parent.commands.push_back(std::move(command));
@@ -168,32 +205,9 @@ Result<UiDrawList> build_paint_list(const PaintInput& input) {
         }
         return Rect{{float(x), float(y)}, rect.size};
     };
-    const auto order = detail::paint_order(*input.tree, input.styles, *input.layout);
-    for (std::size_t position = 0; position < order.size(); ++position) {
-        while (position >= frames.back().end) close_layer();
-        const auto index = order[position];
-        const auto& box = boxes[index];
-        const auto& style = input.styles[box.node.index];
-        if (composed[index] == 0) {
-            position += subtree[index] - 1; // Zero opacity hides the whole subtree, including nested layers.
-            continue;
-        }
-        if (style.composition == Composition::layer) {
-            if (frames.size() == max_draw_layer_depth + 1) {
-                diagnostics.push_back({"layer_limit",
-                                       Severity::error,
-                                       "/nodes/" + std::to_string(box.node.index) + "/composition",
-                                       "Layer nesting exceeds the limit (8).",
-                                       {}});
-                position += subtree[index] - 1;
-                continue;
-            }
-            frames.push_back({{}, box.clip, box.clip, position + subtree[index], index});
-        }
-        const float opacity = opacities[index];
-        if (!box.visible) continue;
-
+    const auto paint_box = [&](const LayoutBox& box, const ResolvedStyle& style, float opacity) {
         UiDrawList commands;
+        if (!box.visible) return commands;
         if (style.box_shadow && !style.box_shadow->inset && style.box_shadow->color.a > 0) {
             const auto& shadow = *style.box_shadow;
             const double x = double(box.border_box.origin.x) + shadow.offset.x,
@@ -351,21 +365,66 @@ Result<UiDrawList> build_paint_list(const PaintInput& input) {
             diagnostic.path = path + diagnostic.path;
             diagnostics.push_back(std::move(diagnostic));
         }
-        if (commands.commands.empty()) continue;
+        return commands;
+    };
+
+    for (std::size_t position = 0; position < order.size(); ++position) {
+        while (position >= frames.back().end) close_layer();
+        const auto index = order[position];
+        const auto& box = boxes[index];
+        const auto& style = input.styles[box.node.index];
+        if (composed[index] == 0) {
+            position += subtree[index] - 1; // Zero opacity hides the whole subtree, including nested layers.
+            continue;
+        }
+        if (grouped(index)) {
+            if (frames.size() == max_draw_layer_depth + 1) {
+                diagnostics.push_back({"layer_limit",
+                                       Severity::error,
+                                       "/nodes/" + std::to_string(box.node.index) + "/composition",
+                                       "Layer nesting exceeds the limit (8).",
+                                       {}});
+                position += subtree[index] - 1;
+                continue;
+            }
+            frames.push_back({{}, box.clip, box.clip, position + subtree[index], index});
+        }
         auto& frame = frames.back();
-        switch_clip(frame, box.clip);
-        const bool transformed = box.transform != BoxTransform{};
-        if (transformed)
-            frame.commands.push_back(PushTransform{{box.transform.scale.x, 0, 0, box.transform.scale.y,
-                                                    box.transform.translation.x, box.transform.translation.y}});
-        for (auto& command : commands.commands) frame.commands.push_back(std::move(command));
-        if (transformed) frame.commands.push_back(PopTransform{});
+        auto commands = paint_box(box, style, opacities[index]);
+        if (!commands.commands.empty()) {
+            switch_clip(frame, box.clip);
+            const bool transformed = box.transform != BoxTransform{};
+            if (transformed)
+                frame.commands.push_back(PushTransform{{box.transform.scale.x, 0, 0, box.transform.scale.y,
+                                                        box.transform.translation.x, box.transform.translation.y}});
+            for (auto& command : commands.commands) frame.commands.push_back(std::move(command));
+            if (transformed) frame.commands.push_back(PopTransform{});
+        }
+        // Exits follow the parent's own paint and sit under all current children and later siblings.
+        if (presence)
+            for (auto exit : presence->exits(index)) {
+                const auto& item = presence->item(exit);
+                auto clip = detail::descendant_clip(box, style.overflow);
+                if (item.clip) clip = clip ? intersect(*clip, *item.clip) : item.clip;
+                emit_group(frame, *item.commands, clip, presence->opacity(item), true);
+            }
     }
     while (frames.size() > 1) close_layer();
     switch_clip(frames[0], std::nullopt);
     UiDrawList list{std::move(frames[0].commands)};
     if (failed || has_error(diagnostics)) return {std::nullopt, std::move(diagnostics)};
+    if (presence && presence->has_items()) {
+        for (auto& diagnostic : validate(list)) diagnostics.push_back(std::move(diagnostic));
+        if (has_error(diagnostics)) return {std::nullopt, std::move(diagnostics)};
+    }
+    if (presence) presence->commit();
     return {std::move(list), std::move(diagnostics)};
+}
+
+Result<UiDrawList> build_paint_list(const PaintInput& input) { return build(input, nullptr); }
+
+Result<UiDrawList> build_paint_list(const PaintInput& input, PresenceTransitions& transitions) {
+    return build(input, &transitions);
 }
 
 } // namespace kumihimo

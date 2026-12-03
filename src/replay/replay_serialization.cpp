@@ -275,7 +275,8 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
                 "background_procedural",
                 "background_custom_shape",
                 "transition",
-                "transform"});
+                "transform",
+                "child_presence"});
     ResolvedStyle s;
     if (const auto field = o.find("transition"); field != o.end()) {
         const auto at = path + "/transition";
@@ -293,6 +294,17 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
         transition.duration = real(encoded.at("duration"), at + "/duration");
         transition.easing = choice<Easing>(encoded.at("easing"), at + "/easing", easing_names);
         s.transition = transition;
+    }
+    if (const auto field = o.find("child_presence"); field != o.end()) {
+        const auto at = path + "/child_presence";
+        const auto& encoded = object(field->second, at, {"enter", "exit"});
+        const auto fade = [&](const char* phase) {
+            const auto location = at + '/' + phase;
+            const auto& timing = object(encoded.at(phase), location, {"duration", "easing"});
+            return FadeTiming{real(timing.at("duration"), location + "/duration"),
+                              choice<Easing>(timing.at("easing"), location + "/easing", easing_names)};
+        };
+        s.child_presence = ChildPresence{fade("enter"), fade("exit")};
     }
     if (const auto field = o.find("background_shape"); field != o.end())
         s.background_shape = choice<FillShape>(field->second, path + "/background_shape",
@@ -956,6 +968,14 @@ JsonValue style_json(const ResolvedStyle& s) {
         result["transition"] = JsonValue{Object{{"properties", JsonValue{std::move(properties)}},
                                                 {"duration", real_json(s.transition->duration)},
                                                 {"easing", text(easing_names[std::size_t(s.transition->easing)])}}};
+    }
+    if (s.child_presence) {
+        const auto fade = [](FadeTiming timing) {
+            return JsonValue{Object{{"duration", real_json(timing.duration)},
+                                    {"easing", text(easing_names[std::size_t(timing.easing)])}}};
+        };
+        result["child_presence"] =
+            JsonValue{Object{{"enter", fade(s.child_presence->enter)}, {"exit", fade(s.child_presence->exit)}}};
     }
     return JsonValue{std::move(result)};
 }

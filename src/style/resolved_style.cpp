@@ -105,6 +105,14 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
         check.non_negative(style.transition->duration, path + "/transition/duration");
         check.enumeration(style.transition->easing, Easing::ease_in_out, path + "/transition/easing");
     }
+    if (style.child_presence) {
+        const auto timing = [&](FadeTiming fade, const detail::Path& field) {
+            check.non_negative(fade.duration, field + "/duration");
+            check.enumeration(fade.easing, Easing::ease_in_out, field + "/easing");
+        };
+        timing(style.child_presence->enter, path + "/child_presence/enter");
+        timing(style.child_presence->exit, path + "/child_presence/exit");
+    }
 
     check_text_style(style.text, path + "/text", errors);
     check.color(style.color, path + "/color");

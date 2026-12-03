@@ -1,6 +1,7 @@
 #include <kumihimo/replay/replay_serialization.hpp>
 #include "../../src/detail/sha256.hpp"
 #include "../check.hpp"
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -508,6 +509,47 @@ void geometry_styles_round_trip() {
               "Replay rejects zero transform scale at its style path");
     }
     check(save(recording()).find("\"transform\"") == std::string::npos, "Identity transforms keep legacy encoding");
+}
+
+void child_presence_round_trip() {
+    using namespace kumihimo;
+    auto source = recording();
+    source.environment.animation = ReplayAnimation::clock;
+    source.styles.front().child_presence = ChildPresence{{1, Easing::linear}, {2, Easing::linear}};
+    const auto quit = play(source).generations.front().boxes[3].border_box;
+    const Point where{quit.origin.x + 10, quit.origin.y + 10};
+    auto replacement = source.document;
+    replacement.root.children.pop_back();
+    auto styles = source.styles;
+    styles.resize(3);
+    source.steps = {ReplayFocus{AuthorIdTarget{"quit"}},      ReplayReload{replacement, styles},      ReplayTick{1s},
+                    InputEvent{1us, PointerDown{{1}, where}}, InputEvent{2us, PointerUp{{1}, where}}, ReplayTick{2s}};
+    for (auto version : {replay_version, replay_host_version}) {
+        source.version = version;
+        const auto json = save(source);
+        const auto actual = play(source);
+        check(load(json) == source && save(load(json)) == json && play(load(json)) == actual,
+              "Presence timings round trip across initial and replacement views in Replay v1/v2");
+        const auto& fading = actual.generations[2];
+        const auto& settled = actual.generations[3];
+        check(fading.boxes.size() == 3 && fading.boxes == settled.boxes, "Exiting children leave layout immediately");
+        check(actual.actions.empty() && actual.semantics.back().focused == 1,
+              "The exit stops receiving clicks and focus recovers to the surviving button");
+        check(std::find(fading.paint.commands.begin(), fading.paint.commands.end(), DrawCommand{PushLayer{.5f}}) !=
+                  fading.paint.commands.end(),
+              "Clocked playback samples the exiting group at half opacity");
+        check(std::none_of(settled.paint.commands.begin(), settled.paint.commands.end(),
+                           [](const auto& command) { return std::holds_alternative<PushLayer>(command); }),
+              "The exit layer retires at its endpoint");
+        const auto invalid = load_replay(changed(json, "\"duration\":2", "\"duration\":-2"));
+        check(!invalid && has(invalid.diagnostics, "out_of_range", "/steps/1/styles/0/child_presence/exit/duration"),
+              "Negative exit duration rejects at its style path");
+    }
+    source.environment.animation = ReplayAnimation::fixed;
+    const auto fixed = play(source);
+    check(fixed.generations[1].paint == fixed.generations.back().paint, "Fixed replay paints the removal immediately");
+    check(save(recording()).find("\"child_presence\"") == std::string::npos,
+          "An absent declaration keeps legacy replay encoding");
 }
 
 void fill_shapes_round_trip() {
@@ -1043,6 +1085,7 @@ int main() {
         outline_styles_round_trip();
         fill_shapes_round_trip();
         transition_styles_round_trip();
+        child_presence_round_trip();
         procedural_styles_round_trip();
         custom_shape_styles_round_trip();
         named_shader_parameters_round_trip();

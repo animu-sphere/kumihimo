@@ -3,9 +3,15 @@
 #include <kumihimo/layout/layout_box.hpp>
 #include <kumihimo/render/draw_list.hpp>
 #include <kumihimo/render/external_texture.hpp>
+#include <memory>
 #include <span>
 
 namespace kumihimo {
+
+namespace detail {
+class PaintPresence;
+struct PresenceFrame;
+} // namespace detail
 
 // Host-presented editing state painted with one Text node: `selection` rectangles under its glyphs
 // and an optional `caret` above them, both relative to the node's content-box origin, for example
@@ -37,6 +43,19 @@ struct PaintInput {
     std::span<const ExternalTexture> external_textures;
 };
 
+// Host-owned paint state. Use with committed views and nondecreasing host time. The first view
+// presents at rest. Exiting children retain owned draw commands and never join the current tree.
+// Hosts keep resources used by retained commands valid until the fade ends or the state is cleared.
+class PresenceTransitions {
+public:
+    bool running(double now) const;
+    void clear() { frame_.reset(); }
+
+private:
+    friend class detail::PaintPresence;
+    std::shared_ptr<const detail::PresenceFrame> frame_;
+};
+
 std::vector<Diagnostic> validate(const PaintInput&);
 
 // Owned background/border/glyph commands in tree preorder with siblings ordered by z_index, in root logical
@@ -51,5 +70,8 @@ std::vector<Diagnostic> validate(const PaintInput&);
 // around each box's commands; other overflow is not clipped.
 // Invalid input or shaping failure returns diagnostics and no partial draw list.
 Result<UiDrawList> build_paint_list(const PaintInput&);
+
+// Samples enter/exit fades for `child_presence` parents. A rejected pass preserves the prior state.
+Result<UiDrawList> build_paint_list(const PaintInput&, PresenceTransitions&);
 
 } // namespace kumihimo

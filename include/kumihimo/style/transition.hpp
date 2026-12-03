@@ -39,6 +39,19 @@ struct TransitionProperties {
 // ease_in (.42, 0, 1, 1), ease_out (0, 0, .58, 1) and ease_in_out (.42, 0, .58, 1).
 enum class Easing : std::uint8_t { linear, ease, ease_in, ease_out, ease_in_out };
 
+struct FadeTiming {
+    float duration = 0; // Finite seconds >= 0; zero snaps.
+    Easing easing = Easing::ease;
+    bool operator==(const FadeTiming&) const = default;
+};
+
+// Group-opacity fades for the named direct children of a stable, named parent.
+struct ChildPresence {
+    FadeTiming enter;
+    FadeTiming exit;
+    bool operator==(const ChildPresence&) const = default;
+};
+
 // How a node's named fields move to a new target: over `duration` seconds of host time along
 // `easing`, starting when the host accepts the generation that changed them. The target style's
 // transition applies, so a rule can choose different timing for entering and leaving a state.

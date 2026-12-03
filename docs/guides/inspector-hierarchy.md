@@ -140,6 +140,8 @@ Operation results and errors show as [toasts](toast.md) in a `notices` ToastStac
 
 The host keeps the notices in `State::notices`. A rejection publishes the accepted state again with the error notice, which advances the view generation but runs no command. If even the accepted state cannot be presented, such as while text measurement fails, the view stays as it was and the Windows host shows the feedback in the window title instead. `App::advance(now)` expires result notices, and `App::waiting()` keeps the Windows frame timer running while one waits to expire.
 
+Notices fade in over 180 ms and out over 150 ms with [child presence](../architecture/styling.md#implemented-enter-and-exit-animation). Dismissal and expiry remove the notice and its buttons from input and semantics immediately. The outgoing pixels remain beneath live notices and popups until the fade finishes. Windows Animation effects controls whether the host samples fades.
+
 The window-free smoke checks: no notice at launch and disabled dismissal; Reset showing a `status` notice with Undo and Dismiss while focus stays on Reset; the corner placement; Undo pressed in the notice restoring the edit and moving focus to the row; a later edit removing the notice; expiry after 5 seconds; a focused notice not expiring; Dismiss keeping history; a rejected Scale draft showing an `alert` below the result and keeping focus; the result expiring while the error stays; Dismiss and Escape clearing the error; the Display color drop message; the palette covering the notices; and the narrow window. The [`notices` snapshot](#snapshot-bundles) shows both. The injected native smoke checks the error notice for an invalid Scale draft and paste, and presses Undo in a Reset notice.
 
 ## Status bar
@@ -615,6 +617,7 @@ An unknown name prints the scenario list. The scenarios are:
 | `submenu` | View opened from the bar with F10, Right, Right and Down, then Down twice to Panels and Right, with the Panels submenu beside it and Show Hierarchy panel focused |
 | `display` | Display tab with the Visibility choices |
 | `shadows-motion` | Cast shadows Switch halfway through turning off at the recorded 90 ms tick |
+| `notice-motion` | Reset notice entering at 90 ms, fading out at 275 ms after Dismiss removed its controls, and settled at 360 ms |
 | `items-grid` | Items tab with Cube's inline name editor focused and Sphere's Enabled checkbox turned off |
 | `material` | The Display tab in a 960×624 window, with `metal` typed into Material: its list shows Brushed metal and Painted metal, with Painted metal active |
 | `texture` | The Display tab in a 960×624 window: Browse answered with `textures/brick.png`, then the path edited to `textures/brick.jpg`, with `File not found.` below the field |

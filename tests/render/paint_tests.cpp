@@ -821,6 +821,65 @@ void text_editing() {
           "Editing geometry that leaves float range rejects");
 }
 
+void child_presence() {
+    using namespace kumihimo;
+    const auto named = [](std::string id, std::vector<UiNode> children = {}) {
+        auto node = box(std::move(children));
+        node.id = std::move(id);
+        return node;
+    };
+    Fixture populated(named("root", {named("stack", {named("notice", {text("Done")})}), named("popup")}));
+    Fixture empty(named("root", {named("stack"), named("popup")}));
+    for (auto* fixture : {&populated, &empty}) {
+        auto& stack = fixture->styles[1];
+        stack.child_presence = ChildPresence{{1.f, Easing::linear}, {2.f, Easing::linear}};
+        fixture->styles.back().position = Position::absolute;
+        fixture->styles.back().background = {0, 0, 1, 1};
+        fixture->styles.back().height = Dimension::points(16);
+    }
+    populated.styles[2].background = {1, 0, 0, 1};
+    populated.styles[2].height = Dimension::points(24);
+    populated.compute();
+    empty.compute();
+
+    PresenceTransitions motion;
+    const auto paint = [&](Fixture& fixture, double now) {
+        auto input = fixture.input();
+        input.host_time = now;
+        auto result = build_paint_list(input, motion);
+        check(result && result.diagnostics.empty() && validate(*result.value).empty(), "Valid presence paint");
+        return std::move(*result.value);
+    };
+    const auto alpha = [](const UiDrawList& list) {
+        for (const auto& command : list.commands)
+            if (const auto* layer = std::get_if<PushLayer>(&command)) return layer->opacity;
+        return 0.f;
+    };
+    check(paint(populated, 0) == populated.paint(), "A populated first frame is settled");
+    check(alpha(paint(empty, 1)) == 1.f, "Removal starts with the previous pixels");
+    const auto half = paint(empty, 2);
+    check(alpha(half) == .5f && motion.running(2) &&
+              std::get<DrawRect>(half.commands.back()).color == empty.styles.back().background &&
+              std::any_of(half.commands.begin(), half.commands.end(),
+                          [](const DrawCommand& command) { return std::holds_alternative<DrawGlyphRun>(command); }),
+          "A removed group keeps its complete paint under later siblings at half opacity");
+
+    auto invalid = populated.input();
+    invalid.host_time = 1.5;
+    const auto rejected = build_paint_list(invalid, motion);
+    check(!rejected && has(rejected.diagnostics, "presence_time", "/host_time") && paint(empty, 2) == half,
+          "Time reversal leaves the last committed exit intact");
+    check(alpha(paint(populated, 2)) == .5f && alpha(paint(populated, 2.5)) == .75f,
+          "Reinsertion reuses the sampled exit opacity and eases back to full");
+    check(paint(populated, 3) == populated.paint() && !motion.running(3), "Reinsertion settles at ordinary paint");
+    paint(empty, 4);
+    check(paint(empty, 6) == empty.paint() && !motion.running(6), "Completed exits retire exactly at their endpoint");
+    check(paint(populated, 7) == empty.paint() && alpha(paint(populated, 7.5)) == .5f,
+          "A new child enters from zero opacity");
+    motion.clear();
+    check(paint(populated, 0) == populated.paint(), "Clearing resets history and the clock origin");
+}
+
 int main() {
     try {
         order_geometry_opacity_and_ownership();
@@ -835,6 +894,7 @@ int main() {
         visibility_display_and_empty();
         clip_runs();
         layers();
+        child_presence();
         invalid_input_and_topology();
         shaping_failures_and_warnings();
         text_editing();

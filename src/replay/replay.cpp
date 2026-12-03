@@ -324,7 +324,7 @@ private:
             return std::nullopt;
         }
         PaintInput input{view.tree.get(), styles, &*layout.value, &text_, now};
-        auto paint = build_paint_list(input);
+        auto paint = clock ? build_paint_list(input, state_.presence) : build_paint_list(input);
         if (!paint) {
             relocate(errors_, std::move(paint.diagnostics), at);
             return std::nullopt;
@@ -552,6 +552,7 @@ private:
         std::vector<Point> offsets; // By node index; reset by reload.
         std::optional<std::chrono::microseconds> input_time;
         StyleTransitions transitions; // Used only under ReplayAnimation::clock.
+        PresenceTransitions presence;
     } state_;
     Snapshot current_;
     PointerDispatcher input_;

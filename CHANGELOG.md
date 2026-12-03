@@ -4,6 +4,8 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- Added [enter and exit fades](docs/architecture/styling.md#implemented-enter-and-exit-animation) for keyed children. The Inspector's result and error notices fade in when shown and fade out when dismissed or expired. Dismissed controls leave the live tree immediately, and a child that returns during its exit fades back in from the sampled opacity. Clocked Replay v1/v2 reproduces both phases in the `notice-motion` snapshot.
+
 - Added [geometry and transform transitions](docs/architecture/styling.md#implemented-property-transitions) for explicit dimensions and insets, margin, padding, gap, and subtree translation and scale. Presented geometry drives paint, hit testing, focus, inspection and semantic bounds at the same host time. Clocked Replay JSON v1/v2 reproduces the sampled frame and routes input through it. The Inspector animates the Cast shadows thumb and Enabled dot, and its `shadows-motion` snapshot captures the thumb halfway.
 
 - The [Performance Benchmark Suite](docs/guides/development.md#performance-benchmark-suite) measures seven window-free Inspector workloads with `--benchmark`. It records raw timings, summary statistics, deterministic counts and run conditions as JSON and exercises every workload in the Inspector smoke suite.
