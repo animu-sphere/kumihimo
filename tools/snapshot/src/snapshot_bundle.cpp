@@ -193,17 +193,21 @@ std::string paint_json(const Generation& g) {
     constexpr std::size_t optional_kinds = 10;
     static_assert(kinds.size() == std::variant_size_v<DrawCommand>, "Every paint command needs a summary name");
     std::array<std::uint64_t, kinds.size()> counts{};
-    std::uint64_t glyphs = 0;
+    std::uint64_t glyphs = 0, backdrop_blurs = 0;
     for (const auto& command : g.replay->paint.commands) {
         ++counts[command.index()];
         if (const auto* run = std::get_if<DrawGlyphRun>(&command)) glyphs += run->run.glyphs.size();
+        if (const auto* layer = std::get_if<PushLayer>(&command);
+            layer && layer->backdrop_blur && layer->backdrop_blur->radius > 0)
+            ++backdrop_blurs;
     }
     std::string out = "{\n  \"format\": \"kumihimo-paint-summary\",\n  \"version\": 1,\n  \"generation\": " +
                       number(std::uint64_t(g.index)) +
                       ",\n  \"commands\": " + number(std::uint64_t(g.replay->paint.commands.size())) +
                       ",\n  \"glyphs\": " + number(glyphs) +
-                      ",\n  \"time_dependent\": " + (time_dependent(g.replay->paint) ? "true" : "false") +
-                      ",\n  \"kinds\": {";
+                      ",\n  \"time_dependent\": " + (time_dependent(g.replay->paint) ? "true" : "false");
+    if (backdrop_blurs) out += ",\n  \"backdrop_blurs\": " + number(backdrop_blurs);
+    out += ",\n  \"kinds\": {";
     for (std::size_t i = 0; i < kinds.size(); ++i)
         if (i < optional_kinds || counts[i]) out += (i ? ", " : "") + quote(kinds[i]) + ": " + number(counts[i]);
     return out + "}\n}\n";

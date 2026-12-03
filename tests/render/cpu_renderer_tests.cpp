@@ -598,6 +598,74 @@ void layers() {
           "Rejected layer lists change nothing");
 }
 
+void backdrop_blur() {
+    CpuFrameCapture frames;
+    using Bytes = std::array<std::uint8_t, 4>;
+    const DrawRect white{{{0, 0}, {4, 8}}, {1, 1, 1, 1}};
+    const PushLayer blur{1, LayerBackdropBlur{{{4, 0}, {4, 8}}, 1}};
+    const auto clipped = capture(frames, {{white, PushClip{{{4, 0}, {1, 8}}}, blur, PopLayer{}, PopClip{}}});
+    check(pixel(clipped, 3, 0) == Bytes{255, 255, 255, 255} && pixel(clipped, 4, 0) == Bytes{156, 156, 156, 85} &&
+              pixel(clipped, 5, 0) == Bytes{},
+          "The blur samples premultiplied linear pixels beyond the write clip and leaves the outside unchanged");
+
+    const DrawRect dot{{{3, 3}, {1, 1}}, {1, 1, 1, 1}};
+    const auto diagonal = capture(frames, {{dot, blur, PopLayer{}}});
+    check(pixel(diagonal, 4, 4) == Bytes{94, 94, 94, 28}, "Both axes must contribute to the normalized box filter");
+
+    auto partial = blur;
+    partial.backdrop_blur->rect.origin.x = 4.25f;
+    const auto smooth = capture(frames, {{white, partial, PopLayer{}}});
+    check(pixel(smooth, 4, 1) == Bytes{137, 137, 137, 64}, "A quarter-pixel mask edge has 12/16 coverage");
+    auto rounded = blur;
+    rounded.backdrop_blur->corner_radius = 2;
+    const auto corners = capture(frames, {{white, rounded, PopLayer{}}});
+    check(pixel(corners, 4, 0)[3] < 85 && pixel(corners, 4, 3)[3] == 85,
+          "The mask rounds the corners while retaining coverage along a straight edge");
+
+    const DrawRect blue{{{4, 0}, {1, 2}}, {0, 0, 1, 1}}, red{{{4, 4}, {1, 1}}, {1, 0, 0, 1}};
+    auto faded = blur;
+    faded.opacity = .5f;
+    const auto front = capture(frames, {{white, faded, blue, PopLayer{}, red}});
+    check(pixel(front, 4, 0) == Bytes{0, 0, 188, 128} && pixel(front, 4, 3) == Bytes{113, 113, 113, 43} &&
+              pixel(front, 4, 4) == Bytes{255, 0, 0, 255},
+          "The foreground covers the filtered backdrop, group opacity applies once, and later drawing stays sharp");
+
+    const DrawRect green{{{0, 0}, {8, 8}}, {0, 1, 0, 1}};
+    const auto nested = capture(
+        frames, {{green, PushClip{{{4, 0}, {4, 8}}}, PushLayer{}, white, blur, PopLayer{}, PopLayer{}, PopClip{}}});
+    check(pixel(nested, 4, 3) == Bytes{0, 255, 0, 255},
+          "An inner blur cannot sample the root or pixels beyond its isolated parent surface");
+    const auto inner = capture(frames, {{PushLayer{}, white, blur, PopLayer{}, PopLayer{}}});
+    check(pixel(inner, 4, 3) == Bytes{156, 156, 156, 85}, "An inner blur sees earlier pixels in its own parent");
+
+    for (const float scale : {1.f, 1.25f, 1.5f, 2.f}) {
+        const auto plain = capture(frames, {{white, rounded, PopLayer{}}}, {8, 8}, scale);
+        const auto mirror = capture(
+            frames, {{PushTransform{{-1, 0, 0, 1, 8, 0}}, white, rounded, PopLayer{}, PopTransform{}}}, {8, 8}, scale);
+        for (unsigned y = 0; y < plain.extent.height; ++y)
+            for (unsigned x = 0; x < plain.extent.width; ++x)
+                check(pixel(plain, x, y) == pixel(mirror, plain.extent.width - 1 - x, y),
+                      "The blur mask and its pixels follow a mirrored scene at each device scale");
+    }
+    auto disabled = blur;
+    disabled.backdrop_blur->radius = 0;
+    check(capture(frames, {{white, disabled, PopLayer{}}}) == capture(frames, {{white}}),
+          "A zero radius preserves the original target");
+
+    // Each 4096x2049 float surface fits by itself; the layer and scratch exceed 256 MiB together.
+    CpuRenderer renderer;
+    constexpr CaptureExtent extent{4096, 2049};
+    std::vector<std::uint8_t> target(std::size_t(extent.width) * extent.height * 4);
+    renderer.set_target({extent, target});
+    const FrameInfo frame{1, {4096, 2049}, 1};
+    const PushLayer too_large{1, LayerBackdropBlur{{{}, frame.logical_size}, 1}};
+    check(has(renderer.submit(frame, {{white, too_large, PopLayer{}}}), "layer_limit", "/commands/1/backdrop_blur") &&
+              target.front() == 0 && renderer.layers() == 0,
+          "Blur scratch must count toward preflight without changing the target or frame state");
+    check(renderer.submit(frame, {{white}}).empty() && target.front() == 255,
+          "A host can retry the frame after a blur budget rejection");
+}
+
 void images_and_lifetime() {
     CpuFrameCapture frames;
     std::vector<std::uint8_t> texels{0, 0, 0, 255, 255, 255, 255, 255};
@@ -774,6 +842,7 @@ void glyphs_and_runner() {
 int main() {
     try {
         layers();
+        backdrop_blur();
         pixels_and_geometry();
         strokes();
         analytic_fills();

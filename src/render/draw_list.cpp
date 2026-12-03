@@ -1,5 +1,7 @@
 #include <kumihimo/render/draw_list.hpp>
 #include <kumihimo/render/renderer.hpp>
+#include <kumihimo/style/resolved_style.hpp>
+#include "../detail/box_transform.hpp"
 #include "../detail/checks.hpp"
 #include "../detail/shadow.hpp"
 #include <algorithm>
@@ -109,6 +111,17 @@ std::vector<Diagnostic> validate(const UiDrawList& list) {
                     push({Kind::transform, axis_aligned() && t.b == 0 && t.c == 0}, path);
                 } else if constexpr (std::is_same_v<T, PushLayer>) {
                     check.range(command.opacity, path + "/opacity", 0, 1, "an opacity in [0, 1]");
+                    if (command.backdrop_blur) {
+                        const auto& blur = *command.backdrop_blur;
+                        const auto at = path + "/backdrop_blur";
+                        check.rect(blur.rect, at + "/rect");
+                        check.range(blur.radius, at + "/radius", 0, max_backdrop_blur_radius, "a radius in [0, 64]");
+                        check.non_negative(blur.corner_radius, at + "/corner_radius");
+                        check.point(blur.transform.translation, at + "/transform/translation");
+                        if (!detail::safe_scale(blur.transform.scale.x) || !detail::safe_scale(blur.transform.scale.y))
+                            check.error("invalid_transform_scale", at + "/transform/scale",
+                                        "Use finite positive scales with representable reciprocals.");
+                    }
                     if (++layers == max_draw_layer_depth + 1)
                         check.error("layer_limit", path, "Layer nesting exceeds the limit (8).");
                     push({Kind::layer, axis_aligned()}, path);

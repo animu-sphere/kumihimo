@@ -70,6 +70,7 @@ void apply(const StyleDeclarations& d, ResolvedStyle& s) {
     set(d.bottom, s.bottom);
     set(d.z_index, s.z_index);
     set(d.composition, s.composition);
+    set(d.backdrop_blur, s.backdrop_blur);
     set(d.overflow, s.overflow);
     set(d.width, s.width);
     set(d.height, s.height);

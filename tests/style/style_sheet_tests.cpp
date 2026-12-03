@@ -128,6 +128,24 @@ void test_gradients() {
           "Radial style geometry must validate before resolution");
 }
 
+void test_backdrop_blur() {
+    using namespace kumihimo;
+    const auto tree = menu();
+    using S = StyleSelector;
+    StyleSheet sheet{
+        {{S::of_id("panel"), {.backdrop_blur = 12.f}}, {S::of_id("panel", {.hover = true}), {.backdrop_blur = 0.f}}}};
+    const auto plain = resolve(*tree, sheet);
+    check(plain["panel"].backdrop_blur == 12.f && plain["a"].backdrop_blur == 0.f &&
+              plain["panel"].composition == Composition::direct,
+          "Backdrop blur is local and independent of the authored composition");
+    check(resolve(*tree, sheet, {{*tree->find("panel")}})["panel"].backdrop_blur == 0.f,
+          "A declaration of zero clears the effect");
+    check(has(validate(StyleDeclarations{.backdrop_blur = -1.f}, "/style"), "out_of_range", "/style/backdrop_blur") &&
+              has(validate(ResolvedStyle{.backdrop_blur = std::nanf("")}, "/style"), "invalid_number",
+                  "/style/backdrop_blur"),
+          "Invalid style radii must report the declaration");
+}
+
 void test_outlines() {
     const auto tree = menu();
     const kumihimo::Outline outline{1.5f, 1, blue, 4, 2, -1};
@@ -492,6 +510,7 @@ int main() {
     try {
         test_selectors_and_order();
         test_gradients();
+        test_backdrop_blur();
         test_shadows();
         test_outlines();
         test_fill_shapes();

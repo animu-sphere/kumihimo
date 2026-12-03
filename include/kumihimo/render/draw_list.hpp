@@ -109,14 +109,25 @@ struct DrawStroke {
     bool operator==(const DrawStroke&) const = default;
 };
 
+struct LayerBackdropBlur {
+    Rect rect;
+    float radius = 0; // Logical units; zero disables the effect.
+    float corner_radius = 0;
+    BoxTransform transform; // Local mapping of the mask before the current draw-list transform.
+    bool operator==(const LayerBackdropBlur&) const = default;
+};
+
 // Starts an isolated offscreen layer. Commands up to the matching PopLayer paint into a transparent surface
 // covering the current clip, under the current clip and transform; PopLayer then composes that surface over the
 // earlier drawing once, source-over in linear light with every pixel's coverage multiplied by `opacity`. Overlapping
 // commands inside a layer therefore blend with each other before the group fades, unlike per-command alpha. The
 // layer itself has no geometry: clips and transforms pushed inside it apply to its commands only, and the clip in
 // effect at PushLayer limits the surface and its composition. Nested layers compose into their parent layer.
+// A backdrop effect filters earlier pixels of the immediate parent surface within its rounded mask. The
+// layer's foreground paints over the filtered backdrop, and opacity interpolates the whole result with the parent.
 struct PushLayer {
     float opacity = 1; // In [0, 1].
+    std::optional<LayerBackdropBlur> backdrop_blur;
     bool operator==(const PushLayer&) const = default;
 };
 struct PopLayer {

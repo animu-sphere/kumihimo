@@ -589,6 +589,7 @@ void layers() {
     f.styles[1].height = {};
     f.styles[1].composition = Composition::layer;
     f.styles[1].opacity = .5f;
+
     f.styles[2].opacity = .5f;
     f.styles[3].composition = Composition::layer;
     f.styles[3].opacity = .8f;
@@ -638,6 +639,24 @@ void layers() {
         check(!std::holds_alternative<DrawRect>(command) || std::get<DrawRect>(command).color.a == 1 ||
                   std::get<DrawRect>(command).color.a == .5f,
               "Layer content keeps relative opacity");
+
+    f.styles[0].composition = Composition::direct;
+    f.styles[1].composition = Composition::direct;
+    f.styles[1].backdrop_blur = 4.f;
+    f.styles[1].corner_radius = 3.f;
+    f.styles[1].transform.translation = {2, 1};
+    f.styles[1].transform.scale = {1.25f, .75f};
+    for (const auto i : {1, 2, 3}) f.styles[std::size_t(i)].background = {};
+    f.compute();
+    const auto& frosted = f.layout.boxes[1];
+    list = f.paint();
+    check(std::get<PushLayer>(list.commands[2]) ==
+                  PushLayer{.5f, LayerBackdropBlur{frosted.border_box, 4, 3, frosted.transform}} &&
+              std::holds_alternative<PopLayer>(list.commands[3]),
+          "A visible blur-only node emits one isolated layer with its transformed border box and opacity");
+    f.styles[1].visibility = Visibility::hidden;
+    f.compute();
+    check(f.paint() == omitted, "A hidden node does not blur earlier drawing");
 
     // Nine nested layer nodes exceed the surface limit at the ninth.
     UiNode chain = box();
@@ -838,6 +857,7 @@ void child_presence() {
         fixture->styles.back().height = Dimension::points(16);
     }
     populated.styles[2].background = {1, 0, 0, 1};
+    populated.styles[2].backdrop_blur = 5.f;
     populated.styles[2].height = Dimension::points(24);
     populated.compute();
     empty.compute();
@@ -859,6 +879,8 @@ void child_presence() {
     check(alpha(paint(empty, 1)) == 1.f, "Removal starts with the previous pixels");
     const auto half = paint(empty, 2);
     check(alpha(half) == .5f && motion.running(2) &&
+              std::get<PushLayer>(half.commands.front()).backdrop_blur ==
+                  LayerBackdropBlur{populated.layout.boxes[2].border_box, 5.f} &&
               std::get<DrawRect>(half.commands.back()).color == empty.styles.back().background &&
               std::any_of(half.commands.begin(), half.commands.end(),
                           [](const DrawCommand& command) { return std::holds_alternative<DrawGlyphRun>(command); }),

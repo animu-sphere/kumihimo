@@ -922,9 +922,15 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         std::ceil(double(frame.logical_size.height) * frame.device_scale) != extent.height)
         errors.push_back(error("extent_mismatch", "/target/extent",
                                "Framebuffer extent must equal ceil(logical_size * device_scale)."));
-    const auto layer_count = std::size_t(std::count_if(list.commands.begin(), list.commands.end(), [](const auto& c) {
-        return std::holds_alternative<PushLayer>(c);
-    }));
+    std::size_t layer_count = 0;
+    for (std::size_t i = 0; i < list.commands.size(); ++i) {
+        if (const auto* layer = std::get_if<PushLayer>(&list.commands[i])) {
+            ++layer_count;
+            if (layer->backdrop_blur && layer->backdrop_blur->radius > 0)
+                errors.push_back(error("unsupported_command", "/commands/" + std::to_string(i) + "/backdrop_blur",
+                                       "Backdrop blur requires read access to the parent render target."));
+        }
+    }
     if (layer_count && !p.target.layers)
         errors.push_back(error("invalid_target", "/target/layers",
                                "Lists with layers need a command buffer recording outside any render pass."));

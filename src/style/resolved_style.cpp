@@ -24,6 +24,7 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
     check.enumeration(style.position, Position::absolute, path + "/position");
     check.enumeration(style.visibility, Visibility::hidden, path + "/visibility");
     check.enumeration(style.composition, Composition::layer, path + "/composition");
+    check.range(style.backdrop_blur, path + "/backdrop_blur", 0, max_backdrop_blur_radius, "a radius in [0, 64]");
 
     auto dimension = [&](const Dimension& value, const Path& location) {
         check.enumeration(value.kind, Dimension::Kind::points, location + "/kind");

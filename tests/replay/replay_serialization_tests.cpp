@@ -347,10 +347,13 @@ void composition_styles_round_trip() {
     auto source = recording();
     source.styles[1].composition = kumihimo::Composition::layer;
     source.styles[1].opacity = .5f;
+    source.styles[1].backdrop_blur = 3.f;
     source.steps.push_back(kumihimo::ReplayReload{source.document, source.styles});
+    std::get<kumihimo::ReplayReload>(source.steps.back()).styles[1].backdrop_blur = 7.5f;
     source.steps.push_back(kumihimo::InputEvent{1us, kumihimo::FocusNext{}});
     const auto json = save(source);
-    check(json.find("\"composition\":\"layer\"") != std::string::npos && load(json) == source &&
+    check(json.find("\"composition\":\"layer\"") != std::string::npos &&
+              json.find("\"backdrop_blur\":7.5") != std::string::npos && load(json) == source &&
               save(load(json)) == json,
           "Layer composition must round-trip in initial/reloaded views");
     check(kumihimo::compare_replay(play(source), play(load(json))).empty(),
@@ -359,11 +362,15 @@ void composition_styles_round_trip() {
         kumihimo::load_replay(changed(json, "\"composition\":\"layer\"", "\"composition\":\"isolated\""));
     check(!invalid && has(invalid.diagnostics, "unknown_value", "/steps/0/styles/1/composition"),
           "Unknown encoded composition values must report their field");
+    const auto invalid_blur = kumihimo::load_replay(changed(json, "\"backdrop_blur\":7.5", "\"backdrop_blur\":-1"));
+    check(!invalid_blur && has(invalid_blur.diagnostics, "out_of_range", "/steps/0/styles/1/backdrop_blur"),
+          "Invalid encoded blur radii must report their field");
     source.version = kumihimo::replay_host_version;
     check(load(save(source)) == source, "Composition must round-trip under host-state replay v2");
     const auto legacy = save(recording());
-    check(legacy.find("composition") == std::string::npos && load(legacy) == recording(),
-          "Direct composition must not change legacy canonical recordings");
+    check(legacy.find("composition") == std::string::npos && legacy.find("backdrop_blur") == std::string::npos &&
+              load(legacy) == recording(),
+          "Default composition and blur must preserve legacy canonical recordings");
 }
 
 void gradient_styles_round_trip() {
