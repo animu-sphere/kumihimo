@@ -54,9 +54,13 @@ A toast projects the additive `status` role for info and success, a polite notic
 
 In UI JSON v1 a toast is a Box with the string `live_region`, `status` or `alert`. A live region cannot combine with bindings, `focusable`, a collection, toggle or edit role, `edit_value`, an external texture, or the `modal`, `separator`, `scrollbar` and `progress_bar` markers; put its controls inside it. Both roles round trip in Semantic JSON v1, Replay v1/v2, snapshot bundles, capability manifests and semantic diffs, and are accepted by inspection/invariant targets. Older readers reject them. A semantic diff reports a toast that appears or leaves as an added or removed entry.
 
+## Animate the notices
+
+For [enter and exit fades](../architecture/styling.md#implemented-enter-and-exit-animation), compose the `ToastStack` even when the list is empty. Set `.child_presence = ChildPresence{{.18f, Easing::ease_out}, {.15f, Easing::ease_in}}` on its node style and present with a host-owned `PresenceTransitions`. Removing a toast immediately removes its buttons and semantic entry. Its last painted frame fades in place while any surviving toasts take their new positions.
+
 ## Limits
 
-There is no clock, animation, enter or exit transition, swipe or pointer-hover pause. The stack has one placement, the bottom-right corner, and a fixed width: in a parent narrower than the width plus the inset, it overflows the parent's leading edge. Toasts are not announced to native accessibility: the roles are exposed to Kumihimo's semantic tree, inspection and agents only. There are no progress, icon or title parts, and no queue or count limit: the host chooses how many to show.
+The host owns expiry, animation time, and the number of toasts. The stack has one placement, the bottom-right corner, and a fixed width: in a parent narrower than the width plus the inset, it overflows the parent's leading edge. Kumihimo exposes the roles to its semantic tree, inspection and agents. Swipe, pointer-hover pause, progress, icon and title parts, and native accessibility announcements remain open.
 
 ## Check it
 

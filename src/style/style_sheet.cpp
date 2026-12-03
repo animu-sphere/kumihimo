@@ -94,6 +94,7 @@ void apply(const StyleDeclarations& d, ResolvedStyle& s) {
     set(d.background_procedural, s.background_procedural);
     set(d.background_custom_shape, s.background_custom_shape);
     set(d.transition, s.transition);
+    set(d.child_presence, s.child_presence);
     set(d.transform, s.transform);
     set(d.border_color, s.border_color);
     set(d.corner_radius, s.corner_radius);

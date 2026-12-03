@@ -76,6 +76,7 @@ struct StyleDeclarations {
     std::optional<std::optional<CustomShape>> background_custom_shape;
     std::optional<std::optional<Transition>> transition;
     std::optional<BoxTransform> transform;
+    std::optional<std::optional<ChildPresence>> child_presence;
     bool operator==(const StyleDeclarations&) const = default;
 };
 
@@ -119,7 +120,8 @@ using ThemeValue =
     std::variant<float, Color, Dimension, Edges, FontId, std::optional<float>, std::uint16_t, Display, FlexDirection,
                  Justify, Align, Overflow, Visibility, std::vector<GridTrack>, std::optional<Gradient>,
                  std::optional<BoxShadow>, std::optional<Outline>, FillShape, bool, Position, FlexWrap, std::int32_t,
-                 std::optional<ProceduralFill>, std::optional<Transition>, std::optional<CustomShape>, BoxTransform>;
+                 std::optional<ProceduralFill>, std::optional<Transition>, std::optional<CustomShape>, BoxTransform,
+                 std::optional<ChildPresence>>;
 struct ThemeReference {
     std::string name;
     std::optional<ThemeValue> fallback; // Used only when this name is absent.

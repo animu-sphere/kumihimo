@@ -31,6 +31,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <set>
 #include <span>
 #include <stdexcept>
@@ -1768,14 +1769,17 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
         ui::StatusBar("Status", status_items(state), {.node = {.id = "status"}, .item = {.classes = {"muted"}}})};
     // Notices sit in the bottom-right corner above the workspace and the status bar; popups and the palette
     // cover them.
-    if (!state.notices.empty()) {
+    {
         std::vector<ui::Toast> toasts;
         for (const auto& notice : state.notices)
             toasts.push_back({notice.key, notice.message, notice.severity, notice.entry ? "Undo" : "",
                               notice.entry ? "edit.undo" : "", "notice.dismiss." + notice.key});
         content.push_back(ui::ToastStack(
-            std::move(toasts), {.node = {.id = "notices", .style = {.bottom = std::optional{status_bar_height + 16}}},
-                                .button = {.classes = {"notice-button"}}}));
+            std::move(toasts),
+            {.node = {.id = "notices",
+                      .style = {.bottom = std::optional{status_bar_height + 16},
+                                .child_presence = ChildPresence{{.18f, Easing::ease_out}, {.15f, Easing::ease_in}}}},
+             .button = {.classes = {"notice-button"}}}));
     }
     for (auto& layer : layers) content.push_back(std::move(layer));
     // The active drag's preview follows the pointer beside it, out of the way of the targets, and above
@@ -2106,6 +2110,7 @@ public:
     std::function<std::vector<Diagnostic>(const UiDrawList&)> prepare_paint;
     // Host-clock presentation of the fields named by each accepted style.
     StyleTransitions transitions;
+    PresenceTransitions presence;
 
     explicit App(std::size_t extra_items = default_extra_items) : state(initial_state(extra_items)) { refresh(); }
     // The paint list to present at host time `now`, in nondecreasing seconds: the accepted view's own paint
@@ -2115,10 +2120,20 @@ public:
         require(transitions.update(*view.tree, view.styles, now).empty(), "Accepted styles must be presentable");
         const bool had_motion = view.motion.has_value();
         view.motion.reset();
-        if (!transitions.geometry_running(now) && had_motion) (void)take(pointer.refresh(view.hit()));
-        if (!transitions.running(now)) return view.paint;
-        auto shown = transitions.present(now);
-        if (transitions.geometry_running(now)) {
+        const bool geometry = transitions.geometry_running(now);
+        const bool styling = transitions.running(now);
+        if (!geometry && had_motion) (void)take(pointer.refresh(view.hit()));
+        if (!styling && presence_initialized && !notices_presented && state.notices.empty()) return view.paint;
+        auto shown = styling ? transitions.present(now) : view.styles;
+        const auto paint_frame = [&](const LayoutResult& layout, std::span<const TextEditingPaint> editing) {
+            auto paint = build_paint_list({view.tree.get(), shown, &layout, &text, now, editing}, presence);
+            if (paint) {
+                presence_initialized = true;
+                notices_presented = !state.notices.empty() || presence.running(now);
+            }
+            return paint;
+        };
+        if (geometry) {
             std::vector<Point> requested(view.tree->size());
             for (const auto& box : view.layout.boxes)
                 if (box.scroll) requested[box.node.index] = box.scroll->offset;
@@ -2131,23 +2146,24 @@ public:
             auto focused = next_focus.refresh(hit);
             if (!focused) return view.paint;
             auto editing = editing_paint(view, *layout.value, shown, state, focused.value->focused, text);
-            auto paint = build_paint_list({view.tree.get(), shown, &*layout.value, &text, 0, editing});
             auto inspection =
                 capture_inspection({view.tree.get(), shown, &*layout.value, nullptr, focused.value->focused});
-            if (!paint || !inspection) return view.paint;
+            if (!inspection) return view.paint;
+            auto paint = paint_frame(*layout.value, editing);
+            if (!paint) return view.paint;
             view.motion = View::MotionFrame{std::move(shown), std::move(*layout.value), std::move(*inspection.value)};
             pointer = std::move(next_pointer);
             focus = std::move(next_focus);
             presented = std::move(*paint.value);
             return presented;
         }
-        auto paint = build_paint_list({view.tree.get(), shown, &view.layout, &text, 0, view.editing});
-        if (!paint) return view.paint;
+        auto paint = paint_frame(view.layout, view.editing);
+        if (!paint || (!styling && !presence.running(now))) return view.paint;
         presented = std::move(*paint.value);
         return presented;
     }
     // Whether a frame at `now` would differ from the accepted view's paint; the host schedules frames until not.
-    bool animating(double now) const { return transitions.running(now); }
+    bool animating(double now) const { return transitions.running(now) || presence.running(now); }
     // Whether host-run work is due on later frames, so the host keeps advancing it.
     bool working() const { return state.check && state.check->running(); }
     // Whether a shown notice will expire, so the host keeps advancing until it does.
@@ -3402,6 +3418,8 @@ public:
 
 private:
     UiDrawList presented; // The last eased frame returned by present().
+    bool presence_initialized = false;
+    bool notices_presented = false; // The last paint had live notices or fades to retire.
     bool eligible_text(TextField field) {
         // The Material field keeps editing while its own list is open.
         const bool open = field == TextField::material && state.menu == OpenMenu::material;
@@ -4134,7 +4152,8 @@ void notice_smoke() {
     App app;
     const auto shown = [&](std::string_view id) { return app.view.tree->find(id).has_value(); };
     const auto command = [&](std::string_view id) { return take(app.view.commands.lookup(id)).state; };
-    require(!shown("notices") && !app.waiting() && !command("notice.dismiss.result").enabled &&
+    require(app.state.notices.empty() && app.view.box("notices").border_box.size.height == 0 && !app.waiting() &&
+                !command("notice.dismiss.result").enabled &&
                 command("notice.dismiss.result").disabled_reason == "No such notice is shown." && !app.advance(1),
             "Launch shows no notice and offers no dismissal");
 
@@ -4163,7 +4182,7 @@ void notice_smoke() {
     const auto point = app.view.reachable("notices-result-action");
     app.input({0us, PointerDown{{1}, point}}, CommandSource::pointer);
     app.input({0us, PointerUp{{1}, point}}, CommandSource::pointer);
-    require(!app.state.item().enabled && !shown("notices") && app.focused_id() == "hierarchy-item-cube" &&
+    require(!app.state.item().enabled && app.state.notices.empty() && app.focused_id() == "hierarchy-item-cube" &&
                 app.state.history.can_redo(),
             "Undo in the notice must undo Reset, remove the notice and focus the shown row");
 
@@ -4171,13 +4190,13 @@ void notice_smoke() {
     app.action("tool-reset");
     require(shown("notices-result"), "Reset again must report again");
     app.action("enabled");
-    require(!shown("notices"), "A later edit must remove the result notice");
+    require(app.state.notices.empty(), "A later edit must remove the result notice");
 
     // Result notices expire toast_seconds after the first advance that shows them.
     app.action("tool-reset");
     const auto reset = app.state.items;
     require(!app.advance(10) && !app.advance(14.9) && shown("notices-result"), "A result notice must stay 5 seconds");
-    require(app.advance(15) && !shown("notices") && !app.waiting() && app.state.items == reset,
+    require(app.advance(15) && app.state.notices.empty() && !app.waiting() && app.state.items == reset,
             "An expired result notice must leave without changing items");
 
     // While focus is on one of its buttons, the notice's time starts again.
@@ -4187,7 +4206,7 @@ void notice_smoke() {
     app.focus_id("notices-result-dismiss");
     require(!app.advance(26) && shown("notices-result"), "A focused notice must not expire");
     app.focus_id("tool-reset");
-    require(!app.advance(30.9) && app.advance(31) && !shown("notices"),
+    require(!app.advance(30.9) && app.advance(31) && app.state.notices.empty(),
             "Its time must start again from the last advance while it was focused");
 
     // Dismiss removes the notice without changing history.
@@ -4196,7 +4215,7 @@ void notice_smoke() {
     const auto cursor = app.state.history.cursor;
     const auto dismissed = app.state.items;
     app.action("notices-result-dismiss");
-    require(!shown("notices") && app.state.history.cursor == cursor && app.state.items == dismissed,
+    require(app.state.notices.empty() && app.state.history.cursor == cursor && app.state.items == dismissed,
             "Dismiss must remove the notice and keep history");
 
     // An edit that cannot finish shows an alert notice below the result, which stays until fixed or dismissed.
@@ -4217,13 +4236,13 @@ void notice_smoke() {
     require(app.advance(106) && shown("notices-feedback") && !shown("notices-result"),
             "The result expires while the error notice stays");
     app.action("notices-feedback-dismiss");
-    require(!shown("notices") && app.feedback.empty() && app.state.item().scale_draft.text == "2,5",
+    require(app.state.notices.empty() && app.feedback.empty() && app.state.item().scale_draft.text == "2,5",
             "Dismissing the error notice must clear its feedback and keep the draft");
     app.focus_id("scale");
     app.input({0us, KeyDown{Key::enter}});
     require(app.feedback_shown(), "Another rejection shows the notice again");
     app.input({0us, KeyDown{Key::escape}});
-    require(!shown("notices") && app.feedback.empty(), "Fixing the draft must remove the error notice");
+    require(app.state.notices.empty() && app.feedback.empty(), "Fixing the draft must remove the error notice");
 
     // A Display color drop reports both items.
     for (auto& item : app.state.items)
@@ -4249,6 +4268,37 @@ void notice_smoke() {
     std::cout << "Inspector notices: Reset and color results, Undo, later edits, expiry, focus, Dismiss, errors, "
                  "palette coverage and narrow window passed.\n";
 }
+
+void notice_motion_smoke() {
+    App app;
+    const auto layer_opacity = [](const UiDrawList& list) {
+        for (const auto& command : list.commands)
+            if (const auto* layer = std::get_if<PushLayer>(&command)) return layer->opacity;
+        return 0.f;
+    };
+    app.present(0);
+    app.action("enabled");
+    app.action("tool-reset");
+    const auto point = app.view.reachable("notices-result-dismiss");
+    app.present(1);
+    const auto entering = layer_opacity(app.present(1.09));
+    require(entering > 0 && entering < 1 && app.presence.running(1.09) &&
+                app.observed("notices-result").role == SemanticRole::status,
+            "The notice enters as one layer while its status and controls are already present");
+    app.focus_id("notices-result-dismiss");
+    app.present(1.2);
+    app.action("notices-result-dismiss");
+    const auto exiting = layer_opacity(app.present(1.275));
+    const auto half_exit = layer_opacity(app.present(1.35));
+    require(exiting == 1 && half_exit > 0 && half_exit < 1 && app.presence.running(1.35) &&
+                !app.view.tree->find("notices-result") && !app.view.tree->find("notices-result-dismiss") &&
+                !take(app.view.commands.lookup("notice.dismiss.result")).state.enabled &&
+                app.focused_id() == "hierarchy-item-cube" && take(hit_test(app.view.hit(), point)).target,
+            "The exiting pixels do not keep the notice, command, focus or pointer target alive");
+    require(&app.present(1.5) == &app.view.paint && !app.presence.running(1.5),
+            "A settled exit releases its paint and stops requesting frames");
+}
+
 // The status bar along the bottom of the window reports the selection, a running check, the edit history and
 // the item count. It records no history, takes no focus and has no actions.
 void status_bar_smoke() {
@@ -4911,7 +4961,7 @@ void edit_rejection_smoke() {
     app.input({0us, kumihimo::TextInput{"retry"}});
     require(app.state.item().name.text == "AretryZ" && app.state.item().name.revision == name.revision + 1 &&
                 app.executions == executions + 1 && app.edit_diagnostics.empty() && app.feedback.empty() &&
-                !app.view.tree->find("notices"),
+                app.state.notices.empty(),
             "A successful retry must replace the retained selection once and clear feedback and its notice");
     const auto cube = app.state.item();
     app.action("hierarchy-item-sphere");
@@ -8449,6 +8499,7 @@ constexpr std::array smoke_cases{
     SmokeCase{"search", search_smoke},
     SmokeCase{"check", check_smoke},
     SmokeCase{"notice", notice_smoke},
+    SmokeCase{"notice-motion", notice_motion_smoke},
     SmokeCase{"status-bar", status_bar_smoke},
     SmokeCase{"breadcrumb", breadcrumb_smoke},
     SmokeCase{"palette", palette_smoke},
@@ -8548,6 +8599,7 @@ struct SnapshotScenario {
     std::string_view summary;
     void (*run)(App&, SnapshotRecorder&);
     ReplayAnimation animation = ReplayAnimation::fixed;
+    bool capture_all_generations = false;
 };
 constexpr SnapshotScenario snapshot_scenarios[] = {
     {"initial", "Launch state", [](App&, SnapshotRecorder&) {}},
@@ -8717,6 +8769,19 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
          app.input({0us, kumihimo::TextInput{"2,5"}});
          app.input({0us, KeyDown{Key::enter}});
      }},
+    {"notice-motion", "A Reset notice fading in and out, with its visual exit after Dismiss",
+     [](App& app, SnapshotRecorder& recorder) {
+         app.action("enabled");
+         app.action("tool-reset");
+         recorder.record();
+         recorder.tick(90ms);
+         recorder.tick(200ms);
+         app.action("notices-result-dismiss");
+         recorder.record();
+         recorder.tick(275ms);
+         recorder.tick(360ms);
+     },
+     ReplayAnimation::clock, true},
     {"narrow", "Smallest supported 492x384 window with wrapped Inspector controls",
      [](App&, SnapshotRecorder& recorder) { recorder.resize({492, 360 + status_bar_height}); }},
 };
@@ -8884,6 +8949,10 @@ void write_bundle(App& app, const SnapshotScenario& scenario, SnapshotRecorder& 
                             .scenario = std::string(scenario.name),
                             .text_service = "inspector-cell-text",
                             .glyphs = glyph_identity};
+    if (scenario.capture_all_generations) {
+        options.generations.resize(run.output.generations.size());
+        std::iota(options.generations.begin(), options.generations.end(), std::size_t{0});
+    }
     const auto bundle = take(build_snapshot_bundle(recording, run, options));
     if (const auto written = write_snapshot_bundle(bundle, directory); !written.empty())
         (void)take(Result<int>{std::nullopt, written});
@@ -9100,14 +9169,17 @@ int native(bool smoke) {
     BOOL animations = TRUE;
     if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0) == FALSE) animations = TRUE;
     const bool motion = smoke || animations != FALSE;
+    double sampled_time = 0;
     window.capture = [&] {
         // Host-run work advances on every frame, with or without motion.
-        app.advance(clock());
-        const auto& paint = motion ? app.present(clock()) : app.view.paint;
+        sampled_time = clock();
+        app.advance(sampled_time);
+        const auto& paint = motion ? app.present(sampled_time) : app.view.paint;
         return take(frames.capture(
             {app.view.commands.generation(), app.viewport, 1, take(capture_extent(app.viewport, 1)), &paint, 0us}));
     };
-    window.animating = [&] { return app.working() || app.waiting() || (motion && app.animating(clock())); };
+    // Even a slow raster pass must get a final settled frame after an intermediate sample.
+    window.animating = [&] { return app.working() || app.waiting() || (motion && app.animating(sampled_time)); };
     window.focused = [&]() -> std::optional<Rect> {
         const auto focused = take(app.focus.refresh(app.view.hit())).focused;
         if (!focused || !take(scroll_into_view(app.view.hit(), *focused)).empty()) return {};
@@ -9452,7 +9524,7 @@ int native(bool smoke) {
         require(app.state.item().scale == 1 && app.view.tree->find("notices-result"),
                 "Native Reset must show a result notice");
         click("notices-result-action");
-        require(app.state.item().scale == 2.6 && !app.view.tree->find("notices"),
+        require(app.state.item().scale == 2.6 && app.state.notices.empty(),
                 "Native Undo in the notice must restore the edit and remove the notice");
         seek("scale");
         click("scale-decrease");

@@ -126,7 +126,15 @@ Possible mechanisms: [incremental evaluation](../proposals/incremental-evaluatio
 - **Geometry.** Fixed point dimensions and pairs of explicit absolute insets interpolate. A change to or from automatic sizing or placement snaps. Edges interpolate component by component, and a `BoxTransform` interpolates translation and scale by axis. Layout resolves each sample using the usual constraints, flow and clipping.
 - **Consumers.** Paint-only tracks can reuse the accepted layout. While `geometry_running(now)` holds, compute layout from the sampled styles and publish that layout together with paint, input, focus and semantic bounds. There is no hidden layout or clock inside `StyleTransitions`. The host supplies the acceptance time, which is the first presentation time in the Inspector.
 
-Replay records both `transition` and `transform`. Fixed playback presents targets, and [clock playback](replay.md#implemented-prototype-playback) uses the recorded time for the entire presented snapshot. Scroll-offset animation, rotation and skew in style transforms, enter/exit transitions, per-field durations, delays and custom curves remain [open](../proposals/animation.md#proposed-animation).
+Replay records both `transition` and `transform`. Fixed playback presents targets, and [clock playback](replay.md#implemented-prototype-playback) uses the recorded time for the entire presented snapshot. Scroll-offset animation, rotation and skew in style transforms, per-field durations, delays and custom curves remain [open](../proposals/animation.md#proposed-animation).
+
+## Implemented enter and exit animation
+
+Declare `child_presence` on a parent with a stable author ID. Its named direct children fade as groups when they enter or leave the laid-out tree. Each `ChildPresence` has independent `enter` and `exit` timings in host seconds and uses the same easing presets as property transitions. Zero duration snaps. Rules and overrides can replace or clear the declaration, and theme bindings accept `optional<ChildPresence>`. The outermost managed group carries its entire subtree through the fade.
+
+Keep the parent in the laid-out tree to present its exits. Call `build_paint_list(input, presence)` with a host-owned `PresenceTransitions` and nondecreasing `PaintInput::host_time`. The first accepted paint is settled. Replacing content with the same parent and child IDs preserves the current fade. Reinsertion during exit starts a new enter from the sampled opacity. `running(now)` reports whether further frames are due, and `clear()` discards the fades and resets the clock history. Paint failures leave the prior state intact.
+
+Layout, hit testing, focus and semantics use the current tree immediately. Exiting children retain their last draw commands and geometry and paint beneath current children, under the surviving parent's clip and in its normal stacking order. The host keeps resources used by those commands valid through the fade. These fades use existing [offscreen layers](rendering.md#implemented-offscreen-layers) and their depth limit. A removed scope ends its exits immediately. The ordinary stateless paint pass and fixed Replay present membership changes immediately. [Clocked Replay](replay.md#implemented-prototype-playback) samples both phases.
 
 ## Verification
 

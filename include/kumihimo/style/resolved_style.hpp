@@ -141,6 +141,8 @@ struct ResolvedStyle {
     std::optional<Transition> transition;
     // Presentation mapping of this box and its descendants, without changing their allocation. Not inherited.
     BoxTransform transform;
+    // Paint-only membership transitions, sampled by PresenceTransitions. Not inherited.
+    std::optional<ChildPresence> child_presence;
 
     bool operator==(const ResolvedStyle&) const = default;
 };
