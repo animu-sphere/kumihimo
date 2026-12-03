@@ -354,7 +354,12 @@ Result<UiDrawList> build_paint_list(const PaintInput& input) {
         if (commands.commands.empty()) continue;
         auto& frame = frames.back();
         switch_clip(frame, box.clip);
+        const bool transformed = box.transform != BoxTransform{};
+        if (transformed)
+            frame.commands.push_back(PushTransform{{box.transform.scale.x, 0, 0, box.transform.scale.y,
+                                                    box.transform.translation.x, box.transform.translation.y}});
         for (auto& command : commands.commands) frame.commands.push_back(std::move(command));
+        if (transformed) frame.commands.push_back(PopTransform{});
     }
     while (frames.size() > 1) close_layer();
     switch_clip(frames[0], std::nullopt);

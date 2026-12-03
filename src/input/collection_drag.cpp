@@ -44,12 +44,12 @@ std::optional<CollectionDropTarget> target_at(const HitTestInput& input, const d
                                               NodeHandle owner, const std::string& id, Point position) {
     if (!targeting.eligible(owner)) return {};
     const auto& box = input.layout->boxes[targeting.box(owner)];
-    const auto visible = box.clip ? intersect(box.border_box, *box.clip) : box.border_box;
+    const auto visible = box.visible_bounds();
     if (!detail::inside(visible, position)) return {};
     std::optional<CollectionDropTarget> best;
     double nearest = INFINITY;
     for (const auto& [key, at] : rows(input, targeting, owner, id)) {
-        const auto& row = input.layout->boxes[at].border_box;
+        const auto row = input.layout->boxes[at].visual_bounds();
         const double top = row.origin.y, bottom = top + row.size.height;
         const double distance = position.y < top ? top - position.y : position.y >= bottom ? position.y - bottom : 0;
         if (distance >= nearest) continue;

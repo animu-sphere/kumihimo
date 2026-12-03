@@ -31,6 +31,22 @@ struct Edges {
     bool operator==(const Edges&) const = default;
 };
 
+// Translation in logical units and positive scale on each axis. A style applies it about its
+// border-box origin; a LayoutBox stores the composed mapping from allocation to presented space.
+struct BoxTransform {
+    Point translation;
+    Point scale{1, 1};
+
+    Point map(Point p) const noexcept {
+        return {float(double(scale.x) * p.x + translation.x), float(double(scale.y) * p.y + translation.y)};
+    }
+    Rect map(Rect r) const noexcept {
+        if (*this == BoxTransform{}) return r;
+        return {map(r.origin), {float(double(scale.x) * r.size.width), float(double(scale.y) * r.size.height)}};
+    }
+    bool operator==(const BoxTransform&) const = default;
+};
+
 // Moves each side inward; an overconstrained axis keeps its origin offset and clamps size to zero.
 constexpr Rect inset(const Rect& rect, const Edges& edges) noexcept {
     return {{rect.origin.x + edges.left, rect.origin.y + edges.top},

@@ -1,5 +1,6 @@
 #include <kumihimo/style/resolved_style.hpp>
 #include "../detail/style_checks.hpp"
+#include "../detail/box_transform.hpp"
 #include <cmath>
 #include <string>
 #include <utility>
@@ -96,6 +97,10 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
     if (style.outline) check.outline(*style.outline, path + "/outline");
     check.color(style.border_color, path + "/border_color");
     check.non_negative(style.corner_radius, path + "/corner_radius");
+    check.point(style.transform.translation, path + "/transform/translation");
+    if (!safe_scale(style.transform.scale.x) || !safe_scale(style.transform.scale.y))
+        check.error("invalid_transform_scale", path + "/transform/scale",
+                    "Use finite positive scales with representable reciprocals.");
     if (style.transition) {
         check.non_negative(style.transition->duration, path + "/transition/duration");
         check.enumeration(style.transition->easing, Easing::ease_in_out, path + "/transition/easing");

@@ -10,11 +10,11 @@ namespace kumihimo {
 namespace {
 
 // Moves one axis's offset by `delta` within [0, limit] and returns the part of `delta` left over.
-float consume(float& offset, float delta, float limit) {
+double consume(float& offset, double delta, float limit) {
     if (delta > 0) {
         const float room = limit - offset;
         if (delta < room) {
-            offset = std::min(offset + delta, limit);
+            offset = std::min(float(offset + delta), limit);
             return 0;
         }
         offset = limit;
@@ -22,10 +22,10 @@ float consume(float& offset, float delta, float limit) {
     }
     if (delta < 0) {
         if (-delta < offset) {
-            offset = std::max(offset + delta, 0.0f);
+            offset = std::max(float(offset + delta), 0.0f);
             return 0;
         }
-        const float left = delta + offset;
+        const double left = delta + offset;
         offset = 0;
         return left;
     }
@@ -38,18 +38,18 @@ constexpr float reveal_rounding_steps = 4;
 // Adjusts one axis's offset so the span [start, start + size) lies inside the viewport where possible, and
 // moves `start` with the content. A misalignment within rounding of the offset arithmetic counts as none, so
 // revealing an already revealed span requests no change.
-void reveal(float& offset, float& start, float size, float view_start, float view_size, float limit) {
-    float delta = 0;
+void reveal(float& offset, float& start, float size, float view_start, float view_size, float limit, float scale) {
+    double delta = 0;
     if (size > view_size || start < view_start)
-        delta = start - view_start;
-    else if (start + size > view_start + view_size)
-        delta = start + size - (view_start + view_size);
-    const float magnitude = std::max({std::fabs(start), std::fabs(start + size), std::fabs(view_start),
-                                      std::fabs(view_start + view_size)}) +
-                            offset;
+        delta = double(start) - view_start;
+    else if (double(start) + size > double(view_start) + view_size)
+        delta = double(start) + size - (double(view_start) + view_size);
+    const double magnitude = std::max({std::fabs(double(start)), std::fabs(double(start) + size),
+                                       std::fabs(double(view_start)), std::fabs(double(view_start) + view_size)}) +
+                             double(offset) * scale;
     if (std::fabs(delta) <= reveal_rounding_steps * std::numeric_limits<float>::epsilon() * magnitude) return;
-    const float next = std::min(std::max(offset + delta, 0.0f), limit);
-    start -= next - offset;
+    const float next = float(std::clamp(offset + delta / scale, 0.0, double(limit)));
+    start = float(start - (double(next) - offset) * scale);
     offset = next;
 }
 
@@ -74,8 +74,9 @@ Result<ScrollRouteResult> route_scroll(const HitTestInput& input, const Scroll& 
         if (result.remaining.x == 0 && result.remaining.y == 0) break;
         const auto limit = box.scroll_limit();
         auto offset = box.scroll->offset;
-        result.remaining.x = consume(offset.x, result.remaining.x, limit.x);
-        result.remaining.y = consume(offset.y, result.remaining.y, limit.y);
+        const auto scale = box.transform.scale;
+        result.remaining.x = float(consume(offset.x, double(result.remaining.x) / scale.x, limit.x) * scale.x);
+        result.remaining.y = float(consume(offset.y, double(result.remaining.y) / scale.y, limit.y) * scale.y);
         if (offset != box.scroll->offset) result.updates.push_back({box.node, offset});
     }
     return {std::move(result), {}};
@@ -94,16 +95,18 @@ Result<std::vector<ScrollUpdate>> scroll_into_view(const HitTestInput& input, No
 
     const auto& boxes = input.layout->boxes;
     const auto& own = boxes[targeting.box(target)];
-    auto rect = own.border_box; // Moves with each offset change so outer boxes reveal the adjusted position.
+    auto rect = own.visual_bounds(); // Moves with each offset change so outer boxes reveal the adjusted position.
     std::vector<ScrollUpdate> updates;
     for (auto index = own.parent; index != no_layout_parent; index = boxes[index].parent) {
         const auto& box = boxes[index];
         if (!box.scroll) continue;
-        const auto viewport = box.padding_box();
+        const auto viewport = box.visual_padding_box();
         const auto limit = box.scroll_limit();
         auto offset = box.scroll->offset;
-        reveal(offset.x, rect.origin.x, rect.size.width, viewport.origin.x, viewport.size.width, limit.x);
-        reveal(offset.y, rect.origin.y, rect.size.height, viewport.origin.y, viewport.size.height, limit.y);
+        reveal(offset.x, rect.origin.x, rect.size.width, viewport.origin.x, viewport.size.width, limit.x,
+               box.transform.scale.x);
+        reveal(offset.y, rect.origin.y, rect.size.height, viewport.origin.y, viewport.size.height, limit.y,
+               box.transform.scale.y);
         if (offset != box.scroll->offset) updates.push_back({box.node, offset});
     }
     return {std::move(updates), {}};

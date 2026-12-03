@@ -476,15 +476,38 @@ void transition_styles_round_trip() {
             kumihimo::load_replay(changed(json, "\"box_shadow\",\"outline\"]", "\"box_shadow\",\"background\"]"));
         check(!rejected && has(rejected.diagnostics, "duplicate_value", "/steps/0/styles/0/transition/properties/2"),
               "Repeated transition properties must reject");
-        rejected = kumihimo::load_replay(changed(json, "\"outline\"]", "\"width\"]"));
+        rejected = kumihimo::load_replay(changed(json, "\"outline\"]", "\"display\"]"));
         check(!rejected && has(rejected.diagnostics, "unknown_value", "/steps/0/styles/0/transition/properties/2"),
-              "Transitions name only paint-only properties");
+              "Discrete display changes cannot be declared as transitions");
         rejected = kumihimo::load_replay(changed(json, "\"duration\":0.12", "\"duration\":-1"));
         check(!rejected && has(rejected.diagnostics, "out_of_range", "/steps/0/styles/0/transition/duration"),
               "Negative durations must reject before playback");
     }
     check(save(recording()).find("\"transition\"") == std::string::npos,
           "Absent transitions must preserve legacy replay encoding");
+}
+
+void geometry_styles_round_trip() {
+    using namespace kumihimo;
+    auto source = recording();
+    source.environment.animation = ReplayAnimation::clock;
+    auto& style = source.styles.front();
+    style.transform = {{8, -4}, {2, .5f}};
+    style.transition = Transition{{.width = true, .height = true, .left = true, .transform = true}, 1, Easing::linear};
+    auto replacement = source.styles;
+    replacement.front().transform = {};
+    source.steps.push_back(ReplayReload{source.document, replacement});
+    source.steps.push_back(ReplayTick{std::chrono::milliseconds(500)});
+    for (auto version : {replay_version, replay_host_version}) {
+        source.version = version;
+        const auto json = save(source);
+        check(load(json) == source && save(load(json)) == json && play(load(json)) == play(source),
+              "Geometry transition and transform declarations round-trip in Replay v1 and v2");
+        const auto invalid = load_replay(changed(json, "\"scale\":{\"x\":2", "\"scale\":{\"x\":0"));
+        check(!invalid && has(invalid.diagnostics, "invalid_transform_scale", "/styles/0/transform/scale"),
+              "Replay rejects zero transform scale at its style path");
+    }
+    check(save(recording()).find("\"transform\"") == std::string::npos, "Identity transforms keep legacy encoding");
 }
 
 void fill_shapes_round_trip() {
@@ -1027,6 +1050,7 @@ int main() {
         loading_rejects_malformed_input();
         compatible_pointer_policy_round_trips();
         animation_clock_declaration_round_trips();
+        geometry_styles_round_trip();
         saving_rejects_invalid_recordings();
         playback_checks_the_environment();
         sha256_matches_fips_vectors();

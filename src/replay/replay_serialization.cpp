@@ -101,12 +101,16 @@ constexpr std::array<std::string_view, 2> composition_names{"direct", "layer"};
 constexpr std::array<std::string_view, 4> inset_names{"left", "top", "right", "bottom"};
 constexpr std::array<std::string_view, 5> easing_names{"linear", "ease", "ease_in", "ease_out", "ease_in_out"};
 // TransitionProperties fields in declaration order.
-constexpr std::array<std::string_view, 7> transition_property_names{
-    "opacity", "background", "border_color", "color", "corner_radius", "box_shadow", "outline"};
-constexpr std::array<bool TransitionProperties::*, 7> transition_property_fields{
+constexpr std::array<std::string_view, 17> transition_property_names{
+    "opacity", "background", "border_color", "color", "corner_radius", "box_shadow", "outline", "width",    "height",
+    "margin",  "padding",    "gap",          "left",  "top",           "right",      "bottom",  "transform"};
+constexpr std::array<bool TransitionProperties::*, transition_property_names.size()> transition_property_fields{
     &TransitionProperties::opacity, &TransitionProperties::background,    &TransitionProperties::border_color,
     &TransitionProperties::color,   &TransitionProperties::corner_radius, &TransitionProperties::box_shadow,
-    &TransitionProperties::outline};
+    &TransitionProperties::outline, &TransitionProperties::width,         &TransitionProperties::height,
+    &TransitionProperties::margin,  &TransitionProperties::padding,       &TransitionProperties::gap,
+    &TransitionProperties::left,    &TransitionProperties::top,           &TransitionProperties::right,
+    &TransitionProperties::bottom,  &TransitionProperties::transform};
 constexpr std::array<std::string_view, 2> visibility_names{"visible", "hidden"};
 constexpr std::array<std::string_view, 3> button_names{"primary", "secondary", "middle"};
 constexpr std::array<std::string_view, 4> direction_key_names{"up", "down", "left", "right"};
@@ -270,7 +274,8 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
                 "background_antialias",
                 "background_procedural",
                 "background_custom_shape",
-                "transition"});
+                "transition",
+                "transform"});
     ResolvedStyle s;
     if (const auto field = o.find("transition"); field != o.end()) {
         const auto at = path + "/transition";
@@ -332,6 +337,11 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
                     std::numeric_limits<std::int32_t>::max(), "a signed 32-bit integer"));
     if (const auto field = o.find("composition"); field != o.end())
         s.composition = choice<Composition>(field->second, path + "/composition", composition_names);
+    if (const auto field = o.find("transform"); field != o.end()) {
+        const auto at = path + "/transform";
+        const auto& t = object(field->second, at, {"translation", "scale"});
+        s.transform = {point(t.at("translation"), at + "/translation"), point(t.at("scale"), at + "/scale")};
+    }
     s.overflow = choice<Overflow>(o.at("overflow"), path + "/overflow", overflow_names);
     s.width = dimension(o.at("width"), path + "/width");
     s.height = dimension(o.at("height"), path + "/height");
@@ -856,6 +866,9 @@ JsonValue style_json(const ResolvedStyle& s) {
         if (const auto& value = inset_field(s, key)) result[std::string(key)] = real_json(*value);
     if (s.z_index != 0) result["z_index"] = number(s.z_index);
     if (s.composition != Composition::direct) result["composition"] = name(s.composition, composition_names);
+    if (s.transform != BoxTransform{})
+        result["transform"] = JsonValue{
+            Object{{"translation", point_json(s.transform.translation)}, {"scale", point_json(s.transform.scale)}}};
     if (s.background_gradient) {
         std::visit(
             [&](const auto& g) {

@@ -240,6 +240,7 @@ private:
     // Tree, styles and layout travel together when a view is installed.
     struct Snapshot {
         std::unique_ptr<UiTree> tree;
+        std::vector<ResolvedStyle> targets;
         std::vector<ResolvedStyle> styles;
         LayoutResult layout;
         HitTestInput input() const { return {tree.get(), styles, &layout}; }
@@ -267,7 +268,7 @@ private:
     // Prepare the view with zero scroll offsets before installing it. A replacement can then reveal recovered focus.
     bool install_view(std::unique_ptr<UiTree> tree, const std::vector<ResolvedStyle>& styles,
                       std::optional<std::size_t> step, const std::string& at) {
-        Snapshot next{std::move(tree), styles, {}};
+        Snapshot next{std::move(tree), styles, {}, {}};
         auto paint = layout_and_paint(next, {}, at);
         if (!paint) return false;
         state_.offsets.assign(next.tree->size(), Point{});
@@ -298,32 +299,38 @@ private:
     }
 
     std::optional<UiDrawList> layout_and_paint(Snapshot& view, std::span<const Point> offsets, const std::string& at) {
-        auto layout = compute_layout({view.tree.get(), view.styles, state_.viewport, &text_, offsets});
-        if (!layout) {
-            relocate(errors_, std::move(layout.diagnostics), at);
-            return std::nullopt;
-        }
-        PaintInput input{view.tree.get(), view.styles, &*layout.value, &text_};
-        // Under the clock declaration, paint presents the transitions and host time of the current clock value;
-        // the view keeps its accepted target styles for layout, input, focus and semantics.
-        std::vector<ResolvedStyle> presented;
-        if (recording_.environment.animation == ReplayAnimation::clock) {
-            const auto now = std::chrono::duration<double>(state_.animation_time).count();
-            auto rejected = state_.transitions.update(*view.tree, view.styles, now);
+        const bool clock = recording_.environment.animation == ReplayAnimation::clock;
+        const double now = clock ? std::chrono::duration<double>(state_.animation_time).count() : 0;
+        auto styles = view.targets;
+        if (clock) {
+            auto rejected = state_.transitions.update(*view.tree, view.targets, now);
             if (!rejected.empty()) {
                 relocate(errors_, std::move(rejected), at);
                 return std::nullopt;
             }
-            presented = state_.transitions.present(now);
-            input.styles = presented;
-            input.host_time = now;
+            styles = state_.transitions.present(now);
         }
+        // Validate replacement targets before accepting a generation that initially shows the old geometry.
+        if (view.styles.empty() && clock && state_.transitions.geometry_running(now)) {
+            auto target = compute_layout({view.tree.get(), view.targets, state_.viewport, &text_, offsets});
+            if (!target) {
+                relocate(errors_, std::move(target.diagnostics), at);
+                return std::nullopt;
+            }
+        }
+        auto layout = compute_layout({view.tree.get(), styles, state_.viewport, &text_, offsets});
+        if (!layout) {
+            relocate(errors_, std::move(layout.diagnostics), at);
+            return std::nullopt;
+        }
+        PaintInput input{view.tree.get(), styles, &*layout.value, &text_, now};
         auto paint = build_paint_list(input);
         if (!paint) {
             relocate(errors_, std::move(paint.diagnostics), at);
             return std::nullopt;
         }
         view.layout = std::move(*layout.value);
+        view.styles = std::move(styles);
         return std::move(paint.value);
     }
 
@@ -353,7 +360,7 @@ private:
         generation.host = state_.host;
         generation.boxes.reserve(current_.layout.boxes.size());
         for (const auto& box : current_.layout.boxes)
-            generation.boxes.push_back({box.node.index, box.parent, box.border_box, box.border, box.padding,
+            generation.boxes.push_back({box.node.index, box.parent, box.visual_bounds(), box.border, box.padding,
                                         box.visible, box.clip, box.scroll});
         return publish_observation(step, at, std::move(generation));
     }
@@ -544,7 +551,7 @@ private:
         std::vector<ReplayHostSlot> host;
         std::vector<Point> offsets; // By node index; reset by reload.
         std::optional<std::chrono::microseconds> input_time;
-        StyleTransitions transitions; // Presented paint styles; used only under ReplayAnimation::clock.
+        StyleTransitions transitions; // Used only under ReplayAnimation::clock.
     } state_;
     Snapshot current_;
     PointerDispatcher input_;

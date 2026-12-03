@@ -1,4 +1,6 @@
 #include "../detail/layout_snapshot.hpp"
+#include "../detail/box_transform.hpp"
+#include "../detail/modal.hpp"
 #include "../detail/popup.hpp"
 #include "../detail/style_checks.hpp"
 #include <cmath>
@@ -55,6 +57,16 @@ std::vector<Diagnostic> validate_layout_snapshot(const UiTree* tree, std::span<c
             box.visible != (style.visibility == Visibility::visible))
             check.error("layout_style", path, "Recompute layout after changing border, padding, or visibility.");
         const auto parent = expected[i].parent;
+        const auto inherited =
+            parent == no_layout_parent || parent >= boxes.size() || root_layer(*tree->get(expected[i].node))
+                ? BoxTransform{}
+                : boxes[parent].transform;
+        if (box.transform != compose_box_transform(inherited, style.transform, box.border_box.origin) ||
+            (box.transform != BoxTransform{} && (!safe_box_transform(box.transform, box.border_box) ||
+                                                 !safe_box_transform(box.transform, box.padding_box()) ||
+                                                 !safe_box_transform(box.transform, box.content_box()))))
+            check.error("layout_transform", path + "/transform",
+                        "Recompute layout after changing the transform or its ancestor geometry.");
         const auto clip = parent == no_layout_parent
                               ? std::nullopt
                               : descendant_clip(boxes[parent], styles[expected[parent].node.index].overflow);

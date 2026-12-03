@@ -96,6 +96,8 @@ struct SemanticNode {
     std::optional<std::uint64_t> item_position;
     // Lists and trees that allow selecting several items at once; absent for single selection.
     std::optional<bool> multiselectable;
+    // Resolve bounds in the matching generation, including any presented transform.
+    Rect bounds(const LayoutResult& layout) const { return layout.boxes[layout_box].visual_bounds(); }
     bool operator==(const SemanticNode&) const = default;
 };
 

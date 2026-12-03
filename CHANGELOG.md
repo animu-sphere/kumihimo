@@ -4,6 +4,8 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- Added [geometry and transform transitions](docs/architecture/styling.md#implemented-property-transitions) for explicit dimensions and insets, margin, padding, gap, and subtree translation and scale. Presented geometry drives paint, hit testing, focus, inspection and semantic bounds at the same host time. Clocked Replay JSON v1/v2 reproduces the sampled frame and routes input through it. The Inspector animates the Cast shadows thumb and Enabled dot, and its `shadows-motion` snapshot captures the thumb halfway.
+
 - The [Performance Benchmark Suite](docs/guides/development.md#performance-benchmark-suite) measures seven window-free Inspector workloads with `--benchmark`. It records raw timings, summary statistics, deterministic counts and run conditions as JSON and exercises every workload in the Inspector smoke suite.
 
 - The Win32 Vulkan menu can save a [live animation clock recording](docs/architecture/replay.md#implemented-live-animation-clock-recording) with `--record-clock <file>`. It writes Replay JSON v1 with the time actually used to paint each presented frame and the viewport and scale changes. Replay reproduces the aurora, badge and mosaic paint requests and preserves the pause while the window was minimized.

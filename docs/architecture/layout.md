@@ -112,7 +112,13 @@ Transform composition within layout, pixel snapping, rounding, and numerical tol
 
 Layout and normalized pointer positions use the logical coordinate convention defined by the foundation contract. Physical framebuffer pixels, device scale, clip/viewport coordinates, and host world-space coordinates are separate spaces. Physical conversion and backend snapping are owned by [rendering](rendering.md#coordinate-conversion); a world-space adapter maps host coordinates without importing world/engine types into layout.
 
-Scale/viewport changes must be supplied coherently at an update boundary. Specify transform/inverse hit-test mapping with shared geometry before adding transformed UI; draw-list transforms alone do not change layout or pointer behavior.
+Scale and viewport changes are supplied coherently at an update boundary.
+
+## Implemented box transforms
+
+A resolved `BoxTransform` has logical translation and positive X/Y scale about the node's border-box origin. Styles default to the identity. A stylesheet rule, local override or typed `BoxTransform` theme token can replace it. Layout composes these mappings with ordinary ancestors. A root-layer modal, popup or drag preview starts in viewport coordinates. Anchored popups use the anchor's presented bounds.
+
+`border_box`, `padding_box()` and `content_box()` retain allocation geometry. The corresponding visual bounds map them to root presentation coordinates. Transforms leave intrinsic measurement, siblings' allocations and scroll extents in allocation coordinates. The recorded clip intersects clipping ancestors' presented padding boxes. Hit testing uses half-open presented boxes and that clip. Paint applies the same mapping inside the root-space clip. Inspection, Replay and `SemanticNode::bounds` observe presented bounds. Compositions with unrepresentable coordinates, scales or reciprocals raise a located layout diagnostic.
 
 ## Extension order
 

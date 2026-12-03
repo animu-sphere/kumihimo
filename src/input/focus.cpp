@@ -211,14 +211,14 @@ std::optional<std::uint32_t> neighbor(const LayoutResult& layout, const std::vec
     const auto vertical = [](const Rect& r) {
         return Span{r.origin.y, static_cast<double>(r.origin.y) + r.size.height};
     };
-    const auto& current = layout.boxes[from].border_box;
+    const auto current = layout.boxes[from].visual_bounds();
     const bool along_x = direction == Direction::left || direction == Direction::right;
     const auto main = along_x ? horizontal(current) : vertical(current);
     const auto cross = along_x ? vertical(current) : horizontal(current);
     std::optional<std::tuple<bool, double, double, std::uint32_t>> best;
     for (const auto index : candidates) {
         if (index == from) continue;
-        const auto& rect = layout.boxes[index].border_box;
+        const auto rect = layout.boxes[index].visual_bounds();
         const auto main_other = along_x ? horizontal(rect) : vertical(rect);
         const auto cross_other = along_x ? vertical(rect) : horizontal(rect);
         const double distance = direction == Direction::right || direction == Direction::down

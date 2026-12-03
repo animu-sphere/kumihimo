@@ -8,7 +8,7 @@ namespace kumihimo::detail {
 // scrolls.
 inline std::optional<Rect> descendant_clip(const LayoutBox& parent, Overflow overflow) {
     if (overflow == Overflow::visible) return parent.clip;
-    const auto own = parent.padding_box();
+    const auto own = parent.visual_padding_box();
     return parent.clip ? intersect(*parent.clip, own) : own;
 }
 

@@ -53,9 +53,10 @@ Result<std::optional<SplitPaneGeometry>> split_pane_geometry(const HitTestInput&
     const float available = extent(parent_box->content_box().size, direction);
     auto maximum = authoring::split_pane_size_at(limits, available, available);
     if (!maximum) return {std::nullopt, std::move(maximum.diagnostics)};
-    return {SplitPaneGeometry{*handle, handle_box->border_box, first_box->border_box.origin, direction,
+    const auto scale = axis(parent_box->transform.scale, direction);
+    return {SplitPaneGeometry{*handle, handle_box->visual_bounds(), first_box->visual_bounds().origin, direction,
                               extent(first_box->border_box.size, direction), limits.minimum_first, *maximum.value,
-                              entry->enabled && entry->focusable && !entry->actions.empty()},
+                              entry->enabled && entry->focusable && !entry->actions.empty(), scale},
             {}};
 }
 
@@ -96,6 +97,12 @@ Result<SplitPaneDispatchResult> SplitPaneDispatcher::dispatch(const HitTestInput
         return {result, {}};
     }
     const auto& view = **geometry.value;
+    const auto grab_at = [&](Point point) {
+        return (axis(point, view.direction) - axis(view.bounds.origin, view.direction)) / view.scale;
+    };
+    const auto requested_at = [&](Point point, float grab) {
+        return (axis(point, view.direction) - axis(view.first_origin, view.direction)) / view.scale - grab;
+    };
     auto adjustment = [&](float requested) -> Result<SplitPaneDispatchResult> {
         const float size = std::clamp(requested, view.minimum, view.maximum);
         result.handled = true;
@@ -119,22 +126,20 @@ Result<SplitPaneDispatchResult> SplitPaneDispatcher::dispatch(const HitTestInput
             if (!hit) return {std::nullopt, std::move(hit.diagnostics)};
             if (hit.value->target == view.handle) {
                 candidate.drag_ =
-                    Drag{down->pointer, axis(down->position, view.direction) - axis(view.bounds.origin, view.direction),
-                         view.direction, extent(view.bounds.size, view.direction),
-                         input.tree->get(view.handle)->events.at("activate")};
+                    Drag{down->pointer, grab_at(down->position), view.direction,
+                         extent(view.bounds.size, view.direction), input.tree->get(view.handle)->events.at("activate")};
                 result.handled = true;
                 result.focus = view.handle;
             }
         }
     } else if (const auto* move = std::get_if<PointerMove>(&event.data)) {
         if (candidate.drag_ && candidate.drag_->pointer == move->pointer)
-            return adjustment(axis(move->position, view.direction) - axis(view.first_origin, view.direction) -
-                              candidate.drag_->grab);
+            return adjustment(requested_at(move->position, candidate.drag_->grab));
     } else if (const auto* up = std::get_if<PointerUp>(&event.data)) {
         if (candidate.drag_ && candidate.drag_->pointer == up->pointer && up->button == PointerButton::primary) {
             const auto grab = candidate.drag_->grab;
             candidate.reset();
-            return adjustment(axis(up->position, view.direction) - axis(view.first_origin, view.direction) - grab);
+            return adjustment(requested_at(up->position, grab));
         }
     } else if (std::holds_alternative<Cancel>(event.data) ||
                (std::get_if<KeyDown>(&event.data) && std::get<KeyDown>(event.data).key == Key::escape &&

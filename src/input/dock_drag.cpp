@@ -31,7 +31,7 @@ bool accepted(const DockLayout& layout, std::string_view panel, const DockNode& 
 }
 
 struct Geometry {
-    Point origin; // The DockSpace's padding-box origin.
+    const LayoutBox& dock;
     const detail::Targeting& targeting;
     const HitTestInput& input;
 };
@@ -42,8 +42,11 @@ std::optional<DockDropTarget> preview(const Geometry& geometry, const std::strin
     if (!accepted(layout, panel, stack, placement)) return {};
     const auto node = geometry.input.tree->find(id + "-stack-" + stack.key);
     if (!node || !geometry.targeting.eligible(*node)) return {};
-    auto box = geometry.input.layout->boxes[geometry.targeting.box(*node)].border_box;
-    box.origin = {box.origin.x - geometry.origin.x, box.origin.y - geometry.origin.y};
+    auto box = geometry.input.layout->boxes[geometry.targeting.box(*node)].visual_bounds();
+    const auto origin = geometry.dock.visual_padding_box().origin;
+    const auto scale = geometry.dock.transform.scale;
+    box.origin = {(box.origin.x - origin.x) / scale.x, (box.origin.y - origin.y) / scale.y};
+    box.size = {box.size.width / scale.x, box.size.height / scale.y};
     DockDropTarget target{stack.key, placement, box, 0};
     const bool horizontal = placement == DockPlacement::left || placement == DockPlacement::right;
     const float extent = horizontal ? box.size.width : box.size.height;
@@ -61,31 +64,30 @@ std::optional<DockDropTarget> preview(const Geometry& geometry, const std::strin
     return target;
 }
 
-// The displayed DockSpace's padding-box origin, or nullopt when it is not displayed.
-std::optional<Point> dock_origin(const HitTestInput& input, const detail::Targeting& targeting, const std::string& id) {
+const LayoutBox* dock_box(const HitTestInput& input, const detail::Targeting& targeting, const std::string& id) {
     const auto root = input.tree->find(id);
     if (!root || !targeting.eligible(*root)) return {};
-    return input.layout->boxes[targeting.box(*root)].padding_box().origin;
+    return &input.layout->boxes[targeting.box(*root)];
 }
 
 std::optional<DockDropTarget> target_at(const HitTestInput& input, const detail::Targeting& targeting,
                                         const std::string& id, const DockLayout& layout, std::string_view panel,
                                         Point position, float handle) {
-    const auto origin = dock_origin(input, targeting, id);
-    if (!origin) return {};
-    const Geometry geometry{*origin, targeting, input};
+    const auto* dock = dock_box(input, targeting, id);
+    if (!dock) return {};
+    const Geometry geometry{*dock, targeting, input};
     for (const auto* stack : dock_stacks(layout)) {
         const auto node = input.tree->find(id + "-stack-" + stack->key);
         if (!node || !targeting.eligible(*node)) continue;
         const auto& box = input.layout->boxes[targeting.box(*node)];
-        const auto visible = box.clip ? intersect(box.border_box, *box.clip) : box.border_box;
+        const auto visible = box.visible_bounds();
         if (!detail::inside(visible, position)) continue;
         auto placement = DockPlacement::center;
         const auto list = input.tree->find(id + "-stack-" + stack->key + "-list");
         const bool over_tabs = list && targeting.eligible(*list) &&
-                               detail::inside(input.layout->boxes[targeting.box(*list)].border_box, position);
+                               detail::inside(input.layout->boxes[targeting.box(*list)].visible_bounds(), position);
         if (!over_tabs) {
-            const auto& area = box.border_box;
+            const auto area = box.visual_bounds();
             const double width = std::max(1.f, area.size.width), height = std::max(1.f, area.size.height);
             const std::pair<double, DockPlacement> edges[] = {
                 {(position.x - area.origin.x) / width, DockPlacement::left},
@@ -142,10 +144,10 @@ Result<std::optional<DockDropTarget>> dock_drop_preview(const HitTestInput& inpu
     if (!errors.empty()) return {std::nullopt, std::move(errors)};
     const std::string name(id);
     const detail::Targeting targeting(input);
-    const auto origin = dock_origin(input, targeting, name);
+    const auto* dock = dock_box(input, targeting, name);
     const auto* node = find_dock_node(layout, stack);
-    if (!origin || !node || node->split()) return {std::optional<DockDropTarget>{}, {}};
-    return {preview({*origin, targeting, input}, name, layout, panel, *node, placement, handle_size), {}};
+    if (!dock || !node || node->split()) return {std::optional<DockDropTarget>{}, {}};
+    return {preview({*dock, targeting, input}, name, layout, panel, *node, placement, handle_size), {}};
 }
 
 Result<std::optional<DockDropTarget>> dock_drop_target(const HitTestInput& input, std::string_view id,
@@ -168,7 +170,7 @@ Result<DockDragDispatchResult> DockDragDispatcher::refresh(const HitTestInput& i
     if (!drag_) return {result, {}};
     const detail::Targeting targeting(input);
     const auto tab = dragged_tab(input, id_, layout, drag_->panel);
-    if (!tab || !targeting.eligible(*tab) || !dock_origin(input, targeting, id_)) {
+    if (!tab || !targeting.eligible(*tab) || !dock_box(input, targeting, id_)) {
         result.ended = result.canceled = drag_->dragging;
         reset();
         return {result, {}};
