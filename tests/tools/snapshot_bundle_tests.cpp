@@ -671,6 +671,24 @@ void layer_summaries() {
           "Toggling blur on an existing layer is a paint difference");
 }
 
+// Path counts appear in paint.json only when a generation paints vector paths.
+void path_summaries() {
+    const kumihimo::SnapshotOptions options{.producer = "snapshot-tests", .scenario = "menu"};
+    auto input = recording();
+    for (auto* document : {&input.document, &std::get<kumihimo::ReplayReload>(input.steps.back()).document})
+        document->root.children[0].properties["vector_image"] =
+            std::string("<svg viewBox='0 0 4 4'><path d='M0 0h4v4z' fill='#f00'/></svg>");
+    const auto played = run(input, false);
+    const auto bundle = kumihimo::build_snapshot_bundle(input, played, options);
+    check(bool(bundle), "A run with an icon must build a bundle");
+    const auto paint_path = "g" + std::to_string(played.output.generations.size() - 1) + "/paint.json";
+    check(contains(bundle.value->find(paint_path)->bytes, "\"path\": 1"), "paint.json must count path commands");
+    loaded(*bundle.value);
+    check(has(problems(edited(*bundle.value, paint_path, "\"path\": 1", "\"path\": 2")), "invalid_member",
+              "/" + paint_path + "/kinds"),
+          "Path counts must add up with the other kinds");
+}
+
 kumihimo::ReplayRecording with_caption(std::string_view id, std::string caption) {
     auto result = recording();
     for (auto* document : {&result.document, &std::get<kumihimo::ReplayReload>(result.steps.back()).document})
@@ -831,6 +849,7 @@ int main(int argc, char** argv) {
         writer();
         bundle_loading();
         layer_summaries();
+        path_summaries();
         bundle_diffs();
         std::cout << "Snapshot bundle checks passed.\n";
         return 0;

@@ -79,7 +79,7 @@ kumihimo::UiDocument document(kumihimo::NodeKind kind, std::string_view except) 
 
 void descriptor_table() {
     const auto descriptors = kumihimo::property_descriptors();
-    check(descriptors.size() == 33, "Descriptor vocabulary size differs");
+    check(descriptors.size() == 34, "Descriptor vocabulary size differs");
     std::set<std::string_view> names;
     for (const auto& descriptor : descriptors) {
         check(!descriptor.name.empty() && names.insert(descriptor.name).second, "Descriptor names must be unique");
@@ -136,6 +136,10 @@ void descriptor_table() {
     check(live.type == kumihimo::PropertyType::string && live.accepted == kumihimo::NodeKinds::box &&
               !live.absent_value && live.stages == kumihimo::PropertyStages::semantics,
           "live_region is an optional Box string affecting semantics only");
+    const auto& vector = *kumihimo::find_property_descriptor(kumihimo::property_names::vector_image);
+    check(vector.type == kumihimo::PropertyType::string && vector.accepted == kumihimo::NodeKinds::box &&
+              !vector.absent_value && vector.stages == kumihimo::PropertyStages::paint,
+          "vector_image is an optional Box string affecting paint only");
     const auto& focusable = *kumihimo::find_property_descriptor(kumihimo::property_names::focusable);
     check(kumihimo::affects(focusable.stages, kumihimo::PropertyStages::input),
           "Focusable must invalidate focus eligibility");
@@ -207,6 +211,10 @@ void validation_and_encoding_agreement() {
                     value = 2.0;
                     encoding = "2";
                     if (descriptor.name == "item_position") candidate.root.properties["item_count"] = 3.0;
+                }
+                if (descriptor.name == "vector_image" && type == kumihimo::PropertyType::string) {
+                    value = std::string("<svg viewBox='0 0 1 1'/>");
+                    encoding = "\"<svg viewBox='0 0 1 1'/>\"";
                 }
                 if (descriptor.name == "tree_parent" && type == kumihimo::PropertyType::reference) {
                     value = kumihimo::NodeReference{"parent"};

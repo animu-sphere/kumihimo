@@ -8,6 +8,7 @@
 #include <kumihimo/style/procedural_fill.hpp>
 #include <kumihimo/style/shader_parameters.hpp>
 #include <kumihimo/style/shadow.hpp>
+#include <kumihimo/style/vector_path.hpp>
 #include <kumihimo/ui/document.hpp>
 #include "../ui/json_detail.hpp"
 #include <algorithm>
@@ -139,6 +140,38 @@ public:
         stroke(value.width, value.dash_length, value.gap_length, value.dash_offset, path);
         non_negative(value.offset, path + "/offset");
         color(value.color, path + "/color");
+    }
+    void vector_path(const VectorPath& value, const Path& path) {
+        std::size_t expected = 0;
+        bool structured = value.verbs.empty() || value.verbs.front() == PathVerb::move;
+        for (const auto verb : value.verbs) {
+            if (static_cast<unsigned>(verb) > static_cast<unsigned>(PathVerb::close)) structured = false;
+            expected += verb_points(verb);
+        }
+        if (!structured || expected != value.points.size())
+            error("invalid_path", path + "/verbs",
+                  "Start with move and supply exactly the points the verbs consume (move/line 1, quadratic 2, "
+                  "cubic 3, close 0).");
+        if (value.points.size() > max_vector_path_points)
+            error("path_limit", path + "/points", "Use at most 65536 path points.");
+        const auto points = path + "/points/";
+        for (std::size_t i = 0; i < value.points.size(); ++i)
+            if (!std::isfinite(value.points[i].x) || !std::isfinite(value.points[i].y)) {
+                point(value.points[i], points.at("", i));
+                break;
+            }
+    }
+    void path_fill(const PathFill& value, const Path& path) {
+        color(value.color, path + "/color");
+        enumeration(value.rule, FillRule::even_odd, path + "/rule");
+    }
+    void path_stroke(const PathStroke& value, const Path& path) {
+        color(value.color, path + "/color");
+        non_negative(value.width, path + "/width");
+        enumeration(value.cap, StrokeCap::square, path + "/cap");
+        enumeration(value.join, StrokeJoin::bevel, path + "/join");
+        if (finite(value.miter_limit, path + "/miter_limit") && value.miter_limit < 1)
+            error("out_of_range", path + "/miter_limit", "Expected a miter limit >= 1.");
     }
     void procedural(const ProceduralFill& value, const Path& path, bool draw_command = false) {
         shader_request(value, path, "procedural", draw_command);

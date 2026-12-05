@@ -31,6 +31,17 @@ struct Edges {
     bool operator==(const Edges&) const = default;
 };
 
+// x' = a*x + c*y + tx; y' = b*x + d*y + ty.
+struct Affine2D {
+    float a = 1;
+    float b = 0;
+    float c = 0;
+    float d = 1;
+    float tx = 0;
+    float ty = 0;
+    bool operator==(const Affine2D&) const = default;
+};
+
 // Translation in logical units and positive scale on each axis. A style applies it about its
 // border-box origin; a LayoutBox stores the composed mapping from allocation to presented space.
 struct BoxTransform {

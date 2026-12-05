@@ -7,6 +7,7 @@
 #include <kumihimo/style/gradient.hpp>
 #include <kumihimo/style/image_handle.hpp>
 #include <kumihimo/style/procedural_fill.hpp>
+#include <kumihimo/style/vector_path.hpp>
 #include <kumihimo/text/text.hpp>
 #include <kumihimo/ui/document.hpp>
 #include <cstddef>
@@ -20,17 +21,6 @@ namespace kumihimo {
 // How a bound image's sampled color relates to its alpha; fixed per binding.
 // Premultiplied images are blended as premultiplied, without unpremultiplication.
 enum class ImageAlpha : std::uint8_t { straight, premultiplied };
-
-// x' = a*x + c*y + tx; y' = b*x + d*y + ty.
-struct Affine2D {
-    float a = 1;
-    float b = 0;
-    float c = 0;
-    float d = 1;
-    float tx = 0;
-    float ty = 0;
-    bool operator==(const Affine2D&) const = default;
-};
 
 // Geometry is in the current transform's logical coordinates.
 struct DrawRect {
@@ -109,6 +99,17 @@ struct DrawStroke {
     bool operator==(const DrawStroke&) const = default;
 };
 
+// Vector outline in the current transform's logical coordinates. The fill paints first, then the stroke over
+// it, each with its own color and 4x4 pixel coverage. Strokes are built in path coordinates, so the current
+// transform scales and skews them; curves and round joins are flattened within 1/32 of a device pixel. A path
+// without fill or stroke, or whose stroke width is zero, draws nothing.
+struct DrawPath {
+    VectorPath path;
+    std::optional<PathFill> fill;
+    std::optional<PathStroke> stroke;
+    bool operator==(const DrawPath&) const = default;
+};
+
 struct LayerBackdropBlur {
     Rect rect;
     float radius = 0; // Logical units; zero disables the effect.
@@ -135,7 +136,7 @@ struct PopLayer {
 };
 
 using DrawCommand = std::variant<DrawRect, DrawBorder, DrawImage, DrawGlyphRun, PushClip, PopClip, PushTransform,
-                                 PopTransform, DrawShadow, DrawStroke, PushLayer, PopLayer>;
+                                 PopTransform, DrawShadow, DrawStroke, PushLayer, PopLayer, DrawPath>;
 
 // Commands paint in order; later commands appear above earlier ones.
 // Clips, transforms and layers share one LIFO stack that must be balanced.

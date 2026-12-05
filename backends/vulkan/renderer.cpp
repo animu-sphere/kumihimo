@@ -1257,6 +1257,9 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                 } else if constexpr (std::is_same_v<T, PopClip> || std::is_same_v<T, PopTransform>) {
                     state = stack.back();
                     stack.pop_back();
+                } else if constexpr (std::is_same_v<T, DrawPath>) {
+                    errors.push_back(error("unsupported_command", path,
+                                           "Vector paths are drawn by the CPU reference renderer only."));
                 } else if constexpr (std::is_same_v<T, DrawGlyphRun>) {
                     if (!p.placeholder_text) {
                         errors.push_back(

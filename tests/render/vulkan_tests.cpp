@@ -612,6 +612,17 @@ void fixtures(Host& host, bool batched = false) {
         {kumihimo::DrawRect{{{0, 0}, {64, 64}}, {0, 1, 0, 1}}, kumihimo::DrawGlyphRun{{}, {{}, 16}, {1, 1, 1, 1}}}};
     check(has(renderer.submit({2, {64, 64}, 1}, bad), "unsupported_command", "/commands/1"),
           "Unsupported glyph command accepted");
+    {
+        kumihimo::VectorPath square;
+        square.move_to({0, 0});
+        square.line_to({8, 0});
+        square.line_to({8, 8});
+        square.close();
+        check(
+            has(renderer.submit({2, {64, 64}, 1}, {{kumihimo::DrawPath{square, kumihimo::PathFill{{1, 1, 1, 1}}, {}}}}),
+                "unsupported_command", "/commands/0"),
+            "Vector paths must be reported until the Vulkan path pipeline exists");
+    }
     check(has(renderer.submit({2, {64, 64}, 1}, {{kumihimo::DrawImage{{{0, 0}, {8, 8}}, {2}}}}), "invalid_handle",
               "/commands/0/image"),
           "Unbound image accepted");

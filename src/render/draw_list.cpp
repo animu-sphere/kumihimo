@@ -192,6 +192,10 @@ std::vector<Diagnostic> validate(const UiDrawList& list) {
                         check.point(command.run.glyphs[g].position,
                                     path + "/run/glyphs/" + std::to_string(g) + "/position");
                     check.color(command.color, path + "/color");
+                } else if constexpr (std::is_same_v<T, DrawPath>) {
+                    check.vector_path(command.path, path + "/path");
+                    if (command.fill) check.path_fill(*command.fill, path + "/fill");
+                    if (command.stroke) check.path_stroke(*command.stroke, path + "/stroke");
                 } else if constexpr (std::is_same_v<T, PushClip>) {
                     check.rect(command.rect, path + "/rect");
                     if (!axis_aligned())
