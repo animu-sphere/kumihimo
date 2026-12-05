@@ -12,7 +12,7 @@ Separate static schema descriptors from observations of one generation. The sche
 
 The affected-stage set follows [property effects](../architecture/styling.md#property-effects); resource-related effects need an explicit extension when resource properties are introduced. Metadata can support semantic, style, layout, paint, resource, and interaction work without requiring incremental evaluation. Inspector edits validate a typed candidate, enter the ordinary command/transaction or declared runtime edit boundary, and publish one accepted generation. A generic Inspector must discover editors from this schema without hardcoding Box/Text properties, and observe the resulting property/source metadata after an edit.
 
-Host property reflection now covers the host side of this split: a validated `PropertySchema` of IDs, captions, editors, ranges, choices, reset values and commands, separate `PropertyObservations` per generation, and `PropertyFields` composing the Inspector from both. Remaining candidates:
+Remaining candidates beyond [host property reflection](../architecture/ui-model.md#implemented-host-property-reflection):
 
 - Document node properties: display names, editability and range/enum metadata on [node property descriptors](../architecture/ui-model.md#implemented-property-metadata), and a generic node Inspector discovering editors from them for Path-finder.
 - Read-only and derived properties, and observations that join authored, default, inherited and resolved values with source origin and owner.
