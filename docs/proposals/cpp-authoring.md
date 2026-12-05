@@ -56,7 +56,7 @@ Animation uses the existing explicit clock, never implicit system time. A materi
 
 ## Proposed runtime facade
 
-The [implemented facade](../architecture/ui-model.md#implemented-c-runtime-facade) prepares, accepts and observes presentations, and runs commands from focus, pointer, semantic and node-free requests. Still proposed, each when an application operation needs it: loading `.himo` views and binding their names to state and commands, text editing and IME routing, hover/focus/pressed interaction styles, Slider, SplitPane and Scrollbar pointer capture, frame time for paint, replay recording and reload requests. Illustrative syntax:
+The [implemented facade](../architecture/ui-model.md#implemented-c-runtime-facade) prepares, accepts and observes presentations, runs commands from focus, pointer, semantic and node-free requests, and edits the focused text field from key and text input. Still proposed, each when an application operation needs it: loading `.himo` views and binding their names to state and commands, IME routing, hover/focus/pressed interaction styles, Slider, SplitPane and Scrollbar pointer capture, frame time for paint, replay recording and reload requests. Illustrative syntax:
 
 ```cpp
 ui::Runtime runtime({.text = textService, .resources = resources});
@@ -81,4 +81,4 @@ Verify application authoring without manual graph/mounting records, typed prop/d
 
 ## Promotion criteria
 
-Promote only the facade or widget behavior needed by a named reference-application operation, with its ownership, lowering, input and observable acceptance defined first. The first app runs through the facade; the next operation is writing and running the Settings screen through it without touching runtime internals, which needs text editing, interaction styles and Slider, SplitPane and Scrollbar capture. Stop when that operation and the affected existing contracts pass. Syntax stabilization, new lifecycle abstractions, language bindings and generalized widget frameworks need separate consumer evidence.
+Promote only the facade or widget behavior needed by a named reference-application operation, with its ownership, lowering, input and observable acceptance defined first. The first app runs through the facade; the next operation is writing and running the Settings screen through it without touching runtime internals, which needs interaction styles and Slider, SplitPane and Scrollbar capture. Stop when that operation and the affected existing contracts pass. Syntax stabilization, new lifecycle abstractions, language bindings and generalized widget frameworks need separate consumer evidence.
