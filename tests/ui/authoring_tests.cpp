@@ -367,6 +367,52 @@ void property_grid() {
           "An empty caption target reports label_target without a generated ID");
 }
 
+void modifiers() {
+    Session ui;
+    const ValidationContext toggles{{"toggle", "pick"}};
+    const auto lower = [&](const Element& element) { return take(ui.lower(element, toggles)); };
+    // Modifiers compose the same element the equivalent props compose.
+    const auto with_props = lower(Column({Text("A", {.id = "a"})}, {.id = "form",
+                                                                    .classes = {"panel", "dense"},
+                                                                    .style = {.padding = Edges{4, 8, 4, 8}, .gap = 8.f},
+                                                                    .source = origin}));
+    const auto modified = lower(Column({Text("A").id("a")})
+                                    .id("form")
+                                    .classes({"panel"})
+                                    .classes({"dense"})
+                                    .gap(4)
+                                    .padding(4, 8)
+                                    .gap(8)
+                                    .source(origin));
+    check(modified.document == with_props.document && modified.styles == with_props.styles &&
+              modified.sources.nodes[0].invocation == origin,
+          "Modifiers must compose what the props compose, with later values replacing earlier ones");
+    // The composition's own rules still apply: a Row keeps its row direction.
+    const auto row = lower(Row({}).style({.direction = FlexDirection::column, .gap = 2.f}));
+    check(row.styles[0].direction == FlexDirection::row && row.styles[0].gap == 2,
+          "A Row modifier must not replace the Row's direction");
+    // Generated part IDs follow an ID given by a modifier, and the missing-ID diagnostic disappears.
+    const auto checkbox = Checkbox("Enable", false, "toggle");
+    check(!ui.lower(checkbox, toggles) && has(ui.lower(checkbox, toggles).diagnostics, "checkbox_id", "/root"),
+          "A Checkbox without an ID must still be rejected");
+    const auto named = lower(checkbox.id("feature").padding(2));
+    const auto direct = lower(
+        Checkbox("Enable", false, "toggle", {.node = {.id = "feature", .style = {.padding = Edges{2, 2, 2, 2}}}}));
+    check(named.document == direct.document && named.styles == direct.styles &&
+              named.document.root.children[1].id == "feature-label",
+          "A modifier ID must name the generated parts as a props ID does");
+    // The original element is unchanged.
+    const auto text = Text("Plain");
+    (void)text.id("changed").font_size(20);
+    check(!lower(text).document.root.id && !lower(text).styles[0].text.size, "A modifier must not change its element");
+    // Parts of a composition that cannot be composed again report modifier_unsupported.
+    const auto parts = ComboBox("Pick", "a", {{"a", "A", "pick"}}, "toggle", {.node = {.id = "picker"}});
+    const auto unsupported = ui.lower(Column({parts.field.id("other"), parts.list}), toggles);
+    check(!unsupported && has(unsupported.diagnostics, "modifier_unsupported", "/root/children/0"),
+          "A modifier on a ComboBox part must be rejected");
+    ui.publish();
+}
+
 void separators() {
     Session ui;
     const auto form =
@@ -909,6 +955,7 @@ int main() {
         separators();
         icons();
         accordion();
+        modifiers();
         controlled_dropdown();
         controlled_slider();
         lifetimes_and_recovery();

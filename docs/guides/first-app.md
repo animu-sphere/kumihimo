@@ -1,61 +1,49 @@
 # Your first app
 
-Start with the build and copy commands in [Getting Started](getting-started.md). Read the [complete first-app source](../../examples/first-app/main.cpp) in two parts: `Field`/`FirstApp` compose the UI; `Presentation`, `prepare`, `Host` and the input loop supply the explicit application host. The public [form contract](../architecture/ui-model.md#implemented-c-form-authoring) owns exact API and lifetime rules.
+Start with the build and copy commands in [Getting Started](getting-started.md). Read the [complete first-app source](../../examples/first-app/main.cpp) in two parts: `Field`/`FirstApp` compose the UI; `main` creates a `ui::Runtime`, registers one command, mounts the form and drives it with scripted input. The public [form contract](../architecture/ui-model.md#implemented-c-form-authoring) and [runtime facade contract](../architecture/ui-model.md#implemented-c-runtime-facade) own exact API and lifetime rules.
 
 ## Compose a form
 
 `FirstApp` returns an immutable `authoring::Element` made from `Text`, `Checkbox`, `Row` and `Column`. These are ordinary Box/Text compositions lowered into one document. `Field` is a reusable C++ function with typed `FieldProps`, a default gap and ordered child elements. Reusing this function requires no component mounting records, owner registrations or reconciliation tables.
 
-`ui::Value<T>` accepts an exact-type literal, state handle or computed handle. In the source, the Checkbox receives the enabled observation and the summary Text receives a computed string. `Props::id` supplies document-scoped identity; `Props::style` supplies ordinary typed style declarations. Row and Column select their flex direction; gap, padding, background and other declarations resolve through the shared [style cascade](../architecture/styling.md#implemented-prototype-style-resolution). Repeated explicit IDs in one lowered form are invalid.
+`ui::Value<T>` accepts an exact-type literal, state handle or computed handle. In the source, the Checkbox receives the enabled observation and the summary Text receives a computed string. Modifiers such as `.id("toggle")`, `.gap(12)`, `.padding(4, 8)` and `.background(...)` set the element's node props; each returns a new element composed again as if those props had been passed, so the Checkbox's generated label still takes its ID from `toggle`. `Props` passed as the last argument remain equivalent. Gap, padding, background and other declarations resolve through the shared [style cascade](../architecture/styling.md#implemented-prototype-style-resolution). Repeated explicit IDs in one lowered form are invalid.
 
 The Checkbox's `app.toggle` string declares an activate action. It does not register a callback or change its controlled value. The [Checkbox contract](../architecture/ui-model.md#implemented-c-form-authoring) projects it as a `checkbox` named by its label, with its checked state in `selected`.
 
-## Keep one session alive
+## Keep one runtime alive
 
-The source creates a session and its named state before composing the form:
+The source creates the runtime and its named state before composing the form:
 
 ```cpp
-ui::Session session;
-Host host;
-const auto enabled = session.state("enabled", host.enabled);
-const auto summary = session.computed("summary", [enabled] {
+ui::Runtime app({.viewport = viewport, .text = &text});
+const auto enabled = app.state("enabled", feature);
+const auto summary = app.computed("summary", [enabled] {
     return enabled.read() ? std::string("Feature enabled") : std::string("Feature disabled");
 });
-const auto form = FirstApp(enabled, summary);
 ```
 
-`Host::enabled` is the application's accepted boolean; the session source is its UI observation. The pure calculation reads that observation and derives text. Named sources/calculations belong to one session lifetime, and the returned handles are weak: keeping an Element or handle alive does not keep the session alive. Keep the session on its creating UI thread for the form's entire use. Dynamic keyed component lifetimes use the separate [mounting contract](../architecture/ui-model.md#implemented-component-invocation-mounting).
+`feature` is the application's own boolean; the runtime's state is its UI observation, and the pure calculation derives text from it. The runtime borrows the text service, which must outlive it. Named state belongs to the runtime's lifetime, and the returned handles are weak: keeping an Element or handle alive does not keep the runtime alive. Keep the runtime on its creating UI thread for the form's entire use.
 
-`session.update(...)` batches writes without flushing or publishing. `session.lower(form, actions)` validates the composition, settles the reactive graph and copies values into a candidate document plus styles/source map. It does not rerun the C++ composition function. Application code calls composition again when it needs a different child structure; literal C++ branches are not reactive conditionals.
+`app.mount(FirstApp(enabled, summary))` composes once. Pass a function instead when a C++ branch must change the structure: the runtime then composes again for every replacement. Literal C++ branches are not reactive conditionals.
 
-## Execute commands after input dispatch
+## Run commands after input dispatch
 
-The host registers the action in `ValidationContext` and maps it to the `app.toggle` command descriptor. Each `CommandSnapshot` carries an explicit generation and command state. The example supplies `enabled = true` for that command; changing that observation to false makes `apply_eligibility` disable the control through the ordinary document. Use the authored document as eligibility input every time, so an old disabled result cannot become sticky.
+`ui::Command("app.toggle", "Toggle feature")` registers the command before mount, and its ID is also the action name the Checkbox requests. Its work receives a `ui::Change`: `change.set(enabled, next)` stages the new observation, and `change.on_accept(...)` defers the write to `feature` until the replacement presentation is accepted. If the replacement fails, the runtime writes the earlier observation back, keeps the accepted presentation and never runs the deferred work. A command's `enabled` observation, when given, disables the controls that request it.
 
-`FocusDispatcher` consumes normalized logical events against the accepted tree, styles and layout. The scripted sequence supplies `FocusNext`, keyboard `Activate`, then gamepad `Activate`. A real host owns physical key/button normalization, monotonic event timestamps and repeat policy; [input](../architecture/input.md#host-boundary) owns that boundary. Merely changing `CommandSource` does not poll a device. Pointer and semantic routes in [Settings](../integrations/settings-app.md#implemented-form-skeleton-boundary) resolve to the same command model.
+`app.dispatch(event, source)` consumes normalized logical focus events and pointer events against the accepted presentation. The scripted sequence supplies `FocusNext`, keyboard `Activate`, then gamepad `Activate`. A real host owns physical key/button normalization, monotonic event timestamps and repeat policy; [input](../architecture/input.md#host-boundary) owns that boundary. Merely changing `CommandSource` does not poll a device. `app.activate("toggle")` and `app.invoke("app.toggle")` reach the same command semantically and without a control.
 
-After dispatch returns, the host resolves each returned action against the current semantic input and command generation. `CommandExecutor` rechecks eligibility and live owner identity immediately before calling `Host::execute`, and consumes one increasing request sequence. `Host` proposes the opposite boolean in memory. The caller writes its observation, prepares the replacement and accepts `Host::enabled` only after that preparation succeeds. No callback runs during core traversal. See the [command execution contract](../architecture/commands.md#implemented-host-execution-and-result-boundary) for failures and once-only requests.
+Each requested command runs after dispatch returns, through the ordinary [command execution contract](../architecture/commands.md#implemented-host-execution-and-result-boundary), with eligibility and owner identity checked again and one increasing request sequence. No callback runs during core traversal. The returned `RuntimeUpdate` lists the executions; the example counts them.
 
-## Prepare and publish one presentation
+## One presentation at a time
 
-`prepare` owns the host pipeline:
-
-1. Lower the form and apply command eligibility.
-2. Create a tree and resolve its styles.
-3. Compute layout with the chosen viewport and text shaper.
-4. Capture inspection, including semantic observations, and build paint.
-5. Return the complete owned candidate to the caller.
-
-Only then does the caller use `session.publish()` and replace the accepted presentation. Tree, styles, layout, inspection, paint and command snapshot stay together. Their borrowed input views are used synchronously; old tree handles cannot address the replacement. `focus.refresh` recovers the focused control through its stable `toggle` author ID.
-
-Lowering and publication do not roll back application writes. This example restores its one boolean observation if preparation throws, retains the previous host value/presentation, and exits with the error. That bounded failure path is not an external side-effect transaction or arbitrary exception recovery system. The larger [Settings workflow](../integrations/settings-app.md#implemented-form-skeleton-boundary) demonstrates returned candidate rejection, retry and save staging. Its regression-only branches do not belong in a first form's composition.
+For each replacement the runtime lowers the form, applies command eligibility, resolves styles, computes layout, captures inspection and builds paint, then accepts all of them together. Focus is recovered through the stable `toggle` author ID, so the gamepad `Activate` reaches the same Checkbox in the new tree. The [runtime facade contract](../architecture/ui-model.md#implemented-c-runtime-facade) lists what stays with the host: scroll offsets, text editing, interaction styles and capture. The [Settings starter](settings-starter.md) still composes those stages itself.
 
 ## Inspect and capture
 
-`summary_name` resolves the `summary` author ID in the owned inspection snapshot and reads its semantic name. No private application or runtime state is needed to observe the accepted text. The example verifies disabled/enabled/disabled observations and focus recovery across replacement.
+`app.semantic("summary")` resolves the `summary` author ID in the accepted inspection and returns its semantic entry, whose name is the presented text. No private application or runtime state is needed to observe it. The example verifies disabled/enabled/disabled observations and that `app.focused()` stays `toggle` across replacements.
 
-The CPU capture adapter borrows a glyph cache; that cache borrows the host's `SyntheticGlyphs` rasterizer. Declaration order keeps all three alive in that order. Capture uses the accepted paint list, a fixed 480×180 logical viewport, scale one and animation time zero. It returns owned RGBA8 bytes, checks that toggling changes pixels, repeats the changed capture, and checks that restoring state restores pixels. Glyphs are synthetic bit marks over placeholder metrics. Real-font, GPU and native-window examples have separate [development workflows](development.md); the first app captures only in memory.
+The CPU capture adapter borrows a glyph cache; that cache borrows the host's `SyntheticGlyphs` rasterizer. Declaration order keeps all three alive in that order. Capture uses `app.frame()`, a fixed 480×180 logical viewport, scale one and animation time zero. It returns owned RGBA8 bytes, checks that toggling changes pixels, repeats the changed capture, and checks that restoring state restores pixels. Glyphs are synthetic bit marks over placeholder metrics. Real-font, GPU and native-window examples have separate [development workflows](development.md); the first app captures only in memory.
 
 ## Grow the application
 
-Continue with the copyable [Settings edit/Apply starter](settings-starter.md) for a controlled username field, Checkbox, owned save copies and reusable class styles. Then follow the larger [Settings fixture](development.md#settings-form-fixture) for section choices, scrolling, theme styles and hover/focus/pressed feedback. Its [consumer design](../integrations/settings-app.md) separates application behavior from runtime contracts, and its replay reconstructs accepted views without re-executing the C++ command host. The [testing guide](testing.md) explains how to verify new operations. Proposed API syntax belongs in [proposals](../proposals/cpp-authoring.md); use source-backed contracts when extending this application.
+Continue with the copyable [Settings edit/Apply starter](settings-starter.md) for a controlled username field, Checkbox, owned save copies and reusable class styles; it composes the presentation stages without the facade. Then follow the larger [Settings fixture](development.md#settings-form-fixture) for section choices, scrolling, theme styles and hover/focus/pressed feedback. Its [consumer design](../integrations/settings-app.md) separates application behavior from runtime contracts, and its replay reconstructs accepted views without re-executing the C++ command host. The [testing guide](testing.md) explains how to verify new operations. Proposed API syntax belongs in [proposals](../proposals/cpp-authoring.md); use source-backed contracts when extending this application.

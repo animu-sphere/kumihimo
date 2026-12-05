@@ -1,0 +1,148 @@
+#pragma once
+
+#include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/commands/execution.hpp>
+#include <kumihimo/input/focus.hpp>
+#include <kumihimo/input/pointer.hpp>
+#include <kumihimo/inspection/inspection.hpp>
+#include <kumihimo/render/paint.hpp>
+#include <functional>
+#include <memory>
+
+namespace kumihimo::authoring {
+
+// What one command or host update proposes. set() stages a UI observation: the runtime writes every staged
+// value in one batch, prepares the replacement presentation and writes the earlier values back if that
+// fails. Work given to on_accept runs in order only after the replacement is accepted, so application data
+// changes together with the presented UI. Nothing here runs during a core traversal.
+class Change final {
+public:
+    const CommandArguments& arguments() const noexcept { return arguments_; } // Empty for host updates.
+    CommandSource source() const noexcept { return source_; }
+    template<class T> void set(const Signal<T>& signal, T value) {
+        writes_.push_back({[signal, value] { (void)signal.write(value); },
+                           [signal, earlier = signal.read()] { (void)signal.write(earlier); }});
+    }
+    void on_accept(std::function<void()> work) { accepted_.push_back(std::move(work)); }
+    // Rejects the whole change: nothing staged is written and no accepted work runs. A command reports an
+    // error outcome with this diagnostic.
+    void fail(std::string code, std::string message) {
+        failure_ = Diagnostic{std::move(code), Severity::error, {}, std::move(message)};
+    }
+
+private:
+    struct Write {
+        std::function<void()> apply, restore;
+    };
+    CommandArguments arguments_;
+    CommandSource source_ = CommandSource::agent;
+    std::vector<Write> writes_;
+    std::vector<std::function<void()>> accepted_;
+    std::optional<Diagnostic> failure_;
+    friend class Runtime;
+};
+
+// One application command: its descriptor, the action names that request it, its state and what it does.
+// The command's ID is always one of its action names.
+class Command final {
+public:
+    Command(std::string id, std::string label);
+    Command& description(std::string);
+    Command& category(std::string);
+    Command& action(std::string); // Another action name that requests this command.
+    // Read after each composition settles; a disabled command disables the controls that request it.
+    Command& enabled(Value<bool>);
+    Command& checked(Value<bool>);
+    Command& run(std::function<void(Change&)>);
+
+private:
+    CommandDescriptor descriptor_;
+    std::vector<std::string> actions_;
+    Value<bool> enabled_ = true, checked_ = false;
+    std::function<void(Change&)> run_;
+    friend class Runtime;
+};
+
+// Borrowed services and the first viewport. The text service, sheet and theme outlive the runtime.
+struct RuntimeOptions {
+    Size viewport;
+    TextShaper* text = nullptr;        // Required.
+    const StyleSheet* sheet = nullptr; // Optional; none is an empty sheet.
+    const Theme* theme = nullptr;      // Optional.
+    CommandMode mode = CommandMode::production;
+};
+
+struct RuntimeUpdate {
+    std::vector<CommandExecution> executions; // Commands that ran, in request order, including failed ones.
+    bool replaced = false;                    // Whether a new presentation was accepted.
+};
+
+// Joins one session, its commands and the full-tree presentation stages for an ordinary application on its
+// creating UI thread. Each replacement lowers the composition, applies command eligibility, resolves
+// styles, computes layout, captures inspection and builds paint, then accepts all of them together or
+// keeps the accepted presentation and observations. The host still owns its window, device, clock, frame
+// scheduling and application data; the runtime creates none of them and only borrows the services above.
+class Runtime final {
+public:
+    explicit Runtime(RuntimeOptions);
+    ~Runtime();
+    Runtime(const Runtime&) = delete;
+    Runtime& operator=(const Runtime&) = delete;
+
+    // Named UI observations. Handles are weak and expire with the runtime.
+    template<class T> Signal<T> state(std::string name, T initial) {
+        return session_.state(std::move(name), std::move(initial));
+    }
+    template<class Calculate> auto computed(std::string name, Calculate calculate) {
+        return session_.computed(std::move(name), std::move(calculate));
+    }
+
+    // Registers a command before mount. Registration after mount changes nothing and reports runtime_mounted;
+    // duplicate IDs and invalid descriptors are reported by mount.
+    std::vector<Diagnostic> command(Command);
+    // Composes once, or composes again for every replacement so a C++ branch can change the structure.
+    // Validates the commands and accepts the first presentation; mounting twice reports runtime_mounted.
+    Result<RuntimeUpdate> mount(Element);
+    Result<RuntimeUpdate> mount(std::function<Element()> compose);
+
+    // Logical focus input (FocusNext, FocusPrevious, Navigate, Activate, Cancel) or pointer input (move, down,
+    // up, cancel) against the accepted presentation. Every requested action runs its command after dispatch,
+    // then the change replaces the presentation. Other events report runtime_input.
+    Result<RuntimeUpdate> dispatch(const InputEvent&, CommandSource);
+    // Activates the control with this author ID through its semantic entry, as assistive technology would.
+    Result<RuntimeUpdate> activate(std::string_view author_id, CommandSource = CommandSource::accessibility);
+    // Requests a command by ID without a control, such as from a menu shortcut or an agent.
+    Result<RuntimeUpdate> invoke(std::string_view command, CommandArguments = {}, CommandSource = CommandSource::agent);
+    // Stages a change the host makes outside any command, such as data arriving from elsewhere.
+    Result<RuntimeUpdate> update(const std::function<void(Change&)>&);
+    Result<RuntimeUpdate> resize(Size viewport);
+
+    // The accepted presentation. Valid after a successful mount, until the next accepted replacement.
+    const UiDrawList& frame() const;
+    const InspectionSnapshot& inspection() const;
+    // The accepted semantic entry of the element with this author ID; fails if it has none.
+    Result<SemanticNode> semantic(std::string_view author_id) const;
+    std::optional<std::string> focused() const; // Author ID of the focused control, when it has one.
+    Size viewport() const noexcept { return viewport_; }
+
+private:
+    struct View;
+    struct Host;
+    Result<std::unique_ptr<View>> prepare(Size viewport);
+    Result<RuntimeUpdate> stage(Change&, Size viewport, RuntimeUpdate);
+    Result<RuntimeUpdate> execute(Result<CommandInvocation>, RuntimeUpdate);
+    Result<RuntimeUpdate> unmounted() const;
+
+    RuntimeOptions options_;
+    Size viewport_;
+    Session session_;
+    std::vector<Command> commands_;
+    std::optional<CommandRegistry> registry_;
+    ValidationContext actions_;
+    std::function<Element()> compose_;
+    std::unique_ptr<View> accepted_;
+    CommandExecutor executor_;
+    std::uint64_t generation_ = 0, sequence_ = 0;
+};
+
+} // namespace kumihimo::authoring

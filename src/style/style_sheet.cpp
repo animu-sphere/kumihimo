@@ -42,9 +42,8 @@ bool matches(const StyleSelector& selector, const UiNode& node, const NodeStates
            (!required.drop_target || states.drop_target) && (!required.drop_over || states.drop_over);
 }
 
-} // namespace
-
-void apply(const StyleDeclarations& d, ResolvedStyle& s) {
+// Copies each declared value into a resolved style or into other declarations, whose fields share the names.
+template<class Target> void copy_declared(const StyleDeclarations& d, Target& s) {
     const auto set = [](const auto& declared, auto& value) {
         if (declared) value = *declared;
     };
@@ -105,6 +104,10 @@ void apply(const StyleDeclarations& d, ResolvedStyle& s) {
     set(d.text.weight, s.text.weight);
     set(d.color, s.color);
 }
+} // namespace
+
+void apply(const StyleDeclarations& d, ResolvedStyle& s) { copy_declared(d, s); }
+void apply(const StyleDeclarations& d, StyleDeclarations& s) { copy_declared(d, s); }
 
 // Primitive defaults are valid, so only declared values (and a min/max pair declared together) report.
 std::vector<Diagnostic> validate(const StyleDeclarations& declarations, std::string_view path) {
