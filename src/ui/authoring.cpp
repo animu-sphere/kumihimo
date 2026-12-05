@@ -1374,9 +1374,11 @@ Element detail::Lowerer::flat_collection(std::string label, ChosenKeys chosen, s
     entries.reserve(std::min(items.size(), max_document_nodes + 1));
     for (auto& item : items) {
         if (entries.size() > max_document_nodes) break;
-        entries.push_back(
-            {std::move(item.key), std::move(item.label), std::move(item.action), {}, false, item.disabled, {},
-             std::move(item.icon)});
+        entries.push_back({.key = std::move(item.key),
+                           .label = std::move(item.label),
+                           .action = std::move(item.action),
+                           .disabled = item.disabled,
+                           .icon = std::move(item.icon)});
     }
     return collection(std::move(label), std::move(chosen), std::move(entries), std::move(props), role);
 }
@@ -1386,9 +1388,11 @@ std::vector<TreeItem> tree_entries(std::vector<ListItem> items) {
     std::vector<TreeItem> entries;
     entries.reserve(items.size());
     for (auto& item : items)
-        entries.push_back(
-            {std::move(item.key), std::move(item.label), std::move(item.action), {}, false, item.disabled, {},
-             std::move(item.icon)});
+        entries.push_back({.key = std::move(item.key),
+                           .label = std::move(item.label),
+                           .action = std::move(item.action),
+                           .disabled = item.disabled,
+                           .icon = std::move(item.icon)});
     return entries;
 }
 } // namespace
