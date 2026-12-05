@@ -14,6 +14,7 @@ namespace detail {
 struct ElementData;
 struct Lowerer;
 }
+class Runtime;
 
 // Owned literals or weak references to the ordinary reactive graph.
 template<class T> class Value final {
@@ -38,6 +39,7 @@ private:
     }
     std::variant<T, Signal<T>, Computed<T>> value_;
     friend struct detail::Lowerer;
+    friend class Runtime;
 };
 
 struct Props {
@@ -486,6 +488,32 @@ public:
     Element(Element&&) noexcept = default;
     Element& operator=(const Element&) = default;
     Element& operator=(Element&&) noexcept = default;
+
+    // Modifiers return a new element composed again from the same arguments with changed node props, as if
+    // those props had been passed in the first place: the composition's own rules, such as a Row's forced
+    // direction, generated part IDs and their defaults, still apply. A later value for the same property
+    // replaces an earlier one; different properties do not depend on order. The element itself is unchanged.
+    // Compositions that cannot be composed again, such as the parts of a ComboBox, report
+    // modifier_unsupported when lowered.
+    Element id(std::string) const;
+    Element classes(std::vector<std::string>) const; // Appended after the existing classes.
+    Element style(const StyleDeclarations&) const;   // Each declared value replaces the existing one.
+    Element source(SourceLocation) const;
+    // Shorthands for style() with one declaration, in logical units where a length.
+    Element width(float) const;
+    Element width(Dimension) const;
+    Element height(float) const;
+    Element height(Dimension) const;
+    Element gap(float) const;
+    Element padding(float all) const;
+    Element padding(float vertical, float horizontal) const;
+    Element padding(Edges) const;
+    Element grow(float) const;
+    Element align(Align) const;
+    Element justify(Justify) const;
+    Element background(Color) const;
+    Element color(Color) const;
+    Element font_size(float) const;
 
 private:
     explicit Element(std::shared_ptr<const detail::ElementData> data) : data_(std::move(data)) {}
@@ -1071,5 +1099,6 @@ public:
 
 private:
     ReactiveRuntime runtime_;
+    friend class Runtime;
 };
 } // namespace kumihimo::authoring

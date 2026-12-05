@@ -83,6 +83,8 @@ struct StyleDeclarations {
 
 // Copies every declared value into the style.
 void apply(const StyleDeclarations&, ResolvedStyle&);
+// Copies every declared value over the target's, leaving the target's other values unchanged.
+void apply(const StyleDeclarations&, StyleDeclarations&);
 // Each declared value is checked as validate(ResolvedStyle) checks it, at the same "path/<field>".
 std::vector<Diagnostic> validate(const StyleDeclarations&, std::string_view path = "");
 

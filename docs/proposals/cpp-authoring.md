@@ -1,6 +1,6 @@
 # C++ authoring and widget composition
 
-> Partly implemented: the bounded form vocabulary, session state and lowering are [Implemented C++ form authoring](../architecture/ui-model.md#implemented-c-form-authoring), and each widget's scope is in the [support matrix](../reference/support-matrix.md#widgets-and-authoring). The broader surface below is proposed, alongside the [`.himo` source language](himo-language.md) that lowers to the same model. Active scope is in [current work](../roadmap/current.md).
+> Partly implemented: the bounded form vocabulary, session state, lowering and [Element modifiers](../architecture/ui-model.md#implemented-c-form-authoring) are Implemented C++ form authoring, and the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) joins commands and the presentation stages for the [first app](../guides/first-app.md). Each widget's scope is in the [support matrix](../reference/support-matrix.md#widgets-and-authoring). The remaining surface below is proposed, alongside the [`.himo` source language](himo-language.md) that lowers to the same model. Active scope is in [current work](../roadmap/current.md).
 
 ## Proposed public authoring surface
 
@@ -15,7 +15,7 @@ Ordinary application authors construct UI through a small typed C++ surface and 
 
 Ordinary applications need not touch core's internal graph or mounting records; the low-level API stays for advanced host integration.
 
-The starting candidate is functions with child lists, fluent modifiers and typed props, with no required macros or component base class. Illustrative syntax, not a public API contract:
+Functions with child lists, typed props and modifiers that compose the element again are implemented, with no macros or component base class. Still proposed: a `.command()` modifier taking a typed command handle instead of an action string, binding deduction from a model field, and length units such as `Fill`. Illustrative syntax, not a public API contract:
 
 ```cpp
 Element SettingsView(const SettingsModel& model) {
@@ -32,7 +32,7 @@ Element SettingsView(const SettingsModel& model) {
 }
 ```
 
-Modifiers lower into the existing typed props, styles, bindings and semantic data, never a resolver of their own. Initially a repeated modifier for the same property takes the last value, and different properties have no implicit order dependence; operations whose order matters, such as transforms and filters, compose in an explicit order. Each value documents its unit, type, range and ownership.
+Operations whose order matters, such as transforms and filters, should compose in an explicit order rather than through last-value modifiers. Each value documents its unit, type, range and ownership.
 
 The minimum conceptual coverage is primitive nodes, ordered children, typed props and defaults, state and computed values, event/command bindings, conditional and repeated UI, reusable components, style attachment and stable identity where required. Exact names, fluent syntax, builder representation and binding deduction are open decisions to test against the [Settings consumer](../integrations/settings-app.md).
 
@@ -56,7 +56,7 @@ Animation uses the existing explicit clock, never implicit system time. A materi
 
 ## Proposed runtime facade
 
-A thin facade joins the existing lowering, eligibility, style, layout, inspection, paint and publication steps. Illustrative syntax:
+The [implemented facade](../architecture/ui-model.md#implemented-c-runtime-facade) prepares, accepts and observes presentations, and runs commands from focus, pointer, semantic and node-free requests. Still proposed, each when an application operation needs it: loading `.himo` views and binding their names to state and commands, scroll offsets, text editing and IME routing, hover/focus/pressed interaction styles, focus on pointer press, frame time for paint, replay recording and reload requests. Illustrative syntax:
 
 ```cpp
 ui::Runtime runtime({.text = textService, .resources = resources});
@@ -81,4 +81,4 @@ Verify application authoring without manual graph/mounting records, typed prop/d
 
 ## Promotion criteria
 
-Promote only the facade or widget behavior needed by a named reference-application operation, with its ownership, lowering, input and observable acceptance defined first. The first operation is writing and running the Settings screen through the facade without touching runtime internals. Stop when that operation and the affected existing contracts pass. Syntax stabilization, new lifecycle abstractions, language bindings and generalized widget frameworks need separate consumer evidence.
+Promote only the facade or widget behavior needed by a named reference-application operation, with its ownership, lowering, input and observable acceptance defined first. The first app runs through the facade; the next operation is writing and running the Settings screen through it without touching runtime internals, which needs scroll offsets, text editing and interaction styles. Stop when that operation and the affected existing contracts pass. Syntax stabilization, new lifecycle abstractions, language bindings and generalized widget frameworks need separate consumer evidence.

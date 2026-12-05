@@ -12,6 +12,31 @@
 
 namespace kumihimo::authoring {
 namespace detail {
+// The caller's node props and how to compose an element again from changed ones, for Element modifiers.
+struct Again {
+    Props props;
+    std::function<Element(Props)> compose;
+};
+// Never copied with the data: a copied and changed element is a different composition.
+struct AgainSlot {
+    std::shared_ptr<const Again> value;
+    AgainSlot() = default;
+    AgainSlot(const AgainSlot&) noexcept {}
+    AgainSlot& operator=(const AgainSlot&) noexcept {
+        value.reset();
+        return *this;
+    }
+};
+Again again(const Props& props, std::function<Element(Props)> compose) { return {props, std::move(compose)}; }
+template<class NodeProps, class Compose>
+    requires std::is_same_v<decltype(NodeProps::node), Props>
+Again again(const NodeProps& props, Compose compose) {
+    return {props.node, [props, compose = std::move(compose)](Props node) {
+                auto changed = props;
+                changed.node = std::move(node);
+                return compose(std::move(changed));
+            }};
+}
 struct ElementData {
     NodeKind kind = NodeKind::box;
     Props props;
@@ -35,6 +60,7 @@ struct ElementData {
     std::map<std::string, Property, std::less<>> properties;
     std::vector<Element> children;
     std::vector<Diagnostic> diagnostics;
+    AgainSlot again;
 };
 // A collection's controlled selection: one optional key, or a multiselectable set of keys.
 struct ChosenKeys {
@@ -72,6 +98,27 @@ private:
 };
 
 struct Lowerer {
+    // Lets modifiers compose `element` again from changed node props.
+    static Element attach(const Again& again, Element element) {
+        auto data = element.data_.use_count() == 1 ? std::const_pointer_cast<ElementData>(element.data_)
+                                                   : std::make_shared<ElementData>(*element.data_);
+        data->again.value = std::make_shared<const Again>(again);
+        return Element(std::move(data));
+    }
+    static Element modified(const Element& element, const std::function<void(Props&)>& change) {
+        const auto& again = element.data_->again.value;
+        if (!again) {
+            auto data = std::make_shared<ElementData>(*element.data_);
+            data->diagnostics.push_back({"modifier_unsupported",
+                                         Severity::error,
+                                         {},
+                                         "This composition cannot be composed again; pass the value in its props."});
+            return Element(std::move(data));
+        }
+        auto props = again->props;
+        change(props);
+        return again->compose(std::move(props));
+    }
     static void add_number_input_parts(ElementData& owner, Value<std::string> label, const Value<TextEditState>& draft,
                                        std::optional<Overflow> overflow = {});
     static void add_edit_column_parts(ElementData& owner, Value<std::string> label, const Value<TextEditState>& value,
@@ -281,14 +328,48 @@ struct Lowerer {
 };
 } // namespace detail
 
+Element Element::id(std::string id) const {
+    return detail::Lowerer::modified(*this, [&](Props& props) { props.id = std::move(id); });
+}
+Element Element::classes(std::vector<std::string> classes) const {
+    return detail::Lowerer::modified(*this, [&](Props& props) {
+        props.classes.insert(props.classes.end(), std::make_move_iterator(classes.begin()),
+                             std::make_move_iterator(classes.end()));
+    });
+}
+Element Element::style(const StyleDeclarations& style) const {
+    return detail::Lowerer::modified(*this, [&](Props& props) { kumihimo::apply(style, props.style); });
+}
+Element Element::source(SourceLocation source) const {
+    return detail::Lowerer::modified(*this, [&](Props& props) { props.source = std::move(source); });
+}
+Element Element::width(float width) const { return this->width(Dimension::points(width)); }
+Element Element::width(Dimension width) const { return style({.width = width}); }
+Element Element::height(float height) const { return this->height(Dimension::points(height)); }
+Element Element::height(Dimension height) const { return style({.height = height}); }
+Element Element::gap(float gap) const { return style({.gap = gap}); }
+Element Element::padding(float all) const { return padding(Edges{all, all, all, all}); }
+Element Element::padding(float vertical, float horizontal) const {
+    return padding(Edges{vertical, horizontal, vertical, horizontal});
+}
+Element Element::padding(Edges padding) const { return style({.padding = padding}); }
+Element Element::grow(float grow) const { return style({.grow = grow}); }
+Element Element::align(Align align) const { return style({.align = align}); }
+Element Element::justify(Justify justify) const { return style({.justify = justify}); }
+Element Element::background(Color background) const { return style({.background = background}); }
+Element Element::color(Color color) const { return style({.color = color}); }
+Element Element::font_size(float size) const { return style({.text = {.size = size}}); }
+
 Element Text(Value<std::string> text, Props props) {
+    const auto again = detail::again(props, [=](Props p) { return Text(text, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     data->kind = NodeKind::text;
     data->props = std::move(props);
     data->text = std::move(text);
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 Element Label(Value<std::string> text, std::string target, Props props) {
+    const auto again = detail::again(props, [=](Props p) { return Label(text, target, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     data->kind = NodeKind::text;
     // An empty target reports label_target alone instead of a second empty-reference error.
@@ -299,14 +380,15 @@ Element Label(Value<std::string> text, std::string target, Props props) {
         data->properties["label_for"] = NodeReference{std::move(target)};
     data->props = std::move(props);
     data->text = std::move(text);
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 Element Spacer(Props props) {
+    const auto again = detail::again(props, [=](Props p) { return Spacer(std::move(p)); });
     if (!props.style.grow) props.style.grow = 1.f;
     auto data = std::make_shared<detail::ElementData>();
     data->props = std::move(props);
     data->properties["pointer_events"] = false;
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 namespace {
 constexpr std::size_t max_submenu_depth = 8; // Nested MenuBar submenu levels below a bar menu.
@@ -322,9 +404,16 @@ std::shared_ptr<detail::ElementData> separator(Props props, bool vertical) {
     return data;
 }
 } // namespace
-Element HorizontalSeparator(Props props) { return Element(separator(std::move(props), false)); }
-Element VerticalSeparator(Props props) { return Element(separator(std::move(props), true)); }
+Element HorizontalSeparator(Props props) {
+    const auto again = detail::again(props, [=](Props p) { return HorizontalSeparator(std::move(p)); });
+    return detail::Lowerer::attach(again, Element(separator(std::move(props), false)));
+}
+Element VerticalSeparator(Props props) {
+    const auto again = detail::again(props, [=](Props p) { return VerticalSeparator(std::move(p)); });
+    return detail::Lowerer::attach(again, Element(separator(std::move(props), true)));
+}
 Element Popup(std::string anchor, std::vector<Element> children, PopupProps props) {
+    const auto again = detail::again(props, [=](PopupProps p) { return Popup(anchor, children, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     data->props = std::move(props.node);
     data->props.style.direction = FlexDirection::column;
@@ -349,16 +438,18 @@ Element Popup(std::string anchor, std::vector<Element> children, PopupProps prop
     }
     data->properties["popup_side"] = std::move(side);
     data->children = std::move(children);
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 Element Tooltip(std::string anchor, Value<std::string> text, PopupProps props) {
+    const auto again = detail::again(props, [=](PopupProps p) { return Tooltip(anchor, text, std::move(p)); });
     const auto source = props.node.source;
     auto popup = Popup(std::move(anchor), {Text(std::move(text), {.source = source})}, std::move(props));
     auto data = std::make_shared<detail::ElementData>(*popup.data_);
     data->properties["pointer_events"] = false;
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 Element Menu(std::string label, std::string anchor, std::vector<MenuItem> items, PopupProps props) {
+    const auto again = detail::again(props, [=](PopupProps p) { return Menu(label, anchor, items, std::move(p)); });
     auto content =
         detail::Lowerer::flat_collection(std::move(label), {}, std::move(items), {.node = props.node}, "menu");
     if (!props.node.style.overflow) props.node.style.overflow = Overflow::scroll;
@@ -366,15 +457,17 @@ Element Menu(std::string label, std::string anchor, std::vector<MenuItem> items,
     auto data = std::make_shared<detail::ElementData>(*popup.data_);
     data->properties.insert(content.data_->properties.begin(), content.data_->properties.end());
     data->diagnostics = content.data_->diagnostics;
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 Element ContextMenu(std::string label, std::string target, Point position, std::vector<MenuItem> items,
                     PopupProps props) {
+    const auto again =
+        detail::again(props, [=](PopupProps p) { return ContextMenu(label, target, position, items, std::move(p)); });
     auto menu = Menu(std::move(label), std::move(target), std::move(items), std::move(props));
     auto data = std::make_shared<detail::ElementData>(*menu.data_);
     data->properties["popup_x"] = static_cast<double>(position.x);
     data->properties["popup_y"] = static_cast<double>(position.y);
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 MenuBarParts MenuBar(std::string label, std::vector<MenuBarMenu> menus, MenuBarProps props) {
     auto bar = std::make_shared<detail::ElementData>();
@@ -504,6 +597,8 @@ MenuBarParts MenuBar(std::string label, std::vector<MenuBarMenu> menus, MenuBarP
     return {Element(std::move(bar)), std::move(layers)};
 }
 Element DragPreview(Point pointer, std::vector<Element> children, DragPreviewProps props) {
+    const auto again =
+        detail::again(props, [=](DragPreviewProps p) { return DragPreview(pointer, children, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     data->props = std::move(props.node);
     data->props.style.direction = FlexDirection::column;
@@ -512,9 +607,10 @@ Element DragPreview(Point pointer, std::vector<Element> children, DragPreviewPro
     data->properties[std::string(property_names::drag_preview_offset)] = static_cast<double>(props.offset);
     data->properties[std::string(property_names::pointer_events)] = false;
     data->children = std::move(children);
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 Element Modal(std::vector<Element> children, ModalProps props) {
+    const auto again = detail::again(props, [=](ModalProps p) { return Modal(children, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     data->props = std::move(props.node);
     data->props.style.display = props.open ? Display::stack : Display::none;
@@ -522,9 +618,10 @@ Element Modal(std::vector<Element> children, ModalProps props) {
     if (!data->props.style.background) data->props.style.background = Color{0, 0, 0, 0.4f};
     data->properties["modal"] = true;
     data->children = std::move(children);
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 Element Dialog(Value<std::string> title, std::vector<Element> children, DialogProps props) {
+    const auto again = detail::again(props, [=](DialogProps p) { return Dialog(title, children, std::move(p)); });
     const auto prefix = props.node.id.value_or("");
     if (!props.panel.id) props.panel.id = prefix + "-panel";
     if (!props.panel.source) props.panel.source = props.node.source;
@@ -539,11 +636,14 @@ Element Dialog(Value<std::string> title, std::vector<Element> children, DialogPr
                        {.node = std::move(props.node), .open = props.open});
     auto data = std::make_shared<detail::ElementData>(*layer.data_);
     data->properties["labelled_by"] = NodeReference{prefix + "-title"};
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 Element CommandPalette(Value<std::string> title, Value<TextEditState> query, std::string query_action,
                        std::vector<CommandPaletteItem> items, std::optional<std::string> active,
                        CommandPaletteProps props) {
+    const auto again = detail::again(props, [=](CommandPaletteProps p) {
+        return CommandPalette(title, query, query_action, items, active, std::move(p));
+    });
     const auto prefix = props.node.id.value_or("");
     const auto source = props.node.source;
     constexpr Color muted{.42f, .48f, .58f, 1};
@@ -632,7 +732,7 @@ Element CommandPalette(Value<std::string> title, Value<TextEditState> query, std
         data->diagnostics.push_back(
             {"palette_id", Severity::error, {}, "Give the CommandPalette a stable nonempty author ID."});
     data->properties["labelled_by"] = NodeReference{prefix + "-title"};
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 // A decorative icon: a fixed 16-unit Box that paints the markup with its inherited color.
 Element detail::Lowerer::icon_box(std::string svg, std::optional<std::string> id,
@@ -646,6 +746,7 @@ Element detail::Lowerer::icon_box(std::string svg, std::optional<std::string> id
 }
 
 Element Button(Value<std::string> label, std::string action, ButtonProps props) {
+    const auto again = detail::again(props, [=](ButtonProps p) { return Button(label, action, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     data->props = std::move(props.node);
     data->disabled = std::move(props.disabled);
@@ -659,7 +760,7 @@ Element Button(Value<std::string> label, std::string action, ButtonProps props) 
         data->children.push_back(detail::Lowerer::icon_box(std::move(props.icon), std::move(id), data->props.source));
     }
     data->children.push_back(Text(std::move(label), {.source = data->props.source}));
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 namespace {
 // Shared Checkbox/Switch owner: a focusable row named by its generated <id>-label Text.
@@ -685,6 +786,8 @@ std::shared_ptr<detail::ElementData> toggle_owner(const char* role, const char* 
 }
 
 Element Checkbox(Value<std::string> label, Value<bool> checked, std::string action, CheckboxProps props) {
+    const auto again =
+        detail::again(props, [=](CheckboxProps p) { return Checkbox(label, checked, action, std::move(p)); });
     auto data = toggle_owner("checkbox", "Checkbox", std::move(checked), std::move(action), props);
     auto marker = std::make_shared<detail::ElementData>();
     marker->kind = NodeKind::text;
@@ -693,10 +796,11 @@ Element Checkbox(Value<std::string> label, Value<bool> checked, std::string acti
     data->children.push_back(Element(std::move(marker)));
     data->children.push_back(
         Text(std::move(label), {.id = data->props.id.value_or("") + "-label", .source = data->props.source}));
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 Element Switch(Value<std::string> label, Value<bool> on, std::string action, SwitchProps props) {
+    const auto again = detail::again(props, [=](SwitchProps p) { return Switch(label, on, action, std::move(p)); });
     auto data = toggle_owner("switch", "Switch", std::move(on), std::move(action), props);
     if (!data->props.style.align) data->props.style.align = Align::center;
     const auto prefix = data->props.id.value_or("");
@@ -726,7 +830,7 @@ Element Switch(Value<std::string> label, Value<bool> on, std::string action, Swi
     part->children.push_back(std::move(thumb));
     data->children.push_back(Element(std::move(part)));
     data->children.push_back(Text(std::move(label), {.id = prefix + "-label", .source = data->props.source}));
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 namespace {
 // Shared TextInput/NumberInput owner: a focusable Box named by its generated <id>-label
@@ -791,22 +895,28 @@ void detail::Lowerer::add_number_input_parts(ElementData& owner, Value<std::stri
 }
 
 Element TextInput(Value<std::string> label, Value<TextEditState> value, std::string action, TextInputProps props) {
+    const auto again =
+        detail::again(props, [=](TextInputProps p) { return TextInput(label, value, action, std::move(p)); });
     auto data = edit_owner("text_input", "TextInput", value, std::move(action), std::move(props.node),
                            std::move(props.disabled));
     detail::Lowerer::add_edit_column_parts(*data, std::move(label), value, TextLines::single,
                                            props.show_selection_details);
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 Element TextEditor(Value<std::string> label, Value<TextEditState> value, std::string action, TextEditorProps props) {
+    const auto again =
+        detail::again(props, [=](TextEditorProps p) { return TextEditor(label, value, action, std::move(p)); });
     auto data = edit_owner("text_editor", "TextEditor", value, std::move(action), std::move(props.node),
                            std::move(props.disabled));
     detail::Lowerer::add_edit_column_parts(*data, std::move(label), value, TextLines::multiple,
                                            props.show_selection_details);
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 Element NumberInput(Value<std::string> label, Value<TextEditState> draft, std::string action, NumberInputProps props) {
+    const auto again =
+        detail::again(props, [=](NumberInputProps p) { return NumberInput(label, draft, action, std::move(p)); });
     auto data = edit_owner("number_input", "NumberInput", draft, std::move(action), std::move(props.node),
                            std::move(props.disabled));
     auto& style = data->props.style;
@@ -823,7 +933,7 @@ Element NumberInput(Value<std::string> label, Value<TextEditState> draft, std::s
                                                                                       .width = Dimension::points(20),
                                                                                       .shrink = 0.f},
                                                                             .source = source}));
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 // A generated part shown only while the observed query is empty (`when_empty`) or only while it is not.
@@ -839,6 +949,8 @@ Element detail::Lowerer::presence_part(std::shared_ptr<ElementData> part, const 
 }
 
 Element SearchBox(Value<std::string> label, Value<TextEditState> query, std::string action, SearchBoxProps props) {
+    const auto again =
+        detail::again(props, [=](SearchBoxProps p) { return SearchBox(label, query, action, std::move(p)); });
     auto placeholder = std::move(props.placeholder);
     auto data = edit_owner("search_input", "SearchBox", query, std::move(action), std::move(props.node),
                            std::move(props.disabled));
@@ -871,11 +983,13 @@ Element SearchBox(Value<std::string> label, Value<TextEditState> query, std::str
         .source = source};
     clear->children.push_back(Text("\xc3\x97", {.source = source})); // U+00D7 MULTIPLICATION SIGN
     data->children.push_back(detail::Lowerer::presence_part(std::move(clear), query, false));
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 Element FilePathInput(Value<std::string> label, Value<TextEditState> path, FilePathInputActions actions,
                       FilePathInputProps props) {
+    const auto again =
+        detail::again(props, [=](FilePathInputProps p) { return FilePathInput(label, path, actions, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     const auto prefix = props.node.id.value_or("");
     const auto source = props.node.source;
@@ -923,10 +1037,12 @@ Element FilePathInput(Value<std::string> label, Value<TextEditState> path, FileP
     data->disabled = std::move(props.disabled);
     data->properties["collection_role"] = std::string("group");
     data->properties["labelled_by"] = NodeReference{prefix + "-label"};
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 Element VectorInput(Value<std::string> label, std::vector<VectorComponent> components, VectorInputProps props) {
+    const auto again =
+        detail::again(props, [=](VectorInputProps p) { return VectorInput(label, components, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     const auto prefix = props.node.id.value_or("");
     const auto source = props.node.source;
@@ -969,7 +1085,7 @@ Element VectorInput(Value<std::string> label, std::vector<VectorComponent> compo
     data->disabled = std::move(props.disabled);
     data->properties["collection_role"] = std::string("group");
     data->properties["labelled_by"] = NodeReference{prefix + "-label"};
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 namespace {
@@ -1042,31 +1158,35 @@ Result<double> step_number(NumberRange range, double value, int steps) {
 }
 
 Element Row(std::vector<Element> children, Props props) {
+    const auto again = detail::again(props, [=](Props p) { return Row(children, std::move(p)); });
     props.style.direction = FlexDirection::row;
     auto data = std::make_shared<detail::ElementData>();
     data->props = std::move(props);
     data->children = std::move(children);
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 Element Column(std::vector<Element> children, Props props) {
+    const auto again = detail::again(props, [=](Props p) { return Column(children, std::move(p)); });
     props.style.direction = FlexDirection::column;
     auto data = std::make_shared<detail::ElementData>();
     data->props = std::move(props);
     data->children = std::move(children);
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 Element Stack(std::vector<Element> children, Props props) {
+    const auto again = detail::again(props, [=](Props p) { return Stack(children, std::move(p)); });
     if (props.style.display != Display::none) props.style.display = Display::stack;
     auto data = std::make_shared<detail::ElementData>();
     data->props = std::move(props);
     data->children = std::move(children);
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 Element ScrollView(std::vector<Element> children, Props props) {
+    const auto again = detail::again(props, [=](Props p) { return ScrollView(children, std::move(p)); });
     props.style.overflow = Overflow::scroll;
-    return Column(std::move(children), std::move(props));
+    return detail::Lowerer::attach(again, Column(std::move(children), std::move(props)));
 }
 
 Element detail::Lowerer::collection(std::string label, ChosenKeys chosen, std::vector<TreeItem> items,
@@ -1399,48 +1519,68 @@ std::vector<TreeItem> tree_entries(std::vector<ListItem> items) {
 
 Element ListView(std::string label, std::optional<std::string> selected, std::vector<ListItem> items,
                  CollectionProps props) {
-    return detail::Lowerer::flat_collection(std::move(label), std::move(selected), std::move(items), std::move(props),
-                                            "list");
+    const auto again =
+        detail::again(props, [=](CollectionProps p) { return ListView(label, selected, items, std::move(p)); });
+    return detail::Lowerer::attach(again, detail::Lowerer::flat_collection(std::move(label), std::move(selected),
+                                                                           std::move(items), std::move(props), "list"));
 }
 
 Element ListView(std::string label, MultipleSelection selected, std::vector<ListItem> items, CollectionProps props) {
-    return detail::Lowerer::flat_collection(std::move(label), std::move(selected), std::move(items), std::move(props),
-                                            "list");
+    const auto again =
+        detail::again(props, [=](CollectionProps p) { return ListView(label, selected, items, std::move(p)); });
+    return detail::Lowerer::attach(again, detail::Lowerer::flat_collection(std::move(label), std::move(selected),
+                                                                           std::move(items), std::move(props), "list"));
 }
 
 Element TreeView(std::string label, std::optional<std::string> selected, std::vector<TreeItem> items,
                  CollectionProps props) {
-    return detail::Lowerer::collection(std::move(label), std::move(selected), std::move(items), std::move(props),
-                                       "tree");
+    const auto again =
+        detail::again(props, [=](CollectionProps p) { return TreeView(label, selected, items, std::move(p)); });
+    return detail::Lowerer::attach(again, detail::Lowerer::collection(std::move(label), std::move(selected),
+                                                                      std::move(items), std::move(props), "tree"));
 }
 
 Element TreeView(std::string label, MultipleSelection selected, std::vector<TreeItem> items, CollectionProps props) {
-    return detail::Lowerer::collection(std::move(label), std::move(selected), std::move(items), std::move(props),
-                                       "tree");
+    const auto again =
+        detail::again(props, [=](CollectionProps p) { return TreeView(label, selected, items, std::move(p)); });
+    return detail::Lowerer::attach(again, detail::Lowerer::collection(std::move(label), std::move(selected),
+                                                                      std::move(items), std::move(props), "tree"));
 }
 
 Element VirtualListView(std::string label, std::optional<std::string> selected, std::vector<ListItem> items,
                         VirtualCollectionProps props) {
-    return detail::Lowerer::virtual_collection(std::move(label), std::move(selected), tree_entries(std::move(items)),
-                                               std::move(props), false);
+    const auto again = detail::again(
+        props, [=](VirtualCollectionProps p) { return VirtualListView(label, selected, items, std::move(p)); });
+    return detail::Lowerer::attach(again, detail::Lowerer::virtual_collection(std::move(label), std::move(selected),
+                                                                              tree_entries(std::move(items)),
+                                                                              std::move(props), false));
 }
 
 Element VirtualListView(std::string label, MultipleSelection selected, std::vector<ListItem> items,
                         VirtualCollectionProps props) {
-    return detail::Lowerer::virtual_collection(std::move(label), std::move(selected), tree_entries(std::move(items)),
-                                               std::move(props), false);
+    const auto again = detail::again(
+        props, [=](VirtualCollectionProps p) { return VirtualListView(label, selected, items, std::move(p)); });
+    return detail::Lowerer::attach(again, detail::Lowerer::virtual_collection(std::move(label), std::move(selected),
+                                                                              tree_entries(std::move(items)),
+                                                                              std::move(props), false));
 }
 
 Element VirtualTreeView(std::string label, std::optional<std::string> selected, std::vector<TreeItem> items,
                         VirtualCollectionProps props) {
-    return detail::Lowerer::virtual_collection(std::move(label), std::move(selected), std::move(items),
-                                               std::move(props), true);
+    const auto again = detail::again(
+        props, [=](VirtualCollectionProps p) { return VirtualTreeView(label, selected, items, std::move(p)); });
+    return detail::Lowerer::attach(again,
+                                   detail::Lowerer::virtual_collection(std::move(label), std::move(selected),
+                                                                       std::move(items), std::move(props), true));
 }
 
 Element VirtualTreeView(std::string label, MultipleSelection selected, std::vector<TreeItem> items,
                         VirtualCollectionProps props) {
-    return detail::Lowerer::virtual_collection(std::move(label), std::move(selected), std::move(items),
-                                               std::move(props), true);
+    const auto again = detail::again(
+        props, [=](VirtualCollectionProps p) { return VirtualTreeView(label, selected, items, std::move(p)); });
+    return detail::Lowerer::attach(again,
+                                   detail::Lowerer::virtual_collection(std::move(label), std::move(selected),
+                                                                       std::move(items), std::move(props), true));
 }
 
 std::vector<std::string> virtual_keys(const std::vector<ListItem>& items) {
@@ -1631,6 +1771,8 @@ std::optional<float> virtual_reveal(std::span<const std::string> keys, const Vir
 
 Element RadioGroup(std::string label, std::optional<std::string> selected, std::vector<RadioOption> options,
                    CollectionProps props) {
+    const auto again =
+        detail::again(props, [=](CollectionProps p) { return RadioGroup(label, selected, options, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     const auto prefix = props.node.id.value_or("");
     const auto source = props.node.source;
@@ -1672,7 +1814,7 @@ Element RadioGroup(std::string label, std::optional<std::string> selected, std::
     data->disabled = props.disabled;
     data->properties["collection_role"] = std::string("radio_group");
     data->properties["labelled_by"] = NodeReference{prefix + "-title"};
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 // Tabs, and with `fill` a dock stack whose panel part takes the remaining height and clips.
@@ -1741,11 +1883,14 @@ Element detail::Lowerer::tabs(std::string label, std::string selected, std::vect
 
 Element Tabs(std::string label, std::string selected, std::vector<TabOption> tabs, std::vector<Element> panel,
              CollectionProps props) {
-    return detail::Lowerer::tabs(std::move(label), std::move(selected), std::move(tabs), std::move(panel),
-                                 std::move(props), false);
+    const auto again =
+        detail::again(props, [=](CollectionProps p) { return Tabs(label, selected, tabs, panel, std::move(p)); });
+    return detail::Lowerer::attach(again, detail::Lowerer::tabs(std::move(label), std::move(selected), std::move(tabs),
+                                                                std::move(panel), std::move(props), false));
 }
 
 Element Accordion(std::vector<AccordionSection> sections, CollectionProps props) {
+    const auto again = detail::again(props, [=](CollectionProps p) { return Accordion(sections, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     const auto prefix = props.node.id.value_or("");
     const auto source = props.node.source;
@@ -1786,10 +1931,11 @@ Element Accordion(std::vector<AccordionSection> sections, CollectionProps props)
     data->props = std::move(props.node);
     data->props.style.direction = FlexDirection::column;
     if (!data->props.style.gap) data->props.style.gap = 4.f;
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 Element Toolbar(std::string label, std::vector<Element> controls, Props props) {
+    const auto again = detail::again(props, [=](Props p) { return Toolbar(label, controls, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     const auto prefix = props.id.value_or("");
     if (prefix.empty())
@@ -1807,11 +1953,13 @@ Element Toolbar(std::string label, std::vector<Element> controls, Props props) {
     if (!data->props.style.gap) data->props.style.gap = 4.f;
     data->properties["collection_role"] = std::string("toolbar");
     data->properties["labelled_by"] = NodeReference{prefix + "-title"};
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 Element ExternalTextureView(std::string label, std::string texture, std::vector<Element> overlay,
                             ExternalTextureProps props) {
+    const auto again = detail::again(
+        props, [=](ExternalTextureProps p) { return ExternalTextureView(label, texture, overlay, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     const auto prefix = props.node.id.value_or("");
     if (prefix.empty())
@@ -1832,15 +1980,16 @@ Element ExternalTextureView(std::string label, std::string texture, std::vector<
     else if (props.fit == ExternalTextureFit::cover)
         data->properties[std::string(property_names::external_texture_fit)] = std::string("cover");
     data->properties[std::string(property_names::labelled_by)] = NodeReference{prefix + "-title"};
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 Element Grid(std::vector<Element> children, Props props) {
+    const auto again = detail::again(props, [=](Props p) { return Grid(children, std::move(p)); });
     if (props.style.display != Display::none) props.style.display = Display::grid;
     auto data = std::make_shared<detail::ElementData>();
     data->props = std::move(props);
     data->children = std::move(children);
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 std::string table_cell_id(std::string_view table, std::string_view row, std::string_view column) {
@@ -1986,6 +2135,7 @@ Element detail::Lowerer::table(std::string label, std::vector<TableColumn> colum
 }
 
 Element Table(std::string label, std::vector<TableColumn> columns, std::vector<TableRow> rows, TableProps props) {
+    const auto again = detail::again(props, [=](TableProps p) { return Table(label, columns, rows, std::move(p)); });
     std::vector<DataGridRow> display;
     display.reserve(rows.size());
     for (auto& row : rows) {
@@ -1994,11 +2144,14 @@ Element Table(std::string label, std::vector<TableColumn> columns, std::vector<T
         for (auto& text : row.cells) cells.push_back({std::move(text)});
         display.push_back({std::move(row.key), std::move(cells)});
     }
-    return detail::Lowerer::table(std::move(label), std::move(columns), std::move(display), std::move(props), false);
+    return detail::Lowerer::attach(again, detail::Lowerer::table(std::move(label), std::move(columns),
+                                                                 std::move(display), std::move(props), false));
 }
 
 Element DataGrid(std::string label, std::vector<TableColumn> columns, std::vector<DataGridRow> rows, TableProps props) {
-    return detail::Lowerer::table(std::move(label), std::move(columns), std::move(rows), std::move(props), true);
+    const auto again = detail::again(props, [=](TableProps p) { return DataGrid(label, columns, rows, std::move(p)); });
+    return detail::Lowerer::attach(
+        again, detail::Lowerer::table(std::move(label), std::move(columns), std::move(rows), std::move(props), true));
 }
 
 Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, std::vector<TableColumn> columns,
@@ -2136,14 +2289,20 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, std::v
 
 Element TreeTable(std::string label, std::optional<std::string> selected, std::vector<TableColumn> columns,
                   std::vector<TreeTableRow> rows, TreeTableProps props) {
-    return detail::Lowerer::tree_table(std::move(label), std::move(selected), std::move(columns), std::move(rows),
-                                       std::move(props));
+    const auto again =
+        detail::again(props, [=](TreeTableProps p) { return TreeTable(label, selected, columns, rows, std::move(p)); });
+    return detail::Lowerer::attach(again,
+                                   detail::Lowerer::tree_table(std::move(label), std::move(selected),
+                                                               std::move(columns), std::move(rows), std::move(props)));
 }
 
 Element TreeTable(std::string label, MultipleSelection selected, std::vector<TableColumn> columns,
                   std::vector<TreeTableRow> rows, TreeTableProps props) {
-    return detail::Lowerer::tree_table(std::move(label), std::move(selected), std::move(columns), std::move(rows),
-                                       std::move(props));
+    const auto again =
+        detail::again(props, [=](TreeTableProps p) { return TreeTable(label, selected, columns, rows, std::move(p)); });
+    return detail::Lowerer::attach(again,
+                                   detail::Lowerer::tree_table(std::move(label), std::move(selected),
+                                                               std::move(columns), std::move(rows), std::move(props)));
 }
 
 std::vector<std::string> selectable_keys(const std::vector<TreeTableRow>& rows) {
@@ -2161,6 +2320,7 @@ std::vector<std::string> selectable_keys(const std::vector<TreeTableRow>& rows) 
 }
 
 Element PropertyGrid(std::vector<InspectorRow> rows, PropertyGridProps props) {
+    const auto again = detail::again(props, [=](PropertyGridProps p) { return PropertyGrid(rows, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     if (rows.empty())
         data->diagnostics.push_back(
@@ -2194,11 +2354,13 @@ Element PropertyGrid(std::vector<InspectorRow> rows, PropertyGridProps props) {
     if (!style.column_gap) style.column_gap = 8.f;
     if (!style.row_gap) style.row_gap = 8.f;
     data->props = std::move(props.node);
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 Element Dropdown(std::string label, std::string selected, std::vector<DropdownOption> options,
                  std::string toggle_action, DropdownProps props) {
+    const auto again = detail::again(
+        props, [=](DropdownProps p) { return Dropdown(label, selected, options, toggle_action, std::move(p)); });
     std::vector<Diagnostic> errors;
     std::set<std::string> keys;
     const DropdownOption* chosen = nullptr;
@@ -2230,7 +2392,7 @@ Element Dropdown(std::string label, std::string selected, std::vector<DropdownOp
     data->props = std::move(props.node);
     data->children = std::move(children);
     data->diagnostics = std::move(errors);
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 ComboBoxParts ComboBox(std::string label, std::string selected, std::vector<ComboBoxOption> options,
@@ -2631,6 +2793,8 @@ Result<int> slider_value_at(SliderRange range, double position) {
 }
 
 Element Slider(std::string label, int value, SliderRange range, std::string action, SliderProps props) {
+    const auto again =
+        detail::again(props, [=](SliderProps p) { return Slider(label, value, range, action, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     data->diagnostics = slider_range_errors(range);
     if (data->diagnostics.empty() &&
@@ -2666,10 +2830,12 @@ Element Slider(std::string label, int value, SliderRange range, std::string acti
     if (!data->props.style.gap) data->props.style.gap = 4.f;
     data->disabled = props.disabled;
     data->action = std::move(action);
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 Element ProgressBar(std::string label, std::optional<double> progress, ProgressBarProps props) {
+    const auto again =
+        detail::again(props, [=](ProgressBarProps p) { return ProgressBar(label, progress, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     const auto prefix = props.node.id.value_or("");
     if (prefix.empty())
@@ -2723,7 +2889,7 @@ Element ProgressBar(std::string label, std::optional<double> progress, ProgressB
     data->properties[std::string(property_names::progress_bar)] = true;
     if (progress) data->properties[std::string(property_names::progress_value)] = *progress;
     data->properties[std::string(property_names::labelled_by)] = NodeReference{prefix + "-label"};
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 std::uint32_t spinner_step(double elapsed) {
@@ -2733,6 +2899,7 @@ std::uint32_t spinner_step(double elapsed) {
 }
 
 Element Spinner(std::string label, std::uint32_t step, SpinnerProps props) {
+    const auto again = detail::again(props, [=](SpinnerProps p) { return Spinner(label, step, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     const auto prefix = props.node.id.value_or("");
     if (prefix.empty())
@@ -2777,7 +2944,7 @@ Element Spinner(std::string label, std::uint32_t step, SpinnerProps props) {
     if (!data->props.style.gap) data->props.style.gap = 8.f;
     data->properties[std::string(property_names::progress_bar)] = true;
     data->properties[std::string(property_names::labelled_by)] = NodeReference{prefix + "-label"};
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 std::optional<double> toast_duration(ToastSeverity severity) {
@@ -2786,6 +2953,7 @@ std::optional<double> toast_duration(ToastSeverity severity) {
 }
 
 Element ToastStack(std::vector<Toast> toasts, ToastStackProps props) {
+    const auto again = detail::again(props, [=](ToastStackProps p) { return ToastStack(toasts, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     const auto prefix = props.node.id.value_or("");
     const auto source = props.node.source;
@@ -2882,10 +3050,11 @@ Element ToastStack(std::vector<Toast> toasts, ToastStackProps props) {
     if (!style.bottom) style.bottom = std::optional<float>{props.inset};
     if (!style.width) style.width = Dimension::points(props.width);
     if (!style.gap) style.gap = 8.f;
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 Element StatusBar(std::string label, std::vector<StatusItem> items, StatusBarProps props) {
+    const auto again = detail::again(props, [=](StatusBarProps p) { return StatusBar(label, items, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     const auto prefix = props.node.id.value_or("");
     const auto source = props.node.source;
@@ -2943,10 +3112,11 @@ Element StatusBar(std::string label, std::vector<StatusItem> items, StatusBarPro
     if (!style.text.line_height) style.text.line_height = std::optional<float>{16.f};
     data->properties[std::string(property_names::collection_role)] = std::string("status_bar");
     data->properties[std::string(property_names::labelled_by)] = NodeReference{prefix + "-title"};
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 Element Breadcrumb(std::string label, std::vector<BreadcrumbItem> items, BreadcrumbProps props) {
+    const auto again = detail::again(props, [=](BreadcrumbProps p) { return Breadcrumb(label, items, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     const auto prefix = props.node.id.value_or("");
     const auto source = props.node.source;
@@ -3045,7 +3215,7 @@ Element Breadcrumb(std::string label, std::vector<BreadcrumbItem> items, Breadcr
     if (!style.gap) style.gap = 2.f;
     data->properties[std::string(property_names::collection_role)] = std::string("breadcrumb");
     data->properties[std::string(property_names::labelled_by)] = NodeReference{prefix + "-title"};
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 namespace {
@@ -3130,6 +3300,7 @@ RichSpan Strong(std::string text) {
 }
 
 Element RichText(std::vector<RichContent> content, RichTextProps props) {
+    const auto again = detail::again(props, [=](RichTextProps p) { return RichText(content, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     const auto prefix = props.node.id.value_or("");
     const auto source = props.node.source;
@@ -3258,7 +3429,7 @@ Element RichText(std::vector<RichContent> content, RichTextProps props) {
     data->props = std::move(props.node);
     data->props.style.direction = FlexDirection::column;
     data->properties[std::string(property_names::collection_role)] = std::string("paragraph");
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 namespace {
@@ -3357,11 +3528,17 @@ Element detail::Lowerer::scrollbar(bool horizontal, std::string label, float vie
 
 Element VerticalScrollbar(std::string label, float viewport, ScrollGeometry scroll, std::string action,
                           ScrollbarProps props) {
-    return detail::Lowerer::scrollbar(false, std::move(label), viewport, scroll, std::move(action), std::move(props));
+    const auto again = detail::again(
+        props, [=](ScrollbarProps p) { return VerticalScrollbar(label, viewport, scroll, action, std::move(p)); });
+    return detail::Lowerer::attach(again, detail::Lowerer::scrollbar(false, std::move(label), viewport, scroll,
+                                                                     std::move(action), std::move(props)));
 }
 Element HorizontalScrollbar(std::string label, float viewport, ScrollGeometry scroll, std::string action,
                             ScrollbarProps props) {
-    return detail::Lowerer::scrollbar(true, std::move(label), viewport, scroll, std::move(action), std::move(props));
+    const auto again = detail::again(
+        props, [=](ScrollbarProps p) { return HorizontalScrollbar(label, viewport, scroll, action, std::move(p)); });
+    return detail::Lowerer::attach(again, detail::Lowerer::scrollbar(true, std::move(label), viewport, scroll,
+                                                                     std::move(action), std::move(props)));
 }
 
 Result<float> split_pane_size_at(SplitPaneLimits limits, float available, float requested) {
@@ -3440,12 +3617,18 @@ Element detail::Lowerer::split_pane(Element first, Element second, float size, s
     return Element(std::move(data));
 }
 Element HorizontalSplitPane(Element first, Element second, float size, std::string action, SplitPaneProps props) {
-    return detail::Lowerer::split_pane(std::move(first), std::move(second), size, std::move(action), std::move(props),
-                                       FlexDirection::row);
+    const auto again = detail::again(
+        props, [=](SplitPaneProps p) { return HorizontalSplitPane(first, second, size, action, std::move(p)); });
+    return detail::Lowerer::attach(again, detail::Lowerer::split_pane(std::move(first), std::move(second), size,
+                                                                      std::move(action), std::move(props),
+                                                                      FlexDirection::row));
 }
 Element VerticalSplitPane(Element first, Element second, float size, std::string action, SplitPaneProps props) {
-    return detail::Lowerer::split_pane(std::move(first), std::move(second), size, std::move(action), std::move(props),
-                                       FlexDirection::column);
+    const auto again = detail::again(
+        props, [=](SplitPaneProps p) { return VerticalSplitPane(first, second, size, action, std::move(p)); });
+    return detail::Lowerer::attach(again, detail::Lowerer::split_pane(std::move(first), std::move(second), size,
+                                                                      std::move(action), std::move(props),
+                                                                      FlexDirection::column));
 }
 
 Element detail::Lowerer::dock_node(const std::string& id, const std::string& label, const DockNode& node,
@@ -3475,6 +3658,8 @@ Element detail::Lowerer::dock_node(const std::string& id, const std::string& lab
 }
 
 Element DockSpace(std::string label, const DockLayout& layout, std::vector<DockPanel> panels, DockSpaceProps props) {
+    const auto again =
+        detail::again(props, [=](DockSpaceProps p) { return DockSpace(label, layout, panels, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     data->diagnostics = validate(layout);
     auto error = [&](const char* code, std::string message) {
@@ -3502,7 +3687,7 @@ Element DockSpace(std::string label, const DockLayout& layout, std::vector<DockP
             !std::isfinite(box.size.height) || box.size.width < 0 || box.size.height < 0)
             error("dock_space_indicator", "Supply a finite dock indicator with a nonnegative size.");
     }
-    if (!data->diagnostics.empty()) return Element(std::move(data));
+    if (!data->diagnostics.empty()) return detail::Lowerer::attach(again, Element(std::move(data)));
 
     auto tree = detail::Lowerer::dock_node(id, label, layout.root, by_key, props);
     auto filled = std::make_shared<detail::ElementData>(*tree.data_);
@@ -3532,7 +3717,7 @@ Element DockSpace(std::string label, const DockLayout& layout, std::vector<DockP
     style.align = Align::stretch;
     style.gap = 0.f;
     if (!style.overflow) style.overflow = Overflow::clip;
-    return Element(std::move(data));
+    return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
 Result<Presentation> Session::lower(const Element& element, const ValidationContext& context) {
