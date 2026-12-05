@@ -47,22 +47,22 @@ Consumers: [Settings](../integrations/settings-app.md), [Path-finder](../integra
 
 ## Unscheduled — Authoring and Tooling
 
-Join the [C++ authoring API](../proposals/cpp-authoring.md), [`.himo` sources](../proposals/himo-language.md), Slang and [transactional live reload](../proposals/live-reload.md) on the common deterministic runtime, so that `edit -> reload -> inspect -> interact -> capture -> verify` becomes a practical workflow. Units follow use and technical dependency, not versions or dates; independent units run in parallel, and each first reuses what the current contracts already provide.
+Join the [C++ authoring API](../proposals/cpp-authoring.md), [`.kumihimo` sources](../proposals/kumihimo-language.md), Slang and [transactional live reload](../proposals/live-reload.md) on the common deterministic runtime, so that `edit -> reload -> inspect -> interact -> capture -> verify` becomes a practical workflow. Units follow use and technical dependency, not versions or dates; independent units run in parallel, and each first reuses what the current contracts already provide.
 
 | Unit | Scope | Done when |
 | --- | --- | --- |
-| C++ API | Facade interaction styles; typed command handles and a `.command()` modifier | Settings is written and run without runtime internals |
-| Reactive composition | `If`, keyed `ForEach`, component context, style/theme | Reorder, removal and re-add keep identity and clean up correctly |
+| C++ API | [Props and modifier rules](../proposals/cpp-authoring.md#proposed-props-and-modifier-rules), [typed binding](../proposals/cpp-authoring.md#proposed-typed-binding) through commands, typed command handles, IME routing | Settings is written and run without runtime internals |
+| Reactive composition | Identity scopes, `When`, keyed `ForEach`, component context, overlay and modal | Reorder, removal and re-add keep identity and clean up correctly |
 | Reload foundation | Candidate preparation, accept/reject, last known good, state migration | State preservation and continued operation on failure pass over existing JSON/IR |
-| `.himo` MVP | Parser, type checks, lowering, C++ bindings, source map | The same Settings runs with observations equal to C++ |
+| `.kumihimo` MVP | Parser, type checks, lowering, C++ bindings, source map | The same Settings runs with observations equal to C++ |
 | Live loading | File watcher, dependency graph, revisions | Saving keeps state; a mistake shows diagnostics and recovers |
-| Slang integration | Fill/shape/material API, shader reload, resource retirement | GPU paint continues; incompatible shaders are rejected safely |
+| Slang integration | [Shape, fill and animation facade](../proposals/cpp-authoring.md#proposed-shape-slang-and-animation-facade), shader reload, resource retirement | GPU paint continues; incompatible shaders are rejected safely |
 | Editing and reproduction | Replay of reloads, Path-finder connection, structured editing | Accepted changes reproduce; conflicting edits are rejected |
 | Extensions | Ahead-of-time compilation, language server, typed code generation, incremental update, Web | Real use shows the need and the measured gain |
 
-The reload foundation can start on the existing IR before the C++ API or reactive composition are done, and Slang integration can proceed alongside the language and live loading once the reload contract exists. Replay events and source maps are designed in from the start.
+The reload foundation can start on the existing IR before the C++ API or reactive composition are done, and Slang integration can proceed alongside the language and live loading once the reload contract exists. Replay events and source maps are designed in from the start. The [authoring priorities](../proposals/cpp-authoring.md#priorities) put the props, binding and identity rules first because every other unit builds on them.
 
-The first reference is the existing [Settings](../integrations/settings-app.md) and [first app](../guides/first-app.md), built in both C++ and `.himo`, extended later to the [Hierarchy / Inspector](../guides/inspector-hierarchy.md) and a Slang HUD. Path-finder operations come from the same loop: source-aware hierarchy/property/style editing, source navigation, actionable reload diagnostics, capture/comparison and a component browser where useful. Preserve accepted state on invalid edits and reproduce observations through ordinary [inspection](../architecture/inspection.md), reload and [replay](../architecture/replay.md).
+The first reference is the existing [Settings](../integrations/settings-app.md) and [first app](../guides/first-app.md), built in both C++ and `.kumihimo`, extended later to the [Hierarchy / Inspector](../guides/inspector-hierarchy.md) and a Slang HUD. Path-finder operations come from the same loop: source-aware hierarchy/property/style editing, source navigation, actionable reload diagnostics, capture/comparison and a component browser where useful. Preserve accepted state on invalid edits and reproduce observations through ordinary [inspection](../architecture/inspection.md), reload and [replay](../architecture/replay.md).
 
 ## Unscheduled — Language Bindings and Stable Host Boundary
 
@@ -148,7 +148,7 @@ Shared analytic coverage follows the [Look direction](#unscheduled--look-and-vis
 
 ## Unscheduled extensions
 
-Timeline/plotting, collaboration/presence, [animation](../proposals/animation.md) for scroll offsets, rotation and skew, additional language bindings, other authoring frontends lowering to the [common IR](../proposals/himo-language.md#shared-pipeline), richer paint composition, further [SVG](../architecture/rendering.md#implemented-vector-paths) features (dashes, gradients, `use`, clip paths) and broader editor transports remain consumer-driven candidates.
+Timeline/plotting, collaboration/presence, [animation](../proposals/animation.md) for scroll offsets, rotation and skew, additional language bindings, other authoring frontends lowering to the [common IR](../proposals/kumihimo-language.md#shared-pipeline), richer paint composition, further [SVG](../architecture/rendering.md#implemented-vector-paths) features (dashes, gradients, `use`, clip paths) and broader editor transports remain consumer-driven candidates.
 
 ## Explicitly deferred
 

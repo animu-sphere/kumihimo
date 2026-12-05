@@ -71,7 +71,7 @@ Edits are [commands](../architecture/commands.md) requested from the application
 
 ## Proposed definitions, registry, and reload
 
-Node types are declared through the common [UI model](../architecture/ui-model.md#common-representation): ports, types, and body components. The proposed [`.himo` language](../proposals/himo-language.md) exposes graph primitives as ordinary components, not a separate node-editor language. A node type registry lets domains and plugins register types; dynamic plugin loading is later.
+Node types are declared through the common [UI model](../architecture/ui-model.md#common-representation): ports, types, and body components. The proposed [`.kumihimo` language](../proposals/kumihimo-language.md) exposes graph primitives as ordinary components, not a separate node-editor language. A node type registry lets domains and plugins register types; dynamic plugin loading is later.
 
 Live reload updates node appearance, layout, controls, styles, and labels while preserving the graph model, positions, selection, viewport, and property values, following the [reload transaction](../proposals/live-reload.md#live-reload-transaction).
 

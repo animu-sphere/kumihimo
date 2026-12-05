@@ -6,7 +6,7 @@
 
 Make ordinary Inspector and Settings screens attractive while allowing distinctive GPU-native visuals through SDF techniques and Slang. Authors should be able to combine built-in looks and custom effects in the same declarative UI without learning renderer internals.
 
-Treat Look as the combination of shape, paint/material, effects and motion, rather than only theme colors. These are responsibilities, not a commitment to a new `Look` type, material framework or shader graph. Extend the existing authoring, style, paint and backend boundaries where they fit.
+Treat Look as the combination of shape, paint/material, effects and motion, rather than only theme colors. These are responsibilities, not a commitment to a new `Look` type, material framework or shader graph. Extend the existing authoring, style, paint and backend boundaries where they fit. Authors reach these through the [shape, Slang and animation facade](cpp-authoring.md#proposed-shape-slang-and-animation-facade).
 
 The slices below are useful starting points, not a fixed sequence or capability ceiling. A consumer can justify textures, additional passes, other shapes or a broader material/composition API without first completing every earlier slice. Choose a coherent user-visible result; a small first gradient PR is a suggested starting point, not a permanent PR-size or feature-selection rule.
 

@@ -37,7 +37,7 @@ Host application state <- command registry / transaction API
           |                       ^
      view model                   | semantic actions
           |                       |
-Authoring API / .himo / bindings
+Authoring API / .kumihimo / bindings
           |
 Component / widget library -> UiDocument / retained nodes
                             |
@@ -58,7 +58,7 @@ Frontends and host adapters depend on the common runtime representation. Backend
 
 Language frontends expose the public authoring/host model with language-appropriate APIs, rather than mechanically mirroring internal C++ classes. Any C ABI facade requires explicit handle, lifetime and result rules. C++, JSON, Path-finder, foreign-language bindings, Web hosts and agent operation share runtime semantics, inspection and replay; different authoring surfaces cannot establish separate execution models.
 
-C++ construction, the proposed [`.himo` language](../proposals/himo-language.md), and visual authoring lower to the same [UI model](ui-model.md#common-representation). [Component descriptions](ui-model.md#implemented-component-description-and-lowering) lower into ordinary documents; composition extensions must not establish a second runtime. Dependency, owner, and batching semantics are defined by the [reactive runtime](reactive-runtime.md). Fine-grained layout/text evaluation and retained GPU updates require full-tree parity; they are not prerequisites for defining the IR or the reactive kernel's semantics.
+C++ construction, the proposed [`.kumihimo` language](../proposals/kumihimo-language.md), and visual authoring lower to the same [UI model](ui-model.md#common-representation). [Component descriptions](ui-model.md#implemented-component-description-and-lowering) lower into ordinary documents; composition extensions must not establish a second runtime. Dependency, owner, and batching semantics are defined by the [reactive runtime](reactive-runtime.md). Fine-grained layout/text evaluation and retained GPU updates require full-tree parity; they are not prerequisites for defining the IR or the reactive kernel's semantics.
 
 [Inspection](inspection.md) joins semantic, layout, property, and source observations for DevTools, testing, and agent adapters. It observes settled generations and invokes declared operations without exposing mutable internals. Action requests from every input source resolve to application [commands](commands.md), whose metadata also drives menus, shortcuts, palettes, and agent discovery. An agent follows the same loop as other tooling: inspect a generation, resolve a semantic/source target, invoke a declared operation or edit its source, reload, capture, run invariants, compare, and accept or iterate. Application execution, editor preview, tests, and agents share the ordinary generation/publication boundary, including [reload](../proposals/live-reload.md#live-reload-transaction). [Web hosting](../proposals/web-host.md) projects the same semantics to DOM and renders resolved draw data to a WebGPU canvas, with platform editing handled at the host boundary.
 

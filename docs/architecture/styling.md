@@ -57,7 +57,7 @@ The resolver does not invalidate anything: after a state or sheet change the hos
 
 ## Property vocabulary
 
-The [proposed authoring surface](../proposals/cpp-authoring.md#proposed-widgets-and-styles) can attach reusable style objects/classes, theme variables and interaction styles. It lowers to the same declarations, overrides and resolver; widget-specific styling engines are excluded. Convenience names must preserve exact value types, cascade order and affected-stage metadata.
+The [proposed authoring surface](../proposals/cpp-authoring.md#proposed-widgets-interaction-styles-and-themes) can attach reusable style objects/classes, theme variables and interaction styles. It lowers to the same declarations, overrides and resolver; widget-specific styling engines are excluded. Convenience names must preserve exact value types, cascade order and affected-stage metadata.
 
 | Group | Initial candidates |
 | --- | --- |
