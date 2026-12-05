@@ -8,6 +8,7 @@
 #include <kumihimo/render/external_texture.hpp>
 #include <kumihimo/ui/dock_layout.hpp>
 #include <map>
+#include <set>
 #include <span>
 
 namespace kumihimo::authoring {
@@ -248,6 +249,10 @@ struct SplitPaneProps {
 };
 struct ScrollbarProps {
     Props node; // Required stable ID; reserve <id>-before, <id>-thumb and <id>-label.
+    // Author ID of the scroll box this scrollbar moves. The runtime facade captures the thumb of a scrollbar
+    // only through it and rejects a scrollbar without one; a host that routes its own ScrollbarDispatcher
+    // names the box there instead.
+    std::string target;
     float minimum_thumb = 18;
     bool disabled = false;
     bool hovered = false;
@@ -1072,12 +1077,30 @@ struct DockPanel {
 // with DockDragDispatcher; see docs/guides/docking.md.
 Element DockSpace(std::string label, const DockLayout& layout, std::vector<DockPanel> panels, DockSpaceProps = {});
 
+// A Slider as lowering presented it, for the runtime facade's capture.
+struct SliderControl {
+    SliderRange range;
+    int value = 0;
+};
+// A Scrollbar as lowering presented it: the scroll box it moves, its axis and the geometry it was composed from.
+struct ScrollbarControl {
+    std::string target;
+    bool horizontal = false;
+    float viewport = 0;
+    ScrollGeometry scroll;
+};
+
 struct Presentation {
     UiDocument document;
     std::vector<StyleDeclarations> styles; // Ordinary preorder instance overrides.
     DocumentSourceMap sources;
     // The settled editing state of each text field (an owner with edit_role) under its author ID.
     std::map<std::string, TextEditState, std::less<>> edits;
+    // Controls whose pointer capture the runtime facade keeps, under their author IDs: each Slider with an ID,
+    // each SplitPane, including a DockSpace's, and each Scrollbar.
+    std::map<std::string, SliderControl, std::less<>> sliders;
+    std::set<std::string, std::less<>> splits;
+    std::map<std::string, ScrollbarControl, std::less<>> scrollbars;
 };
 
 // One host-owned form lifetime on its creating UI thread. Compose once using

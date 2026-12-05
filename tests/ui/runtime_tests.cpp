@@ -177,7 +177,7 @@ void scrolling() {
         rows.push_back(Button("After", "app.pick").id("after"));
         return Column(std::move(rows)).id("root");
     }));
-    const auto offset = [&] { return app.scroll("list")->offset.y; };
+    const auto offset = [&] { return app.scroll("list")->geometry.offset.y; };
     check(app.scroll("list") && offset() == 0 && !app.scroll("root") && !app.scroll("missing"),
           "Initial scroll geometry differs");
 
@@ -334,6 +334,224 @@ void text_editing() {
     check(notes.read().text == "one\ntwo" && value("notes") == "one\ntwo" && name.read().text == "Grace ",
           "A multiple-line field must take Enter as a line break");
 }
+// A press on a Slider's track captures that pointer: moves request the stop under it, even outside the track,
+// until release or cancellation, and keys step the focused Slider through the same command.
+void slider_capture() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = viewport, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto volume = app.state("volume", 50);
+    const auto shown = app.state("shown", true);
+    std::vector<int> accepted;
+    (void)app.command(Command("app.volume", "Volume").action("volume").run([&](Change& change) {
+        if (!change.value()) return;
+        if (*change.value() > 95) return change.fail("app_loud", "Keep the volume at 95 or below.");
+        change.set(volume, *change.value());
+        change.on_accept([&accepted, value = *change.value()] { accepted.push_back(value); });
+    }));
+    (void)app.command(Command("app.other", "Other").action("other"));
+    take(app.mount([&] {
+        std::vector<Element> rows;
+        if (shown.read()) rows.push_back(Slider("Volume", volume.read(), {0, 100, 5}, "volume").id("volume"));
+        rows.push_back(Button("Other", "other").id("other"));
+        return Column(std::move(rows)).id("root").gap(8);
+    }));
+    const auto send = [&](auto data, CommandSource source = CommandSource::pointer) {
+        return take(app.dispatch({at(), data}, source));
+    };
+    const auto track = box(app, "volume-track");
+    const auto at_stop = [&](double fraction) {
+        return Point{static_cast<float>(track.origin.x + 4 + (track.size.width - 8) * fraction),
+                     track.origin.y + track.size.height / 2};
+    };
+
+    auto update = send(PointerDown{{1}, at_stop(.25)});
+    check(update.consumed && update.replaced && update.executions.size() == 1 && volume.read() == 25 &&
+              app.focused() == "volume" && take(app.semantic("volume")).focused,
+          "A press on the track must focus the Slider and request the stop under it");
+    const auto outside = send(PointerMove{{1}, {track.origin.x + 1000, track.origin.y - 500}});
+    check(outside.executions.size() == 1 && outside.executions[0].outcome.status == CommandOutcomeStatus::error &&
+              volume.read() == 25 && accepted == std::vector{25},
+          "A captured move outside the track must request the last stop, which the command may refuse");
+    check(take(app.dispatch({at(), PointerMove{{1}, at_stop(.6)}}, CommandSource::pointer)).executions.size() == 1 &&
+              volume.read() == 60,
+          "A captured move must follow the pointer");
+    const auto same = send(PointerMove{{1}, at_stop(.6)});
+    check(same.consumed && same.executions.empty() && !same.replaced, "A move to the same stop must run nothing");
+    check(send(PointerUp{{1}, at_stop(0)}).executions.size() == 1 && volume.read() == 0,
+          "The release must request the stop under it");
+    check(!send(PointerMove{{1}, at_stop(.5)}).consumed && volume.read() == 0,
+          "A released pointer must not drag the Slider");
+
+    // Cancellation keeps the last accepted value; a second pointer cannot take a held Slider.
+    (void)send(PointerDown{{2}, at_stop(.5)});
+    (void)send(PointerMove{{2}, at_stop(.75)});
+    check(!send(PointerDown{{3}, at_stop(.1)}).consumed && volume.read() == 75,
+          "Another pointer must not take a held Slider");
+    check(send(PointerCancel{{2}}).consumed && volume.read() == 75 && !send(PointerMove{{2}, at_stop(.2)}).consumed &&
+              volume.read() == 75,
+          "Cancellation must end the drag at the last accepted value");
+
+    // Keys step the focused Slider; keys it does not use go to the host.
+    const auto key = [&](Key name) { return send(KeyDown{name}, CommandSource::keyboard); };
+    check(key(Key::right).executions.size() == 1 && volume.read() == 80 && key(Key::down).executions.size() == 1 &&
+              volume.read() == 75 && key(Key::home).executions.size() == 1 && volume.read() == 0,
+          "Arrow and Home keys must step the focused Slider");
+    const auto lowest = key(Key::left);
+    check(lowest.consumed && lowest.executions.empty() && volume.read() == 0,
+          "A key at the limit must be taken without a request");
+    const auto refused = key(Key::end);
+    check(refused.executions.size() == 1 && refused.executions[0].outcome.status == CommandOutcomeStatus::error &&
+              volume.read() == 0,
+          "A refused stop must leave the value");
+    check(!key(Key::tab).consumed, "Other keys must go to the host");
+
+    // A drag ends with its Slider.
+    (void)send(PointerDown{{4}, at_stop(.5)});
+    check(take(app.update([&](Change& change) { change.set(shown, false); })).replaced, "Hiding the Slider differs");
+    (void)take(app.update([&](Change& change) { change.set(shown, true); }));
+    check(!send(PointerMove{{4}, at_stop(.9)}).consumed && volume.read() == 50,
+          "A drag must end when its Slider leaves the presentation");
+}
+
+// A SplitPane handle captures a primary press; moves request a first-pane size within the pane minima through
+// the SplitPane's command, and keys on the focused handle do the same.
+void split_capture() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = viewport, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto size = app.state("size", 120.f);
+    (void)app.command(Command("app.split", "Resize").action("split").run([&](Change& change) {
+        if (change.size()) change.set(size, *change.size());
+    }));
+    take(app.mount([&] {
+        return Column({HorizontalSplitPane(Text("First"), Text("Second"), size.read(), "split",
+                                           {.node = {.id = "panes", .style = {.height = Dimension::points(60)}},
+                                            .limits = {80, 80, 8}})})
+            .id("root");
+    }));
+    const auto send = [&](auto data, CommandSource source = CommandSource::pointer) {
+        return take(app.dispatch({at(), data}, source));
+    };
+    check(app.split("panes") == 120.f && !app.split("root"), "Initial split size differs");
+    auto handle = center(app, "panes-handle");
+    const auto pressed = send(PointerDown{{1}, handle});
+    check(pressed.consumed && pressed.executions.empty() && app.focused() == "panes-handle",
+          "A press on the handle must focus it without a request");
+    check(send(PointerMove{{1}, {handle.x + 40, handle.y + 300}}).executions.size() == 1 && size.read() == 160 &&
+              app.split("panes") == 160.f,
+          "A captured move must request the size under the pointer");
+    check(send(PointerMove{{1}, {handle.x + 1000, handle.y}}).executions.size() == 1 &&
+              size.read() == viewport.width - 8 - 80,
+          "A move past the second pane's minimum must request the largest size");
+    (void)send(PointerUp{{1}, {handle.x + 1000, handle.y}});
+    check(!send(PointerMove{{1}, handle}).consumed && size.read() == viewport.width - 8 - 80,
+          "A released handle must not follow the pointer");
+
+    // Keys on the focused handle adjust it; cancellation keeps the last accepted size.
+    check(send(KeyDown{Key::left}, CommandSource::keyboard).executions.size() == 1 &&
+              size.read() == viewport.width - 8 - 80 - 8 &&
+              send(KeyDown{Key::home}, CommandSource::keyboard).consumed && size.read() == 80,
+          "Keys on the focused handle must request sizes");
+    handle = center(app, "panes-handle");
+    (void)send(PointerDown{{2}, handle});
+    (void)send(PointerMove{{2}, {handle.x + 20, handle.y}});
+    check(send(PointerCancel{{2}}).consumed && size.read() == 100 && !send(PointerMove{{2}, handle}).consumed &&
+              size.read() == 100,
+          "Cancellation must keep the last accepted size");
+
+    // Layout clamps a size the viewport cannot hold; the composed size stays the application's.
+    check(take(app.resize({180, 160})).replaced && app.split("panes") == 180.f - 8 - 80 && size.read() == 100,
+          "Layout must clamp the presented size without changing the composed one");
+}
+
+// A scrollbar composed from Runtime::scroll follows its target in the same replacement, and a drag or key on
+// its thumb requests the target's offset before the scrollbar's command runs.
+void scrollbar_capture() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = viewport, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    bool refuse = false;
+    int runs = 0;
+    (void)app.command(Command("app.scroll", "Scroll").action("scrollbar").run([&](Change& change) {
+        ++runs;
+        if (refuse) change.fail("app_scroll", "Scrolling is paused.");
+    }));
+    (void)app.command(Command("app.pick", "Pick").action("pick"));
+    const auto items = [] {
+        std::vector<Element> items;
+        for (int i = 0; i < 8; ++i)
+            items.push_back(Button("Item " + std::to_string(i), "pick").id("item-" + std::to_string(i)));
+        return items;
+    };
+    take(app.mount([&] {
+        const auto list = app.scroll("list").value_or(ScrollBox{});
+        return Row({ScrollView(items()).id("list").height(60.f).gap(8),
+                    VerticalScrollbar("List scroll", list.viewport.height, list.geometry, "scrollbar",
+                                      {.node = {.id = "bar"}, .target = "list"})})
+            .id("root");
+    }));
+    const auto send = [&](auto data, CommandSource source = CommandSource::pointer) {
+        return take(app.dispatch({at(), data}, source));
+    };
+    const auto offset = [&] { return app.scroll("list")->geometry.offset.y; };
+    const auto maximum = [&] {
+        const auto list = *app.scroll("list");
+        return list.geometry.extent.height - list.viewport.height;
+    };
+    check(box(app, "bar").size.height == app.scroll("list")->viewport.height && maximum() > 0 && offset() == 0 &&
+              box(app, "bar-thumb").origin.y == box(app, "bar").origin.y,
+          "The first presentation must compose the scrollbar from its target");
+
+    // A wheel moves the target, and the same replacement moves the thumb.
+    check(send(Scroll{center(app, "list"), {0, 24}}).replaced && offset() == 24 &&
+              box(app, "bar-thumb").origin.y > box(app, "bar").origin.y,
+          "A wheel must move the thumb in the same replacement");
+
+    // A drag on the thumb captures the pointer and requests offsets through the command.
+    auto thumb = center(app, "bar-thumb");
+    const auto pressed = send(PointerDown{{1}, thumb});
+    check(pressed.consumed && pressed.executions.empty() && app.focused() == "bar-thumb" && offset() == 24,
+          "A press on the thumb must focus it without a request");
+    const auto moved = send(PointerMove{{1}, {thumb.x + 200, thumb.y + 1000}});
+    check(moved.executions.size() == 1 && moved.executions[0].invocation.command == "app.scroll" && runs == 1 &&
+              offset() == maximum() &&
+              box(app, "bar-thumb").origin.y + box(app, "bar-thumb").size.height ==
+                  box(app, "bar").origin.y + box(app, "bar").size.height,
+          "A captured move must request the target's offset");
+    (void)send(PointerUp{{1}, {thumb.x, thumb.y + 1000}});
+    check(!send(PointerMove{{1}, thumb}).consumed && offset() == maximum(), "A released thumb must not drag");
+
+    // Keys on the focused thumb request offsets; a refusing command leaves the offset.
+    check(send(KeyDown{Key::home}, CommandSource::keyboard).executions.size() == 1 && offset() == 0 && runs == 2,
+          "Home on the focused thumb must scroll to the start");
+    refuse = true;
+    const auto refused = send(KeyDown{Key::end}, CommandSource::keyboard);
+    check(refused.consumed && refused.executions.size() == 1 &&
+              refused.executions[0].outcome.status == CommandOutcomeStatus::error && offset() == 0,
+          "A refused scroll must leave the offset");
+
+    // A scrollbar needs its target, and one that cannot follow it is rejected.
+    Runtime untargeted({.viewport = viewport, .text = &text});
+    (void)untargeted.command(Command("app.scroll", "Scroll").action("scrollbar"));
+    check(has(untargeted.mount(Column({VerticalScrollbar("Bar", 0, {}, "scrollbar", {.node = {.id = "bar"}})}))
+                  .diagnostics,
+              "runtime_scrollbar_target", ""),
+          "A scrollbar without a target must be rejected");
+    Runtime fixed({.viewport = viewport, .text = &text});
+    (void)fixed.command(Command("app.scroll", "Scroll").action("scrollbar"));
+    (void)fixed.command(Command("app.pick", "Pick").action("pick"));
+    check(has(fixed
+                  .mount(Row({ScrollView(items()).id("list").height(60.f),
+                              VerticalScrollbar("Bar", 10, {{0, 10}, {}}, "scrollbar",
+                                                {.node = {.id = "bar"}, .target = "list"})}))
+                  .diagnostics,
+              "runtime_scrollbar", ""),
+          "A scrollbar that does not follow its target must be rejected");
+}
 } // namespace
 
 int main() {
@@ -344,7 +562,11 @@ int main() {
         resize();
         scrolling();
         text_editing();
-        std::cout << "Runtime facade command, input, rejection, resize, scrolling and text editing checks passed\n";
+        slider_capture();
+        split_capture();
+        scrollbar_capture();
+        std::cout << "Runtime facade command, input, rejection, resize, scrolling, text editing and capture checks "
+                     "passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

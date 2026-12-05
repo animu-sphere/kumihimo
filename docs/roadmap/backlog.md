@@ -51,7 +51,7 @@ Join the [C++ authoring API](../proposals/cpp-authoring.md), [`.himo` sources](.
 
 | Unit | Scope | Done when |
 | --- | --- | --- |
-| C++ API | Facade interaction styles; Slider, SplitPane and Scrollbar capture; typed command handles and a `.command()` modifier | Settings is written and run without runtime internals |
+| C++ API | Facade interaction styles; typed command handles and a `.command()` modifier | Settings is written and run without runtime internals |
 | Reactive composition | `If`, keyed `ForEach`, component context, style/theme | Reorder, removal and re-add keep identity and clean up correctly |
 | Reload foundation | Candidate preparation, accept/reject, last known good, state migration | State preservation and continued operation on failure pass over existing JSON/IR |
 | `.himo` MVP | Parser, type checks, lowering, C++ bindings, source map | The same Settings runs with observations equal to C++ |

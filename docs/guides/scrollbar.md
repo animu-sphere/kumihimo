@@ -2,6 +2,8 @@
 
 Use [authoring.hpp](../../include/kumihimo/ui/authoring.hpp) and [scrollbar.hpp](../../include/kumihimo/input/scrollbar.hpp). The [Settings starter](settings-starter.md#scroll-the-sidebar-and-form) is a complete host with ordinary command execution, focus, wheel input and staged replacement.
 
+Under the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade), compose the scrollbar from `Runtime::scroll(target)` in the composition function and name the scroll box in `ScrollbarProps::target`; the runtime routes the thumb, requests offsets and composes the scrollbar again until it matches. The rest of this guide is for hosts that compose the stages themselves.
+
 ## Compose from accepted geometry
 
 Place `VerticalScrollbar` beside, or `HorizontalScrollbar` below, not inside, its ScrollView:

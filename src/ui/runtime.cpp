@@ -66,6 +66,27 @@ TextKey text_key(const InputEvent& event, const TextEditState& state) {
                            (key->key >= Key::digit0 && key->key <= Key::digit9);
     return {character, {}};
 }
+
+bool pointer_input(const InputEvent& event) {
+    return std::holds_alternative<PointerMove>(event.data) || std::holds_alternative<PointerDown>(event.data) ||
+           std::holds_alternative<PointerUp>(event.data) || std::holds_alternative<PointerCancel>(event.data);
+}
+bool escape(const InputEvent& event) {
+    const auto* key = std::get_if<KeyDown>(&event.data);
+    return std::holds_alternative<Cancel>(event.data) ||
+           (key && key->key == Key::escape && key->modifiers == Modifiers{});
+}
+// Whether a scrollbar presents its target as the candidate laid it out, along its own axis.
+bool presents(const ScrollbarControl& control, const ScrollBox& box) {
+    const auto& [viewport, geometry] = box;
+    if (control.horizontal)
+        return control.viewport == viewport.width && control.scroll.extent.width == geometry.extent.width &&
+               control.scroll.offset.x == geometry.offset.x;
+    return control.viewport == viewport.height && control.scroll.extent.height == geometry.extent.height &&
+           control.scroll.offset.y == geometry.offset.y;
+}
+// A replacement whose scrollbars still differ from their targets after this many compositions is rejected.
+constexpr int composition_limit = 4;
 } // namespace
 
 Command::Command(std::string id, std::string label) : actions_{id} {
@@ -108,6 +129,11 @@ struct Runtime::View {
     std::optional<NodeHandle> focused;
     DocumentSourceMap sources;
     std::map<std::string, TextEditState, std::less<>> edits; // Text fields' presented states by author ID.
+    std::map<std::string, SliderControl, std::less<>> sliders;
+    std::map<std::string, ScrollbarControl, std::less<>> scrollbar_controls;
+    // Captures by author ID, which keep their drags across replacements as focus and pointer state do.
+    std::map<std::string, SplitPaneDispatcher, std::less<>> splits;
+    std::map<std::string, ScrollbarDispatcher, std::less<>> scrollbars;
     InspectionSnapshot inspection;
     UiDrawList paint;
     HitTestInput hit() const { return {tree.get(), styles, &layout}; }
@@ -122,6 +148,18 @@ struct Runtime::View {
         const auto node = tree->find(id);
         const auto* found = node ? box(*node) : nullptr;
         return found && found->scroll ? found : nullptr;
+    }
+    // Ends every SplitPane and scrollbar drag but the one that keeps it.
+    void end_captures(const void* keep = nullptr) {
+        for (auto& [id, split] : splits)
+            if (&split != keep) split.reset();
+        for (auto& [id, scrollbar] : scrollbars)
+            if (&scrollbar != keep) scrollbar.reset();
+    }
+    // Whether the semantic entry of this node takes input.
+    bool enabled(NodeHandle node) const {
+        const auto& element = inspection.elements[node.index];
+        return element.semantic && inspection.semantics.nodes[*element.semantic].enabled;
     }
     // Offsets that reveal focus in the scroll boxes that keep theirs, those with an author ID.
     Result<std::map<std::string, Point>> reveal() const {
@@ -214,9 +252,15 @@ void Runtime::accept(std::unique_ptr<View> view) {
     // Offsets of scroll boxes absent from this presentation stay, so a branch that returns keeps its own.
     for (const auto& box : accepted_->layout.boxes)
         if (const auto& id = accepted_->tree->get(box.node)->id; id && box.scroll) offsets_[*id] = box.scroll->offset;
+    // A Slider drag ends when its Slider leaves or stops taking input.
+    if (slider_) {
+        const auto node = accepted_->sliders.contains(slider_->id) ? accepted_->tree->find(slider_->id) : std::nullopt;
+        if (!node || !accepted_->tree->find(slider_->id + "-track") || !accepted_->enabled(*node)) slider_.reset();
+    }
 }
 
-Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Offsets& offsets, bool reveal) {
+// One composition laid out: lowering, eligibility, tree, styles and layout, with focus recovered and revealed.
+Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Offsets& offsets, bool reveal) {
     using R = std::unique_ptr<View>;
     auto authored = session_.lower(compose_(), actions_);
     if (!authored) return fail<R>(authored);
@@ -262,10 +306,64 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
             view->layout = std::move(*layout.value);
         }
     }
-    auto pointer = view->pointer.refresh(view->hit());
-    if (!pointer) return fail<R>(pointer);
     view->sources = std::move(authored.value->sources);
     view->edits = std::move(authored.value->edits);
+    view->sliders = std::move(authored.value->sliders);
+    view->scrollbar_controls = std::move(authored.value->scrollbars);
+    for (const auto& id : authored.value->splits) {
+        const auto* kept = accepted_ && accepted_->splits.contains(id) ? &accepted_->splits.at(id) : nullptr;
+        view->splits.emplace(id, kept ? *kept : SplitPaneDispatcher(id));
+    }
+    for (const auto& [id, control] : view->scrollbar_controls) {
+        if (control.target.empty())
+            return fail<R>(error("runtime_scrollbar_target",
+                                 "Name the scroll box that scrollbar '" + id + "' moves in ScrollbarProps::target."));
+        // A scrollbar keeps its drag while it moves the same box.
+        const bool same = accepted_ && accepted_->scrollbars.contains(id) &&
+                          accepted_->scrollbar_controls.at(id).target == control.target;
+        view->scrollbars.emplace(id, same ? accepted_->scrollbars.at(id) : ScrollbarDispatcher(id, control.target));
+    }
+    return {std::move(view), {}};
+}
+
+Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Offsets& offsets, bool reveal) {
+    using R = std::unique_ptr<View>;
+    auto requested = offsets;
+    // A scrollbar is composed from a scroll box that the same candidate lays out, so a replacement whose
+    // scrollbars differ from their targets is composed again from the boxes it laid out.
+    struct Composing {
+        decltype(laid_out_)& boxes;
+        ~Composing() { boxes.reset(); }
+    } composing{laid_out_};
+    std::unique_ptr<View> view;
+    for (int composition = 1;; ++composition) {
+        auto candidate = lay_out(viewport, requested, reveal);
+        if (!candidate) return candidate;
+        view = std::move(*candidate.value);
+        std::map<std::string, ScrollBox, std::less<>> boxes;
+        for (const auto& box : view->layout.boxes)
+            if (const auto& id = view->tree->get(box.node)->id; id && box.scroll) {
+                boxes[*id] = {box.padding_box().size, *box.scroll};
+                requested[*id] = box.scroll->offset;
+            }
+        const auto stale =
+            std::find_if(view->scrollbar_controls.begin(), view->scrollbar_controls.end(), [&](const auto& entry) {
+                const auto box = boxes.find(entry.second.target);
+                return box != boxes.end() && !presents(entry.second, box->second);
+            });
+        if (stale == view->scrollbar_controls.end()) break;
+        if (composition == composition_limit)
+            return fail<R>(error("runtime_scrollbar", "Scrollbar '" + stale->first +
+                                                          "' does not match its scroll box; compose it from "
+                                                          "Runtime::scroll in a composition function."));
+        laid_out_ = std::move(boxes);
+    }
+    auto pointer = view->pointer.refresh(view->hit());
+    if (!pointer) return fail<R>(pointer);
+    for (auto& [id, split] : view->splits)
+        if (auto refreshed = split.refresh(view->hit()); !refreshed) return fail<R>(refreshed);
+    for (auto& [id, scrollbar] : view->scrollbars)
+        if (auto refreshed = scrollbar.refresh(view->hit()); !refreshed) return fail<R>(refreshed);
     auto inspection = capture_inspection(view->inspection_input());
     if (!inspection) return fail<R>(inspection);
     view->inspection = std::move(*inspection.value);
@@ -300,7 +398,8 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
     return {std::move(update), {}};
 }
 
-Result<RuntimeUpdate> Runtime::execute(Result<CommandInvocation> invocation, RuntimeUpdate update, Change change) {
+Result<RuntimeUpdate> Runtime::execute(Result<CommandInvocation> invocation, RuntimeUpdate update, Change change,
+                                       bool reveal) {
     if (!invocation) return fail<RuntimeUpdate>(invocation);
     Host host(commands_, change);
     const auto current = accepted_->semantic();
@@ -309,7 +408,18 @@ Result<RuntimeUpdate> Runtime::execute(Result<CommandInvocation> invocation, Run
     const bool succeeded = execution.value->outcome.status == CommandOutcomeStatus::success;
     update.executions.push_back(std::move(*execution.value));
     if (!succeeded) return {std::move(update), {}};
-    return stage(change, viewport_, std::move(update), true);
+    return stage(change, viewport_, std::move(update), reveal);
+}
+
+// Requests the activate action of a control, such as a text field or Slider, with what its input proposes.
+Result<RuntimeUpdate> Runtime::request(NodeHandle node, RuntimeUpdate update, Change change, CommandSource source,
+                                       bool reveal) {
+    const auto current = accepted_->semantic();
+    auto action = request_semantic_action(current, node, "activate");
+    if (!action) return fail<RuntimeUpdate>(action);
+    auto invocation = accepted_->commands.resolve_action(current, *action.value, accepted_->commands.generation(), {},
+                                                         source, ++sequence_);
+    return execute(std::move(invocation), std::move(update), std::move(change), reveal);
 }
 
 Result<RuntimeUpdate> Runtime::reveal(RuntimeUpdate update) {
@@ -324,8 +434,152 @@ Result<RuntimeUpdate> Runtime::unmounted() const {
     return fail<RuntimeUpdate>(error("runtime_unmounted", "Mount the runtime first."));
 }
 
+// Scrollbar and SplitPane drags and keys, through the dispatcher kept for each author ID.
+std::optional<Result<RuntimeUpdate>> Runtime::capture(const InputEvent& event, CommandSource source) {
+    auto& view = *accepted_;
+    std::optional<NodeHandle> focus;
+    std::optional<ActionRequest> action;
+    Change change;
+    const void* handled = nullptr;
+    for (auto& [id, scrollbar] : view.scrollbars) {
+        auto result = scrollbar.dispatch(view.hit(), event, view.focused);
+        if (!result) return fail<RuntimeUpdate>(result);
+        if (!result.value->handled) continue;
+        handled = &scrollbar;
+        focus = result.value->focus;
+        action = std::move(result.value->action);
+        if (action) change.scrolls_[view.scrollbar_controls.at(id).target] = result.value->update->offset;
+        break;
+    }
+    for (auto split = view.splits.begin(); !handled && split != view.splits.end(); ++split) {
+        auto result = split->second.dispatch(view.hit(), event, view.focused);
+        if (!result) return fail<RuntimeUpdate>(result);
+        if (!result.value->handled) continue;
+        handled = &split->second;
+        focus = result.value->focus;
+        action = std::move(result.value->action);
+        change.size_ = result.value->size;
+    }
+    if (!handled) return std::nullopt;
+    // One capture at a time: a press on a scrollbar or handle ends the other drags and a pending press, and
+    // other input ends a Slider drag as it would without them.
+    if (focus) view.end_captures(handled);
+    if (focus || !pointer_input(event)) slider_.reset();
+    view.pointer.reset();
+    RuntimeUpdate update;
+    update.consumed = true;
+    if (focus) {
+        auto next = view.focus;
+        if (auto moved = next.focus(view.hit(), *focus)) {
+            auto errors = view.move_focus(std::move(next), moved.value->focused);
+            if (!errors.empty()) return Result<RuntimeUpdate>{std::nullopt, std::move(errors)};
+        }
+    }
+    if (!action) return Result<RuntimeUpdate>{std::move(update), {}};
+    const auto current = view.semantic();
+    auto invocation =
+        view.commands.resolve_action(current, *action, view.commands.generation(), {}, source, ++sequence_);
+    // A drag leaves focus where the press put it; a key reveals the focused control as any command does.
+    return execute(std::move(invocation), std::move(update), std::move(change), !pointer_input(event));
+}
+
+// A Slider takes a primary press on its track, keeps that pointer until release or cancellation and requests
+// the stop under it; Left/Down, Right/Up, Home and End step the focused Slider.
+std::optional<Result<RuntimeUpdate>> Runtime::slide(const InputEvent& event, CommandSource source) {
+    auto& view = *accepted_;
+    RuntimeUpdate taken;
+    taken.consumed = true;
+    const auto request_value = [&](const std::string& id, Result<int> value, bool pointer) -> Result<RuntimeUpdate> {
+        if (!value) return fail<RuntimeUpdate>(value);
+        if (*value.value == view.sliders.at(id).value) return {std::move(taken), {}};
+        Change change;
+        change.value_ = *value.value;
+        return request(*view.tree->find(id), std::move(taken), std::move(change), source, !pointer);
+    };
+    // The generated thumb is 8 units wide, so the track's stops run from 4 units in to 4 units before its end.
+    const auto value_at = [&](const std::string& id, Point position) -> Result<int> {
+        const auto track = view.tree->find(id + "-track");
+        const auto* box = track ? view.box(*track) : nullptr;
+        const auto bounds = box ? box->visual_bounds() : Rect{};
+        if (!box || box->border_box.size.width <= 8 || bounds.size.width <= 0)
+            return fail<int>(error("runtime_slider", "Slider '" + id + "' has no track to drag along."));
+        const auto width = double(box->border_box.size.width);
+        const double logical = double(position.x - bounds.origin.x) * width / bounds.size.width;
+        return slider_value_at(view.sliders.at(id).range, (logical - 4) / (width - 8));
+    };
+    if (slider_) {
+        const auto id = slider_->id;
+        if (const auto* cancel = std::get_if<PointerCancel>(&event.data);
+            cancel && cancel->pointer == slider_->pointer) {
+            slider_.reset(); // The last accepted value stays.
+            return Result<RuntimeUpdate>{std::move(taken), {}};
+        }
+        if (const auto* move = std::get_if<PointerMove>(&event.data); move && move->pointer == slider_->pointer)
+            return request_value(id, value_at(id, move->position), true);
+        if (const auto* up = std::get_if<PointerUp>(&event.data);
+            up && up->pointer == slider_->pointer && up->button == PointerButton::primary) {
+            slider_.reset();
+            return request_value(id, value_at(id, up->position), true);
+        }
+        if (!pointer_input(event) && !std::holds_alternative<Scroll>(event.data)) {
+            slider_.reset();
+            if (escape(event)) return Result<RuntimeUpdate>{std::move(taken), {}};
+        }
+    }
+    if (const auto* down = std::get_if<PointerDown>(&event.data);
+        down && !slider_ && down->button == PointerButton::primary) {
+        // hit_test applies clipping, inherited disabled state and occlusion.
+        auto hit = hit_test(view.hit(), down->position);
+        if (!hit) return fail<RuntimeUpdate>(hit);
+        if (!hit.value->target) return std::nullopt;
+        for (const auto& [id, control] : view.sliders) {
+            const auto part = view.tree->get(*hit.value->target)->id;
+            if (!part || (*part != id + "-track" && *part != id + "-fill" && *part != id + "-thumb")) continue;
+            view.end_captures();
+            view.pointer.reset();
+            auto focus = view.focus;
+            if (auto moved = focus.focus(view.hit(), *view.tree->find(id))) {
+                auto errors = view.move_focus(std::move(focus), moved.value->focused);
+                if (!errors.empty()) return Result<RuntimeUpdate>{std::nullopt, std::move(errors)};
+            }
+            slider_ = SliderDrag{id, down->pointer};
+            return request_value(id, value_at(id, down->position), true);
+        }
+        return std::nullopt;
+    }
+    const auto* key = std::get_if<KeyDown>(&event.data);
+    if (!key || key->modifiers != Modifiers{} || !view.focused) return std::nullopt;
+    const auto& focused = view.tree->get(*view.focused)->id;
+    const auto control = focused ? view.sliders.find(*focused) : view.sliders.end();
+    if (control == view.sliders.end()) return std::nullopt;
+    const auto& [minimum, maximum, step] = control->second.range;
+    std::int64_t value = control->second.value;
+    switch (key->key) {
+        case Key::left:
+        case Key::down:
+            value -= step;
+            break;
+        case Key::right:
+        case Key::up:
+            value += step;
+            break;
+        case Key::home:
+            value = minimum;
+            break;
+        case Key::end:
+            value = maximum;
+            break;
+        default:
+            return std::nullopt;
+    }
+    return request_value(control->first,
+                         Result<int>{static_cast<int>(std::clamp<std::int64_t>(value, minimum, maximum)), {}}, false);
+}
+
 Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& event, CommandSource source) {
     if (!accepted_) return unmounted();
+    if (auto captured = capture(event, source)) return std::move(*captured);
+    if (auto slid = slide(event, source)) return std::move(*slid);
     if (const auto* wheel = std::get_if<Scroll>(&event.data)) {
         auto routed = route_scroll(accepted_->hit(), *wheel);
         if (!routed) return fail<RuntimeUpdate>(routed);
@@ -343,8 +597,7 @@ Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& event, CommandSource s
     }
     std::vector<ActionRequest> actions;
     bool focus_moved = false;
-    if (std::holds_alternative<PointerMove>(event.data) || std::holds_alternative<PointerDown>(event.data) ||
-        std::holds_alternative<PointerUp>(event.data) || std::holds_alternative<PointerCancel>(event.data)) {
+    if (pointer_input(event)) {
         auto result = accepted_->pointer.dispatch(accepted_->hit(), event);
         if (!result) return fail<RuntimeUpdate>(result);
         actions = std::move(result.value->actions);
@@ -402,12 +655,7 @@ Result<RuntimeUpdate> Runtime::edit(const InputEvent& event, CommandSource sourc
         change.edited_ = std::move(*edited.value);
     else
         change.failure_ = std::move(edited.diagnostics.front());
-    const auto current = accepted_->semantic();
-    auto action = request_semantic_action(current, *focused, "activate");
-    if (!action) return fail<RuntimeUpdate>(action);
-    auto invocation = accepted_->commands.resolve_action(current, *action.value, accepted_->commands.generation(), {},
-                                                         source, ++sequence_);
-    return execute(std::move(invocation), std::move(update), std::move(change));
+    return request(*focused, std::move(update), std::move(change), source);
 }
 
 Result<RuntimeUpdate> Runtime::activate(std::string_view author_id, CommandSource source) {
@@ -459,10 +707,22 @@ Result<SemanticNode> Runtime::semantic(std::string_view author_id) const {
     return {accepted_->inspection.semantics.nodes[*element.semantic], {}};
 }
 
-std::optional<ScrollGeometry> Runtime::scroll(std::string_view author_id) const {
+std::optional<ScrollBox> Runtime::scroll(std::string_view author_id) const {
+    if (laid_out_) {
+        const auto found = laid_out_->find(author_id);
+        if (found == laid_out_->end()) return std::nullopt;
+        return found->second;
+    }
     const auto* box = accepted_ ? accepted_->scroll_box(author_id) : nullptr;
     if (!box) return std::nullopt;
-    return box->scroll;
+    return ScrollBox{box->padding_box().size, *box->scroll};
+}
+
+std::optional<float> Runtime::split(std::string_view author_id) const {
+    if (!accepted_) return std::nullopt;
+    auto geometry = split_pane_geometry(accepted_->hit(), author_id);
+    if (!geometry || !*geometry.value) return std::nullopt;
+    return (*geometry.value)->size;
 }
 
 std::optional<std::string> Runtime::focused() const {
