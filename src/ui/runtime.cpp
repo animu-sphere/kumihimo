@@ -10,6 +10,62 @@ Diagnostic error(std::string code, std::string message) {
 }
 template<class T, class U> Result<T> fail(Result<U>& result) { return {std::nullopt, std::move(result.diagnostics)}; }
 template<class T> Result<T> fail(Diagnostic diagnostic) { return {std::nullopt, {std::move(diagnostic)}}; }
+
+using TextEditOperation = decltype(TextEditRequest::operation);
+// What a key or committed text does in a focused text field: whether the field takes it, and the edit it
+// requests. Character keys without Control, Alt or Super are taken without an edit, because their characters
+// arrive as TextInput; Control moves and erases by word, and Enter inserts LF only in a multiple-line field.
+struct TextKey {
+    bool taken = false;
+    std::optional<TextEditOperation> operation;
+};
+TextKey text_key(const InputEvent& event, const TextEditState& state) {
+    if (const auto* text = std::get_if<kumihimo::TextInput>(&event.data)) return {true, TextEditInsert{text->text}};
+    const auto* key = std::get_if<KeyDown>(&event.data);
+    if (!key) return {};
+    const auto& modifiers = key->modifiers;
+    if (key->key == Key::a && modifiers == Modifiers{.control = true})
+        return key->repeat ? TextKey{true, {}} : TextKey{true, TextEditSelection{0, state.text.size()}};
+    if (modifiers.alt || modifiers.super) return {};
+    const auto move = [&](TextMove direction) { return TextKey{true, TextEditMove{direction, modifiers.shift}}; };
+    const auto erase = [](TextErase direction) { return TextKey{true, TextEditErase{direction}}; };
+    if (modifiers.control) {
+        switch (key->key) {
+            case Key::left:
+                return move(TextMove::word_left);
+            case Key::right:
+                return move(TextMove::word_right);
+            case Key::backspace:
+                return erase(TextErase::word_backward);
+            case Key::delete_key:
+                return erase(TextErase::word_forward);
+            default:
+                return {};
+        }
+    }
+    switch (key->key) {
+        case Key::left:
+            return move(TextMove::left);
+        case Key::right:
+            return move(TextMove::right);
+        case Key::home:
+            return move(TextMove::home);
+        case Key::end:
+            return move(TextMove::end);
+        case Key::backspace:
+            return erase(TextErase::backward);
+        case Key::delete_key:
+            return erase(TextErase::forward);
+        case Key::enter:
+            if (state.lines == TextLines::multiple) return {true, TextEditInsert{"\n"}};
+            return {};
+        default:
+            break;
+    }
+    const bool character = key->key == Key::space || (key->key >= Key::a && key->key <= Key::z) ||
+                           (key->key >= Key::digit0 && key->key <= Key::digit9);
+    return {character, {}};
+}
 } // namespace
 
 Command::Command(std::string id, std::string label) : actions_{id} {
@@ -51,6 +107,7 @@ struct Runtime::View {
     PointerDispatcher pointer{PointerSnapshotPolicy::compatible_author_ids};
     std::optional<NodeHandle> focused;
     DocumentSourceMap sources;
+    std::map<std::string, TextEditState, std::less<>> edits; // Text fields' presented states by author ID.
     InspectionSnapshot inspection;
     UiDrawList paint;
     HitTestInput hit() const { return {tree.get(), styles, &layout}; }
@@ -104,7 +161,8 @@ struct Runtime::Host final : CommandHost {
         const auto command = std::find_if(commands.begin(), commands.end(), [&](const Command& candidate) {
             return candidate.descriptor_.id == invocation.command;
         });
-        if (command != commands.end() && command->run_) command->run_(change);
+        // A rejected text edit fails before the command's work runs.
+        if (!change.failure_ && command != commands.end() && command->run_) command->run_(change);
         if (change.failure_) return {CommandOutcomeStatus::error, {}, {*change.failure_}};
         return {};
     }
@@ -207,6 +265,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
     auto pointer = view->pointer.refresh(view->hit());
     if (!pointer) return fail<R>(pointer);
     view->sources = std::move(authored.value->sources);
+    view->edits = std::move(authored.value->edits);
     auto inspection = capture_inspection(view->inspection_input());
     if (!inspection) return fail<R>(inspection);
     view->inspection = std::move(*inspection.value);
@@ -241,9 +300,8 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
     return {std::move(update), {}};
 }
 
-Result<RuntimeUpdate> Runtime::execute(Result<CommandInvocation> invocation, RuntimeUpdate update) {
+Result<RuntimeUpdate> Runtime::execute(Result<CommandInvocation> invocation, RuntimeUpdate update, Change change) {
     if (!invocation) return fail<RuntimeUpdate>(invocation);
-    Change change;
     Host host(commands_, change);
     const auto current = accepted_->semantic();
     auto execution = executor_.execute(accepted_->commands, *invocation.value, host, &current);
@@ -311,8 +369,7 @@ Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& event, CommandSource s
         if (!errors.empty()) return {std::nullopt, std::move(errors)};
         actions = std::move(result.value->actions);
     } else {
-        return fail<RuntimeUpdate>(
-            error("runtime_input", "Dispatch logical focus, pointer or wheel input; route other input yourself."));
+        return edit(event, source);
     }
     RuntimeUpdate update;
     // A replacement makes later owners of the same event stale; they are rejected like any stale request.
@@ -327,6 +384,30 @@ Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& event, CommandSource s
     // Focus moved without a command replacement, which would have revealed it.
     if (focus_moved && !update.replaced) return reveal(std::move(update));
     return {std::move(update), {}};
+}
+
+// Key and text input edit the focused text field through its activate owner, as the field's contract asks.
+Result<RuntimeUpdate> Runtime::edit(const InputEvent& event, CommandSource source) {
+    RuntimeUpdate update;
+    const auto focused = accepted_->focused;
+    const auto& id = focused ? accepted_->tree->get(*focused)->id : std::nullopt;
+    const auto state = id ? accepted_->edits.find(*id) : accepted_->edits.end();
+    if (state == accepted_->edits.end()) return {std::move(update), {}};
+    auto key = text_key(event, state->second);
+    update.consumed = key.taken;
+    if (!key.operation) return {std::move(update), {}};
+    Change change;
+    auto edited = edit_text(state->second, {state->second.owner, state->second.revision, std::move(*key.operation)});
+    if (edited)
+        change.edited_ = std::move(*edited.value);
+    else
+        change.failure_ = std::move(edited.diagnostics.front());
+    const auto current = accepted_->semantic();
+    auto action = request_semantic_action(current, *focused, "activate");
+    if (!action) return fail<RuntimeUpdate>(action);
+    auto invocation = accepted_->commands.resolve_action(current, *action.value, accepted_->commands.generation(), {},
+                                                         source, ++sequence_);
+    return execute(std::move(invocation), std::move(update), std::move(change));
 }
 
 Result<RuntimeUpdate> Runtime::activate(std::string_view author_id, CommandSource source) {

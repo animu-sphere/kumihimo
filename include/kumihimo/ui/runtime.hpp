@@ -21,6 +21,10 @@ class Change final {
 public:
     const CommandArguments& arguments() const noexcept { return arguments_; } // Empty for host updates.
     CommandSource source() const noexcept { return source_; }
+    // The edited state of the text field whose key or text input requested this command, which the runtime made
+    // with edit_text from the field's presented state; null for other requests, such as a press on the field.
+    // Set it on the field's state to accept the edit.
+    const TextEditState* edited() const noexcept { return edited_ ? &*edited_ : nullptr; }
     template<class T> void set(const Signal<T>& signal, T value) {
         writes_.push_back({[signal, value] { (void)signal.write(value); },
                            [signal, earlier = signal.read()] { (void)signal.write(earlier); }});
@@ -45,6 +49,7 @@ private:
     std::vector<Write> writes_;
     std::vector<std::function<void()>> accepted_;
     std::map<std::string, Point> scrolls_;
+    std::optional<TextEditState> edited_;
     std::optional<Diagnostic> failure_;
     friend class Runtime;
 };
@@ -82,6 +87,9 @@ struct RuntimeOptions {
 struct RuntimeUpdate {
     std::vector<CommandExecution> executions; // Commands that ran, in request order, including failed ones.
     bool replaced = false;                    // Whether a new presentation was accepted.
+    // Whether a focused text field took the KeyDown or TextInput. Route a key it did not take, such as Tab,
+    // Enter in a single-line field or a shortcut, as logical or command input.
+    bool consumed = false;
 };
 
 // Joins one session, its commands and the full-tree presentation stages for an ordinary application on its
@@ -113,10 +121,12 @@ public:
     Result<RuntimeUpdate> mount(std::function<Element()> compose);
 
     // Logical focus input (FocusNext, FocusPrevious, Navigate, Activate, Cancel), pointer input (move, down,
-    // up, cancel) or a wheel Scroll against the accepted presentation. Every requested action runs its command
-    // after dispatch, then the change replaces the presentation. A primary press focuses the control it
-    // presses. A focus move scrolls its control into view; a wheel moves the scroll boxes under the pointer
-    // and leaves focus where it is. Other events report runtime_input.
+    // up, cancel), a wheel Scroll, or key and text input against the accepted presentation. Every requested
+    // action runs its command after dispatch, then the change replaces the presentation. A primary press
+    // focuses the control it presses. A focus move scrolls its control into view; a wheel moves the scroll
+    // boxes under the pointer and leaves focus where it is. KeyDown and TextInput edit the focused text field
+    // (TextInput, TextEditor, NumberInput, SearchBox): its command runs with Change::edited(), and a rejected
+    // edit is a failed execution. Other keys, and keys without a focused text field, change nothing.
     Result<RuntimeUpdate> dispatch(const InputEvent&, CommandSource);
     // Activates the control with this author ID through its semantic entry, as assistive technology would.
     Result<RuntimeUpdate> activate(std::string_view author_id, CommandSource = CommandSource::accessibility);
@@ -142,7 +152,8 @@ private:
     using Offsets = std::map<std::string, Point, std::less<>>;
     Result<std::unique_ptr<View>> prepare(Size viewport, const Offsets&, bool reveal);
     Result<RuntimeUpdate> stage(Change&, Size viewport, RuntimeUpdate, bool reveal);
-    Result<RuntimeUpdate> execute(Result<CommandInvocation>, RuntimeUpdate);
+    Result<RuntimeUpdate> execute(Result<CommandInvocation>, RuntimeUpdate, Change = {});
+    Result<RuntimeUpdate> edit(const InputEvent&, CommandSource);
     Result<RuntimeUpdate> reveal(RuntimeUpdate);
     void accept(std::unique_ptr<View>);
     Result<RuntimeUpdate> unmounted() const;

@@ -72,9 +72,9 @@ void commands_and_routes() {
     check(sources == std::vector<CommandSource>{CommandSource::keyboard, CommandSource::pointer,
                                                 CommandSource::accessibility, CommandSource::agent},
           "Command sources differ");
-    check(has(app.dispatch({5us, KeyDown{Key::a}}, CommandSource::keyboard).diagnostics, "runtime_input", "") &&
-              !app.invoke("app.missing"),
-          "Unsupported input and unknown commands must be rejected");
+    const auto key = take(app.dispatch({5us, KeyDown{Key::a}}, CommandSource::keyboard));
+    check(!key.consumed && !key.replaced && key.executions.empty() && !app.invoke("app.missing"),
+          "Keys outside a text field must change nothing, and unknown commands must be rejected");
 }
 
 // A disabled command disables its control and rejects every route.
@@ -241,6 +241,99 @@ void scrolling() {
     check(!rejected && has(rejected.diagnostics, "runtime_scroll_id", ""),
           "A wheel over a scroll box without an author ID must be rejected");
 }
+
+// Key and text input on a focused text field become edits of its presented state, run through its command.
+void text_editing() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = viewport, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto name = app.state("name", take(make_text_edit_state(1, "Ada")));
+    const auto notes = app.state("notes", take(make_text_edit_state(2, "", TextLines::multiple)));
+    int presses = 0, edits = 0;
+    (void)app.command(Command("app.name", "Name").action("name").run([&](Change& change) {
+        if (const auto* edited = change.edited()) {
+            change.set(name, *edited);
+            ++edits;
+        } else {
+            ++presses;
+        }
+    }));
+    (void)app.command(Command("app.notes", "Notes").action("notes").run([&](Change& change) {
+        if (const auto* edited = change.edited()) change.set(notes, *edited);
+    }));
+    take(app.mount(Column({authoring::TextInput("Name", name, "name").id("field"),
+                           TextEditor("Notes", notes, "notes").id("notes")})
+                       .id("form")));
+    const auto send = [&](auto data) { return take(app.dispatch({at(), data}, CommandSource::keyboard)); };
+    const auto value = [&](std::string_view id) { return take(app.semantic(id)).value.value_or(""); };
+
+    // Without a focused text field, keys and text change nothing.
+    const auto unfocused = send(kumihimo::TextInput{"x"});
+    check(!unfocused.consumed && !unfocused.replaced && unfocused.executions.empty() && name.read().text == "Ada",
+          "Text without a focused field must change nothing");
+
+    // Committed text replaces the selection at the caret; the command accepts the edited state.
+    (void)send(FocusNext{});
+    auto update = send(kumihimo::TextInput{"!"});
+    check(update.consumed && update.replaced && update.executions.size() == 1 &&
+              update.executions[0].invocation.command == "app.name" &&
+              update.executions[0].invocation.source == CommandSource::keyboard && edits == 1 &&
+              name.read().text == "Ada!" && name.read().revision == 2 && value("field") == "Ada!",
+          "Text input must edit the focused field through its command");
+    // Shift extends the selection, which Backspace erases; Control+A selects everything.
+    (void)send(KeyDown{Key::left, {.shift = true}});
+    check(name.read().anchor == 4 && name.read().caret == 3, "Shift+Left must extend the selection");
+    (void)send(KeyDown{Key::backspace});
+    check(name.read().text == "Ada" && name.read().caret == 3, "Backspace must erase the selection");
+    (void)send(KeyDown{Key::a, {.control = true}});
+    check(name.read().anchor == 0 && name.read().caret == 3, "Control+A must select the whole text");
+    (void)send(kumihimo::TextInput{"Grace Hopper"});
+    (void)send(KeyDown{Key::backspace, {.control = true}});
+    check(name.read().text == "Grace ", "Control+Backspace must erase a word");
+    (void)send(KeyDown{Key::home});
+    (void)send(KeyDown{Key::right, {.shift = true, .control = true}});
+    check(name.read().anchor == 0 && name.read().caret == 6, "Control+Shift+Right must extend by a word");
+    (void)send(KeyDown{Key::end});
+    (void)send(KeyDown{Key::delete_key});
+    check(name.read().text == "Grace " && name.read().caret == 6 && edits == 10,
+          "A key at the end of the text still edits, keeping the text");
+
+    // Character keys are taken without an edit, since their text follows; other keys are left to the host.
+    const auto character = send(KeyDown{Key::g});
+    check(character.consumed && character.executions.empty() && !character.replaced,
+          "A character key must be taken without an edit");
+    for (const auto& key : {KeyDown{Key::enter}, KeyDown{Key::tab}, KeyDown{Key::escape}, KeyDown{Key::up},
+                            KeyDown{Key::s, {.control = true}}, KeyDown{Key::left, {.alt = true}}})
+        check(!send(key).consumed && name.read().text == "Grace ", "Keys a text field does not take must not edit");
+    check(!send(KeyUp{Key::g}).consumed && edits == 10, "A key release must not edit");
+
+    // A rejected edit is a failed execution: the command's work does not run and nothing changes.
+    const auto before = app.inspection();
+    const auto rejected = send(kumihimo::TextInput{std::string(max_text_edit_bytes, 'x')});
+    check(rejected.consumed && !rejected.replaced && rejected.executions.size() == 1 &&
+              rejected.executions[0].outcome.status == CommandOutcomeStatus::error &&
+              has(rejected.executions[0].outcome.diagnostics, "text_too_long", "/result/host/edit/text") &&
+              edits == 10 && name.read().text == "Grace " && app.inspection() == before,
+          "A rejected edit must fail without running the command");
+
+    // A press on the field focuses it and runs the command without an edit.
+    (void)send(FocusNext{});
+    check(app.focused() == "notes", "Focus must reach the editor");
+    const auto field = center(app, "field");
+    (void)take(app.dispatch({at(), PointerDown{{1}, field}}, CommandSource::pointer));
+    check(app.focused() == "field", "A press must focus the field");
+    (void)take(app.dispatch({at(), PointerUp{{1}, field}}, CommandSource::pointer));
+    check(presses == 1 && edits == 10 && name.read().text == "Grace ", "A press must run the command without an edit");
+
+    // Enter inserts a line break only in a multiple-line field.
+    (void)send(FocusNext{});
+    (void)send(kumihimo::TextInput{"one"});
+    check(send(KeyDown{Key::enter}).consumed, "Enter must be taken by a multiple-line field");
+    (void)send(kumihimo::TextInput{"two"});
+    check(notes.read().text == "one\ntwo" && value("notes") == "one\ntwo" && name.read().text == "Grace ",
+          "A multiple-line field must take Enter as a line break");
+}
 } // namespace
 
 int main() {
@@ -250,7 +343,8 @@ int main() {
         rejection();
         resize();
         scrolling();
-        std::cout << "Runtime facade command, input, rejection, resize and scrolling checks passed\n";
+        text_editing();
+        std::cout << "Runtime facade command, input, rejection, resize, scrolling and text editing checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

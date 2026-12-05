@@ -321,8 +321,11 @@ struct Lowerer {
         for (auto& child : node.children)
             if (!values(runtime, child, index, checked)) return false;
         // The owner's value is read after its generated Text, which locates any binding failure.
-        if (data.editing && data.edit_part == ElementData::EditPart::owner)
-            (void)editing_value(data, data.editing->snapshot(runtime), node, result.sources.nodes[current].pointer);
+        if (data.editing && data.edit_part == ElementData::EditPart::owner) {
+            auto state = data.editing->snapshot(runtime);
+            (void)editing_value(data, state, node, result.sources.nodes[current].pointer);
+            if (data.props.id) result.edits[*data.props.id] = std::move(state);
+        }
         return true;
     }
 };

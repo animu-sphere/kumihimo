@@ -7,6 +7,7 @@
 #include <kumihimo/layout/layout_box.hpp>
 #include <kumihimo/render/external_texture.hpp>
 #include <kumihimo/ui/dock_layout.hpp>
+#include <map>
 #include <span>
 
 namespace kumihimo::authoring {
@@ -1075,6 +1076,8 @@ struct Presentation {
     UiDocument document;
     std::vector<StyleDeclarations> styles; // Ordinary preorder instance overrides.
     DocumentSourceMap sources;
+    // The settled editing state of each text field (an owner with edit_role) under its author ID.
+    std::map<std::string, TextEditState, std::less<>> edits;
 };
 
 // One host-owned form lifetime on its creating UI thread. Compose once using
