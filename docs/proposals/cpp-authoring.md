@@ -1,6 +1,6 @@
 # C++ authoring and widget composition
 
-> Partly implemented: the bounded form vocabulary, session state, lowering and [Element modifiers](../architecture/ui-model.md#implemented-c-form-authoring) are Implemented C++ form authoring, and the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) joins commands and the presentation stages for the [first app](../guides/first-app.md) and the [Settings starter](../guides/settings-starter.md). Each widget's scope is in the [support matrix](../reference/support-matrix.md#widgets-and-authoring). The remaining surface below is proposed, alongside the [`.himo` source language](himo-language.md) that lowers to the same model. Active scope is in [current work](../roadmap/current.md).
+> Partly implemented: the bounded form vocabulary, session state, lowering and [Element modifiers](../architecture/ui-model.md#implemented-c-form-authoring) are Implemented C++ form authoring, and the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) joins commands, interaction styles and the presentation stages for the [first app](../guides/first-app.md), the [Settings starter](../guides/settings-starter.md) and the Settings fixture's interaction feedback. Each widget's scope is in the [support matrix](../reference/support-matrix.md#widgets-and-authoring). The remaining surface below is proposed, alongside the [`.himo` source language](himo-language.md) that lowers to the same model. Active scope is in [current work](../roadmap/current.md).
 
 ## Proposed public authoring surface
 
@@ -56,7 +56,7 @@ Animation uses the existing explicit clock, never implicit system time. A materi
 
 ## Proposed runtime facade
 
-The [implemented facade](../architecture/ui-model.md#implemented-c-runtime-facade) prepares, accepts and observes presentations, runs commands from focus, pointer, semantic and node-free requests, edits the focused text field from key and text input, captures Slider, SplitPane and Scrollbar drags, and lets a command focus a control in its replacement. Still proposed, each when an application operation needs it: loading `.himo` views and binding their names to state and commands, IME routing, hover/focus/pressed interaction styles, frame time for paint, replay recording and reload requests. Illustrative syntax:
+The [implemented facade](../architecture/ui-model.md#implemented-c-runtime-facade) prepares, accepts and observes presentations, runs commands from focus, pointer, semantic and node-free requests, edits the focused text field from key and text input, captures Slider, SplitPane and Scrollbar drags, lets a command focus a control in its replacement and restyles for hover, press, focus and disabled state. Still proposed, each when an application operation needs it: loading `.himo` views and binding their names to state and commands, IME routing, replacing the sheet or theme, frame time for paint, replay recording and reload requests. Illustrative syntax:
 
 ```cpp
 ui::Runtime runtime({.text = textService, .resources = resources});
@@ -81,4 +81,4 @@ Verify application authoring without manual graph/mounting records, typed prop/d
 
 ## Promotion criteria
 
-Promote only the facade or widget behavior needed by a named reference-application operation, with its ownership, lowering, input and observable acceptance defined first. The first app and the Settings starter run through the facade; the next operation is writing and running the larger Settings fixture through it without touching runtime internals, which needs interaction styles. Stop when that operation and the affected existing contracts pass. Syntax stabilization, new lifecycle abstractions, language bindings and generalized widget frameworks need separate consumer evidence.
+Promote only the facade or widget behavior needed by a named reference-application operation, with its ownership, lowering, input and observable acceptance defined first. The first app, the Settings starter and the Settings fixture's interaction feedback run through the facade; the next operation is running the rest of the larger Settings fixture through it without touching runtime internals, which needs replacing the theme and sheet for its Appearance command. Stop when that operation and the affected existing contracts pass. Syntax stabilization, new lifecycle abstractions, language bindings and generalized widget frameworks need separate consumer evidence.

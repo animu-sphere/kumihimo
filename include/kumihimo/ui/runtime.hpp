@@ -103,7 +103,9 @@ struct RuntimeOptions {
 
 struct RuntimeUpdate {
     std::vector<CommandExecution> executions; // Commands that ran, in request order, including failed ones.
-    bool replaced = false;                    // Whether a new presentation was accepted.
+    // Whether a new presentation was accepted: a replacement, or the same tree restyled because hover, a press
+    // or focus changed which interaction rules match.
+    bool replaced = false;
     // Whether a control took the input: a focused text field, Slider, SplitPane handle or scrollbar thumb, or
     // a captured drag. Route a key nothing took, such as Tab, Enter in a single-line field or a shortcut, as
     // logical or command input.
@@ -122,7 +124,9 @@ struct ScrollBox {
 // Joins one session, its commands and the full-tree presentation stages for an ordinary application on its
 // creating UI thread. Each replacement lowers the composition, applies command eligibility, resolves
 // styles, computes layout, captures inspection and builds paint, then accepts all of them together or
-// keeps the accepted presentation and observations. The host still owns its window, device, clock, frame
+// keeps the accepted presentation and observations. Styles follow the interaction state: the sheet's and
+// theme's hover, active and focus rules match the hovered and pressed controls and the focused one, and
+// disabled rules match controls that do not take input. The host still owns its window, device, clock, frame
 // scheduling and application data; the runtime creates none of them and only borrows the services above.
 class Runtime final {
 public:
@@ -156,7 +160,9 @@ public:
     // edit is a failed execution. A primary press on a Slider track, SplitPane handle or scrollbar thumb
     // captures that pointer until its release or cancellation, and moves request a new value, size or offset
     // through the control's command; keys on the focused control adjust it the same way. Other keys, and keys
-    // without such a focused control, change nothing.
+    // without such a focused control, change nothing. When pointer or focus input changes which interaction
+    // rules match, the accepted tree is restyled before any command runs; if that fails, the input is rejected
+    // and the pointer and focus state stay as they were.
     Result<RuntimeUpdate> dispatch(const InputEvent&, CommandSource);
     // Activates the control with this author ID through its semantic entry, as assistive technology would.
     Result<RuntimeUpdate> activate(std::string_view author_id, CommandSource = CommandSource::accessibility);
@@ -187,7 +193,13 @@ public:
 private:
     struct View;
     struct Host;
+    struct Restyled;
     using Offsets = std::map<std::string, Point, std::less<>>;
+    template<class T, class U> static Result<T> located(const View&, Result<U>&);
+    Result<std::optional<Restyled>> restyle(const View&, const InteractionState&) const;
+    Result<bool> show(View&, FocusDispatcher, std::optional<NodeHandle> focused, PointerDispatcher,
+                      std::vector<PointerState>) const;
+    Result<bool> grab(View&, std::optional<NodeHandle> control) const;
     Result<std::unique_ptr<View>> prepare(Size viewport, const Offsets&, bool reveal,
                                           const std::optional<std::string>& focus = {});
     Result<std::unique_ptr<View>> lay_out(Size viewport, const Offsets&, bool reveal,

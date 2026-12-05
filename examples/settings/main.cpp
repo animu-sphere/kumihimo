@@ -1,4 +1,5 @@
 #include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/ui/runtime.hpp>
 #include <kumihimo/commands/execution.hpp>
 #include <kumihimo/input/scroll.hpp>
 #include <kumihimo/inspection/offscreen_runner.hpp>
@@ -210,65 +211,6 @@ Snapshot prepare(ui::Session& view, const ui::Element& form, CommandSnapshot com
     return take(prepare_candidate(view, form, std::move(commands), text));
 }
 
-// A feedback-only update retains tree identity so a press survives until release.
-// Full document replacement instead uses ordinary dispatcher refresh (clearing pointers).
-struct FeedbackView {
-    std::vector<ResolvedStyle> styles;
-    LayoutResult layout;
-    InspectionSnapshot inspection;
-    UiDrawList paint;
-};
-Result<FeedbackView> prepare_feedback(const Snapshot& snapshot, const SettingsAppearance& appearance,
-                                      const InteractionState& state, TextShaper& text, Size viewport) {
-    auto fail = [&](std::vector<Diagnostic> errors) -> Result<FeedbackView> {
-        for (auto& error : errors) {
-            if (error.path.starts_with("/nodes/")) {
-                const auto end = error.path.find('/', 7);
-                const auto count = (end == std::string::npos ? error.path.size() : end) - 7;
-                std::size_t index = 0;
-                const auto parsed = std::from_chars(error.path.data() + 7, error.path.data() + 7 + count, index);
-                if (parsed.ec == std::errc{} && parsed.ptr == error.path.data() + 7 + count &&
-                    index < snapshot.authored.sources.nodes.size())
-                    error.path = snapshot.authored.sources.nodes[index].pointer +
-                                 (end == std::string::npos ? "" : error.path.substr(end));
-            }
-        }
-        const auto mapping = locate_diagnostics(snapshot.authored.document, snapshot.authored.sources, errors);
-        if (!mapping.empty()) return {std::nullopt, mapping};
-        return {std::nullopt, std::move(errors)};
-    };
-    auto styles =
-        resolve_styles({snapshot.tree.get(), &appearance.sheet, state, snapshot.authored.styles, &appearance.theme});
-    if (!styles) return fail(std::move(styles.diagnostics));
-    std::vector<Point> offsets(snapshot.tree->size());
-    for (const auto& box : snapshot.layout.boxes)
-        if (box.scroll) offsets[box.node.index] = box.scroll->offset;
-    auto layout = compute_layout({snapshot.tree.get(), *styles.value, viewport, &text, offsets});
-    if (!layout) return fail(std::move(layout.diagnostics));
-    auto inspection =
-        capture_inspection({snapshot.tree.get(), *styles.value, &*layout.value, &snapshot.authored.sources});
-    if (!inspection) return fail(std::move(inspection.diagnostics));
-    auto paint = build_paint_list({snapshot.tree.get(), *styles.value, &*layout.value, &text});
-    if (!paint) return fail(std::move(paint.diagnostics));
-    return {FeedbackView{std::move(*styles.value), std::move(*layout.value), std::move(*inspection.value),
-                         std::move(*paint.value)},
-            {}};
-}
-void accept_feedback(Snapshot& snapshot, FeedbackView candidate) {
-    snapshot.styles = std::move(candidate.styles);
-    snapshot.layout = std::move(candidate.layout);
-    snapshot.inspection = std::move(candidate.inspection);
-    snapshot.paint = std::move(candidate.paint);
-}
-InteractionState interaction(const PointerDispatchResult& pointers, const FocusDispatchResult& focus) {
-    InteractionState state;
-    for (const auto& pointer : pointers.pointers) {
-        if (pointer.hovered) state.hovered.push_back(*pointer.hovered);
-        if (pointer.active) state.active.push_back(*pointer.active);
-    }
-    state.focused = focus.focused;
-    return state;
-}
 std::string summary(const Snapshot& snapshot) {
     const auto node = *snapshot.tree->find("summary");
     return std::get<std::string>(snapshot.tree->get(node)->properties.at("text"));
@@ -1111,7 +1053,7 @@ void run_sections() {
 // Scrolling is host state keyed by author identity. The application composition
 // above only declares overflow; this fixture stages full presentations before
 // replacing either that state or the accepted command/inspection generation.
-void run_scrolling(bool styled = false, bool feedback = false) {
+void run_scrolling(bool styled = false) {
     constexpr Size form_viewport{720, 160};
     ui::Session view;
     SettingsSections sections;
@@ -1121,9 +1063,8 @@ void run_scrolling(bool styled = false, bool feedback = false) {
     std::string result = "Not saved";
     Point offset;
     bool compact = false;
-    auto accepted_appearance = appearance(compact, feedback);
+    auto accepted_appearance = appearance(compact);
     FocusDispatcher focus;
-    PointerDispatcher feedback_pointer;
     const auto observed = view.state("username", username);
     const auto enabled = view.state("enabled", false);
     const auto saved = view.state("save-result", result);
@@ -1168,13 +1109,6 @@ void run_scrolling(bool styled = false, bool feedback = false) {
                 staged = prepare_candidate(view, form, commands, shaper, form_viewport,
                                            {{"settings", updates[0].offset}}, styles);
         }
-        if (staged && feedback) {
-            auto visuals = prepare_feedback(*staged.value, *styles,
-                                            interaction({}, take(candidate_focus.refresh(staged.value->hit()))), shaper,
-                                            form_viewport);
-            if (!visuals) return {std::nullopt, std::move(visuals.diagnostics)};
-            accept_feedback(*staged.value, std::move(*visuals.value));
-        }
         return staged;
     };
     auto accepted = take(stage(sections, offset, text, focus, false));
@@ -1193,7 +1127,6 @@ void run_scrolling(bool styled = false, bool feedback = false) {
         offset = root(candidate).scroll->offset;
         accepted = std::move(candidate);
         take(focus.refresh(accepted.hit()));
-        take(feedback_pointer.refresh(accepted.hit()));
     };
     auto stable = [&] {
         return std::tuple{sections,
@@ -1208,8 +1141,7 @@ void run_scrolling(bool styled = false, bool feedback = false) {
                           accepted.inspection,
                           accepted.commands.generation(),
                           accepted.paint,
-                          take(focus.refresh(accepted.hit())).focused,
-                          take(feedback_pointer.refresh(accepted.hit())).pointers};
+                          take(focus.refresh(accepted.hit())).focused};
     };
     FixtureGlyphs raster;
     GlyphCache cache(raster);
@@ -1254,24 +1186,7 @@ void run_scrolling(bool styled = false, bool feedback = false) {
                  {"section-account", "section-feature", "section-about", "username", "toggle", "apply", "appearance"}) {
                 if (const auto owner = accepted.tree->find(id)) {
                     const auto& resolved = style(id);
-                    auto expected_border = Color{0.35f, 0.4f, 0.5f, 1};
-                    if (feedback) {
-                        const auto state = interaction(take(feedback_pointer.refresh(accepted.hit())),
-                                                       take(focus.refresh(accepted.hit())));
-                        auto contains = [&](const std::vector<NodeHandle>& nodes) {
-                            for (const auto& node : nodes) {
-                                auto index = node.index;
-                                while (index != no_inspection_parent) {
-                                    if (index == owner->index) return true;
-                                    index = accepted.inspection.elements[index].parent;
-                                }
-                            }
-                            return false;
-                        };
-                        if (contains(state.hovered)) expected_border = hover_border;
-                        if (state.focused == owner) expected_border = focus_border;
-                        if (contains(state.active)) expected_border = active_border;
-                    }
+                    const auto expected_border = Color{0.35f, 0.4f, 0.5f, 1};
                     require(resolved.text.size == body && resolved.color == ink &&
                                 resolved.padding == (compact ? Edges{2, 2, 2, 2} : Edges{4, 4, 4, 4}) &&
                                 resolved.border == Edges{1, 1, 1, 1} && resolved.border_color == expected_border &&
@@ -1343,11 +1258,6 @@ void run_scrolling(bool styled = false, bool feedback = false) {
         const auto target = dispatched.focused;
         if (target && !take(scroll_into_view(accepted.hit(), *target)).empty())
             commit(take(stage(sections, offset, text, candidate_focus, true)));
-        else if (feedback)
-            accept_feedback(
-                accepted, take(prepare_feedback(accepted, accepted_appearance,
-                                                interaction(take(feedback_pointer.refresh(accepted.hit())), dispatched),
-                                                text, form_viewport)));
         focus = std::move(candidate_focus);
         take(focus.refresh(accepted.hit()));
         if (const auto current = take(focus.refresh(accepted.hit())).focused) {
@@ -1376,10 +1286,9 @@ void run_scrolling(bool styled = false, bool feedback = false) {
             auto next_draft = draft;
             auto next_result = result;
             const auto next_compact = call.command == "settings.appearance" ? !compact : compact;
-            const auto next_appearance =
-                call.command == "settings.appearance"
-                    ? (invalid_appearance ? *invalid_appearance : appearance(next_compact, feedback))
-                    : accepted_appearance;
+            const auto next_appearance = call.command == "settings.appearance"
+                                             ? (invalid_appearance ? *invalid_appearance : appearance(next_compact))
+                                             : accepted_appearance;
             if (call.command.starts_with("settings.section."))
                 next_sections.selected = call.command.substr(17);
             else if (call.command == "settings.edit") {
@@ -1578,87 +1487,6 @@ void run_scrolling(bool styled = false, bool feedback = false) {
                     fully_visible("appearance"),
                 "Appearance input routes changed data or failed to reveal focused control");
     }
-    if (feedback) {
-        const auto retained = std::tuple{sections, username, draft, saves.calls, result, compact, offset};
-        const auto geometry_before = geometry(accepted);
-        auto feed = [&](InputEvent event, TextShaper* rejecting = nullptr) {
-            const auto before = stable();
-            auto candidate_pointer = feedback_pointer;
-            auto dispatched = take(candidate_pointer.dispatch(accepted.hit(), event));
-            auto visuals = prepare_feedback(accepted, accepted_appearance,
-                                            interaction(dispatched, take(focus.refresh(accepted.hit()))),
-                                            rejecting ? *rejecting : text, form_viewport);
-            if (rejecting) {
-                require(!visuals && !visuals.diagnostics.empty() && visuals.diagnostics[0].source &&
-                            visuals.diagnostics[0].source->location == form_source && before == stable(),
-                        "Rejected feedback changed accepted pointer/style state or lost source");
-                return std::vector<ActionRequest>{};
-            }
-            accept_feedback(accepted, take(std::move(visuals)));
-            feedback_pointer = std::move(candidate_pointer);
-            const auto refreshed = take(feedback_pointer.refresh(accepted.hit()));
-            require(refreshed.pointers == dispatched.pointers && geometry(accepted) == geometry_before &&
-                        std::tuple{sections, username, draft, saves.calls, result, compact, offset} == retained,
-                    "Paint-only feedback changed geometry, input targeting or application data");
-            verify_view();
-            return dispatched.actions;
-        };
-        const auto owner = *accepted.tree->find("appearance");
-        const auto label = accepted.tree->children(owner).front();
-        const auto box = accepted.layout.boxes[label.index].border_box;
-        const Point point{box.origin.x + 1, box.origin.y + 1};
-        const Point outside{-1, -1};
-        require(take(hit_test(accepted.hit(), point)).target == label, "Feedback probe must hit generated Text");
-        // Move/down/out/back/cancel/up retain tree identity, including capture.
-        feed({1us, PointerMove{{7}, point}});
-        require(accepted.styles[owner.index].border_color == focus_border &&
-                    accepted.styles[label.index].border_color != focus_border,
-                "Focus must beat hover and match only its owner");
-        feed({2us, PointerDown{{7}, point}});
-        require(accepted.styles[owner.index].border_color == active_border, "Press must beat focus/hover");
-        feed({3us, PointerMove{{7}, outside}});
-        require(accepted.styles[owner.index].border_color == focus_border, "Outside press retained active style");
-        feed({4us, PointerMove{{7}, point}});
-        require(accepted.styles[owner.index].border_color == active_border,
-                "Returning press did not restore active style");
-        feed({5us, PointerCancel{{7}}});
-        require(feed({6us, PointerUp{{7}, point}}).empty(), "Cancelled press activated");
-        for (bool measure : {true, false}) {
-            RejectingShaper rejecting(measure, "User Ada本; feature enabled");
-            feed({7us, PointerDown{{7}, point}}, &rejecting);
-        }
-        feed({8us, PointerDown{{7}, point}});
-        const auto release = feed({9us, PointerUp{{7}, point}});
-        require(release.size() == 1 && release[0].target == owner && release[0].action == "settings.appearance",
-                "Feedback release did not use the ordinary binding owner once");
-        operate(release[0], CommandSource::pointer);
-        require(take(feedback_pointer.refresh(accepted.hit())).pointers.empty() && !accepted.tree->get(owner) &&
-                    accepted.styles[accepted.tree->find("appearance")->index].border_color == focus_border,
-                "Replacement retained stale pointer capture or lost recovered focus styling");
-        // With a different logical focus owner, a generated section label's hover
-        // reaches its ancestor without giving that ancestor focus styling.
-        logical({10us, FocusNext{}});
-        const auto hovered_owner = *accepted.tree->find("section-feature");
-        const auto hovered_label = accepted.tree->children(hovered_owner).front();
-        const auto hovered_box = accepted.layout.boxes[hovered_label.index].border_box;
-        const Point hovered_point{hovered_box.origin.x + 1, hovered_box.origin.y + 1};
-        auto candidate_pointer = feedback_pointer;
-        const auto hovered = take(candidate_pointer.dispatch(accepted.hit(), {10us, PointerMove{{7}, hovered_point}}));
-        require(hovered.target == hovered_label, "Hover probe missed generated section label");
-        accept_feedback(accepted, take(prepare_feedback(accepted, accepted_appearance,
-                                                        interaction(hovered, take(focus.refresh(accepted.hit()))), text,
-                                                        form_viewport)));
-        feedback_pointer = std::move(candidate_pointer);
-        require(accepted.styles[hovered_owner.index].border_color == hover_border &&
-                    accepted.styles[accepted.tree->find("section-account")->index].border_color == focus_border,
-                "Ancestor hover and owner-only focus did not remain independent");
-        verify_view();
-        // A command rebuild clears the stationary pointer; no author-ID press migration.
-        semantic("section-feature");
-        require(take(feedback_pointer.refresh(accepted.hit())).pointers.empty(),
-                "Branch replacement retained pointer handles");
-        semantic("section-account");
-    }
     const auto before_rejections = stable();
     const auto calls_before = entered;
     const auto invalid = route_scroll(accepted.hit(), Scroll{{16, 16}, {0, std::numeric_limits<float>::infinity()}});
@@ -1699,40 +1527,6 @@ void run_scrolling(bool styled = false, bool feedback = false) {
                     take(disabled_pointer.dispatch(denied.hit(), {2us, PointerUp{{1}, point}})).actions.empty(),
                 "Disabled appearance clicked");
     }
-    if (feedback) {
-        auto check_disabled = [&](const Snapshot& snapshot, const std::string& id) {
-            const auto owner = *snapshot.tree->find(id);
-            const auto child = snapshot.tree->children(owner).front();
-            const auto visuals =
-                take(prepare_feedback(snapshot, accepted_appearance, {{child}, {owner}, owner}, text, form_viewport));
-            require(visuals.styles[owner.index].border_color == disabled_border &&
-                        visuals.styles[owner.index].color == disabled_ink &&
-                        visuals.styles[child.index].color == disabled_ink &&
-                        !request_semantic_action(snapshot.semantic(), owner, "activate"),
-                    "Disabled feedback failed suppression, inherited ink or semantic eligibility");
-        };
-        check_disabled(denied, "apply");
-        check_disabled(denied, "appearance");
-        auto document = accepted.tree->document();
-        document.root.properties["disabled"] = true;
-        Snapshot ancestor{
-            accepted.authored, accepted.commands, take(UiTree::create(document, actions)), {}, {}, {}, {}};
-        ancestor.authored.document = document;
-        ancestor.authored.sources.nodes[0].unmapped_properties.insert("disabled");
-        accept_feedback(ancestor, take(prepare_feedback(ancestor, accepted_appearance, {}, text, form_viewport)));
-        for (const auto& id :
-             {"section-account", "section-feature", "section-about", "username", "apply", "appearance"}) {
-            check_disabled(ancestor, id);
-            const auto target = *ancestor.tree->find(id);
-            FocusDispatcher disabled_focus;
-            require(!disabled_focus.focus(ancestor.hit(), target) &&
-                        !ancestor.commands.resolve_action(
-                            ancestor.semantic(),
-                            {"activate", ancestor.tree->get(target)->events.at("activate"), target},
-                            ancestor.commands.generation(), {}, CommandSource::agent, ++sequence),
-                    "Ancestor-disabled control acquired focus or resolved a command");
-        }
-    }
     require(stable() == before_rejections && entered == calls_before,
             "Invalid scroll/stale/disabled request changed accepted observations");
     const auto restored = take(stage(sections, offset, text, focus, false));
@@ -1740,11 +1534,203 @@ void run_scrolling(bool styled = false, bool feedback = false) {
                 restored.paint == accepted.paint,
             "Rejected candidates left changed reactive observations");
     verify_view();
-    std::cout << (feedback ? "Settings interaction feedback: "
-                  : styled ? "Settings reusable styles: "
-                           : "Settings scrolling: ")
+    std::cout << (styled ? "Settings reusable styles: " : "Settings scrolling: ")
               << "lower controls reachable, clamped host offsets, retained draft/save, staged rejection; "
               << observations << " accepted views match repeated CPU/replay\n";
+}
+
+// Interaction feedback through the runtime facade: the application declares hover, focus, active and
+// disabled rules for its control class, and the runtime restyles the accepted tree for pointer and focus
+// state and carries that state into replacements.
+void run_feedback() {
+    constexpr Size form_viewport{720, 160};
+    const auto look = appearance(false, true);
+    RejectingShaper text(true, "(none)");
+    ui::Runtime app({.viewport = form_viewport, .text = &text, .sheet = &look.sheet, .theme = &look.theme});
+    const SettingsSections order;
+    SaveObservation saves;
+    unsigned appearances = 0;
+    const auto username = app.state("username", take(make_text_edit_state(1, "Ada")));
+    const auto enabled = app.state("enabled", false);
+    const auto selected = app.state("section", order.selected);
+    const auto saved = app.state("save-result", std::string("Not saved"));
+    const auto allowed = app.state("allowed", true);
+    const auto caption = app.computed("summary", [username, enabled] {
+        return "User " + username.read().text + (enabled.read() ? "; feature enabled" : "; feature disabled");
+    });
+    for (const auto& id : order.order)
+        require(app.command(ui::Command("settings.section." + id, id).run([selected, id](ui::Change& change) {
+                       change.set(selected, id);
+                   }))
+                    .empty(),
+                "Section command rejected");
+    require(
+        app.command(ui::Command("settings.edit", "Edit username").run([username](ui::Change& change) {
+               if (const auto* edited = change.edited()) change.set(username, *edited);
+           })).empty() &&
+            app.command(ui::Command("settings.toggle", "Toggle feature").run([enabled](ui::Change& change) {
+                   change.set(enabled, !enabled.read());
+               }))
+                .empty() &&
+            app.command(ui::Command("settings.apply", "Apply settings").enabled(allowed).run([&](ui::Change& change) {
+                   const SettingsData draft{username.read().text, enabled.read()};
+                   change.set(saved, saved_caption(unsigned(saves.calls.size()) + 1, draft));
+                   change.on_accept([&saves, draft] { saves.save(draft); });
+               }))
+                .empty() &&
+            app.command(ui::Command("settings.appearance", "Change appearance")
+                            .enabled(allowed)
+                            .run([&](ui::Change& change) { change.on_accept([&] { ++appearances; }); }))
+                .empty(),
+        "Settings commands rejected");
+    take(app.mount([&] {
+        SettingsSections sections;
+        sections.selected = selected.read();
+        return SectionSettings(sections, username, enabled, caption, saved, false, true, true);
+    }));
+
+    const auto element = [&](std::string_view id) -> const InspectionElement& {
+        return app.inspection().elements[take(resolve_target(app.inspection(), AuthorIdTarget{std::string(id)})).index];
+    };
+    const auto border = [&](std::string_view id) { return element(id).style.border_color; };
+    // A point inside the generated label of a control, so the hover reaches the control through its ancestry.
+    const auto label_point = [&](std::string_view id) {
+        const auto& label = app.inspection().elements[element(id).children.front()];
+        const auto box = label.geometry->border_box;
+        return Point{box.origin.x + 1, box.origin.y + 1};
+    };
+    const auto fully_visible = [&](std::string_view id) {
+        const auto& geometry = *element(id).geometry;
+        return geometry.clip && intersect(geometry.border_box, *geometry.clip) == geometry.border_box;
+    };
+    constexpr Color idle_border{0.35f, 0.4f, 0.5f, 1};
+    const auto surface = Color{0.95f, 0.95f, 0.98f, 1}, ink = Color{0.2f, 0.2f, 0.25f, 1};
+    // Only the border color and ink change with interaction; spacing, typography and the theme's and Apply's
+    // backgrounds keep their ordinary precedence, and generated labels inherit their owner's ink.
+    const auto verify_controls = [&] {
+        for (const auto id :
+             {"section-account", "section-feature", "section-about", "username", "toggle", "apply", "appearance"}) {
+            if (!resolve_target(app.inspection(), AuthorIdTarget{id})) continue;
+            const auto& owner = element(id);
+            const auto& style = owner.style;
+            const bool off = !app.inspection().semantics.nodes[*owner.semantic].enabled;
+            require(style.border == Edges{1, 1, 1, 1} && style.padding == Edges{4, 4, 4, 4} && style.text.size == 16 &&
+                        style.corner_radius == 4 && style.color == (off ? disabled_ink : ink) &&
+                        style.background == (std::string_view(id) == "apply" ? apply_ink : surface),
+                    "Interaction rules changed more than border color and ink");
+            for (const auto child : owner.children)
+                require(app.inspection().elements[child].style.color == style.color &&
+                            app.inspection().elements[child].style.border_color != focus_border,
+                        "Generated labels must inherit ink and never take their owner's focus border");
+        }
+    };
+    verify_controls();
+    std::chrono::microseconds time{};
+    const auto send = [&](decltype(InputEvent::data) data, CommandSource source = CommandSource::pointer) {
+        return app.dispatch({++time, std::move(data)}, source);
+    };
+
+    // Logical navigation reveals username and gives only it the focus border.
+    for (int i = 0; i < 4; ++i) (void)take(send(FocusNext{}, CommandSource::keyboard));
+    require(app.focused() == "username" && fully_visible("username") && border("username") == focus_border &&
+                border("section-account") == idle_border,
+            "Navigation must reveal username and give only it the focus border");
+    verify_controls();
+
+    // A wheel keeps focus where it is; the pointer then stays over the Appearance label.
+    (void)take(send(Scroll{{16, 16}, {0, 4096}}));
+    require(fully_visible("appearance") && app.focused() == "username", "Wheel must reach Appearance and keep focus");
+    const auto generation = app.inspection().generation;
+    const auto offset = app.scroll("settings")->geometry.offset;
+    const auto data = [&] {
+        return std::tuple{username.read(), enabled.read(), selected.read(), saved.read(), saves.calls, appearances};
+    };
+    const auto retained = data();
+    const auto point = label_point("appearance");
+    // Feedback restyles the same tree: geometry, offset and application data stay.
+    const auto feed = [&](decltype(InputEvent::data) event) {
+        const auto update = take(send(std::move(event)));
+        require(update.executions.empty() && app.inspection().generation == generation &&
+                    app.scroll("settings")->geometry.offset == offset && data() == retained,
+                "Feedback must restyle the accepted tree without running a command or changing data");
+        verify_controls();
+        return update;
+    };
+    FixtureGlyphs raster;
+    GlyphCache cache(raster);
+    CpuFrameCapture frames(&cache);
+    const auto extent = take(capture_extent(form_viewport, 1));
+    const auto capture = [&] { return take(frames.capture({0, form_viewport, 1, extent, &app.frame()})); };
+    const auto unhovered = capture();
+    require(feed(PointerMove{{7}, point}).replaced && border("appearance") == hover_border &&
+                border("username") == focus_border && capture() != unhovered && capture() == capture(),
+            "Hovering a generated label must restyle its owner, keep focus styling and repaint deterministically");
+    // A press focuses Appearance and outranks focus; it is active only while the pointer is over it.
+    (void)feed(PointerDown{{7}, point});
+    require(app.focused() == "appearance" && border("appearance") == active_border && border("username") == idle_border,
+            "A press must focus its control and show it active");
+    (void)feed(PointerMove{{7}, {-1, -1}});
+    require(border("appearance") == focus_border, "A press away from its control must not show it active");
+    (void)feed(PointerMove{{7}, point});
+    require(border("appearance") == active_border, "A returning press must show its control active again");
+    (void)feed(PointerCancel{{7}});
+    require(border("appearance") == focus_border && feed(PointerUp{{7}, point}).executions.empty(),
+            "A cancelled press must not activate its control");
+
+    // Measurement and paint rejection keep the accepted presentation, pointer state and focus.
+    const auto summary_text = "User Ada; feature disabled";
+    for (bool measure : {true, false}) {
+        const auto before = app.inspection();
+        const auto frame = app.frame();
+        text.layout = measure;
+        text.rejected = summary_text;
+        const auto rejected = send(PointerDown{{7}, point});
+        text.rejected = "(none)";
+        require(!rejected && rejected.diagnostics.front().source &&
+                    rejected.diagnostics.front().source->location == form_source && app.inspection() == before &&
+                    app.frame() == frame && app.focused() == "appearance",
+                "Rejected feedback changed the accepted presentation or lost its source");
+    }
+    // The press was rejected, so a release alone runs nothing; a fresh press and release run the command once.
+    require(feed(PointerUp{{7}, point}).executions.empty(), "A rejected press must not activate on release");
+    (void)feed(PointerDown{{7}, point});
+    const auto released = take(send(PointerUp{{7}, point}));
+    require(released.executions.size() == 1 && released.executions[0].invocation.command == "settings.appearance" &&
+                appearances == 1 && app.inspection().generation != generation && app.focused() == "appearance" &&
+                border("appearance") == focus_border,
+            "A release must run the command once and the replacement must keep focus styling");
+
+    // With another focus owner, a hovered section label styles its owner and focus stays independent.
+    (void)take(send(FocusNext{}, CommandSource::keyboard));
+    require(app.focused() == "section-account" && fully_visible("section-account"),
+            "Navigation must wrap to the first section and reveal it");
+    (void)take(send(PointerMove{{7}, label_point("section-feature")}));
+    require(border("section-feature") == hover_border && border("section-account") == focus_border,
+            "Ancestor hover and owner-only focus must stay independent");
+    // A branch replacement re-targets the stationary pointer and recovers focus by author ID.
+    (void)take(app.activate("section-feature"));
+    require(selected.read() == "feature" && border("section-feature") == hover_border &&
+                border("section-account") == focus_border && resolve_target(app.inspection(), AuthorIdTarget{"toggle"}),
+            "A branch replacement must keep hover over the stationary pointer and focus on its control");
+    (void)take(app.activate("section-account"));
+    verify_controls();
+
+    // Command-disabled Apply and Appearance show their disabled rule and refuse every route.
+    take(app.update([&](ui::Change& change) { change.set(allowed, false); }));
+    for (const auto id : {"apply", "appearance"})
+        require(border(id) == disabled_border && element(id).style.color == disabled_ink &&
+                    !take(app.semantic(id)).enabled && !app.activate(id),
+                "Disabled control lost its disabled rule or accepted semantic activation");
+    (void)take(send(Scroll{{16, 16}, {0, 4096}}));
+    const auto apply_point = label_point("apply");
+    (void)take(send(PointerMove{{7}, apply_point}));
+    require(border("apply") == disabled_border && take(send(PointerDown{{7}, apply_point})).executions.empty() &&
+                take(send(PointerUp{{7}, apply_point})).executions.empty() && !app.invoke("settings.apply") &&
+                saves.calls.empty(),
+            "Disabled Apply took hover, a pointer activation or a direct request");
+    verify_controls();
+    std::cout << "Settings interaction feedback: runtime hover, press, focus and disabled rules on one tree, "
+                 "rejected feedback kept, replacements keep pointer and focus by author ID\n";
 }
 
 void run_apply() {
@@ -2094,7 +2080,7 @@ int main() {
     try {
         run_scrolling();
         run_scrolling(true);
-        run_scrolling(true, true);
+        run_feedback();
         run_sections();
         run_apply();
         run_username();
