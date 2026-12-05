@@ -36,7 +36,7 @@ Each requested command runs after dispatch returns, through the ordinary [comman
 
 ## One presentation at a time
 
-For each replacement the runtime lowers the form, applies command eligibility, resolves styles, computes layout, captures inspection and builds paint, then accepts all of them together. Focus is recovered through the stable `toggle` author ID, so the gamepad `Activate` reaches the same Checkbox in the new tree. The [runtime facade contract](../architecture/ui-model.md#implemented-c-runtime-facade) lists what stays with the host, such as interaction styles. The [Settings starter](settings-starter.md) still composes those stages itself.
+For each replacement the runtime lowers the form, applies command eligibility, resolves styles, computes layout, captures inspection and builds paint, then accepts all of them together. Focus is recovered through the stable `toggle` author ID, so the gamepad `Activate` reaches the same Checkbox in the new tree. The [runtime facade contract](../architecture/ui-model.md#implemented-c-runtime-facade) lists what stays with the host, such as interaction styles. The [Settings starter](settings-starter.md) uses the same facade for a larger form.
 
 ## Inspect and capture
 
@@ -46,4 +46,4 @@ The CPU capture adapter borrows a glyph cache; that cache borrows the host's `Sy
 
 ## Grow the application
 
-Continue with the copyable [Settings edit/Apply starter](settings-starter.md) for a controlled username field, Checkbox, owned save copies and reusable class styles; it composes the presentation stages without the facade. Then follow the larger [Settings fixture](development.md#settings-form-fixture) for section choices, scrolling, theme styles and hover/focus/pressed feedback. Its [consumer design](../integrations/settings-app.md) separates application behavior from runtime contracts, and its replay reconstructs accepted views without re-executing the C++ command host. The [testing guide](testing.md) explains how to verify new operations. Proposed API syntax belongs in [proposals](../proposals/cpp-authoring.md); use source-backed contracts when extending this application.
+Continue with the copyable [Settings edit/Apply starter](settings-starter.md) for a controlled username field, Checkbox, owned save copies and reusable class styles through the same runtime. Then follow the larger [Settings fixture](development.md#settings-form-fixture) for section choices, scrolling, theme styles and hover/focus/pressed feedback. Its [consumer design](../integrations/settings-app.md) separates application behavior from runtime contracts, and its replay reconstructs accepted views without re-executing the C++ command host. The [testing guide](testing.md) explains how to verify new operations. Proposed API syntax belongs in [proposals](../proposals/cpp-authoring.md); use source-backed contracts when extending this application.

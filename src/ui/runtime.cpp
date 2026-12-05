@@ -260,7 +260,8 @@ void Runtime::accept(std::unique_ptr<View> view) {
 }
 
 // One composition laid out: lowering, eligibility, tree, styles and layout, with focus recovered and revealed.
-Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Offsets& offsets, bool reveal) {
+Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Offsets& offsets, bool reveal,
+                                                        const std::optional<std::string>& focus_request) {
     using R = std::unique_ptr<View>;
     auto authored = session_.lower(compose_(), actions_);
     if (!authored) return fail<R>(authored);
@@ -294,6 +295,14 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     }
     auto focus = view->focus.refresh(view->hit());
     if (!focus) return fail<R>(focus);
+    if (focus_request) {
+        // A requested control takes focus before reveal, so the replacement scrolls it into view.
+        const auto node = view->tree->find(*focus_request);
+        if (node) focus = view->focus.focus(view->hit(), *node);
+        if (!node || !focus)
+            return fail<R>(error("runtime_focus_target",
+                                 "'" + *focus_request + "' names no control in the replacement that can take focus."));
+    }
     view->focused = focus.value->focused;
     if (reveal) {
         // Lays the same tree out again with the offsets that bring focus into view.
@@ -326,7 +335,8 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     return {std::move(view), {}};
 }
 
-Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Offsets& offsets, bool reveal) {
+Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Offsets& offsets, bool reveal,
+                                                        const std::optional<std::string>& focus) {
     using R = std::unique_ptr<View>;
     auto requested = offsets;
     // A scrollbar is composed from a scroll box that the same candidate lays out, so a replacement whose
@@ -337,7 +347,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
     } composing{laid_out_};
     std::unique_ptr<View> view;
     for (int composition = 1;; ++composition) {
-        auto candidate = lay_out(viewport, requested, reveal);
+        auto candidate = lay_out(viewport, requested, reveal, focus);
         if (!candidate) return candidate;
         view = std::move(*candidate.value);
         std::map<std::string, ScrollBox, std::less<>> boxes;
@@ -379,7 +389,7 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
     });
     auto requested = offsets_;
     for (const auto& [id, offset] : change.scrolls_) requested[id] = offset;
-    auto view = prepare(viewport, requested, reveal && change.scrolls_.empty());
+    auto view = prepare(viewport, requested, reveal && change.scrolls_.empty(), change.focus_);
     for (const auto& [id, offset] : change.scrolls_)
         if (view && !(*view.value)->scroll_box(id))
             view = fail<std::unique_ptr<View>>(
@@ -728,6 +738,16 @@ std::optional<float> Runtime::split(std::string_view author_id) const {
 std::optional<std::string> Runtime::focused() const {
     if (!accepted_ || !accepted_->focused) return std::nullopt;
     return accepted_->inspection.elements[accepted_->focused->index].id;
+}
+
+std::optional<std::string> Runtime::captured() const {
+    if (slider_) return slider_->id;
+    if (!accepted_) return std::nullopt;
+    for (const auto& [id, split] : accepted_->splits)
+        if (split.dragging()) return id;
+    for (const auto& [id, scrollbar] : accepted_->scrollbars)
+        if (scrollbar.dragging()) return id;
+    return std::nullopt;
 }
 
 } // namespace kumihimo::authoring
