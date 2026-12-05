@@ -27,7 +27,7 @@ Components have a zero width basis and equal grow, so they share the fields row 
 
 The owner projects the additive `group` role from the Box-only `collection_role: group`, named by `<id>-label` and without actions, value or selection. Each component projects a `number_input` under it, named by its own label (X, Y, Z) and carrying its draft text as `value`; while enabled it exposes focus and one ordinary `activate` action. Component labels and drafts are presentational. A disabled vector keeps its components exposed with their values but without actions or focus.
 
-In UI JSON v1 a group carries no activate action, and no collection role, including a group, may appear inside a toolbar. Components use the ordinary `edit_role: number_input` vocabulary. The group role round trips in Semantic JSON v1 and Replay v1/v2 targets and is accepted by inspection/invariants; older readers reject it.
+In UI JSON v1 a group carries no activate action, and no collection role, including a group, may appear inside a toolbar. Components use the ordinary `edit_role: number_input` vocabulary. The role is serialized like every [semantic role](../architecture/semantics.md#implemented-prototype-projection).
 
 ## Wire input
 

@@ -52,7 +52,7 @@ Kumihimo reads no clock and keeps no list of toasts: the host decides which toas
 
 A toast projects the additive `status` role for info and success, a polite notice, or the `alert` role for warnings and errors, an assertive one. It is named by its message through `labelled_by`, is never focusable and has no actions of its own. Its message is presentational; its action and Dismiss buttons are ordinary buttons inside it, so an agent can find a notice by its role and name and press its buttons. The stack, mark and body have no entries.
 
-In UI JSON v1 a toast is a Box with the string `live_region`, `status` or `alert`. A live region cannot combine with bindings, `focusable`, a collection, toggle or edit role, `edit_value`, an external texture, or the `modal`, `separator`, `scrollbar` and `progress_bar` markers; put its controls inside it. Both roles round trip in Semantic JSON v1, Replay v1/v2, snapshot bundles, capability manifests and semantic diffs, and are accepted by inspection/invariant targets. Older readers reject them. A semantic diff reports a toast that appears or leaves as an added or removed entry.
+In UI JSON v1 a toast is a Box with the string `live_region`, `status` or `alert`. A live region cannot combine with bindings, `focusable`, a collection, toggle or edit role, `edit_value`, an external texture, or the `modal`, `separator`, `scrollbar` and `progress_bar` markers; put its controls inside it. Both roles are serialized like every [semantic role](../architecture/semantics.md#implemented-prototype-projection). Older readers reject them. A semantic diff reports a toast that appears or leaves as an added or removed entry.
 
 ## Animate the notices
 

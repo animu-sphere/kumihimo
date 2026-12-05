@@ -36,7 +36,7 @@ The tab list projects the additive `tab_list` role, named by its title, without 
 
 The toolbar projects the additive `toolbar` role, named by its title, without an action or focus. Its controls are ordinary entries parented to it.
 
-In UI JSON v1, Box-only `collection_role` adds `tab_list`, `tab` and `toolbar`. Tabs are direct children of a `tab_list`, require an activate action and may carry `selected`; at most one is selected per list. A tab list contains tabs and noninteractive Text, and a tab contains only noninteractive Text. Neither a tab list nor a toolbar may have an activate action, and no collection role may appear inside a toolbar. Violations report `collection_parent`, `tab_child`, `tab_action`, `collection_selection`, `collection_action` and `toolbar_child`. The three roles round trip in Semantic JSON v1, Replay v1/v2 and inspection/invariant targets. Older readers reject the additions; existing documents keep their encoding.
+In UI JSON v1, Box-only `collection_role` adds `tab_list`, `tab` and `toolbar`. Tabs are direct children of a `tab_list`, require an activate action and may carry `selected`; at most one is selected per list. A tab list contains tabs and noninteractive Text, and a tab contains only noninteractive Text. Neither a tab list nor a toolbar may have an activate action, and no collection role may appear inside a toolbar. Violations report `collection_parent`, `tab_child`, `tab_action`, `collection_selection`, `collection_action` and `toolbar_child`. The three roles are serialized like every [semantic role](../architecture/semantics.md#implemented-prototype-projection). Older readers reject the additions; existing documents keep their encoding.
 
 ## Wire input
 

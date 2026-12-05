@@ -26,7 +26,7 @@ While the presented query is empty, `<id>-placeholder` is shown and `<id>-clear`
 
 The box projects the additive `search_input` role. It is named by its label through `labelled_by` and carries `value`, the presented query including any preedit. While enabled it exposes focus and one ordinary `activate` action. The label, value, placeholder and clear parts are presentational; the clear part has no action. A disabled box stays exposed with its value but without actions or focus.
 
-In UI JSON v1 the box uses `edit_role: search_input` with `edit_value`, under the same rules as the [TextInput roles](text-number-input.md#semantics-and-document-vocabulary). The role round trips in Semantic JSON v1, Replay v1/v2, snapshot bundles, capability manifests and semantic diffs, and is accepted by inspection/invariant targets. Older readers reject it.
+In UI JSON v1 the box uses `edit_role: search_input` with `edit_value`, under the same rules as the [TextInput roles](text-number-input.md#semantics-and-document-vocabulary). The role is serialized like every [semantic role](../architecture/semantics.md#implemented-prototype-projection). Older readers reject it.
 
 ## Wire input
 

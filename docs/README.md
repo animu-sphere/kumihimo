@@ -34,7 +34,7 @@ Architecture owns semantic guarantees, and owner tests back them. When code and 
 
 | Change | Update |
 | --- | --- |
-| Public runtime contract | The architecture page and its owner test |
+| Public runtime contract | The architecture page, its owner test and that test's entry in the [testing guide](guides/testing.md#verification-ownership) |
 | API signature, CLI or schema | The declaration, registration or codec, and the matching reference |
 | Usage | The guide or example |
 | Supported configuration or validated scope | The [support matrix](reference/support-matrix.md) and its evidence |

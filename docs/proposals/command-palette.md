@@ -8,4 +8,4 @@ The [implemented palette](../architecture/commands.md#implemented-command-palett
 
 ## Promotion criteria
 
-Promote a palette only when the active consumer needs searchable command discovery. A toolbar or direct command invocation is sufficient until a fixture demonstrates that requirement.
+Promote each remaining part only when the active consumer needs it, such as argument prompts for a command that takes arguments or a filtered palette for node creation. The implemented palette and direct command invocation are sufficient until a fixture demonstrates that requirement.
