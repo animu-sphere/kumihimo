@@ -106,6 +106,7 @@ struct Lowerer {
                                                        std::string_view role);
     static Element virtual_collection(std::string, ChosenKeys, std::vector<TreeItem>, VirtualCollectionProps,
                                       bool tree);
+    static Element icon_box(std::string svg, std::optional<std::string> id, const std::optional<SourceLocation>&);
     Presentation result;
     std::vector<const ElementData*> elements;
     std::vector<Diagnostic> errors;
@@ -633,11 +634,30 @@ Element CommandPalette(Value<std::string> title, Value<TextEditState> query, std
     data->properties["labelled_by"] = NodeReference{prefix + "-title"};
     return Element(std::move(data));
 }
+// A decorative icon: a fixed 16-unit Box that paints the markup with its inherited color.
+Element detail::Lowerer::icon_box(std::string svg, std::optional<std::string> id,
+                                  const std::optional<SourceLocation>& source) {
+    auto data = std::make_shared<detail::ElementData>();
+    data->props = {.id = std::move(id),
+                   .style = {.width = Dimension::points(16), .height = Dimension::points(16), .shrink = 0.f},
+                   .source = source};
+    data->properties[std::string(property_names::vector_image)] = std::move(svg);
+    return Element(std::move(data));
+}
+
 Element Button(Value<std::string> label, std::string action, ButtonProps props) {
     auto data = std::make_shared<detail::ElementData>();
     data->props = std::move(props.node);
     data->disabled = std::move(props.disabled);
     data->action = std::move(action);
+    if (!props.icon.empty()) {
+        auto& style = data->props.style;
+        if (!style.direction) style.direction = FlexDirection::row;
+        if (!style.align) style.align = Align::center;
+        if (!style.gap) style.gap = 6.f;
+        auto id = data->props.id ? std::optional(*data->props.id + "-icon") : std::nullopt;
+        data->children.push_back(detail::Lowerer::icon_box(std::move(props.icon), std::move(id), data->props.source));
+    }
     data->children.push_back(Text(std::move(label), {.source = data->props.source}));
     return Element(std::move(data));
 }
@@ -1142,6 +1162,10 @@ detail::Lowerer::collection_row(const std::string& prefix, const std::optional<S
         entry->children.push_back(Element(std::move(toggle_data)));
     }
     if (!menu) entry->children.push_back(Text(selected ? "*" : " ", {.source = source}));
+    if (!value.icon.empty()) {
+        entry->props.style.align = Align::center;
+        entry->children.push_back(icon_box(value.icon, prefix + "-icon-" + value.key, source));
+    }
     entry->children.push_back(Text(value.label, part(prefix + "-label-" + value.key)));
     return entry;
 }
@@ -1351,7 +1375,8 @@ Element detail::Lowerer::flat_collection(std::string label, ChosenKeys chosen, s
     for (auto& item : items) {
         if (entries.size() > max_document_nodes) break;
         entries.push_back(
-            {std::move(item.key), std::move(item.label), std::move(item.action), {}, false, item.disabled, {}});
+            {std::move(item.key), std::move(item.label), std::move(item.action), {}, false, item.disabled, {},
+             std::move(item.icon)});
     }
     return collection(std::move(label), std::move(chosen), std::move(entries), std::move(props), role);
 }
@@ -1362,7 +1387,8 @@ std::vector<TreeItem> tree_entries(std::vector<ListItem> items) {
     entries.reserve(items.size());
     for (auto& item : items)
         entries.push_back(
-            {std::move(item.key), std::move(item.label), std::move(item.action), {}, false, item.disabled, {}});
+            {std::move(item.key), std::move(item.label), std::move(item.action), {}, false, item.disabled, {},
+             std::move(item.icon)});
     return entries;
 }
 } // namespace

@@ -1,6 +1,8 @@
 #include "../detail/path_geometry.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
 #include <numbers>
 
 namespace kumihimo::detail {
@@ -243,64 +245,325 @@ std::vector<PathPolygon> stroke_polygons(const std::vector<PathContour>& contour
     return out;
 }
 
-void rasterize_polygons(const std::vector<PathPolygon>& polygons, FillRule rule, PixelSpan pixels,
-                        const std::function<void(std::uint32_t, std::uint32_t, unsigned)>& emit) {
+namespace {
+
+bool sample_covered(const PathEdge& top_down, double sx, double sy) {
+    // The crossing at sy of the edge from (x0, y0) down to (x1, y1) is at or left of sx, decided without division.
+    const auto& e = top_down;
+    return (sx - e.x0) * (e.y1 - e.y0) >= (e.x1 - e.x0) * (sy - e.y0);
+}
+
+double snap(double v) { return std::round(v / path_grid) * path_grid; }
+
+} // namespace
+
+bool device_edges(const std::vector<PathPolygon>& polygons, PixelSpan region, std::vector<PathEdge>& out,
+                  PathBounds& bounds) {
+    const double left = double(region.x0) - 1, right = double(region.x1) + 1;
+    const double top = double(region.y0) - 1, bottom = double(region.y1) + 1;
+    const auto start = out.size();
+    // Appends a ... b, both on the grid, in pieces no wider or taller than max_path_edge_extent.
+    const auto add = [&](PathPoint a, PathPoint b) {
+        if (a.y == b.y) return true;
+        const double extent = std::max(std::abs(b.x - a.x), std::abs(b.y - a.y));
+        const auto n = std::max<std::size_t>(1, std::size_t(std::ceil(extent / max_path_edge_extent)));
+        if (n > max_device_path_edges - (out.size() - start)) return false;
+        auto from = a;
+        for (std::size_t i = 1; i <= n; ++i) {
+            const double t = double(i) / double(n);
+            const auto to = i == n ? b : PathPoint{snap(a.x + (b.x - a.x) * t), snap(a.y + (b.y - a.y) * t)};
+            if (to.y != from.y) {
+                out.push_back({from.x, from.y, to.x, to.y});
+                bounds = {std::min({bounds.left, from.x, to.x}), std::min({bounds.top, from.y, to.y}),
+                          std::max({bounds.right, from.x, to.x}), std::max({bounds.bottom, from.y, to.y})};
+            }
+            from = to;
+        }
+        return true;
+    };
+    for (const auto& polygon : polygons)
+        for (std::size_t i = 0; i < polygon.size(); ++i) {
+            PathPoint a{snap(polygon[i].x), snap(polygon[i].y)};
+            const auto& next = polygon[(i + 1) % polygon.size()];
+            PathPoint b{snap(next.x), snap(next.y)};
+            if (a.y == b.y || std::max(a.y, b.y) <= top || std::min(a.y, b.y) >= bottom) continue;
+            // Rows outside the grown region are never sampled.
+            const auto x_at = [&, a0 = a, b0 = b](double y) {
+                return snap(a0.x + (b0.x - a0.x) * ((y - a0.y) / (b0.y - a0.y)));
+            };
+            if (a.y < top || a.y > bottom) a = {x_at(std::clamp(a.y, top, bottom)), std::clamp(a.y, top, bottom)};
+            if (b.y < top || b.y > bottom) b = {x_at(std::clamp(b.y, top, bottom)), std::clamp(b.y, top, bottom)};
+            // Points where the edge meets the region's sides, in order along it.
+            std::array<std::pair<double, PathPoint>, 4> points{{{0, a}, {1, b}, {1, b}, {1, b}}};
+            std::size_t n = 1;
+            if (a.x != b.x)
+                for (const double x : {left, right}) {
+                    const double t = (x - a.x) / (b.x - a.x);
+                    if (t > 0 && t < 1) points[n++] = {t, {x, snap(a.y + (b.y - a.y) * t)}};
+                }
+            std::sort(points.begin() + 1, points.begin() + std::ptrdiff_t(n),
+                      [](const auto& p, const auto& q) { return p.first < q.first; });
+            points[n] = {1, b};
+            for (std::size_t k = 0; k < n; ++k) {
+                const auto p = points[k].second, q = points[k + 1].second;
+                const double middle = (p.x + q.x) / 2;
+                // Parts beside the region keep their winding on its sides, outside every sample.
+                const bool kept = middle < left    ? add({left, p.y}, {left, q.y})
+                                  : middle > right ? add({right, p.y}, {right, q.y})
+                                                   : add(p, q);
+                if (!kept) return false;
+            }
+        }
+    return true;
+}
+
+void rasterize_edges(const std::vector<PathEdge>& device, FillRule rule, PixelSpan pixels,
+                     const std::function<void(std::uint32_t, std::uint32_t, unsigned)>& emit) {
     if (pixels.x0 >= pixels.x1 || pixels.y0 >= pixels.y1) return;
     struct Edge {
-        double x0, y0, x1, y1;
+        PathEdge line; // From top to bottom.
         int winding;
     };
     std::vector<Edge> edges;
-    for (const auto& polygon : polygons)
-        for (std::size_t i = 0; i < polygon.size(); ++i) {
-            const auto& a = polygon[i];
-            const auto& b = polygon[(i + 1) % polygon.size()];
-            if (a.y == b.y) continue;
-            edges.push_back(a.y < b.y ? Edge{a.x, a.y, b.x, b.y, 1} : Edge{b.x, b.y, a.x, a.y, -1});
-        }
+    for (const auto& e : device) {
+        if (e.y0 == e.y1) continue;
+        edges.push_back(e.y0 < e.y1 ? Edge{e, 1} : Edge{{e.x1, e.y1, e.x0, e.y0}, -1});
+    }
     if (edges.empty()) return;
-    std::sort(edges.begin(), edges.end(), [](const Edge& a, const Edge& b) { return a.y0 < b.y0; });
+    std::sort(edges.begin(), edges.end(), [](const Edge& a, const Edge& b) { return a.line.y0 < b.line.y0; });
     const auto width = pixels.x1 - pixels.x0;
-    std::vector<std::uint8_t> counts(width);
-    std::vector<std::size_t> active;
-    std::vector<std::pair<double, int>> crossings;
-    std::size_t next = 0;
     const long long first_sample = 4ll * pixels.x0, end_sample = 4ll * pixels.x1;
+    std::vector<std::uint8_t> counts(width);
+    // Winding changes per sample of one row: a crossing adds its winding from the first sample at or right of it.
+    std::vector<int> changes(std::size_t(end_sample - first_sample) + 1);
+    std::vector<std::size_t> active;
+    std::size_t next = 0;
+    const auto sample_x = [](long long sample) { return double(sample) / 4 + .125; };
     for (auto y = pixels.y0; y < pixels.y1; ++y) {
         std::fill(counts.begin(), counts.end(), std::uint8_t{0});
         bool any = false;
         for (int row = 0; row < 4; ++row) {
             const double sy = y + .125 + .25 * row;
-            while (next < edges.size() && edges[next].y0 <= sy) active.push_back(next++);
-            std::erase_if(active, [&](std::size_t e) { return edges[e].y1 <= sy; });
-            crossings.clear();
+            while (next < edges.size() && edges[next].line.y0 <= sy) active.push_back(next++);
+            std::erase_if(active, [&](std::size_t e) { return edges[e].line.y1 <= sy; });
+            bool crossed = false;
             for (const auto e : active) {
-                const auto& edge = edges[e];
-                if (sy < edge.y0) continue;
-                const double t = (sy - edge.y0) / (edge.y1 - edge.y0);
-                crossings.emplace_back(edge.x0 + (edge.x1 - edge.x0) * t, edge.winding);
+                const auto& [line, winding] = edges[e];
+                if (sy < line.y0) continue;
+                // Estimate the first sample from the crossing, then settle it with the exact comparison.
+                const double crossing = line.x0 + (line.x1 - line.x0) * ((sy - line.y0) / (line.y1 - line.y0));
+                const double estimate = std::clamp(std::ceil((crossing - .125) * 4), -1e15, 1e15);
+                auto s = std::clamp((long long)estimate, first_sample, end_sample);
+                while (s > first_sample && sample_covered(line, sample_x(s - 1), sy)) --s;
+                while (s < end_sample && !sample_covered(line, sample_x(s), sy)) ++s;
+                changes[std::size_t(s - first_sample)] += winding;
+                crossed = true;
             }
-            if (crossings.empty()) continue;
-            std::sort(crossings.begin(), crossings.end(),
-                      [](const auto& a, const auto& b) { return a.first < b.first; });
+            if (!crossed) continue;
             int winding = 0;
-            for (std::size_t i = 0; i + 1 < crossings.size(); ++i) {
-                winding += crossings[i].second;
-                const bool inside = rule == FillRule::nonzero ? winding != 0 : (winding & 1) != 0;
-                if (!inside) continue;
-                // Samples at x = s/4 + 1/8 with crossings[i] <= x < crossings[i + 1].
-                const double from = std::ceil((crossings[i].first - .125) * 4);
-                const double to = std::ceil((crossings[i + 1].first - .125) * 4);
-                const long long s0 = std::max<long long>(first_sample, (long long)std::max(from, -1e15));
-                const long long s1 = std::min<long long>(end_sample, (long long)std::min(to, 1e15));
-                for (long long s = s0; s < s1; ++s) ++counts[std::size_t(s / 4 - pixels.x0)];
-                any = any || s0 < s1;
+            for (long long s = first_sample; s < end_sample; ++s) {
+                auto& change = changes[std::size_t(s - first_sample)];
+                winding += change;
+                change = 0;
+                if (rule == FillRule::nonzero ? winding != 0 : (winding & 1) != 0) {
+                    ++counts[std::size_t(s / 4 - pixels.x0)];
+                    any = true;
+                }
             }
+            changes.back() = 0;
         }
         if (!any) continue;
         for (std::uint32_t i = 0; i < width; ++i)
             if (counts[i]) emit(pixels.x0 + i, y, counts[i]);
     }
+}
+
+PathProblem prepare_device_path(const VectorPath& path, bool fill, const PathStroke* stroke,
+                                const PathTransform& device, PixelSpan region, DevicePath& out) {
+    out = {};
+    if (path.points.empty()) return PathProblem::none;
+    const auto safe = [](double v) { return std::isfinite(v) && std::abs(v) <= std::numeric_limits<float>::max(); };
+    // Control points bound the curves; a stroke reaches at most half its width times the miter limit (or the
+    // square-cap diagonal) beyond them.
+    double reach = 0;
+    if (stroke && stroke->width > 0)
+        reach = double(stroke->width) / 2 *
+                std::max({1.0, std::sqrt(2.0), stroke->join == StrokeJoin::miter ? double(stroke->miter_limit) : 1.0});
+    PathBounds local;
+    for (const auto& p : path.points)
+        local = {std::min(local.left, double(p.x)), std::min(local.top, double(p.y)),
+                 std::max(local.right, double(p.x)), std::max(local.bottom, double(p.y))};
+    local = {local.left - reach, local.top - reach, local.right + reach, local.bottom + reach};
+    bool representable = safe(local.left) && safe(local.top) && safe(local.right) && safe(local.bottom);
+    for (const double x : {local.left, local.right})
+        for (const double y : {local.top, local.bottom})
+            representable = representable && safe(device.a * x + device.c * y + device.tx) &&
+                            safe(device.b * x + device.d * y + device.ty);
+    if (!representable) return PathProblem::geometry_overflow;
+    const double tolerance = path_tolerance / max_scale(device.a, device.b, device.c, device.d);
+    std::vector<PathContour> contours;
+    if (!flatten_path(path, tolerance, contours)) return PathProblem::path_limit;
+    const auto map = [&](double x, double y) {
+        return PathPoint{device.a * x + device.c * y + device.tx, device.b * x + device.d * y + device.ty};
+    };
+    if (fill) {
+        std::vector<PathPolygon> polygons;
+        for (const auto& contour : contours) {
+            auto& polygon = polygons.emplace_back();
+            for (const auto& v : contour.points) polygon.push_back(map(v.x, v.y));
+        }
+        if (!device_edges(polygons, region, out.fill, out.fill_bounds)) return PathProblem::path_limit;
+    }
+    if (stroke) {
+        auto polygons = stroke_polygons(contours, *stroke, tolerance);
+        std::size_t points = 0;
+        for (auto& polygon : polygons) {
+            points += polygon.size();
+            for (auto& p : polygon) p = map(p.x, p.y);
+        }
+        if (points > 4 * max_flattened_path_segments || !device_edges(polygons, region, out.stroke, out.stroke_bounds))
+            return PathProblem::path_limit;
+    }
+    return PathProblem::none;
+}
+
+namespace {
+
+struct Tiler {
+    std::size_t max_edges;
+    std::vector<PathTile>& tiles;
+    std::vector<PathEdge>& edges;
+
+    // Tiles pixels [x0, x1) x [y0, y1) from `candidates`, edges that may cross its sample rows.
+    void tile(std::uint32_t x0, std::uint32_t x1, std::uint32_t y0, std::uint32_t y1,
+              const std::vector<PathEdge>& candidates) {
+        const double top = y0, bottom = y1;
+        std::vector<PathEdge> rows, inside;              // Candidates crossing the tile's sample rows; those it keeps.
+        std::vector<int> left(4 * std::size_t(y1 - y0)); // Winding of the edges left of every sample, per row.
+        bool right = false;
+        double min_x = INFINITY, max_x = -INFINITY;
+        const auto sample = [&](std::size_t r) { return top + .125 + .25 * double(r); };
+        for (const auto& edge : candidates) {
+            const double low = std::min(edge.y0, edge.y1), high = std::max(edge.y0, edge.y1);
+            // Sample rows lie at top + 1/8 through bottom - 1/8; an edge is active at y when low <= y < high.
+            if (low > bottom - .125 || high <= top + .125) continue;
+            rows.push_back(edge);
+            // The edge's horizontal extent within the rows, within rounding error. Samples lie at least 1/8 inside
+            // the tile, so an edge at or left of x0 there precedes every sample and one at or right of x1 none.
+            const auto x_at = [&](double y) {
+                return edge.x0 + (edge.x1 - edge.x0) * ((y - edge.y0) / (edge.y1 - edge.y0));
+            };
+            const double a = low < top ? x_at(top) : low == edge.y0 ? edge.x0 : edge.x1;
+            const double b = high > bottom ? x_at(bottom) : high == edge.y0 ? edge.x0 : edge.x1;
+            const double from = std::min(a, b), to = std::max(a, b);
+            if (from >= x1) {
+                right = true;
+            } else if (to <= x0) {
+                // Sample rows r with low <= sample(r) < high, found from an estimate and the exact test.
+                const auto first_row = [&](double y) {
+                    auto r = std::size_t(std::clamp(std::ceil((y - top - .125) * 4), 0.0, double(left.size())));
+                    while (r > 0 && sample(r - 1) >= y) --r;
+                    while (r < left.size() && sample(r) < y) ++r;
+                    return r;
+                };
+                const int direction = edge.y1 > edge.y0 ? 1 : -1;
+                for (auto r = first_row(low), end = first_row(high); r < end; ++r) left[r] += direction;
+            } else {
+                inside.push_back(edge);
+                min_x = std::min(min_x, from);
+                max_x = std::max(max_x, to);
+            }
+        }
+        // Runs of sample rows with one nonzero left winding become that many vertical edges on the left side.
+        std::vector<std::array<std::size_t, 2>> runs; // First row and end row.
+        std::size_t summary = 0;
+        for (std::size_t r = 0; r < left.size();) {
+            std::size_t end = r + 1;
+            while (end < left.size() && left[end] == left[r]) ++end;
+            if (left[r]) {
+                runs.push_back({r, end});
+                summary += std::size_t(std::abs(left[r]));
+            }
+            r = end;
+        }
+        if (inside.empty() && runs.empty()) return;
+        if (inside.size() + summary > max_edges && (x1 - x0 > 1 || y1 - y0 > 1)) {
+            // Halve the longer side; each half reclassifies the edges of these rows.
+            if (x1 - x0 >= y1 - y0) {
+                const auto middle = x0 + (x1 - x0) / 2;
+                tile(x0, middle, y0, y1, rows);
+                tile(middle, x1, y0, y1, rows);
+            } else {
+                const auto middle = y0 + (y1 - y0) / 2;
+                tile(x0, x1, y0, middle, rows);
+                tile(x0, x1, middle, y1, rows);
+            }
+            return;
+        }
+        // Without left winding no pixel before the first crossing is covered; without edges right of the tile,
+        // none after the last one, since every row's windings sum to zero.
+        auto from = x0, to = x1;
+        if (runs.empty()) from = std::uint32_t(std::clamp(std::floor(min_x), double(x0), double(x1)));
+        if (!right) to = std::uint32_t(std::clamp(std::floor(max_x) + 1, double(x0), double(x1)));
+        if (from >= to) return;
+        PathTile tile{{from, y0, to, y1}, edges.size(), 0};
+        for (const auto& run : runs) {
+            const int winding = left[run[0]];
+            const double a = .25 * double(run[0]), b = .25 * double(run[1]);
+            for (int k = 0; k < std::abs(winding); ++k)
+                edges.push_back(winding > 0 ? PathEdge{0, a, 0, b} : PathEdge{0, b, 0, a});
+        }
+        // The edges themselves, translated by whole pixels, which keeps their grid coordinates exact.
+        for (const auto& edge : inside) edges.push_back({edge.x0 - from, edge.y0 - top, edge.x1 - from, edge.y1 - top});
+        tile.count = edges.size() - tile.first;
+        tiles.push_back(tile);
+    }
+};
+
+} // namespace
+
+void tile_edges(const std::vector<PathEdge>& device, PixelSpan visible, std::size_t max_edges,
+                std::vector<PathTile>& tiles, std::vector<PathEdge>& edges) {
+    tiles.clear();
+    edges.clear();
+    std::vector<PathEdge> all;
+    PathBounds bounds;
+    for (const auto& e : device) {
+        if (e.y0 == e.y1) continue;
+        all.push_back(e);
+        bounds = {std::min({bounds.left, e.x0, e.x1}), std::min({bounds.top, e.y0, e.y1}),
+                  std::max({bounds.right, e.x0, e.x1}), std::max({bounds.bottom, e.y0, e.y1})};
+    }
+    if (all.empty()) return;
+    const auto edge = [](double v, std::uint32_t low, std::uint32_t high) {
+        return std::uint32_t(std::clamp(v, double(low), double(high)));
+    };
+    const auto x0 = edge(std::floor(bounds.left), visible.x0, visible.x1);
+    const auto x1 = edge(std::floor(bounds.right) + 1, visible.x0, visible.x1);
+    const auto y0 = edge(std::floor(bounds.top), visible.y0, visible.y1);
+    const auto y1 = edge(std::floor(bounds.bottom) + 1, visible.y0, visible.y1);
+    if (x0 >= x1 || y0 >= y1) return;
+    // Columns left of the visible span still contribute their winding through the tiles' left sides.
+    Tiler{std::max<std::size_t>(max_edges, 1), tiles, edges}.tile(x0, x1, y0, y1, all);
+}
+
+unsigned tile_coverage(const PathEdge* edges, std::size_t count, FillRule rule, std::uint32_t x, std::uint32_t y) {
+    std::array<int, 16> winding{};
+    for (std::size_t e = 0; e < count; ++e) {
+        const auto& edge = edges[e];
+        const bool down = edge.y1 > edge.y0;
+        const PathEdge line = down ? edge : PathEdge{edge.x1, edge.y1, edge.x0, edge.y0};
+        for (int row = 0; row < 4; ++row) {
+            const double sy = y + .125 + .25 * row;
+            if (sy < line.y0 || sy >= line.y1) continue;
+            for (int column = 0; column < 4; ++column)
+                if (sample_covered(line, x + .125 + .25 * column, sy))
+                    winding[std::size_t(row * 4 + column)] += down ? 1 : -1;
+        }
+    }
+    unsigned covered = 0;
+    for (const int w : winding) covered += rule == FillRule::nonzero ? w != 0 : (w & 1) != 0;
+    return covered;
 }
 
 } // namespace kumihimo::detail

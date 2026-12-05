@@ -3,6 +3,7 @@
 #include <kumihimo/ui/property_metadata.hpp>
 #include "json_detail.hpp"
 #include "../detail/collection.hpp"
+#include "../detail/vector_image_cache.hpp"
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -390,8 +391,8 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
         if (const auto found = node.properties.find(property_names::vector_image); found != node.properties.end())
             if (const auto* svg = std::get_if<std::string>(&found->second)) {
                 // The SVG is a string value: its own byte offsets go into the message.
-                const auto parsed = parse_svg_image(*svg);
-                for (const auto& diagnostic : parsed.diagnostics)
+                const auto parsed = detail::cached_svg_image(*svg);
+                for (const auto& diagnostic : parsed->diagnostics)
                     error(diagnostic.code, path + "/properties/vector_image",
                           diagnostic.message + (diagnostic.byte_offset
                                                     ? " (SVG byte " + std::to_string(*diagnostic.byte_offset) + ")"

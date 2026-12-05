@@ -50,6 +50,8 @@ struct Props {
 struct ButtonProps {
     Props node;
     Value<bool> disabled = false;
+    // Optional SVG markup in the vector_image subset, shown before the label; empty shows none.
+    std::string icon;
 };
 struct CheckboxProps {
     Props node;
@@ -273,6 +275,8 @@ struct ListItem {
     std::string label;
     std::string action;
     bool disabled = false;
+    // Optional SVG markup in the vector_image subset, shown before the label; empty shows none.
+    std::string icon;
 };
 // One CommandPalette row. The key is unique within the palette and forms generated IDs; the action is
 // the command the row requests, mapped to its descriptor like any other action.
@@ -337,6 +341,8 @@ struct TreeItem {
     bool expanded = false;
     bool disabled = false;
     std::vector<TreeItem> children;
+    // Optional SVG markup in the vector_image subset, shown before the label; empty shows none.
+    std::string icon;
 };
 struct CollectionProps {
     Props node; // Required stable ID; item keys are unique across the collection.
@@ -566,7 +572,10 @@ Element Spacer(Props = {});
 // stretch alignment, the default; otherwise set its length.
 Element HorizontalSeparator(Props = {});
 Element VerticalSeparator(Props = {});
-// An ordinary activate action; the host maps it to a CommandRegistry descriptor.
+// An ordinary activate action; the host maps it to a CommandRegistry descriptor. With ButtonProps::icon the
+// Button is a centered Row of a decorative 16-unit vector_image Box (<id>-icon when the Button has an ID) and the
+// label, 6 units apart unless Props::style sets direction, alignment or gap. The icon takes the Button's text
+// color for currentColor and adds no name or semantic entry.
 Element Button(Value<std::string> label, std::string action, ButtonProps = {});
 // Controlled value: activation only requests a host command. A row with a
 // presentational "[x]" / "[ ]" marker Text and its <id>-label Text; it projects a
@@ -790,7 +799,9 @@ Element VerticalScrollbar(std::string label, float viewport, ScrollGeometry, std
 // The same control below a ScrollView, using its accepted padding-box width and horizontal offset.
 Element HorizontalScrollbar(std::string label, float viewport, ScrollGeometry, std::string action, ScrollbarProps = {});
 // Controlled single selection; nullopt means no selection. Branch expansion never
-// changes selection. IDs: <id>-item-<key>, -label-<key>, -toggle-<key>, and <id>-title.
+// changes selection. IDs: <id>-item-<key>, -label-<key>, -toggle-<key>, and <id>-title. An item's icon
+// adds the decorative 16-unit vector_image Box <id>-icon-<key> before the label, in the row's text color, and
+// centers the row's parts vertically.
 // Both are scrollable Columns; constrain their size and retain host scroll offsets.
 // Arrow navigation moves focus, Activate selects; tree Left/Right collapse/expand.
 Element ListView(std::string label, std::optional<std::string> selected, std::vector<ListItem>, CollectionProps = {});

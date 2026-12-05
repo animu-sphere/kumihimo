@@ -1,11 +1,15 @@
 #include <kumihimo/style/vector_image.hpp>
 #include "../detail/svg_syntax.hpp"
+#include "../detail/vector_image_cache.hpp"
 #include <array>
 #include <cmath>
 #include <limits>
+#include <list>
+#include <mutex>
 #include <numbers>
 #include <span>
 #include <string>
+#include <unordered_map>
 
 namespace kumihimo {
 
@@ -938,6 +942,47 @@ private:
 } // namespace
 
 Result<VectorImage> parse_svg_image(std::string_view svg) { return SvgParser(svg).parse(); }
+
+namespace detail {
+
+std::shared_ptr<const Result<VectorImage>> cached_svg_image(std::string_view svg) {
+    if (svg.size() > vector_image_cache_bytes) return std::make_shared<const Result<VectorImage>>(parse_svg_image(svg));
+    // Most recently used first; `index` finds an entry by its markup, which the list node owns.
+    struct Entry {
+        std::string markup;
+        std::shared_ptr<const Result<VectorImage>> image;
+    };
+    static std::mutex mutex;
+    static std::list<Entry> entries;
+    static std::unordered_map<std::string_view, std::list<Entry>::iterator> index;
+    static std::size_t bytes = 0;
+    {
+        const std::lock_guard lock(mutex);
+        if (const auto found = index.find(svg); found != index.end()) {
+            entries.splice(entries.begin(), entries, found->second);
+            return found->second->image;
+        }
+    }
+    // Parse outside the lock; a concurrent parse of the same markup keeps the first stored result.
+    auto parsed = std::make_shared<const Result<VectorImage>>(parse_svg_image(svg));
+    const std::lock_guard lock(mutex);
+    if (const auto found = index.find(svg); found != index.end()) {
+        entries.splice(entries.begin(), entries, found->second);
+        return found->second->image;
+    }
+    while (!entries.empty() &&
+           (entries.size() >= vector_image_cache_entries || bytes + svg.size() > vector_image_cache_bytes)) {
+        bytes -= entries.back().markup.size();
+        index.erase(entries.back().markup);
+        entries.pop_back();
+    }
+    entries.push_front({std::string(svg), parsed});
+    index.emplace(entries.front().markup, entries.begin());
+    bytes += svg.size();
+    return parsed;
+}
+
+} // namespace detail
 
 std::optional<Affine2D> vector_image_transform(const VectorImage& image, Rect viewport) {
     const auto& box = image.view_box;

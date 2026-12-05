@@ -106,7 +106,7 @@ std::vector<const DockNode*> dock_splits(const DockLayout& layout) {
     return splits;
 }
 std::string split_id(std::string_view key) { return std::string(dock_id) + "-split-" + std::string(key); }
-constexpr float heading_min_width = 640; // Narrower windows show the header tools without the heading.
+constexpr float heading_min_width = 720; // Narrower windows show the header tools without the heading.
 // USD's fallback display color, 50% gray, chosen through the Display tab's ColorPicker.
 constexpr HsvColor default_color{0, 0, 0.5};
 // The reflected item properties: the one table of editors, captions, ranges, choices, reset values and
@@ -609,6 +609,31 @@ template<class S> auto& text_field(S& state, TextField field) {
 // Whether the committed query filters the Hierarchy; an open preedit does not filter until committed.
 // Only an empty (or all-whitespace) query matches the empty text.
 bool searching(const State& state) { return !ui::search_matches(state.search.text, ""); }
+// Original line icons, drawn on a 24-unit grid in the text color: the Hierarchy's item kinds and the toolbar tools.
+std::string icon_svg(std::string_view body) {
+    return std::string(
+               R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" )"
+               R"(stroke-width="2" stroke-linecap="round" stroke-linejoin="round">)") +
+           std::string(body) + "</svg>";
+}
+std::string_view item_icon_body(std::string_view id) {
+    if (id == "scene") return R"(<path d="M12 3 3 8l9 5 9-5z"/><path d="M3 13l9 5 9-5"/>)";
+    if (id == "cube") return R"(<path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/>)";
+    if (id == "sphere") return R"(<circle cx="12" cy="12" r="8.5"/><ellipse cx="12" cy="12" rx="8.5" ry="3.5"/>)";
+    if (id == "light")
+        return R"(<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>)";
+    if (id == "camera")
+        return R"(<rect x="3" y="7" width="14" height="10" rx="2"/><path d="M17 10.5l4-2.5v8l-4-2.5"/>)";
+    return R"(<rect x="5" y="5" width="14" height="14" rx="3"/>)";
+}
+std::string item_icon(std::string_view id) { return icon_svg(item_icon_body(id)); }
+const std::string& tool_icon(std::string_view tool) {
+    static const std::string rename = icon_svg(R"(<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>)");
+    static const std::string reset = icon_svg(R"(<path d="M4 12a8 8 0 1 0 2.3-5.7"/><path d="M4 4v4h4"/>)");
+    static const std::string undo = icon_svg(R"(<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>)");
+    static const std::string redo = icon_svg(R"(<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>)");
+    return tool == "rename" ? rename : tool == "reset" ? reset : tool == "undo" ? undo : redo;
+}
 // Scene and its children as TreeView items, filtered by the search query: matching rows and their
 // ancestors. Starting a search expands Scene; Scene's disclosure still follows the host's flag, so
 // it can be collapsed while a search keeps matching children under it.
@@ -616,10 +641,16 @@ std::vector<ui::TreeItem> hierarchy_items(const State& state) {
     std::vector<ui::TreeItem> children;
     for (std::size_t i = 1; i < state.items.size(); ++i) {
         const auto& item = state.items[i];
-        children.push_back({item.id, item.name.text, "select." + item.id});
+        children.push_back(
+            {.key = item.id, .label = item.name.text, .action = "select." + item.id, .icon = item_icon(item.id)});
     }
-    auto rows = ui::filter_items({{"scene", state.items.front().name.text, "select.scene", "scene.toggle",
-                                   state.expanded, false, std::move(children)}},
+    auto rows = ui::filter_items({{.key = "scene",
+                                   .label = state.items.front().name.text,
+                                   .action = "select.scene",
+                                   .toggle_action = "scene.toggle",
+                                   .expanded = state.expanded,
+                                   .children = std::move(children),
+                                   .icon = item_icon("scene")}},
                                  state.search.text);
     if (!rows.empty() && !rows.front().children.empty()) rows.front().expanded = state.expanded;
     return rows;
@@ -1640,15 +1671,16 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
         header.push_back(ui::Text("Hierarchy / Inspector",
                                   {.id = "heading", .style = {.text = {.size = 20.f, .line_height = 24.f}}}));
     header.push_back(ui::Spacer({.id = "header-space"}));
-    header.push_back(ui::Toolbar("Item tools",
-                                 {ui::Button("Item actions", "menu.open", {.node = control("actions")}),
-                                  ui::VerticalSeparator({.id = "tools-separator"}),
-                                  ui::Button("Rename", "item.rename", {.node = control("tool-rename")}),
-                                  ui::Button("Reset", "item.reset", {.node = control("tool-reset")}),
-                                  ui::VerticalSeparator({.id = "history-separator"}),
-                                  ui::Button("Undo", "edit.undo", {.node = control("tool-undo")}),
-                                  ui::Button("Redo", "edit.redo", {.node = control("tool-redo")})},
-                                 {.id = "item-tools", .style = {.align = Align::stretch}}));
+    header.push_back(
+        ui::Toolbar("Item tools",
+                    {ui::Button("Item actions", "menu.open", {.node = control("actions")}),
+                     ui::VerticalSeparator({.id = "tools-separator"}),
+                     ui::Button("Rename", "item.rename", {.node = control("tool-rename"), .icon = tool_icon("rename")}),
+                     ui::Button("Reset", "item.reset", {.node = control("tool-reset"), .icon = tool_icon("reset")}),
+                     ui::VerticalSeparator({.id = "history-separator"}),
+                     ui::Button("Undo", "edit.undo", {.node = control("tool-undo"), .icon = tool_icon("undo")}),
+                     ui::Button("Redo", "edit.redo", {.node = control("tool-redo"), .icon = tool_icon("redo")})},
+                    {.id = "item-tools", .style = {.align = Align::stretch}}));
     // The search box filters the Hierarchy below it; hidden selected items stay selected.
     auto rows = hierarchy_items(state);
     auto shown = shown_selection(state, rows);
@@ -7703,14 +7735,18 @@ void history_smoke() {
     undo();
     redo();
     require(app.executions == executions, "Shortcuts must run nothing without history");
-    for (const float width : {960.f, 492.f}) {
+    for (const float width : {960.f, heading_min_width, heading_min_width - 1, 492.f}) {
         app.resize({width, 540 + status_bar_height});
         const auto content = app.view.box("application").content_box();
         const auto last = app.view.box("tool-redo").border_box;
         const auto bar = app.view.box("history-separator").border_box;
+        const auto heading = app.view.tree->find("heading");
         require(last.origin.x + last.size.width <= content.origin.x + content.size.width + 1e-3f &&
                     bar.size.width == 1 && bar.origin.x < app.view.box("tool-undo").border_box.origin.x &&
-                    app.view.tree->find("heading").has_value() == (width >= heading_min_width),
+                    heading.has_value() == (width >= heading_min_width) &&
+                    (!heading ||
+                     app.view.box("heading").border_box.origin.x + app.view.box("heading").border_box.size.width <=
+                         app.view.box("item-tools").border_box.origin.x + 1e-3f),
                 "Undo and Redo must follow their Separator inside the header at every supported width");
     }
     app.resize({960, 540 + status_bar_height});
