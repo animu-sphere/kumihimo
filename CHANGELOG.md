@@ -4,6 +4,8 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- Added [shader hot reload](docs/architecture/rendering.md#implemented-shader-hot-reload) to the Win32 Vulkan menu. Run it with `--hot-reload` and save an aurora, blob or mosaic shader source or editor metadata file: the host rebuilds the menu's artifacts with CMake and replaces the registered shaders without restarting. Requests follow a changed parameter manifest, taking new values from editor defaults. A build error, an invalid manifest, a parameter without a value or an artifact the renderer refuses keeps the current shader on screen. Checked by the new `vulkan_menu_hot_reload` test on Windows x64 Debug and Release with an RTX A5000.
+
 - Added [visibility-aware frame scheduling](docs/architecture/rendering.md#implemented-visibility-aware-frame-requests). `time_dependent(list, visible)` requests frames only for shader motion that can reach a visible rectangle such as the viewport. Motion that is offscreen, clipped away by a scroll view or inside a fully transparent layer no longer keeps a host presenting. The Win32 Vulkan menu also stops presenting and pauses its animation clock when its window is cloaked on another virtual desktop, fully covered by other windows, on a locked session or on a display that is off, as it already did when minimized. Its smoke checks each of these hidden states.
 
 - Added CPU [backdrop blur](docs/architecture/rendering.md#implemented-backdrop-blur) for offscreen layers. The Inspector's translucent command palette blurs the workspace behind its rounded panel while its controls stay sharp. The paint-only `backdrop_blur` style round-trips in Replay v1/v2, and snapshot summaries count the effect.
