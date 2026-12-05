@@ -604,6 +604,103 @@ void focus_request() {
     check(has(app.activate("theme-trigger").diagnostics, "runtime_focus_target", "") && open.read(),
           "A focus request for a control that cannot take focus must reject the replacement");
 }
+// Hover, presses and focus restyle the accepted tree through the sheet's interaction rules before any command
+// runs; a rejected restyle keeps the pointer and focus state, and replacements keep them by author ID.
+void interaction_styles() {
+    struct Shaper final : TextShaper {
+        PlaceholderTextShaper text;
+        bool reject = false;
+        Result<TextMetrics> measure(std::string_view value, const TextStyle& style,
+                                    const TextConstraints& constraints) override {
+            if (reject) return {std::nullopt, {{"test_measure", Severity::error, "", "Rejected measurement."}}};
+            return text.measure(value, style, constraints);
+        }
+        Result<GlyphRun> shape(std::string_view value, const TextStyle& style,
+                               const TextConstraints& constraints) override {
+            return text.shape(value, style, constraints);
+        }
+    } text;
+    constexpr Color idle{0.5f, 0.5f, 0.5f, 1}, hover{0, 0, 1, 1}, focus{1, 0.5f, 0, 1}, active{0, 0, 0.5f, 1},
+        disabled{0.8f, 0.8f, 0.8f, 1};
+    StyleSheet sheet;
+    sheet.rules = {{StyleSelector::of_class("control"), {.border = Edges{1, 1, 1, 1}, .border_color = idle}},
+                   {StyleSelector::of_class("control", {.hover = true}), {.border_color = hover}},
+                   {StyleSelector::of_class("control", {.focus = true}), {.border_color = focus}},
+                   {StyleSelector::of_class("control", {.active = true}), {.border_color = active}},
+                   {StyleSelector::of_class("control", {.disabled = true}), {.border_color = disabled}}};
+    Runtime app({.viewport = viewport, .text = &text, .sheet = &sheet});
+    const auto allowed = app.state("allowed", true);
+    int runs = 0;
+    (void)app.command(Command("app.save", "Save").action("save").run([&](Change&) { ++runs; }));
+    (void)app.command(Command("app.load", "Load").action("load").enabled(allowed));
+    take(app.mount(Column({Button("Save", "save").id("save").classes({"control"}),
+                           Button("Load", "load").id("load").classes({"control"})})
+                       .id("form")
+                       .gap(8)));
+    const auto border = [&](std::string_view id) {
+        const auto target = take(resolve_target(app.inspection(), AuthorIdTarget{std::string(id)}));
+        return app.inspection().elements[target.index].style.border_color;
+    };
+    auto time = 0us;
+    const auto send = [&](decltype(InputEvent::data) data) {
+        return app.dispatch({++time, data}, CommandSource::pointer);
+    };
+    const auto save = center(app, "save"), load = center(app, "load");
+    check(border("save") == idle && border("load") == idle, "Controls start idle");
+
+    // Hovering a control's generated label restyles its owner; nothing runs and focus stays.
+    const auto idle_frame = app.frame();
+    const auto hovered = take(send(PointerMove{{1}, save}));
+    check(hovered.replaced && hovered.executions.empty() && border("save") == hover && border("load") == idle &&
+              !app.focused() && app.frame() != idle_frame,
+          "Hover must restyle its control without running a command or taking focus");
+
+    // A rejected restyle keeps the accepted presentation and the earlier pointer state.
+    const auto before = app.inspection();
+    text.reject = true;
+    const auto rejected = send(PointerMove{{1}, load});
+    text.reject = false;
+    check(!rejected && rejected.diagnostics.front().code == "test_measure" &&
+              rejected.diagnostics.front().path.starts_with("/root/") && app.inspection() == before,
+          "A rejected restyle must keep the accepted presentation and name document nodes");
+    check(take(send(PointerMove{{1}, load})).replaced && border("load") == hover && border("save") == idle,
+          "A rejected restyle must not keep the pointer state it was given");
+    (void)send(PointerMove{{1}, save});
+
+    // A press focuses its control and outranks focus; it is active only while the pointer is over it.
+    check(take(send(PointerDown{{1}, save})).executions.empty() && app.focused() == "save" && border("save") == active,
+          "A press must focus its control and show it active");
+    (void)send(PointerMove{{1}, {-1, -1}});
+    check(border("save") == focus, "A press away from its control must not show it active");
+    (void)send(PointerMove{{1}, save});
+    check(border("save") == active, "A press back over its control must show it active again");
+    (void)send(PointerCancel{{1}});
+    check(border("save") == focus && take(send(PointerUp{{1}, save})).executions.empty() && runs == 0,
+          "A cancelled press must end its active style without running its command");
+
+    // The release runs the command; the replacement recovers focus and re-targets the stationary pointer.
+    (void)send(PointerDown{{1}, save});
+    const auto released = take(send(PointerUp{{1}, save}));
+    check(released.replaced && released.executions.size() == 1 && runs == 1 && border("save") == focus,
+          "A release must run its command and keep focus styling in the replacement");
+    const auto next = take(app.dispatch({++time, FocusNext{}}, CommandSource::keyboard));
+    check(next.replaced && app.focused() == "load" && border("load") == focus && border("save") == hover,
+          "Focus styling must follow focus while the pointer keeps hovering its control");
+
+    // A control that does not take input shows its disabled rule, even under the pointer; focus recovers.
+    take(app.update([&](Change& change) { change.set(allowed, false); }));
+    (void)send(PointerMove{{1}, load});
+    check(border("load") == disabled && !take(app.semantic("load")).enabled && app.focused() == "save" &&
+              border("save") == focus,
+          "A disabled control must show its disabled rule instead of hover, and focus must recover to a neighbour");
+
+    // Without interaction rules the frame stays as it is.
+    Runtime plain({.viewport = viewport, .text = &text});
+    (void)plain.command(Command("app.save", "Save").action("save"));
+    take(plain.mount(Column({Button("Save", "save").id("save")}).id("form")));
+    check(!take(plain.dispatch({1us, PointerMove{{1}, center(plain, "save")}}, CommandSource::pointer)).replaced,
+          "Hover without interaction rules must not replace the presentation");
+}
 } // namespace
 
 int main() {
@@ -618,9 +715,10 @@ int main() {
         split_capture();
         scrollbar_capture();
         focus_request();
+        interaction_styles();
         std::cout
-            << "Runtime facade command, input, rejection, resize, scrolling, text editing, capture and focus checks "
-               "passed\n";
+            << "Runtime facade command, input, rejection, resize, scrolling, text editing, capture, focus and interaction style "
+               "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

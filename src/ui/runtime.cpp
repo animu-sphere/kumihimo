@@ -2,6 +2,7 @@
 #include <kumihimo/input/scroll.hpp>
 #include <kumihimo/ui/tree.hpp>
 #include <algorithm>
+#include <charconv>
 
 namespace kumihimo::authoring {
 namespace {
@@ -87,6 +88,37 @@ bool presents(const ScrollbarControl& control, const ScrollBox& box) {
 }
 // A replacement whose scrollbars still differ from their targets after this many compositions is rejected.
 constexpr int composition_limit = 4;
+// Stage diagnostics address preorder nodes as /nodes/<index>, and the source map addresses document pointers;
+// translating one into the other lets a rejected stage name the expression its node was composed from.
+std::vector<Diagnostic> locate(const UiDocument& document, const DocumentSourceMap& sources,
+                               std::vector<Diagnostic> errors) {
+    constexpr std::string_view prefix = "/nodes/";
+    for (auto& error : errors) {
+        if (!error.path.starts_with(prefix)) continue;
+        const auto end = error.path.find('/', prefix.size());
+        const auto digits =
+            std::string_view(error.path)
+                .substr(prefix.size(), end == std::string::npos ? std::string::npos : end - prefix.size());
+        std::size_t index = 0;
+        const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), index);
+        if (parsed.ec == std::errc{} && parsed.ptr == digits.data() + digits.size() && index < sources.nodes.size())
+            error.path = sources.nodes[index].pointer + (end == std::string::npos ? "" : error.path.substr(end));
+    }
+    // A map that cannot locate them leaves the diagnostics as the stage returned them.
+    (void)locate_diagnostics(document, sources, errors);
+    return errors;
+}
+
+// The hovered and pressed controls of every pointer, and the focused control, that interaction rules match.
+InteractionState interaction(const std::vector<PointerState>& pointers, std::optional<NodeHandle> focused) {
+    InteractionState state;
+    for (const auto& pointer : pointers) {
+        if (pointer.hovered) state.hovered.push_back(*pointer.hovered);
+        if (pointer.active) state.active.push_back(*pointer.active);
+    }
+    state.focused = focused;
+    return state;
+}
 } // namespace
 
 Command::Command(std::string id, std::string label) : actions_{id} {
@@ -122,11 +154,15 @@ Command& Command::run(std::function<void(Change&)> work) {
 struct Runtime::View {
     CommandSnapshot commands;
     std::unique_ptr<UiTree> tree;
+    std::vector<StyleDeclarations> instance; // The composition's instance styles, to resolve again.
     std::vector<ResolvedStyle> styles;
+    Size viewport;
     LayoutResult layout;
     FocusDispatcher focus;
     PointerDispatcher pointer{PointerSnapshotPolicy::compatible_author_ids};
+    std::vector<PointerState> pointers; // The pointer state the dispatcher last returned.
     std::optional<NodeHandle> focused;
+    InteractionState state; // What `styles` were resolved for.
     DocumentSourceMap sources;
     std::map<std::string, TextEditState, std::less<>> edits; // Text fields' presented states by author ID.
     std::map<std::string, SliderControl, std::less<>> sliders;
@@ -171,22 +207,74 @@ struct Runtime::View {
             if (const auto& id = tree->get(update.container)->id) offsets[*id] = update.offset;
         return {std::move(offsets), {}};
     }
-    // Focus moved within this presentation; the inspection observes it, so it is captured again.
-    std::vector<Diagnostic> move_focus(FocusDispatcher next, std::optional<NodeHandle> target) {
-        if (target != focused) {
-            const auto earlier = focused;
-            focused = target;
-            auto captured = capture_inspection(inspection_input());
-            if (!captured) {
-                focused = earlier;
-                return std::move(captured.diagnostics);
-            }
-            inspection = std::move(*captured.value);
-        }
-        focus = std::move(next);
-        return {};
-    }
 };
+
+// A stage of this view failed; its diagnostics are located through the view's source map.
+template<class T, class U> Result<T> Runtime::located(const View& view, Result<U>& result) {
+    return {std::nullopt, locate(view.tree->document(), view.sources, std::move(result.diagnostics))};
+}
+
+// Styles resolved for another interaction state, and the tree laid out again for them.
+struct Runtime::Restyled {
+    std::vector<ResolvedStyle> styles;
+    LayoutResult layout;
+};
+
+// Resolves the view's styles for an interaction state; absent when they are the styles it has. Changed styles
+// lay the same tree out again at the offsets its layout clamped, so feedback never scrolls.
+Result<std::optional<Runtime::Restyled>> Runtime::restyle(const View& view, const InteractionState& state) const {
+    using R = std::optional<Restyled>;
+    const StyleSheet empty;
+    auto styles = resolve_styles(
+        {view.tree.get(), options_.sheet ? options_.sheet : &empty, state, view.instance, options_.theme});
+    if (!styles) return fail<R>(styles);
+    if (*styles.value == view.styles) return {R{}, {}};
+    std::vector<Point> offsets(view.tree->size());
+    for (const auto& box : view.layout.boxes)
+        if (box.scroll) offsets[box.node.index] = box.scroll->offset;
+    auto layout = compute_layout({view.tree.get(), *styles.value, view.viewport, options_.text, offsets});
+    if (!layout) return fail<R>(layout);
+    return {Restyled{std::move(*styles.value), std::move(*layout.value)}, {}};
+}
+
+// Pointer or focus state changed within the accepted tree. The view takes it only when its restyled layout,
+// inspection and paint succeed; the result says whether the frame changed.
+Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<NodeHandle> focused,
+                           PointerDispatcher pointer, std::vector<PointerState> pointers) const {
+    auto state = interaction(pointers, focused);
+    std::optional<Restyled> restyled;
+    if (state != view.state) {
+        auto result = restyle(view, state);
+        if (!result) return located<bool>(view, result);
+        restyled = std::move(*result.value);
+    }
+    const auto& styles = restyled ? restyled->styles : view.styles;
+    const auto& layout = restyled ? restyled->layout : view.layout;
+    std::optional<InspectionSnapshot> inspection;
+    if (restyled || focused != view.focused) {
+        // The inspection observes focus, so it is captured again when focus moves.
+        auto captured = capture_inspection({view.tree.get(), styles, &layout, &view.sources, focused});
+        if (!captured) return located<bool>(view, captured);
+        inspection = std::move(*captured.value);
+    }
+    std::optional<UiDrawList> paint;
+    if (restyled) {
+        auto built = build_paint_list({view.tree.get(), styles, &layout, options_.text});
+        if (!built) return located<bool>(view, built);
+        paint = std::move(*built.value);
+    }
+    view.focus = std::move(focus);
+    view.focused = focused;
+    view.pointer = std::move(pointer);
+    view.pointers = std::move(pointers);
+    view.state = std::move(state);
+    if (inspection) view.inspection = std::move(*inspection);
+    if (!restyled) return {false, {}};
+    view.styles = std::move(restyled->styles);
+    view.layout = std::move(restyled->layout);
+    view.paint = std::move(*paint);
+    return {true, {}};
+}
 
 // Runs the registered command's work into a change; the executor calls it only after dispatch returns.
 struct Runtime::Host final : CommandHost {
@@ -272,21 +360,28 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
                                           .checked = command.checked_.snapshot(session_.runtime_)};
     auto commands = CommandSnapshot::publish(*registry_, ++generation_, options_.mode, std::move(states));
     if (!commands) return fail<R>(commands);
+    const auto reject = [&](auto& result) {
+        return Result<R>{std::nullopt,
+                         locate(authored.value->document, authored.value->sources, std::move(result.diagnostics))};
+    };
     auto document = commands.value->apply_eligibility(authored.value->document, actions_);
-    if (!document) return fail<R>(document);
+    if (!document) return reject(document);
     auto tree = UiTree::create(*document.value, actions_);
-    if (!tree) return fail<R>(tree);
+    if (!tree) return reject(tree);
     const StyleSheet empty;
     auto styles = resolve_styles(
         {tree.value->get(), options_.sheet ? options_.sheet : &empty, {}, authored.value->styles, options_.theme});
-    if (!styles) return fail<R>(styles);
-    auto view = std::make_unique<View>(View{
-        .commands = std::move(*commands.value), .tree = std::move(*tree.value), .styles = std::move(*styles.value)});
+    if (!styles) return reject(styles);
+    auto view = std::make_unique<View>(View{.commands = std::move(*commands.value),
+                                            .tree = std::move(*tree.value),
+                                            .instance = std::move(authored.value->styles),
+                                            .styles = std::move(*styles.value),
+                                            .viewport = viewport});
     std::vector<Point> requested(view->tree->size());
     for (const auto& [id, offset] : offsets)
         if (const auto node = view->tree->find(id)) requested[node->index] = offset;
     auto layout = compute_layout({view->tree.get(), view->styles, viewport, options_.text, requested});
-    if (!layout) return fail<R>(layout);
+    if (!layout) return reject(layout);
     view->layout = std::move(*layout.value);
     // Focus and pointer state move to the candidate only on acceptance, so they start from copies.
     if (accepted_) {
@@ -294,7 +389,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
         view->pointer = accepted_->pointer;
     }
     auto focus = view->focus.refresh(view->hit());
-    if (!focus) return fail<R>(focus);
+    if (!focus) return reject(focus);
     if (focus_request) {
         // A requested control takes focus before reveal, so the replacement scrolls it into view.
         const auto node = view->tree->find(*focus_request);
@@ -307,11 +402,11 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     if (reveal) {
         // Lays the same tree out again with the offsets that bring focus into view.
         auto revealed = view->reveal();
-        if (!revealed) return fail<R>(revealed);
+        if (!revealed) return reject(revealed);
         if (!revealed.value->empty()) {
             for (const auto& [id, offset] : *revealed.value) requested[view->tree->find(id)->index] = offset;
             layout = compute_layout({view->tree.get(), view->styles, viewport, options_.text, requested});
-            if (!layout) return fail<R>(layout);
+            if (!layout) return reject(layout);
             view->layout = std::move(*layout.value);
         }
     }
@@ -369,16 +464,25 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
         laid_out_ = std::move(boxes);
     }
     auto pointer = view->pointer.refresh(view->hit());
-    if (!pointer) return fail<R>(pointer);
+    if (!pointer) return located<R>(*view, pointer);
+    view->pointers = std::move(pointer.value->pointers);
     for (auto& [id, split] : view->splits)
-        if (auto refreshed = split.refresh(view->hit()); !refreshed) return fail<R>(refreshed);
+        if (auto refreshed = split.refresh(view->hit()); !refreshed) return located<R>(*view, refreshed);
     for (auto& [id, scrollbar] : view->scrollbars)
-        if (auto refreshed = scrollbar.refresh(view->hit()); !refreshed) return fail<R>(refreshed);
+        if (auto refreshed = scrollbar.refresh(view->hit()); !refreshed) return located<R>(*view, refreshed);
+    // Focus and pointers were recovered against the candidate's layout; their interaction rules apply now.
+    view->state = interaction(view->pointers, view->focused);
+    auto restyled = restyle(*view, view->state);
+    if (!restyled) return located<R>(*view, restyled);
+    if (*restyled.value) {
+        view->styles = std::move((*restyled.value)->styles);
+        view->layout = std::move((*restyled.value)->layout);
+    }
     auto inspection = capture_inspection(view->inspection_input());
-    if (!inspection) return fail<R>(inspection);
+    if (!inspection) return located<R>(*view, inspection);
     view->inspection = std::move(*inspection.value);
     auto paint = build_paint_list({view->tree.get(), view->styles, &view->layout, options_.text});
-    if (!paint) return fail<R>(paint);
+    if (!paint) return located<R>(*view, paint);
     view->paint = std::move(*paint.value);
     return {std::move(view), {}};
 }
@@ -444,6 +548,23 @@ Result<RuntimeUpdate> Runtime::unmounted() const {
     return fail<RuntimeUpdate>(error("runtime_unmounted", "Mount the runtime first."));
 }
 
+// A Slider, SplitPane or scrollbar took the pointer: pointer presses end, and its press focuses the control
+// when it can take focus.
+Result<bool> Runtime::grab(View& view, std::optional<NodeHandle> control) const {
+    auto focus = view.focus;
+    auto focused = view.focused;
+    if (control) {
+        auto candidate = view.focus;
+        if (auto moved = candidate.focus(view.hit(), *control)) {
+            focus = std::move(candidate);
+            focused = moved.value->focused;
+        }
+    }
+    auto pointer = view.pointer;
+    pointer.reset();
+    return show(view, std::move(focus), focused, std::move(pointer), {});
+}
+
 // Scrollbar and SplitPane drags and keys, through the dispatcher kept for each author ID.
 std::optional<Result<RuntimeUpdate>> Runtime::capture(const InputEvent& event, CommandSource source) {
     auto& view = *accepted_;
@@ -471,20 +592,15 @@ std::optional<Result<RuntimeUpdate>> Runtime::capture(const InputEvent& event, C
         change.size_ = result.value->size;
     }
     if (!handled) return std::nullopt;
+    RuntimeUpdate update;
+    update.consumed = true;
+    auto grabbed = grab(view, focus);
+    if (!grabbed) return fail<RuntimeUpdate>(grabbed);
+    update.replaced = *grabbed.value;
     // One capture at a time: a press on a scrollbar or handle ends the other drags and a pending press, and
     // other input ends a Slider drag as it would without them.
     if (focus) view.end_captures(handled);
     if (focus || !pointer_input(event)) slider_.reset();
-    view.pointer.reset();
-    RuntimeUpdate update;
-    update.consumed = true;
-    if (focus) {
-        auto next = view.focus;
-        if (auto moved = next.focus(view.hit(), *focus)) {
-            auto errors = view.move_focus(std::move(next), moved.value->focused);
-            if (!errors.empty()) return Result<RuntimeUpdate>{std::nullopt, std::move(errors)};
-        }
-    }
     if (!action) return Result<RuntimeUpdate>{std::move(update), {}};
     const auto current = view.semantic();
     auto invocation =
@@ -545,13 +661,10 @@ std::optional<Result<RuntimeUpdate>> Runtime::slide(const InputEvent& event, Com
         for (const auto& [id, control] : view.sliders) {
             const auto part = view.tree->get(*hit.value->target)->id;
             if (!part || (*part != id + "-track" && *part != id + "-fill" && *part != id + "-thumb")) continue;
+            auto grabbed = grab(view, view.tree->find(id));
+            if (!grabbed) return fail<RuntimeUpdate>(grabbed);
+            taken.replaced = *grabbed.value;
             view.end_captures();
-            view.pointer.reset();
-            auto focus = view.focus;
-            if (auto moved = focus.focus(view.hit(), *view.tree->find(id))) {
-                auto errors = view.move_focus(std::move(focus), moved.value->focused);
-                if (!errors.empty()) return Result<RuntimeUpdate>{std::nullopt, std::move(errors)};
-            }
             slider_ = SliderDrag{id, down->pointer};
             return request_value(id, value_at(id, down->position), true);
         }
@@ -607,20 +720,26 @@ Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& event, CommandSource s
     }
     std::vector<ActionRequest> actions;
     bool focus_moved = false;
+    Result<bool> shown{false, {}};
+    // Pointer and focus state change on copies, which the accepted view takes once they are restyled.
     if (pointer_input(event)) {
-        auto result = accepted_->pointer.dispatch(accepted_->hit(), event);
+        auto pointer = accepted_->pointer;
+        auto result = pointer.dispatch(accepted_->hit(), event);
         if (!result) return fail<RuntimeUpdate>(result);
         actions = std::move(result.value->actions);
+        auto focus = accepted_->focus;
+        auto focused = accepted_->focused;
         // A primary press focuses the control it presses, when that control can take focus.
         if (const auto* down = std::get_if<PointerDown>(&event.data); down && down->button == PointerButton::primary)
             for (const auto& state : result.value->pointers)
                 if (state.pointer == down->pointer && state.pressed) {
-                    auto focus = accepted_->focus;
-                    if (auto moved = focus.focus(accepted_->hit(), *state.pressed)) {
-                        auto errors = accepted_->move_focus(std::move(focus), moved.value->focused);
-                        if (!errors.empty()) return {std::nullopt, std::move(errors)};
+                    auto candidate = accepted_->focus;
+                    if (auto moved = candidate.focus(accepted_->hit(), *state.pressed)) {
+                        focus = std::move(candidate);
+                        focused = moved.value->focused;
                     }
                 }
+        shown = show(*accepted_, std::move(focus), focused, std::move(pointer), std::move(result.value->pointers));
     } else if (std::holds_alternative<FocusNext>(event.data) || std::holds_alternative<FocusPrevious>(event.data) ||
                std::holds_alternative<Navigate>(event.data) || std::holds_alternative<Activate>(event.data) ||
                std::holds_alternative<Cancel>(event.data)) {
@@ -628,12 +747,12 @@ Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& event, CommandSource s
         auto result = focus.dispatch(accepted_->hit(), event);
         if (!result) return fail<RuntimeUpdate>(result);
         focus_moved = result.value->focused != accepted_->focused;
-        auto errors = accepted_->move_focus(std::move(focus), result.value->focused);
-        if (!errors.empty()) return {std::nullopt, std::move(errors)};
         actions = std::move(result.value->actions);
+        shown = show(*accepted_, std::move(focus), result.value->focused, accepted_->pointer, accepted_->pointers);
     } else {
         return edit(event, source);
     }
+    if (!shown) return fail<RuntimeUpdate>(shown);
     RuntimeUpdate update;
     // A replacement makes later owners of the same event stale; they are rejected like any stale request.
     for (const auto& action : actions) {
@@ -645,7 +764,9 @@ Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& event, CommandSource s
         update = std::move(*result.value);
     }
     // Focus moved without a command replacement, which would have revealed it.
-    if (focus_moved && !update.replaced) return reveal(std::move(update));
+    const bool replaced = update.replaced;
+    update.replaced = replaced || *shown.value;
+    if (focus_moved && !replaced) return reveal(std::move(update));
     return {std::move(update), {}};
 }
 
