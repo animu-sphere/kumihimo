@@ -368,8 +368,8 @@ void slider_capture() {
 
     auto update = send(PointerDown{{1}, at_stop(.25)});
     check(update.consumed && update.replaced && update.executions.size() == 1 && volume.read() == 25 &&
-              app.focused() == "volume" && take(app.semantic("volume")).focused,
-          "A press on the track must focus the Slider and request the stop under it");
+              app.focused() == "volume" && take(app.semantic("volume")).focused && app.captured() == "volume",
+          "A press on the track must focus the Slider, capture the pointer and request the stop under it");
     const auto outside = send(PointerMove{{1}, {track.origin.x + 1000, track.origin.y - 500}});
     check(outside.executions.size() == 1 && outside.executions[0].outcome.status == CommandOutcomeStatus::error &&
               volume.read() == 25 && accepted == std::vector{25},
@@ -381,7 +381,7 @@ void slider_capture() {
     check(same.consumed && same.executions.empty() && !same.replaced, "A move to the same stop must run nothing");
     check(send(PointerUp{{1}, at_stop(0)}).executions.size() == 1 && volume.read() == 0,
           "The release must request the stop under it");
-    check(!send(PointerMove{{1}, at_stop(.5)}).consumed && volume.read() == 0,
+    check(!send(PointerMove{{1}, at_stop(.5)}).consumed && volume.read() == 0 && !app.captured(),
           "A released pointer must not drag the Slider");
 
     // Cancellation keeps the last accepted value; a second pointer cannot take a held Slider.
@@ -438,8 +438,9 @@ void split_capture() {
     check(app.split("panes") == 120.f && !app.split("root"), "Initial split size differs");
     auto handle = center(app, "panes-handle");
     const auto pressed = send(PointerDown{{1}, handle});
-    check(pressed.consumed && pressed.executions.empty() && app.focused() == "panes-handle",
-          "A press on the handle must focus it without a request");
+    check(pressed.consumed && pressed.executions.empty() && app.focused() == "panes-handle" &&
+              app.captured() == "panes",
+          "A press on the handle must focus and capture it without a request");
     check(send(PointerMove{{1}, {handle.x + 40, handle.y + 300}}).executions.size() == 1 && size.read() == 160 &&
               app.split("panes") == 160.f,
           "A captured move must request the size under the pointer");
@@ -447,7 +448,7 @@ void split_capture() {
               size.read() == viewport.width - 8 - 80,
           "A move past the second pane's minimum must request the largest size");
     (void)send(PointerUp{{1}, {handle.x + 1000, handle.y}});
-    check(!send(PointerMove{{1}, handle}).consumed && size.read() == viewport.width - 8 - 80,
+    check(!send(PointerMove{{1}, handle}).consumed && size.read() == viewport.width - 8 - 80 && !app.captured(),
           "A released handle must not follow the pointer");
 
     // Keys on the focused handle adjust it; cancellation keeps the last accepted size.
@@ -514,8 +515,9 @@ void scrollbar_capture() {
     // A drag on the thumb captures the pointer and requests offsets through the command.
     auto thumb = center(app, "bar-thumb");
     const auto pressed = send(PointerDown{{1}, thumb});
-    check(pressed.consumed && pressed.executions.empty() && app.focused() == "bar-thumb" && offset() == 24,
-          "A press on the thumb must focus it without a request");
+    check(pressed.consumed && pressed.executions.empty() && app.focused() == "bar-thumb" && offset() == 24 &&
+              app.captured() == "bar",
+          "A press on the thumb must focus and capture it without a request");
     const auto moved = send(PointerMove{{1}, {thumb.x + 200, thumb.y + 1000}});
     check(moved.executions.size() == 1 && moved.executions[0].invocation.command == "app.scroll" && runs == 1 &&
               offset() == maximum() &&
@@ -523,7 +525,8 @@ void scrollbar_capture() {
                   box(app, "bar").origin.y + box(app, "bar").size.height,
           "A captured move must request the target's offset");
     (void)send(PointerUp{{1}, {thumb.x, thumb.y + 1000}});
-    check(!send(PointerMove{{1}, thumb}).consumed && offset() == maximum(), "A released thumb must not drag");
+    check(!send(PointerMove{{1}, thumb}).consumed && offset() == maximum() && !app.captured(),
+          "A released thumb must not drag");
 
     // Keys on the focused thumb request offsets; a refusing command leaves the offset.
     check(send(KeyDown{Key::home}, CommandSource::keyboard).executions.size() == 1 && offset() == 0 && runs == 2,
@@ -552,6 +555,55 @@ void scrollbar_capture() {
               "runtime_scrollbar", ""),
           "A scrollbar that does not follow its target must be rejected");
 }
+// A change can focus a control in its replacement, as a Dropdown's command returns focus to its trigger.
+void focus_request() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = viewport, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto theme = app.state("theme", std::string("light"));
+    const auto open = app.state("open", false);
+    std::string target = "theme-trigger";
+    (void)app.command(Command("app.toggle", "Open or close").action("toggle").run([&](Change& change) {
+        change.set(open, !open.read());
+        if (open.read()) change.focus(target);
+    }));
+    (void)app.command(Command("app.dark", "Dark").action("dark").run([&](Change& change) {
+        change.set(theme, std::string("dark"));
+        change.set(open, false);
+        change.focus("theme-trigger");
+    }));
+    (void)app.command(Command("app.light", "Light").action("light"));
+    take(app.mount([&] {
+        std::vector<Element> rows;
+        for (int i = 0; i < 6; ++i) rows.push_back(Text("Row " + std::to_string(i)));
+        rows.push_back(Dropdown("Theme", theme.read(), {{"light", "Light", "light"}, {"dark", "Dark", "dark"}},
+                                "toggle", {.node = {.id = "theme"}, .expanded = open.read()}));
+        rows.push_back(Button("After", "light").id("after"));
+        return Column({ScrollView(std::move(rows)).id("list").height(60.f).gap(8)}).id("root");
+    }));
+    const auto send = [&](auto data) { return take(app.dispatch({at(), data}, CommandSource::keyboard)); };
+    (void)send(FocusNext{});
+    (void)send(Activate{});
+    (void)send(FocusNext{});
+    (void)send(FocusNext{});
+    check(open.read() && app.focused() == "theme-option-dark", "Choices must open and take focus");
+    const auto chosen = send(Activate{});
+    check(chosen.replaced && theme.read() == "dark" && !open.read() && app.focused() == "theme-trigger" &&
+              app.scroll("list")->geometry.offset.y > 0,
+          "A requested focus must move to the trigger, not the control after the removed choice, and be revealed");
+
+    // A target that cannot take focus rejects the whole change.
+    (void)send(Activate{});
+    target = "missing";
+    const auto before = app.inspection();
+    const auto missing = app.dispatch({at(), Activate{}}, CommandSource::keyboard);
+    check(!missing && has(missing.diagnostics, "runtime_focus_target", "") && open.read() && app.inspection() == before,
+          "A focus request without a target must reject the replacement");
+    target = "theme";
+    check(has(app.activate("theme-trigger").diagnostics, "runtime_focus_target", "") && open.read(),
+          "A focus request for a control that cannot take focus must reject the replacement");
+}
 } // namespace
 
 int main() {
@@ -565,8 +617,10 @@ int main() {
         slider_capture();
         split_capture();
         scrollbar_capture();
-        std::cout << "Runtime facade command, input, rejection, resize, scrolling, text editing and capture checks "
-                     "passed\n";
+        focus_request();
+        std::cout
+            << "Runtime facade command, input, rejection, resize, scrolling, text editing, capture and focus checks "
+               "passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

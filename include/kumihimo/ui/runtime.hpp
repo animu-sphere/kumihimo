@@ -43,6 +43,11 @@ public:
     // offset does not reveal focus. A scrollbar drag or key requests its target's offset before its command
     // runs, so the command accepts it by doing nothing.
     void scroll(std::string author_id, Point offset) { scrolls_[std::move(author_id)] = offset; }
+    // Focuses the control with this author ID in the replacement, for example a Dropdown's trigger when its
+    // choices close; a command replacement then scrolls it into view unless the change also requests an offset.
+    // The change fails with runtime_focus_target
+    // when the replacement has no control with that ID that can take focus.
+    void focus(std::string author_id) { focus_ = std::move(author_id); }
     // Rejects the whole change: nothing staged is written and no accepted work runs. A command reports an
     // error outcome with this diagnostic.
     void fail(std::string code, std::string message) {
@@ -58,6 +63,7 @@ private:
     std::vector<Write> writes_;
     std::vector<std::function<void()>> accepted_;
     std::map<std::string, Point> scrolls_;
+    std::optional<std::string> focus_;
     std::optional<TextEditState> edited_;
     std::optional<int> value_;
     std::optional<float> size_;
@@ -166,6 +172,9 @@ public:
     // The accepted semantic entry of the element with this author ID; fails if it has none.
     Result<SemanticNode> semantic(std::string_view author_id) const;
     std::optional<std::string> focused() const; // Author ID of the focused control, when it has one.
+    // Author ID of the Slider, SplitPane or scrollbar whose drag holds a pointer, for example to keep a resize
+    // cursor while the pointer leaves the handle; absent when no drag is in progress.
+    std::optional<std::string> captured() const;
     // The scroll box with this author ID; absent when there is none. While the runtime composes a
     // replacement again because a scrollbar did not match its target, this is the box the replacement laid
     // out, so compose scrollbars from it.
@@ -179,8 +188,10 @@ private:
     struct View;
     struct Host;
     using Offsets = std::map<std::string, Point, std::less<>>;
-    Result<std::unique_ptr<View>> prepare(Size viewport, const Offsets&, bool reveal);
-    Result<std::unique_ptr<View>> lay_out(Size viewport, const Offsets&, bool reveal);
+    Result<std::unique_ptr<View>> prepare(Size viewport, const Offsets&, bool reveal,
+                                          const std::optional<std::string>& focus = {});
+    Result<std::unique_ptr<View>> lay_out(Size viewport, const Offsets&, bool reveal,
+                                          const std::optional<std::string>& focus);
     Result<RuntimeUpdate> stage(Change&, Size viewport, RuntimeUpdate, bool reveal);
     Result<RuntimeUpdate> execute(Result<CommandInvocation>, RuntimeUpdate, Change = {}, bool reveal = true);
     Result<RuntimeUpdate> request(NodeHandle, RuntimeUpdate, Change, CommandSource, bool reveal = true);
