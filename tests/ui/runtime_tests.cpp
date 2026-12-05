@@ -145,6 +145,102 @@ void resize() {
     check(!app.resize({-1, 100}) && width() == 200 && app.viewport() == Size{200, 100},
           "An invalid viewport must keep the accepted presentation");
 }
+Rect box(const Runtime& runtime, std::string_view id) {
+    const auto target = take(resolve_target(runtime.inspection(), AuthorIdTarget{std::string(id)}));
+    return runtime.inspection().elements[target.index].geometry->border_box;
+}
+bool inside(Rect inner, Rect outer) {
+    return inner.origin.y >= outer.origin.y && inner.origin.y + inner.size.height <= outer.origin.y + outer.size.height;
+}
+
+// Offsets live under author IDs: focus moves and command replacements reveal focus, wheels move the boxes
+// under the pointer, and a command can request an offset itself.
+void scrolling() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = viewport, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto shown = app.state("shown", true);
+    int picks = 0;
+    (void)app.command(Command("app.pick", "Pick").run([&](Change& change) { change.on_accept([&] { ++picks; }); }));
+    (void)app.command(Command("app.top", "Top").run([](Change& change) { change.scroll("list", {}); }));
+    (void)app.command(Command("app.bad", "Bad").run([&](Change& change) {
+        change.set(shown, false);
+        change.scroll("missing", {0, 8});
+    }));
+    take(app.mount([&] {
+        std::vector<Element> items;
+        for (int i = 0; i < 6; ++i)
+            items.push_back(Button("Item " + std::to_string(i), "app.pick").id("item-" + std::to_string(i)));
+        std::vector<Element> rows;
+        if (shown.read()) rows.push_back(ScrollView(std::move(items)).id("list").height(60.f).gap(8));
+        rows.push_back(Button("After", "app.pick").id("after"));
+        return Column(std::move(rows)).id("root");
+    }));
+    const auto offset = [&] { return app.scroll("list")->offset.y; };
+    check(app.scroll("list") && offset() == 0 && !app.scroll("root") && !app.scroll("missing"),
+          "Initial scroll geometry differs");
+
+    // Moving focus to a clipped item scrolls it into view without a command.
+    for (int i = 0; i < 6; ++i)
+        check(take(app.dispatch({at(), FocusNext{}}, CommandSource::keyboard)).executions.empty(),
+              "Focus navigation must not run a command");
+    check(app.focused() == "item-5" && offset() > 0 && inside(box(app, "item-5"), box(app, "list")),
+          "Focus navigation must reveal the focused item");
+    const auto revealed = offset();
+
+    // A wheel scrolls the box under the pointer and leaves focus where it is.
+    auto wheel = take(app.dispatch({at(), Scroll{center(app, "list"), {0, -4096}}}, CommandSource::pointer));
+    check(wheel.replaced && wheel.executions.empty() && offset() == 0 && app.focused() == "item-5" &&
+              !inside(box(app, "item-5"), box(app, "list")),
+          "A wheel must scroll without moving or revealing focus");
+    check(!take(app.dispatch({at(), Scroll{center(app, "after"), {0, 40}}}, CommandSource::pointer)).replaced,
+          "A wheel outside every scroll box must not replace the presentation");
+
+    // A host update keeps the offset; a command replacement reveals focus again.
+    check(take(app.update([](Change&) {})).replaced && offset() == 0, "A host update must not reveal focus");
+    check(take(app.resize({300, 160})).replaced && offset() == 0,
+          "A resize must keep focus the user scrolled away from");
+    check(take(app.invoke("app.pick")).replaced && picks == 1 && offset() == revealed,
+          "A command replacement must reveal focus");
+    check(take(app.resize(viewport)).replaced && offset() == revealed, "A resize must keep revealed focus in view");
+
+    // A command can request an offset itself; that replacement does not reveal focus.
+    check(take(app.invoke("app.top")).replaced && offset() == 0, "A requested offset must not reveal focus");
+    const auto before = app.inspection();
+    const auto bad = app.invoke("app.bad");
+    check(!bad && has(bad.diagnostics, "runtime_scroll_target", "") && shown.read() && app.inspection() == before,
+          "An offset for a missing scroll box must reject the change");
+
+    // A primary press focuses the control it presses; the release runs its command.
+    const auto after = center(app, "after");
+    check(take(app.dispatch({at(), PointerDown{{1}, after, PointerButton::secondary}}, CommandSource::pointer))
+                  .executions.empty() &&
+              app.focused() == "item-5",
+          "A secondary press must not move focus");
+    (void)take(app.dispatch({at(), PointerUp{{1}, after, PointerButton::secondary}}, CommandSource::pointer));
+    check(take(app.dispatch({at(), PointerDown{{1}, after}}, CommandSource::pointer)).executions.empty() &&
+              app.focused() == "after" && take(app.semantic("after")).focused,
+          "A primary press must focus its control");
+    check(take(app.dispatch({at(), PointerUp{{1}, after}}, CommandSource::pointer)).executions.size() == 1 &&
+              picks == 2,
+          "The release must run the pressed control's command");
+
+    // An absent scroll box keeps its offset until its branch returns.
+    (void)take(app.dispatch({at(), Scroll{center(app, "list"), {0, 24}}}, CommandSource::pointer));
+    const auto kept = offset();
+    check(take(app.update([&](Change& change) { change.set(shown, false); })).replaced && !app.scroll("list"),
+          "Hiding the list differs");
+    check(take(app.update([&](Change& change) { change.set(shown, true); })).replaced && kept > 0 && offset() == kept,
+          "A returning scroll box must keep its offset");
+
+    // A wheel over a scroll box without an author ID cannot keep its offset, so it is rejected.
+    Runtime unnamed({.viewport = viewport, .text = &text});
+    take(unnamed.mount(Column({ScrollView({Text("A"), Text("B"), Text("C"), Text("D"), Text("E")}).height(24.f)})));
+    const auto rejected = unnamed.dispatch({at(), Scroll{{8, 8}, {0, 40}}}, CommandSource::pointer);
+    check(!rejected && has(rejected.diagnostics, "runtime_scroll_id", ""),
+          "A wheel over a scroll box without an author ID must be rejected");
+}
 } // namespace
 
 int main() {
@@ -153,7 +249,8 @@ int main() {
         eligibility();
         rejection();
         resize();
-        std::cout << "Runtime facade command, input, rejection and resize checks passed\n";
+        scrolling();
+        std::cout << "Runtime facade command, input, rejection, resize and scrolling checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
