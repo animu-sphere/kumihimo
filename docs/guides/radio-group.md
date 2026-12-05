@@ -23,7 +23,7 @@ Generated IDs are `<id>-title`, `<id>-option-<key>` and `<id>-label-<key>`. The 
 
 The group projects the `radio_group` role, named by its title, without an action of its own. Each option projects `radio`, named only by its label through `labelled_by`, with `selected` as its checked state and one ordinary `activate` action while enabled. The marker is presentational. Disabled and modal-blocked options remain exposed without actions or focus.
 
-In UI JSON v1, Box-only `collection_role` adds `radio_group` and `radio`. Radios are direct children of a `radio_group`, require an activate action and may carry `selected`; at most one is checked per group. The group cannot have an activate action. Both roles round trip in Semantic JSON v1, Replay v1/v2 and inspection/invariant targets. Older readers reject the additions; existing documents keep their encoding.
+In UI JSON v1, Box-only `collection_role` adds `radio_group` and `radio`. Radios are direct children of a `radio_group`, require an activate action and may carry `selected`; at most one is checked per group. The group cannot have an activate action. Both roles are serialized like every [semantic role](../architecture/semantics.md#implemented-prototype-projection). Older readers reject the additions; existing documents keep their encoding.
 
 ## Wire input
 

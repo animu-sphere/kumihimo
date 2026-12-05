@@ -51,7 +51,7 @@ Kumihimo keeps no status of its own: the host derives each item from its state a
 
 The bar projects the additive `status_bar` role, named by its title, never focusable and without actions. Each item is an ordinary `text` entry under it, named by its text; the title, leading and trailing Rows have no entries. An agent finds the bar by its role and reads its items.
 
-In UI JSON v1 the bar is a Box with `collection_role` `status_bar`. Like a toolbar or group, it cannot have an activate binding (`collection_action`); its children are ordinary content. The role round trips in Semantic JSON v1, Replay v1/v2, snapshot bundles, capability manifests and semantic diffs, and is accepted by inspection/invariant targets. Older readers reject it.
+In UI JSON v1 the bar is a Box with `collection_role` `status_bar`. Like a toolbar or group, it cannot have an activate binding (`collection_action`); its children are ordinary content. The role is serialized like every [semantic role](../architecture/semantics.md#implemented-prototype-projection). Older readers reject it.
 
 ## Limits
 

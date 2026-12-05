@@ -58,7 +58,7 @@ Steps are ordinary buttons: each is a Tab stop in order, and Enter, Space, gamep
 
 The path projects the additive `breadcrumb` role, named by its title, never focusable and without actions. Under it, in order, each ancestor is a `button` named by its text with its `activate` action, each separator a static `separator` named by its text, the overflow a `button` named by its hidden count, and the current location a `text` entry named by its text. An agent finds the path by its role, reads the current location from its last entry and activates an ancestor to go there. A [semantic diff](inspector-hierarchy.md#semantic-diff) reports a moved location as removed and added steps, and a step that becomes the current one as a changed role.
 
-In UI JSON v1 the path is a Box with `collection_role` `breadcrumb`. Like a toolbar or group, it cannot have an activate binding (`collection_action`); its children are ordinary content. The role round trips in Semantic JSON v1, Replay v1/v2, snapshot bundles, capability manifests and semantic diffs, and is accepted by inspection/invariant targets. Older readers reject it.
+In UI JSON v1 the path is a Box with `collection_role` `breadcrumb`. Like a toolbar or group, it cannot have an activate binding (`collection_action`); its children are ordinary content. The role is serialized like every [semantic role](../architecture/semantics.md#implemented-prototype-projection). Older readers reject it.
 
 ## Limits
 

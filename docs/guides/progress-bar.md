@@ -35,7 +35,7 @@ The percentage is `progress_percent_text(fraction)`: the whole percent rounded d
 
 The bar projects the additive `progress_bar` role. It is named by its label through `labelled_by`. While determinate it carries `value`, the same percentage text the bar shows; while indeterminate it has no value. It is never focusable and has no actions. The label and percentage Text are presentational.
 
-In UI JSON v1 the bar is a Box with the boolean `progress_bar` marker and, while determinate, the number `progress_value` in [0, 1]. A progress value needs the marker. The marker cannot combine with bindings, `focusable`, a collection, toggle or edit role, `edit_value`, an external texture, or the `modal`, `separator` and `scrollbar` markers. The role round trips in Semantic JSON v1, Replay v1/v2, snapshot bundles, capability manifests and semantic diffs, and is accepted by inspection/invariant targets. Older readers reject it.
+In UI JSON v1 the bar is a Box with the boolean `progress_bar` marker and, while determinate, the number `progress_value` in [0, 1]. A progress value needs the marker. The marker cannot combine with bindings, `focusable`, a collection, toggle or edit role, `edit_value`, an external texture, or the `modal`, `separator` and `scrollbar` markers. The role is serialized like every [semantic role](../architecture/semantics.md#implemented-prototype-projection). Older readers reject it.
 
 A semantic diff reports each change of the percentage as `value_changed` on the bar, including the switch from indeterminate to determinate, which changes it from no value. An agent can therefore follow host-run work without reading pixels.
 

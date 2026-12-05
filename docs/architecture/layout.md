@@ -64,7 +64,7 @@ The [Stack checks](../../tests/layout/stack_tests.cpp) cover numeric placement/l
 - **Other controls and coordinates.** `column_gap`/`row_gap` appear between explicit tracks, including empty cells. Grid's own `direction`, `justify`, `align`, `gap`, and its children's `grow`/`shrink` do not distribute cells. Grid can still grow/shrink as a Flex child; each child's own container controls remain ordinary. Results stay in tree preorder, with existing paint/hit ordering, focus eligibility and ancestor clip/scroll rules. Scroll extents retain the ordinary direct-child margin-box rule above, not a separate track rectangle.
 - **Validation.** Track arrays over 256 report `grid_track_bound`; invalid kinds, nonfinite/negative values and conflicting min/max use the [style rules](styling.md#implemented-resolved-style-contract) at `/grid_columns/<i>` or `/grid_rows/<i>`. Zero fractional weight is `out_of_range` at `/value`. Gaps and alignment use ordinary numeric/enum validation. Geometry overflow rejects the entire layout candidate.
 
-The [Grid owner checks](../../tests/layout/grid_tests.cpp) cover allocation, caps/minima, alignment, intrinsic/wrapped row sizing, row/column spans, sparse placement, span contributions and caps, display/visibility, scroll/clip coordinates, selective CPU pixels/hits and rejection. The [Inspector](../guides/inspector-hierarchy.md#scale-hint-and-modified-badge) spans a contextual Scale hint across its property columns. The [Grid Inspector example](../../examples/grid-inspector/main.cpp) verifies shared columns, narrow input bounds, controlled editing, normalized pointer/keyboard/gamepad routing, resize retention and a rejected measurement without a native host.
+[Owner checks](../guides/testing.md#verification-ownership) for Grid are listed in testing. The [Inspector](../guides/inspector-hierarchy.md#scale-hint-and-modified-badge) spans a contextual Scale hint across its property columns, and the window-free [Grid Inspector example](../../examples/grid-inspector/main.cpp) is a second consumer.
 
 ## Implemented absolute positioning
 
@@ -76,7 +76,7 @@ A child with `position: absolute` leaves its parent's Flex, Stack or Grid flow a
 - **Order, clipping and scrolling.** Result boxes stay in tree preorder. Under equal [`z_index`](#implemented-stacking-order), an absolute child paints above earlier siblings and below later ones, and hit testing follows. The parent's ordinary clip, visibility, inherited disabled state and `Display::none` apply. A scroll parent's extent includes absolute children by the same direct-child margin-box rule, and they move with its offset. Focus traversal keeps declared order.
 - **Validation.** Non-finite offsets report `invalid_number` at `/styles/<index>/left` (or `top`, `right`, `bottom`); an unknown position reports `unknown_value` at `/position`. Geometry overflow rejects the candidate with `non_finite_geometry`.
 
-The [absolute owner checks](../../tests/layout/absolute_tests.cpp) cover offsets past the edge, filled/natural/limited sizes, leading precedence, flow/intrinsic/Grid exclusion, nested parents, scroll extent/offset, clip inheritance, CPU pixel/hit order, display/visibility and rejection. The [Inspector](../guides/inspector-hierarchy.md#scale-hint-and-modified-badge) straddles its property card's top edge with a Modified badge without moving the card's content. Positioned-ancestor containing boxes, anchoring to arbitrary nodes and percentage offsets remain deferred.
+[Owner checks](../guides/testing.md#verification-ownership) for absolute positioning are listed in testing. The [Inspector](../guides/inspector-hierarchy.md#scale-hint-and-modified-badge) straddles its property card's top edge with a Modified badge without moving the card's content. Positioned-ancestor containing boxes, anchoring to arbitrary nodes and percentage offsets remain deferred.
 
 ## Implemented stacking order
 
@@ -87,7 +87,7 @@ The [absolute owner checks](../../tests/layout/absolute_tests.cpp) cover offsets
 - **Shared consumers.** [Hit testing](input.md#implemented-rectangular-hit-testing) visits the reverse of the same order, and [inspection point targets](inspection.md) select the topmost painted element by it. Clips, local visibility, inherited disabled state, `Display::none`, scroll extents and offsets are unchanged: a raised box stays inside its ancestors' clips.
 - **Declared order elsewhere.** `LayoutResult` stays in tree preorder. Focus traversal, directional tie-breaking, semantics, inspection element order and replay comparisons keep declared order; only paint and pointer targeting use the stacking order.
 
-The [stacking owner checks](../../tests/layout/z_index_tests.cpp) cover raised and lowered siblings, ties across the full integer range, unchanged geometry, subtree scoping, ordering within a parent, clips, hidden and non-displayed layers, root layers and inspection point targets, all through CPU pixels and hit tests. The [Inspector](../guides/inspector-hierarchy.md#selection-elevation) raises the selected Hierarchy row's shadow above its neighbor's hover fill and the focused row above both.
+[Owner checks](../guides/testing.md#verification-ownership) for `z_index` are listed in testing. The [Inspector](../guides/inspector-hierarchy.md#selection-elevation) raises the selected Hierarchy row's shadow above its neighbor's hover fill and the focused row above both.
 
 ## Implemented Modal placement
 
@@ -95,7 +95,7 @@ A Box with `modal: true` is the single last root child, excluded from Flex/Stack
 
 The [Modal composition](ui-model.md#implemented-c-form-authoring) uses Stack placement. Only for a Modal's direct children, automatic axes additionally fit available content less margins, subject to child minima/maxima and border/padding floors. Height is measured at the assigned width before bounding. Explicit sizes and impossible minima can still overflow and are clipped by the Modal. Dialog's ordinary scrollable panel therefore wraps and scrolls at narrow sizes instead of growing beyond the viewport; its offsets and focus reveal remain host-owned.
 
-The [owner fixture](../../tests/input/modal_tests.cpp) checks flow exclusion, padded viewport coordinates, resize/wrapping/scrolling, CPU pixels and hit order. [Input](input.md#implemented-modal-interaction) owns scope and dismissal; [usage](../guides/modal-dialog.md) owns composition.
+[Owner checks](../guides/testing.md#verification-ownership) for Modal are listed in testing. [Input](input.md#implemented-modal-interaction) owns scope and dismissal; [usage](../guides/modal-dialog.md) owns composition.
 
 ## Boundary
 

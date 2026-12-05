@@ -54,7 +54,7 @@ Each enabled link is a Tab stop in reading order, and Enter, Space, gamepad Acti
 
 The paragraph projects the additive `paragraph` role, named by all of its text joined without separators, including the text of its links and inline elements, so the name reads like the sentence: `Press Enter to apply, or read the editing guide.` Its spans get no entries. Each link is a `link` entry under it, named by its text, focusable and with its `activate` action while enabled; inline elements keep their own entries, such as a `button`. An agent reads the paragraph by its name and runs a link by activating it.
 
-In UI JSON v1 the paragraph is a Box with `collection_role` `paragraph`, which cannot have an activate binding (`collection_action`), and a link is a Box with `collection_role` `link`, which requires one (`link_action`) and holds only noninteractive Text and presentational Boxes (`link_child`). Both roles round trip in Semantic JSON v1, Replay v1/v2, snapshot bundles, capability manifests and semantic diffs, and are accepted by inspection/invariant targets. Older readers reject them.
+In UI JSON v1 the paragraph is a Box with `collection_role` `paragraph`, which cannot have an activate binding (`collection_action`), and a link is a Box with `collection_role` `link`, which requires one (`link_action`) and holds only noninteractive Text and presentational Boxes (`link_child`). Both roles are serialized like every [semantic role](../architecture/semantics.md#implemented-prototype-projection). Older readers reject them.
 
 ## Limits
 
