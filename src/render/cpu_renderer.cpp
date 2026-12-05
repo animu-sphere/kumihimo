@@ -1,10 +1,13 @@
 #include <kumihimo/render/cpu_renderer.hpp>
 #include "../detail/checks.hpp"
+#include "../detail/path_geometry.hpp"
 #include "../detail/shadow.hpp"
 #include "../detail/stroke.hpp"
 #include <array>
 #include <cmath>
 #include <limits>
+#include <optional>
+#include <string>
 #include <type_traits>
 
 namespace kumihimo {
@@ -261,6 +264,67 @@ template<class Channel> void compose_backdrop(const Surface& layer, Channel* par
             });
     }
 }
+// Device-space polygons of one DrawPath, prepared while validating so rasterization cannot fail.
+struct PreparedPath {
+    std::vector<detail::PathPolygon> fill, stroke;
+    Bounds fill_bounds{INFINITY, INFINITY, -INFINITY, -INFINITY}, stroke_bounds = fill_bounds;
+};
+// Flattens within detail::path_tolerance device pixels and maps to device pixels; empty on overflow, with `error`
+// naming the code.
+std::optional<PreparedPath> prepare_path(const DrawPath& cmd, Transform t, double scale, std::string& error) {
+    const Transform device{t.a * scale, t.b * scale, t.c * scale, t.d * scale, t.tx * scale, t.ty * scale};
+    // Control points bound the curves; a stroke reaches at most half its width times the miter limit (or the
+    // square-cap diagonal) beyond them.
+    double reach = 0;
+    if (cmd.stroke && cmd.stroke->width > 0)
+        reach = double(cmd.stroke->width) / 2 *
+                std::max({1.0, std::sqrt(2.0),
+                          cmd.stroke->join == StrokeJoin::miter ? double(cmd.stroke->miter_limit) : 1.0});
+    Bounds local{INFINITY, INFINITY, -INFINITY, -INFINITY};
+    for (const auto& p : cmd.path.points)
+        local = {std::min(local.left, double(p.x)), std::min(local.top, double(p.y)),
+                 std::max(local.right, double(p.x)), std::max(local.bottom, double(p.y))};
+    if (cmd.path.points.empty()) return PreparedPath{};
+    const Rect extent{{float(local.left - reach), float(local.top - reach)},
+                      {float(local.right - local.left + 2 * reach), float(local.bottom - local.top + 2 * reach)}};
+    if (!safe(local.left - reach) || !safe(local.top - reach) || !safe(local.right + reach) ||
+        !safe(local.bottom + reach) || !safe(extent, t, scale)) {
+        error = "geometry_overflow";
+        return std::nullopt;
+    }
+    const double tolerance = detail::path_tolerance / detail::max_scale(device.a, device.b, device.c, device.d);
+    std::vector<detail::PathContour> contours;
+    if (!detail::flatten_path(cmd.path, tolerance, contours)) {
+        error = "path_limit";
+        return std::nullopt;
+    }
+    PreparedPath prepared;
+    const auto map = [&](double x, double y) {
+        return detail::PathPoint{device.a * x + device.c * y + device.tx, device.b * x + device.d * y + device.ty};
+    };
+    const auto grow = [](Bounds& b, const detail::PathPoint& p) {
+        b = {std::min(b.left, p.x), std::min(b.top, p.y), std::max(b.right, p.x), std::max(b.bottom, p.y)};
+    };
+    if (cmd.fill)
+        for (const auto& contour : contours) {
+            detail::PathPolygon polygon;
+            for (const auto& v : contour.points) grow(prepared.fill_bounds, polygon.emplace_back(map(v.x, v.y)));
+            prepared.fill.push_back(std::move(polygon));
+        }
+    if (cmd.stroke) {
+        prepared.stroke = detail::stroke_polygons(contours, *cmd.stroke, tolerance);
+        std::size_t points = 0;
+        for (auto& polygon : prepared.stroke) {
+            points += polygon.size();
+            for (auto& p : polygon) grow(prepared.stroke_bounds, p = map(p.x, p.y));
+        }
+        if (points > 4 * detail::max_flattened_path_segments) {
+            error = "path_limit";
+            return std::nullopt;
+        }
+    }
+    return prepared;
+}
 template<class F> struct ScopeExit {
     F fn;
     ~ScopeExit() { fn(); }
@@ -345,6 +409,7 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
     // Compile one settled state per command; all geometry/resources checked before pixels change.
     std::vector<State> states;
     states.reserve(list.commands.size());
+    std::vector<std::optional<PreparedPath>> paths(list.commands.size());
     for (std::size_t i = 0; i < list.commands.size(); ++i) {
         const auto path = "/commands/" + std::to_string(i);
         std::visit(
@@ -392,6 +457,14 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                 } else if constexpr (std::is_same_v<T, PopTransform> || std::is_same_v<T, PopClip>) {
                     state = stack.back();
                     stack.pop_back();
+                } else if constexpr (std::is_same_v<T, DrawPath>) {
+                    std::string code;
+                    paths[i] = prepare_path(cmd, state.transform, frame.device_scale, code);
+                    if (!paths[i])
+                        check.error(code, path + "/path",
+                                    code == "path_limit"
+                                        ? "The path flattens to more than 1,048,576 segments at this scale."
+                                        : "Transformed path exceeds safe numeric bounds.");
                 } else if constexpr (std::is_same_v<T, DrawGlyphRun>) {
                     check.error(
                         "unsupported_command", path,
@@ -465,6 +538,25 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                             for (unsigned c = 0; c < 4; ++c) color[c] = source[c] * layer.opacity;
                             paint(x, y, color, true);
                         }
+                } else if constexpr (std::is_same_v<T, DrawPath>) {
+                    const auto& prepared = *paths[i];
+                    // Fill, then stroke, each over the pixels its samples can reach.
+                    const auto draw = [&](const std::vector<detail::PathPolygon>& polygons, Bounds reach, FillRule rule,
+                                          Color color) {
+                        if (polygons.empty() || color.a == 0) return;
+                        reach = {reach.left - .5, reach.top - .5, reach.right + .5, reach.bottom + .5};
+                        const auto span = pixels_in(intersection(s.clip, reach), target_.extent);
+                        if (span.empty()) return;
+                        const auto base = linear(color);
+                        detail::rasterize_polygons(polygons, rule, {span.x0, span.y0, span.x1, span.y1},
+                                                   [&](std::uint32_t x, std::uint32_t y, unsigned covered) {
+                                                       auto pixel = base;
+                                                       pixel[3] *= covered / 16.0;
+                                                       paint(x, y, pixel, false);
+                                                   });
+                    };
+                    if (cmd.fill) draw(prepared.fill, prepared.fill_bounds, cmd.fill->rule, cmd.fill->color);
+                    if (cmd.stroke) draw(prepared.stroke, prepared.stroke_bounds, FillRule::nonzero, cmd.stroke->color);
                 } else if constexpr (std::is_same_v<T, DrawRect> || std::is_same_v<T, DrawBorder> ||
                                      std::is_same_v<T, DrawImage> || std::is_same_v<T, DrawShadow> ||
                                      std::is_same_v<T, DrawStroke>) {

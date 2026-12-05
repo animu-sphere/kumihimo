@@ -1,0 +1,475 @@
+#include <kumihimo/render/cpu_renderer.hpp>
+#include <kumihimo/render/paint.hpp>
+#include <kumihimo/style/vector_image.hpp>
+#include <kumihimo/ui/serialization.hpp>
+#include "../check.hpp"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <limits>
+
+using namespace kumihimo;
+using kumihimo::test::check;
+using kumihimo::test::has;
+
+namespace {
+
+template<class T> T take(Result<T> result) {
+    if (!result) {
+        std::string message;
+        for (const auto& error : result.diagnostics)
+            message += error.code + " at " + error.path + " (" + std::to_string(error.byte_offset.value_or(0)) +
+                       "): " + error.message + "\n";
+        throw std::runtime_error(message);
+    }
+    return std::move(*result.value);
+}
+
+bool near(float a, float b, float tolerance = 1e-4f) { return std::abs(a - b) <= tolerance; }
+bool near(Point a, Point b, float tolerance = 1e-4f) { return near(a.x, b.x, tolerance) && near(a.y, b.y, tolerance); }
+
+bool fails(const Result<VectorPath>& result, std::string_view code, std::size_t offset) {
+    return !result && result.diagnostics.size() == 1 && result.diagnostics[0].code == code &&
+           result.diagnostics[0].byte_offset == offset && !result.diagnostics[0].message.empty();
+}
+bool fails(const Result<VectorImage>& result, std::string_view code) {
+    if (!result && !result.diagnostics.empty() && result.diagnostics[0].code != code)
+        std::cerr << result.diagnostics[0].code << ": " << result.diagnostics[0].message << '\n';
+    return !result && result.diagnostics.size() == 1 && result.diagnostics[0].code == code &&
+           result.diagnostics[0].byte_offset && !result.diagnostics[0].message.empty();
+}
+
+void path_data() {
+    using V = PathVerb;
+    auto path = take(parse_svg_path("M10 20 L30,40 h5 v-5 Z"));
+    check(path.verbs == std::vector<V>{V::move, V::line, V::line, V::line, V::close} &&
+              path.points == std::vector<Point>{{10, 20}, {30, 40}, {35, 40}, {35, 35}},
+          "Absolute, horizontal and vertical lines differ");
+    path = take(parse_svg_path("m1 1 2 2 3 3"));
+    check(path.verbs == std::vector<V>{V::move, V::line, V::line} &&
+              path.points == std::vector<Point>{{1, 1}, {3, 3}, {6, 6}},
+          "Implicit relative lines after moveto differ");
+    path = take(parse_svg_path("M.5.5-1-1e1L+2E-1 3"));
+    check(path.points == std::vector<Point>{{.5f, .5f}, {-1, -10}, {.2f, 3}}, "Compact number syntax differs");
+    path = take(parse_svg_path("M0 0C1 0 2 1 2 2S3 4 4 4Q5 4 5 5T6 6"));
+    check(path.verbs == std::vector<V>{V::move, V::cubic, V::cubic, V::quadratic, V::quadratic}, "Curve verbs differ");
+    check(path.points[4] == Point{2, 3} && path.points[9] == Point{5, 6},
+          "Smooth curves must reflect the previous control point");
+    path = take(parse_svg_path("M0 0S1 1 2 0T4 0"));
+    check(path.points[1] == Point{0, 0} && path.points[4] == Point{2, 0},
+          "Smooth curves without a matching predecessor start at the current point");
+    path = take(parse_svg_path("M1 1L2 1Z L3 3 z m1 1 l1 0"));
+    check(path.verbs == std::vector<V>{V::move, V::line, V::close, V::move, V::line, V::close, V::move, V::line} &&
+              path.points == std::vector<Point>{{1, 1}, {2, 1}, {1, 1}, {3, 3}, {2, 2}, {3, 2}},
+          "Commands after closepath must start at the subpath start");
+    check(take(parse_svg_path(" \n\t")).verbs.empty(), "Whitespace is an empty path");
+
+    // Arcs: compact flags, exact endpoints and at most a quarter turn per cubic.
+    path = take(parse_svg_path("M0 0A5 5 0 0110 0"));
+    check(path.verbs == std::vector<V>{V::move, V::cubic, V::cubic} && path.points.back() == Point{10, 0},
+          "A half-circle arc must become two cubics ending exactly at the endpoint");
+    check(near(path.points[3], {5, -5}, 1e-3f), "Sweep flag 1 with large flag 0 must pass above the chord");
+    path = take(parse_svg_path("M0 0a1 1 0 0 0 10 0"));
+    check(near(path.points[3], {5, 5}, 1e-3f), "Radii scale up to reach the endpoint and sweep 0 passes below");
+    path = take(parse_svg_path("M0 0A0 5 0 0 0 10 0A5 5 0 0 0 10 0"));
+    check(path.verbs == std::vector<V>{V::move, V::line}, "A zero radius is a line and a zero-length arc nothing");
+    path = take(parse_svg_path("M0 0A10 5 90 1 1 0 20"));
+    for (std::size_t i = 1; i < path.verbs.size(); ++i) check(path.verbs[i] == V::cubic, "Arc verbs differ");
+    check(path.verbs.size() >= 3 && path.verbs.size() <= 4 && path.points.back() == Point{0, 20},
+          "A rotated full-height arc differs");
+
+    check(fails(parse_svg_path("L1 1"), "invalid_path_data", 0), "Path data must start with moveto");
+    check(fails(parse_svg_path("M1 1 L"), "invalid_path_data", 6), "A command without arguments is an error");
+    check(fails(parse_svg_path("M1 1 X"), "invalid_path_data", 5), "Unknown commands are errors");
+    check(fails(parse_svg_path("M1 1 A1 1 0 2 0 3 3"), "invalid_path_data", 12), "Arc flags must be 0 or 1");
+    check(fails(parse_svg_path("M1e39 0"), "invalid_path_data", 1), "Numbers beyond float range are errors");
+    check(fails(parse_svg_path("M1 1 l3e38 0 3e38 0"), "invalid_path_data", 19),
+          "Relative coordinates leaving float range are errors");
+
+    std::string many = "M0 0";
+    for (int i = 0; i < 65536; ++i) many += "L1 1";
+    const auto limited = parse_svg_path(many);
+    check(!limited && limited.diagnostics[0].code == "path_limit", "Point limit differs");
+
+    check(validate(take(parse_svg_path("M0 0C1 1 2 2 3 3Z"))).empty(), "Parsed paths must validate");
+    VectorPath bad;
+    bad.verbs = {V::line};
+    bad.points = {{0, 0}};
+    check(has(validate(bad, "/p"), "invalid_path", "/p/verbs"), "Paths must start with move");
+    bad.verbs = {V::move, V::cubic};
+    bad.points = {{0, 0}, {1, 1}};
+    check(has(validate(bad), "invalid_path", "/verbs"), "Verb point counts must agree");
+    bad.points = {{0, 0}, {1, 1}, {2, std::numeric_limits<float>::quiet_NaN()}, {3, 3}};
+    check(has(validate(bad), "invalid_number", "/points/2/y"), "Points must be finite");
+}
+
+void svg_images() {
+    // A stroked icon in the style of common icon sets.
+    auto image = take(parse_svg_image(
+        R"svg(<?xml version="1.0"?><!-- icon --><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"
+            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round" class="icon"><title>Check</title><path d="M20 6 9 17l-5-5"/>
+            <circle cx="12" cy="12" r="10" stroke-opacity=".5"/></svg>)svg"));
+    check(image.view_box == Rect{{0, 0}, {24, 24}} && image.aspect == VectorAspect{} && image.elements.size() == 2,
+          "Icon structure differs");
+    const auto& check_mark = std::get<VectorShape>(image.elements[0]);
+    check(!check_mark.fill && check_mark.stroke && !check_mark.stroke->color && check_mark.stroke_width == 2 &&
+              check_mark.stroke_cap == StrokeCap::round && check_mark.stroke_join == StrokeJoin::round &&
+              check_mark.path.points == std::vector<Point>{{20, 6}, {9, 17}, {4, 12}},
+          "Inherited stroke presentation differs");
+    const auto& ring = std::get<VectorShape>(image.elements[1]);
+    check(ring.stroke->opacity == .5f && ring.path.verbs.size() == 6 && ring.path.points.front() == Point{22, 12},
+          "Circles become four cubics with stroke opacity");
+
+    // Fills, style declarations, transforms, rect corners and group opacity.
+    image = take(parse_svg_image(
+        R"svg(<svg viewBox="-1 -2 10 20" preserveAspectRatio="xMinYMax slice" color="#336699">
+             <g transform="translate(1 2) scale(2)" style="fill: rgb(255, 0, 0); fill-rule: evenodd">
+               <rect x="1" y="1" width="4" height="2" rx="1" opacity="0.25"/>
+               <polygon points="0,0 1,0 1,1" fill="currentColor" stroke="#0f08" opacity=".5"/>
+             </g>
+             <line x1="0" y1="0" x2="5" y2="5" stroke="blue" stroke-linecap="square"/>
+             <ellipse rx="2" ry="1" fill="none"/>
+           </svg>)svg"));
+    check(image.view_box == Rect{{-1, -2}, {10, 20}} && image.aspect.x == VectorAspect::Align::min &&
+              image.aspect.y == VectorAspect::Align::max && image.aspect.slice,
+          "View box or aspect differs");
+    check(image.elements.size() == 5 && std::holds_alternative<VectorGroup>(image.elements[1]) &&
+              std::get<VectorGroup>(image.elements[1]).opacity == .5f &&
+              std::holds_alternative<VectorGroupEnd>(image.elements[3]),
+          "Opacity over fill and stroke must become a group; a single paint absorbs it");
+    const auto& rect = std::get<VectorShape>(image.elements[0]);
+    check(rect.fill && rect.fill->color == Color{1, 0, 0, 1} && rect.fill->opacity == .25f && !rect.stroke &&
+              rect.fill_rule == FillRule::even_odd && rect.transform == Affine2D{2, 0, 0, 2, 1, 2} &&
+              rect.path.verbs.size() == 10,
+          "Rect fill, style declarations or transform differ");
+    const auto& triangle = std::get<VectorShape>(image.elements[2]);
+    check(triangle.fill->color == Color{.2f, .4f, .6f, 1} && triangle.fill->opacity == 1 &&
+              triangle.stroke->color == Color{0, 1, 0, 136 / 255.0f} && triangle.path.verbs.back() == PathVerb::close,
+          "currentColor must resolve against the color attribute; #rgba strokes differ");
+    const auto& line = std::get<VectorShape>(image.elements[4]);
+    check(line.fill && line.fill->color == Color{0, 0, 0, 1} && line.stroke->color == Color{0, 0, 1, 1} &&
+              line.stroke_cap == StrokeCap::square,
+          "Default black fill or line stroke differs");
+
+    // Invisible content and descriptive elements produce nothing.
+    image = take(parse_svg_image(R"svg(<svg width="8px" height="4"><desc>d</desc><g display="none"><path d="M0 0h1"/>
+        </g><g opacity="0"><rect width="1" height="1"/></g><g visibility="hidden"><rect width="1" height="1"/>
+        </g><g opacity=".5"><rect width="1" height="1" fill="none"/></g><rect width="0" height="1"/>
+        <path d="M0 0L1 1" transform="scale(0)"/></svg>)svg"));
+    check(image.view_box == Rect{{0, 0}, {8, 4}} && image.elements.size() == 1, "Hidden content must be dropped");
+    check(std::get<VectorShape>(image.elements[0]).transform == Affine2D{0, 0, 0, 0, 0, 0},
+          "A singular shape transform is kept for paint to skip");
+
+    check(fails(parse_svg_image("<svg viewBox='0 0 1 1'><text>x</text></svg>"), "unsupported_svg"),
+          "Unknown elements must be reported");
+    check(fails(parse_svg_image("<svg viewBox='0 0 1 1'><path d='M0 0h1' fill='url(#g)'/></svg>"), "unsupported_svg"),
+          "Paint servers must be reported");
+    check(fails(parse_svg_image("<svg viewBox='0 0 1 1'><path d='M0 0h1' stroke-dasharray='1 2'/></svg>"),
+                "unsupported_svg"),
+          "Dashes must be reported");
+    check(fails(parse_svg_image("<svg viewBox='0 0 1 1'><rect width='50%' height='1'/></svg>"), "unsupported_svg"),
+          "Percent lengths must be reported");
+    check(fails(parse_svg_image("<svg viewBox='0 0 1 1'><rect onclick='x' width='1' height='1'/></svg>"),
+                "unsupported_svg"),
+          "Unknown attributes must be reported");
+    check(fails(parse_svg_image("<svg><path d='M0 0h1'/></svg>"), "invalid_svg"), "A view box is required");
+    check(fails(parse_svg_image("<svg viewBox='0 0 1 1'><path d='M0 0h1'></svg>"), "invalid_svg"),
+          "Mismatched end tags are errors");
+    check(fails(parse_svg_image("<svg viewBox='0 0 1 1'><path d='M0 0 Q'/></svg>"), "invalid_svg"),
+          "Invalid path data is reported in the document");
+    check(fails(parse_svg_image("<svg viewBox='0 0 1 1'/><svg viewBox='0 0 1 1'/>"), "invalid_svg"),
+          "A second root is an error");
+    const auto located = parse_svg_image("<svg viewBox='0 0 1 1'><path d='M0 0 X'/></svg>");
+    check(!located && located.diagnostics[0].byte_offset == 37, "Path data errors must locate the SVG byte");
+    std::string nested = "<svg viewBox='0 0 1 1'>";
+    for (int i = 0; i < 5; ++i) nested += "<g opacity='.5'>";
+    nested += "<rect width='1' height='1'/>";
+    for (int i = 0; i < 5; ++i) nested += "</g>";
+    check(fails(parse_svg_image(nested + "</svg>"), "svg_limit"), "Group nesting is limited");
+    image = take(parse_svg_image("<svg viewBox='0 0 1 1'><path d='M0 0h1v1z' fill='&#x23;00f'/></svg>"));
+    check(std::get<VectorShape>(image.elements[0]).fill->color == Color{0, 0, 1, 1},
+          "Character references must decode in attribute values");
+}
+
+void image_transform() {
+    VectorImage image;
+    image.view_box = {{0, 0}, {24, 12}};
+    check(*vector_image_transform(image, {{10, 20}, {48, 48}}) == Affine2D{2, 0, 0, 2, 10, 32},
+          "Meet must center the scaled view box");
+    image.aspect.slice = true;
+    image.aspect.x = VectorAspect::Align::min;
+    check(*vector_image_transform(image, {{10, 20}, {48, 48}}) == Affine2D{4, 0, 0, 4, 10, 20},
+          "Slice with min alignment differs");
+    image.aspect = {true};
+    check(*vector_image_transform(image, {{0, 0}, {48, 48}}) == Affine2D{2, 0, 0, 4, 0, 0}, "none stretches");
+    check(!vector_image_transform(image, {{0, 0}, {0, 48}}), "An empty viewport has no mapping");
+    image.view_box.size.width = 0;
+    check(!vector_image_transform(image, {{0, 0}, {48, 48}}), "An empty view box has no mapping");
+}
+
+std::array<std::uint8_t, 4> pixel(const CapturedImage& image, unsigned x, unsigned y) {
+    const auto i = (std::size_t(y) * image.extent.width + x) * 4;
+    return {image.pixels[i], image.pixels[i + 1], image.pixels[i + 2], image.pixels[i + 3]};
+}
+std::uint8_t alpha(const CapturedImage& image, unsigned x, unsigned y) { return pixel(image, x, y)[3]; }
+CapturedImage capture(CpuFrameCapture& renderer, const UiDrawList& list, Size size = {8, 8}, float scale = 1) {
+    auto extent = capture_extent(size, scale);
+    auto result = renderer.capture({0, size, scale, *extent.value, &list});
+    if (!result)
+        for (const auto& d : result.diagnostics) std::cerr << d.code << ' ' << d.path << ' ' << d.message << '\n';
+    check(bool(result), "CPU capture rejected valid fixture");
+    return std::move(*result.value);
+}
+DrawPath filled(std::string_view data, FillRule rule = FillRule::nonzero) {
+    return {take(parse_svg_path(data)), PathFill{{1, 1, 1, 1}, rule}, {}};
+}
+DrawPath stroked(std::string_view data, float width, StrokeCap cap = StrokeCap::butt,
+                 StrokeJoin join = StrokeJoin::miter, float miter_limit = 4) {
+    return {take(parse_svg_path(data)), {}, PathStroke{{1, 1, 1, 1}, width, cap, join, miter_limit}};
+}
+
+void cpu_fills() {
+    CpuFrameCapture frames;
+    auto image = capture(frames, {{filled("M2 2H6V6H2Z")}});
+    check(alpha(image, 2, 2) == 255 && alpha(image, 5, 5) == 255 && alpha(image, 1, 3) == 0 &&
+              alpha(image, 6, 3) == 0 && alpha(image, 3, 6) == 0,
+          "Square fill pixels differ");
+    image = capture(frames, {{filled("M2.5 2H6V6H2.5")}});
+    check(alpha(image, 2, 3) == 128 && alpha(image, 3, 3) == 255, "Half-pixel edges must cover eight samples");
+    check(capture(frames, {{filled("M2.5 2H6V6H2.5")}}) == image, "Repeated path rendering differs");
+
+    const auto rings = "M0 0H8V8H0Z M2 2H6V6H2Z";
+    image = capture(frames, {{filled(rings)}});
+    check(alpha(image, 4, 4) == 255 && alpha(image, 0, 0) == 255, "Nonzero fills same-direction inner contours");
+    image = capture(frames, {{filled(rings, FillRule::even_odd)}});
+    check(alpha(image, 4, 4) == 0 && alpha(image, 0, 0) == 255 && alpha(image, 1, 4) == 255, "Even-odd leaves a hole");
+    image = capture(frames, {{filled("M0 0H8V8H0Z M2 2V6H6V2Z")}});
+    check(alpha(image, 4, 4) == 0, "Nonzero leaves an opposite contour unfilled");
+
+    // Inscribed flattening covers at most the 812 of 1024 samples inside the true circle, losing at most its
+    // perimeter times the 1/32 pixel tolerance.
+    image = capture(frames, {{filled("M4 0A4 4 0 0 1 4 8A4 4 0 0 1 4 0Z")}});
+    double area = 0;
+    for (unsigned y = 0; y < 8; ++y)
+        for (unsigned x = 0; x < 8; ++x) area += alpha(image, x, y) / 255.0;
+    // Alpha rounding adds under 1/510 per pixel.
+    check(area < 812 / 16.0 + .1 && area > 812 / 16.0 - 8 * 3.1416 / 32 && alpha(image, 4, 4) == 255 &&
+              alpha(image, 0, 0) == 0 && alpha(image, 1, 1) > 0 && alpha(image, 1, 1) < 255,
+          "Circle coverage differs");
+
+    // Colors blend like other commands; transforms and clips apply.
+    image = capture(frames, {{DrawRect{{{0, 0}, {8, 8}}, {1, 0, 0, 1}},
+                              DrawPath{take(parse_svg_path("M0 0H4V4H0Z")), PathFill{{0, 0, 1, .5f}}, {}}}});
+    check(pixel(image, 1, 1) == std::array<std::uint8_t, 4>{188, 0, 188, 255}, "Path fills must blend in linear light");
+    image = capture(frames, {{PushClip{{{0, 0}, {3, 8}}}, PushTransform{{2, 0, 0, 2, 0, 0}}, filled("M0 0H2V2H0Z"),
+                              PopTransform{}, PopClip{}}});
+    check(alpha(image, 2, 3) == 255 && alpha(image, 3, 3) == 0 && alpha(image, 2, 4) == 0,
+          "Path transforms and clips differ");
+    image = capture(frames, {{filled("M1 1H3V3H1Z")}}, {4, 4}, 2);
+    check(alpha(image, 2, 2) == 255 && alpha(image, 1, 2) == 0 && alpha(image, 5, 5) == 255 && alpha(image, 6, 5) == 0,
+          "Device scale must apply to paths");
+    image = capture(frames, {{filled("M1 1H7"), DrawPath{take(parse_svg_path("M1 1H7V7Z")), {}, {}}}});
+    check(std::all_of(image.pixels.begin(), image.pixels.end(), [](auto v) { return v == 0; }),
+          "Degenerate fills and paintless paths draw nothing");
+}
+
+void cpu_strokes() {
+    CpuFrameCapture frames;
+    auto image = capture(frames, {{stroked("M1 4H7", 2)}});
+    check(alpha(image, 1, 3) == 255 && alpha(image, 6, 4) == 255 && alpha(image, 0, 4) == 0 &&
+              alpha(image, 7, 4) == 0 && alpha(image, 3, 2) == 0 && alpha(image, 3, 5) == 0,
+          "Butt caps end at the endpoints");
+    image = capture(frames, {{stroked("M1 4H7", 2, StrokeCap::square)}});
+    check(alpha(image, 0, 4) == 255 && alpha(image, 7, 3) == 255, "Square caps extend half the width");
+    image = capture(frames, {{stroked("M1 4H7", 2, StrokeCap::round)}});
+    check(alpha(image, 0, 4) > 0 && alpha(image, 0, 4) < 255 && alpha(image, 0, 3) > 0 &&
+              alpha(image, 0, 3) == alpha(image, 0, 4) && alpha(image, 7, 3) == alpha(image, 0, 4),
+          "Round caps are symmetric half discs");
+    image = capture(frames, {{stroked("M4 4Z", 4, StrokeCap::round), stroked("M1 1", 4, StrokeCap::round)}});
+    check(alpha(image, 3, 3) == 255 && alpha(image, 4, 4) == 255 && alpha(image, 0, 0) == 0 && alpha(image, 1, 1) == 0,
+          "A zero-length subpath paints a dot; a lone moveto paints nothing");
+
+    // Joins at a right-angle corner whose outer square is pixel (6, 0).
+    const auto corner = "M1 1H6V6";
+    image = capture(frames, {{stroked(corner, 2, StrokeCap::butt, StrokeJoin::miter)}});
+    const auto mitered = alpha(image, 6, 0);
+    check(mitered == 255 && alpha(image, 5, 0) == 255 && alpha(image, 6, 5) == 255, "Miter corner differs");
+    image = capture(frames, {{stroked(corner, 2, StrokeCap::butt, StrokeJoin::bevel)}});
+    const auto beveled = alpha(image, 6, 0);
+    image = capture(frames, {{stroked(corner, 2, StrokeCap::butt, StrokeJoin::round)}});
+    const auto round = alpha(image, 6, 0);
+    check(beveled > 0 && beveled < round && round < mitered, "Bevel < round < miter at the outer corner");
+    image = capture(frames, {{stroked(corner, 2, StrokeCap::butt, StrokeJoin::miter, 1.4f)}});
+    check(alpha(image, 6, 0) == beveled, "A miter beyond its limit becomes a bevel");
+    image = capture(frames, {{stroked("M1 1H6V6H1Z", 2)}});
+    check(alpha(image, 0, 0) == 255 && alpha(image, 6, 6) == 255 && alpha(image, 3, 3) == 0,
+          "Closed outlines join every vertex");
+
+    // Overlapping pieces paint once; strokes paint over fills.
+    image = capture(frames, {{DrawPath{take(parse_svg_path("M1 4H7H1")), {}, PathStroke{{1, 1, 1, .5f}, 2}}}});
+    check(alpha(image, 3, 4) == 128, "Overlapping stroke pieces must not double alpha");
+    image = capture(
+        frames, {{DrawPath{take(parse_svg_path("M2 2H6V6H2Z")), PathFill{{1, 0, 0, 1}}, PathStroke{{0, 0, 1, 1}, 2}}}});
+    check(pixel(image, 2, 2) == std::array<std::uint8_t, 4>{0, 0, 255, 255} &&
+              pixel(image, 3, 3) == std::array<std::uint8_t, 4>{255, 0, 0, 255},
+          "The stroke must paint over the fill");
+
+    // Strokes are built in path coordinates: a transform scales their width.
+    image = capture(frames, {{PushTransform{{1, 0, 0, 2, 0, 0}}, stroked("M0 2H8", 1), PopTransform{}}});
+    check(alpha(image, 3, 3) == 255 && alpha(image, 3, 4) == 255 && alpha(image, 3, 2) == 0 && alpha(image, 3, 5) == 0,
+          "Transformed stroke width differs");
+}
+
+void cpu_rejection() {
+    CpuFrameCapture frames;
+    CpuRenderer renderer;
+    std::vector<std::uint8_t> pixels(8 * 8 * 4);
+    renderer.set_target({{8, 8}, pixels});
+    auto errors = renderer.submit(
+        {1, {8, 8}, 1}, {{PushTransform{{1e30f, 0, 0, 1e30f, 0, 0}}, filled("M0 0H1e10V1Z"), PopTransform{}}});
+    check(has(errors, "geometry_overflow", "/commands/1/path"), "Overflowing paths must be rejected");
+    check(renderer.submit({1, {8, 8}, 1}, {}).empty(), "A rejected path must not consume the frame");
+
+    std::string wild = "M0 0";
+    for (int i = 0; i < 3000; ++i) wild += "C1e6 -1e6 -1e6 1e6 0 0";
+    errors = renderer.submit({2, {8, 8}, 1}, {{filled(wild)}});
+    check(has(errors, "path_limit", "/commands/0/path"), "Excessive flattening must be rejected");
+
+    UiDrawList invalid{{DrawPath{VectorPath{{PathVerb::line}, {{0, 0}}}, PathFill{}, {}},
+                        DrawPath{{},
+                                 PathFill{{0, 0, 0, 2}, static_cast<FillRule>(7)},
+                                 PathStroke{{}, -1, StrokeCap::round, StrokeJoin::bevel, .5f}}}};
+    errors = validate(invalid);
+    check(has(errors, "invalid_path", "/commands/0/path/verbs") &&
+              has(errors, "out_of_range", "/commands/1/fill/color/a") &&
+              has(errors, "unknown_value", "/commands/1/fill/rule") &&
+              has(errors, "out_of_range", "/commands/1/stroke/width") &&
+              has(errors, "out_of_range", "/commands/1/stroke/miter_limit"),
+          "Draw list validation of paths differs");
+    check(!time_dependent(UiDrawList{{filled("M0 0H1V1Z")}}), "Paths are static");
+}
+
+struct Fixture {
+    std::unique_ptr<UiTree> tree;
+    std::vector<ResolvedStyle> styles;
+    PlaceholderTextShaper shaper;
+    LayoutResult layout;
+    explicit Fixture(std::string svg) {
+        UiDocument document;
+        UiNode icon;
+        icon.id = "icon";
+        icon.properties["vector_image"] = std::move(svg);
+        document.root.children.push_back(std::move(icon));
+        tree = take(UiTree::create(document));
+        styles.resize(tree->size());
+        styles[0].padding = {20, 0, 0, 10};
+        styles[0].align = Align::start;
+        styles[1].width = Dimension::points(52);
+        styles[1].height = Dimension::points(28);
+        styles[1].padding = {2, 2, 2, 2};
+        styles[1].color = {1, 0, 0, 1};
+    }
+    UiDrawList paint() {
+        layout = take(compute_layout({tree.get(), styles, {100, 80}, &shaper}));
+        auto list = take(build_paint_list({tree.get(), styles, &layout, &shaper}));
+        check(validate(list).empty(), "Paint produced an invalid draw list");
+        return list;
+    }
+};
+
+void paint_vector_images() {
+    Fixture f(R"svg(<svg viewBox="0 0 24 24"><path d="M2 2h20v20H2z" fill="currentColor"/></svg>)svg");
+    f.styles[1].opacity = .5f;
+    f.styles[1].background = {0, 0, 1, 1};
+    auto list = f.paint();
+    const auto at = std::find_if(list.commands.begin(), list.commands.end(),
+                                 [](const DrawCommand& c) { return std::holds_alternative<DrawPath>(c); });
+    check(at != list.commands.end() && at - list.commands.begin() >= 3, "The icon must paint a path");
+    const Rect content{{12, 22}, {48, 24}};
+    check(std::holds_alternative<DrawRect>(*(at - 3)) && *(at - 2) == DrawCommand{PushClip{content}} &&
+              *(at - 1) == DrawCommand{PushTransform{{1, 0, 0, 1, 24, 22}}} &&
+              std::get<DrawPath>(*at).fill == PathFill{{1, 0, 0, .5f}} && !std::get<DrawPath>(*at).stroke &&
+              *(at + 1) == DrawCommand{PopTransform{}} && *(at + 2) == DrawCommand{PopClip{}},
+          "The icon must fit its content box above the background with currentColor at the node's opacity");
+
+    Fixture grouped(R"svg(<svg viewBox="0 0 10 10"><g opacity=".5" transform="translate(1 0)">
+        <rect width="4" height="4" fill="#00f"/><rect x="2" width="4" height="4" fill="none" stroke="red"/></g>
+        <rect width="1" height="1" fill="none"/></svg>)svg");
+    list = grouped.paint();
+    const auto layer = std::find_if(list.commands.begin(), list.commands.end(),
+                                    [](const DrawCommand& c) { return std::holds_alternative<PushLayer>(c); });
+    check(layer != list.commands.end() && std::get<PushLayer>(*layer).opacity == .5f &&
+              *(layer + 1) == DrawCommand{PushTransform{{1, 0, 0, 1, 1, 0}}} &&
+              std::holds_alternative<DrawPath>(*(layer + 2)) && std::holds_alternative<PopTransform>(*(layer + 3)) &&
+              std::get<DrawPath>(*(layer + 5)).stroke->color == Color{1, 0, 0, 1} &&
+              std::holds_alternative<PopLayer>(*(layer + 7)) && std::holds_alternative<PopTransform>(*(layer + 8)),
+          "Group opacity must become a layer around the group's paths");
+
+    Fixture hidden(R"svg(<svg viewBox="0 0 10 10"><path d="M0 0h1v1z"/></svg>)svg");
+    hidden.styles[1].visibility = Visibility::hidden;
+    list = hidden.paint();
+    check(std::none_of(list.commands.begin(), list.commands.end(),
+                       [](const DrawCommand& c) { return std::holds_alternative<DrawPath>(c); }),
+          "Hidden boxes paint no icon");
+    Fixture transparent(R"svg(<svg viewBox="0 0 10 10"><path d="M0 0h1v1z" fill="currentColor"/></svg>)svg");
+    transparent.styles[1].color.a = 0;
+    list = transparent.paint();
+    check(std::none_of(list.commands.begin(), list.commands.end(),
+                       [](const DrawCommand& c) { return std::holds_alternative<PushClip>(c); }),
+          "An icon without visible paint emits nothing");
+
+    // The CPU renderer draws the painted icon.
+    Fixture drawn(R"svg(<svg viewBox="0 0 4 4"><path d="M0 0h4v4H0z" fill="currentColor"/></svg>)svg");
+    drawn.styles[1].width = Dimension::points(8);
+    drawn.styles[1].height = Dimension::points(8);
+    drawn.styles[1].padding = {};
+    list = drawn.paint();
+    CpuFrameCapture frames;
+    const auto image = capture(frames, list, {100, 80});
+    check(pixel(image, 10, 20) == std::array<std::uint8_t, 4>{255, 0, 0, 255} &&
+              pixel(image, 17, 27) == std::array<std::uint8_t, 4>{255, 0, 0, 255} && alpha(image, 18, 20) == 0,
+          "The CPU renderer must draw the icon in the Box");
+}
+
+void document_vocabulary() {
+    UiDocument document;
+    document.root.properties["vector_image"] = std::string("<svg><path d='M0 0h1'/></svg>");
+    check(has(validate(document), "invalid_svg", "/root/properties/vector_image"),
+          "Invalid SVG must be reported at the property");
+    document.root.properties["vector_image"] = std::string("<svg viewBox='0 0 1 1'><text/></svg>");
+    const auto errors = validate(document);
+    check(has(errors, "unsupported_svg", "/root/properties/vector_image") &&
+              errors[0].message.find("SVG byte 23") != std::string::npos,
+          "Unsupported SVG must be reported with its byte");
+    document.root.kind = NodeKind::text;
+    document.root.properties = {{"text", std::string("x")}, {"vector_image", std::string("<svg viewBox='0 0 1 1'/>")}};
+    check(!validate(document).empty(), "vector_image is Box-only");
+
+    const std::string json = R"svg({"version":1,"root":{"type":"Box","properties":{"vector_image":)svg"
+                             R"svg("<svg viewBox=\"0 0 1 1\"><path d=\"M0 0h1v1z\"/></svg>"}}})svg";
+    const auto loaded = take(load_document(json));
+    const auto saved = take(save_document(loaded));
+    check(take(load_document(saved)) == loaded && saved.find("vector_image") != std::string::npos,
+          "vector_image must round trip through JSON v1");
+}
+
+} // namespace
+
+int main() {
+    try {
+        path_data();
+        svg_images();
+        image_transform();
+        cpu_fills();
+        cpu_strokes();
+        cpu_rejection();
+        paint_vector_images();
+        document_vocabulary();
+        std::cout << "Vector path parsing, SVG icons, CPU coverage and paint checks passed.\n";
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

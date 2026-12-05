@@ -1,4 +1,5 @@
 #include <kumihimo/ui/document.hpp>
+#include <kumihimo/style/vector_image.hpp>
 #include <kumihimo/ui/property_metadata.hpp>
 #include "json_detail.hpp"
 #include "../detail/collection.hpp"
@@ -386,6 +387,16 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
                 error("external_texture_fit", path + "/properties/external_texture_fit",
                       "Choose fill, contain or cover.");
         }
+        if (const auto found = node.properties.find(property_names::vector_image); found != node.properties.end())
+            if (const auto* svg = std::get_if<std::string>(&found->second)) {
+                // The SVG is a string value: its own byte offsets go into the message.
+                const auto parsed = parse_svg_image(*svg);
+                for (const auto& diagnostic : parsed.diagnostics)
+                    error(diagnostic.code, path + "/properties/vector_image",
+                          diagnostic.message + (diagnostic.byte_offset
+                                                    ? " (SVG byte " + std::to_string(*diagnostic.byte_offset) + ")"
+                                                    : std::string()));
+            }
         if (node.properties.contains(property_names::collection_role) && !detail::collection_owner_role(role) &&
             !detail::collection_item(role) && role != "toolbar" && role != "combobox" && role != "group" &&
             role != "color_picker" && role != "menu_bar" && role != "status_bar" && role != "breadcrumb" &&

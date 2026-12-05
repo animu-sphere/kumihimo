@@ -43,6 +43,7 @@ inline constexpr std::string_view external_texture_fit = "external_texture_fit";
 inline constexpr std::string_view progress_bar = "progress_bar";
 inline constexpr std::string_view progress_value = "progress_value";
 inline constexpr std::string_view live_region = "live_region";
+inline constexpr std::string_view vector_image = "vector_image";
 } // namespace property_names
 
 // Mirrors the `Property` alternatives; no coercion between types.

@@ -111,7 +111,8 @@ void capture_joins_one_generation() {
         {"selected", std::nullopt, false},
         {"separator", kumihimo::Property{false}, false},
         {"toggle_role", std::nullopt, false},
-        {"tree_parent", std::nullopt, false}};
+        {"tree_parent", std::nullopt, false},
+        {"vector_image", std::nullopt, false}};
     check(start.properties == box_properties, "Box properties follow descriptors with absence values");
     check(elements[1].properties.size() == 6 && elements[1].properties[5].name == "text" &&
               elements[1].properties[5].authored,

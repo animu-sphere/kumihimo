@@ -1,4 +1,5 @@
 #include <kumihimo/render/paint.hpp>
+#include <kumihimo/style/vector_image.hpp>
 #include <kumihimo/ui/property_metadata.hpp>
 #include "../detail/checks.hpp"
 #include "../detail/layout_snapshot.hpp"
@@ -7,6 +8,7 @@
 #include "paint_presence.hpp"
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <utility>
@@ -22,6 +24,57 @@ bool has_error(const std::vector<Diagnostic>& diagnostics) {
 Color faded(Color color, float opacity) {
     color.a *= opacity;
     return color;
+}
+
+// Commands of a vector image fitted into `viewport` and clipped to it, painting currentColor with `current` and
+// fading every paint by `opacity`. Returns the deepest group nesting it emits; nothing when no paint is visible.
+std::size_t append_vector_image(const VectorImage& image, Rect viewport, Color current, float opacity,
+                                std::vector<DrawCommand>& out) {
+    const auto mapping = vector_image_transform(image, viewport);
+    if (!mapping) return 0;
+    std::vector<DrawCommand> commands{PushClip{viewport}, PushTransform{*mapping}};
+    std::size_t depth = 0, deepest = 0;
+    bool painted = false;
+    const auto resolve = [&](const VectorPaint& paint) {
+        auto color = paint.color.value_or(current);
+        color.a *= paint.opacity * opacity;
+        return color;
+    };
+    for (const auto& element : image.elements) {
+        if (const auto* group = std::get_if<VectorGroup>(&element)) {
+            commands.push_back(PushLayer{group->opacity});
+            deepest = std::max(deepest, ++depth);
+        } else if (std::holds_alternative<VectorGroupEnd>(element)) {
+            --depth;
+            // A group whose shapes are all transparent emits nothing.
+            if (std::holds_alternative<PushLayer>(commands.back()))
+                commands.pop_back();
+            else
+                commands.push_back(PopLayer{});
+        } else {
+            const auto& shape = std::get<VectorShape>(element);
+            DrawPath path{shape.path};
+            if (shape.fill)
+                if (const auto color = resolve(*shape.fill); color.a > 0) path.fill = PathFill{color, shape.fill_rule};
+            if (shape.stroke && shape.stroke_width > 0)
+                if (const auto color = resolve(*shape.stroke); color.a > 0)
+                    path.stroke =
+                        PathStroke{color, shape.stroke_width, shape.stroke_cap, shape.stroke_join, shape.miter_limit};
+            const auto& t = shape.transform;
+            // A singular transform renders the element invisible, as in SVG.
+            if ((!path.fill && !path.stroke) || double(t.a) * t.d - double(t.b) * t.c == 0) continue;
+            const bool transformed = t != Affine2D{};
+            if (transformed) commands.push_back(PushTransform{t});
+            commands.push_back(std::move(path));
+            if (transformed) commands.push_back(PopTransform{});
+            painted = true;
+        }
+    }
+    if (!painted) return 0;
+    commands.push_back(PopTransform{});
+    commands.push_back(PopClip{});
+    out.insert(out.end(), std::make_move_iterator(commands.begin()), std::make_move_iterator(commands.end()));
+    return deepest;
 }
 
 bool has_border(const Edges& edges) { return edges.top > 0 || edges.right > 0 || edges.bottom > 0 || edges.left > 0; }
@@ -302,6 +355,25 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                 if (const auto placed = place_external_texture(box.content_box(), external_texture_fit(node), *binding))
                     commands.commands.push_back(
                         DrawImage{placed->destination, binding->image, placed->source, Color{1, 1, 1, opacity}});
+        }
+        if (const auto svg = node.properties.find(property_names::vector_image);
+            svg != node.properties.end() && opacity > 0) {
+            const auto at = "/nodes/" + std::to_string(box.node.index) + "/vector_image";
+            const auto image = parse_svg_image(std::get<std::string>(svg->second));
+            for (auto diagnostic : image.diagnostics) {
+                diagnostic.path = at;
+                diagnostics.push_back(std::move(diagnostic));
+            }
+            if (image) {
+                std::vector<DrawCommand> vector;
+                const auto groups = append_vector_image(*image.value, box.content_box(), style.color, opacity, vector);
+                if (frames.size() - 1 + groups > max_draw_layer_depth)
+                    diagnostics.push_back(
+                        {"layer_limit", Severity::error, at, "Layer nesting exceeds the limit (8).", {}});
+                else
+                    commands.commands.insert(commands.commands.end(), std::make_move_iterator(vector.begin()),
+                                             std::make_move_iterator(vector.end()));
+            }
         }
         if (style.box_shadow && style.box_shadow->inset && style.box_shadow->color.a > 0) {
             const auto& shadow = *style.box_shadow;

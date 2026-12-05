@@ -306,7 +306,7 @@ struct Loader {
         if (const auto* k = c.object(kinds, p + "/kinds",
                                      {"rect", "border", "image", "glyph_run", "push_clip", "pop_clip", "push_transform",
                                       "pop_transform", "shadow", "stroke"},
-                                     {"push_layer", "pop_layer"})) {
+                                     {"push_layer", "pop_layer", "path"})) {
             std::uint64_t sum = 0;
             bool complete = true;
             for (const auto kind : paint_kinds) {
@@ -318,6 +318,7 @@ struct Loader {
                                                           : std::optional<std::uint64_t>{0};
             sum += pushes.value_or(0);
             if (k->contains("pop_layer")) sum += c.integer(at(k, "pop_layer"), p + "/kinds/pop_layer").value_or(0);
+            if (k->contains("path")) sum += c.integer(at(k, "path"), p + "/kinds/path").value_or(0);
             if (o->contains("backdrop_blurs"))
                 if (const auto count = c.integer(at(o, "backdrop_blurs"), p + "/backdrop_blurs");
                     count && pushes && (*count == 0 || *count > *pushes))
