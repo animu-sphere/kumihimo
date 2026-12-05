@@ -113,15 +113,10 @@ See [text](../architecture/text.md), [localization](#later--localization-and-int
 
 ## Unscheduled — Look and visual rendering
 
-Improve ordinary screens and enable distinctive GPU visuals through the [Look proposal](../proposals/look.md):
+Improve ordinary screens and enable distinctive GPU visuals through the [Look proposal](../proposals/look.md), whose [slices](../proposals/look.md#candidate-implementation-slices) list the remaining shapes, paints, effects and composition. Candidates outside those slices:
 
-- Visual basics beyond gradients, distance-based outer/inset shadows and smooth solid/dashed outlines: blurred shadows, additional stroke caps/joins and text-decoration improvements.
-- Additional built-in shapes, ellipse strokes and local glow beyond rectangle/ellipse fills.
 - Verify that a [shader parameter manifest](../architecture/rendering.md#implemented-shader-parameter-reflection) belongs to its compiled artifact.
 - [Shader hot reload](../architecture/rendering.md#implemented-shader-hot-reload) beyond the Win32 menu host: replacing a shader while earlier frames are in flight instead of idling the device, a reusable host helper and other hosts.
-- Procedural fills beyond fill-v1 and [fill-texture-v1](../architecture/rendering.md#implemented-texture-enabled-procedural-fills): per-parameter theme tokens, an Inspector or other CPU-hosted consumer, mipmapped or integer texel sampling, and multipass profiles with their own validation and resource bounds.
-- Custom shapes beyond sdf-v1 and [shaped fills](../architecture/rendering.md#implemented-shaped-fills): pairing a shape with a fill at runtime without a build-time pair artifact, distance-based smoothing and shape-aware input from separately supplied CPU geometry.
-- Future [offscreen layer](../architecture/rendering.md#implemented-offscreen-layers) effects include blend modes, masks and shape clips, and foreground filters. Consider author-defined layer bounds, a pixel budget and retained layer caching when a visual outcome needs them.
 - A representative screen that grows with the features rather than a demo or snapshot catalog per effect.
 
 This is a suggested progression, not fixed ordering or permanent shader/API limits. Promote useful slices without requiring the whole direction or expanding the v0.7.0 completion gate. Contracts: [rendering](../architecture/rendering.md), [animation](../proposals/animation.md); checks: [Look verification](../guides/testing.md#look-and-effect-verification).

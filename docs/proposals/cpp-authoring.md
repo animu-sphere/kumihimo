@@ -1,12 +1,10 @@
 # C++ authoring and widget composition
 
-> Proposed design, not yet implemented. Active scope is in [current work](../roadmap/current.md).
+> Partly implemented: the bounded form vocabulary, session state and lowering are [Implemented C++ form authoring](../architecture/ui-model.md#implemented-c-form-authoring), and each widget's scope is in the [support matrix](../reference/support-matrix.md#widgets-and-authoring). The broader surface below is proposed. Active scope is in [current work](../roadmap/current.md).
 
 ## Proposed public authoring surface
 
 Ordinary application authors construct UI through a small typed C++ surface and a component/widget library. The surface should minimize boilerplate, support ordinary C++ composition and predictable ownership, and lower into the [common representation](../architecture/ui-model.md#common-representation). It must not introduce an execution, reconciliation or styling model of its own.
-
-The source-backed form vocabulary, session state/lifetime and lowering rules are owned by [Implemented C++ form authoring](../architecture/ui-model.md#implemented-c-form-authoring). The broader mechanisms and syntax below are Proposed, independent of that bounded contract.
 
 Illustrative syntax, not a public API contract:
 

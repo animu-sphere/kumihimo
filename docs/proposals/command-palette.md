@@ -4,7 +4,7 @@
 
 ## Proposed command palette
 
-The command palette is the reference consumer of the registry and is composed from ordinary components, list virtualization, and text input; it is not a special runtime case. It provides fuzzy search over labels, categories, and descriptions; category grouping; shortcut display; recently used commands and command history; disabled reasons; and argument prompts generated from the argument schema. Search ranking and history storage are application- or library-owned policies. A [graph editor's](../integrations/graph-editor.md#proposed-interaction-and-editing) node-creation search can reuse the same component with a filtered command set.
+The [implemented palette](../architecture/commands.md#implemented-command-palette) composes ordinary components and ranks declared commands. Still proposed: argument prompts generated from the argument schema, recently used commands and command history, and reuse with a filtered command set, such as a [graph editor's](../integrations/graph-editor.md#proposed-interaction-and-editing) node-creation search. Search ranking and history storage stay application- or library-owned policies.
 
 ## Promotion criteria
 
