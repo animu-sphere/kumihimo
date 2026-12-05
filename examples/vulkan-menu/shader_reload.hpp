@@ -1,7 +1,8 @@
 #pragma once
 
-// Development-only shader hot reload for the menu host: file observations and the shader build it starts. Reading
-// artifacts, checking candidates and registering them stay in the host, which decides when a frame may change.
+// Development-only hot reload for the menu host: file observations and the shader build it starts. Reading shader
+// artifacts and the UI document, checking candidates and publishing them stay in the host, which decides when a
+// frame may change.
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -103,12 +104,13 @@ private:
     Settling settling_;
 };
 
-// Files with the given extensions directly inside each directory, including ones added or removed later.
+// Files whose names end with one of the given suffixes, such as ".slang" or ".editor.json", directly inside each
+// directory, including ones added or removed later.
 class DirectoryWatch {
 public:
-    DirectoryWatch(std::vector<std::filesystem::path> directories, std::vector<std::string> extensions,
+    DirectoryWatch(std::vector<std::filesystem::path> directories, std::vector<std::string> suffixes,
                    Clock::duration settle)
-        : directories_(std::move(directories)), extensions_(std::move(extensions)), settling_(settle) {
+        : directories_(std::move(directories)), suffixes_(std::move(suffixes)), settling_(settle) {
         settling_.reset(stamps());
     }
     bool settled(Clock::time_point now) { return settling_.settled(stamps(), now); }
@@ -120,15 +122,16 @@ private:
             std::error_code error;
             for (std::filesystem::directory_iterator it(directory, error), end; !error && it != end;
                  it.increment(error)) {
-                const auto extension = it->path().extension().string();
-                if (std::find(extensions_.begin(), extensions_.end(), extension) != extensions_.end())
+                const auto name = it->path().filename().string();
+                if (std::any_of(suffixes_.begin(), suffixes_.end(),
+                                [&](const std::string& suffix) { return name.ends_with(suffix); }))
                     result.emplace(it->path(), stamp(it->path()));
             }
         }
         return result;
     }
     std::vector<std::filesystem::path> directories_;
-    std::vector<std::string> extensions_;
+    std::vector<std::string> suffixes_;
     Settling settling_;
 };
 

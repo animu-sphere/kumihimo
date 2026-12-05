@@ -254,5 +254,9 @@ if(WIN32 AND KUMIHIMO_BUILD_EXAMPLES)
         kumihimo_add_check(vulkan_menu_hot_reload kumihimo_vulkan_menu native vulkan
             --hot-reload-smoke "${CMAKE_CURRENT_BINARY_DIR}/hot-reload-$<CONFIG>")
         set_tests_properties(vulkan_menu_hot_reload PROPERTIES RESOURCE_LOCK native_menu)
+        # Edits a copy of the menu's UI document while it runs.
+        kumihimo_add_check(vulkan_menu_ui_reload kumihimo_vulkan_menu native vulkan
+            --ui-reload-smoke "${CMAKE_CURRENT_BINARY_DIR}/ui-reload-$<CONFIG>")
+        set_tests_properties(vulkan_menu_ui_reload PROPERTIES RESOURCE_LOCK native_menu)
     endif()
 endif()
