@@ -11,6 +11,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <windowsx.h>
+#include <wtsapi32.h>
 #include <Xinput.h>
 #define VK_USE_PLATFORM_WIN32_KHR
 #include <kumihimo/vulkan/renderer.hpp>
@@ -26,6 +27,7 @@
 #include <kumihimo/ui/serialization.hpp>
 #include "gamepad.hpp"
 #include "directinput.hpp"
+#include "window_visibility.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -52,8 +54,10 @@ constexpr std::uint32_t frames_in_flight = 2;
 constexpr std::uint32_t atlas_pages_per_slot = 16;
 constexpr kumihimo::PointerId mouse{1};
 constexpr float base_dpi = 96;
-constexpr UINT_PTR restore_timer = 2; // Smoke-only: restores the window after its minimized interval.
-constexpr float wheel_step = 40;      // Logical units per WHEEL_DELTA; partial deltas scroll proportionally.
+constexpr UINT_PTR restore_timer = 2; // Smoke-only: shows the window again after a hidden interval.
+// How often a shown window checks whether it became cloaked or covered, and a hidden one whether it no longer is.
+constexpr std::chrono::milliseconds visibility_poll{100};
+constexpr float wheel_step = 40; // Logical units per WHEEL_DELTA; partial deltas scroll proportionally.
 constexpr const char* menu_json = R"({"version":1,"root":{"type":"Box","id":"screen","children":[
 {"type":"Box","id":"panel","children":[
 {"type":"Text","id":"title","properties":{"text":"Kumihimo"}},
@@ -643,6 +647,14 @@ struct App {
     HWND window = nullptr;
     float scale = 1;
     bool minimized = false, resizing = false, swapchain_dirty = true, quit = false;
+    // Visibility: nothing is presented and the clock pauses while the window is hidden. It starts hidden until shown.
+    bool shown = false, hidden = true;
+    bool obscured = false;    // Cloaked, or covered by other windows or off every monitor; polled.
+    bool locked = false;      // The session is locked (WM_WTSSESSION_CHANGE).
+    bool display_off = false; // The session's display is off (WM_POWERBROADCAST).
+    std::chrono::steady_clock::time_point next_visibility_poll{};
+    bool session_notifications = false;
+    HPOWERNOTIFY display_notifications = nullptr;
     bool exposed = true; // The presented image needs a frame even if paint is unchanged.
     AnimationClock clock;
     std::optional<ClockRecording> clock_recording;
@@ -709,8 +721,10 @@ struct App {
     std::optional<float> captured_aurora_time;    // Shader time of the previous verified capture.
     std::optional<float> captured_blob_amplitude; // Badge rim amplitude of the previous verified capture.
     std::optional<float> captured_mosaic_time;    // Emblem glint time of the previous verified capture.
-    std::uint64_t hidden_from = 0;                // Presentations when the smoke minimized the window.
-    std::chrono::microseconds hidden_clock{};     // Animation clock when the smoke minimized the window.
+    std::uint64_t hidden_from = 0;                // Presentations when the smoke hid the window.
+    std::chrono::microseconds hidden_clock{};     // Animation clock when the smoke hid the window.
+    enum class Hiding : std::uint8_t { minimize, cover, cloak, session } hiding = Hiding::minimize;
+    HWND cover = nullptr; // Smoke-only topmost window over the client area.
 
     void fail(std::string message) {
         if (failure.empty()) failure = std::move(message);
@@ -1221,7 +1235,8 @@ struct App {
                                capabilities.maxImageExtent.height)};
         }
         if (!size.width || !size.height) {
-            hide(true);
+            minimized = true; // A zero extent shows nothing, as minimizing does; the next WM_SIZE ends it.
+            update_visibility();
             return;
         }
         destroy_images();
@@ -1338,24 +1353,41 @@ struct App {
 
     // ---- Frame scheduling ----------------------------------------------------------------
     std::chrono::microseconds clock_source() const { return smoke ? smoke_clock : now(); }
-    // A minimized window shows nothing: its clock pauses and motion requests no frames.
-    void hide(bool hidden) {
-        if (hidden == minimized) return;
-        if (hidden)
+    // A hidden window shows nothing: before it is first shown and while it is minimized, cloaked, covered by
+    // other windows, on a locked session or on a display that is off. Its clock pauses and nothing is presented;
+    // when it shows again the clock resumes where it paused and one frame replaces the stale image.
+    void update_visibility() {
+        const bool now_hidden = !shown || minimized || obscured || locked || display_off;
+        if (now_hidden == hidden) return;
+        if (now_hidden)
             clock.pause(clock_source());
         else
             clock.resume(clock_source());
-        minimized = hidden;
+        hidden = now_hidden;
+        if (!hidden) exposed = true;
     }
-    // Motion needs frames only while shown and while the backend executes a moving fill or shape; the
-    // declared static fallbacks of unregistered shaders would present identical frames.
+    // Cloaking and covering send this window no message, so they are polled: at most every visibility_poll
+    // unless forced.
+    void poll_visibility(bool force = false) {
+        const auto now = std::chrono::steady_clock::now();
+        if (!force && now < next_visibility_poll) return;
+        next_visibility_poll = now + visibility_poll;
+        obscured = shown && !minimized && (window_visibility::cloaked(window) || window_visibility::covered(window));
+        update_visibility();
+    }
+    // Whether showing again needs a poll; minimizing, locking and the display end with a message.
+    bool polled_hidden() const { return hidden && obscured && !minimized && !locked && !display_off; }
+    // Motion needs frames only while shown, while the backend executes a moving fill or shape (the declared
+    // static fallbacks of unregistered shaders would present identical frames) and while that motion reaches
+    // the viewport.
     bool moving() const {
-        return !minimized && (aurora_registered || blob_registered || mosaic_registered || badge_registered) &&
-               kumihimo::time_dependent(menu.paint);
+        return !hidden && (aurora_registered || blob_registered || mosaic_registered || badge_registered) &&
+               kumihimo::time_dependent(menu.paint, {{0, 0}, menu.viewport});
     }
     // Presents a frame only for visible change: motion, new paint, a new swapchain or exposure.
     // Returns whether one was presented; otherwise the caller waits for messages.
     bool frame() {
+        if (hidden) return false;
         if (moving()) menu.advance(clock.elapsed(clock_source()));
         if (!menu.changed && !exposed && !swapchain_dirty && !capture_next) return false;
         const auto before = presented;
@@ -1365,7 +1397,7 @@ struct App {
 
     // ---- Frame ---------------------------------------------------------------------------
     void render() {
-        if (minimized || quit || !device) return;
+        if (hidden || quit || !device) return;
         if (swapchain_dirty) {
             recreate_swapchain();
             if (swapchain_dirty || minimized) return;
@@ -2280,10 +2312,23 @@ struct App {
                 break;
             case WM_SIZE:
                 // Update point: swapchain, scale and layout change together before later input maps.
-                hide(wparam == SIZE_MINIMIZED);
+                minimized = wparam == SIZE_MINIMIZED;
+                poll_visibility(true);
                 swapchain_dirty = true;
                 if (!minimized && device) recreate_swapchain();
                 return 0;
+            case WM_WTSSESSION_CHANGE:
+                if (wparam == WTS_SESSION_LOCK || wparam == WTS_SESSION_UNLOCK) {
+                    locked = wparam == WTS_SESSION_LOCK;
+                    poll_visibility(true);
+                }
+                return 0;
+            case WM_POWERBROADCAST:
+                if (window_visibility::display_change(wparam, lparam, display_off)) {
+                    poll_visibility(true);
+                    return TRUE;
+                }
+                break;
             case WM_ENTERSIZEMOVE:
                 resizing = true;
                 return 0;
@@ -2585,23 +2630,27 @@ struct App {
                 break;
             case 24:
                 expect(list().scroll->offset.y == wheeled_from - wheel_step / 4, "Wheel outside the list scrolled it");
-                // Minimize: presentation stops and the clock pauses across a scripted 10 s hidden interval.
-                hidden_from = presented;
-                hidden_clock = clock.elapsed(clock_source());
-                ShowWindow(window, SW_MINIMIZE);
-                expect(minimized && !moving(), "Minimizing did not stop motion frames");
-                smoke_clock += std::chrono::seconds(10);
-                SetTimer(window, restore_timer, 250, nullptr);
+                // Each hidden interval stops presentation and pauses the clock across a scripted 10 s.
+                hide(Hiding::minimize);
                 break;
             case 25:
-                expect(!minimized && presented > hidden_from, "Restored menu did not resume presenting");
-                expect(menu.animation_time > hidden_clock &&
-                           menu.animation_time - hidden_clock < std::chrono::seconds(1),
-                       "Motion did not resume where it paused");
-                capture_next = true;
+                expect_resumed("Restored");
+                hide(Hiding::cover);
                 break;
             case 26:
-                expect(captures == 6, "Restored presentation was not captured");
+                expect_resumed("Uncovered");
+                hide(Hiding::cloak);
+                break;
+            case 27:
+                expect_resumed("Uncloaked");
+                hide(Hiding::session);
+                break;
+            case 28:
+                expect_resumed("Unlocked");
+                capture_next = true;
+                break;
+            case 29:
+                expect(captures == 6, "Shown presentation was not captured");
                 click("quit");
                 break;
             default:
@@ -2611,13 +2660,110 @@ struct App {
         step_ready = presented + 2;
         smoke_clock += std::chrono::seconds(1); // Visible motion between scripted captures.
     }
-    // Smoke restore after the minimized interval: nothing presented and the clock did not advance.
+    static const char* hiding_name(Hiding kind) {
+        switch (kind) {
+            case Hiding::minimize:
+                return "minimized";
+            case Hiding::cover:
+                return "covered";
+            case Hiding::cloak:
+                return "cloaked";
+            case Hiding::session:
+                return "locked with the display off";
+        }
+        return "hidden";
+    }
+    void session_message(UINT message, WPARAM type, DWORD display = 1) {
+        if (message == WM_WTSSESSION_CHANGE) {
+            SendMessageW(window, message, type, 0);
+            return;
+        }
+        // POWERBROADCAST_SETTING ends in a one-byte array; the display state needs four.
+        alignas(POWERBROADCAST_SETTING) unsigned char bytes[sizeof(POWERBROADCAST_SETTING) + sizeof(DWORD)]{};
+        auto* setting = reinterpret_cast<POWERBROADCAST_SETTING*>(bytes);
+        setting->PowerSetting = window_visibility::session_display_status;
+        setting->DataLength = sizeof(DWORD);
+        std::memcpy(setting->Data, &display, sizeof(display));
+        SendMessageW(window, WM_POWERBROADCAST, PBT_POWERSETTINGCHANGE, reinterpret_cast<LPARAM>(setting));
+    }
+    // Smoke: hides the window one way, checks that motion stops at once, and schedules restore().
+    void hide(Hiding kind) {
+        hiding = kind;
+        hidden_from = presented;
+        hidden_clock = clock.elapsed(clock_source());
+        switch (kind) {
+            case Hiding::minimize:
+                ShowWindow(window, SW_MINIMIZE);
+                break;
+            case Hiding::cover: {
+                // A topmost opaque popup over the whole client area, above the smoke's own topmost window.
+                WNDCLASSEXW type{sizeof(type)};
+                type.lpfnWndProc = DefWindowProcW;
+                type.hInstance = GetModuleHandleW(nullptr);
+                type.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+                type.lpszClassName = L"KumihimoVulkanMenuCover";
+                RegisterClassExW(&type); // Fails harmlessly if already registered.
+                RECT client{};
+                GetClientRect(window, &client);
+                MapWindowPoints(window, nullptr, reinterpret_cast<POINT*>(&client), 2);
+                InflateRect(&client, 8, 8);
+                cover = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, type.lpszClassName, L"",
+                                        WS_POPUP, client.left, client.top, client.right - client.left,
+                                        client.bottom - client.top, nullptr, nullptr, type.hInstance, nullptr);
+                expect(cover != nullptr, "Cannot create the cover window");
+                ShowWindow(cover, SW_SHOWNOACTIVATE);
+                SetWindowPos(cover, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                break;
+            }
+            case Hiding::cloak: {
+                const BOOL on = TRUE;
+                expect(SUCCEEDED(DwmSetWindowAttribute(window, DWMWA_CLOAK, &on, sizeof(on))),
+                       "Cannot cloak the menu window");
+                break;
+            }
+            case Hiding::session:
+                session_message(WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK);
+                session_message(WM_POWERBROADCAST, 0, 0);
+                break;
+        }
+        poll_visibility(true);
+        expect(hidden && !moving(), (std::string("A ") + hiding_name(kind) + " window still requested frames").c_str());
+        smoke_clock += std::chrono::seconds(10);
+        SetTimer(window, restore_timer, 250, nullptr);
+    }
+    // Smoke: after a hidden interval nothing was presented and the clock did not advance; then shows the window.
     void restore() {
         KillTimer(window, restore_timer);
-        expect(minimized && presented == hidden_from, "Frames were presented while minimized");
-        expect(clock.elapsed(clock_source()) == hidden_clock, "The animation clock advanced while minimized");
-        ShowWindow(window, SW_RESTORE);
-        expect(!minimized, "Restoring did not show the menu");
+        const std::string name = hiding_name(hiding);
+        expect(hidden && presented == hidden_from, ("Frames were presented while " + name).c_str());
+        expect(clock.elapsed(clock_source()) == hidden_clock, ("The animation clock advanced while " + name).c_str());
+        switch (hiding) {
+            case Hiding::minimize:
+                ShowWindow(window, SW_RESTORE);
+                break;
+            case Hiding::cover:
+                DestroyWindow(cover);
+                cover = nullptr;
+                break;
+            case Hiding::cloak: {
+                const BOOL off = FALSE;
+                DwmSetWindowAttribute(window, DWMWA_CLOAK, &off, sizeof(off));
+                break;
+            }
+            case Hiding::session:
+                session_message(WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK);
+                expect(hidden, "Unlocking showed the menu while the display was off");
+                session_message(WM_POWERBROADCAST, 0, 1);
+                break;
+        }
+        poll_visibility(true);
+        expect(!hidden, ("The menu stayed hidden after it was no longer " + name).c_str());
+    }
+    // Smoke: presentation resumed after a hidden interval and motion continued where it paused.
+    void expect_resumed(const char* state) {
+        expect(!hidden && presented > hidden_from, (std::string(state) + " menu did not resume presenting").c_str());
+        expect(menu.animation_time > hidden_clock && menu.animation_time - hidden_clock < std::chrono::seconds(1),
+               (std::string(state) + " motion did not resume where it paused").c_str());
     }
 };
 
@@ -2689,13 +2835,19 @@ int wmain(int argc, wchar_t** argv) {
         SetWindowPos(app.window, nullptr, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER);
         app.initialize_vulkan();
         ShowWindow(app.window, SW_SHOWNORMAL);
-        app.clock.resume(app.clock_source()); // Host time 0 is the first shown frame.
+        // Other windows cannot hide the smoke's window; its own cover window still can.
+        if (app.smoke) SetWindowPos(app.window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        app.session_notifications = WTSRegisterSessionNotification(app.window, NOTIFY_FOR_THIS_SESSION) != FALSE;
+        app.display_notifications = RegisterPowerSettingNotification(
+            app.window, &window_visibility::session_display_status, DEVICE_NOTIFY_WINDOW_HANDLE);
+        app.shown = true;
+        app.poll_visibility(true); // Host time 0 is the first shown frame.
         if (app.smoke) {
             app.check_gamepad_mapping();
             app.capture_next = true;
             SetTimer(app.window, 1, 30'000, nullptr);
         } else if (app.aurora_registered)
-            std::cout << "Aurora backdrop follows the host clock; minimizing pauses it and its frames.\n";
+            std::cout << "Aurora backdrop follows the host clock; hiding the window pauses it and its frames.\n";
         while (!app.quit) {
             MSG msg;
             while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -2704,8 +2856,12 @@ int wmain(int argc, wchar_t** argv) {
                 DispatchMessageW(&msg);
             }
             if (app.quit) break;
-            if (app.minimized) {
-                WaitMessage();
+            app.poll_visibility();
+            if (app.hidden) {
+                // Minimizing, locking and the display report their end with a message; cloaking and covering
+                // are polled.
+                MsgWaitForMultipleObjectsEx(0, nullptr, app.polled_hidden() ? DWORD(visibility_poll.count()) : INFINITE,
+                                            QS_ALLINPUT, MWMO_INPUTAVAILABLE);
                 continue;
             }
             if (app.smoke) app.smoke_clock += std::chrono::microseconds(16'667);
@@ -2720,9 +2876,12 @@ int wmain(int argc, wchar_t** argv) {
     }
     const auto frames = app.last_frame;
     app.shutdown_vulkan();
+    if (app.cover) DestroyWindow(app.cover);
+    if (app.display_notifications) UnregisterPowerSettingNotification(app.display_notifications);
+    if (app.session_notifications && app.window) WTSUnRegisterSessionNotification(app.window);
     if (app.window) DestroyWindow(app.window);
     if (app.smoke) {
-        if (app.failure.empty() && app.step != 27)
+        if (app.failure.empty() && app.step != 30)
             app.fail("Smoke sequence ended early at step " + std::to_string(app.step));
         if (app.actions != std::vector<std::string>{"start-game", "start-game", "show-credits", "start-game",
                                                     "show-credits", "show-credits", "quit-game"})

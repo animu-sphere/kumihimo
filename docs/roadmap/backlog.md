@@ -72,7 +72,7 @@ Select an identified bottleneck from representative application traces:
 - [Incremental evaluation](../proposals/incremental-evaluation.md), stage dirtiness, text caches, virtualization and paint reuse.
 - Retained display items, partial uploads, batching and allocation reduction.
 - Bounded reactive observations and update-cause traces.
-- Host-clock animation, priority queues, visibility-aware work or parallel preparation where measurements justify them.
+- Host-clock animation, priority queues, visibility-aware transition and preparation work beyond [shader motion frame requests](../architecture/rendering.md#implemented-visibility-aware-frame-requests), or parallel preparation where measurements justify them.
 
 Compare against full-tree/scalar references and report workload, conditions and timing noise under [testing](../guides/testing.md#image-regression-and-performance).
 

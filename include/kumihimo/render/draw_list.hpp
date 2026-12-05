@@ -154,5 +154,14 @@ std::vector<Diagnostic> validate(const UiDrawList&);
 // or parameter animation. A static list needs a frame only after it changes.
 // This reports the request, not execution: a backend drawing the static fallback needs no motion frames.
 bool time_dependent(const UiDrawList&);
+// Like time_dependent(list), but only for motion that can reach `visible`, a rectangle in root logical coordinates,
+// normally the viewport. A moving command counts when its bounds meet `visible` after the clips and transforms
+// in effect. Its bounds include custom-shape stroke and glow and one logical unit of antialiasing. A moving command
+// inside a layer whose accumulated opacity is zero does not count. A clipped, scrolled-out or offscreen command
+// requests no frames, so a host can stop presenting while only such commands move. A backdrop blur can sample a
+// moving command that lies outside `visible`. When the blur's mask meets `visible`, the list counts as
+// time-dependent. Clips and masks are compared as axis-aligned bounds of their transformed rectangles.
+// An empty `visible` sees nothing.
+bool time_dependent(const UiDrawList&, Rect visible);
 
 } // namespace kumihimo

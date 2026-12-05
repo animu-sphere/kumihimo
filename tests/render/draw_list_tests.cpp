@@ -132,6 +132,76 @@ void invalid_lists() {
     check(!kumihimo::time_dependent(morphing), "Static custom shapes must not request motion frames");
     std::get<kumihimo::DrawRect>(morphing.commands[0]).custom_shape->time_rate = -.5f;
     check(kumihimo::time_dependent(morphing), "A moving custom shape must request motion frames");
+    {
+        using namespace kumihimo;
+        const Rect view{{0, 0}, {100, 80}};
+        DrawRect wave{{{10, 10}, {20, 20}}, {1, 1, 1, 1}};
+        wave.procedural = ProceduralFill{"example.wave", {}, 0, 1, 1};
+        const auto at = [&](Point origin) {
+            auto moved = wave;
+            moved.rect.origin = origin;
+            return moved;
+        };
+        check(time_dependent(UiDrawList{{wave}}, view) && !time_dependent(UiDrawList{{DrawRect{}}}, view) &&
+                  !time_dependent(UiDrawList{{wave}}, Rect{{0, 0}, {0, 80}}),
+              "Visible motion requests frames; static lists and empty views do not");
+        check(!time_dependent(UiDrawList{{at({150, 10})}}, view) &&
+                  !time_dependent(UiDrawList{{at({10, -40})}}, view) &&
+                  time_dependent(UiDrawList{{at({100.5f, 10})}}, view),
+              "Offscreen motion requests no frames; the antialiased fringe at an edge still does");
+        // A scroll view's clip hides a moving row scrolled below it, but not one partly inside.
+        const UiDrawList scrolled{{PushClip{{{0, 0}, {100, 40}}}, at({10, 60}), PopClip{}}};
+        const UiDrawList partly{{PushClip{{{0, 0}, {100, 40}}}, at({10, 30}), PopClip{}}};
+        check(!time_dependent(scrolled, view) && time_dependent(scrolled) && time_dependent(partly, view),
+              "Motion clipped away requests no frames, motion partly inside its clip does");
+        check(!time_dependent(UiDrawList{{PushClip{{{0, 0}, {100, 40}}}, PushClip{{{50, 0}, {50, 40}}}, wave, PopClip{},
+                                          PopClip{}}},
+                              view),
+              "Nested clips intersect");
+        check(time_dependent(UiDrawList{{PushClip{{{0, 0}, {100, 40}}}, PopClip{}, at({10, 60})}}, view),
+              "A popped clip no longer hides later motion");
+        check(time_dependent(UiDrawList{{PushTransform{{1, 0, 0, 1, -140, 0}}, at({150, 10}), PopTransform{}}}, view) &&
+                  !time_dependent(UiDrawList{{PushTransform{{.5f, 0, 0, .5f, 0, 0}}, at({240, 10}), PopTransform{}}},
+                                  view) &&
+                  time_dependent(UiDrawList{{PushTransform{{.5f, 0, 0, .5f, 0, 0}}, at({180, 10}), PopTransform{}}},
+                                 view),
+              "Transforms place motion in root coordinates");
+        // A clip pushed under a transform is compared in root coordinates.
+        check(!time_dependent(UiDrawList{{PushTransform{{1, 0, 0, 1, 0, 50}}, PushClip{{{0, 0}, {100, 40}}},
+                                          PushTransform{{1, 0, 0, 1, 0, -50}}, at({10, 10}), PopTransform{}, PopClip{},
+                                          PopTransform{}}},
+                              view),
+              "A transformed clip limits later motion where it lies on screen");
+        check(time_dependent(UiDrawList{{PushTransform{{0, 1, -1, 0, 95, 0}}, at({10, 10}), PopTransform{}}}, view),
+              "Rotated motion uses the bounds of its transformed corners");
+        check(!time_dependent(UiDrawList{{PushLayer{0}, wave, PopLayer{}}}, view) &&
+                  !time_dependent(UiDrawList{{PushLayer{.5f}, PushLayer{0}, wave, PopLayer{}, PopLayer{}}}, view) &&
+                  time_dependent(UiDrawList{{PushLayer{.5f}, wave, PopLayer{}}}, view) &&
+                  time_dependent(UiDrawList{{PushLayer{0}, PopLayer{}, wave}}, view),
+              "Motion inside a zero-opacity layer requests no frames");
+        DrawRect badge{{{110, 10}, {20, 20}}, {1, 1, 1, 1}};
+        badge.custom_shape = CustomShape{"example.blob", {}, 0, 1};
+        check(!time_dependent(UiDrawList{{badge}}, view), "A moving shape outside the view requests no frames");
+        badge.custom_shape->glow = SdfGlow{12, {1, 1, 1, 1}};
+        check(time_dependent(UiDrawList{{badge}}, view), "A glow reaching into the view requests frames");
+        badge.custom_shape->glow.reset();
+        badge.custom_shape->stroke = SdfStroke{24, {1, 1, 1, 1}};
+        check(time_dependent(UiDrawList{{badge}}, view), "A stroke reaching into the view requests frames");
+        // A backdrop blur inside the view samples earlier pixels, including motion outside a narrower `visible`.
+        const Rect top{{0, 0}, {100, 20}};
+        PushLayer blur{1, LayerBackdropBlur{{{0, 0}, {100, 20}}, 8}};
+        check(!time_dependent(UiDrawList{{at({10, 40})}}, top) &&
+                  time_dependent(UiDrawList{{at({10, 40}), blur, PopLayer{}}}, top) &&
+                  !time_dependent(UiDrawList{{blur, PopLayer{}, at({10, 40})}}, top),
+              "Motion before a visible backdrop blur requests frames");
+        blur.backdrop_blur->rect.origin.y = 30;
+        check(!time_dependent(UiDrawList{{at({10, 40}), blur, PopLayer{}}}, top),
+              "A backdrop blur outside the view adds no frames");
+        check(!time_dependent(UiDrawList{{PushClip{{{0, 0}, {100, 40}}}, at({10, 60}), PopClip{},
+                                          PushLayer{1, LayerBackdropBlur{{{0, 0}, {100, 20}}, 8}}, PopLayer{}}},
+                              view),
+              "Motion that its clip hides cannot reach a later blur");
+    }
     const kumihimo::UiDrawList unbalanced{{
         kumihimo::PopClip{},
         kumihimo::PushClip{},

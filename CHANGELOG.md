@@ -4,6 +4,8 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- Added [visibility-aware frame scheduling](docs/architecture/rendering.md#implemented-visibility-aware-frame-requests). `time_dependent(list, visible)` requests frames only for shader motion that can reach a visible rectangle such as the viewport. Motion that is offscreen, clipped away by a scroll view or inside a fully transparent layer no longer keeps a host presenting. The Win32 Vulkan menu also stops presenting and pauses its animation clock when its window is cloaked on another virtual desktop, fully covered by other windows, on a locked session or on a display that is off, as it already did when minimized. Its smoke checks each of these hidden states.
+
 - Added CPU [backdrop blur](docs/architecture/rendering.md#implemented-backdrop-blur) for offscreen layers. The Inspector's translucent command palette blurs the workspace behind its rounded panel while its controls stay sharp. The paint-only `backdrop_blur` style round-trips in Replay v1/v2, and snapshot summaries count the effect.
 
 - Added [enter and exit fades](docs/architecture/styling.md#implemented-enter-and-exit-animation) for keyed children. The Inspector's result and error notices fade in when shown and fade out when dismissed or expired. Dismissed controls leave the live tree immediately, and a child that returns during its exit fades back in from the sampled opacity. Clocked Replay v1/v2 reproduces both phases in the `notice-motion` snapshot.
