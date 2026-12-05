@@ -24,6 +24,7 @@
 #include <kumihimo/fonts/font_shaper.hpp>
 #endif
 #include <kumihimo/style/style_sheet.hpp>
+#include <kumihimo/ui/document_reload.hpp>
 #include <kumihimo/ui/serialization.hpp>
 #include "gamepad.hpp"
 #include "directinput.hpp"
@@ -60,18 +61,11 @@ constexpr UINT_PTR restore_timer = 2; // Smoke-only: shows the window again afte
 // How often a shown window checks whether it became cloaked or covered, and a hidden one whether it no longer is.
 constexpr std::chrono::milliseconds visibility_poll{100};
 // Hot reload checks file stamps this often, and takes a changed set of files once it has stayed the same this long.
+// The same interval and settling apply to the UI document.
 constexpr std::chrono::milliseconds shader_poll{100}, shader_settle{300};
 constexpr float wheel_step = 40; // Logical units per WHEEL_DELTA; partial deltas scroll proportionally.
-constexpr const char* menu_json = R"({"version":1,"root":{"type":"Box","id":"screen","children":[
-{"type":"Box","id":"panel","children":[
-{"type":"Text","id":"title","properties":{"text":"Kumihimo"}},
-{"type":"Box","id":"list","children":[
-{"type":"Box","id":"start","classes":["button"],"properties":{"focusable":true},"events":{"activate":"start-game"},"children":[{"type":"Text","id":"start-label","properties":{"text":"Start"}}]},
-{"type":"Box","id":"quit","classes":["button"],"properties":{"focusable":true},"events":{"activate":"quit-game"},"children":[{"type":"Text","id":"quit-label","properties":{"text":"Quit"}}]},
-{"type":"Box","id":"credits","classes":["button"],"properties":{"focusable":true},"events":{"activate":"show-credits"},"children":[{"type":"Text","id":"credits-label","properties":{"text":"Credits"}}]}]},
-{"type":"Box","id":"badge"},
-{"type":"Box","id":"preview","children":[{"type":"Text","id":"preview-label","properties":{"text":"Preview"}}]}]},
-{"type":"Box","id":"emblem"}]}})";
+// The menu's UI document, read at startup and, with hot reload, again whenever it is saved.
+constexpr const char* menu_document = KUMIHIMO_MENU_SOURCE_DIR "/menu.ui.json";
 constexpr const char* buttons[]{"start", "quit", "credits"};
 
 void require(VkResult result, const char* operation) {
@@ -79,6 +73,16 @@ void require(VkResult result, const char* operation) {
 }
 void print(const std::vector<kumihimo::Diagnostic>& diagnostics) {
     for (const auto& d : diagnostics) std::cerr << d.code << " at '" << d.path << "': " << d.message << '\n';
+}
+// Diagnostics of a rejected UI document, each led by the file, line and column its source location names, as
+// compilers print them so that editors and terminals can link to the place.
+void print(const std::vector<kumihimo::Diagnostic>& diagnostics, std::string_view source) {
+    for (const auto& d : diagnostics) {
+        std::optional<kumihimo::TextPosition> at;
+        if (d.source) at = kumihimo::text_position(source, d.source->location.span.begin);
+        if (at) std::cerr << d.source->location.file << '(' << at->line << ',' << at->column << "): ";
+        std::cerr << "error " << d.code << " at '" << d.path << "': " << d.message << '\n';
+    }
 }
 template<class T> T take(kumihimo::Result<T> result, const char* operation) {
     if (!result) {
@@ -296,6 +300,8 @@ struct Menu {
     kumihimo::FontId menu_font;
     kumihimo::InteractionState state; // Hover, active and focus that resolved `styles`.
     Manifests manifests;              // The declarations that `sheet`'s shader requests follow.
+    std::filesystem::path document_path = menu_document;
+    std::string source; // The accepted document's bytes.
 
     Menu(const std::vector<std::filesystem::path>& fonts = {}) {
         text = std::make_unique<kumihimo::PlaceholderTextShaper>();
@@ -340,28 +346,129 @@ struct Menu {
             throw std::runtime_error("--fonts requires a build with KUMIHIMO_BUILD_FONTS=ON");
 #endif
         }
-        auto document = take(kumihimo::load_document(menu_json, actions), "Menu JSON rejected");
-        if (glyph_cache) {
-            auto& items = document.root.children[0].children[1].children;
-            items[0].children[0].properties["text"] = std::string("Start スタート");
-            items[1].children[0].properties["text"] = std::string("Quit 終了");
-            items[2].children[0].properties["text"] = std::string("Credits クレジット");
+        manifests = load_manifests(KUMIHIMO_SHADER_DIR);
+        sheet = sheet_for(manifests);
+        load_document(document_path);
+    }
+    // Reads and accepts the document at `path`, which later reloads read again. Throws, printing located
+    // diagnostics, when it cannot be read or is rejected.
+    void load_document(std::filesystem::path path) {
+        document_path = std::move(path);
+        auto bytes = shader_reload::read(document_path);
+        if (!bytes) throw std::runtime_error("Cannot read the menu document " + path_text(document_path));
+        auto prepared = prepare(std::move(*bytes));
+        if (!prepared.candidate) {
+            print(prepared.diagnostics, prepared.source);
+            throw std::runtime_error("Menu document rejected by " + prepared.stage);
         }
-        tree = take(kumihimo::UiTree::create(std::move(document), actions), "Menu tree rejected");
-        parents.assign(tree->size(), 0);
-        offsets.assign(tree->size(), {});
-        std::vector<kumihimo::NodeHandle> pending{tree->root()};
+        accept(std::move(*prepared.candidate));
+    }
+    // A UI document reload candidate: the edited source loaded into a new tree, with the host's per-node state carried
+    // over by author ID and checked through styles, layout and paint before anything is replaced.
+    struct Document {
+        std::string source;
+        std::unique_ptr<kumihimo::UiTree> tree;
+        std::vector<std::uint32_t> parents;
+        std::vector<kumihimo::Point> offsets;
+        kumihimo::InteractionState state;
+        std::vector<kumihimo::ResolvedStyle> styles;
+        kumihimo::LayoutResult layout;
+        kumihimo::UiDrawList paint;
+    };
+    struct Prepared {
+        std::optional<Document> candidate;
+        std::string source;
+        std::string stage; // What rejected it: the document, styles, layout or paint.
+        std::vector<kumihimo::Diagnostic> diagnostics;
+    };
+    // Prepares the document `bytes` against the current menu without changing it. A menu that has not been laid out
+    // yet stays unlaid; otherwise the candidate is laid out for the current viewport and painted at the current host
+    // time.
+    Prepared prepare(std::string bytes) const {
+        Prepared result{{}, std::move(bytes)};
+        const auto reject = [&](const char* stage, std::vector<kumihimo::Diagnostic> diagnostics) {
+            result.stage = stage;
+            result.diagnostics = std::move(diagnostics);
+            return std::move(result);
+        };
+        auto loaded = kumihimo::load_document_with_sources(result.source, path_text(document_path), actions);
+        if (!loaded) return reject("the document", std::move(loaded.diagnostics));
+        auto& document = loaded.value->document;
+        if (glyph_cache) {
+            // The real-text fixture names each button in both scripts while its label still reads as authored.
+            static const std::array<std::array<const char*, 3>, 3> names{
+                {{"start-label", "Start", "Start スタート"},
+                 {"quit-label", "Quit", "Quit 終了"},
+                 {"credits-label", "Credits", "Credits クレジット"}}};
+            for (const auto& [id, english, both] : names)
+                if (auto* node = find_node(document.root, id))
+                    if (const auto authored = node->properties.find("text");
+                        authored != node->properties.end() &&
+                        authored->second == kumihimo::Property(std::string(english)))
+                        authored->second = std::string(both);
+        }
+        auto created = kumihimo::UiTree::create(document, actions);
+        if (!created) return reject("the document", std::move(created.diagnostics));
+        Document next{result.source, std::move(*created.value)};
+        next.parents.assign(next.tree->size(), 0);
+        next.offsets.assign(next.tree->size(), {});
+        std::vector<kumihimo::NodeHandle> pending{next.tree->root()};
         while (!pending.empty()) {
             const auto node = pending.back();
             pending.pop_back();
-            for (const auto child : tree->children(node)) {
-                parents[child.index] = node.index;
+            for (const auto child : next.tree->children(node)) {
+                next.parents[child.index] = node.index;
                 pending.push_back(child);
             }
         }
-        manifests = load_manifests(KUMIHIMO_SHADER_DIR);
-        sheet = sheet_for(manifests);
-        styles = take(kumihimo::resolve_styles({tree.get(), &sheet, {}, {}}), "Menu styles rejected");
+        if (tree) {
+            // Scroll requests and the interaction state follow their nodes' author IDs; layout clamps the offsets.
+            const auto matches = kumihimo::match_author_ids(*tree, *next.tree);
+            std::vector<std::optional<kumihimo::NodeHandle>> moved(tree->size());
+            for (std::uint32_t i = 0; i < matches.size(); ++i)
+                if (matches[i]) {
+                    moved[matches[i]->index] = kumihimo::NodeHandle{next.tree->root().tree, i};
+                    next.offsets[i] = offsets[matches[i]->index];
+                }
+            for (const auto& [from, to] :
+                 {std::pair{&state.hovered, &next.state.hovered}, std::pair{&state.active, &next.state.active}})
+                for (const auto node : *from)
+                    if (moved[node.index]) to->push_back(*moved[node.index]);
+            if (state.focused) next.state.focused = moved[state.focused->index];
+        }
+        auto resolved = kumihimo::resolve_styles({next.tree.get(), &sheet, next.state, {}});
+        if (!resolved) return reject("styles", std::move(resolved.diagnostics));
+        next.styles = std::move(*resolved.value);
+        if (!layout.boxes.empty()) {
+            auto laid = kumihimo::compute_layout({next.tree.get(), next.styles, viewport, text.get(), next.offsets});
+            if (!laid) return reject("layout", std::move(laid.diagnostics));
+            next.layout = std::move(*laid.value);
+            auto painted =
+                kumihimo::build_paint_list({next.tree.get(), next.styles, &next.layout, text.get(), host_time()});
+            if (!painted) return reject("paint", std::move(painted.diagnostics));
+            next.paint = std::move(*painted.value);
+        }
+        result.candidate = std::move(next);
+        return result;
+    }
+    // Publishes a prepared document. The previous tree's handles are stale afterwards: the host refreshes its
+    // dispatchers against the new snapshot before mapping more input.
+    void accept(Document next) {
+        source = std::move(next.source);
+        tree = std::move(next.tree);
+        parents = std::move(next.parents);
+        offsets = std::move(next.offsets);
+        state = std::move(next.state);
+        styles = std::move(next.styles);
+        layout = std::move(next.layout);
+        paint = std::move(next.paint);
+        changed = true;
+    }
+    static kumihimo::UiNode* find_node(kumihimo::UiNode& node, std::string_view id) {
+        if (node.id == id) return &node;
+        for (auto& child : node.children)
+            if (auto* found = find_node(child, id)) return found;
+        return nullptr;
     }
     // The menu's style rules, with shader requests built for the `declared` manifests.
     kumihimo::StyleSheet sheet_for(const Manifests& declared) const {
@@ -787,9 +894,19 @@ struct App {
     shader_reload::Clock::time_point next_shader_poll{};
     unsigned shader_reloads = 0, shader_rejections = 0;
     bool hot_reload_smoke = false;
-    std::chrono::microseconds smoke_clock{0}; // Smoke-only scripted source: 60 Hz frames plus 1 s per step.
+    // Development-only UI reload: with hot reload, a saved menu document replaces the tree between frames.
+    std::optional<shader_reload::FileSet> document_watch;
+    std::string document_offered; // Bytes last offered as a candidate; the same bytes are not offered again.
+    unsigned document_reloads = 0, document_rejections = 0;
+    std::vector<kumihimo::Diagnostic> document_diagnostics; // Of the last rejected candidate.
+    bool ui_reload_smoke = false;
+    std::string ui_original, written_document; // Smoke-only: the copied document and the last file written.
+    std::uint64_t tree_identity = 0;           // Smoke-only: the tree shown when the last file was written.
+    kumihimo::Point scrolled;                  // Smoke-only: the list offset each reload keeps.
+    std::chrono::microseconds smoke_clock{0};  // Smoke-only scripted source: 60 Hz frames plus 1 s per step.
     Menu menu;
-    kumihimo::PointerDispatcher dispatcher;
+    // A reloaded document is a new tree: hover is hit-tested again and a held press survives on the same author ID.
+    kumihimo::PointerDispatcher dispatcher{kumihimo::PointerSnapshotPolicy::compatible_author_ids};
     kumihimo::FocusDispatcher focus;
     std::vector<kumihimo::PointerState> pointers;
     std::optional<kumihimo::NodeHandle> focused;
@@ -1158,13 +1275,15 @@ struct App {
         }
         throw std::logic_error("Unknown menu shader kind");
     }
-    // Hot reload update point, between frames while the window is shown. Edited sources start the shader build;
-    // artifacts that changed and then settled are reloaded, except while that build may still be writing them.
-    void poll_shaders() {
+    // Hot reload update point, between frames while the window is shown. A saved UI document is reloaded. Edited
+    // shader sources start the shader build; artifacts that changed and then settled are reloaded, except while that
+    // build may still be writing them.
+    void poll_reload() {
         if (!hot_reload) return;
         const auto time = shader_reload::Clock::now();
         if (time < next_shader_poll) return;
         next_shader_poll = time + shader_poll;
+        if (document_watch && document_watch->settled(time)) reload_document();
         if (sources) {
             if (const auto code = build.finished()) {
                 std::cout << (*code ? "Shader build failed; the menu keeps its current shaders.\n"
@@ -1237,6 +1356,35 @@ struct App {
         menu.accept(std::move(*restyled));
         ++shader_reloads;
         std::cout << "Reloaded the " << shader.name << ".\n";
+    }
+    // One UI reload transaction. The candidate must load and validate against the menu's actions, and resolve, lay
+    // out and paint; otherwise the menu keeps its current tree, scroll offsets, focus and frame and prints where the
+    // source is wrong. An accepted tree replaces the current one at once: GPU work in flight holds only its own paint.
+    void reload_document() {
+        auto bytes = shader_reload::read(menu.document_path);
+        if (!bytes) {
+            ++document_rejections;
+            document_diagnostics.clear();
+            std::cerr << "UI reload skipped: cannot read " << path_text(menu.document_path) << ".\n";
+            return;
+        }
+        if (*bytes == document_offered) return;
+        document_offered = *bytes;
+        auto prepared = menu.prepare(std::move(*bytes));
+        if (!prepared.candidate) {
+            ++document_rejections;
+            std::cerr << "UI reload rejected by " << prepared.stage << "; the menu keeps its current document:\n";
+            print(prepared.diagnostics, prepared.source);
+            document_diagnostics = std::move(prepared.diagnostics);
+            return;
+        }
+        menu.accept(std::move(*prepared.candidate));
+        // Focus returns to the same author ID, or recovers in place of a removed node.
+        pointers = take(dispatcher.refresh(menu.snapshot()), "Pointer refresh rejected").pointers;
+        focused = take(focus.refresh(menu.snapshot()), "Focus refresh rejected").focused;
+        present();
+        ++document_reloads;
+        std::cout << "Reloaded the menu document (" << menu.tree->size() << " nodes).\n";
     }
     std::uint32_t memory_type(std::uint32_t bits, VkMemoryPropertyFlags flags) const {
         VkPhysicalDeviceMemoryProperties properties;
@@ -2304,7 +2452,7 @@ struct App {
         for (const auto& action : requests) {
             actions.push_back(action.action);
             std::cout << "Host action " << action.binding << ": " << action.action << " from "
-                      << *menu.tree->get(action.target)->id << '\n';
+                      << menu.tree->get(action.target)->id.value_or("<unnamed>") << '\n';
             if (action.action == "start-game")
                 SetWindowTextW(window, L"Kumihimo Vulkan menu - started");
             else if (action.action == "quit-game")
@@ -2758,6 +2906,7 @@ struct App {
     void smoke_step() {
         if (!smoke || quit || presented < step_ready) return;
         if (hot_reload_smoke) return hot_reload_step();
+        if (ui_reload_smoke) return ui_reload_step();
         switch (step) {
             case 0:
                 expect(captures == 1, "initial presentation was not captured");
@@ -3023,6 +3172,171 @@ struct App {
         step_ready = presented + 2;
         smoke_clock += std::chrono::seconds(1);
     }
+    // ---- UI reload ------------------------------------------------------------------------
+    void watch_document() {
+        document_watch.emplace(std::vector<std::filesystem::path>{menu.document_path}, shader_settle);
+        document_offered = menu.source;
+    }
+    // Copies the menu document into the smoke's own directory and loads it from there.
+    void prepare_ui_reload_smoke(const std::filesystem::path& directory) {
+        std::filesystem::create_directories(directory);
+        const auto copy = (directory / "menu.ui.json").make_preferred();
+        write_file(copy, menu.source);
+        menu.load_document(copy);
+        ui_original = menu.source;
+        smoke = hot_reload = ui_reload_smoke = true;
+    }
+    // The smoke's original document after `change`, saved canonically as an editor would write a whole file.
+    template<class Change> std::string edited_document(Change change) const {
+        auto document = take(kumihimo::load_document(ui_original, Menu::actions), "Original menu document rejected");
+        change(document);
+        return take(kumihimo::save_document(document, Menu::actions), "Edited menu document rejected");
+    }
+    // The original document's text with `from` replaced by `to`, for edits a loader must refuse.
+    std::string broken_document(std::string_view from, std::string_view to) const {
+        const auto at = ui_original.find(from);
+        if (at == std::string::npos || ui_original.find(from, at + 1) != std::string::npos)
+            throw std::logic_error("A smoke edit must occur exactly once in the menu document");
+        return std::string(ui_original).replace(at, from.size(), to);
+    }
+    void write_document(const std::string& bytes) {
+        written_document = bytes;
+        tree_identity = menu.tree->root().tree;
+        write_file(menu.document_path, bytes);
+    }
+    // Waits for the UI reload counters; false while they have not reached the expected values.
+    bool ui_reloaded(unsigned reloads, unsigned rejections) {
+        if (document_reloads > reloads || document_rejections > rejections) {
+            fail("UI reload counted " + std::to_string(document_reloads) + " reloads and " +
+                 std::to_string(document_rejections) + " rejections at step " + std::to_string(step));
+            return false;
+        }
+        return document_reloads == reloads && document_rejections == rejections;
+    }
+    // The last rejection names `code` at byte `offset` of the rejected file, which has a line and column.
+    void expect_located(const char* code, std::size_t offset) {
+        for (const auto& d : document_diagnostics)
+            if (d.code == code && d.source && d.source->location.file == path_text(menu.document_path) &&
+                d.source->location.span.begin == offset && kumihimo::text_position(written_document, offset))
+                return;
+        fail("Smoke step " + std::to_string(step) + ": rejection " + code + " was not located in the edited source");
+    }
+    const kumihimo::Property& label_text(const char* id) const {
+        return menu.tree->get(*menu.tree->find(id))->properties.at("text");
+    }
+    const kumihimo::PointerState* mouse_state() const {
+        for (const auto& state : pointers)
+            if (state.pointer == mouse) return &state;
+        return nullptr;
+    }
+    // Start's press is held and the pointer is over it (`active`) or elsewhere.
+    bool holds_start(bool active) const {
+        const auto* state = mouse_state();
+        const auto start = menu.tree->find("start");
+        return state && state->pressed == start && (active ? state->active == start : !state->active);
+    }
+    // Edits the document while Quit is focused, a press on Start is held and the list is scrolled: a label change and
+    // a reorder keep all three, two broken files keep the current tree, removing Quit recovers focus in its place,
+    // and the restored file brings back the original tree with the list's requested scroll offset. Releasing the
+    // press then activates Start.
+    void ui_reload_step() {
+        const auto quit_label = [](kumihimo::UiDocument& d) -> auto& {
+            return Menu::find_node(d.root, "quit-label")->properties.at("text");
+        };
+        const auto list_items = [](kumihimo::UiDocument& d) -> auto& {
+            return Menu::find_node(d.root, "list")->children;
+        };
+        const auto exit = kumihimo::Property(std::string("Exit"));
+        switch (step) {
+            case 0:
+                expect(captures == 1, "initial presentation was not captured");
+                post_wheel(center("list"), -WHEEL_DELTA / 4); // Backward: reveal below.
+                break;
+            case 1:
+                expect(list().scroll->offset.y > 0, "Wheel did not scroll the list");
+                scrolled = list().scroll->offset;
+                post(WM_LBUTTONDOWN, MK_LBUTTON, center("start")); // Focuses Start; Tab then focuses Quit.
+                post_key(VK_TAB);
+                break;
+            case 2:
+                expect(holds_start(true) && menu.style("start").background == Menu::pressed, "Start press missing");
+                expect(focused == menu.tree->find("quit"), "Tab did not focus Quit");
+                write_document(edited_document([&](auto& d) { quit_label(d) = std::string("Exit"); }));
+                break;
+            case 3:
+                if (!ui_reloaded(1, 0)) return;
+                expect(menu.tree->root().tree != tree_identity, "Accepted document did not replace the tree");
+                expect(label_text("quit-label") == exit, "Label edit missing");
+                expect(focused == menu.tree->find("quit"), "Reload did not keep focus on Quit");
+                expect(list().scroll->offset == scrolled, "Reload did not keep the list's scroll offset");
+                expect(holds_start(true) && menu.style("start").background == Menu::pressed,
+                       "Reload did not keep the press on Start");
+                expect(menu.style("quit").border_color == Menu::focus_ring, "Reloaded focus ring missing");
+                capture_next = true;
+                break;
+            case 4:
+                expect(captures == 2, "Reloaded label was not captured");
+                write_document(broken_document(R"("id": "badge"})", R"("id": "badge",})"));
+                break;
+            case 5:
+                if (!ui_reloaded(1, 1)) return;
+                expect(menu.tree->root().tree == tree_identity, "Invalid JSON replaced the tree");
+                expect(focused == menu.tree->find("quit") && list().scroll->offset == scrolled && holds_start(true),
+                       "Invalid JSON changed focus, scrolling or the press");
+                // The parser stops at the brace where a member name should follow the comma.
+                expect_located("json_syntax", written_document.find(R"(",})") + 2);
+                write_document(broken_document(R"("show-credits")", R"("open-options")"));
+                break;
+            case 6:
+                if (!ui_reloaded(1, 2)) return;
+                expect(menu.tree->root().tree == tree_identity && label_text("quit-label") == exit,
+                       "An unknown action replaced the tree");
+                expect_located("unknown_action", written_document.find(R"("open-options")"));
+                write_document(edited_document([&](auto& d) { std::swap(list_items(d)[0], list_items(d)[1]); }));
+                break;
+            case 7:
+                if (!ui_reloaded(2, 2)) return;
+                expect(menu.tree->find("quit")->index < menu.tree->find("start")->index, "Quit did not move first");
+                expect(focused == menu.tree->find("quit"), "Focus did not follow Quit to its new place");
+                expect(list().scroll->offset == scrolled, "Reorder changed the list's scroll offset");
+                // The stationary pointer is hit-tested again: it is over Quit now, so the press is held but inactive.
+                expect(holds_start(false) && menu.style("start").background == Menu::idle,
+                       "The press did not follow Start out from under the pointer");
+                write_document(edited_document([&](auto& d) { list_items(d).erase(list_items(d).begin() + 1); }));
+                break;
+            case 8:
+                if (!ui_reloaded(3, 2)) return;
+                expect(!menu.tree->find("quit"), "Removed Quit is still present");
+                expect(focused == menu.tree->find("start"), "Focus did not recover in place of the removed Quit");
+                expect(holds_start(true), "Start back under the pointer did not reactivate its press");
+                write_document(ui_original);
+                break;
+            case 9:
+                if (!ui_reloaded(4, 2)) return;
+                expect(menu.tree->document() ==
+                           take(kumihimo::load_document(ui_original, Menu::actions), "Original menu rejected"),
+                       "Restored document differs from the original");
+                expect(focused == menu.tree->find("start"), "Restoring Quit moved focus");
+                expect(list().scroll->offset == scrolled, "Restored list lost its requested scroll offset");
+                capture_next = true;
+                break;
+            case 10:
+                expect(captures == 3, "Restored document was not captured");
+                expect(actions.empty(), "A reload requested a host action");
+                post(WM_LBUTTONUP, 0, center("start"));
+                break;
+            case 11:
+                expect(actions == std::vector<std::string>{"start-game"},
+                       "Releasing the press held across reloads did not activate Start");
+                quit = true;
+                break;
+            default:
+                return;
+        }
+        ++step;
+        step_ready = presented + 2;
+        smoke_clock += std::chrono::seconds(1);
+    }
     static const char* hiding_name(Hiding kind) {
         switch (kind) {
             case Hiding::minimize:
@@ -3153,7 +3467,7 @@ int wmain(int argc, wchar_t** argv) {
     App app;
     try {
         std::vector<std::filesystem::path> fonts;
-        std::optional<std::filesystem::path> clock_path, reload_smoke;
+        std::optional<std::filesystem::path> clock_path, reload_smoke, ui_reload_smoke;
         bool watch_sources = false;
         for (int i = 1; i < argc; ++i) {
             if (std::wcscmp(argv[i], L"--smoke") == 0)
@@ -3166,16 +3480,21 @@ int wmain(int argc, wchar_t** argv) {
                 watch_sources = true;
             else if (std::wcscmp(argv[i], L"--hot-reload-smoke") == 0 && !reload_smoke && i + 1 < argc)
                 reload_smoke.emplace(argv[++i]);
+            else if (std::wcscmp(argv[i], L"--ui-reload-smoke") == 0 && !ui_reload_smoke && i + 1 < argc)
+                ui_reload_smoke.emplace(argv[++i]);
             else if (std::wcscmp(argv[i], L"--fonts") == 0 && fonts.empty() && i + 2 < argc) {
                 fonts.emplace_back(argv[++i]);
                 fonts.emplace_back(argv[++i]);
             } else
-                throw std::runtime_error("Usage: kumihimo_vulkan_menu [--smoke | --hot-reload-smoke <directory>] "
-                                         "[--joycons] [--record-clock <file>] [--hot-reload] "
+                throw std::runtime_error("Usage: kumihimo_vulkan_menu [--smoke | --hot-reload-smoke <directory> | "
+                                         "--ui-reload-smoke <directory>] [--joycons] [--record-clock <file>] "
+                                         "[--hot-reload] "
                                          "[--fonts <Latin.ttf/otf> <Japanese.ttf/otf>]");
         }
-        if (reload_smoke && (app.smoke || watch_sources || clock_path || !fonts.empty()))
+        if (reload_smoke && (app.smoke || watch_sources || clock_path || !fonts.empty() || ui_reload_smoke))
             throw std::runtime_error("--hot-reload-smoke runs alone with placeholder text");
+        if (ui_reload_smoke && (app.smoke || watch_sources || clock_path || !fonts.empty()))
+            throw std::runtime_error("--ui-reload-smoke runs alone with placeholder text");
         // A recording replays one set of styles, which a reload would change.
         if (watch_sources && clock_path) throw std::runtime_error("--hot-reload cannot record the clock");
         if (clock_path) {
@@ -3185,15 +3504,20 @@ int wmain(int argc, wchar_t** argv) {
         }
         if (!fonts.empty()) app.menu = Menu(fonts);
         if (reload_smoke) app.prepare_hot_reload_smoke(*reload_smoke);
+        if (ui_reload_smoke) app.prepare_ui_reload_smoke(*ui_reload_smoke);
         if (watch_sources) {
             app.hot_reload = true;
             app.sources.emplace(
                 std::vector<std::filesystem::path>{KUMIHIMO_MENU_SOURCE_DIR, KUMIHIMO_SHADER_SOURCE_DIR},
-                std::vector<std::string>{".slang", ".json"}, shader_settle);
+                std::vector<std::string>{".slang", ".editor.json"}, shader_settle);
             std::cout << "Hot reload: saving a shader source or editor metadata file in " KUMIHIMO_MENU_SOURCE_DIR
                          " or " KUMIHIMO_SHADER_SOURCE_DIR " rebuilds kumihimo_vulkan_menu_shaders and reloads the "
-                         "changed artifacts; a rejected build or artifact keeps the current shader.\n";
+                         "changed artifacts; a rejected build or artifact keeps the current shader.\n"
+                      << "Saving " << path_text(app.menu.document_path)
+                      << " reloads the menu's UI; a rejected document keeps the current one and prints where it "
+                         "is wrong.\n";
         }
+        if (app.hot_reload) app.watch_document(); // Before the first frame, so no save is missed.
         if (app.joycon_pair)
             std::cout
                 << "Joy-Con pair selected: left directions/stick, right A=activate, B=cancel; both sides required.\n";
@@ -3249,7 +3573,7 @@ int wmain(int argc, wchar_t** argv) {
             }
             if (app.smoke) app.smoke_clock += std::chrono::microseconds(16'667);
             app.poll_gamepad();
-            app.poll_shaders();
+            app.poll_reload();
             const bool presented = app.frame();
             app.smoke_step();
             // Nothing changed: sleep until a message, waking at 60 Hz only to poll the gamepad.
@@ -3268,6 +3592,11 @@ int wmain(int argc, wchar_t** argv) {
         if (app.failure.empty() && app.step != 8)
             app.fail("Hot reload smoke ended early at step " + std::to_string(app.step));
         if (app.shader_reloads != 2 || app.shader_rejections != 2) app.fail("Unexpected hot reload counts");
+    } else if (app.ui_reload_smoke) {
+        if (app.failure.empty() && app.step != 12)
+            app.fail("UI reload smoke ended early at step " + std::to_string(app.step));
+        if (app.document_reloads != 4 || app.document_rejections != 2) app.fail("Unexpected UI reload counts");
+        if (app.actions != std::vector<std::string>{"start-game"}) app.fail("Unexpected host action sequence");
     } else if (app.smoke) {
         if (app.failure.empty() && app.step != 30)
             app.fail("Smoke sequence ended early at step " + std::to_string(app.step));
@@ -3292,6 +3621,9 @@ int wmain(int argc, wchar_t** argv) {
     if (app.hot_reload_smoke)
         std::cout << "; hot reload smoke passed with " << app.shader_reloads << " reloads, " << app.shader_rejections
                   << " refused candidates and " << app.captures << " verified captures";
+    else if (app.ui_reload_smoke)
+        std::cout << "; UI reload smoke passed with " << app.document_reloads << " reloaded documents, "
+                  << app.document_rejections << " refused documents and " << app.captures << " verified captures";
     else if (app.smoke)
         std::cout << "; native mouse/cancel/clip/keyboard/gamepad/scroll smoke passed at scales 1, 1.5 and 1.25 with "
                   << app.captures << " verified captures";

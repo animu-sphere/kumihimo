@@ -205,6 +205,15 @@ Required properties:
 
 Documents are serialized as [JSON v1](../../formats/kumihimo-ui/README.md) or constructed directly as C++ values. Defaults, extension names, numeric precision, and rejection policy are recorded there. A later TypeScript-inspired DSL and optional JSX/TSX compiler lower into the IR. This does not require executing JavaScript inside the host.
 
+## Implemented document reload helpers
+
+[document_reload.hpp](../../include/kumihimo/ui/document_reload.hpp) gives a host that replaces a running document with an edited one two pieces. They open no file and publish nothing; the [reload transaction](../proposals/live-reload.md#live-reload-transaction) remains the host's.
+
+- **Text positions.** `text_position(source, byte_offset)` returns the 1-based line and column of a byte offset in UTF-8 text, such as `Diagnostic::byte_offset` or a [source span](inspection.md#implemented-source-diagnostic-boundary) bound. Lines end at LF, so a CR before an LF stays on the line it ends. Columns count Unicode scalar values; a byte that does not begin a valid UTF-8 sequence counts one column, and an offset inside a character names that character. The end of the text has a position and an offset past it has none.
+- **Author ID matches.** `match_author_ids(previous, next)` returns, for each node of `next` by handle index, the node of `previous` with the same author ID and node kind. Unnamed nodes, new IDs and nodes whose kind changed have no match. A match says only that a node continues; each owner decides whether its state still applies. [Focus](input.md#implemented-prototype-focus-dispatch) and [pointer](input.md#implemented-pointer-dispatch) dispatchers carry their own state across a tree replacement by author ID, while host-owned values such as requested scroll offsets can follow the matches.
+
+The [Win32 Vulkan menu](rendering.md#implemented-ui-document-reload) uses both to reload its document while it runs. [Reload helper checks](../../tests/ui/document_reload_tests.cpp) cover multibyte, CR LF and invalid UTF-8 positions, located load rejections, and matches across moved, unnamed, new and retyped nodes.
+
 ## State and reconciliation
 
 Applications retain ownership of game/application state. Kumihimo supplies minimal bindings and local view state, with a view model connecting external state to UI. The [reactive runtime](reactive-runtime.md#proposed-kernel-boundary) defines mutable sources, cached derivations, owner scopes, batches, effects, and resource observations. Public API names are open; a `State` or `Binding` convenience must compose these semantics rather than introduce another system.

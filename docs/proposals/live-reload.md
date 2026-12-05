@@ -1,6 +1,6 @@
 # Live reload transactions
 
-> Proposed design, not yet implemented. Active scope is in [current work](../roadmap/current.md).
+> Proposed design. The [Win32 Vulkan menu](../architecture/rendering.md#implemented-ui-document-reload) implements an atomic full-document reload for its own host state; the general transaction below is not implemented. Active scope is in [current work](../roadmap/current.md).
 
 ## Live reload transaction
 

@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "root": {
+    "type": "Box",
+    "id": "screen",
+    "children": [
+      {
+        "type": "Box",
+        "id": "panel",
+        "children": [
+          {"type": "Text", "id": "title", "properties": {"text": "Kumihimo"}},
+          {
+            "type": "Box",
+            "id": "list",
+            "children": [
+              {
+                "type": "Box",
+                "id": "start",
+                "classes": ["button"],
+                "properties": {"focusable": true},
+                "events": {"activate": "start-game"},
+                "children": [{"type": "Text", "id": "start-label", "properties": {"text": "Start"}}]
+              },
+              {
+                "type": "Box",
+                "id": "quit",
+                "classes": ["button"],
+                "properties": {"focusable": true},
+                "events": {"activate": "quit-game"},
+                "children": [{"type": "Text", "id": "quit-label", "properties": {"text": "Quit"}}]
+              },
+              {
+                "type": "Box",
+                "id": "credits",
+                "classes": ["button"],
+                "properties": {"focusable": true},
+                "events": {"activate": "show-credits"},
+                "children": [{"type": "Text", "id": "credits-label", "properties": {"text": "Credits"}}]
+              }
+            ]
+          },
+          {"type": "Box", "id": "badge"},
+          {
+            "type": "Box",
+            "id": "preview",
+            "children": [{"type": "Text", "id": "preview-label", "properties": {"text": "Preview"}}]
+          }
+        ]
+      },
+      {"type": "Box", "id": "emblem"}
+    ]
+  }
+}

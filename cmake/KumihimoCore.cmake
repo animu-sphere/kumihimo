@@ -3,6 +3,7 @@ add_library(kumihimo_core
     src/ui/tree.cpp
     src/ui/serialization.cpp
     src/ui/source_map.cpp
+    src/ui/document_reload.cpp
     src/ui/property_metadata.cpp
     src/ui/property_reflection.cpp
     src/ui/keyed.cpp
