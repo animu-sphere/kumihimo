@@ -5,18 +5,117 @@
 #include "../detail/checks.hpp"
 #include "../detail/shadow.hpp"
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 #include <string>
 #include <type_traits>
 #include <utility>
 
 namespace kumihimo {
 
-bool time_dependent(const UiDrawList& list) {
-    return std::any_of(list.commands.begin(), list.commands.end(), [](const DrawCommand& command) {
-        const auto* rect = std::get_if<DrawRect>(&command);
-        return rect && (rect->parameter_animation_active || (rect->procedural && rect->procedural->time_rate != 0) ||
-                        (rect->custom_shape && rect->custom_shape->time_rate != 0));
-    });
+namespace {
+
+bool moving(const DrawCommand& command) {
+    const auto* rect = std::get_if<DrawRect>(&command);
+    return rect && (rect->parameter_animation_active || (rect->procedural && rect->procedural->time_rate != 0) ||
+                    (rect->custom_shape && rect->custom_shape->time_rate != 0));
+}
+
+// Axis-aligned bounds in root coordinates, in double precision so large or transformed lists stay conservative.
+struct Bounds {
+    double left = 0, top = 0, right = 0, bottom = 0;
+    bool empty() const { return !(left < right && top < bottom); }
+    Bounds meet(const Bounds& other) const {
+        return {std::max(left, other.left), std::max(top, other.top), std::min(right, other.right),
+                std::min(bottom, other.bottom)};
+    }
+    Bounds grown(double by) const { return {left - by, top - by, right + by, bottom + by}; }
+};
+
+Bounds map(const Affine2D& m, const Bounds& r) {
+    const double x0 = r.left, y0 = r.top, x1 = r.right, y1 = r.bottom;
+    Bounds out{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
+               -std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
+    const std::pair<double, double> corners[]{{x0, y0}, {x1, y0}, {x0, y1}, {x1, y1}};
+    for (const auto& [x, y] : corners) {
+        const double px = m.a * x + m.c * y + m.tx, py = m.b * x + m.d * y + m.ty;
+        out = {std::min(out.left, px), std::min(out.top, py), std::max(out.right, px), std::max(out.bottom, py)};
+    }
+    return out;
+}
+
+Bounds map(const Affine2D& m, const Rect& r) {
+    return map(m,
+               Bounds{r.origin.x, r.origin.y, double(r.origin.x) + r.size.width, double(r.origin.y) + r.size.height});
+}
+
+// current * next: `next` applies first.
+Affine2D compose(const Affine2D& m, const Affine2D& n) {
+    return {m.a * n.a + m.c * n.b, m.b * n.a + m.d * n.b,          m.a * n.c + m.c * n.d,
+            m.b * n.c + m.d * n.d, m.a * n.tx + m.c * n.ty + m.tx, m.b * n.tx + m.d * n.ty + m.ty};
+}
+
+} // namespace
+
+bool time_dependent(const UiDrawList& list) { return std::any_of(list.commands.begin(), list.commands.end(), moving); }
+
+bool time_dependent(const UiDrawList& list, Rect visible) {
+    const Bounds view{visible.origin.x, visible.origin.y, double(visible.origin.x) + visible.size.width,
+                      double(visible.origin.y) + visible.size.height};
+    if (view.empty()) return false;
+    constexpr double unbounded = std::numeric_limits<double>::infinity();
+    struct State {
+        Affine2D transform;
+        Bounds clip{-unbounded, -unbounded, unbounded, unbounded};
+        bool transparent = false; // Inside a layer whose accumulated opacity is zero.
+    };
+    enum class Kind : std::uint8_t { clip, transform, layer };
+    std::vector<std::pair<Kind, State>> stack; // Each entry holds the state its push replaced.
+    State state;
+    bool hidden_motion = false; // A drawn moving command outside `visible` that a later backdrop blur may sample.
+    for (const auto& command : list.commands) {
+        if (const auto* clip = std::get_if<PushClip>(&command)) {
+            stack.emplace_back(Kind::clip, state);
+            state.clip = state.clip.meet(map(state.transform, clip->rect));
+        } else if (const auto* transform = std::get_if<PushTransform>(&command)) {
+            stack.emplace_back(Kind::transform, state);
+            state.transform = compose(state.transform, transform->transform);
+        } else if (const auto* layer = std::get_if<PushLayer>(&command)) {
+            stack.emplace_back(Kind::layer, state);
+            if (layer->backdrop_blur && layer->backdrop_blur->radius > 0 && hidden_motion && !state.transparent) {
+                const auto& blur = *layer->backdrop_blur;
+                if (!map(state.transform, blur.transform.map(blur.rect)).meet(state.clip).meet(view).empty())
+                    return true;
+            }
+            state.transparent = state.transparent || !(layer->opacity > 0);
+        } else if (std::holds_alternative<PopClip>(command) || std::holds_alternative<PopTransform>(command) ||
+                   std::holds_alternative<PopLayer>(command)) {
+            const auto kind = std::holds_alternative<PopClip>(command)        ? Kind::clip
+                              : std::holds_alternative<PopTransform>(command) ? Kind::transform
+                                                                              : Kind::layer;
+            if (!stack.empty() && stack.back().first == kind) {
+                state = stack.back().second;
+                stack.pop_back();
+            }
+        } else if (moving(command) && !state.transparent) {
+            const auto& rect = std::get<DrawRect>(command);
+            // Shape effects extend past the box in local units; antialiased coverage adds a root-unit fringe.
+            double effect = 0;
+            if (const auto& shape = rect.custom_shape) {
+                if (shape->stroke) effect = std::max(effect, double(shape->stroke->width) / 2);
+                if (shape->glow) effect = std::max(effect, double(shape->glow->radius));
+            }
+            const auto local =
+                Bounds{rect.rect.origin.x, rect.rect.origin.y, double(rect.rect.origin.x) + rect.rect.size.width,
+                       double(rect.rect.origin.y) + rect.rect.size.height}
+                    .grown(effect);
+            const auto bounds = map(state.transform, local).grown(1).meet(state.clip);
+            if (bounds.empty()) continue;
+            if (!bounds.meet(view).empty()) return true;
+            hidden_motion = true;
+        }
+    }
+    return false;
 }
 
 std::vector<Diagnostic> validate(const UiDrawList& list) {

@@ -210,7 +210,7 @@ endif()
 # Win32 example host: window, OS input, DPI, swapchain and presentation stay outside the backend.
 if(WIN32 AND KUMIHIMO_BUILD_EXAMPLES)
     add_executable(kumihimo_vulkan_menu ../../examples/vulkan-menu/main.cpp)
-    target_link_libraries(kumihimo_vulkan_menu PRIVATE kumihimo::vulkan xinput dinput8 dxguid)
+    target_link_libraries(kumihimo_vulkan_menu PRIVATE kumihimo::vulkan xinput dinput8 dxguid dwmapi wtsapi32)
     kumihimo_add_procedural_fill(kumihimo_vulkan_menu_aurora ../../examples/vulkan-menu/aurora.slang
         "${CMAKE_CURRENT_BINARY_DIR}/shaders/procedural.aurora.spv"
         EDITOR_METADATA ../../examples/vulkan-menu/aurora.editor.json)
