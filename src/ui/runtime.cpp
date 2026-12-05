@@ -86,6 +86,8 @@ bool presents(const ScrollbarControl& control, const ScrollBox& box) {
     return control.viewport == viewport.height && control.scroll.extent.height == geometry.extent.height &&
            control.scroll.offset.y == geometry.offset.y;
 }
+// The sheet of a runtime given none.
+const StyleSheet no_sheet;
 // A replacement whose scrollbars still differ from their targets after this many compositions is rejected.
 constexpr int composition_limit = 4;
 // Stage diagnostics address preorder nodes as /nodes/<index>, and the source map addresses document pointers;
@@ -224,9 +226,7 @@ struct Runtime::Restyled {
 // lay the same tree out again at the offsets its layout clamped, so feedback never scrolls.
 Result<std::optional<Runtime::Restyled>> Runtime::restyle(const View& view, const InteractionState& state) const {
     using R = std::optional<Restyled>;
-    const StyleSheet empty;
-    auto styles = resolve_styles(
-        {view.tree.get(), options_.sheet ? options_.sheet : &empty, state, view.instance, options_.theme});
+    auto styles = resolve_styles({view.tree.get(), sheet_, state, view.instance, theme_});
     if (!styles) return fail<R>(styles);
     if (*styles.value == view.styles) return {R{}, {}};
     std::vector<Point> offsets(view.tree->size());
@@ -294,7 +294,9 @@ struct Runtime::Host final : CommandHost {
     }
 };
 
-Runtime::Runtime(RuntimeOptions options) : options_(options), viewport_(options.viewport) {}
+Runtime::Runtime(RuntimeOptions options)
+    : options_(options), sheet_(options.sheet ? options.sheet : &no_sheet), theme_(options.theme),
+      viewport_(options.viewport) {}
 Runtime::~Runtime() = default;
 
 std::vector<Diagnostic> Runtime::command(Command command) {
@@ -368,9 +370,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     if (!document) return reject(document);
     auto tree = UiTree::create(*document.value, actions_);
     if (!tree) return reject(tree);
-    const StyleSheet empty;
-    auto styles = resolve_styles(
-        {tree.value->get(), options_.sheet ? options_.sheet : &empty, {}, authored.value->styles, options_.theme});
+    auto styles = resolve_styles({tree.value->get(), sheet_, {}, authored.value->styles, theme_});
     if (!styles) return reject(styles);
     auto view = std::make_unique<View>(View{.commands = std::move(*commands.value),
                                             .tree = std::move(*tree.value),
@@ -491,6 +491,24 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
     session_.update([&] {
         for (const auto& write : change.writes_) write.apply();
     });
+    // A replaced sheet or theme styles the candidate; the accepted ones return unless it is accepted, even when
+    // a stage throws.
+    auto sheet = change.sheet_ ? std::make_unique<const StyleSheet>(std::move(*change.sheet_)) : nullptr;
+    auto theme = change.theme_ ? std::make_unique<const Theme>(std::move(*change.theme_)) : nullptr;
+    struct Styling {
+        const StyleSheet*& sheet;
+        const Theme*& theme;
+        const StyleSheet* const accepted_sheet = sheet;
+        const Theme* const accepted_theme = theme;
+        bool kept = false;
+        ~Styling() {
+            if (kept) return;
+            sheet = accepted_sheet;
+            theme = accepted_theme;
+        }
+    } styling{sheet_, theme_};
+    if (sheet) sheet_ = sheet.get();
+    if (theme) theme_ = theme.get();
     auto requested = offsets_;
     for (const auto& [id, offset] : change.scrolls_) requested[id] = offset;
     auto view = prepare(viewport, requested, reveal && change.scrolls_.empty(), change.focus_);
@@ -505,6 +523,9 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
         return fail<RuntimeUpdate>(view);
     }
     session_.publish();
+    styling.kept = true;
+    if (sheet) owned_sheet_ = std::move(sheet);
+    if (theme) owned_theme_ = std::move(theme);
     accept(std::move(*view.value));
     viewport_ = viewport;
     for (const auto& work : change.accepted_) work();

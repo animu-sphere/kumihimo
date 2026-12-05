@@ -701,6 +701,102 @@ void interaction_styles() {
     check(!take(plain.dispatch({1us, PointerMove{{1}, center(plain, "save")}}, CommandSource::pointer)).replaced,
           "Hover without interaction rules must not replace the presentation");
 }
+
+// A change replaces the sheet and theme together with its replacement; later feedback resolves with them, and a
+// rejected replacement keeps the accepted ones.
+void appearance() {
+    PlaceholderTextShaper text;
+    constexpr Color idle{0.5f, 0.5f, 0.5f, 1}, hover{0, 0, 1, 1}, compact_idle{0.2f, 0.2f, 0.2f, 1},
+        compact_hover{1, 0, 0, 1};
+    const auto look = [](Color border, Color hovered) {
+        StyleSheet sheet;
+        sheet.rules = {{StyleSelector::of_class("control"), {.border = Edges{1, 1, 1, 1}, .border_color = border}},
+                       {StyleSelector::of_class("control", {.hover = true}), {.border_color = hovered}}};
+        return sheet;
+    };
+    const auto spacing = [](ThemeValue gap) {
+        Theme theme;
+        theme.variables = {{"spacing", std::move(gap)}};
+        theme.defaults.rules = {{StyleSelector::of_id("form"), {}, {{"gap", {"spacing", {}}}}}};
+        return theme;
+    };
+    // The borrowed sheet and theme go out of scope once a change replaces them.
+    auto comfortable = std::make_unique<StyleSheet>(look(idle, hover));
+    auto wide = std::make_unique<Theme>(spacing(12.f));
+    Runtime app({.viewport = viewport, .text = &text, .sheet = comfortable.get(), .theme = wide.get()});
+    const auto compact = app.state("compact", false);
+    int switches = 0;
+    std::optional<StyleSheet> broken_sheet;
+    std::optional<Theme> broken_theme;
+    (void)app.command(Command("app.save", "Save").action("save"));
+    (void)app.command(Command("app.look", "Change look").action("look").run([&](Change& change) {
+        const bool next = !compact.read();
+        change.set(compact, next);
+        change.sheet(broken_sheet ? *broken_sheet : next ? look(compact_idle, compact_hover) : look(idle, hover));
+        change.theme(broken_theme ? *broken_theme : spacing(next ? 4.f : 12.f));
+        change.on_accept([&] { ++switches; });
+    }));
+    take(app.mount(Column({Button("Save", "save").id("save").classes({"control"}),
+                           Button("Look", "look").id("look").classes({"control"})})
+                       .id("form")));
+    const auto element = [&](std::string_view id) -> const InspectionElement& {
+        return app.inspection().elements[take(resolve_target(app.inspection(), AuthorIdTarget{std::string(id)})).index];
+    };
+    const auto border = [&](std::string_view id) { return element(id).style.border_color; };
+    const auto gap = [&] {
+        const auto save = element("save").geometry->border_box, next = element("look").geometry->border_box;
+        return next.origin.y - (save.origin.y + save.size.height);
+    };
+    check(border("save") == idle && gap() == 12, "The borrowed sheet and theme must style the first presentation");
+    auto time = 0us;
+    const auto send = [&](decltype(InputEvent::data) data, CommandSource source = CommandSource::pointer) {
+        return app.dispatch({++time, data}, source);
+    };
+    (void)take(send(FocusNext{}, CommandSource::keyboard));
+    (void)take(send(FocusNext{}, CommandSource::keyboard));
+
+    // The command's replacement uses both; the borrowed ones are no longer read.
+    const auto switched = take(send(Activate{}, CommandSource::keyboard));
+    comfortable.reset();
+    wide.reset();
+    check(switched.replaced && switched.executions.size() == 1 && compact.read() && switches == 1 &&
+              border("save") == compact_idle && border("look") == compact_idle && gap() == 4 && app.focused() == "look",
+          "An accepted change must style its replacement with its sheet and theme and keep focus");
+    check(take(send(PointerMove{{1}, center(app, "save")})).replaced && border("save") == compact_hover,
+          "Feedback after a replacement must resolve with the replaced sheet");
+
+    // A sheet or theme that a stage rejects keeps the accepted ones, the state and the presentation.
+    StyleSheet negative;
+    negative.rules = {{StyleSelector::of_class("control"), {.corner_radius = -1.f}}};
+    for (int invalid = 0; invalid < 2; ++invalid) {
+        if (invalid == 0)
+            broken_sheet = negative;
+        else
+            broken_theme = spacing(Color{1, 0, 0, 1});
+        const auto before = app.inspection();
+        const auto frame = app.frame();
+        const auto rejected = app.activate("look");
+        broken_sheet.reset();
+        broken_theme.reset();
+        check(!rejected &&
+                  (invalid == 0 ? has(rejected.diagnostics, "out_of_range", "/sheet/rules/0/declarations/corner_radius")
+                                : rejected.diagnostics.front().code == "theme_type" &&
+                                      rejected.diagnostics.front().path.starts_with("/theme/defaults/rules/0/")) &&
+                  compact.read() && switches == 1 && app.inspection() == before && app.frame() == frame,
+              "A rejected sheet or theme must keep the accepted state and presentation");
+    }
+    check(take(send(PointerMove{{1}, center(app, "look")})).replaced && border("look") == compact_hover &&
+              border("save") == compact_idle,
+          "Feedback after a rejected replacement must resolve with the accepted sheet");
+
+    // A fresh request switches back, and a host update can replace the theme alone.
+    check(take(app.activate("look")).replaced && !compact.read() && switches == 2 && border("look") == hover &&
+              border("save") == idle && gap() == 12,
+          "A fresh request must switch the look back");
+    check(take(app.update([&](Change& change) { change.theme(spacing(20.f)); })).replaced && gap() == 20 &&
+              border("save") == idle,
+          "A host update must replace the theme and keep the sheet");
+}
 } // namespace
 
 int main() {
@@ -716,9 +812,9 @@ int main() {
         scrollbar_capture();
         focus_request();
         interaction_styles();
-        std::cout
-            << "Runtime facade command, input, rejection, resize, scrolling, text editing, capture, focus and interaction style "
-               "checks passed\n";
+        appearance();
+        std::cout << "Runtime facade command, input, rejection, resize, scrolling, text editing, capture, focus, "
+                     "interaction style and appearance checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
