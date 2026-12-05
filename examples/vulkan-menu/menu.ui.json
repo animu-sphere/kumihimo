@@ -47,7 +47,8 @@
           }
         ]
       },
-      {"type": "Box", "id": "emblem"}
+      {"type": "Box", "id": "emblem"},
+      {"type": "Box", "id": "glass"}
     ]
   }
 }

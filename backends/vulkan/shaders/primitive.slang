@@ -109,6 +109,58 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
     }
     return float4(input.color.rgb, input.color.a * coverage);
 }
+// Backdrop blur: set 0 holds the layer's foreground, set 2 the horizontally filtered backdrop and set 3 the copied
+// backdrop, all premultiplied linear surfaces on the target's pixel grid. params.x addresses six fill-data slots:
+// the device-pixel-to-mask mapping (a, b, c, d), its translation and the mask size, then the corner radius, group
+// opacity and device radius, the parent surface's pixel rectangle that clamps samples, the copied rectangle outside
+// which the backdrop is transparent, and the foreground's rectangle. params.y selects the horizontal pass (0) or
+// the composition (1), which also composes the foreground outside the mask.
+[[vk::binding(0, 2)]] Texture2D<float4> backdropFiltered;
+[[vk::binding(0, 3)]] Texture2D<float4> backdropSource;
+bool backdropInside(int2 p, float4 rect) { return all(p >= int2(rect.xy)) && all(p < int2(rect.zw)); }
+float backdropCoverage(float2 center, uint base) {
+    float4 m = kumihimoFillData[base], t = kumihimoFillData[base + 1];
+    float radius = kumihimoFillData[base + 2].x;
+    float covered = 0;
+    for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 4; ++x) {
+            float2 p = center + (float2(x, y) + .5) / 4 - .5;
+            float2 local = float2(m.x * p.x + m.z * p.y + t.x, m.y * p.x + m.w * p.y + t.y);
+            covered += roundedContains(local, t.zw, radius) ? 1 : 0;
+        }
+    return covered / 16;
+}
+[shader("fragment")]
+float4 backdropMain(VertexOutput input) : SV_Target {
+    uint base = uint(input.params.x);
+    float4 settings = kumihimoFillData[base + 2], region = kumihimoFillData[base + 3];
+    float4 copied = kumihimoFillData[base + 4];
+    int radius = int(settings.z);
+    float weight = 1.0 / float(2 * radius + 1);
+    int2 p = int2(input.position.xy);
+    if (input.params.y == 0) {
+        float4 sum = 0;
+        for (int i = -radius; i <= radius; ++i) {
+            int2 at = int2(clamp(p.x + i, int(region.x), int(region.z) - 1), p.y);
+            if (backdropInside(at, copied)) sum += backdropSource.Load(int3(at, 0));
+        }
+        return sum * weight;
+    }
+    float4 foreground = backdropInside(p, kumihimoFillData[base + 5]) ? image.Load(int3(p, 0)) : float4(0, 0, 0, 0);
+    float coverage = backdropCoverage(input.position.xy, base);
+    if (coverage == 0 && all(foreground == 0)) discard;
+    float4 original = backdropInside(p, copied) ? backdropSource.Load(int3(p, 0)) : float4(0, 0, 0, 0);
+    // Covered pixels lie inside the horizontal pass's columns; elsewhere only the foreground composes.
+    float4 filtered = original;
+    if (coverage > 0) {
+        filtered = 0;
+        for (int j = -radius; j <= radius; ++j)
+            filtered += backdropFiltered.Load(int3(p.x, clamp(p.y + j, int(region.y), int(region.w) - 1), 0));
+        filtered *= weight;
+    }
+    float4 composed = foreground + lerp(original, filtered, coverage) * (1 - foreground.a);
+    return lerp(original, composed, settings.y);
+}
 [shader("fragment")]
 float4 imageMain(VertexOutput input) : SV_Target {
     float2 uv = input.source.xy + input.local / input.rect.zw * input.source.zw;

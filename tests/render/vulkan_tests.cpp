@@ -110,6 +110,8 @@ struct Host {
     VkCommandBuffer layer_commands = VK_NULL_HANDLE;
     bool layering = false;
     VkRenderPass pass = VK_NULL_HANDLE;
+    // `pass` again, loading the target, so a renderer can resume it after copying a backdrop.
+    VkRenderPass resume = VK_NULL_HANDLE;
     VkFramebuffer framebuffer = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
     VkSampler sampler = VK_NULL_HANDLE;
@@ -132,6 +134,7 @@ struct Host {
             destroy(wide_staging);
             if (fence) vkDestroyFence(device, fence, nullptr);
             if (pool) vkDestroyCommandPool(device, pool, nullptr);
+            if (resume) vkDestroyRenderPass(device, resume, nullptr);
             if (pass) vkDestroyRenderPass(device, pass, nullptr);
             vkDestroyDevice(device, nullptr);
         }
@@ -401,6 +404,12 @@ struct Host {
         pass_info.dependencyCount = 2;
         pass_info.pDependencies = dependencies;
         require(vkCreateRenderPass(device, &pass_info, nullptr, &pass), "create render pass");
+        attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        attachment.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        require(vkCreateRenderPass(device, &pass_info, nullptr, &resume), "create resume render pass");
+    }
+    kumihimo::VulkanTargetBackdrop readable() const {
+        return {target.image, framebuffer, resume, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL};
     }
     void begin_commands() {
         require(vkResetCommandBuffer(commands, 0), "reset commands");
@@ -501,7 +510,7 @@ struct Host {
         info.clearValueCount = 1;
         info.pClearValues = &clear;
         vkCmdBeginRenderPass(commands, &info, VK_SUBPASS_CONTENTS_INLINE);
-        renderer.set_target({commands, extent, layer_commands});
+        renderer.set_target({commands, extent, layer_commands, readable()});
     }
     std::vector<std::uint8_t> finish(const char* artifact) {
         vkCmdEndRenderPass(commands);
@@ -2485,7 +2494,7 @@ void layer_fixtures(Host& host) {
         const UiDrawList blurred{{PushLayer{1, LayerBackdropBlur{blue.rect, 4}}, blue, PopLayer{}}};
         check(has(gpu.submit({frame, {32, 32}, 2}, blurred), "unsupported_command", "/commands/0/backdrop_blur") &&
                   gpu.submission_stats().layers == 0,
-              "Backdrop reads must reject before recording on this render pass contract");
+              "Backdrop blur without the backdrop shader must reject before recording");
         UiDrawList many{{backdrop}};
         for (std::size_t i = 0; i <= max_vulkan_layers; ++i)
             many.commands.insert(many.commands.end(), {PushLayer{}, blue, PopLayer{}});
@@ -2517,6 +2526,168 @@ void layer_fixtures(Host& host) {
         host.finish("layer-grown.ppm");
         gpu.retire(frame++);
         check(gpu.unbind_image({1}).empty(), "Layer image unbind");
+    }
+}
+
+void backdrop_fixtures(Host& host) {
+    using namespace kumihimo;
+    CpuFrameCapture cpu;
+    const auto vertex = shader("primitive.vertex.spv"), fragment = shader("primitive.fragment.spv"),
+               image = shader("primitive.image.spv"), batch = shader("primitive.batch.spv"),
+               backdrop_words = shader("primitive.backdrop.spv");
+    // Hard stripes and blocks give the filter detail. Whole encoded bytes leave no quantization ties, so both
+    // renderers start from the same backdrop wherever the blocks cover whole pixels.
+    const auto bytes = [](int r, int g, int b) { return Color{r / 255.f, g / 255.f, b / 255.f, 1}; };
+    UiDrawList stripes{{DrawRect{{{0, 0}, {32, 32}}, bytes(230, 217, 178)}}};
+    for (int x = 0; x < 32; x += 4) stripes.commands.push_back(DrawRect{{{float(x), 0}, {2, 32}}, bytes(26, 77, 178)});
+    stripes.commands.push_back(DrawRect{{{8, 10}, {14, 6}}, bytes(230, 51, 26)});
+    const auto scene = [&](std::initializer_list<DrawCommand> commands) {
+        UiDrawList list = stripes;
+        list.commands.insert(list.commands.end(), commands);
+        return list;
+    };
+    const DrawRect tint{{{6, 5}, {20, 18}}, {1, 1, 1, .3f}, 4, {}, FillShape::rectangle, true};
+    const DrawRect chip{{{10, 9}, {6, 4}}, {.1f, .6f, .3f, 1}};
+    const LayerBackdropBlur panel{{{6, 5}, {20, 18}}, 3, 4};
+    struct Scene {
+        const char* name;
+        UiDrawList list;
+        std::uint64_t blurs, layers;
+    };
+    const std::vector<Scene> scenes{
+        // A translucent panel blurs the target behind it; its content and later drawing stay sharp.
+        {"panel", scene({PushLayer{1, panel}, tint, chip, PopLayer{}, DrawRect{{{20, 20}, {6, 6}}, {.8f, 0, .5f, 1}}}),
+         1, 1},
+        // A blur without foreground, under a fractional clip, at group opacity.
+        {"clipped", scene({PushClip{{{4.25f, 3.5f}, {17.5f, 24}}}, PushLayer{.6f, panel}, PopLayer{}, PopClip{}}), 1,
+         0},
+        // The mask follows a rotated, scaled transform and its own box transform. An irrational angle keeps
+        // coverage samples off the mask edges, where float and double evaluations could disagree.
+        {"rotated",
+         scene({PushTransform{{.8253356f, .5646425f, -.5646425f, .8253356f, 14.3f, 2.2f}},
+                PushLayer{.9f, LayerBackdropBlur{{{2, 2}, {14, 10}}, 2.5f, 3, {{1.3f, .7f}, {1.1f, 1.9f}}}},
+                DrawRect{{{4, 4}, {6, 4}}, {1, 1, 1, .5f}, 1, {}, FillShape::rectangle, true}, PopLayer{},
+                PopTransform{}}),
+         1, 1},
+        // A blur inside an isolated layer reads only that layer's earlier pixels, clamped at its clip.
+        {"nested",
+         scene({PushClip{{{2, 2}, {28, 26}}}, PushLayer{.8f}, DrawRect{{{4, 4}, {12, 20}}, {.2f, .8f, .9f, 1}},
+                PushLayer{1, LayerBackdropBlur{{{8, 6}, {16, 16}}, 4, 6}}, tint, PopLayer{},
+                DrawRect{{{18, 18}, {6, 6}}, {.9f, .9f, .1f, 1}}, PopLayer{}, PopClip{}}),
+         1, 2},
+        // Two blurs at the root, the second reading the first's composed result; one radius reaches the cap.
+        {"sequence",
+         scene({PushLayer{1, LayerBackdropBlur{{{2, 2}, {12, 28}}, 2}}, tint, PopLayer{},
+                PushLayer{.7f, LayerBackdropBlur{{{10, 8}, {20, 12}}, 64, 2}}, chip, PopLayer{}}),
+         2, 2},
+    };
+    const auto max_difference = [](const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
+        check(a.size() == b.size(), "Backdrop comparison sizes differ");
+        const auto decode = [](std::uint8_t byte) {
+            const double c = byte / 255.0;
+            return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+        };
+        double error = 0;
+        for (std::size_t i = 0; i < a.size(); ++i)
+            error = std::max(error, i % 4 == 3 ? std::abs(a[i] - b[i]) / 255.0 : std::abs(decode(a[i]) - decode(b[i])));
+        return error;
+    };
+    const auto max_steps = [](const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
+        int steps = 0;
+        for (std::size_t i = 0; i < a.size(); ++i) steps = std::max(steps, std::abs(a[i] - b[i]));
+        return steps;
+    };
+    for (bool batched : {false, true}) {
+        VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB,
+                              vertex,        fragment,    image,     32};
+        if (batched) context.batch_vertex_spirv = batch;
+        context.backdrop_spirv = backdrop_words;
+        VulkanRenderer gpu(context);
+        const char* path = batched ? "batch" : "reference";
+        std::uint64_t frame = 1;
+        const auto render = [&](const UiDrawList& list, float scale, const std::string& name) {
+            const auto extent = *capture_extent({32, 32}, scale).value;
+            host.resize({extent.width, extent.height});
+            host.begin(gpu);
+            const auto diagnostics = gpu.submit({frame, {32, 32}, scale}, list);
+            for (const auto& d : diagnostics) std::cerr << d.code << ' ' << d.path << ' ' << d.message << '\n';
+            check(diagnostics.empty(), ("GPU backdrop submission rejected: " + name).c_str());
+            const auto stats = gpu.submission_stats();
+            auto pixels = host.finish((name + ".ppm").c_str());
+            gpu.retire(frame++);
+            return std::pair{std::move(pixels), stats};
+        };
+        for (const auto& [name, list, blurs, layers] : scenes) {
+            // The same scene without blur radii: the content's own GPU/CPU difference.
+            UiDrawList sharp = list;
+            for (auto& command : sharp.commands)
+                if (auto* layer = std::get_if<PushLayer>(&command); layer && layer->backdrop_blur)
+                    layer->backdrop_blur->radius = 0;
+            for (float scale : {1.0f, 1.25f, 1.5f, 2.0f}) {
+                const auto extent = *capture_extent({32, 32}, scale).value;
+                const auto suffix = std::string(name) + "-" + path + "-" + std::to_string(extent.width);
+                const auto expected = cpu.capture({0, {32, 32}, scale, extent, &list});
+                const auto expected_sharp = cpu.capture({0, {32, 32}, scale, extent, &sharp});
+                check(expected && expected_sharp, "CPU backdrop capture rejected");
+                std::ofstream file(artifact_directory() / ("backdrop-" + suffix + "-cpu.ppm"), std::ios::binary);
+                file << "P6\n" << extent.width << ' ' << extent.height << "\n255\n";
+                for (std::size_t i = 0; i < expected.value->pixels.size(); i += 4)
+                    file.write(reinterpret_cast<const char*>(expected.value->pixels.data() + i), 3);
+                const auto [actual, stats] = render(list, scale, "backdrop-" + suffix);
+                const auto [actual_sharp, sharp_stats] = render(sharp, scale, "backdrop-sharp-" + suffix);
+                const auto error = max_difference(actual, expected.value->pixels);
+                const auto steps = max_steps(actual, expected.value->pixels);
+                const auto baseline = max_steps(actual_sharp, expected_sharp.value->pixels);
+                const auto effect = max_difference(expected.value->pixels, expected_sharp.value->pixels);
+                std::cout << "Backdrop comparison scene=" << name << " path=" << path << " scale=" << scale
+                          << " max linear error=" << error << " steps=" << steps << " (without blur: " << baseline
+                          << " steps, blur effect: " << effect << ")\n";
+                check(stats.backdrop_blurs == blurs && sharp_stats.backdrop_blurs == 0 && stats.layers == layers,
+                      "Each visible blur must filter its backdrop once");
+                check(effect > 8.0 / 255, "The scene must make the blur visible");
+                // Half-float surfaces and float sums may round the filtered result one step differently.
+                check(error <= 3.0 / 255 && steps <= baseline + 1,
+                      "GPU backdrop blur differs from the CPU scalar reference beyond its content's own difference");
+            }
+        }
+        // Retired backdrop surfaces are reused and reproduce the frame.
+        const auto& panel_scene = scenes.front().list;
+        check(max_difference(render(panel_scene, 2, "backdrop-again-" + std::string(path)).first,
+                             render(panel_scene, 2, "backdrop-repeat-" + std::string(path)).first) == 0,
+              "Reused backdrop surfaces must reproduce the frame");
+
+        // Rejections are atomic and name the missing capability or capacity.
+        host.resize({64, 64});
+        host.begin(gpu);
+        gpu.set_target({host.commands, host.extent, host.layer_commands});
+        const auto pending = gpu.pending_uploads();
+        check(has(gpu.submit({frame, {32, 32}, 2}, panel_scene), "invalid_target", "/target/backdrop") &&
+                  gpu.pending_uploads() == pending,
+              "A blur outside layers must reject without a readable target");
+        const auto& nested = scenes[3].list;
+        check(gpu.submit({frame, {32, 32}, 2}, nested).empty() && gpu.submission_stats().backdrop_blurs == 1,
+              "A blur inside a layer needs no readable target");
+        host.finish(("backdrop-nested-unreadable-" + std::string(path) + ".ppm").c_str());
+        gpu.retire(frame++);
+        host.begin(gpu);
+        UiDrawList crowded = stripes;
+        for (int i = 0; i < 9; ++i) crowded.commands.insert(crowded.commands.end(), {PushLayer{1, panel}, PopLayer{}});
+        check(has(gpu.submit({frame, {32, 32}, 2}, crowded), "layer_limit", "/commands"),
+              "Each blur needs two surfaces within the per-submission limit");
+        crowded.commands.resize(crowded.commands.size() - 2);
+        check(gpu.submit({frame, {32, 32}, 2}, crowded).empty() && gpu.submission_stats().backdrop_blurs == 8 &&
+                  gpu.submission_stats().layers == 0,
+              "Eight blurs without foreground fill the sixteen surfaces");
+        host.finish(("backdrop-crowded-" + std::string(path) + ".ppm").c_str());
+        gpu.retire(frame++);
+        host.begin(gpu);
+        UiDrawList huge = stripes;
+        huge.commands.insert(
+            huge.commands.end(),
+            {PushLayer{1, LayerBackdropBlur{{{0, 0}, {1e10f, 1e10f}}, 2, 0, {{}, {1e30f, 1e30f}}}}, PopLayer{}});
+        check(has(gpu.submit({frame, {32, 32}, 2}, huge), "geometry_overflow", "/commands/10/backdrop_blur/rect"),
+              "An unrepresentable mask must reject");
+        host.finish(("backdrop-rejected-" + std::string(path) + ".ppm").c_str());
     }
 }
 
@@ -3638,6 +3809,7 @@ int main(int argc, char** argv) {
                 custom_shape_fixtures(host);
                 shaped_fill_fixtures(host);
                 layer_fixtures(host);
+                backdrop_fixtures(host);
                 external_texture_fixtures(host);
 #ifdef KUMIHIMO_REAL_GLYPH_FIXTURES
                 real_glyph_fixtures(host);

@@ -25,6 +25,9 @@ struct VulkanContext {
     bool placeholder_text = false;
     // Optional instanced vertex shader. An empty span keeps the ordered reference path.
     std::span<const std::uint32_t> batch_vertex_spirv;
+    // Optional fragment shader exposing backdropMain (primitive.backdrop.spv). An empty span leaves backdrop
+    // blur unsupported.
+    std::span<const std::uint32_t> backdrop_spirv;
 };
 struct VulkanSubmissionStats {
     std::uint64_t primitives = 0;
@@ -37,10 +40,12 @@ struct VulkanSubmissionStats {
     // DrawRects with both requests executed in one pass by a registered shaped fill; they also count in
     // procedural_fills and custom_shapes.
     std::uint64_t shaped_fills = 0;
-    std::uint64_t layers = 0; // Layer passes recorded into VulkanTarget::layers.
+    std::uint64_t layers = 0;         // Layer passes recorded into VulkanTarget::layers.
+    std::uint64_t backdrop_blurs = 0; // Backdrops filtered for layers with a positive blur radius.
 };
 // Renderer-owned layer surfaces in existence at once; each frame's layers use surfaces no unretired frame uses.
 // A surface spans the target's pixel grid from its origin to the far edges of the layer's visible content.
+// Each backdrop blur also uses two surfaces for that frame: the copied backdrop and its horizontal pass.
 inline constexpr std::size_t max_vulkan_layers = 16;
 inline constexpr std::size_t max_vulkan_procedural_fills = 64;
 inline constexpr std::size_t max_vulkan_custom_shapes = 64;
@@ -79,6 +84,21 @@ struct VulkanShapedFillParameters {
     ShaderParameters fill;
     bool operator==(const VulkanShapedFillParameters&) const = default;
 };
+// Read access to the target for backdrop blur outside any layer. `commands` must then be a primary command buffer
+// whose render pass was begun with VK_SUBPASS_CONTENTS_INLINE on `framebuffer`. For each such blur the renderer
+// ends that render pass, copies the pixels the blur reads from `image`, and begins `resume` on `framebuffer` over
+// the whole extent, so the host still ends one open render pass after submit. Host pipeline, descriptor and
+// dynamic state does not survive a submission.
+struct VulkanTargetBackdrop {
+    VkImage image = VK_NULL_HANDLE;             // The color attachment, created with TRANSFER_SRC usage.
+    VkFramebuffer framebuffer = VK_NULL_HANDLE; // The framebuffer `commands` renders into.
+    // Compatible with VulkanContext::render_pass: identical except that the color attachment uses
+    // VK_ATTACHMENT_LOAD_OP_LOAD with initial layout VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL.
+    VkRenderPass resume = VK_NULL_HANDLE;
+    // The attachment's final layout in both passes. Their subpass-to-external dependency must make the color
+    // writes and that transition available to VK_PIPELINE_STAGE_TRANSFER_BIT reads.
+    VkImageLayout final_layout = VK_IMAGE_LAYOUT_UNDEFINED;
+};
 struct VulkanTarget {
     VkCommandBuffer commands = VK_NULL_HANDLE; // Recording inside the compatible render pass.
     VkExtent2D extent{};
@@ -86,6 +106,8 @@ struct VulkanTarget {
     // render pass here, into a renderer-owned surface that `commands` then samples, so the host executes this
     // buffer after every upload those layers read and before `commands`, for example first in the same submission.
     VkCommandBuffer layers = VK_NULL_HANDLE;
+    // Required when a backdrop blur is outside every layer. A blur inside a layer reads only renderer surfaces.
+    VulkanTargetBackdrop backdrop;
 };
 
 class VulkanRenderer final : public UiRenderer {
