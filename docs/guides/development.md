@@ -91,7 +91,7 @@ ctest --test-dir build -C Debug -R '^(authoring|renderer_diagnostics|renderer_di
 
 The Diagnostics fixture registers one `renderer_diagnostics_contract.<scenario>` check per independent scenario so `ctest -j` spreads its Debug cost; `kumihimo_renderer_diagnostics_tests` without arguments runs every scenario in one process, and it accepts scenario names (for example `msaa outlines`) to run a subset directly.
 
-Choose other target/test names from [runtime registration](../../cmake/KumihimoTesting.cmake), including [independent consumers](../../tests/cmake/register.cmake), rather than copying this selection for every change. `ctest -R` selects execution only; an unrestricted build still compiles all enabled targets. The suite targets below restrict the build as well. An automatic source-import CTest configures/builds its own add_subdirectory host project. Use Release when that configuration is affected or collecting wider integration/release evidence; documentation-only changes use the [documentation check](testing.md#documentation-verification).
+Choose other target/test names from [runtime registration](../../cmake/KumihimoTesting.cmake), including [independent consumers](../../tests/cmake/register.cmake), rather than copying this selection for every change. `ctest -R` selects execution only; an unrestricted build still compiles all enabled targets. The suite targets below restrict the build as well. An automatic source-import CTest configures/builds its own add_subdirectory host project. Use Release when that configuration is affected or collecting wider integration/release evidence; documentation-only changes use the [documentation checks](#documentation-checks).
 
 For a baseline, configure/build with the ordinary workflow and collect the inventory and complete test results in each configuration, without adding the focused regex:
 
@@ -517,7 +517,7 @@ No binaries or installed packages are published; consumers build from source. Pa
 
 When a backend, native host, real-font fixture, or package/export consumer lands, add the concrete procedure here. Record required tools, commands and output locations. Keep actual results in PR/CI; update support when the supported scope or limits change.
 
-Each example should prove one boundary and identify placeholder behavior. Scheduled examples/features belong in current or backlog, rather than a second proposed directory list here. Follow [testing](testing.md) for verification and [documentation checks](testing.md#documentation-verification) for docs-only changes.
+Each example should prove one boundary and identify placeholder behavior. Scheduled examples/features belong in current or backlog, rather than a second proposed directory list here. Follow [testing](testing.md) for verification and [documentation checks](#documentation-checks) for docs-only changes.
 
 ## Performance Benchmark Suite
 
@@ -554,3 +554,7 @@ From the repository root:
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check-docs.ps1
 ```
+
+The [checker](../../scripts/check-docs.ps1) reads every Markdown file Git tracks or would track and fails on broken local links, anchors and reference links, links whose case differs from the tracked path, unclosed fences, documents unreachable from the [documentation index](../README.md), architecture pages without core invariants and missing ownership links. External URLs are not checked. After changing the checker, run its fixtures with `scripts\test-check-docs.ps1`.
+
+`-Duplicates` adds an advisory report of sentences repeated across pages and of similar paragraphs, table cells and list items, with file, line and section. It never fails the check and takes longer. Use it during review to find a second copy that should become a link; short introductions, examples and normative quotations can stay.

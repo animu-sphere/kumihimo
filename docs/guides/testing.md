@@ -161,4 +161,4 @@ Use the existing validation tiers for visual showcases and GPU execution. Expand
 
 ## Documentation verification
 
-Use the [documentation command](development.md#documentation-checks). The [checker](../../scripts/check-docs.ps1) checks local links/anchors, fences, reachability from the docs index and architecture invariants; external URLs are not checked. Docs-only changes need no runtime tests.
+Documentation-only changes run the [documentation checks](development.md#documentation-checks) and need no runtime tests. Changes to the checker also run its fixtures.

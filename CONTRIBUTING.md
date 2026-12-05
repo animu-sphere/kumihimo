@@ -1,12 +1,12 @@
 # Contributing
 
-Read [current work](docs/roadmap/current.md) and the code/docs near your change. [Architecture](docs/architecture/overview.md) states the boundaries to keep: layout independently testable, UI documents backend-neutral, GPU/platform dependencies outside the core.
+Read [current work](docs/roadmap/current.md) and the code/docs near your change. [Architecture](docs/architecture/overview.md) owns the boundaries to keep.
 
-Deliver a feature whole: the widget or API, its example wiring, its tests and the owning document in one pull request. Design pages define intended contracts; when implementation resolves a decision, update the owning page rather than copying its contract elsewhere.
+Deliver a feature whole: the widget or API, its example wiring, its tests and the owning document in one pull request. [Update the owner](docs/README.md#update-the-owner) of each changed contract, usage, supported scope or plan, and link to it elsewhere rather than copying it.
 
 ## Verification
 
-Follow the [testing guide](docs/guides/testing.md) and the commands in the [development guide](docs/guides/development.md). For documentation-only changes, run the documentation checker.
+Select checks with the [testing guide](docs/guides/testing.md) and run them with the commands in the [development guide](docs/guides/development.md). Documentation-only changes run the [documentation checks](docs/guides/development.md#documentation-checks).
 
 ## C/C++ formatting
 
@@ -18,10 +18,3 @@ Checks cover each selected file in full, not only changed lines.
 
 Third-party/vendor/external code, generated directories and build outputs are
 excluded. PR CI checks changed files only; integration builds keep their existing scope.
-
-## Keep plans and evidence separate
-
-- [Current](docs/roadmap/current.md) contains remaining active work; remove completed tasks.
-- [Backlog](docs/roadmap/backlog.md) contains inactive candidates and deferred work.
-- [Support matrix](docs/reference/support-matrix.md) records implemented and validated capabilities.
-- [Changelog](CHANGELOG.md) owns dated delivery history.

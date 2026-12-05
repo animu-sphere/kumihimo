@@ -4,18 +4,56 @@ Start with [Getting Started](guides/getting-started.md) and [your first app](gui
 
 ## Canonical owners
 
-| Category | Information |
-| --- | --- |
-| [Product](product/) | Purpose, principles, intended consumers and non-goals |
-| [Architecture](architecture/) | Subsystem boundaries and technical contracts; **Implemented** sections link source-backed APIs, **Proposed** sections describe future designs |
-| [Guides](guides/) | Usage and procedures; [development](guides/development.md) owns commands, [testing](guides/testing.md) owns test selection |
-| [Reference](reference/) | [Current support and limits](reference/support-matrix.md), [dependency choices](reference/dependencies.md) |
-| [Roadmap](roadmap/README.md) | [Remaining active work](roadmap/current.md), [inactive candidates](roadmap/backlog.md) |
-| [Proposals](proposals/) | Possible mechanisms and promotion criteria |
-| [Integrations](integrations/) | Consumer requirements and designs |
-| [Releases](releases/README.md) | Per-version entry points into [delivery history](../CHANGELOG.md) and published source releases |
+One fact, one owner; many links. Each kind of information has one owning page, and other pages link to it instead of keeping a second description. A short introduction or runnable example elsewhere is fine, but it is not a second specification.
 
-Update the page whose contract, procedure or status changes; link to it elsewhere rather than copying. Completed work leaves current. Routine execution results belong in the PR/CI, not another status report. Serialized fields are owned by [JSON v1](../formats/kumihimo-ui/README.md).
+| Owner | Owns | Does not own |
+| --- | --- | --- |
+| [README](../README.md) | Product entry and the shortest path to a first build | Capability lists, validation, plans |
+| [AGENTS](../AGENTS.md) | Agent-specific rules, reading order and Git workflow | CLI reference, restated contracts |
+| [CONTRIBUTING](../CONTRIBUTING.md) | How people contribute and what review expects | Build and test commands |
+| This page | Documentation categories, owners and update rules | A second feature catalog |
+| [Product](product/) | Purpose, principles, intended consumers and non-goals | Implementation status |
+| [Architecture](architecture/) | Current technical contracts: ownership, lifetime, errors, determinism and boundaries. **Implemented** sections link source-backed APIs; **Proposed** sections state direction | Test results, task lists, detailed future designs |
+| [Guides](guides/) | How to reach a goal: build, run, compose and operate | Exhaustive API tables, internal algorithms |
+| [Development](guides/development.md) | Common configure, build and test commands and the development environment | Per-feature test coverage |
+| [Testing](guides/testing.md) | Test selection and the owner tests behind each guarantee | Run results, complete CLI options |
+| [Reference](reference/) | [Current support and limits](reference/support-matrix.md) with validation conditions, [dependency choices](reference/dependencies.md) | Tutorials, future plans |
+| [Current](roadmap/current.md) | Selected unfinished work and its exit criteria | Completed work, full specifications |
+| [Backlog](roadmap/backlog.md) | Unselected candidates and why they would be chosen | Detailed designs, promised dates |
+| [Proposals](proposals/) | Unadopted designs, options and adoption criteria | Another version of a current contract |
+| [Integrations](integrations/) | A consumer's requirements, its own responsibilities and how it connects | Shared runtime contracts |
+| [Changelog](../CHANGELOG.md) | Dated history of delivered changes | A complete list of current capabilities |
+| [Releases](releases/README.md) | Per-version entry points, release-specific migration and distribution | A copy of the changelog |
+| Pull requests, CI and pinned commits | Checks that were run, their environment and results | Definitions of current behavior |
+
+Code and data own their own facts. Public C++ declarations own signatures and types; the registration code owns CLI options (each tool's `--help`) and CTest names; `CMakeLists.txt` and [presets](../CMakePresets.json) own the build configuration; [VERSION](../VERSION) owns the version. [JSON v1](../formats/kumihimo-ui/README.md) owns serialized UI document fields, and tests keep it equal to the codec. Slang `Parameters` structs and the manifests reflected from them own shader parameters.
+
+Architecture owns semantic guarantees, and owner tests back them. When code and a documented contract disagree, treat it as a bug or as a deliberate contract change made in the owner; do not rewrite the contract to match the code unconditionally. Code without evidence is not a support claim.
+
+## Update the owner
+
+| Change | Update |
+| --- | --- |
+| Public runtime contract | The architecture page and its owner test |
+| API signature, CLI or schema | The declaration, registration or codec, and the matching reference |
+| Usage | The guide or example |
+| Supported configuration or validated scope | The [support matrix](reference/support-matrix.md) and its evidence |
+| New design under consideration | A proposal |
+| Selected work | [Current](roadmap/current.md) or [backlog](roadmap/backlog.md) |
+| Delivered change that users notice | The [changelog](../CHANGELOG.md) |
+
+A change updates only the owners it affects, in the same pull request. An internal refactor that changes no contract, usage or validation claim needs no documentation change. A pull request says which of contract, usage, supported scope or plan changed, whether only those owners were updated, and why when no documentation changed. Documentation changes run the [documentation checks](guides/development.md#documentation-checks). Page-wide review dates, scheduled full reviews and per-feature status reports are not kept; they become copies that drift.
+
+### Proposal lifecycle
+
+A proposal is drafted, selected, partially implemented, and finally implemented, rejected or superseded. Where its content lives shows its state; no separate progress ledger is kept.
+
+1. A proposal states the problem, options, adoption criteria and open questions.
+2. Selected work gets a short entry in [current](roadmap/current.md) that links the proposal.
+3. A contract with an implementation and owner tests moves to its architecture page or reference.
+4. The support matrix records only validated scope, and the changelog only changes users notice.
+5. The proposal drops implemented text and keeps the remaining work or a short pointer to the owner. When nothing remains, fix the links to it and delete it; keep design history only as a pinned-commit link or short decision record where it has value.
+6. Current keeps only unfinished work, as the [planning rules](roadmap/README.md#planning-rules) state.
 
 ## Architecture
 

@@ -9,7 +9,7 @@ The product goal is to make ordinary application UI easy to author through a hig
 
 Intended uses include game HUDs and menus, editor panels, inspectors, overlays, in-world UI, Mimikuri application UI, Path-finder previews, and OpenUSD utility applications. These are intended consumers, not support claims.
 
-The host owns application state, windows, devices, and frame scheduling. Kumihimo owns the UI runtime; Path-finder owns authoring and uses the same runtime for preview. The core stays independent of browser engines, GPU/platform SDKs, OpenUSD, and editor SDKs. See [architecture](docs/architecture/overview.md).
+The host owns application state, windows, devices and frame scheduling; Kumihimo owns the UI runtime. [Architecture](docs/architecture/overview.md) defines the ownership and dependency boundaries.
 
 ## Start here
 
