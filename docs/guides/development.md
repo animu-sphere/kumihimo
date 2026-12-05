@@ -366,7 +366,7 @@ Run just that fixture after building `kumihimo_vulkan_tests`:
 ctest --test-dir build-vulkan -C Debug -R '^vulkan_ui$' --output-on-failure --no-tests=error
 ```
 
-For local Windows automation, use the [driver](../../scripts/test-vulkan-ui.ps1). It configures both optional modules and examples, builds only the GPU test/menu executables, checks that all five expected tests are registered and enabled, then runs `vulkan`, `vulkan_ui`, `vulkan_menu_smoke`, `vulkan_menu_fonts_smoke` and `vulkan_menu_hot_reload` serially in Debug and Release. An interactive desktop, a hardware Vulkan device, validation layers and the installed font dependencies are required; do not move the mouse over the smoke window. There is no CPU/software-device substitution, skip or automatic retry.
+For local Windows automation, use the [driver](../../scripts/test-vulkan-ui.ps1). It configures both optional modules and examples, builds only the GPU test/menu executables, checks that all six expected tests are registered and enabled, then runs `vulkan`, `vulkan_ui`, `vulkan_menu_smoke`, `vulkan_menu_fonts_smoke`, `vulkan_menu_hot_reload` and `vulkan_menu_ui_reload` serially in Debug and Release. An interactive desktop, a hardware Vulkan device, validation layers and the installed font dependencies are required; do not move the mouse over the smoke window. There is no CPU/software-device substitution, skip or automatic retry.
 
 ```powershell
 .\scripts\test-vulkan-ui.ps1 -BuildDirectory build-ui-vulkan -CMakeArguments @(

@@ -21,8 +21,9 @@ function ctest {
     $global:LASTEXITCODE = 0
     if ($args -contains '--show-only=json-v1') {
         if ($mockMode -eq 'inventory-failure') { $global:LASTEXITCODE = 9; return }
-        $names = @('vulkan', 'vulkan_ui', 'vulkan_menu_smoke', 'vulkan_menu_fonts_smoke', 'vulkan_menu_hot_reload')
-        if ($mockMode -eq 'missing') { $names = $names[0..3] }
+        $names = @('vulkan', 'vulkan_ui', 'vulkan_menu_smoke', 'vulkan_menu_fonts_smoke', 'vulkan_menu_hot_reload',
+            'vulkan_menu_ui_reload')
+        if ($mockMode -eq 'missing') { $names = $names[0..4] }
         $tests = @($names | ForEach-Object {
             $properties = @()
             if ($mockMode -eq 'disabled' -and $_ -eq 'vulkan_ui') {

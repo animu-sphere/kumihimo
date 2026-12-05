@@ -52,7 +52,7 @@ try {
         '-DBUILD_TESTING=ON', '-DKUMIHIMO_BUILD_TESTING=ON', '-DKUMIHIMO_BUILD_EXAMPLES=ON',
         '-DKUMIHIMO_BUILD_VULKAN=ON', '-DKUMIHIMO_BUILD_FONTS=ON') + $CMakeArguments)
     Copy-Item -LiteralPath (Join-Path $build 'CMakeCache.txt') -Destination (Join-Path $run 'CMakeCache.txt')
-    $selection = '^(vulkan|vulkan_ui|vulkan_menu(_fonts)?_smoke|vulkan_menu_hot_reload)$'
+    $selection = '^(vulkan|vulkan_ui|vulkan_menu(_fonts)?_smoke|vulkan_menu_(hot|ui)_reload)$'
     foreach ($config in $Configuration) {
         $output = Join-Path $run $config
         New-Item -ItemType Directory -Path $output -Force | Out-Null
@@ -64,14 +64,15 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "CTest inventory failed for $config" }
         $inventory | Set-Content -Encoding utf8 -LiteralPath (Join-Path $output 'inventory.json')
         $tests = @((($inventory -join "`n") | ConvertFrom-Json).tests)
-        $required = @('vulkan', 'vulkan_ui', 'vulkan_menu_smoke', 'vulkan_menu_fonts_smoke', 'vulkan_menu_hot_reload')
+        $required = @('vulkan', 'vulkan_ui', 'vulkan_menu_smoke', 'vulkan_menu_fonts_smoke', 'vulkan_menu_hot_reload',
+            'vulkan_menu_ui_reload')
         $disabled = @($tests | Where-Object {
             @($_.properties | Where-Object { $_.name -eq 'DISABLED' -and $_.value }).Count -ne 0
         })
         if ($tests.Count -ne $required.Count -or
             @(Compare-Object @($tests.name | Sort-Object) @($required | Sort-Object)).Count -ne 0 -or
             $disabled.Count -ne 0) {
-            throw "Expected all five enabled GPU/UI/native checks for $config; see $output"
+            throw "Expected all six enabled GPU/UI/native checks for $config; see $output"
         }
         Invoke-Phase "test-$config" 'ctest' @('--test-dir', $build, '-C', $config, '-R', $selection,
             '--output-on-failure', '--no-tests=error', '--stop-on-failure', '--timeout', '300', '-j', '1',
