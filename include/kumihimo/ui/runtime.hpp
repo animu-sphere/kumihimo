@@ -5,8 +5,10 @@
 #include <kumihimo/input/focus.hpp>
 #include <kumihimo/input/pointer.hpp>
 #include <kumihimo/inspection/inspection.hpp>
+#include <kumihimo/layout/layout_box.hpp>
 #include <kumihimo/render/paint.hpp>
 #include <functional>
+#include <map>
 #include <memory>
 
 namespace kumihimo::authoring {
@@ -24,6 +26,10 @@ public:
                            [signal, earlier = signal.read()] { (void)signal.write(earlier); }});
     }
     void on_accept(std::function<void()> work) { accepted_.push_back(std::move(work)); }
+    // Requests the offset of the scroll box with this author ID, such as from a scrollbar. Layout clamps it;
+    // the change fails with runtime_scroll_target when the replacement has no scroll box with that ID. A
+    // change that requests an offset does not reveal focus.
+    void scroll(std::string author_id, Point offset) { scrolls_[std::move(author_id)] = offset; }
     // Rejects the whole change: nothing staged is written and no accepted work runs. A command reports an
     // error outcome with this diagnostic.
     void fail(std::string code, std::string message) {
@@ -38,6 +44,7 @@ private:
     CommandSource source_ = CommandSource::agent;
     std::vector<Write> writes_;
     std::vector<std::function<void()>> accepted_;
+    std::map<std::string, Point> scrolls_;
     std::optional<Diagnostic> failure_;
     friend class Runtime;
 };
@@ -105,9 +112,11 @@ public:
     Result<RuntimeUpdate> mount(Element);
     Result<RuntimeUpdate> mount(std::function<Element()> compose);
 
-    // Logical focus input (FocusNext, FocusPrevious, Navigate, Activate, Cancel) or pointer input (move, down,
-    // up, cancel) against the accepted presentation. Every requested action runs its command after dispatch,
-    // then the change replaces the presentation. Other events report runtime_input.
+    // Logical focus input (FocusNext, FocusPrevious, Navigate, Activate, Cancel), pointer input (move, down,
+    // up, cancel) or a wheel Scroll against the accepted presentation. Every requested action runs its command
+    // after dispatch, then the change replaces the presentation. A primary press focuses the control it
+    // presses. A focus move scrolls its control into view; a wheel moves the scroll boxes under the pointer
+    // and leaves focus where it is. Other events report runtime_input.
     Result<RuntimeUpdate> dispatch(const InputEvent&, CommandSource);
     // Activates the control with this author ID through its semantic entry, as assistive technology would.
     Result<RuntimeUpdate> activate(std::string_view author_id, CommandSource = CommandSource::accessibility);
@@ -123,14 +132,19 @@ public:
     // The accepted semantic entry of the element with this author ID; fails if it has none.
     Result<SemanticNode> semantic(std::string_view author_id) const;
     std::optional<std::string> focused() const; // Author ID of the focused control, when it has one.
+    // Accepted scroll geometry of the scroll box with this author ID; absent when there is none.
+    std::optional<ScrollGeometry> scroll(std::string_view author_id) const;
     Size viewport() const noexcept { return viewport_; }
 
 private:
     struct View;
     struct Host;
-    Result<std::unique_ptr<View>> prepare(Size viewport);
-    Result<RuntimeUpdate> stage(Change&, Size viewport, RuntimeUpdate);
+    using Offsets = std::map<std::string, Point, std::less<>>;
+    Result<std::unique_ptr<View>> prepare(Size viewport, const Offsets&, bool reveal);
+    Result<RuntimeUpdate> stage(Change&, Size viewport, RuntimeUpdate, bool reveal);
     Result<RuntimeUpdate> execute(Result<CommandInvocation>, RuntimeUpdate);
+    Result<RuntimeUpdate> reveal(RuntimeUpdate);
+    void accept(std::unique_ptr<View>);
     Result<RuntimeUpdate> unmounted() const;
 
     RuntimeOptions options_;
@@ -141,6 +155,8 @@ private:
     ValidationContext actions_;
     std::function<Element()> compose_;
     std::unique_ptr<View> accepted_;
+    // Requested offsets under the scroll boxes' author IDs; each acceptance stores the clamped ones.
+    Offsets offsets_;
     CommandExecutor executor_;
     std::uint64_t generation_ = 0, sequence_ = 0;
 };

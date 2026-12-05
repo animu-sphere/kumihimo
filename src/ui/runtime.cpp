@@ -1,5 +1,5 @@
 #include <kumihimo/ui/runtime.hpp>
-#include <kumihimo/layout/layout_box.hpp>
+#include <kumihimo/input/scroll.hpp>
 #include <kumihimo/ui/tree.hpp>
 #include <algorithm>
 
@@ -56,6 +56,41 @@ struct Runtime::View {
     HitTestInput hit() const { return {tree.get(), styles, &layout}; }
     SemanticInput semantic() const { return {tree.get(), styles, &layout, focused}; }
     InspectionInput inspection_input() const { return {tree.get(), styles, &layout, &sources, focused}; }
+    const LayoutBox* box(NodeHandle node) const {
+        const auto found = std::find_if(layout.boxes.begin(), layout.boxes.end(),
+                                        [&](const LayoutBox& box) { return box.node == node; });
+        return found == layout.boxes.end() ? nullptr : &*found;
+    }
+    const LayoutBox* scroll_box(std::string_view id) const {
+        const auto node = tree->find(id);
+        const auto* found = node ? box(*node) : nullptr;
+        return found && found->scroll ? found : nullptr;
+    }
+    // Offsets that reveal focus in the scroll boxes that keep theirs, those with an author ID.
+    Result<std::map<std::string, Point>> reveal() const {
+        std::map<std::string, Point> offsets;
+        if (!focused) return {std::move(offsets), {}};
+        auto updates = scroll_into_view(hit(), *focused);
+        if (!updates) return {std::nullopt, std::move(updates.diagnostics)};
+        for (const auto& update : *updates.value)
+            if (const auto& id = tree->get(update.container)->id) offsets[*id] = update.offset;
+        return {std::move(offsets), {}};
+    }
+    // Focus moved within this presentation; the inspection observes it, so it is captured again.
+    std::vector<Diagnostic> move_focus(FocusDispatcher next, std::optional<NodeHandle> target) {
+        if (target != focused) {
+            const auto earlier = focused;
+            focused = target;
+            auto captured = capture_inspection(inspection_input());
+            if (!captured) {
+                focused = earlier;
+                return std::move(captured.diagnostics);
+            }
+            inspection = std::move(*captured.value);
+        }
+        focus = std::move(next);
+        return {};
+    }
 };
 
 // Runs the registered command's work into a change; the executor calls it only after dispatch returns.
@@ -105,18 +140,25 @@ Result<RuntimeUpdate> Runtime::mount(std::function<Element()> compose) {
     if (!registry) return fail<RuntimeUpdate>(registry);
     registry_ = std::move(*registry.value);
     compose_ = std::move(compose);
-    auto view = prepare(viewport_);
+    auto view = prepare(viewport_, offsets_, false);
     if (!view) {
         registry_.reset();
         actions_ = {};
         return fail<RuntimeUpdate>(view);
     }
     session_.publish();
-    accepted_ = std::move(*view.value);
+    accept(std::move(*view.value));
     return {RuntimeUpdate{{}, true}, {}};
 }
 
-Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport) {
+void Runtime::accept(std::unique_ptr<View> view) {
+    accepted_ = std::move(view);
+    // Offsets of scroll boxes absent from this presentation stay, so a branch that returns keeps its own.
+    for (const auto& box : accepted_->layout.boxes)
+        if (const auto& id = accepted_->tree->get(box.node)->id; id && box.scroll) offsets_[*id] = box.scroll->offset;
+}
+
+Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Offsets& offsets, bool reveal) {
     using R = std::unique_ptr<View>;
     auto authored = session_.lower(compose_(), actions_);
     if (!authored) return fail<R>(authored);
@@ -137,7 +179,10 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport) {
     if (!styles) return fail<R>(styles);
     auto view = std::make_unique<View>(View{
         .commands = std::move(*commands.value), .tree = std::move(*tree.value), .styles = std::move(*styles.value)});
-    auto layout = compute_layout({view->tree.get(), view->styles, viewport, options_.text});
+    std::vector<Point> requested(view->tree->size());
+    for (const auto& [id, offset] : offsets)
+        if (const auto node = view->tree->find(id)) requested[node->index] = offset;
+    auto layout = compute_layout({view->tree.get(), view->styles, viewport, options_.text, requested});
     if (!layout) return fail<R>(layout);
     view->layout = std::move(*layout.value);
     // Focus and pointer state move to the candidate only on acceptance, so they start from copies.
@@ -148,6 +193,17 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport) {
     auto focus = view->focus.refresh(view->hit());
     if (!focus) return fail<R>(focus);
     view->focused = focus.value->focused;
+    if (reveal) {
+        // Lays the same tree out again with the offsets that bring focus into view.
+        auto revealed = view->reveal();
+        if (!revealed) return fail<R>(revealed);
+        if (!revealed.value->empty()) {
+            for (const auto& [id, offset] : *revealed.value) requested[view->tree->find(id)->index] = offset;
+            layout = compute_layout({view->tree.get(), view->styles, viewport, options_.text, requested});
+            if (!layout) return fail<R>(layout);
+            view->layout = std::move(*layout.value);
+        }
+    }
     auto pointer = view->pointer.refresh(view->hit());
     if (!pointer) return fail<R>(pointer);
     view->sources = std::move(authored.value->sources);
@@ -160,11 +216,17 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport) {
     return {std::move(view), {}};
 }
 
-Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdate update) {
+Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdate update, bool reveal) {
     session_.update([&] {
         for (const auto& write : change.writes_) write.apply();
     });
-    auto view = prepare(viewport);
+    auto requested = offsets_;
+    for (const auto& [id, offset] : change.scrolls_) requested[id] = offset;
+    auto view = prepare(viewport, requested, reveal && change.scrolls_.empty());
+    for (const auto& [id, offset] : change.scrolls_)
+        if (view && !(*view.value)->scroll_box(id))
+            view = fail<std::unique_ptr<View>>(
+                error("runtime_scroll_target", "'" + id + "' names no scroll box in the replacement."));
     if (!view) {
         session_.update([&] {
             for (auto write = change.writes_.rbegin(); write != change.writes_.rend(); ++write) write->restore();
@@ -172,7 +234,7 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
         return fail<RuntimeUpdate>(view);
     }
     session_.publish();
-    accepted_ = std::move(*view.value);
+    accept(std::move(*view.value));
     viewport_ = viewport;
     for (const auto& work : change.accepted_) work();
     update.replaced = true;
@@ -189,7 +251,15 @@ Result<RuntimeUpdate> Runtime::execute(Result<CommandInvocation> invocation, Run
     const bool succeeded = execution.value->outcome.status == CommandOutcomeStatus::success;
     update.executions.push_back(std::move(*execution.value));
     if (!succeeded) return {std::move(update), {}};
-    return stage(change, viewport_, std::move(update));
+    return stage(change, viewport_, std::move(update), true);
+}
+
+Result<RuntimeUpdate> Runtime::reveal(RuntimeUpdate update) {
+    auto offsets = accepted_->reveal();
+    if (!offsets) return fail<RuntimeUpdate>(offsets);
+    if (offsets.value->empty()) return {std::move(update), {}};
+    Change change;
+    return stage(change, viewport_, std::move(update), true);
 }
 
 Result<RuntimeUpdate> Runtime::unmounted() const {
@@ -198,34 +268,51 @@ Result<RuntimeUpdate> Runtime::unmounted() const {
 
 Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& event, CommandSource source) {
     if (!accepted_) return unmounted();
+    if (const auto* wheel = std::get_if<Scroll>(&event.data)) {
+        auto routed = route_scroll(accepted_->hit(), *wheel);
+        if (!routed) return fail<RuntimeUpdate>(routed);
+        if (routed.value->updates.empty()) return {RuntimeUpdate{}, {}};
+        Change change;
+        for (const auto& update : routed.value->updates) {
+            const auto& id = accepted_->tree->get(update.container)->id;
+            if (!id)
+                return fail<RuntimeUpdate>(
+                    error("runtime_scroll_id", "Give the scroll box at node " + std::to_string(update.container.index) +
+                                                   " an author ID so its offset survives replacement."));
+            change.scrolls_[*id] = update.offset;
+        }
+        return stage(change, viewport_, {}, false);
+    }
     std::vector<ActionRequest> actions;
+    bool focus_moved = false;
     if (std::holds_alternative<PointerMove>(event.data) || std::holds_alternative<PointerDown>(event.data) ||
         std::holds_alternative<PointerUp>(event.data) || std::holds_alternative<PointerCancel>(event.data)) {
         auto result = accepted_->pointer.dispatch(accepted_->hit(), event);
         if (!result) return fail<RuntimeUpdate>(result);
         actions = std::move(result.value->actions);
+        // A primary press focuses the control it presses, when that control can take focus.
+        if (const auto* down = std::get_if<PointerDown>(&event.data); down && down->button == PointerButton::primary)
+            for (const auto& state : result.value->pointers)
+                if (state.pointer == down->pointer && state.pressed) {
+                    auto focus = accepted_->focus;
+                    if (auto moved = focus.focus(accepted_->hit(), *state.pressed)) {
+                        auto errors = accepted_->move_focus(std::move(focus), moved.value->focused);
+                        if (!errors.empty()) return {std::nullopt, std::move(errors)};
+                    }
+                }
     } else if (std::holds_alternative<FocusNext>(event.data) || std::holds_alternative<FocusPrevious>(event.data) ||
                std::holds_alternative<Navigate>(event.data) || std::holds_alternative<Activate>(event.data) ||
                std::holds_alternative<Cancel>(event.data)) {
         auto focus = accepted_->focus;
         auto result = focus.dispatch(accepted_->hit(), event);
         if (!result) return fail<RuntimeUpdate>(result);
-        if (result.value->focused != accepted_->focused) {
-            // The accepted inspection observes focus, so moving it captures that observation again.
-            const auto earlier = accepted_->focused;
-            accepted_->focused = result.value->focused;
-            auto inspection = capture_inspection(accepted_->inspection_input());
-            if (!inspection) {
-                accepted_->focused = earlier;
-                return fail<RuntimeUpdate>(inspection);
-            }
-            accepted_->inspection = std::move(*inspection.value);
-        }
-        accepted_->focus = std::move(focus);
+        focus_moved = result.value->focused != accepted_->focused;
+        auto errors = accepted_->move_focus(std::move(focus), result.value->focused);
+        if (!errors.empty()) return {std::nullopt, std::move(errors)};
         actions = std::move(result.value->actions);
     } else {
         return fail<RuntimeUpdate>(
-            error("runtime_input", "Dispatch logical focus or pointer input; route other input yourself."));
+            error("runtime_input", "Dispatch logical focus, pointer or wheel input; route other input yourself."));
     }
     RuntimeUpdate update;
     // A replacement makes later owners of the same event stale; they are rejected like any stale request.
@@ -237,6 +324,8 @@ Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& event, CommandSource s
         if (!result) return result;
         update = std::move(*result.value);
     }
+    // Focus moved without a command replacement, which would have revealed it.
+    if (focus_moved && !update.replaced) return reveal(std::move(update));
     return {std::move(update), {}};
 }
 
@@ -264,13 +353,16 @@ Result<RuntimeUpdate> Runtime::update(const std::function<void(Change&)>& work) 
     Change change;
     work(change);
     if (change.failure_) return fail<RuntimeUpdate>(*change.failure_);
-    return stage(change, viewport_, {});
+    return stage(change, viewport_, {}, false);
 }
 
 Result<RuntimeUpdate> Runtime::resize(Size viewport) {
     if (!accepted_) return unmounted();
+    // Focus in view stays in view; focus the user scrolled away from stays where it is.
+    auto offsets = accepted_->reveal();
+    if (!offsets) return fail<RuntimeUpdate>(offsets);
     Change change;
-    return stage(change, viewport, {});
+    return stage(change, viewport, {}, offsets.value->empty());
 }
 
 const UiDrawList& Runtime::frame() const { return accepted_->paint; }
@@ -284,6 +376,12 @@ Result<SemanticNode> Runtime::semantic(std::string_view author_id) const {
     if (!element.semantic)
         return fail<SemanticNode>(error("runtime_semantic", "'" + std::string(author_id) + "' has no semantic entry."));
     return {accepted_->inspection.semantics.nodes[*element.semantic], {}};
+}
+
+std::optional<ScrollGeometry> Runtime::scroll(std::string_view author_id) const {
+    const auto* box = accepted_ ? accepted_->scroll_box(author_id) : nullptr;
+    if (!box) return std::nullopt;
+    return box->scroll;
 }
 
 std::optional<std::string> Runtime::focused() const {

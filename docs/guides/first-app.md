@@ -36,7 +36,7 @@ Each requested command runs after dispatch returns, through the ordinary [comman
 
 ## One presentation at a time
 
-For each replacement the runtime lowers the form, applies command eligibility, resolves styles, computes layout, captures inspection and builds paint, then accepts all of them together. Focus is recovered through the stable `toggle` author ID, so the gamepad `Activate` reaches the same Checkbox in the new tree. The [runtime facade contract](../architecture/ui-model.md#implemented-c-runtime-facade) lists what stays with the host: scroll offsets, text editing, interaction styles and capture. The [Settings starter](settings-starter.md) still composes those stages itself.
+For each replacement the runtime lowers the form, applies command eligibility, resolves styles, computes layout, captures inspection and builds paint, then accepts all of them together. Focus is recovered through the stable `toggle` author ID, so the gamepad `Activate` reaches the same Checkbox in the new tree. The [runtime facade contract](../architecture/ui-model.md#implemented-c-runtime-facade) lists what stays with the host: text editing, interaction styles and widget pointer capture. The [Settings starter](settings-starter.md) still composes those stages itself.
 
 ## Inspect and capture
 
