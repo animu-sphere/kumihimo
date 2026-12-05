@@ -4,6 +4,8 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- Documentation: the [testing guide](docs/guides/testing.md#look-and-effect-verification) is the one list of owner checks for rendering effects; the rendering contract links to it instead of keeping a second, shorter list, and keeps only its fixture conditions and consumers. Baseline measurements go in the PR, and the support matrix records the scope they establish.
+
 - Documentation: the [support matrix](docs/reference/support-matrix.md) separates implementation, validated scope, exclusions, contract and evidence for each capability, names the configurations it validates once (`core`, `win`, `vk`, `menu`, `fonts`, `phys`) and links each claim to its pull request. Behavior it repeated from the architecture pages and guides is left to them; the 2026-11-30 CI and build measurements move to a [pinned record](https://github.com/animu-sphere/kumihimo/blob/fde66994902f2bdb8b98570944db60b6402bbadc/docs/reference/support-matrix.md#hosted-ci-parallelism-2026-11-30). No claim is widened.
 
 - Documentation: the [documentation index](docs/README.md#canonical-owners) names one owner for each kind of information, the [update rules](docs/README.md#update-the-owner) and the proposal lifecycle; AGENTS.md, CONTRIBUTING.md and the PR template link to them instead of keeping their own lists. The [documentation checks](docs/guides/development.md#documentation-checks) now read every tracked Markdown file, reject links whose case differs from the tracked path and undefined reference links, accept explicit HTML anchors, and offer an advisory `-Duplicates` report; `scripts/test-check-docs.ps1` checks the checker in CI. No runtime change.

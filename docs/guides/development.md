@@ -104,7 +104,7 @@ ctest --test-dir build -C Release --output-on-failure --no-tests=error --output-
 
 Build each configuration before its run. Time configure, build and CTest as separate invocations, for example with PowerShell `Measure-Command`, retaining command output and native exit codes. Record fresh versus reused build/cache conditions, toolchain, enabled options and parallelism. Keep JUnit, `Testing/Temporary/CTestCostData.txt`, failure logs and consumer phase logs as artifacts; do not interpret the independent consumers' 600-second timeout as elapsed time. Serial execution is a starting measurement, not evidence for safe maximum parallelism.
 
-Compare available hosted queue/job/step durations separately from local timing, stating conditions and sample count; no fixed sample count gates adoption or release. Put material baseline statistics, artifacts and missing observations in [support](../reference/support-matrix.md), following the [measurement policy](testing.md#measurement-and-safe-reduction). Routine check results belong in the PR. A documentation update or source inventory is not a measured CI baseline.
+Compare available hosted queue/job/step durations separately from local timing, stating conditions and sample count; no fixed sample count gates adoption or release. Put baseline statistics, artifacts and missing observations in the PR, following the [measurement policy](testing.md#measurement-and-safe-reduction); the [support matrix](../reference/support-matrix.md) records only the validated scope they establish and links the PR. A documentation update or source inventory is not a measured CI baseline.
 
 ### CI scopes and reproducible measurements
 
