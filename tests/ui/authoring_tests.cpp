@@ -419,6 +419,65 @@ void separators() {
           "A Separator must project an unnamed separator entry without actions or focus");
 }
 
+void icons() {
+    Session ui;
+    const std::string svg = R"(<svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z" fill="currentColor"/></svg>)";
+    const auto form = Column({Button("Save", "toggle", {.node = {.id = "save", .source = origin}, .icon = svg}),
+                              Button("Plain", "toggle", {.node = {.id = "plain"}}),
+                              TreeView("Outline", "a",
+                                       {{.key = "a",
+                                         .label = "Alpha",
+                                         .action = "toggle",
+                                         .toggle_action = "toggle",
+                                         .expanded = true,
+                                         .children = {{.key = "b", .label = "Beta", .action = "toggle"}},
+                                         .icon = svg}},
+                                       {.node = {.id = "tree"}}),
+                              ListView("Files", {}, {{.key = "f", .label = "File", .action = "toggle", .icon = svg}},
+                                       {.node = {.id = "list"}})},
+                             {.style = {.width = Dimension::points(300)}});
+    const auto lowered = take(ui.lower(form, actions));
+    const auto& save = lowered.document.root.children[0];
+    check(save.children.size() == 2 && save.children[0].id == "save-icon" && save.children[0].kind == NodeKind::box &&
+              save.children[0].children.empty() &&
+              save.children[0].properties == std::map<std::string, Property, std::less<>>{{"vector_image", svg}} &&
+              save.children[1].kind == NodeKind::text && lowered.document.root.children[1].children.size() == 1,
+          "A Button icon must lower to a vector_image Box before the label, and no icon to none");
+    check(validate_sources(lowered.document, lowered.sources).empty(), "An icon needs its Button's source origin");
+
+    const auto tree = take(UiTree::create(lowered.document, actions));
+    check(tree->find("tree-icon-a") && !tree->find("tree-icon-b") && tree->find("list-icon-f"),
+          "Only rows with an icon get an icon Box");
+    const StyleSheet sheet;
+    const auto styles = take(resolve_styles({tree.get(), &sheet, {}, lowered.styles}));
+    PlaceholderTextShaper shaper;
+    const auto layout = take(compute_layout({tree.get(), styles, {400, 300}, &shaper}));
+    const auto box = [&](NodeHandle node) {
+        return std::find_if(layout.boxes.begin(), layout.boxes.end(), [&](const auto& b) { return b.node == node; })
+            ->border_box;
+    };
+    const auto mid = [](Rect r) { return r.origin.y + r.size.height / 2; };
+    const auto icon = box(*tree->find("save-icon"));
+    const auto label = box(tree->children(*tree->find("save"))[1]);
+    check(icon.size == Size{16, 16} && label.origin.x == icon.origin.x + 16 + 6 && mid(icon) == mid(label),
+          "A Button icon must be 16 units, 6 before its label and centered with it");
+    const auto row_icon = box(*tree->find("tree-icon-a"));
+    const auto row_label = box(*tree->find("tree-label-a"));
+    check(row_icon.size == Size{16, 16} && row_label.origin.x == row_icon.origin.x + 16 + 4 &&
+              mid(row_icon) == mid(row_label),
+          "A collection item icon must sit before its label, centered with it");
+
+    const auto semantics = take(build_semantic_tree({tree.get(), styles, &layout}));
+    const auto entry = [&](NodeHandle node) {
+        return std::find_if(semantics.nodes.begin(), semantics.nodes.end(),
+                            [&](const auto& n) { return n.node == node; });
+    };
+    check(entry(*tree->find("save-icon")) == semantics.nodes.end() &&
+              entry(*tree->find("tree-icon-a")) == semantics.nodes.end() &&
+              entry(*tree->find("save"))->name == "Save" && entry(*tree->find("tree-item-a"))->name == "Alpha",
+          "Icons must be decorative: no entry and no change to their control's name");
+}
+
 void accordion() {
     Session ui;
     const ValidationContext toggles{{"toggle", "tips", "keys"}};
@@ -848,6 +907,7 @@ int main() {
         label_and_spacer();
         property_grid();
         separators();
+        icons();
         accordion();
         controlled_dropdown();
         controlled_slider();

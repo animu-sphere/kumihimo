@@ -84,7 +84,7 @@ The CPU and Vulkan renderers implement [backdrop blur](../architecture/rendering
 
 Backdrop blur reads earlier drawing results; it is not merely another local SDF fill. A render graph or broader material system is available when it simplifies those needs, rather than a prerequisite for gradients or procedural fills.
 
-Static SVG icons are [implemented](../architecture/rendering.md#implemented-vector-paths) on the CPU renderer as `DrawPath` commands from a Box's `vector_image`; a Vulkan path pipeline is the next step. Bounded Lottie shape/keyframe playback can be evaluated independently. Format compatibility and complete effect catalogs are not implicit release requirements.
+Static SVG icons are [implemented](../architecture/rendering.md#implemented-vector-paths) on the CPU and Vulkan renderers as `DrawPath` commands from a Box's `vector_image`. Bounded Lottie shape/keyframe playback can be evaluated independently. Format compatibility and complete effect catalogs are not implicit release requirements.
 
 ## Shader ownership and execution policy
 

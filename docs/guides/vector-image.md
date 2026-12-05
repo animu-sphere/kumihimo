@@ -2,7 +2,7 @@
 
 A Box can show a vector icon written in SVG. The icon scales to the Box without blurring, takes its color from the Box's text color through `currentColor`, and fades with the Box. Kumihimo parses the SVG itself, so no image file, GPU resource or asset loader is involved.
 
-[vector_image.hpp](../../include/kumihimo/style/vector_image.hpp) and [vector_path.hpp](../../include/kumihimo/style/vector_path.hpp) hold the parsers; the [rendering contract](../architecture/rendering.md#implemented-vector-paths) states how paths are drawn. Today the CPU renderer draws icons. The Vulkan renderer rejects them with `unsupported_command` until its path pipeline lands.
+[vector_image.hpp](../../include/kumihimo/style/vector_image.hpp) and [vector_path.hpp](../../include/kumihimo/style/vector_path.hpp) hold the parsers; the [rendering contract](../architecture/rendering.md#implemented-vector-paths) states how paths are drawn. The CPU and Vulkan renderers draw icons alike, sample for sample. An icon's markup is parsed once and cached, so an unchanged icon costs no parsing per frame.
 
 ## Put an icon in a Box
 
@@ -25,6 +25,21 @@ In C++, set the same property in a `UiNode`'s `properties`. Give the Box a size 
 - The icon has no semantic entry, takes no input and does not change layout. Name the control that contains it, as for any decoration.
 
 Document validation reports an SVG the parser cannot use at `/.../properties/vector_image`, with the SVG's byte offset in the message.
+
+## Icons in buttons and collections
+
+`ButtonProps::icon`, `TreeItem::icon` and `ListItem::icon` take the same markup and add the 16-unit icon Box for you, before the label:
+
+```cpp
+const std::string undo = R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" )"
+                         R"(stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/>)"
+                         R"(<path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>)";
+ui::Button("Undo", "edit.undo", {.node = {.id = "undo"}, .icon = undo});
+ui::TreeView("Hierarchy", selected, {{.key = "cube", .label = "Cube", .action = "select.cube", .icon = cube}},
+             {.node = {.id = "hierarchy"}});
+```
+
+The Button's icon is `<id>-icon`, 6 units before the centered label; a collection row's icon is `<id>-icon-<key>`. Both follow the control's text color, so a disabled Button greys its icon and a selected row whitens it. The [Inspector](inspector-hierarchy.md#hierarchy-and-toolbar-icons) uses both.
 
 ## Supported SVG
 

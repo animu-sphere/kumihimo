@@ -56,8 +56,41 @@ bool strokeContains(float2 p, float2 size, float radius, float4 stroke) {
     float at = fmod(fmod(fmod(position, perimeter), period) + stroke.w, period);
     return at < stroke.y;
 }
+// Vector path tile: widths.x addresses widths.y edge slots (x0, y0, x1, y1) relative to the tile's top left pixel
+// source.xy, and widths.z selects even-odd over nonzero. A sample is inside when the crossings at or left of it on
+// its sample row give a winding the rule accepts, decided without division as detail::tile_coverage does.
+float pathCoverage(VertexOutput input) {
+    float2 pixel = floor(input.position.xy) - input.source.xy;
+    float4 rows = pixel.y + float4(.125, .375, .625, .875);
+    float4 columns = pixel.x + float4(.125, .375, .625, .875);
+    int4 w0 = 0, w1 = 0, w2 = 0, w3 = 0;
+    uint first = uint(input.widths.x), count = uint(input.widths.y);
+    for (uint e = first; e < first + count; ++e) {
+        float4 edge = kumihimoFillData[e];
+        bool down = edge.w > edge.y;
+        float2 top = down ? edge.xy : edge.zw, bottom = down ? edge.zw : edge.xy;
+        int direction = down ? 1 : -1;
+        bool4 active = rows >= top.y && rows < bottom.y;
+        // (sx - tx) * (by - ty) >= (bx - tx) * (sy - ty): the crossing is at or left of the sample. Each product
+        // rounds on its own; contraction into a fused operation would decide some samples differently.
+        precise float4 right = (columns - top.x) * (bottom.y - top.y);
+        precise float4 along = (bottom.x - top.x) * (rows - top.y);
+        if (active.x) w0 += select(right >= along.x, int4(direction), int4(0));
+        if (active.y) w1 += select(right >= along.y, int4(direction), int4(0));
+        if (active.z) w2 += select(right >= along.z, int4(direction), int4(0));
+        if (active.w) w3 += select(right >= along.w, int4(direction), int4(0));
+    }
+    int4 inside = input.widths.z != 0 ? (w0 & 1) + (w1 & 1) + (w2 & 1) + (w3 & 1)
+                                      : int4(w0 != 0) + int4(w1 != 0) + int4(w2 != 0) + int4(w3 != 0);
+    return float(inside.x + inside.y + inside.z + inside.w) / 16;
+}
 [shader("fragment")]
 float4 fragmentMain(VertexOutput input) : SV_Target {
+    if (input.params.y == 15) {
+        float covered = pathCoverage(input);
+        if (covered == 0) discard;
+        return float4(input.color.rgb, input.color.a * covered);
+    }
     if (input.params.y == 11) {
         // Reconstruct from pixel centers, not raster-quantized quad interpolation.
         float covered = 0;

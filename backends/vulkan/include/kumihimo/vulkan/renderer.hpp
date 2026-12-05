@@ -42,6 +42,7 @@ struct VulkanSubmissionStats {
     std::uint64_t shaped_fills = 0;
     std::uint64_t layers = 0;         // Layer passes recorded into VulkanTarget::layers.
     std::uint64_t backdrop_blurs = 0; // Backdrops filtered for layers with a positive blur radius.
+    std::uint64_t path_tiles = 0;     // Tiles drawn for DrawPath fills and strokes; each is one primitive.
 };
 // Renderer-owned layer surfaces in existence at once; each frame's layers use surfaces no unretired frame uses.
 // A surface spans the target's pixel grid from its origin to the far edges of the layer's visible content.

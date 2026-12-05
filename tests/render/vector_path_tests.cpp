@@ -3,11 +3,15 @@
 #include <kumihimo/style/vector_image.hpp>
 #include <kumihimo/ui/serialization.hpp>
 #include "../check.hpp"
+#include "../../src/detail/path_geometry.hpp"
+#include "../../src/detail/vector_image_cache.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <map>
+#include <random>
 
 using namespace kumihimo;
 using kumihimo::test::check;
@@ -322,6 +326,161 @@ void cpu_strokes() {
           "Transformed stroke width differs");
 }
 
+// The shader's evaluation of one tile pixel in single precision, as primitive.slang performs it.
+unsigned float_tile_coverage(const detail::PathEdge* edges, std::size_t count, FillRule rule, std::uint32_t x,
+                             std::uint32_t y) {
+    std::array<int, 16> winding{};
+    for (std::size_t e = 0; e < count; ++e) {
+        const float x0 = float(edges[e].x0), y0 = float(edges[e].y0), x1 = float(edges[e].x1), y1 = float(edges[e].y1);
+        const bool down = y1 > y0;
+        const float tx = down ? x0 : x1, ty = down ? y0 : y1, bx = down ? x1 : x0, by = down ? y1 : y0;
+        for (int row = 0; row < 4; ++row) {
+            const float sy = float(y) + .125f + .25f * float(row);
+            if (sy < ty || sy >= by) continue;
+            for (int column = 0; column < 4; ++column) {
+                const float sx = float(x) + .125f + .25f * float(column);
+                // Separate roundings, as the shader's products are not contracted into fused operations.
+                volatile float right = (sx - tx) * (by - ty), along = (bx - tx) * (sy - ty);
+                if (right >= along) winding[std::size_t(row * 4 + column)] += down ? 1 : -1;
+            }
+        }
+    }
+    unsigned covered = 0;
+    for (const int w : winding) covered += rule == FillRule::nonzero ? w != 0 : (w & 1) != 0;
+    return covered;
+}
+
+// Tiles give every pixel exactly the samples rasterize_edges counts, whatever the edge budget and visible span, and
+// so does the shader's single-precision evaluation of them.
+void path_tiles() {
+    const auto compare = [](const std::vector<detail::PathEdge>& device, FillRule rule, detail::PixelSpan visible,
+                            std::size_t budget, const std::string& what) {
+        std::map<std::pair<std::uint32_t, std::uint32_t>, unsigned> expected;
+        detail::rasterize_edges(device, rule, visible,
+                                [&](std::uint32_t x, std::uint32_t y, unsigned n) { expected[{x, y}] = n; });
+        std::vector<detail::PathTile> tiles;
+        std::vector<detail::PathEdge> edges;
+        detail::tile_edges(device, visible, budget, tiles, edges);
+        std::map<std::pair<std::uint32_t, std::uint32_t>, unsigned> actual;
+        bool disjoint = true, bounded = true, single = true;
+        for (const auto& tile : tiles) {
+            const auto& p = tile.pixels;
+            bounded = bounded && p.x0 >= visible.x0 && p.x1 <= visible.x1 && p.y0 >= visible.y0 && p.y1 <= visible.y1 &&
+                      p.x0 < p.x1 && p.y0 < p.y1 && tile.first + tile.count <= edges.size() &&
+                      (tile.count <= budget || (p.x1 - p.x0 == 1 && p.y1 - p.y0 == 1));
+            for (auto y = p.y0; y < p.y1; ++y)
+                for (auto x = p.x0; x < p.x1; ++x) {
+                    const auto n =
+                        detail::tile_coverage(edges.data() + tile.first, tile.count, rule, x - p.x0, y - p.y0);
+                    single = single &&
+                             n == float_tile_coverage(edges.data() + tile.first, tile.count, rule, x - p.x0, y - p.y0);
+                    disjoint = disjoint && !actual.contains({x, y});
+                    actual[{x, y}] = n;
+                }
+        }
+        std::erase_if(actual, [](const auto& entry) { return entry.second == 0; });
+        check(bounded && disjoint, what + ": tiles must partition visible pixels within the budget");
+        check(single, what + ": single precision must decide every sample as double precision does");
+        bool equal = true;
+        for (auto y = visible.y0; y < visible.y1; ++y)
+            for (auto x = visible.x0; x < visible.x1; ++x) {
+                const auto e = expected.contains({x, y}) ? expected.at({x, y}) : 0u;
+                const auto a = actual.contains({x, y}) ? actual.at({x, y}) : 0u;
+                if (e != a) {
+                    equal = false;
+                    std::cerr << what << ": pixel " << x << "," << y << " expected " << e << " got " << a << '\n';
+                }
+            }
+        check(equal, what + ": tile coverage must equal the reference rasterization");
+    };
+    const auto device = [](const VectorPath& path, const std::optional<PathStroke>& stroke, double scale, double angle,
+                           detail::PixelSpan region) {
+        detail::DevicePath out;
+        const double c = std::cos(angle) * scale, s = std::sin(angle) * scale;
+        check(detail::prepare_device_path(path, true, stroke ? &*stroke : nullptr,
+                                          {c, s, -s, c, 3.3 * (angle != 0), 2.7 * (angle != 0)}, region,
+                                          out) == detail::PathProblem::none,
+              "Test path must prepare");
+        return out;
+    };
+    const auto ring = take(parse_svg_path("M12 2a10 10 0 1 0 .01 0zM12 6a6 6 0 1 1-.01 0z"));
+    const auto star = take(parse_svg_path("M12 1l3 9h9l-7 6 3 9-8-6-8 6 3-9-7-6h9z"));
+    const auto squiggle = take(parse_svg_path("M2 12c4-10 6 10 10 0s6 10 10 0M4 4l16 16M20 4 4 20"));
+    // Grid-aligned icons at fractional scales put many crossings on samples (angle 0); rational slopes with decimal
+    // stroke widths put whole rows of samples within float rounding of an edge (the 1.3 miter stroke).
+    for (const double scale : {1.0, 1.25, 1.5, 2.0, 7.0})
+        for (const double angle : {0.0, .3}) {
+            const auto size = std::uint32_t(std::ceil(32 * scale));
+            const detail::PixelSpan target{0, 0, size, size};
+            const auto a =
+                device(ring, PathStroke{{}, 1.5f, StrokeCap::round, StrokeJoin::round}, scale, angle, target);
+            const auto b =
+                device(star, PathStroke{{}, 1.3f, StrokeCap::square, StrokeJoin::miter, 4}, scale, angle, target);
+            const auto c =
+                device(squiggle, PathStroke{{}, 3, StrokeCap::butt, StrokeJoin::bevel}, scale, angle, target);
+            for (const auto& visible :
+                 {target, detail::PixelSpan{size / 3, size / 4, size - size / 5, size - size / 3}})
+                for (const std::size_t budget :
+                     {std::size_t(1), std::size_t(5), detail::max_path_tile_edges, std::size_t(100000)}) {
+                    const auto at = " at scale " + std::to_string(scale) + " angle " + std::to_string(angle);
+                    compare(a.fill, FillRule::even_odd, visible, budget, "ring even-odd fill" + at);
+                    compare(a.fill, FillRule::nonzero, visible, budget, "ring nonzero fill" + at);
+                    compare(a.stroke, FillRule::nonzero, visible, budget, "ring round stroke" + at);
+                    compare(b.fill, FillRule::nonzero, visible, budget, "star fill" + at);
+                    compare(b.stroke, FillRule::nonzero, visible, budget, "star miter stroke" + at);
+                    compare(c.fill, FillRule::even_odd, visible, budget, "squiggle even-odd fill" + at);
+                    compare(c.stroke, FillRule::nonzero, visible, budget, "crossing bevel stroke" + at);
+                }
+        }
+    // Random polygons with many overlapping windings, partly outside the target.
+    std::mt19937 random(7);
+    std::uniform_real_distribution<double> coordinate(-6, 46);
+    for (int trial = 0; trial < 40; ++trial) {
+        std::vector<detail::PathPolygon> polygons(1 + trial % 3);
+        for (auto& polygon : polygons)
+            for (int i = 0; i < 3 + trial % 9; ++i) polygon.push_back({coordinate(random), coordinate(random)});
+        std::vector<detail::PathEdge> edges;
+        detail::PathBounds bounds;
+        check(detail::device_edges(polygons, {0, 0, 40, 40}, edges, bounds), "Random edges must fit the limit");
+        for (const std::size_t budget : {std::size_t(2), std::size_t(7), detail::max_path_tile_edges}) {
+            compare(edges, FillRule::nonzero, {0, 0, 40, 40}, budget, "random nonzero");
+            compare(edges, FillRule::even_odd, {5, 3, 31, 38}, budget, "random even-odd");
+        }
+    }
+
+    // Device edges lie on the grid, are short, and keep the coverage of parts beyond the target on its sides.
+    const std::vector<detail::PathPolygon> wide{{{-500.3, -7.1}, {900.2, 13.37}, {14.6, 600.9}},
+                                                {{2.2, 30.1}, {-90.4, 5.5}, {37.7, -3.3}}};
+    std::vector<detail::PathEdge> clipped, whole;
+    detail::PathBounds bounds;
+    check(detail::device_edges(wide, {0, 0, 40, 40}, clipped, bounds) &&
+              detail::device_edges(wide, {0, 0, 2000, 2000}, whole, bounds),
+          "Wide polygons must fit the limit");
+    bool on_grid = true, short_edges = true, inside = true;
+    for (const auto& e : clipped) {
+        for (const double v : {e.x0, e.y0, e.x1, e.y1}) on_grid = on_grid && v * 64 == std::round(v * 64);
+        short_edges = short_edges && std::abs(e.x1 - e.x0) <= 32 + 1.0 / 64 && std::abs(e.y1 - e.y0) <= 32 + 1.0 / 64;
+        for (const double v : {e.x0, e.y0, e.x1, e.y1}) inside = inside && v >= -1 && v <= 41;
+    }
+    check(on_grid && short_edges && inside, "Device edges must be short grid edges within the grown target");
+    std::vector<unsigned> near(1600), far(1600);
+    detail::rasterize_edges(clipped, FillRule::nonzero, {0, 0, 40, 40},
+                            [&](std::uint32_t x, std::uint32_t y, unsigned n) { near[y * 40 + x] = n; });
+    detail::rasterize_edges(whole, FillRule::nonzero, {0, 0, 40, 40},
+                            [&](std::uint32_t x, std::uint32_t y, unsigned n) { far[y * 40 + x] = n; });
+    check(near == far && std::count(near.begin(), near.end(), 16u) > 100,
+          "Edges kept on the target's sides must cover as the whole polygons do");
+
+    // A large convex fill needs few edges per tile: its interior is covered through the left side.
+    const auto square = device(take(parse_svg_path("M0.3 0.3h400v300h-400z")), std::nullopt, 1, 0, {0, 0, 500, 400});
+    std::vector<detail::PathTile> tiles;
+    std::vector<detail::PathEdge> edges;
+    detail::tile_edges(square.fill, {0, 0, 500, 400}, detail::max_path_tile_edges, tiles, edges);
+    check(square.fill.size() == 20 && tiles.size() == 1 && tiles[0].count == 20,
+          "A 300-pixel-tall rectangle must be one tile of its two sides in 32-pixel pieces");
+    compare(square.fill, FillRule::nonzero, {0, 0, 500, 400}, 1, "rectangle split to single edges");
+}
+
 void cpu_rejection() {
     CpuFrameCapture frames;
     CpuRenderer renderer;
@@ -455,6 +614,35 @@ void document_vocabulary() {
           "vector_image must round trip through JSON v1");
 }
 
+// Paint and document validation parse each icon's markup once while it stays in the bounded cache.
+void parse_cache() {
+    const std::string svg = "<svg viewBox='0 0 4 4'><path d='M0 0h4v4z' data-cache='first'/></svg>";
+    const auto first = detail::cached_svg_image(svg);
+    check(first && first->value && *first->value == take(parse_svg_image(svg)),
+          "A cached image must equal a fresh parse");
+    check(detail::cached_svg_image(std::string(svg)) == first, "Equal markup must reuse the cached result");
+    const auto rejected = detail::cached_svg_image("<svg viewBox='0 0 1 1'><text>x</text></svg>");
+    check(rejected && fails(*rejected, "unsupported_svg") &&
+              detail::cached_svg_image("<svg viewBox='0 0 1 1'><text>x</text></svg>") == rejected,
+          "Rejections are cached with their diagnostics");
+    // Enough other markup to push the first entry out; it is then parsed again into a new result.
+    for (std::size_t i = 0; i < detail::vector_image_cache_entries; ++i)
+        detail::cached_svg_image("<svg viewBox='0 0 1 1' data-n='" + std::to_string(i) + "'/>");
+    const auto again = detail::cached_svg_image(svg);
+    check(again != first && again->value && *again->value == *first->value,
+          "The least recently used entry must be evicted at the entry limit");
+    const std::string large(detail::vector_image_cache_bytes + 1, ' ');
+    check(detail::cached_svg_image(large) != detail::cached_svg_image(large), "Oversized markup is not cached");
+
+    // Paint leaves the icon in the cache, and painting again reuses it.
+    const std::string icon = "<svg viewBox='0 0 4 4'><path d='M0 0h4v4z' data-cache='paint'/></svg>";
+    Fixture painted(icon);
+    const auto list = painted.paint();
+    const auto held = detail::cached_svg_image(icon);
+    check(painted.paint() == list && detail::cached_svg_image(icon) == held,
+          "Repeated paint must produce the same list from the cached parse");
+}
+
 } // namespace
 
 int main() {
@@ -464,9 +652,11 @@ int main() {
         image_transform();
         cpu_fills();
         cpu_strokes();
+        path_tiles();
         cpu_rejection();
         paint_vector_images();
         document_vocabulary();
+        parse_cache();
         std::cout << "Vector path parsing, SVG icons, CPU coverage and paint checks passed.\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

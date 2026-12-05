@@ -1,6 +1,7 @@
 #include <kumihimo/vulkan/renderer.hpp>
 #include "placeholder_glyph.hpp"
 #include "../../src/detail/checks.hpp"
+#include "../../src/detail/path_geometry.hpp"
 #include "../../src/detail/shadow.hpp"
 #include "../../src/detail/stroke.hpp"
 #include <algorithm>
@@ -1030,7 +1031,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
     std::vector<std::uint64_t> referenced_images;
     std::vector<Impl::Fill*> referenced_fills; // Registered fills, shapes and shaped fills.
     std::uint64_t procedural_fills = 0, procedural_fallbacks = 0, custom_shapes = 0, custom_shape_fallbacks = 0,
-                  shaped_fills = 0;
+                  shaped_fills = 0, path_tiles = 0;
     struct ShaderValues {
         std::span<const ProceduralValue> ordered;
         std::optional<std::array<ProceduralValue, max_procedural_parameters>> storage;
@@ -1258,8 +1259,78 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                     state = stack.back();
                     stack.pop_back();
                 } else if constexpr (std::is_same_v<T, DrawPath>) {
-                    errors.push_back(error("unsupported_command", path,
-                                           "Vector paths are drawn by the CPU reference renderer only."));
+                    // The shared device edges, cut into tiles whose quads evaluate 4x4 sample windings from their
+                    // own edges in fill data: one slot (x0, y0, x1, y1) per edge, relative to the tile. Grid
+                    // coordinates translated by whole pixels stay exact in float, so the shader decides every sample
+                    // as the CPU reference does.
+                    const auto& t = state.transform;
+                    const double scale = frame.device_scale;
+                    detail::DevicePath prepared;
+                    const auto problem = detail::prepare_device_path(
+                        command.path, command.fill.has_value(), command.stroke ? &*command.stroke : nullptr,
+                        {t.a * scale, t.b * scale, t.c * scale, t.d * scale, t.tx * scale, t.ty * scale},
+                        {0, 0, extent.width, extent.height}, prepared);
+                    if (problem == detail::PathProblem::path_limit) {
+                        errors.push_back(error("path_limit", path + "/path",
+                                               "The path needs more than 1,048,576 flattened segments or 4,194,304 "
+                                               "device edges at this scale."));
+                        return;
+                    }
+                    if (problem == detail::PathProblem::geometry_overflow) {
+                        errors.push_back(error("geometry_overflow", path + "/path",
+                                               "Transformed path exceeds safe numeric bounds."));
+                        return;
+                    }
+                    if (state.right <= state.left || state.bottom <= state.top) return;
+                    const auto clip = scissor(state, extent);
+                    if (!clip) return;
+                    const detail::PixelSpan visible{std::uint32_t(clip->offset.x), std::uint32_t(clip->offset.y),
+                                                    std::uint32_t(clip->offset.x) + clip->extent.width,
+                                                    std::uint32_t(clip->offset.y) + clip->extent.height};
+                    const auto draw = [&](const std::vector<detail::PathEdge>& device, FillRule rule, Color color) {
+                        if (device.empty() || color.a == 0) return true;
+                        std::vector<detail::PathTile> tiles;
+                        std::vector<detail::PathEdge> edges;
+                        detail::tile_edges(device, visible, detail::max_path_tile_edges, tiles, edges);
+                        if (tiles.empty()) return true;
+                        const std::size_t records = (edges.size() + 1) / 2;
+                        if (records > fill_capacity - gradient_stops.size() ||
+                            2 * gradient_stops.size() + edges.size() > (std::size_t(1) << 24)) {
+                            errors.push_back(error("fill_data_limit", path,
+                                                   "Frame fill data exceeds the device storage-buffer or exact-index "
+                                                   "limit."));
+                            return false;
+                        }
+                        const auto base = 2 * gradient_stops.size();
+                        const auto slot = [](const detail::PathEdge& e) {
+                            return std::array<float, 4>{float(e.x0), float(e.y0), float(e.x1), float(e.y1)};
+                        };
+                        for (std::size_t e = 0; e < edges.size(); e += 2)
+                            gradient_stops.push_back(
+                                {slot(edges[e]), e + 1 < edges.size() ? slot(edges[e + 1]) : std::array<float, 4>{}});
+                        for (const auto& tile : tiles) {
+                            const auto& at = tile.pixels;
+                            Packet packet;
+                            packet.scissor = *clip;
+                            packet.box = {std::int32_t(at.x0), std::int32_t(at.y0), std::int32_t(at.x1),
+                                          std::int32_t(at.y1)};
+                            auto& data = packet.primitive;
+                            data.transform0 = {1, 0, 0, frame.device_scale};
+                            data.transform1 = {0, 1, 0, 0};
+                            data.rect = {float(at.x0 / scale), float(at.y0 / scale), float((at.x1 - at.x0) / scale),
+                                         float((at.y1 - at.y0) / scale)};
+                            data.color = {linear(color.r), linear(color.g), linear(color.b), color.a};
+                            data.widths = {float(base + tile.first), float(tile.count),
+                                           rule == FillRule::even_odd ? 1.f : 0.f, 0};
+                            data.source = {float(at.x0), float(at.y0), 0, 0};
+                            data.params = {0, 15, float(extent.width), float(extent.height)};
+                            open.back().packets.push_back(packet);
+                        }
+                        path_tiles += tiles.size();
+                        return true;
+                    };
+                    if (command.fill && !draw(prepared.fill, command.fill->rule, command.fill->color)) return;
+                    if (command.stroke) draw(prepared.stroke, FillRule::nonzero, command.stroke->color);
                 } else if constexpr (std::is_same_v<T, DrawGlyphRun>) {
                     if (!p.placeholder_text) {
                         errors.push_back(
@@ -1860,7 +1931,8 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                                 custom_shape_fallbacks,
                                 shaped_fills,
                                 passes.size(),
-                                backdrops.size()};
+                                backdrops.size(),
+                                path_tiles};
     // All diagnostics and allocations precede command recording and resource-use changes.
     const VkViewport viewport{0, 0, float(extent.width), float(extent.height), 0, 1};
     const auto transition = [](VkImage image, VkImageLayout from, VkImageLayout to, VkAccessFlags source,

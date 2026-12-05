@@ -612,17 +612,6 @@ void fixtures(Host& host, bool batched = false) {
         {kumihimo::DrawRect{{{0, 0}, {64, 64}}, {0, 1, 0, 1}}, kumihimo::DrawGlyphRun{{}, {{}, 16}, {1, 1, 1, 1}}}};
     check(has(renderer.submit({2, {64, 64}, 1}, bad), "unsupported_command", "/commands/1"),
           "Unsupported glyph command accepted");
-    {
-        kumihimo::VectorPath square;
-        square.move_to({0, 0});
-        square.line_to({8, 0});
-        square.line_to({8, 8});
-        square.close();
-        check(
-            has(renderer.submit({2, {64, 64}, 1}, {{kumihimo::DrawPath{square, kumihimo::PathFill{{1, 1, 1, 1}}, {}}}}),
-                "unsupported_command", "/commands/0"),
-            "Vector paths must be reported until the Vulkan path pipeline exists");
-    }
     check(has(renderer.submit({2, {64, 64}, 1}, {{kumihimo::DrawImage{{{0, 0}, {8, 8}}, {2}}}}), "invalid_handle",
               "/commands/0/image"),
           "Unbound image accepted");
@@ -2540,6 +2529,121 @@ void layer_fixtures(Host& host) {
     }
 }
 
+void path_fixtures(Host& host) {
+    using namespace kumihimo;
+    CpuFrameCapture cpu;
+    const auto vertex = shader("primitive.vertex.spv"), fragment = shader("primitive.fragment.spv"),
+               image = shader("primitive.image.spv"), batch = shader("primitive.batch.spv");
+    const auto path = [](const char* data) {
+        auto parsed = parse_svg_path(data);
+        check(bool(parsed), "Fixture path data must parse");
+        return *parsed.value;
+    };
+    const auto ring = path("M12 2a10 10 0 1 0 .01 0zM12 6a6 6 0 1 1-.01 0z");
+    const auto star = path("M12 1l3 9h9l-7 6 3 9-8-6-8 6 3-9-7-6h9z");
+    const auto squiggle = path("M2 12c4-10 6 10 10 0s6 10 10 0");
+    const auto zigzag = path("M3 20l5-14 5 14 5-14 4 10");
+    const auto dots = path("M4 4zM10 4h0M16 4z");
+    // An irrational rotation keeps samples off most edges, where float and double evaluations could disagree.
+    const Affine2D rotated{.8253356f, .5646425f, -.5646425f, .8253356f, 14.3f, -4.1f};
+    const DrawRect backdrop{{{0, 0}, {48, 48}}, {.92f, .9f, .85f, 1}};
+    const UiDrawList scene{{
+        backdrop,
+        DrawPath{ring, PathFill{{.1f, .3f, .8f, 1}, FillRule::even_odd}, {}},
+        DrawPath{star, PathFill{{.9f, .6f, .1f, .8f}},
+                 PathStroke{{.2f, .1f, .1f, 1}, 1.3f, StrokeCap::butt, StrokeJoin::miter, 4}},
+        PushTransform{{1, 0, 0, 1, 22.37f, 1.13f}},
+        DrawPath{squiggle, {}, PathStroke{{.1f, .6f, .3f, 1}, 2.5f, StrokeCap::round, StrokeJoin::round}},
+        DrawPath{zigzag, {}, PathStroke{{.6f, .1f, .5f, .7f}, 1.7f, StrokeCap::square, StrokeJoin::bevel}},
+        DrawPath{dots, {}, PathStroke{{0, 0, 0, 1}, 2.2f, StrokeCap::round}},
+        PopTransform{},
+        PushClip{{{3.25f, 24.5f}, {40.5f, 21.25f}}},
+        PushTransform{rotated},
+        DrawPath{star, PathFill{{.3f, .7f, .9f, 1}},
+                 PathStroke{{.1f, .1f, .3f, .6f}, 1.1f, StrokeCap::butt, StrokeJoin::round}},
+        PopTransform{},
+        PushLayer{.55f},
+        PushTransform{{.7f, 0, .35f, 1.2f, 18.6f, 22.8f}},
+        DrawPath{ring, PathFill{{.8f, .2f, .2f, 1}}, PathStroke{{.1f, .1f, .1f, 1}, 1.6f}},
+        PopTransform{},
+        PopLayer{},
+        PopClip{},
+    }};
+    for (bool batched : {false, true}) {
+        VulkanContext context{host.physical, host.device, host.pass, VK_FORMAT_R8G8B8A8_SRGB,
+                              vertex,        fragment,    image,     8};
+        if (batched) context.batch_vertex_spirv = batch;
+        VulkanRenderer gpu(context);
+        const char* pipeline = batched ? "batch" : "reference";
+        std::uint64_t frame = 1;
+        for (float scale : {1.0f, 1.25f, 1.5f, 2.0f}) {
+            const auto extent = *capture_extent({48, 48}, scale).value;
+            const auto expected = cpu.capture({0, {48, 48}, scale, extent, &scene});
+            check(bool(expected), "CPU path capture rejected");
+            host.resize({extent.width, extent.height});
+            host.begin(gpu);
+            const auto diagnostics = gpu.submit({frame, {48, 48}, scale}, scene);
+            for (const auto& d : diagnostics) std::cerr << d.code << ' ' << d.path << ' ' << d.message << '\n';
+            check(diagnostics.empty(), "GPU path submission rejected");
+            const auto stats = gpu.submission_stats();
+            const auto name = std::string("path-") + pipeline + "-" + std::to_string(extent.width);
+            const auto actual = host.finish((name + ".ppm").c_str());
+            gpu.retire(frame++);
+            std::ofstream file(artifact_directory() / (name + "-cpu.ppm"), std::ios::binary);
+            file << "P6\n" << extent.width << ' ' << extent.height << "\n255\n";
+            for (std::size_t i = 0; i < expected.value->pixels.size(); i += 4)
+                file.write(reinterpret_cast<const char*>(expected.value->pixels.data() + i), 3);
+            // Both renderers count the same samples (the shared device edges make the shader's single-precision
+            // comparisons exact), so pixels differ only by blending rounding: up to two encoded steps where
+            // translucent paints stack and the half-float layer composes. A sample decided differently would move
+            // its pixel by a sixteenth of the paint, several steps here.
+            int largest = 0;
+            std::size_t flipped = 0;
+            for (std::size_t i = 0; i < actual.size(); i += 4) {
+                int steps = 0;
+                for (std::size_t c = 0; c < 4; ++c)
+                    steps = std::max(steps, std::abs(int(actual[i + c]) - int(expected.value->pixels[i + c])));
+                largest = std::max(largest, steps);
+                if (steps > 2) {
+                    ++flipped;
+                    std::cerr << name << " pixel " << i / 4 % extent.width << ',' << i / 4 / extent.width
+                              << " differs by " << steps << " steps\n";
+                }
+            }
+            std::cout << "Path comparison path=" << pipeline << " scale=" << scale << " tiles=" << stats.path_tiles
+                      << " largest step difference=" << largest << " pixels beyond two steps=" << flipped << '\n';
+            check(flipped == 0,
+                  "GPU paths must cover the CPU reference's samples, differing only by blending rounding");
+            check(stats.path_tiles > 0 && stats.layers == 1, "Path tiles must be drawn and counted");
+        }
+        // Rejections are atomic: nothing is recorded or retained.
+        host.resize({48, 48});
+        host.begin(gpu);
+        const auto pending = gpu.pending_uploads();
+        check(has(gpu.submit({frame, {48, 48}, 1},
+                             {{backdrop, PushTransform{{1e30f, 0, 0, 1e30f, 0, 0}},
+                               DrawPath{path("M0 0H1e10V1Z"), PathFill{{1, 0, 0, 1}}, {}}, PopTransform{}}}),
+                  "geometry_overflow", "/commands/2/path") &&
+                  gpu.pending_uploads() == pending,
+              "A path beyond float range must reject before recording");
+        VectorPath dense;
+        dense.move_to({0, 0});
+        for (int i = 0; i < 3000; ++i) dense.cubic_to({1e6f, -1e6f}, {-1e6f, 1e6f}, {0, 0});
+        check(has(gpu.submit({frame, {48, 48}, 1}, {{DrawPath{dense, PathFill{{0, 0, 0, 1}}, {}}}}), "path_limit",
+                  "/commands/0/path"),
+              "A path flattening past the segment limit must reject");
+        // Fully clipped and transparent paths draw nothing and need no fill data.
+        check(gpu.submit({frame, {48, 48}, 1},
+                         {{backdrop, PushClip{{{60, 0}, {4, 4}}}, DrawPath{star, PathFill{{0, 0, 0, 1}}, {}}, PopClip{},
+                           DrawPath{star, PathFill{{0, 0, 0, 0}}, PathStroke{{0, 0, 0, 0}, 2}}}})
+                      .empty() &&
+                  gpu.submission_stats().path_tiles == 0 && gpu.submission_stats().primitives == 1,
+              "Invisible paths must emit no tiles");
+        host.finish((std::string("path-empty-") + pipeline + ".ppm").c_str());
+        gpu.retire(frame++);
+    }
+}
+
 void backdrop_fixtures(Host& host) {
     using namespace kumihimo;
     CpuFrameCapture cpu;
@@ -3821,6 +3925,7 @@ int main(int argc, char** argv) {
                 shaped_fill_fixtures(host);
                 layer_fixtures(host);
                 backdrop_fixtures(host);
+                path_fixtures(host);
                 external_texture_fixtures(host);
 #ifdef KUMIHIMO_REAL_GLYPH_FIXTURES
                 real_glyph_fixtures(host);

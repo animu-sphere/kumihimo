@@ -3,6 +3,7 @@
 #include <kumihimo/ui/property_metadata.hpp>
 #include "../detail/checks.hpp"
 #include "../detail/layout_snapshot.hpp"
+#include "../detail/vector_image_cache.hpp"
 #include "../detail/paint_order.hpp"
 #include "../detail/stroke.hpp"
 #include "paint_presence.hpp"
@@ -359,7 +360,8 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         if (const auto svg = node.properties.find(property_names::vector_image);
             svg != node.properties.end() && opacity > 0) {
             const auto at = "/nodes/" + std::to_string(box.node.index) + "/vector_image";
-            const auto image = parse_svg_image(std::get<std::string>(svg->second));
+            const auto cached = detail::cached_svg_image(std::get<std::string>(svg->second));
+            const auto& image = *cached;
             for (auto diagnostic : image.diagnostics) {
                 diagnostic.path = at;
                 diagnostics.push_back(std::move(diagnostic));

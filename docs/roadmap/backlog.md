@@ -140,7 +140,7 @@ Shared analytic coverage follows the [Look direction](#unscheduled--look-and-vis
 
 ## Unscheduled extensions
 
-Timeline/plotting, collaboration/presence, [animation](../proposals/animation.md) for scroll offsets, rotation and skew, additional language bindings, optional DSL/JSX frontends, richer paint composition, Vulkan [vector paths](../architecture/rendering.md#implemented-vector-paths) and further SVG features (dashes, gradients, `use`, clip paths) and broader editor transports remain consumer-driven candidates.
+Timeline/plotting, collaboration/presence, [animation](../proposals/animation.md) for scroll offsets, rotation and skew, additional language bindings, optional DSL/JSX frontends, richer paint composition, further [SVG](../architecture/rendering.md#implemented-vector-paths) features (dashes, gradients, `use`, clip paths) and broader editor transports remain consumer-driven candidates.
 
 ## Explicitly deferred
 
