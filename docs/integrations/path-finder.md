@@ -50,7 +50,7 @@ Expose narrow operations for document/schema inspection, validation diagnostics,
 
 Generate property inspectors from the runtime's [reflection metadata](../proposals/property-reflection.md#proposed-property-reflection), and consume [shared inspection](../architecture/inspection.md) for semantic/property/layout/source observations. Editor categories are metadata, not a second validation/default table. Keep runtime and editor schema versions compatible and preserve source locations in diagnostics.
 
-With the proposed [`.himo` language](../proposals/himo-language.md#path-finder-and-agents), Path-finder edits sources through their AST/IR and sends revisioned reload requests under the [development connection](../proposals/live-reload.md#development-connection) rules.
+With the proposed [`.kumihimo` language](../proposals/kumihimo-language.md#path-finder-and-agents), Path-finder edits sources through their AST/IR and sends revisioned reload requests under the [development connection](../proposals/live-reload.md#development-connection) rules.
 
 Bridge transport, protocol versioning, process boundaries, preview asset resolution, and source-generation ownership are open. Start with an in-process adapter only if that is enough to prove shared-model behavior; do not commit to IPC before a consumer requires it.
 

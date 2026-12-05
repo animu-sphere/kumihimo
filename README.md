@@ -1,28 +1,24 @@
 # Kumihimo
 
-[![CI](https://github.com/animu-sphere/kumihimo/actions/workflows/ci.yml/badge.svg)](https://github.com/animu-sphere/kumihimo/actions/workflows/ci.yml)
 [![Integration](https://github.com/animu-sphere/kumihimo/actions/workflows/integration.yml/badge.svg?branch=main)](https://github.com/animu-sphere/kumihimo/actions/workflows/integration.yml)
 
-Kumihimo is a deterministic GPU-native UI runtime for humans and agents, built for the animu-sphere ecosystem. It combines declarative, backend-neutral documents with explicit C++ ownership, and is designed so that people and machines inspect, operate, replay, and verify the same UI through one semantic model.
+Kumihimo is a deterministic GPU-native UI runtime for humans and agents, built for the animu-sphere ecosystem. Declarative, backend-neutral documents and explicit C++ ownership let people and machines inspect, operate, replay and verify the same UI through one semantic model.
 
-The product goal is to make ordinary application UI easy to author through a high-level C++ surface and composed widgets, backed by that same runtime. See the [authoring direction](docs/product/vision.md) and [active reference-application scope](docs/roadmap/current.md); usable capabilities and validation evidence are recorded in the support matrix below.
+Ordinary application UI is written through a high-level C++ authoring surface and composed widgets; lower-level APIs stay available for advanced host integration. The host owns application state, windows, devices and frame scheduling, and Kumihimo owns the UI runtime, as the [architecture](docs/architecture/overview.md) defines.
 
-Intended uses include game HUDs and menus, editor panels, inspectors, overlays, in-world UI, Mimikuri application UI, Path-finder previews, and OpenUSD utility applications. These are intended consumers, not support claims.
+## Get started
 
-The host owns application state, windows, devices and frame scheduling; Kumihimo owns the UI runtime. [Architecture](docs/architecture/overview.md) defines the ownership and dependency boundaries.
+- [Getting Started](docs/guides/getting-started.md) builds and runs a small C++ application from the checkout.
+- [Your first app](docs/guides/first-app.md) explains its composition and host boundary, ready to copy.
+- The [Settings starter](docs/guides/settings-starter.md), [Renderer telemetry](docs/guides/renderer-diagnostics.md) panel and [Hierarchy / Inspector](docs/guides/inspector-hierarchy.md) are larger applications to read and copy from.
 
-## Start here
+## Learn more
 
-- [Getting Started](docs/guides/getting-started.md) and [your first app](docs/guides/first-app.md): build and copy a small C++ form with an explicit host boundary.
-- [Renderer telemetry](docs/guides/renderer-diagnostics.md): copy a composed diagnostics panel and synthetic snapshot host with scrolling and disclosure.
-- [Documentation index and ownership](docs/README.md)
-- [Product vision](docs/product/vision.md), [principles](docs/product/principles.md), [use cases](docs/product/use-cases.md) and [non-goals](docs/product/non-goals.md)
-- [Implementation and validation status](docs/reference/support-matrix.md)
-- [Active work](docs/roadmap/current.md) and [future candidates](docs/roadmap/backlog.md)
-- [Build workflow](docs/guides/development.md) and [testing strategy](docs/guides/testing.md)
-- [Delivery history](CHANGELOG.md) and [contributing](CONTRIBUTING.md)
-
-The roadmap's version labels are planning candidates. Consult the support matrix for actual capabilities and configurations.
+- [Documentation index](docs/README.md), including which page owns each kind of information.
+- [Vision](docs/product/vision.md), [principles](docs/product/principles.md), [use cases](docs/product/use-cases.md) and [non-goals](docs/product/non-goals.md).
+- [Support matrix](docs/reference/support-matrix.md): what is implemented and validated. Intended uses and roadmap version labels are not support claims.
+- [Active work](docs/roadmap/current.md) and [future candidates](docs/roadmap/backlog.md).
+- [Development](docs/guides/development.md), [testing](docs/guides/testing.md), [contributing](CONTRIBUTING.md) and the [changelog](CHANGELOG.md).
 
 ## Community
 

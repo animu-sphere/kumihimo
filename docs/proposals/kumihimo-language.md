@@ -1,10 +1,10 @@
-# `.himo` source language
+# `.kumihimo` source language
 
 > Proposed design; nothing on this page is implemented. The syntax and names below are illustrative, not a grammar or API contract. Unscheduled work is in the [backlog](../roadmap/backlog.md#unscheduled--authoring-and-tooling), active scope in [current work](../roadmap/current.md).
 
 ## Goal
 
-Let application developers write, edit and verify UI without hand-building documents: a typed [C++ authoring API](cpp-authoring.md), human-readable `.himo` sources for UI structure, styles, value references and animation, and `.slang` sources for custom paint, procedural fills and SDF shapes, all editable while the application runs through [transactional live reload](live-reload.md). Path-finder, agents, tests and native applications use the same UI model, and nothing here may block later Web/Wasm hosts or other language frontends.
+Let application developers write, edit and verify UI without hand-building documents: a typed [C++ authoring API](cpp-authoring.md), human-readable `.kumihimo` sources for UI structure, styles, value references and animation, and `.slang` sources for custom paint, procedural fills and SDF shapes, all editable while the application runs through [transactional live reload](live-reload.md). Path-finder, agents, tests and native applications use the same UI model, and nothing here may block later Web/Wasm hosts or other language frontends.
 
 The overriding rule is that the way UI is written never changes how it runs. Every source lowers into the [common representation](../architecture/ui-model.md#common-representation) and keeps the existing contracts for determinism, host ownership, semantics, commands, replay and snapshot publication.
 
@@ -13,21 +13,21 @@ The overriding rule is that the way UI is written never changes how it runs. Eve
 | Area | Owns |
 | --- | --- |
 | C++ | Application state, external work, command execution, dynamic UI, custom widgets, host integration |
-| `.himo` | Human-readable declarative UI: components, styles, value references, animation |
+| `.kumihimo` | Human-readable declarative UI: components, styles, value references, animation |
 | `.slang` | GPU paint logic: SDF shapes, procedural fills, shader parameters |
 | JSON / common IR | Structured exchange, validation and serialization; [JSON v1](../../formats/kumihimo-ui/README.md) stays the serialized document contract |
 | Path-finder | Visual editing, Inspector, preview, source editing, development-time connection |
 | Kumihimo runtime | Reactive updates, identity, layout, semantics, input, paint, publication, replay |
 
-`.himo` is the extension for UI sources, chosen for brevity over `.kumihimo` and the earlier working name `.kui`. The language's name, grammar and the extension of compiled artifacts are still open. A typical application:
+`.kumihimo` is the extension for UI sources, named after the project; the shorter `.himo` and the earlier working name `.kui` are not used. The language's name, grammar and the extension of compiled artifacts are still open. A typical application:
 
 ```text
 MyApplication/
   src/main.cpp
   src/settings.cpp
-  ui/main.himo
-  ui/settings.himo
-  ui/components/asset_card.himo
+  ui/main.kumihimo
+  ui/settings.kumihimo
+  ui/components/asset_card.kumihimo
   shaders/aurora.slang
   CMakeLists.txt
 ```
@@ -36,7 +36,7 @@ MyApplication/
 
 ```text
 C++ authoring API ────────────┐
-.himo → parser / compiler ├─→ common component / document IR
+.kumihimo → parser / compiler ├─→ common component / document IR
 Path-finder / JSON ───────────┘               │
                                   reactive runtime / commands
                                               │
@@ -51,6 +51,7 @@ Path-finder / JSON ───────────┘               │
 - Keep source AST, typed component IR and runtime document separate. Bindings and component definitions that JSON v1 cannot express get their own IR rather than being forced into the existing schema.
 - The IR carries types, stable identity, dependencies and source locations.
 - Core takes no file-watching, OS SDK, GPU SDK, editor or network dependency.
+- `.kumihimo` sources and the [C++ facade](cpp-authoring.md) share one normalized UI and command model.
 - The host owns application state, devices, frame scheduling and external command execution, as the [architecture](../architecture/overview.md#ecosystem-ownership) states.
 
 ## Initial language scope
@@ -128,7 +129,7 @@ Product builds can leave out file watching, development connections and the runt
 
 ## Path-finder and agents
 
-Path-finder edits `.himo` through its AST/IR and previews with the same runtime; it builds no separate layout or paint model.
+Path-finder edits `.kumihimo` through its AST/IR and previews with the same runtime; it builds no separate layout or paint model.
 
 - Edits from the hierarchy, Inspector, theme, shader parameters and an animation timeline.
 - Source locations connect source text and rendered targets.
@@ -144,10 +145,10 @@ Native C++ is the first consumer, but the language does not depend on C++ pointe
 
 ## Verification
 
-Start from the existing [Settings](../integrations/settings-app.md) and [first app](../guides/first-app.md), built both in C++ and in `.himo`, then extend to the [Hierarchy / Inspector](../guides/inspector-hierarchy.md) and a Slang-painted HUD.
+Start from the existing [Settings](../integrations/settings-app.md) and [first app](../guides/first-app.md), built both in C++ and in `.kumihimo`, then extend to the [Hierarchy / Inspector](../guides/inspector-hierarchy.md) and a Slang-painted HUD.
 
 - Parser and compiler: valid input, type errors, unknown properties, duplicate IDs or keys, import cycles, out-of-root references and diagnostic locations.
-- Parity: with the same input, time and resources, the C++ and `.himo` versions produce equal semantic, geometry and paint observations.
+- Parity: with the same input, time and resources, the C++ and `.kumihimo` versions produce equal semantic, geometry and paint observations.
 - Security: escaping an import root and oversized input are rejected.
 - Performance: load and compile time join the existing benchmarks with p50/p95 and recorded conditions; steady frames do no source parsing or unnecessary file I/O. No fixed millisecond target or parity with C++ is promised before measurement.
 

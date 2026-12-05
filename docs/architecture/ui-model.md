@@ -229,7 +229,7 @@ Required properties:
 - Unsupported versions fail clearly; migrations must be explicit.
 - No renderer objects, GPU handles, platform input codes, or runtime callbacks in serialized data.
 
-Documents are serialized as [JSON v1](../../formats/kumihimo-ui/README.md) or constructed directly as C++ values. Defaults, extension names, numeric precision, and rejection policy are recorded there. The proposed [`.himo` source language](../proposals/himo-language.md) compiles to a typed component IR that lowers into the same model; JSON v1 stays the serialized document contract.
+Documents are serialized as [JSON v1](../../formats/kumihimo-ui/README.md) or constructed directly as C++ values. Defaults, extension names, numeric precision, and rejection policy are recorded there. The proposed [`.kumihimo` source language](../proposals/kumihimo-language.md) compiles to a typed component IR that lowers into the same model; JSON v1 stays the serialized document contract.
 
 ## Implemented document reload helpers
 
