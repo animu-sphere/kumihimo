@@ -1541,7 +1541,7 @@ void run_scrolling(bool styled = false) {
 
 // Interaction feedback through the runtime facade: the application declares hover, focus, active and
 // disabled rules for its control class, and the runtime restyles the accepted tree for pointer and focus
-// state and carries that state into replacements.
+// state and carries that state into replacements. Appearance replaces the runtime's sheet and theme.
 void run_feedback() {
     constexpr Size form_viewport{720, 160};
     const auto look = appearance(false, true);
@@ -1550,6 +1550,8 @@ void run_feedback() {
     const SettingsSections order;
     SaveObservation saves;
     unsigned appearances = 0;
+    std::optional<SettingsAppearance> malformed; // What the next Appearance request proposes instead.
+    const auto compact = app.state("compact", false);
     const auto username = app.state("username", take(make_text_edit_state(1, "Ada")));
     const auto enabled = app.state("enabled", false);
     const auto selected = app.state("section", order.selected);
@@ -1580,7 +1582,14 @@ void run_feedback() {
                 .empty() &&
             app.command(ui::Command("settings.appearance", "Change appearance")
                             .enabled(allowed)
-                            .run([&](ui::Change& change) { change.on_accept([&] { ++appearances; }); }))
+                            .run([&](ui::Change& change) {
+                                const bool next = !compact.read();
+                                auto styles = malformed ? *malformed : appearance(next, true);
+                                change.set(compact, next);
+                                change.sheet(std::move(styles.sheet));
+                                change.theme(std::move(styles.theme));
+                                change.on_accept([&] { ++appearances; });
+                            }))
                 .empty(),
         "Settings commands rejected");
     take(app.mount([&] {
@@ -1604,18 +1613,23 @@ void run_feedback() {
         return geometry.clip && intersect(geometry.border_box, *geometry.clip) == geometry.border_box;
     };
     constexpr Color idle_border{0.35f, 0.4f, 0.5f, 1};
-    const auto surface = Color{0.95f, 0.95f, 0.98f, 1}, ink = Color{0.2f, 0.2f, 0.25f, 1};
     // Only the border color and ink change with interaction; spacing, typography and the theme's and Apply's
-    // backgrounds keep their ordinary precedence, and generated labels inherit their owner's ink.
+    // backgrounds keep their ordinary precedence, and generated labels inherit their owner's ink. The theme
+    // variables are those of the accepted look.
     const auto verify_controls = [&] {
+        const bool small = compact.read();
+        const auto surface = small ? Color{0.85f, 0.9f, 0.95f, 1} : Color{0.95f, 0.95f, 0.98f, 1};
+        const auto ink = small ? Color{0.1f, 0.15f, 0.2f, 1} : Color{0.2f, 0.2f, 0.25f, 1};
+        const auto padding = small ? Edges{2, 2, 2, 2} : Edges{4, 4, 4, 4};
         for (const auto id :
              {"section-account", "section-feature", "section-about", "username", "toggle", "apply", "appearance"}) {
             if (!resolve_target(app.inspection(), AuthorIdTarget{id})) continue;
             const auto& owner = element(id);
             const auto& style = owner.style;
             const bool off = !app.inspection().semantics.nodes[*owner.semantic].enabled;
-            require(style.border == Edges{1, 1, 1, 1} && style.padding == Edges{4, 4, 4, 4} && style.text.size == 16 &&
-                        style.corner_radius == 4 && style.color == (off ? disabled_ink : ink) &&
+            require(style.border == Edges{1, 1, 1, 1} && style.padding == padding &&
+                        style.text.size == (small ? 14 : 16) && style.corner_radius == 4 &&
+                        style.color == (off ? disabled_ink : ink) &&
                         style.background == (std::string_view(id) == "apply" ? apply_ink : surface),
                     "Interaction rules changed more than border color and ink");
             for (const auto child : owner.children)
@@ -1694,11 +1708,48 @@ void run_feedback() {
     // The press was rejected, so a release alone runs nothing; a fresh press and release run the command once.
     require(feed(PointerUp{{7}, point}).executions.empty(), "A rejected press must not activate on release");
     (void)feed(PointerDown{{7}, point});
+    const auto comfortable_extent = app.scroll("settings")->geometry.extent;
     const auto released = take(send(PointerUp{{7}, point}));
     require(released.executions.size() == 1 && released.executions[0].invocation.command == "settings.appearance" &&
                 appearances == 1 && app.inspection().generation != generation && app.focused() == "appearance" &&
                 border("appearance") == focus_border,
             "A release must run the command once and the replacement must keep focus styling");
+
+    // The replacement resolves with the compact sheet and theme: the content gets shorter, the focused control
+    // stays in view and the application data stays. Feedback then resolves with the compact sheet.
+    require(compact.read() && app.scroll("settings")->geometry.extent.height < comfortable_extent.height &&
+                fully_visible("appearance") && username.read() == std::get<0>(retained) && saves.calls.empty(),
+            "Appearance must switch to the compact look and keep focus in view and the application data");
+    verify_controls();
+    require(take(send(PointerMove{{7}, label_point("apply")})).replaced && border("apply") == hover_border &&
+                border("appearance") == focus_border,
+            "Feedback after Appearance must resolve with the compact sheet");
+
+    // A look a stage rejects keeps the accepted look, presentation, focus and data; nothing deferred runs.
+    for (int invalid = 0; invalid < 3; ++invalid) {
+        auto broken = appearance(false, true);
+        if (invalid == 0) broken.theme.variables[0].value = ThemeValue{Color{1, 0, 0, 1}};
+        if (invalid == 1) broken.theme.variables[0].value = ThemeValue{0.f};
+        if (invalid == 2) broken.sheet.rules[0].declarations.corner_radius = -1.f;
+        malformed = std::move(broken);
+        const auto before = app.inspection();
+        const auto frame = app.frame();
+        const auto rejected = app.activate("appearance");
+        malformed.reset();
+        require(!rejected && rejected.diagnostics.front().code == (invalid == 0 ? "theme_type" : "out_of_range") &&
+                    rejected.diagnostics.front().path.starts_with(invalid == 2 ? "/sheet/rules/0/declarations/"
+                                                                               : "/theme/defaults/rules/0/") &&
+                    compact.read() && appearances == 1 && app.inspection() == before && app.frame() == frame &&
+                    app.focused() == "appearance",
+                "A rejected look lost its field path or changed the accepted presentation");
+    }
+    verify_controls();
+    // A fresh request switches back to the comfortable look.
+    require(take(app.activate("appearance")).replaced && !compact.read() && appearances == 2 &&
+                app.scroll("settings")->geometry.extent == comfortable_extent && fully_visible("appearance") &&
+                app.focused() == "appearance",
+            "A fresh Appearance request must restore the comfortable look and keep focus in view");
+    verify_controls();
 
     // With another focus owner, a hovered section label styles its owner and focus stays independent.
     (void)take(send(FocusNext{}, CommandSource::keyboard));
@@ -1730,7 +1781,8 @@ void run_feedback() {
             "Disabled Apply took hover, a pointer activation or a direct request");
     verify_controls();
     std::cout << "Settings interaction feedback: runtime hover, press, focus and disabled rules on one tree, "
-                 "rejected feedback kept, replacements keep pointer and focus by author ID\n";
+                 "rejected feedback kept, replacements keep pointer and focus by author ID, Appearance replaces "
+                 "the runtime's sheet and theme\n";
 }
 
 void run_apply() {

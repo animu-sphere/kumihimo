@@ -48,6 +48,11 @@ public:
     // The change fails with runtime_focus_target
     // when the replacement has no control with that ID that can take focus.
     void focus(std::string author_id) { focus_ = std::move(author_id); }
+    // Resolves the replacement and every later presentation with this sheet or theme, for example when an
+    // Appearance command switches the application's look. The runtime keeps its own copy once the replacement
+    // is accepted; if a stage rejects it, the runtime keeps the sheet and theme it had.
+    void sheet(StyleSheet sheet) { sheet_ = std::move(sheet); }
+    void theme(Theme theme) { theme_ = std::move(theme); }
     // Rejects the whole change: nothing staged is written and no accepted work runs. A command reports an
     // error outcome with this diagnostic.
     void fail(std::string code, std::string message) {
@@ -64,6 +69,8 @@ private:
     std::vector<std::function<void()>> accepted_;
     std::map<std::string, Point> scrolls_;
     std::optional<std::string> focus_;
+    std::optional<StyleSheet> sheet_;
+    std::optional<Theme> theme_;
     std::optional<TextEditState> edited_;
     std::optional<int> value_;
     std::optional<float> size_;
@@ -92,7 +99,8 @@ private:
     friend class Runtime;
 };
 
-// Borrowed services and the first viewport. The text service, sheet and theme outlive the runtime.
+// Borrowed services and the first viewport. The text service outlives the runtime; the sheet and theme outlive
+// it or the accepted change that replaces them.
 struct RuntimeOptions {
     Size viewport;
     TextShaper* text = nullptr;        // Required.
@@ -126,8 +134,9 @@ struct ScrollBox {
 // styles, computes layout, captures inspection and builds paint, then accepts all of them together or
 // keeps the accepted presentation and observations. Styles follow the interaction state: the sheet's and
 // theme's hover, active and focus rules match the hovered and pressed controls and the focused one, and
-// disabled rules match controls that do not take input. The host still owns its window, device, clock, frame
-// scheduling and application data; the runtime creates none of them and only borrows the services above.
+// disabled rules match controls that do not take input. A change can replace the sheet and theme. The host
+// still owns its window, device, clock, frame scheduling and application data; the runtime creates none of
+// them and only borrows the services above.
 class Runtime final {
 public:
     explicit Runtime(RuntimeOptions);
@@ -215,6 +224,12 @@ private:
     Result<RuntimeUpdate> unmounted() const;
 
     RuntimeOptions options_;
+    // The sheet and theme styles resolve with: the borrowed ones, an empty sheet when none was supplied, or the
+    // copies of the last accepted change that replaced them.
+    const StyleSheet* sheet_;
+    const Theme* theme_;
+    std::unique_ptr<const StyleSheet> owned_sheet_;
+    std::unique_ptr<const Theme> owned_theme_;
     Size viewport_;
     Session session_;
     std::vector<Command> commands_;
