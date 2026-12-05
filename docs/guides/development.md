@@ -366,7 +366,7 @@ Run just that fixture after building `kumihimo_vulkan_tests`:
 ctest --test-dir build-vulkan -C Debug -R '^vulkan_ui$' --output-on-failure --no-tests=error
 ```
 
-For local Windows automation, use the [driver](../../scripts/test-vulkan-ui.ps1). It configures both optional modules and examples, builds only the GPU test/menu executables, checks that all four expected tests are registered and enabled, then runs `vulkan`, `vulkan_ui`, `vulkan_menu_smoke` and `vulkan_menu_fonts_smoke` serially in Debug and Release. An interactive desktop, a hardware Vulkan device, validation layers and the installed font dependencies are required; do not move the mouse over the smoke window. There is no CPU/software-device substitution, skip or automatic retry.
+For local Windows automation, use the [driver](../../scripts/test-vulkan-ui.ps1). It configures both optional modules and examples, builds only the GPU test/menu executables, checks that all five expected tests are registered and enabled, then runs `vulkan`, `vulkan_ui`, `vulkan_menu_smoke`, `vulkan_menu_fonts_smoke` and `vulkan_menu_hot_reload` serially in Debug and Release. An interactive desktop, a hardware Vulkan device, validation layers and the installed font dependencies are required; do not move the mouse over the smoke window. There is no CPU/software-device substitution, skip or automatic retry.
 
 ```powershell
 .\scripts\test-vulkan-ui.ps1 -BuildDirectory build-ui-vulkan -CMakeArguments @(
@@ -407,6 +407,12 @@ Add `--record-clock` with an output file in an existing directory to save a [liv
 CTest runs the placeholder smoke with clock recording enabled. It writes `vulkan-menu-clock-<config>.json` to `build-vulkan/backends/vulkan` after checking the Replay JSON round trip and matching the reproduced animated draw requests to the live frames.
 
 The executable loads the SPIR-V artifacts, including its aurora procedural backdrop, blob badge shape, blob-aurora badge pair and textured mosaic emblem, from the build tree's shader directory. The smoke needs an interactive desktop session, the Khronos validation layer, and a device presenting an sRGB swapchain with transfer-source usage. It writes `vulkan-menu-{1,…,6}.ppm` presentation captures to `build-vulkan/backends/vulkan/artifacts` and fails after 30 seconds if the sequence stalls. It keeps its window topmost. To check the paused clock, it briefly minimizes, covers, cloaks and locks the window, then shows it again each time. The interactive menu's aurora, badge and emblem glint move with its clock. They pause while the window is minimized, cloaked on another virtual desktop, fully covered by other windows, on a locked session or on a display that is off. Physical mouse activity over the window during the smoke can perturb it; the smoke reads no game controller.
+
+To edit the menu's shaders while it runs, start it with `--hot-reload` from a configured build tree and save an aurora, blob or mosaic `.slang` source or its `.editor.json` metadata. The menu builds `kumihimo_vulkan_menu_shaders` in the same build directory and configuration, prints the build output and compiler errors in its console and swaps in the changed shaders. A failed build or a rejected artifact keeps the current ones. Run it in the configuration you built, and leave other builds of that tree idle while it runs. [Shader hot reload](../architecture/rendering.md#implemented-shader-hot-reload) describes what a reload checks. CTest registers `vulkan_menu_hot_reload`, which replaces the aurora's artifact in a copy under `build-vulkan/backends/vulkan/hot-reload-<config>` and needs the same desktop session as the smoke.
+
+```powershell
+& .\build-vulkan\backends\vulkan\Debug\kumihimo_vulkan_menu.exe --hot-reload
+```
 
 For the original Bluetooth Joy-Con L/R pair, run the interactive executable with `--joycons` and bring the menu window to the foreground. Both sides must be connected; use the left directions/stick to move, right A to activate, and right B to cancel. This explicitly selects the pair even when a DualSense or XInput controller is also attached. Device mapping and limits belong to the [input contract](../architecture/input.md#host-boundary).
 

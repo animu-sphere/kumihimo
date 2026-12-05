@@ -1,0 +1,7 @@
+{
+  "tint": {
+    "label": "Tint",
+    "description": "Flat backdrop color.",
+    "default": {"r": 0.05, "g": 0.3, "b": 0.15, "a": 1}
+  }
+}

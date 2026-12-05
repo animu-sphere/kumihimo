@@ -224,11 +224,20 @@ if(WIN32 AND KUMIHIMO_BUILD_EXAMPLES)
         ../../examples/vulkan-menu/aurora.slang "${CMAKE_CURRENT_BINARY_DIR}/shaders/shaped.blob-aurora.spv"
         SHAPE_METADATA ../../examples/vulkan-menu/blob.editor.json
         FILL_METADATA ../../examples/vulkan-menu/aurora.editor.json)
-    add_dependencies(kumihimo_vulkan_menu kumihimo_vulkan_menu_aurora kumihimo_vulkan_menu_blob kumihimo_vulkan_menu_mosaic
-        kumihimo_vulkan_menu_badge)
+    # The menu's artifacts alone, which --hot-reload rebuilds while the executable runs.
+    add_custom_target(kumihimo_vulkan_menu_shaders DEPENDS kumihimo_vulkan_menu_aurora kumihimo_vulkan_menu_blob
+        kumihimo_vulkan_menu_mosaic kumihimo_vulkan_menu_badge)
+    add_dependencies(kumihimo_vulkan_menu kumihimo_vulkan_menu_shaders)
+    get_filename_component(menu_source_dir ../../examples/vulkan-menu ABSOLUTE)
     target_compile_definitions(kumihimo_vulkan_menu PRIVATE
         KUMIHIMO_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders"
-        KUMIHIMO_GPU_ARTIFACT_DIR="${CMAKE_CURRENT_BINARY_DIR}/artifacts")
+        KUMIHIMO_GPU_ARTIFACT_DIR="${CMAKE_CURRENT_BINARY_DIR}/artifacts"
+        KUMIHIMO_HOT_RELOAD_VARIANT_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders/hot-reload"
+        KUMIHIMO_MENU_SOURCE_DIR="${menu_source_dir}"
+        KUMIHIMO_SHADER_SOURCE_DIR="${KUMIHIMO_VULKAN_SHADER_SOURCE_DIR}"
+        KUMIHIMO_CMAKE_COMMAND="${CMAKE_COMMAND}"
+        KUMIHIMO_BUILD_DIR="${CMAKE_BINARY_DIR}"
+        KUMIHIMO_BUILD_CONFIG="$<CONFIG>")
     if(MSVC)
         target_compile_options(kumihimo_vulkan_menu PRIVATE /W4 /permissive-)
     endif()
@@ -236,5 +245,14 @@ if(WIN32 AND KUMIHIMO_BUILD_EXAMPLES)
         kumihimo_add_check(vulkan_menu_smoke kumihimo_vulkan_menu native vulkan
             --smoke --record-clock "${CMAKE_CURRENT_BINARY_DIR}/vulkan-menu-clock-$<CONFIG>.json")
         set_tests_properties(vulkan_menu_smoke PROPERTIES RESOURCE_LOCK native_menu)
+        # A flat backdrop the hot reload smoke writes over its copy of the aurora artifact.
+        kumihimo_add_procedural_fill(kumihimo_vulkan_menu_hot_reload_variant
+            ../../examples/vulkan-menu/smoke/aurora_flat.slang
+            "${CMAKE_CURRENT_BINARY_DIR}/shaders/hot-reload/procedural.aurora.spv"
+            EDITOR_METADATA ../../examples/vulkan-menu/smoke/aurora_flat.editor.json)
+        add_dependencies(kumihimo_vulkan_menu kumihimo_vulkan_menu_hot_reload_variant)
+        kumihimo_add_check(vulkan_menu_hot_reload kumihimo_vulkan_menu native vulkan
+            --hot-reload-smoke "${CMAKE_CURRENT_BINARY_DIR}/hot-reload-$<CONFIG>")
+        set_tests_properties(vulkan_menu_hot_reload PROPERTIES RESOURCE_LOCK native_menu)
     endif()
 endif()
