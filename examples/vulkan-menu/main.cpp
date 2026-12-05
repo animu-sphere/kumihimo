@@ -279,6 +279,10 @@ struct Menu {
     static constexpr kumihimo::Color grout = rgb(28, 30, 38), glint{1, .95f, .8f, .6f};
     static constexpr float emblem_size = 64, emblem_inset = 16, mosaic_joint = .14f, mosaic_phase = 0,
                            mosaic_rate = 1.7f;
+    // A frosted strip over the emblem's lower tiles: the tiles and glint behind it blur under its tint while the
+    // tiles above it and the outer columns stay sharp. Its insets keep the outer tile centers outside the strip.
+    static constexpr kumihimo::Color glass_tint{1, 1, 1, .16f}, glass_edge{1, 1, 1, .4f};
+    static constexpr float glass_inset = 6, glass_height = 20, glass_blur = 6;
     // sRGB bytes of tile (x, y).
     static const std::array<std::uint8_t, 3>& mosaic_tile(std::uint32_t x, std::uint32_t y) {
         const auto ring = (std::abs(int(2 * x) - 7) + std::abs(int(2 * y) - 7)) / 2;
@@ -571,6 +575,19 @@ struct Menu {
                 .time_rate = mosaic_rate,
                 .named_parameters = shader_values(declared, "procedural.mosaic.parameters.json",
                                                   {{"tiles", mosaic_tiles}, {"grout", grout}, {"glint", glint}})};
+        });
+        rule(S::of_id("glass"), [](auto& s) {
+            s.position = kumihimo::Position::absolute;
+            s.right = emblem_inset + glass_inset;
+            s.bottom = emblem_inset + glass_inset;
+            s.width = kumihimo::Dimension::points(emblem_size - 2 * glass_inset);
+            s.height = kumihimo::Dimension::points(glass_height);
+            s.border = kumihimo::Edges{1, 1, 1, 1};
+            s.border_color = glass_edge;
+            s.corner_radius = 6.0f;
+            s.background = glass_tint;
+            s.background_antialias = true;
+            s.backdrop_blur = glass_blur;
         });
         rule(S::of_id("title"), [](auto& s) {
             s.text.size = 28.0f;
@@ -934,6 +951,8 @@ struct App {
     std::uint32_t family = 0;
     VkSurfaceFormatKHR format{};
     VkRenderPass present_pass = VK_NULL_HANDLE, capture_pass = VK_NULL_HANDLE;
+    // The same passes loading the image, which the renderer begins again after copying the glass's backdrop.
+    VkRenderPass present_resume = VK_NULL_HANDLE, capture_resume = VK_NULL_HANDLE;
     VkCommandPool pool = VK_NULL_HANDLE;
     std::array<FrameSlot, frames_in_flight> slots{};
     std::uint32_t slot_index = 0;
@@ -1083,7 +1102,8 @@ struct App {
             VkSurfaceCapabilitiesKHR capabilities;
             require(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(candidate, surface, &capabilities),
                     "query surface capabilities");
-            if (smoke && !(capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) continue;
+            // The glass's backdrop blur copies swapchain pixels, as the smoke's captures do.
+            if (!(capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) continue;
             physical = candidate;
             family = *chosen;
             format = *selected;
@@ -1098,15 +1118,16 @@ struct App {
         throw std::runtime_error(
             "No Vulkan 1.1 device presents an sRGB swapchain to this window from a graphics queue");
     }
-    VkRenderPass make_pass(VkImageLayout final_layout) {
+    // `resume` loads the color attachment from VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL instead of clearing it.
+    VkRenderPass make_pass(VkImageLayout final_layout, bool resume = false) {
         VkAttachmentDescription attachment{};
         attachment.format = format.format;
         attachment.samples = VK_SAMPLE_COUNT_1_BIT;
-        attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        attachment.loadOp = resume ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
         attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        attachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        attachment.initialLayout = resume ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
         attachment.finalLayout = final_layout;
         VkAttachmentReference reference{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
         VkSubpassDescription subpass{};
@@ -1114,8 +1135,8 @@ struct App {
         subpass.colorAttachmentCount = 1;
         subpass.pColorAttachments = &reference;
         // The acquire semaphore is waited at color output, so the load/clear is ordered after it.
-        // Compatible passes may differ only in layouts/load/store, so both carry the transfer
-        // dependency used by capture; presentation is ordered by the rendered semaphore.
+        // Compatible passes may differ only in layouts/load/store, so all carry the transfer dependency used by
+        // capture and by the glass's backdrop copy; presentation is ordered by the rendered semaphore.
         VkSubpassDependency dependencies[2]{};
         dependencies[0] = {VK_SUBPASS_EXTERNAL,
                            0,
@@ -1162,6 +1183,8 @@ struct App {
         // Render-pass compatibility ignores final layouts, so one renderer serves both passes.
         present_pass = make_pass(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
         capture_pass = make_pass(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        present_resume = make_pass(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, true);
+        capture_resume = make_pass(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, true);
         VkCommandPoolCreateInfo pool_info{};
         pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
         pool_info.queueFamilyIndex = family;
@@ -1185,11 +1208,11 @@ struct App {
         }
         const auto vertex = shader("primitive.vertex.spv"), fragment = shader("primitive.fragment.spv"),
                    image = shader("primitive.image.spv");
-        const auto batch = shader("primitive.batch.spv");
+        const auto batch = shader("primitive.batch.spv"), backdrop = shader("primitive.backdrop.spv");
         // Real runs are explicitly lowered to images; direct glyph submission stays disabled.
         renderer = std::make_unique<kumihimo::VulkanRenderer>(
             kumihimo::VulkanContext{physical, device, present_pass, format.format, vertex, fragment, image,
-                                    atlas_pages_per_slot * frames_in_flight + 1, !menu.glyph_cache, batch});
+                                    atlas_pages_per_slot * frames_in_flight + 1, !menu.glyph_cache, batch, backdrop});
         // Build-time Slang artifacts and their reflected manifests: the aurora's top, bottom, glow, cycles and band;
         // the blob's lobes and amplitude; both for the badge pair; the mosaic's tiles, grout, joint and glint.
         for (auto& shader : shaders) {
@@ -1627,7 +1650,7 @@ struct App {
         info.imageColorSpace = format.colorSpace;
         info.imageExtent = size;
         info.imageArrayLayers = 1;
-        info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (smoke ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
+        info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
         info.preTransform = capabilities.currentTransform;
         info.compositeAlpha = (capabilities.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)
@@ -1711,8 +1734,8 @@ struct App {
                 if (slot.acquired) vkDestroySemaphore(device, slot.acquired, nullptr);
             }
             if (pool) vkDestroyCommandPool(device, pool, nullptr);
-            if (capture_pass) vkDestroyRenderPass(device, capture_pass, nullptr);
-            if (present_pass) vkDestroyRenderPass(device, present_pass, nullptr);
+            for (auto pass : {capture_resume, present_resume, capture_pass, present_pass})
+                if (pass) vkDestroyRenderPass(device, pass, nullptr);
             vkDestroyDevice(device, nullptr);
         }
         if (surface) vkDestroySurfaceKHR(instance, surface, nullptr);
@@ -1828,21 +1851,26 @@ struct App {
         pass.clearValueCount = 1;
         pass.pClearValues = &clear;
         vkCmdBeginRenderPass(slot.commands, &pass, VK_SUBPASS_CONTENTS_INLINE);
-        renderer->set_target({slot.commands, extent, slot.layers});
+        renderer->set_target({slot.commands,
+                              extent,
+                              slot.layers,
+                              {target.image, target.framebuffer, capture ? capture_resume : present_resume,
+                               capture ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR}});
         const kumihimo::FrameInfo frame{last_frame + 1, menu.viewport, scale};
         const auto diagnostics = renderer->submit(frame, atlas ? atlas->draw_list : menu.paint);
         if (smoke && diagnostics.empty()) {
             const auto stats = renderer->submission_stats();
             // Placeholder: the procedural backdrop, two solid batches, the shaped-fill badge, the preview
-            // pill's composition, then the textured emblem; the pill's layer pass draws one more solid batch.
-            // Real glyphs alternate solid/image batches. After an alignment of at most 256 bytes,
-            // uploads add 32-byte records: three for the five backdrop parameters, three for the badge's shape
-            // header, two parameters and two effect colors, three for its aurora and two for the four emblem
-            // parameters. A reloaded backdrop takes one record per two parameters of its manifest.
+            // pill's composition, the textured emblem, then the glass's horizontal pass and composition; the pill's
+            // and the glass's layer passes draw one more solid batch each. Real glyphs alternate solid/image
+            // batches. After an alignment of at most 256 bytes, uploads add 32-byte records: three for the five
+            // backdrop parameters, three for the badge's shape header, two parameters and two effect colors, three
+            // for its aurora, two for the four emblem parameters and three for the glass's blur. A reloaded
+            // backdrop takes one record per two parameters of its manifest.
             const auto vertices = stats.primitives * 112;
             const auto backdrop = menu.manifests.at("procedural.aurora.parameters.json").parameters.size();
-            const std::uint64_t fill_data = ((backdrop + 1) / 2 + 8) * 32;
-            if ((!atlas && stats.draw_calls != 7) || stats.primitives <= stats.draw_calls ||
+            const std::uint64_t fill_data = ((backdrop + 1) / 2 + 11) * 32;
+            if ((!atlas && stats.draw_calls != 10) || stats.primitives <= stats.draw_calls ||
                 stats.upload_bytes < vertices + fill_data || stats.upload_bytes >= vertices + fill_data + 256 ||
                 renderer->pending_uploads() > frames_in_flight)
                 fail("Menu adjacent batching or upload retirement counters disagree");
@@ -1857,7 +1885,8 @@ struct App {
                 fail("Live mosaic texture was not protected through completion");
             if (stats.custom_shapes != 1 || stats.custom_shape_fallbacks != 0 || stats.shaped_fills != 1)
                 fail("Menu badge did not execute its registered shaped fill");
-            if (stats.layers != 1) fail("Menu preview pill did not record its layer pass");
+            if (stats.layers != 2 || stats.backdrop_blurs != 1)
+                fail("Menu preview pill and glass did not record their layer passes and blurred backdrop");
             for (const auto& page : slot.atlas) {
                 const auto unbound = renderer->unbind_image(page.handle);
                 const auto rebound = renderer->bind_image(page.handle, page.view, glyph_sampler);
@@ -2247,7 +2276,7 @@ struct App {
     // Independent double-precision evaluation of mosaic.slang at the pixel nearest each tile center and at the
     // joint between the middle columns, at the shader time this frame's paint evaluated. Every tile must show its
     // own texel of the host image plus the glint, unlike the grout-colored fallback, and the glint must move
-    // between captures.
+    // between captures. Tiles behind the glass must instead lose at least half of the contrast between neighbors.
     void verify_mosaic(const std::vector<std::uint8_t>& pixels, const std::string& name) {
         const auto linear = [](double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
         const auto encode = [](double c) {
@@ -2273,11 +2302,27 @@ struct App {
         const auto at = [&](double x, double y) {
             return (std::size_t(y * scale) * extent.width + std::size_t(x * scale)) * 4;
         };
-        int moved = 0;
+        const auto glass = menu.box("glass").border_box;
+        const auto behind_glass = [&](double x, double y) {
+            return x > glass.origin.x && x < glass.origin.x + glass.size.width && y > glass.origin.y &&
+                   y < glass.origin.y + glass.size.height;
+        };
+        int moved = 0, sharp = 0, seen = 0;
         for (std::uint32_t y = 0; y < cells; ++y)
             for (std::uint32_t x = 0; x < cells; ++x) {
-                const auto pixel = at(box.origin.x + (x + .5) * cell, box.origin.y + (y + .5) * cell);
+                const double cx = box.origin.x + (x + .5) * cell, cy = box.origin.y + (y + .5) * cell;
+                const auto pixel = at(cx, cy);
                 const auto want = tile(x, y, time);
+                if (behind_glass(cx, cy)) {
+                    if (!behind_glass(cx + cell, cy)) continue;
+                    const auto next = at(cx + cell, cy);
+                    const auto next_want = tile(x + 1, y, time);
+                    for (int c = 0; c < 3; ++c) {
+                        sharp = std::max(sharp, std::abs(want[c] - next_want[c]));
+                        seen = std::max(seen, std::abs(int(pixels[pixel + c]) - int(pixels[next + c])));
+                    }
+                    continue;
+                }
                 for (int c = 0; c < 3; ++c) {
                     if (std::abs(int(pixels[pixel + c]) - want[c]) > 3)
                         return fail("Mosaic emblem mismatch in " + name + " at tile " + std::to_string(x) + ',' +
@@ -2290,14 +2335,20 @@ struct App {
             }
         const float grout[3]{Menu::grout.r, Menu::grout.g, Menu::grout.b};
         for (std::uint32_t y = 0; y < cells; ++y) {
-            const auto pixel = at(box.origin.x + cells / 2 * cell, box.origin.y + (y + .5) * cell);
+            const double jx = box.origin.x + cells / 2 * cell, jy = box.origin.y + (y + .5) * cell;
+            if (behind_glass(jx, jy)) continue;
+            const auto pixel = at(jx, jy);
             for (int c = 0; c < 3; ++c)
                 if (std::abs(int(pixels[pixel + c]) - int(std::lround(grout[c] * 255))) > 3)
                     return fail("Mosaic joint is not grout in " + name + " at row " + std::to_string(y));
         }
         if (captured_mosaic_time && (time <= *captured_mosaic_time || moved <= 6))
             fail("Mosaic glint in " + name + " did not move since the previous capture");
-        std::cout << "Mosaic " << name << " shader time=" << time << " moved=" << moved << '\n';
+        if (sharp < 64 || seen * 2 > sharp)
+            fail("Glass in " + name + " did not blur the tiles behind it: neighbor contrast " + std::to_string(seen) +
+                 " of " + std::to_string(sharp));
+        std::cout << "Mosaic " << name << " shader time=" << time << " moved=" << moved << " glass contrast=" << seen
+                  << '/' << sharp << '\n';
         captured_mosaic_time = float(time);
     }
     // Checks presented pixels against the styles that produced this frame's paint.

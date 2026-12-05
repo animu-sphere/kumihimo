@@ -45,12 +45,14 @@ struct Packet {
     bool premultiplied = false;                                // Fixed by the image binding, so equal handles agree.
     const void* program = nullptr;     // Registered fill or shape whose pipelines draw this packet.
     std::int32_t layer = -1;           // Closed layer pass whose surface this packet composes.
+    std::int32_t backdrop = -1;        // Backdrop blur whose filter and composition this packet records.
     std::array<std::int32_t, 4> box{}; // Conservative pixel bounds (x0, y0, x1, y1) inside the scissor.
 };
 bool compatible(const Packet& a, const Packet& b) {
     return a.image == b.image && a.textures == b.textures && a.program == b.program && a.layer == b.layer &&
-           a.scissor.offset.x == b.scissor.offset.x && a.scissor.offset.y == b.scissor.offset.y &&
-           a.scissor.extent.width == b.scissor.extent.width && a.scissor.extent.height == b.scissor.extent.height;
+           a.backdrop < 0 && b.backdrop < 0 && a.scissor.offset.x == b.scissor.offset.x &&
+           a.scissor.offset.y == b.scissor.offset.y && a.scissor.extent.width == b.scissor.extent.width &&
+           a.scissor.extent.height == b.scissor.extent.height;
 }
 // A pixel is inside the clip when its center is: edges [low, high) cover pixels ceil(low - 0.5) up
 // to ceil(high - 0.5), the same sample rule as primitive rasterization and pixel-center pointer mapping.
@@ -264,6 +266,11 @@ struct VulkanRenderer::Impl {
     static constexpr VkFormat layer_format = VK_FORMAT_R16G16B16A16_SFLOAT;
     bool layer_support = false; // The format can be sampled and blended as an optimal-tiling attachment.
     VkRenderPass layer_pass = VK_NULL_HANDLE;
+    // Compatible with layer_pass; loads a layer surface again after a backdrop blur interrupts its pass.
+    VkRenderPass layer_resume = VK_NULL_HANDLE;
+    // Unblended backdropMain for the host's pass and for layer passes; both null without backdrop support.
+    VkPipeline backdrop_main = VK_NULL_HANDLE, backdrop_layer = VK_NULL_HANDLE;
+    bool backdrop_support = false; // Layer support, the backdrop shader and blits from the target and surfaces.
     VkSampler layer_sampler = VK_NULL_HANDLE;
     VkDescriptorPool layer_pool = VK_NULL_HANDLE;
     struct Surface {
@@ -304,7 +311,8 @@ struct VulkanRenderer::Impl {
             info.mipLevels = info.arrayLayers = 1;
             info.samples = VK_SAMPLE_COUNT_1_BIT;
             info.tiling = VK_IMAGE_TILING_OPTIMAL;
-            info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+            info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                         VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
             require(vkCreateImage(device, &info, nullptr, &surface.image), "vkCreateImage");
             VkMemoryRequirements requirements;
             vkGetImageMemoryRequirements(device, surface.image, &requirements);
@@ -369,13 +377,14 @@ struct VulkanRenderer::Impl {
         for (auto& surface : surfaces) destroy(surface);
         if (layer_pool) vkDestroyDescriptorPool(device, layer_pool, nullptr);
         if (layer_sampler) vkDestroySampler(device, layer_sampler, nullptr);
+        if (layer_resume) vkDestroyRenderPass(device, layer_resume, nullptr);
         if (layer_pass) vkDestroyRenderPass(device, layer_pass, nullptr);
         for (auto* programs : {&fills, &shapes, &shaped})
             for (auto& entry : *programs) destroy(entry.second);
         if (batch_module) vkDestroyShaderModule(device, batch_module, nullptr);
         if (vertex_module) vkDestroyShaderModule(device, vertex_module, nullptr);
         for (auto pipeline : {layer_solid, layer_textured, layer_premultiplied, layer_batch_solid, layer_batch_textured,
-                              layer_batch_premultiplied})
+                              layer_batch_premultiplied, backdrop_main, backdrop_layer})
             if (pipeline) vkDestroyPipeline(device, pipeline, nullptr);
         if (batch_premultiplied) vkDestroyPipeline(device, batch_premultiplied, nullptr);
         if (premultiplied) vkDestroyPipeline(device, premultiplied, nullptr);
@@ -476,7 +485,7 @@ struct VulkanRenderer::Impl {
         return result;
     }
     VkPipeline pipeline(VkRenderPass pass, VkShaderModule vertex, VkShaderModule fragment, const char* entry,
-                        bool batch = false, bool premultiplied_source = false) {
+                        bool batch = false, bool premultiplied_source = false, bool blended = true) {
         VkPipelineShaderStageCreateInfo stages[2]{};
         for (auto& stage : stages) stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
@@ -512,7 +521,7 @@ struct VulkanRenderer::Impl {
         samples.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
         samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
         VkPipelineColorBlendAttachmentState attachment{};
-        attachment.blendEnable = VK_TRUE;
+        attachment.blendEnable = blended ? VK_TRUE : VK_FALSE;
         attachment.srcColorBlendFactor = premultiplied_source ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA;
         attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         attachment.colorBlendOp = attachment.alphaBlendOp = VK_BLEND_OP_ADD;
@@ -751,8 +760,13 @@ VulkanRenderer::VulkanRenderer(const VulkanContext& context) : impl_(std::make_u
     pass_info.dependencyCount = 2;
     pass_info.pDependencies = dependencies;
     require(vkCreateRenderPass(p.device, &pass_info, nullptr, &p.layer_pass), "vkCreateRenderPass");
+    // The same pass, continuing from the surface's earlier content after a backdrop copy.
+    attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    attachment.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    require(vkCreateRenderPass(p.device, &pass_info, nullptr, &p.layer_resume), "vkCreateRenderPass");
     // Clean up shader modules even when a later pipeline creation fails.
-    VkShaderModule vertex = VK_NULL_HANDLE, fragment = VK_NULL_HANDLE, image = VK_NULL_HANDLE, batch = VK_NULL_HANDLE;
+    VkShaderModule vertex = VK_NULL_HANDLE, fragment = VK_NULL_HANDLE, image = VK_NULL_HANDLE, batch = VK_NULL_HANDLE,
+                   backdrop = VK_NULL_HANDLE;
     try {
         vertex = p.shader(context.vertex_spirv);
         fragment = p.shader(context.fragment_spirv);
@@ -774,7 +788,21 @@ VulkanRenderer::VulkanRenderer(const VulkanContext& context) : impl_(std::make_u
             p.layer_batch_textured = p.pipeline(p.layer_pass, batch, image, "imageMain", true);
             p.layer_batch_premultiplied = p.pipeline(p.layer_pass, batch, image, "imageMain", true, true);
         }
+        if (!context.backdrop_spirv.empty()) {
+            backdrop = p.shader(context.backdrop_spirv);
+            p.backdrop_main = p.pipeline(context.render_pass, vertex, backdrop, "backdropMain", false, false, false);
+            p.backdrop_layer = p.pipeline(p.layer_pass, vertex, backdrop, "backdropMain", false, false, false);
+            vkDestroyShaderModule(p.device, backdrop, nullptr);
+            backdrop = VK_NULL_HANDLE;
+            // Backdrops are copied with blits from the target and from layer surfaces into layer surfaces.
+            VkFormatProperties target_properties;
+            vkGetPhysicalDeviceFormatProperties(context.physical_device, context.format, &target_properties);
+            constexpr VkFormatFeatureFlags blits = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
+            p.backdrop_support = p.layer_support && (format_properties.optimalTilingFeatures & blits) == blits &&
+                                 (target_properties.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT);
+        }
     } catch (...) {
+        if (backdrop) vkDestroyShaderModule(p.device, backdrop, nullptr);
         if (vertex) vkDestroyShaderModule(p.device, vertex, nullptr);
         if (fragment) vkDestroyShaderModule(p.device, fragment, nullptr);
         if (image) vkDestroyShaderModule(p.device, image, nullptr);
@@ -922,15 +950,28 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         std::ceil(double(frame.logical_size.height) * frame.device_scale) != extent.height)
         errors.push_back(error("extent_mismatch", "/target/extent",
                                "Framebuffer extent must equal ceil(logical_size * device_scale)."));
-    std::size_t layer_count = 0;
+    std::size_t layer_count = 0, depth = 0;
+    bool root_backdrop = false;
     for (std::size_t i = 0; i < list.commands.size(); ++i) {
         if (const auto* layer = std::get_if<PushLayer>(&list.commands[i])) {
             ++layer_count;
-            if (layer->backdrop_blur && layer->backdrop_blur->radius > 0)
-                errors.push_back(error("unsupported_command", "/commands/" + std::to_string(i) + "/backdrop_blur",
-                                       "Backdrop blur requires read access to the parent render target."));
+            if (layer->backdrop_blur && layer->backdrop_blur->radius > 0 && layer->opacity > 0) {
+                if (!p.backdrop_support)
+                    errors.push_back(
+                        error("unsupported_command", "/commands/" + std::to_string(i) + "/backdrop_blur",
+                              "Backdrop blur needs VulkanContext::backdrop_spirv and blits between the target and "
+                              "half-float layer surfaces."));
+                root_backdrop |= depth == 0;
+            }
+            ++depth;
+        } else if (std::holds_alternative<PopLayer>(list.commands[i]) && depth) {
+            --depth;
         }
     }
+    const auto& readable = p.target.backdrop;
+    if (root_backdrop && p.backdrop_support && (!readable.image || !readable.framebuffer || !readable.resume))
+        errors.push_back(error("invalid_target", "/target/backdrop",
+                               "Backdrop blur outside layers needs the target image, framebuffer and resume pass."));
     if (layer_count && !p.target.layers)
         errors.push_back(error("invalid_target", "/target/layers",
                                "Lists with layers need a command buffer recording outside any render pass."));
@@ -942,17 +983,50 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
     if (!errors.empty()) return errors;
     State state{{}, 0, 0, double(extent.width), double(extent.height)};
     std::vector<State> stack;
+    using Box = std::array<std::int32_t, 4>; // Pixel rectangle (x0, y0, x1, y1).
+    const auto rect_of = [](const Box& box) {
+        return VkRect2D{{box[0], box[1]}, {std::uint32_t(box[2] - box[0]), std::uint32_t(box[3] - box[1])}};
+    };
+    const auto box_of = [](const VkRect2D& rect) {
+        return Box{rect.offset.x, rect.offset.y, rect.offset.x + std::int32_t(rect.extent.width),
+                   rect.offset.y + std::int32_t(rect.extent.height)};
+    };
+    const auto overlap = [](const Box& a, const Box& b) {
+        return Box{std::max(a[0], b[0]), std::max(a[1], b[1]), std::min(a[2], b[2]), std::min(a[3], b[3])};
+    };
+    const auto empty = [](const Box& box) { return box[2] <= box[0] || box[3] <= box[1]; };
+    // A layer's blurred backdrop: the parent's earlier pixels copied into one surface, filtered horizontally into a
+    // second, then filtered vertically and composed with the layer's foreground inside the parent's pass.
+    struct Backdrop {
+        Box output{};   // Parent pixels the filter reaches: the mask's bounds inside the layer's clip.
+        Box composed{}; // Parent pixels the composition writes: the output and the foreground's pixels.
+        Box region{};   // The parent surface's pixels; samples clamp at its edges.
+        Box source{};   // Parent pixels copied: the output widened by the radius inside the region, and `composed`.
+        Box filtered{}; // Horizontal-pass pixels: the output's columns over the source's rows.
+        Box copy{};     // Source pixels holding parent content; the parent is transparent elsewhere.
+        std::array<float, 4> mask{}, mask_offset{}; // Device pixels to mask-local coordinates; offset and size.
+        float corner_radius = 0, opacity = 1;
+        int radius = 0;                            // Device pixels.
+        std::int32_t foreground = -1, parent = -1; // Closed layer passes; -1 for no foreground or the host's pass.
+        std::size_t record = 0;                    // First of three fill-data records.
+        std::size_t source_surface = 0, filtered_surface = 0;
+    };
+    std::vector<Backdrop> backdrops;
     // A render pass's packets: the host's main pass, or a layer recorded into VulkanTarget::layers.
     struct Pass {
         std::vector<Packet> packets;
         std::optional<VkRect2D> clip; // Scissor at PushLayer; the surface and its composition stay inside it.
         float opacity = 1;
-        VkRect2D area{};                // Pixels the layer's packets can touch.
-        std::size_t surface = 0;        // Assigned Impl::surfaces entry.
-        std::size_t first = 0, end = 0; // Range in the uploaded packet order.
+        VkRect2D area{};                  // Pixels the layer's packets can touch.
+        std::size_t surface = 0;          // Assigned Impl::surfaces entry.
+        std::size_t first = 0, end = 0;   // Range in the uploaded packet order.
+        std::optional<Backdrop> backdrop; // This layer's blurred backdrop.
+        std::vector<std::size_t> hosted;  // Backdrops of child layers that this pass composes.
     };
     std::vector<Pass> open(1), passes; // open.back() receives packets; closed layers in completion order.
     std::vector<GradientStopData> gradient_stops;
+    const auto fill_capacity =
+        std::min<VkDeviceSize>(p.limits.maxStorageBufferRange / sizeof(GradientStopData), 1u << 24);
     std::vector<std::uint64_t> referenced_images;
     std::vector<Impl::Fill*> referenced_fills; // Registered fills, shapes and shaped fills.
     std::uint64_t procedural_fills = 0, procedural_fallbacks = 0, custom_shapes = 0, custom_shape_fallbacks = 0,
@@ -1018,6 +1092,71 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                     Pass pass;
                     pass.clip = scissor(state, extent);
                     pass.opacity = command.opacity;
+                    const auto& blur = command.backdrop_blur;
+                    if (blur && blur->radius > 0 && command.opacity > 0) {
+                        // The mask's mapping to device pixels, in double precision like the CPU reference.
+                        const auto& t = state.transform;
+                        const auto& local = blur->transform;
+                        const double scale = frame.device_scale;
+                        const double a = double(t.a) * local.scale.x, b = double(t.b) * local.scale.x;
+                        const double c = double(t.c) * local.scale.y, d = double(t.d) * local.scale.y;
+                        const double tx = double(t.a) * local.translation.x + double(t.c) * local.translation.y + t.tx;
+                        const double ty = double(t.b) * local.translation.x + double(t.d) * local.translation.y + t.ty;
+                        const double det = a * d - b * c;
+                        const auto& r = blur->rect;
+                        bool safe = representable(double(r.origin.x) + r.size.width) &&
+                                    representable(double(r.origin.y) + r.size.height) && std::isfinite(det) && det != 0;
+                        for (double v : {a, b, c, d, tx, ty, d / det, c / det, b / det, a / det})
+                            safe &= representable(v);
+                        std::array<double, 4> edges{
+                            std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
+                            -std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
+                        for (double x : {double(r.origin.x), double(r.origin.x) + r.size.width})
+                            for (double y : {double(r.origin.y), double(r.origin.y) + r.size.height}) {
+                                const double px = (a * x + c * y + tx) * scale, py = (b * x + d * y + ty) * scale;
+                                safe &= representable(px) && representable(py);
+                                edges = {std::min(edges[0], px), std::min(edges[1], py), std::max(edges[2], px),
+                                         std::max(edges[3], py)};
+                            }
+                        if (!safe) {
+                            errors.push_back(error("geometry_overflow", path + "/backdrop_blur/rect",
+                                                   "Transformed backdrop mask exceeds representable coordinates."));
+                            edges = {0, 0, 0, 0};
+                        }
+                        // Four-by-four coverage samples lie up to 3/8 pixel from the centers of the pixels written.
+                        State masked = state;
+                        masked.left = std::max(masked.left, edges[0] - .5);
+                        masked.top = std::max(masked.top, edges[1] - .5);
+                        masked.right = std::min(masked.right, edges[2] + .5);
+                        masked.bottom = std::min(masked.bottom, edges[3] + .5);
+                        const auto output = scissor(masked, extent);
+                        if (safe && pass.clip && output && r.size.width > 0 && r.size.height > 0) {
+                            Backdrop backdrop;
+                            backdrop.output = backdrop.composed = box_of(*output);
+                            backdrop.region = open.size() > 1
+                                                  ? box_of(*open.back().clip)
+                                                  : Box{0, 0, std::int32_t(extent.width), std::int32_t(extent.height)};
+                            constexpr double max_device_radius = 128;
+                            const int radius =
+                                int(std::min(std::ceil(double(blur->radius) * scale), max_device_radius));
+                            const auto& out = backdrop.output;
+                            const auto& region = backdrop.region;
+                            backdrop.source = {
+                                std::max(out[0] - radius, region[0]), std::max(out[1] - radius, region[1]),
+                                std::min(out[2] + radius, region[2]), std::min(out[3] + radius, region[3])};
+                            backdrop.filtered = {out[0], backdrop.source[1], out[2], backdrop.source[3]};
+                            const double ia = d / det, ib = -b / det, ic = -c / det, id = a / det;
+                            backdrop.mask = {float(ia / scale), float(ib / scale), float(ic / scale),
+                                             float(id / scale)};
+                            backdrop.mask_offset = {float(-ia * tx - ic * ty - r.origin.x),
+                                                    float(-ib * tx - id * ty - r.origin.y), r.size.width,
+                                                    r.size.height};
+                            backdrop.corner_radius = blur->corner_radius;
+                            backdrop.opacity = command.opacity;
+                            backdrop.radius = radius;
+                            pass.backdrop = backdrop;
+                        }
+                    }
                     open.push_back(std::move(pass));
                 } else if constexpr (std::is_same_v<T, PopLayer>) {
                     state = stack.back();
@@ -1025,32 +1164,79 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                     auto pass = std::move(open.back());
                     open.pop_back();
                     if (!pass.clip) return;
-                    std::array<std::int32_t, 4> box{
-                        std::numeric_limits<std::int32_t>::max(), std::numeric_limits<std::int32_t>::max(),
-                        std::numeric_limits<std::int32_t>::min(), std::numeric_limits<std::int32_t>::min()};
+                    Box box{std::numeric_limits<std::int32_t>::max(), std::numeric_limits<std::int32_t>::max(),
+                            std::numeric_limits<std::int32_t>::min(), std::numeric_limits<std::int32_t>::min()};
                     for (const auto& packet : pass.packets) {
-                        if (packet.box[2] <= packet.box[0] || packet.box[3] <= packet.box[1]) continue;
+                        if (empty(packet.box)) continue;
                         box = {std::min(box[0], packet.box[0]), std::min(box[1], packet.box[1]),
                                std::max(box[2], packet.box[2]), std::max(box[3], packet.box[3])};
                     }
-                    if (box[2] <= box[0] || box[3] <= box[1]) return; // Nothing visible to compose.
-                    pass.area = {{box[0], box[1]}, {std::uint32_t(box[2] - box[0]), std::uint32_t(box[3] - box[1])}};
-                    // The composition samples surface texel centers at the area's pixel centers, untransformed.
-                    Packet composite;
-                    composite.scissor = *pass.clip;
-                    composite.box = box;
-                    composite.layer = std::int32_t(passes.size());
-                    composite.premultiplied = true;
-                    auto& data = composite.primitive;
+                    const bool foreground = !empty(box);
+                    const auto index = std::int32_t(passes.size());
                     const double scale = frame.device_scale;
-                    data.transform0 = {1, 0, 0, frame.device_scale};
-                    data.transform1 = {0, 1, 0, 0};
-                    data.rect = {float(box[0] / scale), float(box[1] / scale), float((box[2] - box[0]) / scale),
-                                 float((box[3] - box[1]) / scale)};
-                    data.color = {1, 1, 1, pass.opacity};
-                    data.params = {0, 4, float(extent.width), float(extent.height)};
+                    // Quads cover whole device pixels: the composition samples surface texels at pixel centers.
+                    const auto pixel_quad = [&](Primitive& data, const Box& at) {
+                        data.transform0 = {1, 0, 0, frame.device_scale};
+                        data.transform1 = {0, 1, 0, 0};
+                        data.rect = {float(at[0] / scale), float(at[1] / scale), float((at[2] - at[0]) / scale),
+                                     float((at[3] - at[1]) / scale)};
+                        data.params = {0, 0, float(extent.width), float(extent.height)};
+                    };
+                    if (pass.backdrop) {
+                        auto backdrop = *pass.backdrop;
+                        if (3 > fill_capacity - gradient_stops.size() ||
+                            2 * gradient_stops.size() + 6 > (std::size_t(1) << 24)) {
+                            errors.push_back(error("fill_data_limit", path,
+                                                   "Frame fill data exceeds the device storage-buffer or "
+                                                   "exact-index limit."));
+                            return;
+                        }
+                        // One composition covers the blurred pixels and the whole foreground. Outside the mask it
+                        // composes the foreground as usual, so the copy covers the foreground too.
+                        if (foreground) {
+                            const auto& out = backdrop.output;
+                            backdrop.composed = {std::min(out[0], box[0]), std::min(out[1], box[1]),
+                                                 std::max(out[2], box[2]), std::max(out[3], box[3])};
+                            auto& source = backdrop.source;
+                            source = {
+                                std::min(source[0], backdrop.composed[0]), std::min(source[1], backdrop.composed[1]),
+                                std::max(source[2], backdrop.composed[2]), std::max(source[3], backdrop.composed[3])};
+                        }
+                        // The copied and foreground rectangles are known once the enclosing passes close.
+                        backdrop.record = gradient_stops.size();
+                        backdrop.foreground = foreground ? index : -1;
+                        gradient_stops.push_back({backdrop.mask, backdrop.mask_offset});
+                        const auto& region = backdrop.region;
+                        gradient_stops.push_back(
+                            {{backdrop.corner_radius, backdrop.opacity, float(backdrop.radius), 0},
+                             {float(region[0]), float(region[1]), float(region[2]), float(region[3])}});
+                        gradient_stops.push_back({});
+                        Packet packet;
+                        packet.scissor = rect_of(backdrop.composed);
+                        packet.box = backdrop.composed;
+                        packet.backdrop = std::int32_t(backdrops.size());
+                        pixel_quad(packet.primitive, backdrop.composed);
+                        packet.primitive.params[0] = float(2 * backdrop.record);
+                        packet.primitive.params[1] = 1;
+                        open.back().hosted.push_back(backdrops.size());
+                        open.back().packets.push_back(packet);
+                        backdrops.push_back(backdrop);
+                    }
+                    if (!foreground) return; // Nothing else visible to compose.
+                    pass.area = rect_of(box);
+                    for (auto hosted : pass.hosted) backdrops[hosted].parent = index;
+                    if (!pass.backdrop) {
+                        Packet composite;
+                        composite.scissor = *pass.clip;
+                        composite.box = box;
+                        composite.layer = index;
+                        composite.premultiplied = true;
+                        pixel_quad(composite.primitive, box);
+                        composite.primitive.color = {1, 1, 1, pass.opacity};
+                        composite.primitive.params[1] = 4;
+                        open.back().packets.push_back(composite);
+                    }
                     passes.push_back(std::move(pass));
-                    open.back().packets.push_back(composite);
                 } else if constexpr (std::is_same_v<T, PushTransform>) {
                     stack.push_back(state);
                     if (!compose(state.transform, command.transform))
@@ -1567,6 +1753,20 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
             list.commands[i]);
     }
     if (!errors.empty()) return errors;
+    // A backdrop reads the parent's content only where the parent's pass draws: everywhere in the host's pass, or
+    // a layer's area. The shader treats the copied and foreground rectangles' outsides as transparent.
+    for (auto& backdrop : backdrops) {
+        const auto parent = backdrop.parent >= 0 ? box_of(passes[std::size_t(backdrop.parent)].area)
+                                                 : Box{0, 0, std::int32_t(extent.width), std::int32_t(extent.height)};
+        backdrop.copy = overlap(backdrop.source, parent);
+        if (empty(backdrop.copy)) backdrop.copy = {};
+        Box foreground{};
+        if (backdrop.foreground >= 0) foreground = box_of(passes[std::size_t(backdrop.foreground)].area);
+        const auto as_floats = [](const Box& box) {
+            return std::array<float, 4>{float(box[0]), float(box[1]), float(box[2]), float(box[3])};
+        };
+        gradient_stops[backdrop.record + 2] = {as_floats(backdrop.copy), as_floats(foreground)};
+    }
     // Layers upload first in completion order, so a nested layer's pass precedes the pass that composes it.
     std::vector<Packet> packets;
     for (auto& pass : passes) {
@@ -1579,17 +1779,20 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
     if (packets.size() > std::numeric_limits<std::uint32_t>::max())
         return {error("primitive_limit", "/commands", "Use at most UINT32_MAX emitted primitives per submission.")};
     // Surfaces of unretired frames stay untouched; retired ones are reused when large enough or replaced.
+    const auto needed = passes.size() + 2 * backdrops.size();
+    if (needed > max_vulkan_layers)
+        return {error("layer_limit", "/commands",
+                      "Layers and backdrop blurs need at most 16 surfaces; each blur uses two besides its layer.")};
     std::size_t available = max_vulkan_layers - p.surfaces.size();
     for (const auto& surface : p.surfaces) available += surface.last_use <= p.completed;
-    if (passes.size() > available)
+    if (needed > available)
         return {error("layer_limit", "/commands",
                       "Every layer surface belongs to an unretired frame; retire completed frames first.")};
     std::vector<bool> taken(p.surfaces.size());
-    for (auto& pass : passes) {
-        // Surfaces share the target's pixel grid from its origin, because shaders reconstruct sample positions
-        // from framebuffer coordinates; only the area is cleared, drawn and composed.
-        const VkExtent2D size{std::uint32_t(pass.area.offset.x) + pass.area.extent.width,
-                              std::uint32_t(pass.area.offset.y) + pass.area.extent.height};
+    // Surfaces share the target's pixel grid from its origin, because shaders reconstruct sample positions from
+    // framebuffer coordinates; only the pixels a pass covers are cleared, drawn and composed.
+    const auto assign = [&](const Box& covered) {
+        const VkExtent2D size{std::uint32_t(covered[2]), std::uint32_t(covered[3])};
         std::optional<std::size_t> chosen, spare;
         for (std::size_t s = 0; s < p.surfaces.size(); ++s) {
             const auto& surface = p.surfaces[s];
@@ -1622,7 +1825,12 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
             p.create(p.surfaces[*chosen], created);
         }
         taken[*chosen] = true;
-        pass.surface = *chosen;
+        return *chosen;
+    };
+    for (auto& pass : passes) pass.surface = assign(box_of(pass.area));
+    for (auto& backdrop : backdrops) {
+        backdrop.source_surface = assign(backdrop.source);
+        backdrop.filtered_surface = assign(backdrop.filtered);
     }
     for (auto& packet : packets)
         if (packet.layer >= 0) {
@@ -1648,12 +1856,115 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                                 custom_shapes,
                                 custom_shape_fallbacks,
                                 shaped_fills,
-                                passes.size()};
+                                passes.size(),
+                                backdrops.size()};
     // All diagnostics and allocations precede command recording and resource-use changes.
-    // Records packets [first, end) into a pass on the target's pixel grid, with scissors clamped to `area`.
+    const VkViewport viewport{0, 0, float(extent.width), float(extent.height), 0, 1};
+    const auto transition = [](VkImage image, VkImageLayout from, VkImageLayout to, VkAccessFlags source,
+                               VkAccessFlags destination) {
+        VkImageMemoryBarrier barrier{};
+        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        barrier.srcAccessMask = source;
+        barrier.dstAccessMask = destination;
+        barrier.oldLayout = from;
+        barrier.newLayout = to;
+        barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = image;
+        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        return barrier;
+    };
+    // Interrupts the pass of `owner` (a closed layer, or the host's pass) to filter its pixels into the backdrop's
+    // surfaces, then resumes that pass and composes the backdrop and foreground inside the output rectangle.
+    const auto filter = [&](VkCommandBuffer commands, const Backdrop& backdrop, std::optional<std::size_t> owner,
+                            VkRect2D area) {
+        vkCmdEndRenderPass(commands);
+        auto& source = p.surfaces[backdrop.source_surface];
+        auto& filtered = p.surfaces[backdrop.filtered_surface];
+        const auto* parent = owner ? &p.surfaces[passes[*owner].surface] : nullptr;
+        const auto parent_image = parent ? parent->image : p.target.backdrop.image;
+        // Layer passes leave surfaces shader-readable; the host's passes leave the target in its final layout.
+        const auto parent_layout = parent ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : p.target.backdrop.final_layout;
+        VkImageMemoryBarrier barriers[2]{transition(parent_image, parent_layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                                    VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT),
+                                         transition(source.image, VK_IMAGE_LAYOUT_UNDEFINED,
+                                                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0,
+                                                    VK_ACCESS_TRANSFER_WRITE_BIT)};
+        vkCmdPipelineBarrier(commands,
+                             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                                 VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 2, barriers);
+        if (!empty(backdrop.copy)) {
+            // Equal source and destination rectangles: a nearest blit only converts the target's encoding.
+            const auto& c = backdrop.copy;
+            VkImageBlit blit{};
+            blit.srcSubresource = blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            blit.srcOffsets[0] = blit.dstOffsets[0] = {c[0], c[1], 0};
+            blit.srcOffsets[1] = blit.dstOffsets[1] = {c[2], c[3], 1};
+            vkCmdBlitImage(commands, parent_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, source.image,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
+        }
+        barriers[0] = transition(parent_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                 VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_TRANSFER_READ_BIT,
+                                 VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+        barriers[1] =
+            transition(source.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                       VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
+                             0, nullptr, 0, nullptr, 2, barriers);
+        // Draws one unblended backdropMain quad over `at` in mode 0 (horizontal) or 1 (composition).
+        const auto draw = [&](const Box& at, float mode) {
+            Primitive data{};
+            data.transform0 = {1, 0, 0, frame.device_scale};
+            data.transform1 = {0, 1, 0, 0};
+            const double scale = frame.device_scale;
+            data.rect = {float(at[0] / scale), float(at[1] / scale), float((at[2] - at[0]) / scale),
+                         float((at[3] - at[1]) / scale)};
+            data.params = {float(2 * backdrop.record), mode, float(extent.width), float(extent.height)};
+            const auto scissor = rect_of(at);
+            vkCmdSetViewport(commands, 0, 1, &viewport);
+            vkCmdSetScissor(commands, 0, 1, &scissor);
+            vkCmdPushConstants(commands, p.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                               sizeof(Primitive), &data);
+            vkCmdDraw(commands, 6, 1, 0, 0);
+            ++stats.draw_calls;
+        };
+        const VkClearValue clear{};
+        VkRenderPassBeginInfo begin{};
+        begin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+        begin.renderPass = p.layer_pass;
+        begin.framebuffer = filtered.framebuffer;
+        begin.renderArea = rect_of(backdrop.filtered);
+        begin.clearValueCount = 1;
+        begin.pClearValues = &clear;
+        vkCmdBeginRenderPass(commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, p.backdrop_layer);
+        // backdropMain statically reads sets 0, 2 and 3; the horizontal pass samples only the copy.
+        const VkDescriptorSet copies[]{source.set, source.set, source.set};
+        vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout, 0, 1, &copies[0], 0, nullptr);
+        vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout, 2, 2, &copies[1], 0, nullptr);
+        draw(backdrop.filtered, 0);
+        vkCmdEndRenderPass(commands);
+        begin.renderPass = parent ? p.layer_resume : p.target.backdrop.resume;
+        begin.framebuffer = parent ? parent->framebuffer : p.target.backdrop.framebuffer;
+        begin.renderArea = area;
+        begin.clearValueCount = 0;
+        begin.pClearValues = nullptr;
+        vkCmdBeginRenderPass(commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, parent ? p.backdrop_layer : p.backdrop_main);
+        const auto foreground =
+            backdrop.foreground >= 0 ? p.surfaces[passes[std::size_t(backdrop.foreground)].surface].set : source.set;
+        const VkDescriptorSet sets[]{filtered.set, source.set};
+        vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout, 0, 1, &foreground, 0, nullptr);
+        vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout, 2, 2, sets, 0, nullptr);
+        draw(backdrop.composed, 1);
+        source.last_use = filtered.last_use = frame.frame;
+    };
+    // Records packets [first, end) into a pass on the target's pixel grid, with scissors clamped to `area`. `owner`
+    // is the closed layer whose pass this is, or none for the host's pass.
     const auto record = [&](VkCommandBuffer commands, std::size_t begin, std::size_t finish, VkRect2D area,
-                            bool layer_pass) {
-        const VkViewport viewport{0, 0, float(extent.width), float(extent.height), 0, 1};
+                            std::optional<std::size_t> owner) {
+        const bool layer_pass = owner.has_value();
         vkCmdSetViewport(commands, 0, 1, &viewport);
         if (begin == finish) return;
         if (upload && batch) {
@@ -1665,6 +1976,12 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         VkPipeline bound = VK_NULL_HANDLE;
         for (std::size_t first = begin; first < finish;) {
             const auto& packet = packets[first];
+            if (packet.backdrop >= 0) {
+                filter(commands, backdrops[std::size_t(packet.backdrop)], owner, area);
+                bound = VK_NULL_HANDLE;
+                ++first;
+                continue;
+            }
             std::size_t end = first + 1;
             if (batch)
                 while (end < finish && compatible(packet, packets[end])) ++end;
@@ -1721,7 +2038,8 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
             first = end;
         }
     };
-    for (const auto& pass : passes) {
+    for (std::size_t index = 0; index < passes.size(); ++index) {
+        const auto& pass = passes[index];
         auto& surface = p.surfaces[pass.surface];
         const VkClearValue clear{}; // Transparent black: an isolated layer starts empty.
         VkRenderPassBeginInfo begin{};
@@ -1732,11 +2050,11 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         begin.clearValueCount = 1;
         begin.pClearValues = &clear;
         vkCmdBeginRenderPass(p.target.layers, &begin, VK_SUBPASS_CONTENTS_INLINE);
-        record(p.target.layers, pass.first, pass.end, pass.area, true);
+        record(p.target.layers, pass.first, pass.end, pass.area, index);
         vkCmdEndRenderPass(p.target.layers);
         surface.last_use = frame.frame;
     }
-    record(p.target.commands, main_first, packets.size(), {{0, 0}, extent}, false);
+    record(p.target.commands, main_first, packets.size(), {{0, 0}, extent}, std::nullopt);
     for (auto image : referenced_images) p.images.at(image).last_use = frame.frame;
     for (auto* fill : referenced_fills) fill->last_use = frame.frame;
     p.last_frame = frame.frame;
