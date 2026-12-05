@@ -1,21 +1,38 @@
 # C++ authoring and widget composition
 
-> Partly implemented: the bounded form vocabulary, session state and lowering are [Implemented C++ form authoring](../architecture/ui-model.md#implemented-c-form-authoring), and each widget's scope is in the [support matrix](../reference/support-matrix.md#widgets-and-authoring). The broader surface below is proposed. Active scope is in [current work](../roadmap/current.md).
+> Partly implemented: the bounded form vocabulary, session state and lowering are [Implemented C++ form authoring](../architecture/ui-model.md#implemented-c-form-authoring), and each widget's scope is in the [support matrix](../reference/support-matrix.md#widgets-and-authoring). The broader surface below is proposed, alongside the [`.himo` source language](himo-language.md) that lowers to the same model. Active scope is in [current work](../roadmap/current.md).
 
 ## Proposed public authoring surface
 
 Ordinary application authors construct UI through a small typed C++ surface and a component/widget library. The surface should minimize boilerplate, support ordinary C++ composition and predictable ownership, and lower into the [common representation](../architecture/ui-model.md#common-representation). It must not introduce an execution, reconciliation or styling model of its own.
 
-Illustrative syntax, not a public API contract:
+| Layer | Owns |
+| --- | --- |
+| Authoring | Text, Button, Column, Row, modifiers, styles |
+| Component | Typed props, slots, state, computed values, `If`, `ForEach`, context |
+| Runtime / host | Session, command registry, updates, candidate validation, frame retrieval, reload requests |
+| Core / backend | Document, layout, semantics, paint, resources, renderer contracts |
+
+Ordinary applications need not touch core's internal graph or mounting records; the low-level API stays for advanced host integration.
+
+The starting candidate is functions with child lists, fluent modifiers and typed props, with no required macros or component base class. Illustrative syntax, not a public API contract:
 
 ```cpp
-auto app = Column({
-    Text("Settings"),
-    Row({Text("Username"), TextInput(username)}),
-    Checkbox("Enable feature", enabled),
-    Button("Apply", commands::apply),
-});
+Element SettingsView(const SettingsModel& model) {
+    return Column({
+        Text("Settings").fontSize(24),
+        Checkbox("Enable feature", model.enabled)
+            .id("enabled")
+            .command(commands::toggle),
+        Button("Apply")
+            .id("apply")
+            .command(commands::apply)
+            .width(Fill)
+    }).gap(12).padding(24);
+}
 ```
+
+Modifiers lower into the existing typed props, styles, bindings and semantic data, never a resolver of their own. Initially a repeated modifier for the same property takes the last value, and different properties have no implicit order dependence; operations whose order matters, such as transforms and filters, compose in an explicit order. Each value documents its unit, type, range and ownership.
 
 The minimum conceptual coverage is primitive nodes, ordered children, typed props and defaults, state and computed values, event/command bindings, conditional and repeated UI, reusable components, style attachment and stable identity where required. Exact names, fluent syntax, builder representation and binding deduction are open decisions to test against the [Settings consumer](../integrations/settings-app.md).
 
@@ -23,9 +40,11 @@ The minimum conceptual coverage is primitive nodes, ordered children, typed prop
 
 A small public mental model such as `state()`, `computed()` and `bind()` should wrap ordinary [sources, calculations and settled reads](../architecture/reactive-runtime.md). State ownership, equality, batch/publication timing and stale-owner rejection follow that contract. Application data, external execution and edit history remain host-owned.
 
+`If`, `ForEach` and, if needed, `Match` connect to reactive structural change on top of the existing session, state, computed and value types. Lists require explicit stable keys and diagnose duplicates. Ordinary C++ `if` and `for` build a structure once and stay distinct from these reactive declarations. Component context, slots and local state arrive with the use that needs them and never own host state implicitly.
+
 Component authors should define typed props/defaults, children or named slots where needed, local and derived state, commands/events, style and optional async observations through composition. Stable identity, testability and source/inspection visibility are requirements. Graph node classes, owner registration, explicit binding objects, mounting records, cleanup wiring, effect tables and async detachment plumbing belong behind the normal authoring path; lower-level APIs can expose deliberate advanced control.
 
-Conveniences must retain weak lifetime checks and once-only cleanup rather than concealing unsafe captures. Conditional removal, keyed reorder and incompatible replacement use the [UI model's identity rules](../architecture/ui-model.md#state-and-reconciliation). The facade does not grant arbitrary callback execution during traversal or bypass host-controlled publication.
+Conveniences must retain weak lifetime checks and once-only cleanup rather than concealing unsafe captures; closure lifetime, weak handles, owner disposal and the UI-thread rule follow the existing contracts. Conditional removal, keyed reorder and incompatible replacement use the [UI model's identity rules](../architecture/ui-model.md#state-and-reconciliation). The facade does not grant arbitrary callback execution during traversal or bypass host-controlled publication.
 
 ## Proposed widgets and styles
 
@@ -33,10 +52,33 @@ Widgets normally compose ordinary runtime primitives and components. Promote a c
 
 Style objects/classes, theme variables and interaction styles lower into the [shared style model](../architecture/styling.md). Convenient typography, spacing, borders, backgrounds, dimensions and alignment must preserve its validation, cascade and affected-stage rules. A public pressed style maps to the existing active interaction concept; a second widget-specific style resolver is excluded. CSS syntax or compatibility is not required.
 
+Animation uses the existing explicit clock, never implicit system time. A material/fill API lets authors set a Slang shader's [named parameters](../architecture/rendering.md#implemented-shader-parameter-reflection) and editor metadata directly; generated typed shader-parameter code waits until the reflection contract is stable.
+
+## Proposed runtime facade
+
+A thin facade joins the existing lowering, eligibility, style, layout, inspection, paint and publication steps. Illustrative syntax:
+
+```cpp
+ui::Runtime runtime({.text = textService, .resources = resources});
+auto view = runtime.load("ui/main.himo");
+view.bind("enabled", model.enabled);
+view.command("toggle", commands::toggle);
+runtime.mount(view);
+
+while (host.running()) {
+    runtime.update({.events = host.events(),
+                    .viewport = host.viewport(),
+                    .time = host.frameTime()});
+    renderer.submit(runtime.frame());
+}
+```
+
+The facade creates no window or GPU device on its own. Commands run at the host boundary after dispatch, never as external callbacks during a core traversal, and accepting a UI candidate is a separate transaction from the command's external side effects.
+
 ## Verification
 
-Verify application authoring without manual graph/mounting records, typed prop/default rejection, reusable children, command eligibility, coherent derived state, keyed reorder/removal and owner cleanup. Compare accepted semantic, geometry and paint observations with the ordinary full-tree path. Preserve source-located diagnostics and reject invalid candidates before publication under the [testing strategy](../guides/testing.md).
+Verify application authoring without manual graph/mounting records, typed prop/default rejection, reusable children, command eligibility, coherent derived state, keyed reorder/removal/re-add with correct identity and once-only owner cleanup. Compare accepted semantic, geometry and paint observations with the ordinary full-tree path and with the same screen written in [`.himo`](himo-language.md#verification). Preserve source-located diagnostics and reject invalid candidates before publication under the [testing strategy](../guides/testing.md).
 
 ## Promotion criteria
 
-Promote only the facade or widget behavior needed by a named reference-application operation, with its ownership, lowering, input and observable acceptance defined first. Stop when that operation and the affected existing contracts pass. Syntax stabilization, new lifecycle abstractions, language bindings and generalized widget frameworks need separate consumer evidence.
+Promote only the facade or widget behavior needed by a named reference-application operation, with its ownership, lowering, input and observable acceptance defined first. The first operation is writing and running the Settings screen through the facade without touching runtime internals. Stop when that operation and the affected existing contracts pass. Syntax stabilization, new lifecycle abstractions, language bindings and generalized widget frameworks need separate consumer evidence.

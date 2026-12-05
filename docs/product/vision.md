@@ -6,6 +6,8 @@ The developer-facing goal is to make ordinary UI easy without making advanced UI
 
 Visual authoring follows the same goal: attractive ordinary screens and distinctive GPU-native effects should coexist in the same declarative UI. The [Look proposal](../proposals/look.md) explores shape, paint/material, effects and motion, using analytic/SDF techniques and Slang where useful without prescribing one rendering technique for all content.
 
+The authoring direction joins a typed C++ API, declarative [`.himo` sources](../proposals/himo-language.md), Slang for custom paint and [transactional live reload](../proposals/live-reload.md) on the one deterministic runtime: first make ordinary UI easy to write, then make running UI safe to edit, so that people, Path-finder and agents shorten the build, run, observe and fix cycle through the same structure and verification contract.
+
 Real applications guide authoring and widget priorities. A small Settings editor, asset browser, UI inspector or OpenUSD utility can reveal more useful requirements than speculative subsystem expansion. Examples should be copyable starting points, and user documentation should begin with a first application before internal architecture; the [Settings consumer](../integrations/settings-app.md) and [authoring proposal](../proposals/cpp-authoring.md) define those design inputs without claiming usable APIs.
 
 The [use cases](use-cases.md) describe intended consumers; [principles](principles.md) and [non-goals](non-goals.md) constrain product choices. Implementation evidence belongs only to the [support matrix](../reference/support-matrix.md), and active work to the [roadmap](../roadmap/current.md).
