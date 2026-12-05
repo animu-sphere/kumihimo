@@ -184,7 +184,7 @@ void diff_entries(std::size_t pair, const Nodes& before_nodes, const Entries& be
 
 JsonValue::Object paint_fields(const JsonValue& paint) {
     JsonValue::Object result;
-    for (const auto key : {"commands", "glyphs", "time_dependent"}) result[key] = field(paint, key);
+    for (const auto key : {"commands", "glyphs", "time_dependent", "backdrop_blurs"}) result[key] = field(paint, key);
     if (const auto* kinds = std::get_if<JsonValue::Object>(&field(paint, "kinds").value))
         for (const auto& [kind, count] : *kinds) result["kinds." + kind] = count;
     return result;

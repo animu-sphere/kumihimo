@@ -1439,6 +1439,7 @@ ui::Element Palette(const State& state, const CommandSnapshot& commands) {
     }
     return ui::CommandPalette("Command palette", state.palette_query, "palette.search", std::move(items), shown.active,
                               {.node = {.id = "palette"},
+                               .panel = {.style = {.background = Color{.96f, .98f, 1, .78f}, .backdrop_blur = 12.f}},
                                .search = {.classes = {"control"}},
                                .open = state.palette,
                                .detail = std::move(detail)});
@@ -4696,6 +4697,30 @@ void palette_smoke() {
                 app.observed("palette-list").role == SemanticRole::list && rows() == declared &&
                 active() == "item.rename" && app.executions == executions + 1 && !app.state.history.can_undo(),
             "Ctrl+Shift+P must open the palette, focused, listing every declared command");
+    {
+        const auto panel = app.view.box("palette-panel").border_box;
+        auto paint = app.view.paint;
+        std::erase_if(paint.commands,
+                      [](const auto& command) { return std::holds_alternative<DrawGlyphRun>(command); });
+        auto unfiltered = paint;
+        int effects = 0;
+        for (auto& command : unfiltered.commands) {
+            if (auto* layer = std::get_if<PushLayer>(&command); layer && layer->backdrop_blur) {
+                require(layer->backdrop_blur->rect == panel && layer->backdrop_blur->radius == 12,
+                        "The palette must filter the scene beneath its panel");
+                ++effects;
+                layer->backdrop_blur.reset();
+            }
+        }
+        CpuFrameCapture frames;
+        const auto extent = take(capture_extent(app.viewport, 1));
+        const auto filtered = take(frames.capture({0, app.viewport, 1, extent, &paint}));
+        const auto plain = take(frames.capture({0, app.viewport, 1, extent, &unfiltered}));
+        require(
+            effects == 1 && filtered != plain &&
+                std::equal(filtered.pixels.begin(), filtered.pixels.begin() + extent.width * 4u, plain.pixels.begin()),
+            "The palette blur must change the backdrop inside its mask and preserve the menu bar above it");
+    }
     const auto& undo = app.observed("palette-list-item-edit.undo");
     require(!undo.enabled && undo.name == "Undo" && app.observed("palette-list-item-item.rename").enabled &&
                 app.observed("palette-list-item-item.rename").actions ==

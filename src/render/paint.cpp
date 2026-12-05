@@ -124,9 +124,11 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
     std::optional<detail::PaintPresence> presence;
     if (transitions) presence.emplace(*transitions, input, order);
     const auto managed = [&](std::uint32_t index) { return presence && presence->manages(index); };
-    const auto grouped = [&](std::uint32_t index) {
-        return input.styles[boxes[index].node.index].composition == Composition::layer || managed(index);
+    const auto blurs_backdrop = [](const LayoutBox& box, const ResolvedStyle& style) {
+        return box.visible && style.backdrop_blur > 0 && box.border_box.size.width > 0 &&
+               box.border_box.size.height > 0;
     };
+    std::vector<bool> isolated(boxes.size());
     // Opacity composes down tree preorder; emission follows the z_index paint order. A layer node's commands and
     // descendants paint inside its layer relative to it, and the layer composes with the opacity accumulated so far.
     std::vector<float> opacities, composed;
@@ -136,9 +138,10 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
     for (std::uint32_t index = 0; index < boxes.size(); ++index) {
         const auto& box = boxes[index];
         const auto& style = input.styles[box.node.index];
+        isolated[index] = style.composition == Composition::layer || blurs_backdrop(box, style);
         const float inherited = box.parent == no_layout_parent ? 1 : opacities[box.parent];
         composed.push_back(inherited * style.opacity);
-        opacities.push_back(style.composition == Composition::layer ? 1 : composed.back());
+        opacities.push_back(isolated[index] ? 1 : composed.back());
     }
     for (std::size_t i = boxes.size(); i-- > 0;)
         if (boxes[i].parent != no_layout_parent) subtree[boxes[i].parent] += subtree[i];
@@ -160,31 +163,35 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         frame.clip = wanted;
     };
     const auto emit_group = [&](Frame& frame, const std::vector<DrawCommand>& commands, std::optional<Rect> clip,
-                                float opacity, bool explicit_layer) {
-        if (opacity == 0 || commands.empty()) return;
+                                PushLayer layer, bool isolate) {
+        if (layer.opacity == 0 || (commands.empty() && !layer.backdrop_blur)) return;
         switch_clip(frame, clip);
-        const bool layer = explicit_layer || opacity < 1;
-        if (layer) frame.commands.push_back(PushLayer{opacity});
+        const bool grouped = isolate || layer.opacity < 1;
+        if (grouped) frame.commands.push_back(std::move(layer));
         frame.commands.insert(frame.commands.end(), commands.begin(), commands.end());
-        if (layer) frame.commands.push_back(PopLayer{});
+        if (grouped) frame.commands.push_back(PopLayer{});
     };
     // Closes the innermost layer: a layer that painted nothing emits nothing.
     const auto close_layer = [&] {
         auto layer = std::move(frames.back());
         frames.pop_back();
         switch_clip(layer, layer.base);
-        if (layer.commands.empty()) return;
-        auto& parent = frames.back();
         const auto& box = boxes[layer.box];
+        const auto& style = input.styles[box.node.index];
+        std::optional<LayerBackdropBlur> blur;
+        if (blurs_backdrop(box, style))
+            blur = LayerBackdropBlur{box.border_box, style.backdrop_blur, style.corner_radius, box.transform};
+        if (layer.commands.empty() && !blur) return;
+        auto& parent = frames.back();
         if (managed(layer.box)) {
-            const bool explicit_layer = input.styles[box.node.index].composition == Composition::layer;
-            const auto& item = presence->capture(layer.box, box.clip, explicit_layer ? composed[layer.box] : 1,
+            const bool group = isolated[layer.box];
+            const auto& item = presence->capture(layer.box, box.clip, group ? composed[layer.box] : 1, blur,
                                                  std::move(layer.commands));
-            emit_group(parent, *item.commands, item.clip, presence->opacity(item), explicit_layer);
+            emit_group(parent, *item.commands, item.clip, {presence->opacity(item), item.backdrop_blur}, group);
             return;
         }
-        switch_clip(parent, boxes[layer.box].clip);
-        parent.commands.push_back(PushLayer{composed[layer.box]});
+        switch_clip(parent, box.clip);
+        parent.commands.push_back(PushLayer{composed[layer.box], blur});
         for (auto& command : layer.commands) parent.commands.push_back(std::move(command));
         parent.commands.push_back(PopLayer{});
     };
@@ -377,11 +384,14 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
             position += subtree[index] - 1; // Zero opacity hides the whole subtree, including nested layers.
             continue;
         }
-        if (grouped(index)) {
+        if (isolated[index] || managed(index)) {
             if (frames.size() == max_draw_layer_depth + 1) {
+                const auto field = style.composition == Composition::direct && blurs_backdrop(box, style)
+                                       ? "/backdrop_blur"
+                                       : "/composition";
                 diagnostics.push_back({"layer_limit",
                                        Severity::error,
-                                       "/nodes/" + std::to_string(box.node.index) + "/composition",
+                                       "/nodes/" + std::to_string(box.node.index) + field,
                                        "Layer nesting exceeds the limit (8).",
                                        {}});
                 position += subtree[index] - 1;
@@ -406,7 +416,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                 const auto& item = presence->item(exit);
                 auto clip = detail::descendant_clip(box, style.overflow);
                 if (item.clip) clip = clip ? intersect(*clip, *item.clip) : item.clip;
-                emit_group(frame, *item.commands, clip, presence->opacity(item), true);
+                emit_group(frame, *item.commands, clip, {presence->opacity(item), item.backdrop_blur}, true);
             }
     }
     while (frames.size() > 1) close_layer();

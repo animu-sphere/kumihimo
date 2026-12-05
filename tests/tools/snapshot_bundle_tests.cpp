@@ -639,23 +639,36 @@ void layer_summaries() {
     const auto unlayered = kumihimo::build_snapshot_bundle(plain, run(plain, false), options);
     check(bool(unlayered), "A run without layers must build a bundle");
     for (const auto& file : unlayered.value->files)
-        check(!contains(file.bytes, "push_layer"), "Summaries without layers keep their bytes");
+        check(!contains(file.bytes, "push_layer") && !contains(file.bytes, "backdrop_blur"),
+              "Summaries without layers keep their bytes");
     auto input = plain;
     // The last generation shows the reloaded styles.
     for (auto* styles : {&input.styles, &std::get<kumihimo::ReplayReload>(input.steps.back()).styles}) {
         (*styles)[1].composition = kumihimo::Composition::layer;
         (*styles)[1].opacity = .5f;
+        (*styles)[1].backdrop_blur = 4.f;
     }
     const auto played = run(input, false);
     const auto bundle = kumihimo::build_snapshot_bundle(input, played, options);
     check(bool(bundle), "A layered run must build a bundle");
     const auto g = "g" + std::to_string(played.output.generations.size() - 1);
-    check(contains(bundle.value->find(g + "/paint.json")->bytes, "\"push_layer\": 1, \"pop_layer\": 1"),
-          "paint.json must count layers when present");
-    loaded(*bundle.value);
+    const auto paint_path = g + "/paint.json";
+    const auto& summary = bundle.value->find(paint_path)->bytes;
+    check(contains(summary, "\"push_layer\": 1, \"pop_layer\": 1") && contains(summary, "\"backdrop_blurs\": 1"),
+          "paint.json must count layers and their blur requests when present");
+    const auto with_blur = loaded(*bundle.value);
     check(has(problems(edited(*bundle.value, g + "/paint.json", "\"push_layer\": 1", "\"push_layer\": 2")),
               "invalid_member", "/" + g + "/paint.json/kinds"),
           "Layer counts must add up with the other kinds");
+    check(has(problems(edited(*bundle.value, paint_path, "\"backdrop_blurs\": 1", "\"backdrop_blurs\": 2")),
+              "invalid_member", "/" + paint_path + "/backdrop_blurs"),
+          "There cannot be more blur requests than layer pushes");
+    for (auto* styles : {&input.styles, &std::get<kumihimo::ReplayReload>(input.steps.back()).styles})
+        (*styles)[1].backdrop_blur = 0;
+    const auto diff = kumihimo::diff_snapshot_bundles(loaded(built(input, false)), with_blur);
+    check(diff && diff.value->first_difference == "paint" && diff.value->paint.size() == 1 &&
+              diff.value->paint[0].fields.size() == 1 && diff.value->paint[0].fields[0].field == "backdrop_blurs",
+          "Toggling blur on an existing layer is a paint difference");
 }
 
 kumihimo::ReplayRecording with_caption(std::string_view id, std::string caption) {

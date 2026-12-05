@@ -295,6 +295,17 @@ void layers() {
     check(errors.size() == 2 && has(errors, "out_of_range", "/commands/0/opacity") &&
               has(errors, "invalid_number", "/commands/2/opacity"),
           "Layer opacity must be finite and within [0, 1]");
+    const PushLayer blur{1, LayerBackdropBlur{{{0, 0}, {4, 4}}, 64}};
+    check(validate(UiDrawList{{blur, PopLayer{}}}).empty(), "An otherwise empty layer can blur its backdrop");
+    auto invalid_blur = blur;
+    invalid_blur.backdrop_blur->radius = 65;
+    invalid_blur.backdrop_blur->corner_radius = std::nanf("");
+    invalid_blur.backdrop_blur->transform.scale.x = 0;
+    errors = validate(UiDrawList{{invalid_blur, PopLayer{}}});
+    check(errors.size() == 3 && has(errors, "out_of_range", "/commands/0/backdrop_blur/radius") &&
+              has(errors, "invalid_number", "/commands/0/backdrop_blur/corner_radius") &&
+              has(errors, "invalid_transform_scale", "/commands/0/backdrop_blur/transform/scale"),
+          "Malformed backdrop geometry and radius must have located diagnostics");
     errors = validate(UiDrawList{{PopLayer{}, PushLayer{}, PopClip{}, PushClip{}, PopLayer{}}});
     check(has(errors, "unbalanced_stack", "/commands/0") && has(errors, "unbalanced_stack", "/commands/2") &&
               has(errors, "unbalanced_stack", "/commands/4") && has(errors, "unbalanced_stack", "/commands"),

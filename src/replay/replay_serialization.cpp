@@ -267,6 +267,7 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
                 "bottom",
                 "z_index",
                 "composition",
+                "backdrop_blur",
                 "background_gradient",
                 "box_shadow",
                 "outline",
@@ -349,6 +350,8 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
                     std::numeric_limits<std::int32_t>::max(), "a signed 32-bit integer"));
     if (const auto field = o.find("composition"); field != o.end())
         s.composition = choice<Composition>(field->second, path + "/composition", composition_names);
+    if (const auto field = o.find("backdrop_blur"); field != o.end())
+        s.backdrop_blur = real(field->second, path + "/backdrop_blur");
     if (const auto field = o.find("transform"); field != o.end()) {
         const auto at = path + "/transform";
         const auto& t = object(field->second, at, {"translation", "scale"});
@@ -878,6 +881,7 @@ JsonValue style_json(const ResolvedStyle& s) {
         if (const auto& value = inset_field(s, key)) result[std::string(key)] = real_json(*value);
     if (s.z_index != 0) result["z_index"] = number(s.z_index);
     if (s.composition != Composition::direct) result["composition"] = name(s.composition, composition_names);
+    if (s.backdrop_blur != 0) result["backdrop_blur"] = real_json(s.backdrop_blur);
     if (s.transform != BoxTransform{})
         result["transform"] = JsonValue{
             Object{{"translation", point_json(s.transform.translation)}, {"scale", point_json(s.transform.scale)}}};

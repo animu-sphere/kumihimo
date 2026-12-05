@@ -60,10 +60,11 @@ std::vector<Diagnostic> validate(const PaintInput&);
 
 // Owned background/border/glyph commands in tree preorder with siblings ordered by z_index, in root logical
 // coordinates.
-// Ancestor opacity multiplies command alpha, except that a node with Composition::layer wraps its own and its
-// descendants' commands in PushLayer/PopLayer under its recorded clip: they paint relative to it, and the layer
-// composes once with the opacity accumulated through that node. A layer that paints nothing is omitted; zero
-// cumulative opacity omits the whole subtree. More than max_draw_layer_depth nested layers is a `layer_limit` error.
+// Ancestor opacity multiplies command alpha. A node with Composition::layer or visible backdrop blur wraps its
+// own and its descendants' commands in PushLayer/PopLayer under its recorded clip. The commands paint relative
+// to the layer, which composes once with the opacity accumulated through the node. Layers need a backdrop or
+// foreground to emit commands, and zero cumulative opacity omits the subtree. More than max_draw_layer_depth
+// nested layers is a `layer_limit` error.
 // A Box with a bound `external_texture` adds a DrawImage placed in its content box by `external_texture_fit`,
 // above its background and below its inset shadow, border, outline and children, tinted white at its opacity.
 // Hidden boxes suppress only their own commands. Recorded layout clips become PushClip/PopClip

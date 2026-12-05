@@ -29,6 +29,7 @@ struct PresenceItem {
     PresenceFade fade;
     std::optional<Rect> clip;
     float opacity = 1;
+    std::optional<LayerBackdropBlur> backdrop_blur;
     std::shared_ptr<const std::vector<DrawCommand>> commands;
 };
 
@@ -119,10 +120,11 @@ public:
     float opacity(const PresenceItem& item) const { return item.opacity * item.fade.sample(next_.now); }
 
     const PresenceItem& capture(std::uint32_t box, std::optional<Rect> clip, float opacity,
-                                std::vector<DrawCommand> commands) {
+                                std::optional<LayerBackdropBlur> backdrop_blur, std::vector<DrawCommand> commands) {
         auto& item = next_.items[*active_[box]];
         item.clip = clip;
         item.opacity = opacity;
+        item.backdrop_blur = backdrop_blur;
         item.commands = std::make_shared<const std::vector<DrawCommand>>(std::move(commands));
         return item;
     }

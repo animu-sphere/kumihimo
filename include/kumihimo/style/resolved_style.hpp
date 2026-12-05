@@ -41,6 +41,7 @@ enum class Position : std::uint8_t { flow, absolute };
 // multiplied by the node's and its ancestors' opacity. layer: the node and its descendants paint into one isolated
 // offscreen layer that composes once with that cumulative opacity, so overlapping descendants fade as a group.
 enum class Composition : std::uint8_t { direct, layer };
+inline constexpr float max_backdrop_blur_radius = 64;
 
 struct GridTrack {
     enum class Kind : std::uint8_t { automatic, points, fraction };
@@ -122,6 +123,8 @@ struct ResolvedStyle {
 
     // Paint only: layout, hit testing, focus and semantics are unchanged. Not inherited.
     Composition composition = Composition::direct;
+    // Blur radius in logical units. A positive radius gives the visible box a backdrop layer.
+    float backdrop_blur = 0;
 
     // Replaces background when present; not inherited.
     std::optional<Gradient> background_gradient;

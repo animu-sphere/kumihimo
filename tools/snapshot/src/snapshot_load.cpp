@@ -292,7 +292,8 @@ struct Loader {
         if (!value) return;
         const std::string p = "/" + file;
         const auto* o =
-            c.object(&*value, p, {"format", "version", "generation", "commands", "glyphs", "time_dependent", "kinds"});
+            c.object(&*value, p, {"format", "version", "generation", "commands", "glyphs", "time_dependent", "kinds"},
+                     {"backdrop_blurs"});
         c.expect(at(o, "format"), p + "/format", "kumihimo-paint-summary", "tessera-paint-summary");
         c.version(at(o, "version"), p + "/version");
         if (const auto generation = c.integer(at(o, "generation"), p + "/generation");
@@ -313,8 +314,15 @@ struct Loader {
                 complete = complete && count;
                 sum += count.value_or(0);
             }
-            for (const auto kind : {"push_layer", "pop_layer"})
-                if (k->contains(kind)) sum += c.integer(at(k, kind), p + "/kinds/" + kind).value_or(0);
+            const auto pushes = k->contains("push_layer") ? c.integer(at(k, "push_layer"), p + "/kinds/push_layer")
+                                                          : std::optional<std::uint64_t>{0};
+            sum += pushes.value_or(0);
+            if (k->contains("pop_layer")) sum += c.integer(at(k, "pop_layer"), p + "/kinds/pop_layer").value_or(0);
+            if (o->contains("backdrop_blurs"))
+                if (const auto count = c.integer(at(o, "backdrop_blurs"), p + "/backdrop_blurs");
+                    count && pushes && (*count == 0 || *count > *pushes))
+                    c.fail(p + "/backdrop_blurs",
+                           "Expected a positive count no greater than the number of layer pushes.");
             if (complete && commands && sum != *commands)
                 c.fail(p + "/kinds", "Command kinds do not add up to the command count.");
         }

@@ -2482,6 +2482,10 @@ void layer_fixtures(Host& host) {
         check(has(gpu.submit({frame, {32, 32}, 2}, one), "invalid_target", "/target/layers"),
               "Layers without a layer command buffer must reject");
         gpu.set_target({host.commands, host.extent, host.layer_commands});
+        const UiDrawList blurred{{PushLayer{1, LayerBackdropBlur{blue.rect, 4}}, blue, PopLayer{}}};
+        check(has(gpu.submit({frame, {32, 32}, 2}, blurred), "unsupported_command", "/commands/0/backdrop_blur") &&
+                  gpu.submission_stats().layers == 0,
+              "Backdrop reads must reject before recording on this render pass contract");
         UiDrawList many{{backdrop}};
         for (std::size_t i = 0; i <= max_vulkan_layers; ++i)
             many.commands.insert(many.commands.end(), {PushLayer{}, blue, PopLayer{}});
