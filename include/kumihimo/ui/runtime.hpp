@@ -4,6 +4,8 @@
 #include <kumihimo/commands/execution.hpp>
 #include <kumihimo/input/focus.hpp>
 #include <kumihimo/input/pointer.hpp>
+#include <kumihimo/input/scrollbar.hpp>
+#include <kumihimo/input/split_pane.hpp>
 #include <kumihimo/inspection/inspection.hpp>
 #include <kumihimo/layout/layout_box.hpp>
 #include <kumihimo/render/paint.hpp>
@@ -25,14 +27,21 @@ public:
     // with edit_text from the field's presented state; null for other requests, such as a press on the field.
     // Set it on the field's state to accept the edit.
     const TextEditState* edited() const noexcept { return edited_ ? &*edited_ : nullptr; }
+    // The stop a Slider drag or key requested, within the Slider's range; absent for other requests, such as
+    // Activate on the Slider. Set it on the Slider's value to accept it.
+    std::optional<int> value() const noexcept { return value_; }
+    // The first-pane size a SplitPane drag or key requested, within the pane minima; absent for other
+    // requests. Set it on the size the SplitPane is composed from to accept it.
+    std::optional<float> size() const noexcept { return size_; }
     template<class T> void set(const Signal<T>& signal, T value) {
         writes_.push_back({[signal, value] { (void)signal.write(value); },
                            [signal, earlier = signal.read()] { (void)signal.write(earlier); }});
     }
     void on_accept(std::function<void()> work) { accepted_.push_back(std::move(work)); }
-    // Requests the offset of the scroll box with this author ID, such as from a scrollbar. Layout clamps it;
-    // the change fails with runtime_scroll_target when the replacement has no scroll box with that ID. A
-    // change that requests an offset does not reveal focus.
+    // Requests the offset of the scroll box with this author ID. Layout clamps it; the change fails with
+    // runtime_scroll_target when the replacement has no scroll box with that ID. A change that requests an
+    // offset does not reveal focus. A scrollbar drag or key requests its target's offset before its command
+    // runs, so the command accepts it by doing nothing.
     void scroll(std::string author_id, Point offset) { scrolls_[std::move(author_id)] = offset; }
     // Rejects the whole change: nothing staged is written and no accepted work runs. A command reports an
     // error outcome with this diagnostic.
@@ -50,6 +59,8 @@ private:
     std::vector<std::function<void()>> accepted_;
     std::map<std::string, Point> scrolls_;
     std::optional<TextEditState> edited_;
+    std::optional<int> value_;
+    std::optional<float> size_;
     std::optional<Diagnostic> failure_;
     friend class Runtime;
 };
@@ -87,9 +98,19 @@ struct RuntimeOptions {
 struct RuntimeUpdate {
     std::vector<CommandExecution> executions; // Commands that ran, in request order, including failed ones.
     bool replaced = false;                    // Whether a new presentation was accepted.
-    // Whether a focused text field took the KeyDown or TextInput. Route a key it did not take, such as Tab,
-    // Enter in a single-line field or a shortcut, as logical or command input.
+    // Whether a control took the input: a focused text field, Slider, SplitPane handle or scrollbar thumb, or
+    // a captured drag. Route a key nothing took, such as Tab, Enter in a single-line field or a shortcut, as
+    // logical or command input.
     bool consumed = false;
+};
+
+// A scroll box as a scrollbar beside it presents it: the padding-box size its content scrolls in, and its
+// scroll geometry. Compose a Vertical or HorizontalScrollbar from viewport.height or viewport.width and
+// geometry.
+struct ScrollBox {
+    Size viewport;
+    ScrollGeometry geometry;
+    bool operator==(const ScrollBox&) const = default;
 };
 
 // Joins one session, its commands and the full-tree presentation stages for an ordinary application on its
@@ -126,7 +147,10 @@ public:
     // focuses the control it presses. A focus move scrolls its control into view; a wheel moves the scroll
     // boxes under the pointer and leaves focus where it is. KeyDown and TextInput edit the focused text field
     // (TextInput, TextEditor, NumberInput, SearchBox): its command runs with Change::edited(), and a rejected
-    // edit is a failed execution. Other keys, and keys without a focused text field, change nothing.
+    // edit is a failed execution. A primary press on a Slider track, SplitPane handle or scrollbar thumb
+    // captures that pointer until its release or cancellation, and moves request a new value, size or offset
+    // through the control's command; keys on the focused control adjust it the same way. Other keys, and keys
+    // without such a focused control, change nothing.
     Result<RuntimeUpdate> dispatch(const InputEvent&, CommandSource);
     // Activates the control with this author ID through its semantic entry, as assistive technology would.
     Result<RuntimeUpdate> activate(std::string_view author_id, CommandSource = CommandSource::accessibility);
@@ -142,8 +166,13 @@ public:
     // The accepted semantic entry of the element with this author ID; fails if it has none.
     Result<SemanticNode> semantic(std::string_view author_id) const;
     std::optional<std::string> focused() const; // Author ID of the focused control, when it has one.
-    // Accepted scroll geometry of the scroll box with this author ID; absent when there is none.
-    std::optional<ScrollGeometry> scroll(std::string_view author_id) const;
+    // The scroll box with this author ID; absent when there is none. While the runtime composes a
+    // replacement again because a scrollbar did not match its target, this is the box the replacement laid
+    // out, so compose scrollbars from it.
+    std::optional<ScrollBox> scroll(std::string_view author_id) const;
+    // The accepted first-pane size of the SplitPane with this author ID, after layout clamps it to the pane
+    // minima; absent when there is none.
+    std::optional<float> split(std::string_view author_id) const;
     Size viewport() const noexcept { return viewport_; }
 
 private:
@@ -151,8 +180,12 @@ private:
     struct Host;
     using Offsets = std::map<std::string, Point, std::less<>>;
     Result<std::unique_ptr<View>> prepare(Size viewport, const Offsets&, bool reveal);
+    Result<std::unique_ptr<View>> lay_out(Size viewport, const Offsets&, bool reveal);
     Result<RuntimeUpdate> stage(Change&, Size viewport, RuntimeUpdate, bool reveal);
-    Result<RuntimeUpdate> execute(Result<CommandInvocation>, RuntimeUpdate, Change = {});
+    Result<RuntimeUpdate> execute(Result<CommandInvocation>, RuntimeUpdate, Change = {}, bool reveal = true);
+    Result<RuntimeUpdate> request(NodeHandle, RuntimeUpdate, Change, CommandSource, bool reveal = true);
+    std::optional<Result<RuntimeUpdate>> capture(const InputEvent&, CommandSource);
+    std::optional<Result<RuntimeUpdate>> slide(const InputEvent&, CommandSource);
     Result<RuntimeUpdate> edit(const InputEvent&, CommandSource);
     Result<RuntimeUpdate> reveal(RuntimeUpdate);
     void accept(std::unique_ptr<View>);
@@ -168,6 +201,15 @@ private:
     std::unique_ptr<View> accepted_;
     // Requested offsets under the scroll boxes' author IDs; each acceptance stores the clamped ones.
     Offsets offsets_;
+    // The scroll boxes of the candidate laid out last, which scroll() returns while a replacement is composed
+    // again so its scrollbars match it.
+    std::optional<std::map<std::string, ScrollBox, std::less<>>> laid_out_;
+    // The Slider holding a pointer, by author ID and pointer identity, never by tree handle.
+    struct SliderDrag {
+        std::string id;
+        PointerId pointer;
+    };
+    std::optional<SliderDrag> slider_;
     CommandExecutor executor_;
     std::uint64_t generation_ = 0, sequence_ = 0;
 };

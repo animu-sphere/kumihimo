@@ -61,6 +61,10 @@ struct ElementData {
     std::vector<Element> children;
     std::vector<Diagnostic> diagnostics;
     AgainSlot again;
+    // A control whose pointer capture the runtime facade keeps, recorded under the element's author ID.
+    std::optional<SliderControl> slider;
+    std::optional<ScrollbarControl> scrollbar;
+    bool split = false;
 };
 // A collection's controlled selection: one optional key, or a multiselectable set of keys.
 struct ChosenKeys {
@@ -219,6 +223,11 @@ struct Lowerer {
             errors.push_back(std::move(error));
         }
         elements.push_back(&data);
+        if (data.props.id) {
+            if (data.slider) result.sliders[*data.props.id] = *data.slider;
+            if (data.scrollbar) result.scrollbars[*data.props.id] = *data.scrollbar;
+            if (data.split) result.splits.insert(*data.props.id);
+        }
         node.kind = data.kind;
         node.id = data.props.id;
         node.classes = data.props.classes;
@@ -2833,6 +2842,7 @@ Element Slider(std::string label, int value, SliderRange range, std::string acti
     if (!data->props.style.gap) data->props.style.gap = 4.f;
     data->disabled = props.disabled;
     data->action = std::move(action);
+    data->slider = SliderControl{range, value};
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
@@ -3507,6 +3517,7 @@ Element detail::Lowerer::scrollbar(bool horizontal, std::string label, float vie
         Text(std::move(label) + ": " + std::to_string(valid ? offset : 0) + " / " + std::to_string(maximum),
              {.id = id + "-label", .style = {.display = Display::none}, .source = props.node.source}));
     data->children = {Element(std::move(spacer)), Element(std::move(thumb))};
+    data->scrollbar = ScrollbarControl{std::move(props.target), horizontal, viewport, scroll};
     data->props = std::move(props.node);
     auto& style = data->props.style;
     style.direction = horizontal ? FlexDirection::row : FlexDirection::column;
@@ -3611,6 +3622,7 @@ Element detail::Lowerer::split_pane(Element first, Element second, float size, s
              {.id = id + "-handle-label", .style = {.display = Display::none}, .source = props.node.source}));
     data->children = {pane(std::move(first), "-first", true), Element(std::move(handle)),
                       pane(std::move(second), "-second", false)};
+    data->split = true;
     data->props = std::move(props.node);
     data->props.style.direction = direction;
     data->props.style.justify = Justify::start;
