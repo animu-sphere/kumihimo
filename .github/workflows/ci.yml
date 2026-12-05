@@ -47,6 +47,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check documentation
         run: ./scripts/check-docs.ps1
+      - name: Check documentation checker fixtures
+        run: ./scripts/test-check-docs.ps1
       - name: Check release metadata
         run: cmake -P cmake/release.cmake
       - name: Check conservative PR selection

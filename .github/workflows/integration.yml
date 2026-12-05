@@ -137,6 +137,7 @@ jobs:
         if: matrix.suite == 'core'
         run: |
           ./scripts/check-docs.ps1
+          ./scripts/test-check-docs.ps1
           ./scripts/test-select-ci.ps1
           ./scripts/test-check-ci-suites.ps1
           ./scripts/test-summarize-ci-phases.ps1

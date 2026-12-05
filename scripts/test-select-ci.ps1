@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $cases = @(
     @{ Paths = @(); Core = $true; Import = $true },
     @{ Paths = @('docs/roadmap/current.md', 'README.md', 'formats/kumihimo-ui/README.md'); Core = $false; Import = $false },
-    @{ Paths = @('.github/PULL_REQUEST_TEMPLATE.md', '.github/ISSUE_TEMPLATE/bug_report.yml', 'scripts/check-docs.ps1', 'LICENSE', 'docs/images/panel.png'); Core = $false; Import = $false },
+    @{ Paths = @('.github/PULL_REQUEST_TEMPLATE.md', '.github/ISSUE_TEMPLATE/bug_report.yml', 'scripts/check-docs.ps1', 'scripts/test-check-docs.ps1', 'LICENSE', 'docs/images/panel.png'); Core = $false; Import = $false },
     @{ Paths = @('examples/settings-starter/main.cpp', 'docs/README.md'); Core = $true; Import = $false },
     @{ Paths = @('src/ui/document.cpp', 'tests/serialization/document_tests.cpp', 'tests/serialization/fixtures/button.json'); Core = $true; Import = $false },
     @{ Paths = @('src/ui/detail.hpp', 'modules/fonts/shaper.cpp'); Core = $true; Import = $false },
