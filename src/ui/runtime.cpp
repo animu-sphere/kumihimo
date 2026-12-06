@@ -144,8 +144,8 @@ Command binding_command(const std::string& action, const BoundCommand& bound) {
             if (const auto requested = change.value())
                 change.set(state, *requested);
             else if (range)
-                change.set(state, static_cast<int>(std::min<std::int64_t>(
-                                      range->maximum, std::int64_t{state.read()} + range->step)));
+                change.set(state, static_cast<int>(std::min<std::int64_t>(range->maximum,
+                                                                          std::int64_t{state.read()} + range->step)));
         });
     if (const auto* size = std::get_if<Signal<float>>(&bound.state))
         return Command(action, "Set " + name).run([state = *size](Change& change) {

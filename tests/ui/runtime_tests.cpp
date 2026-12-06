@@ -11,8 +11,8 @@ using namespace std::chrono_literals;
 static_assert(!std::is_copy_constructible_v<Runtime>);
 template<class T>
 concept Bindable = requires(Signal<T> state) { authoring::bind(state); };
-static_assert(Bindable<bool> && Bindable<TextEditState> && Bindable<int> && Bindable<float> &&
-                  Bindable<std::string> && !Bindable<double> && !Bindable<std::vector<std::string>>,
+static_assert(Bindable<bool> && Bindable<TextEditState> && Bindable<int> && Bindable<float> && Bindable<std::string> &&
+                  !Bindable<double> && !Bindable<std::vector<std::string>>,
               "Only states a control presents can be bound");
 
 namespace {
@@ -1098,11 +1098,12 @@ void value_bindings() {
     // Composed once: modifiers compose each bound control again with its binding.
     take(app.mount([&] {
         const SliderRange range = coarse.read() ? SliderRange{0, 100, 10} : SliderRange{0, 100, 5};
-        return Column({Slider("Volume", bind(volume), range).id("volume"),
-                       Dropdown("Theme", bind(theme), {{"system", "System"}, {"dark", "Dark"}}, bind(open)).id("theme"),
-                       HorizontalSplitPane(Text("First"), Text("Second"), bind(size),
-                                           {.node = {.style = {.height = Dimension::points(40)}}, .limits = {80, 80, 8}})
-                           .id("panes")})
+        return Column(
+                   {Slider("Volume", bind(volume), range).id("volume"),
+                    Dropdown("Theme", bind(theme), {{"system", "System"}, {"dark", "Dark"}}, bind(open)).id("theme"),
+                    HorizontalSplitPane(Text("First"), Text("Second"), bind(size),
+                                        {.node = {.style = {.height = Dimension::points(40)}}, .limits = {80, 80, 8}})
+                        .id("panes")})
             .id("form");
     }));
     const auto send = [&](auto data, CommandSource source = CommandSource::pointer) {
@@ -1156,7 +1157,8 @@ void value_bindings() {
           "A request without a size must leave the bound size");
 
     // Dropdown: the trigger toggles the open state; an option selects its key, closes and focuses the trigger.
-    check(take(app.activate("theme-trigger")).executions.size() == 1 && open.read() && app.semantic("theme-option-dark"),
+    check(take(app.activate("theme-trigger")).executions.size() == 1 && open.read() &&
+              app.semantic("theme-option-dark"),
           "The trigger must open the bound choices");
     update = take(app.activate("theme-option-dark"));
     check(update.executions.size() == 1 && update.executions[0].invocation.command == "state.theme.dark" &&

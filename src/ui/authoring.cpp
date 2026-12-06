@@ -254,7 +254,7 @@ struct Lowerer {
     std::vector<const ElementData*> elements;
     std::vector<Diagnostic> errors;
     const ReactiveRuntime* presenting = nullptr; // The presentation runtime deferred bound controls read.
-    std::vector<Element> composed;            // Keeps the elements deferred controls composed alive.
+    std::vector<Element> composed;               // Keeps the elements deferred controls composed alive.
 
     // Whether a presence part shows its [empty, not empty] style; an invalid state, which the
     // generated value Text reports, presents as empty.
@@ -2608,11 +2608,10 @@ Element Dropdown(std::string label, Binding<std::string> selected, std::vector<D
             const auto trigger = node.id ? *node.id + "-trigger" : std::string{};
             bindings.push_back({L::action(expanded), BoundCommand{.state = L::state(expanded), .focus = trigger}});
             for (auto& option : shown) {
-                const bool segment =
-                    !option.key.empty() && option.key.front() >= 'a' && option.key.front() <= 'z' &&
-                    std::all_of(option.key.begin(), option.key.end(), [](char c) {
-                        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
-                    });
+                const bool segment = !option.key.empty() && option.key.front() >= 'a' && option.key.front() <= 'z' &&
+                                     std::all_of(option.key.begin(), option.key.end(), [](char c) {
+                                         return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+                                     });
                 if (!option.action.empty())
                     fail("binding_action", "Leave bound Dropdown option '" + option.key +
                                                "' without an action; it requests " + L::action(selected) + "." +
@@ -3882,16 +3881,16 @@ Element HorizontalSplitPane(Element first, Element second, float size, std::stri
 namespace {
 Element bound_split(Element first, Element second, Binding<float> size, SplitPaneProps props, bool horizontal) {
     using L = detail::Lowerer;
-    return L::deferred(std::move(props), [first, second, size, horizontal](const ReactiveRuntime& runtime,
-                                                                           SplitPaneProps p) {
-        std::vector<Diagnostic> errors;
-        const auto current = L::read(size, runtime, errors);
-        const auto node = p.node;
-        if (!current) return L::rejected(std::move(errors), node);
-        auto split = horizontal ? HorizontalSplitPane(first, second, *current, L::action(size), std::move(p))
-                                : VerticalSplitPane(first, second, *current, L::action(size), std::move(p));
-        return L::bound_to(split, {{L::action(size), BoundCommand{.state = L::state(size)}}});
-    });
+    return L::deferred(
+        std::move(props), [first, second, size, horizontal](const ReactiveRuntime& runtime, SplitPaneProps p) {
+            std::vector<Diagnostic> errors;
+            const auto current = L::read(size, runtime, errors);
+            const auto node = p.node;
+            if (!current) return L::rejected(std::move(errors), node);
+            auto split = horizontal ? HorizontalSplitPane(first, second, *current, L::action(size), std::move(p))
+                                    : VerticalSplitPane(first, second, *current, L::action(size), std::move(p));
+            return L::bound_to(split, {{L::action(size), BoundCommand{.state = L::state(size)}}});
+        });
 }
 } // namespace
 Element HorizontalSplitPane(Element first, Element second, Binding<float> size, SplitPaneProps props) {

@@ -223,10 +223,10 @@ int main(int argc, char** argv) {
             // Bound controls request generated commands that stage each change without a hand-written command:
             // state.username edits, state.enabled toggles, state.volume and state.sidebar take the Slider's stop
             // and the handle's size, state.theme_open opens the theme choices and state.theme.<key> chooses one.
-            return Settings(selected.read(), ui::bind(username), ui::bind(enabled), summary, saved, ui::bind(theme),
-                            ui::bind(theme_open), ui::bind(volume), ui::bind(sidebar),
-                            {app.scroll("settings-form").value_or(ui::ScrollBox{}), bar_hovered.read(),
-                             bar_focused.read()});
+            return Settings(
+                selected.read(), ui::bind(username), ui::bind(enabled), summary, saved, ui::bind(theme),
+                ui::bind(theme_open), ui::bind(volume), ui::bind(sidebar),
+                {app.scroll("settings-form").value_or(ui::ScrollBox{}), bar_hovered.read(), bar_focused.read()});
         }));
 
         std::size_t commands = 0;     // Commands run, including failed ones.
