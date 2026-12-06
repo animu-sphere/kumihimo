@@ -2126,6 +2126,8 @@ Element Tabs(std::string label, Binding<std::string> selected, std::vector<TabOp
         });
 }
 
+Element detail::rejected_element(std::vector<Diagnostic> errors) { return Lowerer::rejected(std::move(errors), {}); }
+
 Element Tabs(std::string label, Binding<std::string> selected, std::vector<TabPanel> tabs, CollectionProps props) {
     using L = detail::Lowerer;
     return L::deferred(std::move(props), [label, selected, tabs](const ReactiveRuntime& runtime, CollectionProps p) {
@@ -4191,8 +4193,14 @@ Result<Presentation> Session::lower(const Element& element, const ValidationCont
     auto sources = validate_sources(result.document, result.sources);
     if (!sources.empty()) return {std::nullopt, std::move(sources)};
     auto finish_errors = [&]() -> Result<Presentation> {
+        // A diagnostic that already names its source, such as a .kumihimo view's composition error, keeps it when
+        // the source map places it nowhere.
+        std::vector<std::optional<DiagnosticSource>> own;
+        for (const auto& error : lowering.errors) own.push_back(error.source);
         const auto location_errors = locate_diagnostics(result.document, result.sources, lowering.errors);
         if (!location_errors.empty()) return {std::nullopt, location_errors};
+        for (std::size_t i = 0; i < own.size(); ++i)
+            if (!lowering.errors[i].source) lowering.errors[i].source = std::move(own[i]);
         return {std::nullopt, std::move(lowering.errors)};
     };
     // Bound controls request generated actions that the caller's context need not name.

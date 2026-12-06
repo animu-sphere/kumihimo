@@ -1,6 +1,6 @@
 # `.kumihimo` source language
 
-> Partly implemented: the first slice, a `view` of Column, Row, Text, Button and Checkbox with style properties, bindings and commands whose names the host binds or a runtime resolves to its own, and that presents what the first app's C++ composition presents, is [Implemented `.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views). The rest of this page is proposed: its extended syntax and names are candidates, not a grammar or API contract. Unscheduled work is in the [backlog](../roadmap/backlog.md#unscheduled--authoring-and-tooling), active scope in [current work](../roadmap/current.md).
+> Partly implemented: a `view` and its `component`s, of the Settings starter's widgets with style properties, bindings, commands, `if`, `for` over lists of strings and bounded expressions, whose names the host binds or a runtime resolves to its own, and that presents what the first app's and the Settings starter's C++ compositions present, is [Implemented `.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views). The rest of this page is proposed: its extended syntax and names are candidates, not a grammar or API contract. Unscheduled work is in the [backlog](../roadmap/backlog.md#unscheduled--authoring-and-tooling), active scope in [current work](../roadmap/current.md).
 
 ## Goal
 
@@ -126,7 +126,7 @@ SettingsRow {
 }
 ```
 
-Built-in elements and user components share one invocation shape. Prop types, whether a prop is required and its default, the count and type of children, and slot scope are checked. Writable props, read values and command props have distinct types. Slot content resolves names in the caller's scope, and no implicit two-way binding crosses a component. One default slot comes first; named slots wait for a real need.
+Built-in elements and user components share one invocation shape. Prop types, whether a prop is required and its default, the count and type of children, and slot scope are checked. Components with `string`, `bool` and `number` props, defaults and one default `Slot` are [implemented](../architecture/ui-model.md#implemented-kumihimo-views); the rest of this section is proposed. Writable props, read values and command props have distinct types. Slot content resolves names in the caller's scope, and no implicit two-way binding crosses a component. One default slot comes first; named slots wait for a real need.
 
 ### Imports and name resolution
 
@@ -153,7 +153,7 @@ Column {
 }
 ```
 
-Pure, bounded expressions are admitted step by step, starting with name and field references; arbitrary functions, I/O, unbounded loops and implicit reads of time or randomness are excluded. Conditions and collections join the reactive graph as dependencies.
+`if`/`else if`/`else`, `for` over a list of distinct strings, and expressions joining strings with `+`, comparing with `==` and `!=` and negating with `!` are [implemented](../architecture/ui-model.md#implemented-kumihimo-views); the runtime composes a view again for each replacement rather than tracking each condition's dependencies, and `key`, field references and items other than strings are proposed. Pure, bounded expressions are admitted step by step, starting with name and field references; arbitrary functions, I/O, unbounded loops and implicit reads of time or randomness are excluded. Conditions and collections join the reactive graph as dependencies.
 
 `id` identifies an author's target for observation and operation; `key` is the continuing identity among siblings and within a repetition scope. A runtime target resolves by owner path plus key or ID. The existing author ID uniqueness contract stays: repeated IDs are not allowed, and scoped IDs, if needed, extend the common IR, inspection and replay contracts together. Repeated keys are rejected, and reordering is checked not to move state by index.
 

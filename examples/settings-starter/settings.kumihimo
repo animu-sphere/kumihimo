@@ -1,0 +1,137 @@
+// The Settings form, as main.cpp composes Settings() in C++. The runtime supplies its states, the summary and its
+// commands by name; main.cpp binds `saved`, `sections` and the scrollbar's hover and focus, whose runtime names
+// are not identifiers.
+
+// Field({"Account"}, ...): a caption beside a Column of controls.
+component Field {
+    prop label: string
+    Row {
+        gap: 12
+        Text { text: label }
+        Column { Slot { } }
+    }
+}
+
+view Settings {
+    Column {
+        id: settings
+        classes: "form"
+        Text { text: "Settings" }
+        HorizontalSplitPane {
+            id: "settings-panes"
+            height: 144
+            size: bind(sidebar)
+            label: "Resize sidebar"
+            min_first: 96
+            min_second: 240
+            handle_size: 8
+            ScrollView {
+                id: categories
+                height: 64
+                gap: 12
+                // The selected section's Button is marked with "* ".
+                for section in sections {
+                    if selected == section {
+                        Button {
+                            id: "section-" + section
+                            label: "* " + section
+                            on activate: "settings.section." + section
+                            classes: "control"
+                        }
+                    } else {
+                        Button {
+                            id: "section-" + section
+                            label: section
+                            on activate: "settings.section." + section
+                            classes: "control"
+                        }
+                    }
+                }
+            }
+            Row {
+                ScrollView {
+                    id: "settings-form"
+                    width: 0
+                    height: 144
+                    gap: 12
+                    grow: 1
+                    Text { id: "selected-section" text: "Section " + selected classes: "status" }
+                    if selected == "account" {
+                        Field {
+                            label: "Account"
+                            TextInput { id: username label: "Username" value: bind(username) classes: "control" }
+                        }
+                    } else if selected == "feature" {
+                        Field {
+                            label: "Feature"
+                            Checkbox { id: toggle label: "Enable feature" checked: bind(enabled) classes: "control" }
+                        }
+                    } else {
+                        Field {
+                            label: "About"
+                            Tabs {
+                                id: about
+                                label: "About"
+                                selected: bind(about)
+                                Tab {
+                                    key: help
+                                    label: "Help"
+                                    Text { id: "section-help" text: "Apply saves the whole draft." }
+                                }
+                                Tab {
+                                    key: version
+                                    label: "Version"
+                                    Text { id: "section-version" text: "Settings starter 1.0" }
+                                }
+                            }
+                        }
+                    }
+                    Dropdown {
+                        id: theme
+                        label: "Theme"
+                        selected: bind(theme)
+                        open: bind(theme_open)
+                        classes: "control"
+                        Option { key: system label: "System" }
+                        Option { key: light label: "Light" }
+                        Option { key: dark label: "Dark" }
+                    }
+                    Text { id: summary text: summary classes: "status" }
+                    Row {
+                        gap: 12
+                        Button {
+                            id: apply
+                            label: "Apply"
+                            on activate: settings.apply
+                            classes: "control"
+                            background: rgb(0.6, 0.75, 0.95)
+                        }
+                        Button { id: cancel label: "Cancel" on activate: settings.cancel classes: "control" }
+                    }
+                    Text { id: "save-result" text: saved classes: "status" }
+                    Slider { id: volume label: "Volume" value: bind(volume) min: 0 max: 100 step: 5 classes: "control" }
+                    Slider { id: scale label: "Scale" value: bind(scale) min: 0.75 max: 2 step: 0.25 classes: "control" }
+                    // The ComboBox's list is composed under the view's root after ordinary content.
+                    ComboBox {
+                        id: density
+                        label: "Density"
+                        selected: bind(density)
+                        open: bind(density_open)
+                        classes: "control"
+                        Option { key: compact label: "Compact" }
+                        Option { key: comfortable label: "Comfortable" }
+                        Option { key: spacious label: "Spacious" }
+                    }
+                }
+                VerticalScrollbar {
+                    id: "settings-scrollbar"
+                    label: "Settings scroll"
+                    target: "settings-form"
+                    on activate: settings.scroll
+                    hovered: scrollbar_hovered
+                    focused: scrollbar_focused
+                }
+            }
+        }
+    }
+}

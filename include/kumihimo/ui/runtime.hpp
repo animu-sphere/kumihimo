@@ -162,15 +162,6 @@ struct ImeStep {
     std::size_t caret = 0; // An update's caret: a UTF-8 byte offset at a scalar boundary within its preedit.
 };
 
-// A scroll box as a scrollbar beside it presents it: the padding-box size its content scrolls in, and its
-// scroll geometry. Compose a Vertical or HorizontalScrollbar from viewport.height or viewport.width and
-// geometry.
-struct ScrollBox {
-    Size viewport;
-    ScrollGeometry geometry;
-    bool operator==(const ScrollBox&) const = default;
-};
-
 // Joins one session, its commands and the full-tree presentation stages for an ordinary application on its
 // creating UI thread. Each replacement lowers the composition, applies command eligibility, resolves
 // styles, computes layout, captures inspection and builds paint, then accepts all of them together or
@@ -187,15 +178,21 @@ public:
     Runtime& operator=(const Runtime&) = delete;
 
     // Named UI observations. Handles are weak and expire with the runtime. A loaded view reaches a state a control
-    // can bind and a string computed value by its name.
+    // can bind, a string computed value and a list of strings, state or computed, by its name.
     template<class T> Signal<T> state(std::string name, T initial) {
         auto state = session_.state(name, std::move(initial));
-        if constexpr (BindableState<T>) names_.state(std::move(name), state);
+        if constexpr (BindableState<T>)
+            names_.state(std::move(name), state);
+        else if constexpr (std::is_same_v<T, std::vector<std::string>>)
+            names_.list(std::move(name), state);
         return state;
     }
     template<class Calculate> auto computed(std::string name, Calculate calculate) {
         auto value = session_.computed(name, std::move(calculate));
-        if constexpr (std::is_same_v<decltype(value), Computed<std::string>>) names_.value(std::move(name), value);
+        if constexpr (std::is_same_v<decltype(value), Computed<std::string>>)
+            names_.value(std::move(name), value);
+        else if constexpr (std::is_same_v<decltype(value), Computed<std::vector<std::string>>>)
+            names_.list(std::move(name), value);
         return value;
     }
     // Checks every value a change stages for this state, whoever proposes it: a bound control's generated command,
@@ -247,9 +244,11 @@ public:
     // Validates the commands and accepts the first presentation; mounting twice reports runtime_mounted.
     Result<RuntimeUpdate> mount(Element);
     Result<RuntimeUpdate> mount(std::function<Element()> compose);
-    // Composes a loaded view once and mounts it. A name the view does not bind itself resolves to this runtime's
-    // state or string computed value of that name, or to its registered command with that ID, checked with its type;
-    // composition problems are reported as LoadedView::compose reports them, and nothing is mounted.
+    // Mounts a loaded view, composed again for every replacement so its `if` and `for` follow the states they read.
+    // A name the view does not bind itself resolves to this runtime's state, string computed value or list of that
+    // name, or to its registered command with that ID, checked with its type; a scrollbar reads its target's
+    // geometry from scroll(). Problems composing the first presentation are reported as LoadedView::compose reports
+    // them, and nothing is mounted; a later composition that fails rejects that replacement with its diagnostics.
     Result<RuntimeUpdate> mount(const LoadedView&);
 
     // Logical focus input (FocusNext, FocusPrevious, Navigate, Activate, Cancel), pointer input (move, down,
