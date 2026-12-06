@@ -54,13 +54,15 @@ Join the [C++ authoring API](../proposals/cpp-authoring.md), [`.kumihimo` source
 | C++ API | [Props and modifier rules](../proposals/cpp-authoring.md#proposed-props-and-modifier-rules), [typed binding](../proposals/cpp-authoring.md#proposed-typed-binding) through commands, typed command handles beyond Buttons and scrollbars, IME routing | Settings is written and run without runtime internals |
 | Reactive composition | Identity scopes, `When`, keyed `ForEach`, component context, overlay and modal | Reorder, removal and re-add keep identity and clean up correctly |
 | Reload foundation | Candidate preparation, accept/reject, last known good, state migration | State preservation and continued operation on failure pass over existing JSON/IR |
-| `.kumihimo` MVP | Parser, type checks, lowering, C++ bindings, source map | The same Settings runs with observations equal to C++ |
-| Live loading | File watcher, dependency graph, revisions | Saving keeps state; a mistake shows diagnostics and recovers |
-| Slang integration | [Shape, fill and animation facade](../proposals/cpp-authoring.md#proposed-shape-slang-and-animation-facade), shader reload, resource retirement | GPU paint continues; incompatible shaders are rejected safely |
+| `.kumihimo` base contract | The first app's [base syntax](../proposals/kumihimo-language.md#base-syntax), types, diagnostics and formatter | Grammar, types, diagnostics and C++ parity of the first app are written down; formatting is idempotent |
+| `.kumihimo` Settings parity | The widgets, bindings and commands Settings needs, usable from a view | The same Settings runs from a view with observations and command results equal to C++ |
+| Components, imports and keyed UI | [Components, imports, conditionals and repetition](../proposals/kumihimo-language.md#proposed-extensions) on the reactive composition | A small reuse example; reorder, condition changes and type errors have owner tests |
+| Live loading | Explicit reload of the first app's and Settings' views, then file watching and HMR adapters, dependency graph, revisions | Accepted and rejected edits keep focus and scroll; saving keeps state; a mistake shows diagnostics and recovers |
+| Slang, style and animation | [Shape, fill and animation facade](../proposals/cpp-authoring.md#proposed-shape-slang-and-animation-facade), shader parameter type checks and editing, named styles on the shared cascade, time-driven animation, shader reload, resource retirement | GPU paint continues; incompatible shaders are rejected safely and keep the last good paint |
 | Editing and reproduction | Replay of reloads, Path-finder connection, structured editing | Accepted changes reproduce; conflicting edits are rejected |
-| Extensions | Ahead-of-time compilation, language server, typed code generation, incremental update, Web | Real use shows the need and the measured gain |
+| Extensions | Ahead-of-time compilation, language server, typed code generation, incremental update | Real use shows the need and the measured gain |
 
-The reload foundation can start on the existing IR before the C++ API or reactive composition are done, and Slang integration can proceed alongside the language and live loading once the reload contract exists. Replay events and source maps are designed in from the start. The [authoring priorities](../proposals/cpp-authoring.md#priorities) put the props, binding and identity rules first because every other unit builds on them.
+The units follow dependency order, not a strict sequence. The reload foundation can start on the existing IR before the C++ API or reactive composition are done, the [WASM core spike](#later--webgpu-wasm-and-world-space-ui) can run alongside the language, and Slang integration can proceed alongside the language and live loading once the reload contract exists. Replay events and source maps are designed in from the start. The [authoring priorities](../proposals/cpp-authoring.md#priorities) put the props, binding and identity rules first because every other unit builds on them.
 
 The first reference is the existing [Settings](../integrations/settings-app.md) and [first app](../guides/first-app.md), built in both C++ and `.kumihimo`, extended later to the [Hierarchy / Inspector](../guides/inspector-hierarchy.md) and a Slang HUD. Path-finder operations come from the same loop: source-aware hierarchy/property/style editing, source navigation, actionable reload diagnostics, capture/comparison and a component browser where useful. Preserve accepted state on invalid edits and reproduce observations through ordinary [inspection](../architecture/inspection.md), reload and [replay](../architecture/replay.md).
 
@@ -108,7 +110,18 @@ Adapters share ordinary [semantics](../architecture/semantics.md), [commands](..
 
 ## Later — WebGPU, WASM, and world-space UI
 
-Evaluate Web hosting, WebGPU rendering and browser text/input separately: WASM/JS bridge, semantic DOM/focus, Japanese IME/clipboard, then workers/OffscreenCanvas if needed. Use the common runtime and platform-specific parity fixtures under [Web host](../proposals/web-host.md).
+Evaluate Web hosting, WebGPU rendering and browser text/input separately on the common runtime, with platform-specific parity fixtures under [Web host](../proposals/web-host.md). Units follow dependency, and the first can start alongside the authoring work:
+
+| Unit | Done when |
+| --- | --- |
+| WASM core spike | The first app runs headless in WASM with semantic, layout and paint parity, and its size is measured |
+| Minimal browser WebGPU host | The same first app displays, resizes, takes pointer and keyboard input, toggles its Checkbox and reports semantics |
+| TypeScript facade and Web lifecycle | Typed state and commands, disposal, asynchronous results and batched boundaries are verified |
+| Web editing and accessibility | Japanese IME, focus round trips, clipboard and a screen reader are checked on real browsers |
+| Web shaders, reload and replay | WGSL artifacts, HMR and accepted revisions replay with native/Web comparison |
+| Playground and Path-finder | Editing UI and Slang, preview, diagnostics and snapshots work as one operation |
+
+Workers/OffscreenCanvas and large optimizations follow measurement.
 
 World-space adapters, streamed resources and additional native backends follow consumer requirements.
 
