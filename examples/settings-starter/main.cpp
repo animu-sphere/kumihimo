@@ -43,7 +43,7 @@ struct FieldProps {
     float gap = 12;
 };
 ui::Element Field(FieldProps props, std::vector<ui::Element> children) {
-    return ui::Row({ui::Text(std::move(props.label)), ui::Column(std::move(children))}, {.style = {.gap = props.gap}});
+    return ui::Row({ui::Text(std::move(props.label)), ui::Column(std::move(children))}).gap(props.gap);
 }
 const std::vector<std::string> sections{"account", "feature", "about"};
 constexpr ui::SliderRange volume_range{0, 100, 5};
@@ -58,55 +58,52 @@ struct SettingsCommands {
     ui::CommandHandle apply, cancel, scroll;
     std::map<std::string, ui::CommandHandle> sections;
 };
+// Constructor arguments say what each control means and does; modifiers give it an ID, classes and layout.
 ui::Element Settings(const std::string& selected, ui::Binding<TextEditState> username, ui::Binding<bool> enabled,
                      ui::Value<std::string> summary, ui::Value<std::string> saved, ui::Binding<std::string> theme,
                      ui::Binding<bool> theme_open, ui::Binding<int> volume, ui::Binding<float> sidebar,
                      const ScrollbarView& scrollbar, const SettingsCommands& commands) {
     std::vector<ui::Element> choices;
     for (const auto& id : sections)
-        choices.push_back(ui::Button((selected == id ? "* " : "") + id, commands.sections.at(id),
-                                     {.node = {.id = "section-" + id, .classes = {"control"}}}));
-    std::vector<ui::Element> rows{ui::Text("Section " + selected, {.id = "selected-section", .classes = {"status"}})};
+        choices.push_back(ui::Button((selected == id ? "* " : "") + id, commands.sections.at(id))
+                              .id("section-" + id)
+                              .classes({"control"}));
+    std::vector<ui::Element> rows{ui::Text("Section " + selected).id("selected-section").classes({"status"})};
     if (selected == "account")
-        rows.push_back(Field(
-            {"Account"}, {ui::TextInput("Username", username, {.node = {.id = "username", .classes = {"control"}}})}));
+        rows.push_back(Field({"Account"}, {ui::TextInput("Username", username).id("username").classes({"control"})}));
     else if (selected == "feature")
-        rows.push_back(Field({"Feature"}, {ui::Checkbox("Enable feature", enabled,
-                                                        {.node = {.id = "toggle", .classes = {"control"}}})}));
+        rows.push_back(Field({"Feature"}, {ui::Checkbox("Enable feature", enabled).id("toggle").classes({"control"})}));
     else
-        rows.push_back(Field({"About"}, {ui::Text("Apply saves the whole draft.", {.id = "section-help"})}));
-    rows.push_back(ui::Dropdown("Theme", theme, {{"system", "System"}, {"light", "Light"}, {"dark", "Dark"}},
-                                theme_open, {.node = {.id = "theme", .classes = {"control"}}}));
-    rows.push_back(ui::Text(summary, {.id = "summary", .classes = {"status"}}));
-    rows.push_back(ui::Row(
-        {ui::Button(
-             "Apply", commands.apply,
-             {.node = {.id = "apply", .classes = {"control"}, .style = {.background = Color{0.6f, 0.75f, 0.95f, 1}}}}),
-         ui::Button("Cancel", commands.cancel, {.node = {.id = "cancel", .classes = {"control"}}})},
-        {.style = {.gap = 12.f}}));
-    rows.push_back(ui::Text(saved, {.id = "save-result", .classes = {"status"}}));
-    rows.push_back(ui::Slider("Volume", volume, volume_range, {.node = {.id = "volume", .classes = {"control"}}}));
+        rows.push_back(Field({"About"}, {ui::Text("Apply saves the whole draft.").id("section-help")}));
+    rows.push_back(
+        ui::Dropdown("Theme", theme, {{"system", "System"}, {"light", "Light"}, {"dark", "Dark"}}, theme_open)
+            .id("theme")
+            .classes({"control"}));
+    rows.push_back(ui::Text(summary).id("summary").classes({"status"}));
+    rows.push_back(ui::Row({ui::Button("Apply", commands.apply)
+                                .id("apply")
+                                .classes({"control"})
+                                .background(Color{0.6f, 0.75f, 0.95f, 1}),
+                            ui::Button("Cancel", commands.cancel).id("cancel").classes({"control"})})
+                       .gap(12));
+    rows.push_back(ui::Text(saved).id("save-result").classes({"status"}));
+    rows.push_back(ui::Slider("Volume", volume, volume_range).id("volume").classes({"control"}));
     return ui::Column(
-        {ui::Text("Settings"),
-         ui::HorizontalSplitPane(
-             ui::ScrollView(std::move(choices),
-                            {.id = "categories", .style = {.height = Dimension::points(64), .gap = 12.f}}),
-             ui::Row({ui::ScrollView(std::move(rows), {.id = "settings-form",
-                                                       .style = {.width = Dimension::points(0),
-                                                                 .height = Dimension::points(144),
-                                                                 .gap = 12.f,
-                                                                 .grow = 1.f}}),
-                      ui::VerticalScrollbar("Settings scroll", scrollbar.form.viewport.height, scrollbar.form.geometry,
-                                            commands.scroll,
-                                            {.node = {.id = "settings-scrollbar"},
-                                             .target = "settings-form",
-                                             .hovered = scrollbar.hovered,
-                                             .focused = scrollbar.focused})}),
-             sidebar,
-             {.node = {.id = "settings-panes", .style = {.height = Dimension::points(144)}},
-              .limits = pane_limits,
-              .label = "Resize sidebar"})},
-        {.id = "settings", .classes = {"form"}});
+               {ui::Text("Settings"),
+                ui::HorizontalSplitPane(
+                    ui::ScrollView(std::move(choices)).id("categories").height(64).gap(12),
+                    ui::Row(
+                        {ui::ScrollView(std::move(rows)).id("settings-form").width(0).height(144).gap(12).grow(1),
+                         ui::VerticalScrollbar(
+                             "Settings scroll", scrollbar.form.viewport.height, scrollbar.form.geometry,
+                             commands.scroll,
+                             {.target = "settings-form", .hovered = scrollbar.hovered, .focused = scrollbar.focused})
+                             .id("settings-scrollbar")}),
+                    sidebar, {.limits = pane_limits, .label = "Resize sidebar"})
+                    .id("settings-panes")
+                    .height(144)})
+        .id("settings")
+        .classes({"form"});
 }
 
 // Saved settings are owned values, never UI references.
