@@ -2,17 +2,19 @@
 
 #include <kumihimo/ui/authoring.hpp>
 #include <map>
+#include <memory>
 #include <variant>
 
 namespace kumihimo::authoring {
 
 namespace detail {
 struct ViewLoader;
-}
+struct ViewTree;
+} // namespace detail
 
 // The names a `.kumihimo` view refers to, which the host supplies: values a property reads, states a control binds
 // and commands a control requests. A view reaches nothing else, so every name it uses is checked, with its type,
-// when it is loaded. A later entry under a name replaces an earlier one of the same kind.
+// when it is composed. A later entry under a name replaces an earlier one of the same kind.
 class ViewScope final {
 public:
     // A text a property such as a Text's `text` or a control's `label` reads, such as a computed summary.
@@ -26,9 +28,15 @@ public:
         return *this;
     }
     // A registered command, which `on activate: <command ID>` requests.
-    ViewScope& command(const CommandHandle& command) {
-        commands_.insert_or_assign(command.id(), command);
+    ViewScope& command(const CommandHandle& command) { return this->command(command.id(), command); }
+    // A registered command under a name of the view's own, which `on activate: <name>` requests.
+    ViewScope& command(std::string name, const CommandHandle& command) {
+        commands_.insert_or_assign(std::move(name), command);
         return *this;
+    }
+    // Whether the scope holds anything under this name.
+    bool contains(std::string_view name) const {
+        return values_.contains(name) || states_.contains(name) || commands_.contains(name);
     }
 
 private:
@@ -48,5 +56,40 @@ private:
 // rgba(r, g, b, a) color, or a name from the scope. Problems are reported with the source span: view_syntax,
 // view_kind, view_property, view_value and view_name, and view_size or view_depth past the bounds.
 Result<Element> load_view(std::string_view source, std::string file, const ViewScope& scope);
+
+// A parsed `.kumihimo` view whose names are bound when it is composed, which Runtime::load_view returns. bind(),
+// value() and command() bind the view's names; a name bound here hides anything the fallback scope holds under it,
+// whatever its kind, so the host can bind a view to other states and commands than the runtime's own. Copies share
+// the parsed source and keep their own bindings.
+class LoadedView final {
+public:
+    // Parses the source as load_view does, reporting view_size, view_depth and view_syntax; names are not resolved.
+    static Result<LoadedView> parse(std::string_view source, std::string file);
+
+    const std::string& name() const noexcept; // The name after `view`.
+    const std::string& file() const noexcept;
+    template<BindableState T> LoadedView& bind(std::string name, Signal<T> state) {
+        scope_.state(std::move(name), std::move(state));
+        return *this;
+    }
+    LoadedView& value(std::string name, Value<std::string> value) {
+        scope_.value(std::move(name), std::move(value));
+        return *this;
+    }
+    // `on activate: <name>` requests this command. A name the view does not bind is a command ID the fallback holds.
+    LoadedView& command(std::string name, const CommandHandle& command) {
+        scope_.command(std::move(name), command);
+        return *this;
+    }
+    // Composes the view as load_view does: each name resolves first to what this view binds, then to the
+    // fallback's entry of that name, checked with its type. Reports view_kind, view_property, view_value and
+    // view_name.
+    Result<Element> compose(const ViewScope& fallback = {}) const;
+
+private:
+    explicit LoadedView(std::shared_ptr<const detail::ViewTree> tree) : tree_(std::move(tree)) {}
+    std::shared_ptr<const detail::ViewTree> tree_;
+    ViewScope scope_;
+};
 
 } // namespace kumihimo::authoring

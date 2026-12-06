@@ -25,17 +25,19 @@ Feature disabled
 Feature enabled
 Feature disabled
 2 commands; 480x180 RGBA8 capture in memory (placeholder text, synthetic glyphs; no window)
+first-app.kumihimo presents the same captures
 ```
 
-It supplies logical keyboard/gamepad events itself, inspects accepted semantic text, and captures CPU pixels in memory. It exits with a nonzero code and a diagnostic if an operation fails. It opens no window and writes no image file. Placeholder text metrics and synthetic glyph marks make this a deterministic host example rather than a real-font UI.
+It runs the session once on the C++ composition and once on the same view loaded from `first-app.kumihimo`. It supplies logical keyboard/gamepad events itself, inspects accepted semantic text, and captures CPU pixels in memory. It exits with a nonzero code and a diagnostic if an operation fails. It opens no window and writes no image file. Placeholder text metrics and synthetic glyph marks make this a deterministic host example rather than a real-font UI.
 
 ## Copy into your own project
 
-Copy just `examples/first-app/main.cpp` and `examples/first-app/CMakeLists.txt` together. For a reproducible copy from the repository root:
+Copy just `examples/first-app/main.cpp`, `examples/first-app/first-app.kumihimo` and `examples/first-app/CMakeLists.txt` together. For a reproducible copy from the repository root:
 
 ```powershell
 New-Item -ItemType Directory -Path build-first-app-source -Force | Out-Null
-Copy-Item examples/first-app/main.cpp, examples/first-app/CMakeLists.txt -Destination build-first-app-source
+Copy-Item examples/first-app/main.cpp, examples/first-app/first-app.kumihimo, examples/first-app/CMakeLists.txt `
+    -Destination build-first-app-source
 cmake -S build-first-app-source -B build-first-app -G "Visual Studio 18 2026" -A x64 `
     -DKUMIHIMO_SOURCE_DIR=C:/dev/kumihimo
 cmake --build build-first-app --config Debug --parallel 4 -- /nodeReuse:false
@@ -46,9 +48,9 @@ cmake --build build-first-app --config Release --parallel 4 -- /nodeReuse:false
 ctest --test-dir build-first-app -C Release --output-on-failure --no-tests=error
 ```
 
-Replace `C:/dev/kumihimo` with the absolute path of your checkout. The copy and build directories may live outside it; `main.cpp` has no relative dependency on other example files. The standalone project imports the local source, links only `kumihimo::core`, and receives C++20 and public include/link requirements from that target. Kumihimo's embedded defaults exclude its own tests/examples. The host's `first_app` check belongs to the copied project.
+Replace `C:/dev/kumihimo` with the absolute path of your checkout. The copy and build directories may live outside it; `main.cpp` reads only the view beside it, whose path the copied `CMakeLists.txt` passes in. The standalone project imports the local source, links only `kumihimo::core`, and receives C++20 and public include/link requirements from that target. Kumihimo's embedded defaults exclude its own tests/examples. The host's `first_app` check belongs to the copied project.
 
-The project also accepts `-DKUMIHIMO_IMPORT_MODE=FetchContent` in a separate build directory; it uses the same local checkout without fetching from a network. See [source consumption](development.md#source-consumption-workflow) for both import forms and embedded options. Automatic independent checks copy these same two files and build/run add_subdirectory in the selected configuration; FetchContent verification is manual.
+The project also accepts `-DKUMIHIMO_IMPORT_MODE=FetchContent` in a separate build directory; it uses the same local checkout without fetching from a network. See [source consumption](development.md#source-consumption-workflow) for both import forms and embedded options. Automatic independent checks copy these same three files and build/run add_subdirectory in the selected configuration; FetchContent verification is manual.
 
 ## Migration from Tessera
 

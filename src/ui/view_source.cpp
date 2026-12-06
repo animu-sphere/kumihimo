@@ -44,30 +44,31 @@ struct Failure {
     Diagnostic diagnostic;
 };
 
+Diagnostic view_error(const char* code, const std::string& file, SourceSpan span, std::string message) {
+    return {code,       Severity::error,
+            {},         std::move(message),
+            span.begin, DiagnosticSource{{file, span}, DiagnosticOrigin::value}};
+}
+
 class Parser {
 public:
     Parser(std::string_view source, const std::string& file) : source_(source), file_(file) { advance(); }
 
-    // view <Name> { <element> }
-    Node view() {
+    // view <Name> { <element> }: the view's name and its element.
+    std::pair<std::string, Node> view() {
         const auto keyword = take(Token::name, "Start the source with `view <Name> {`.");
         if (keyword.text != "view") fail(keyword.span, "Start the source with `view <Name> {`.");
-        take(Token::name, "Name the view after `view`.");
+        auto name = take(Token::name, "Name the view after `view`.").text;
         take(Token::open, "Open the view with `{`.");
         auto root = element(take(Token::name, "Write an element kind, such as `Column {`."), 1);
         take(Token::close, "Close the view with `}` after its one element.");
         if (current_.token != Token::end) fail(current_.span, "Write nothing after the view's closing `}`.");
-        return root;
-    }
-    Diagnostic error(const char* code, SourceSpan span, std::string message) const {
-        return {code,       Severity::error,
-                {},         std::move(message),
-                span.begin, DiagnosticSource{{file_, span}, DiagnosticOrigin::value}};
+        return {std::move(name), std::move(root)};
     }
 
 private:
     [[noreturn]] void fail(SourceSpan span, std::string message, const char* code = "view_syntax") const {
-        throw Failure{error(code, span, std::move(message))};
+        throw Failure{view_error(code, file_, span, std::move(message))};
     }
     Lexeme take(Token token, const char* message) {
         if (current_.token != token) fail(current_.span, message);
@@ -289,30 +290,39 @@ private:
 
 } // namespace
 
-// Composes parsed elements with the C++ form functions, reporting every problem it finds.
+// A parsed view: its name, file and element tree.
+struct detail::ViewTree {
+    std::string name, file;
+    Node root;
+};
+
+// Composes parsed elements with the C++ form functions, reporting every problem it finds. A name resolves to what
+// the view binds, else to the fallback's entry of that name.
 struct detail::ViewLoader {
-    const ViewScope& scope;
+    const ViewScope& bound; // What the view binds itself.
+    const ViewScope& fallback;
     const std::string& file;
-    const Parser& parser;
     std::vector<Diagnostic> errors;
 
     void report(const char* code, SourceSpan span, std::string message) {
-        errors.push_back(parser.error(code, span, std::move(message)));
+        errors.push_back(view_error(code, file, span, std::move(message)));
     }
+    // The scope that answers for this name.
+    const ViewScope& scope(std::string_view name) const { return bound.contains(name) ? bound : fallback; }
     // The text a property names: a literal, a scope value or a string state.
     std::optional<Value<std::string>> text(const Property& property) {
         const auto& written = property.value;
         if (written.form == Written::Form::string) return Value<std::string>(written.text);
         if (written.form == Written::Form::name) {
-            if (const auto found = scope.values_.find(written.text); found != scope.values_.end()) return found->second;
-            if (const auto found = scope.states_.find(written.text); found != scope.states_.end()) {
+            const auto& names = scope(written.text);
+            if (const auto found = names.values_.find(written.text); found != names.values_.end()) return found->second;
+            if (const auto found = names.states_.find(written.text); found != names.states_.end())
                 if (const auto* state = std::get_if<Signal<std::string>>(&found->second))
                     return Value<std::string>(*state);
-                report("view_name", written.span,
-                       "'" + written.text + "' is not a text; `" + property.name + "` reads a string value or state.");
-                return std::nullopt;
-            }
-            report("view_name", written.span, "Add '" + written.text + "' to the view's scope.");
+            report("view_name", written.span,
+                   names.contains(written.text)
+                       ? "'" + written.text + "' is not a text; `" + property.name + "` reads a string value or state."
+                       : "Nothing the view reaches is named '" + written.text + "'.");
             return std::nullopt;
         }
         report("view_value", written.span, "Give `" + property.name + "` a string or a name.");
@@ -419,10 +429,11 @@ struct detail::ViewLoader {
                 if (activate && activate->value.form != Written::Form::name)
                     report("view_value", activate->value.span, "Name a command after `on activate:`.");
                 else if (activate) {
-                    const auto found = scope.commands_.find(activate->value.text);
-                    if (found == scope.commands_.end())
+                    const auto& names = scope(activate->value.text);
+                    const auto found = names.commands_.find(activate->value.text);
+                    if (found == names.commands_.end())
                         report("view_name", activate->value.span,
-                               "Add command '" + activate->value.text + "' to the view's scope.");
+                               "No command the view reaches is named '" + activate->value.text + "'.");
                     else
                         command = &found->second;
                 }
@@ -435,16 +446,17 @@ struct detail::ViewLoader {
                 if (checked && checked->value.form != Written::Form::bind)
                     report("view_value", checked->value.span, "Bind `checked` to a state: `bind(<state>)`.");
                 else if (checked) {
-                    const auto found = scope.states_.find(checked->value.text);
+                    const auto& names = scope(checked->value.text);
+                    const auto found = names.states_.find(checked->value.text);
                     const auto* flag =
-                        found == scope.states_.end() ? nullptr : std::get_if<Signal<bool>>(&found->second);
+                        found == names.states_.end() ? nullptr : std::get_if<Signal<bool>>(&found->second);
                     if (flag)
                         state = *flag;
                     else
                         report("view_name", checked->value.span,
-                               found == scope.states_.end()
-                                   ? "Add state '" + checked->value.text + "' to the view's scope."
-                                   : "'" + checked->value.text + "' is not a bool state; `checked` binds one.");
+                               names.contains(checked->value.text)
+                                   ? "'" + checked->value.text + "' is not a bool state; `checked` binds one."
+                                   : "No state the view reaches is named '" + checked->value.text + "'.");
                 }
                 if (value && state) made = Checkbox(std::move(*value), bind(*state), {.node = std::move(props)});
             }
@@ -455,25 +467,33 @@ struct detail::ViewLoader {
     }
 };
 
-Result<Element> load_view(std::string_view source, std::string file, const ViewScope& scope) {
+Result<LoadedView> LoadedView::parse(std::string_view source, std::string file) {
     if (source.size() > max_view_bytes)
-        return {std::nullopt,
-                {{"view_size",
-                  Severity::error,
-                  {},
-                  "Keep a view source within 1 MiB.",
-                  std::nullopt,
-                  DiagnosticSource{{file, {0, 0}}, DiagnosticOrigin::value}}}};
+        return {std::nullopt, {view_error("view_size", file, {0, 0}, "Keep a view source within 1 MiB.")}};
     try {
-        Parser parser(source, file);
-        const auto root = parser.view();
-        detail::ViewLoader loader{scope, file, parser, {}};
-        auto element = loader.element(root);
-        if (!loader.errors.empty()) return {std::nullopt, std::move(loader.errors)};
-        return {std::move(*element), {}};
+        auto [name, root] = Parser(source, file).view();
+        return {LoadedView(std::make_shared<const detail::ViewTree>(
+                    detail::ViewTree{std::move(name), std::move(file), std::move(root)})),
+                {}};
     } catch (const Failure& failure) {
         return {std::nullopt, {failure.diagnostic}};
     }
+}
+
+const std::string& LoadedView::name() const noexcept { return tree_->name; }
+const std::string& LoadedView::file() const noexcept { return tree_->file; }
+
+Result<Element> LoadedView::compose(const ViewScope& fallback) const {
+    detail::ViewLoader loader{scope_, fallback, tree_->file, {}};
+    auto element = loader.element(tree_->root);
+    if (!loader.errors.empty()) return {std::nullopt, std::move(loader.errors)};
+    return {std::move(*element), {}};
+}
+
+Result<Element> load_view(std::string_view source, std::string file, const ViewScope& scope) {
+    auto view = LoadedView::parse(source, std::move(file));
+    if (!view) return {std::nullopt, std::move(view.diagnostics)};
+    return view.value->compose(scope);
 }
 
 } // namespace kumihimo::authoring

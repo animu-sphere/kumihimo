@@ -21,6 +21,8 @@ endif()
 
 add_executable(first_app main.cpp)
 target_link_libraries(first_app PRIVATE kumihimo::core)
+# main.cpp reads the view written beside it.
+target_compile_definitions(first_app PRIVATE FIRST_APP_VIEW="${CMAKE_CURRENT_SOURCE_DIR}/first-app.kumihimo")
 include(CTest)
 if(BUILD_TESTING)
     add_test(NAME first_app COMMAND first_app)

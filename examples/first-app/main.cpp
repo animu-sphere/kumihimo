@@ -1,6 +1,8 @@
 #include <kumihimo/ui/runtime.hpp>
 #include <kumihimo/render/cpu_renderer.hpp>
+#include <fstream>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 
 using namespace kumihimo;
@@ -55,52 +57,80 @@ struct SyntheticGlyphs final : GlyphRasterizer {
         return {std::move(bitmap), {}};
     }
 };
+
+// Runs the scripted session on one runtime, mounting the C++ composition or the loaded view, and returns the
+// captures it checked. Prints the presented summaries to `out` when given.
+std::vector<CapturedImage> run(const ui::LoadedView* view, std::ostream* out) {
+    constexpr Size viewport{480, 180};
+    PlaceholderTextShaper text;
+    // One runtime lifetime; these weak state/derived handles expire with it.
+    ui::Runtime app({.viewport = viewport, .text = &text});
+    const auto enabled = app.state("enabled", false);
+    const auto summary = app.computed("summary", [enabled] {
+        return enabled.read() ? std::string("Feature enabled") : std::string("Feature disabled");
+    });
+    // The bound Checkbox requests the generated command state.enabled, which toggles the state only
+    // through a change the runtime accepts together with the replacement presentation. The view's
+    // `bind(enabled)` and `summary` name the runtime's state and computed value.
+    if (view)
+        take(app.mount(*view));
+    else
+        take(app.mount(FirstApp(ui::bind(enabled), summary)));
+    const auto summary_name = [&] { return take(app.semantic("summary")).name; };
+    const auto print = [&] {
+        if (out) *out << summary_name() << '\n';
+    };
+
+    SyntheticGlyphs raster;
+    GlyphCache cache(raster);
+    CpuFrameCapture frames(&cache);
+    const auto extent = take(capture_extent(viewport, 1));
+    auto capture = [&] { return take(frames.capture({0, viewport, 1, extent, &app.frame(), 0us})); };
+    const auto initial = capture();
+    require(summary_name() == "Feature disabled", "Initial summary differs");
+    print();
+
+    // A native host maps Tab/D-pad and Enter/A to logical input here.
+    // This window-free example supplies those normalized events itself.
+    std::size_t executed = 0;
+    auto input = [&](InputEvent event, CommandSource source) {
+        executed += take(app.dispatch(event, source)).executions.size();
+    };
+    input({1us, FocusNext{}}, CommandSource::keyboard);
+    input({2us, Activate{}}, CommandSource::keyboard);
+    require(enabled.read() && summary_name() == "Feature enabled", "Keyboard toggle differs");
+    const auto changed = capture();
+    require(changed != initial && capture() == changed, "CPU capture differs");
+    print();
+    // Focus is recovered by the Checkbox's author ID in each replacement.
+    input({3us, Activate{}}, CommandSource::gamepad);
+    require(!enabled.read() && executed == 2 && app.focused() == "toggle" && summary_name() == "Feature disabled",
+            "Gamepad toggle or focus recovery differs");
+    require(capture() == initial, "Restored CPU image differs");
+    print();
+    if (out)
+        *out << "2 commands; " << extent.width << 'x' << extent.height
+             << " RGBA8 capture in memory (placeholder text, synthetic glyphs; no window)\n";
+    return {initial, changed};
+}
+
+// The view source beside this file, whose path CMake passes in.
+std::string read_view() {
+    std::ifstream file(FIRST_APP_VIEW, std::ios::binary);
+    require(bool(file), "Cannot read " FIRST_APP_VIEW);
+    std::ostringstream source;
+    source << file.rdbuf();
+    return source.str();
+}
 } // namespace
 
 int main() {
     try {
-        constexpr Size viewport{480, 180};
-        PlaceholderTextShaper text;
-        // One runtime lifetime; these weak state/derived handles expire with it.
-        ui::Runtime app({.viewport = viewport, .text = &text});
-        const auto enabled = app.state("enabled", false);
-        const auto summary = app.computed("summary", [enabled] {
-            return enabled.read() ? std::string("Feature enabled") : std::string("Feature disabled");
-        });
-        // The bound Checkbox requests the generated command state.enabled, which toggles the state only
-        // through a change the runtime accepts together with the replacement presentation.
-        take(app.mount(FirstApp(ui::bind(enabled), summary)));
-        const auto summary_name = [&] { return take(app.semantic("summary")).name; };
-
-        SyntheticGlyphs raster;
-        GlyphCache cache(raster);
-        CpuFrameCapture frames(&cache);
-        const auto extent = take(capture_extent(viewport, 1));
-        auto capture = [&] { return take(frames.capture({0, viewport, 1, extent, &app.frame(), 0us})); };
-        const auto initial = capture();
-        require(summary_name() == "Feature disabled", "Initial summary differs");
-        std::cout << summary_name() << '\n';
-
-        // A native host maps Tab/D-pad and Enter/A to logical input here.
-        // This window-free example supplies those normalized events itself.
-        std::size_t executed = 0;
-        auto input = [&](InputEvent event, CommandSource source) {
-            executed += take(app.dispatch(event, source)).executions.size();
-        };
-        input({1us, FocusNext{}}, CommandSource::keyboard);
-        input({2us, Activate{}}, CommandSource::keyboard);
-        require(enabled.read() && summary_name() == "Feature enabled", "Keyboard toggle differs");
-        const auto changed = capture();
-        require(changed != initial && capture() == changed, "CPU capture differs");
-        std::cout << summary_name() << '\n';
-        // Focus is recovered by the Checkbox's author ID in each replacement.
-        input({3us, Activate{}}, CommandSource::gamepad);
-        require(!enabled.read() && executed == 2 && app.focused() == "toggle" && summary_name() == "Feature disabled",
-                "Gamepad toggle or focus recovery differs");
-        require(capture() == initial, "Restored CPU image differs");
-        std::cout << summary_name() << '\n'
-                  << "2 commands; " << extent.width << 'x' << extent.height
-                  << " RGBA8 capture in memory (placeholder text, synthetic glyphs; no window)\n";
+        const auto composed = run(nullptr, &std::cout);
+        // The same FirstApp written in first-app.kumihimo: loading parses it, and mounting binds its names.
+        const auto view = take(ui::Runtime::load_view(read_view(), "first-app.kumihimo"));
+        require(run(&view, nullptr) == composed, "The view's captures differ from the C++ composition's");
+        std::cout << "first-app.kumihimo presents the same captures\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
