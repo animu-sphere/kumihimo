@@ -17,6 +17,7 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <span>
 #include <memory>
 #include <type_traits>
 
@@ -50,6 +51,10 @@ public:
     // The first-pane size a SplitPane drag or key requested, within the pane minima; absent for other
     // requests. Set it on the size the SplitPane is composed from to accept it.
     std::optional<float> size() const noexcept { return size_; }
+    // The author ID of the control whose input or semantic activation requested this command, such as the
+    // SplitPane handle of several that share one action; empty for node-free requests, host updates and controls
+    // without an author ID.
+    const std::string& control() const noexcept { return control_; }
     // A state with rules from Runtime::validate has them check the value first, in registration order: they can
     // change it or fail the change. A set of the same state inside its own check stages without checking again.
     template<class T> void set(const Signal<T>& signal, T value) {
@@ -78,6 +83,10 @@ public:
     // The change fails with runtime_focus_target
     // when the replacement has no control with that ID that can take focus.
     void focus(std::string author_id) { focus_ = std::move(author_id); }
+    // Scrolls the control with this author ID into view in the replacement without focusing it, such as the
+    // active row of a list whose search box keeps focus; it is revealed after focus is. The change fails with
+    // runtime_reveal_target when the replacement has no element with that ID.
+    void reveal(std::string author_id) { reveal_.push_back(std::move(author_id)); }
     // Resolves the replacement and every later presentation with this sheet or theme, for example when an
     // Appearance command switches the application's look. The runtime keeps its own copy once the replacement
     // is accepted; if a stage rejects it, the runtime keeps the sheet and theme it had.
@@ -99,6 +108,8 @@ private:
     std::vector<std::function<void()>> accepted_;
     std::map<std::string, Point> scrolls_;
     std::optional<std::string> focus_;
+    std::vector<std::string> reveal_;
+    std::string control_;
     std::optional<StyleSheet> sheet_;
     std::optional<Theme> theme_;
     std::optional<TextEditState> edited_;
@@ -119,15 +130,23 @@ public:
     Command& description(std::string);
     Command& category(std::string);
     Command& action(std::string); // Another action name that requests this command.
+    // A typed parameter, in order. Requests are validated against the parameters before the command runs, and
+    // Change::arguments() holds the validated values with their defaults; an object_id parameter accepts only the
+    // IDs Runtime::objects publishes.
+    Command& parameter(CommandParameter);
     // Read after each composition settles; a disabled command disables the controls that request it.
     Command& enabled(Value<bool>);
     Command& checked(Value<bool>);
+    // Why the command is disabled, which discovery reports with it, such as a palette's detail line; read with
+    // enabled().
+    Command& reason(Value<std::string>);
     Command& run(std::function<void(Change&)>);
 
 private:
     CommandDescriptor descriptor_;
     std::vector<std::string> actions_;
     Value<bool> enabled_ = true, checked_ = false;
+    Value<std::string> reason_ = std::string();
     std::function<void(Change&)> run_;
     friend class Runtime;
 };
@@ -135,7 +154,9 @@ private:
 // Borrowed services and the first viewport. The text service outlives the runtime; the sheet and theme outlive
 // it or the accepted change that replaces them.
 // The platform clipboard's plain text, as the host supplies it in UTF-8. A read returns the text or why it could
-// not; a write returns why it could not, or nothing. Neither may call back into the runtime.
+// not; a write returns why it could not, or nothing. Either may run host work that calls the runtime, such as input
+// of its own; the shortcut then edits only while the same field keeps focus with the state it read, and otherwise
+// reports stale_clipboard_target.
 struct RuntimeClipboard {
     std::function<Result<std::string>()> read;
     std::function<std::vector<Diagnostic>(std::string_view)> write;
@@ -148,6 +169,29 @@ struct RuntimeOptions {
     const Theme* theme = nullptr;      // Optional.
     CommandMode mode = CommandMode::production;
     RuntimeClipboard clipboard; // Optional; without it Control+C, X and V in a text field report clipboard_unavailable.
+    // Optional. Adds what the host's own input routing shows to the interaction state that styles resolve for, such
+    // as the rows a drag the host routes could drop on, or a control its capture holds active. It runs for every
+    // presentation the runtime prepares or restyles, with that presentation's tree, after the runtime's own hover,
+    // press and focus; it must not call back into the runtime. A host whose marks change asks for a replacement,
+    // such as with update().
+    std::function<void(const UiTree&, InteractionState&)> marks;
+    // Optional. Prepares the host's resources for a paint list before the runtime accepts it, such as a glyph atlas,
+    // and returns why it cannot; any diagnostic rejects that replacement, restyle or repaint as a failed stage would.
+    // It must not call back into the runtime.
+    std::function<std::vector<Diagnostic>(const UiDrawList&)> prepare;
+};
+
+// The accepted presentation's stages, for a host that routes some input with dispatchers of its own, which the
+// runtime does not route yet, or that paints its own frames from them, such as with eased styles. Valid until the
+// next call that changes the presentation.
+struct RuntimePresentation {
+    const UiTree& tree;
+    std::span<const ResolvedStyle> styles;
+    const LayoutResult& layout;
+    const CommandSnapshot& commands;
+    std::optional<NodeHandle> focused;
+    HitTestInput hit() const { return {&tree, styles, &layout}; }
+    SemanticInput semantic() const { return {&tree, styles, &layout, focused}; }
 };
 
 struct RuntimeUpdate {
@@ -247,6 +291,9 @@ public:
     // does from then on, such as a Slider's range. A registered command or action with that ID rejects the
     // presentation with runtime_binding.
     Result<CommandHandle> command(Command);
+    // The host object IDs that commands' object_id parameters accept, read for every presentation like a command's
+    // state; none are accepted without them. Set before mount: later calls report runtime_mounted.
+    std::vector<Diagnostic> objects(Value<CommandObjectIds>);
     // Parses a `.kumihimo` view, as LoadedView::parse does, for mount(const LoadedView&). The view's names are bound
     // when it is mounted, so states and commands created after loading still resolve.
     static Result<LoadedView> load_view(std::string_view source, std::string file) {
@@ -282,8 +329,9 @@ public:
     // selection is requested through the field's command like a key's, without scrolling, and not while the
     // field has an open composition. A primary press on a Slider track, SplitPane handle or scrollbar thumb
     // captures that pointer until its release or cancellation, and moves request a new value, size or offset
-    // through the control's command; keys on the focused control adjust it the same way. Other keys, and keys
-    // without such a focused control, change nothing. When pointer or focus input changes which interaction
+    // through the control's command; keys on the focused control adjust it the same way. Home and End outside a
+    // text field move focus to the first or last item of a collection or control of a toolbar, as focus input
+    // does. Other keys, and keys without such a focused control, change nothing. When pointer or focus input changes which interaction
     // rules match, the accepted tree is restyled before any command runs; if that fails, the input is rejected
     // and the pointer and focus state stay as they were.
     // Each ComboBox with an ID sees the input first, as ComboBoxDispatcher routes it. Opening or closing its list
@@ -315,7 +363,8 @@ public:
                                  CommandSource source = CommandSource::agent) {
         return invoke(command.id(), std::move(arguments), source);
     }
-    // Stages a change the host makes outside any command, such as data arriving from elsewhere.
+    // Stages a change the host makes outside any command, such as data arriving from elsewhere. A change that
+    // focuses a control reveals it unless it also requests an offset.
     Result<RuntimeUpdate> update(const std::function<void(Change&)>&);
     Result<RuntimeUpdate> resize(Size viewport);
     // Paints the accepted presentation, and every later one, at this finite host time in seconds, for the
@@ -342,6 +391,7 @@ public:
     // The accepted presentation. Valid after a successful mount, until the next accepted replacement.
     const UiDrawList& frame() const;
     const InspectionSnapshot& inspection() const;
+    RuntimePresentation presentation() const;
     // The accepted semantic entry of the element with this author ID; fails if it has none.
     Result<SemanticNode> semantic(std::string_view author_id) const;
     std::optional<std::string> focused() const; // Author ID of the focused control, when it has one.
@@ -380,13 +430,19 @@ private:
     using Offsets = std::map<std::string, Point, std::less<>>;
     template<class T, class U> static Result<T> located(const View&, Result<U>&);
     Result<std::optional<Restyled>> restyle(const View&, const InteractionState&) const;
+    // Marks the dragged Slider and SplitPane handle active, so a drag shows its feedback while it holds still.
+    void hold(const View&, InteractionState&) const;
     Result<bool> show(View&, FocusDispatcher, std::optional<NodeHandle> focused, PointerDispatcher,
                       std::vector<PointerState>) const;
     Result<bool> grab(View&, std::optional<NodeHandle> control) const;
     Result<std::unique_ptr<View>> prepare(Size viewport, const Offsets&, bool reveal,
-                                          const std::optional<std::string>& focus = {});
+                                          const std::optional<std::string>& focus = {},
+                                          std::span<const std::string> reveals = {});
     Result<std::unique_ptr<View>> lay_out(Size viewport, const Offsets&, bool reveal,
-                                          const std::optional<std::string>& focus);
+                                          const std::optional<std::string>& focus,
+                                          std::span<const std::string> reveals);
+    // Nothing, or why RuntimeOptions::prepare cannot prepare this paint.
+    Result<bool> prepared_paint(const UiDrawList&) const;
     Result<RuntimeUpdate> stage(Change&, Size viewport, RuntimeUpdate, bool reveal);
     Result<RuntimeUpdate> execute(Result<CommandInvocation>, RuntimeUpdate, Change = {}, bool reveal = true);
     Result<RuntimeUpdate> request(NodeHandle, RuntimeUpdate, Change, CommandSource, bool reveal = true);
@@ -405,10 +461,13 @@ private:
     Result<RuntimeUpdate> edit(NodeHandle, const TextEditState&, decltype(TextEditRequest::operation), RuntimeUpdate,
                                CommandSource, bool reveal = true);
     // Control+C, X or V in the focused text field.
-    Result<RuntimeUpdate> clip(NodeHandle, const TextEditState&, Key, RuntimeUpdate, CommandSource);
+    Result<RuntimeUpdate> clip(NodeHandle, TextEditState, Key, RuntimeUpdate, CommandSource);
     // A text field's caret placement and drag selection by pointer.
     std::optional<Result<RuntimeUpdate>> place(const InputEvent&, CommandSource);
     Result<RuntimeUpdate> route(const InputEvent&, CommandSource);
+    // Home or End without modifiers while focus is outside a text field, which moves focus to the first or last
+    // item of a collection or control of a toolbar as FocusDispatcher does.
+    bool collection_key(const InputEvent&) const;
     Result<RuntimeUpdate> route_ime(ImeStep, CommandSource);
     // Brings the recording's session to the accepted presentation, adding focus and reload steps; returns the
     // result it is given.
@@ -449,6 +508,7 @@ private:
     double time_ = 0;
     Session session_;
     std::vector<Command> commands_;
+    Value<CommandObjectIds> objects_ = CommandObjectIds{};
     // What a loaded view reaches by name: the bindable states, string computed values and registered commands.
     ViewScope names_;
     detail::StateRuleMap rules_;

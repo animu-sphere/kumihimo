@@ -191,8 +191,16 @@ Command& Command::action(std::string name) {
     if (std::find(actions_.begin(), actions_.end(), name) == actions_.end()) actions_.push_back(std::move(name));
     return *this;
 }
+Command& Command::parameter(CommandParameter parameter) {
+    descriptor_.parameters.push_back(std::move(parameter));
+    return *this;
+}
 Command& Command::enabled(Value<bool> value) {
     enabled_ = std::move(value);
+    return *this;
+}
+Command& Command::reason(Value<std::string> value) {
+    reason_ = std::move(value);
     return *this;
 }
 Command& Command::checked(Value<bool> value) {
@@ -300,11 +308,22 @@ Result<std::optional<Runtime::Restyled>> Runtime::restyle(const View& view, cons
     return {Restyled{std::move(*styles.value), std::move(*layout.value)}, {}};
 }
 
+void Runtime::hold(const View& view, InteractionState& state) const {
+    const auto active = [&](const std::string& id) {
+        if (const auto node = view.tree->find(id)) state.active.push_back(*node);
+    };
+    if (slider_) active(slider_->id);
+    for (const auto& [id, split] : view.splits)
+        if (split.dragging()) active(id + "-handle");
+}
+
 // Pointer or focus state changed within the accepted tree. The view takes it only when its restyled layout,
 // inspection and paint succeed; the result says whether the frame changed.
 Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<NodeHandle> focused,
                            PointerDispatcher pointer, std::vector<PointerState> pointers) const {
     auto state = interaction(pointers, focused);
+    hold(view, state);
+    if (options_.marks) options_.marks(*view.tree, state);
     std::optional<Restyled> restyled;
     if (state != view.state) {
         auto result = restyle(view, state);
@@ -324,6 +343,7 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
     if (restyled) {
         auto built = build_paint_list({view.tree.get(), styles, &layout, options_.text, time_});
         if (!built) return located<bool>(view, built);
+        if (auto prepared = prepared_paint(*built.value); !prepared) return fail<bool>(prepared);
         paint = std::move(*built.value);
     }
     view.focus = std::move(focus);
@@ -371,6 +391,19 @@ Result<CommandHandle> Runtime::command(Command command) {
     names_.command(handle);
     commands_.push_back(std::move(command));
     return {std::move(handle), {}};
+}
+
+std::vector<Diagnostic> Runtime::objects(Value<CommandObjectIds> ids) {
+    if (registry_) return {error("runtime_mounted", "Publish object IDs before mounting the runtime.")};
+    objects_ = std::move(ids);
+    return {};
+}
+
+Result<bool> Runtime::prepared_paint(const UiDrawList& paint) const {
+    if (!options_.prepare) return {true, {}};
+    auto diagnostics = options_.prepare(paint);
+    if (diagnostics.empty()) return {true, {}};
+    return {std::nullopt, std::move(diagnostics)};
 }
 
 Result<CommandRegistry> Runtime::registry(const std::vector<Command>& commands, ValidationContext& actions) {
@@ -459,7 +492,8 @@ void Runtime::accept(std::unique_ptr<View> view) {
 
 // One composition laid out: lowering, eligibility, tree, styles and layout, with focus recovered and revealed.
 Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Offsets& offsets, bool reveal,
-                                                        const std::optional<std::string>& focus_request) {
+                                                        const std::optional<std::string>& focus_request,
+                                                        std::span<const std::string> reveals) {
     using R = std::unique_ptr<View>;
     auto authored = session_.lower(compose_(), actions_);
     if (!authored) return fail<R>(authored);
@@ -488,11 +522,14 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     // States are read after lowering, which settles the graph that the commands' values read.
     CommandStates states;
     for (const auto* list : {&commands_, &bound})
-        for (const auto& command : *list)
-            states[command.descriptor_.id] = {.enabled = command.enabled_.snapshot(session_.runtime_),
-                                              .checked = command.checked_.snapshot(session_.runtime_)};
-    auto commands =
-        CommandSnapshot::publish(grown ? *grown : *registry_, ++generation_, options_.mode, std::move(states));
+        for (const auto& command : *list) {
+            auto& state = states[command.descriptor_.id];
+            state = {.enabled = command.enabled_.snapshot(session_.runtime_),
+                     .checked = command.checked_.snapshot(session_.runtime_)};
+            if (!state.enabled) state.disabled_reason = command.reason_.snapshot(session_.runtime_);
+        }
+    auto commands = CommandSnapshot::publish(grown ? *grown : *registry_, ++generation_, options_.mode,
+                                             std::move(states), objects_.snapshot(session_.runtime_));
     if (!commands) return fail<R>(commands);
     const auto reject = [&](auto& result) {
         return Result<R>{std::nullopt,
@@ -568,6 +605,24 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
             view->layout = std::move(*layout.value);
         }
     }
+    // Controls the change asks to see, after focus, each laid out again in the boxes that keep their offsets.
+    for (const auto& id : reveals) {
+        const auto node = view->tree->find(id);
+        if (!node) return fail<R>(error("runtime_reveal_target", "'" + id + "' names no element in the replacement."));
+        auto updates = scroll_into_view(view->hit(), *node);
+        if (!updates) return reject(updates);
+        bool moved = false;
+        for (const auto& update : *updates.value)
+            if (const auto& container = view->tree->get(update.container)->id) {
+                requested[update.container.index] = update.offset;
+                view->requested[*container] = update.offset;
+                moved = true;
+            }
+        if (!moved) continue;
+        layout = compute_layout({view->tree.get(), view->styles, viewport, options_.text, requested});
+        if (!layout) return reject(layout);
+        view->layout = std::move(*layout.value);
+    }
     view->sources = std::move(authored.value->sources);
     view->edits = std::move(authored.value->edits);
     view->sliders = std::move(authored.value->sliders);
@@ -589,7 +644,8 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
 }
 
 Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Offsets& offsets, bool reveal,
-                                                        const std::optional<std::string>& focus) {
+                                                        const std::optional<std::string>& focus,
+                                                        std::span<const std::string> reveals) {
     using R = std::unique_ptr<View>;
     auto requested = offsets;
     // A scrollbar is composed from a scroll box that the same candidate lays out, so a replacement whose
@@ -600,7 +656,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
     } composing{laid_out_};
     std::unique_ptr<View> view;
     for (int composition = 1;; ++composition) {
-        auto candidate = lay_out(viewport, requested, reveal, focus);
+        auto candidate = lay_out(viewport, requested, reveal, focus, reveals);
         if (!candidate) return candidate;
         view = std::move(*candidate.value);
         std::map<std::string, ScrollBox, std::less<>> boxes;
@@ -630,6 +686,8 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
         if (auto refreshed = scrollbar.refresh(view->hit()); !refreshed) return located<R>(*view, refreshed);
     // Focus and pointers were recovered against the candidate's layout; their interaction rules apply now.
     view->state = interaction(view->pointers, view->focused);
+    hold(*view, view->state);
+    if (options_.marks) options_.marks(*view->tree, view->state);
     auto restyled = restyle(*view, view->state);
     if (!restyled) return located<R>(*view, restyled);
     if (*restyled.value) {
@@ -641,6 +699,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
     view->inspection = std::move(*inspection.value);
     auto paint = build_paint_list({view->tree.get(), view->styles, &view->layout, options_.text, time_});
     if (!paint) return located<R>(*view, paint);
+    if (auto prepared = prepared_paint(*paint.value); !prepared) return fail<R>(prepared);
     view->paint = std::move(*paint.value);
     return {std::move(view), {}};
 }
@@ -669,7 +728,7 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
     if (theme) theme_ = theme.get();
     auto requested = offsets_;
     for (const auto& [id, offset] : change.scrolls_) requested[id] = offset;
-    auto view = prepare(viewport, requested, reveal && change.scrolls_.empty(), change.focus_);
+    auto view = prepare(viewport, requested, reveal && change.scrolls_.empty(), change.focus_, change.reveal_);
     for (const auto& [id, offset] : change.scrolls_)
         if (view && !(*view.value)->scroll_box(id))
             view = fail<std::unique_ptr<View>>(
@@ -698,6 +757,8 @@ Result<RuntimeUpdate> Runtime::execute(Result<CommandInvocation> invocation, Run
                                        bool reveal) {
     if (!invocation) return fail<RuntimeUpdate>(invocation);
     change.rules_ = &rules_;
+    if (const auto& owner = invocation.value->record().owner)
+        if (const auto* node = accepted_->tree->get(owner->target); node && node->id) change.control_ = *node->id;
     Host host(commands_, change);
     const auto current = accepted_->semantic();
     auto execution = executor_.execute(accepted_->commands, *invocation.value, host, &current);
@@ -821,22 +882,30 @@ std::optional<Result<RuntimeUpdate>> Runtime::slide(const InputEvent& event, Com
         const double logical = double(position.x - bounds.origin.x) * width / bounds.size.width;
         return slider_value_at(view.sliders.at(id).range, (logical - 4) / (width - 8));
     };
+    // Ending the drag restyles the Slider without its active feedback.
+    const auto release = [&]() -> Result<bool> {
+        slider_.reset();
+        auto shown = show(view, view.focus, view.focused, view.pointer, view.pointers);
+        if (shown) taken.replaced = *shown.value;
+        return shown;
+    };
     if (slider_) {
         const auto id = slider_->id;
         if (const auto* cancel = std::get_if<PointerCancel>(&event.data);
             cancel && cancel->pointer == slider_->pointer) {
-            slider_.reset(); // The last accepted value stays.
+            // The last accepted value stays.
+            if (auto released = release(); !released) return fail<RuntimeUpdate>(released);
             return Result<RuntimeUpdate>{std::move(taken), {}};
         }
         if (const auto* move = std::get_if<PointerMove>(&event.data); move && move->pointer == slider_->pointer)
             return request_value(id, value_at(id, move->position), true);
         if (const auto* up = std::get_if<PointerUp>(&event.data);
             up && up->pointer == slider_->pointer && up->button == PointerButton::primary) {
-            slider_.reset();
+            if (auto released = release(); !released) return fail<RuntimeUpdate>(released);
             return request_value(id, value_at(id, up->position), true);
         }
         if (!pointer_input(event) && !std::holds_alternative<Scroll>(event.data)) {
-            slider_.reset();
+            if (auto released = release(); !released) return fail<RuntimeUpdate>(released);
             if (escape(event)) return Result<RuntimeUpdate>{std::move(taken), {}};
         }
     }
@@ -849,12 +918,16 @@ std::optional<Result<RuntimeUpdate>> Runtime::slide(const InputEvent& event, Com
         for (const auto& [id, control] : view.sliders) {
             const auto part = view.tree->get(*hit.value->target)->id;
             if (!part || (*part != id + "-track" && *part != id + "-fill" && *part != id + "-thumb")) continue;
+            // The drag holds the Slider before it is restyled, so its press already shows it active.
+            slider_ = SliderDrag{id, down->pointer};
             auto grabbed = grab(view, view.tree->find(id));
-            if (!grabbed) return fail<RuntimeUpdate>(grabbed);
+            if (!grabbed) {
+                slider_.reset();
+                return fail<RuntimeUpdate>(grabbed);
+            }
             taken.replaced = *grabbed.value;
             view.end_captures();
             text_pointer_.reset();
-            slider_ = SliderDrag{id, down->pointer};
             return request_value(id, value_at(id, down->position), true);
         }
         return std::nullopt;
@@ -952,7 +1025,7 @@ Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource sour
         shown = show(*accepted_, std::move(focus), focused, std::move(dispatcher), std::move(result.value->pointers));
     } else if (std::holds_alternative<FocusNext>(event.data) || std::holds_alternative<FocusPrevious>(event.data) ||
                std::holds_alternative<Navigate>(event.data) || std::holds_alternative<Activate>(event.data) ||
-               std::holds_alternative<Cancel>(event.data)) {
+               std::holds_alternative<Cancel>(event.data) || collection_key(event)) {
         auto focus = accepted_->focus;
         auto result = focus.dispatch(accepted_->hit(), event);
         if (!result) return fail<RuntimeUpdate>(result);
@@ -978,6 +1051,14 @@ Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource sour
     update.replaced = replaced || *shown.value;
     if (focus_moved && !replaced) return reveal(std::move(update));
     return {std::move(update), {}};
+}
+
+bool Runtime::collection_key(const InputEvent& event) const {
+    const auto* key = std::get_if<KeyDown>(&event.data);
+    if (!key || (key->key != Key::home && key->key != Key::end) || key->modifiers != Modifiers{}) return false;
+    const auto& focused = accepted_->focused;
+    const auto& id = focused ? accepted_->tree->get(*focused)->id : std::nullopt;
+    return !id || !accepted_->edits.contains(*id);
 }
 
 // Every ComboBox list sees the input first. Opening or closing one requests its trigger's command, which toggles the
@@ -1051,16 +1132,28 @@ Result<RuntimeUpdate> Runtime::edit(NodeHandle field, const TextEditState& state
 }
 
 // Copy and cut write the selection to the host's clipboard; cut and paste edit through the field's command.
-Result<RuntimeUpdate> Runtime::clip(NodeHandle field, const TextEditState& state, Key key, RuntimeUpdate update,
+// The host's service may run input or commands of its own; the edit then applies only while the same field still
+// holds focus with the state the shortcut read.
+Result<RuntimeUpdate> Runtime::clip(NodeHandle field, TextEditState state, Key key, RuntimeUpdate update,
                                     CommandSource source) {
     update.consumed = true;
     if (!accepted_->enabled(field)) return {std::move(update), {}};
+    const auto id = *accepted_->tree->get(field)->id;
+    const auto target = [&]() -> std::optional<NodeHandle> {
+        const auto node = accepted_->tree->find(id);
+        const auto current = accepted_->edits.find(id);
+        if (!node || accepted_->focused != node || current == accepted_->edits.end() || current->second != state ||
+            !accepted_->enabled(*node))
+            return std::nullopt;
+        return node;
+    };
     const auto& clipboard = options_.clipboard;
     const auto report = [&](std::vector<Diagnostic> diagnostics) -> Result<RuntimeUpdate> {
         for (auto& diagnostic : diagnostics) update.diagnostics.push_back(std::move(diagnostic));
         return {std::move(update), {}};
     };
     const auto unavailable = [&](const char* message) { return report({error("clipboard_unavailable", message)}); };
+    constexpr auto stale = "The text field or its text changed while the clipboard service ran.";
     if (key != Key::v) {
         const auto begin = std::min(state.anchor, state.caret), end = std::max(state.anchor, state.caret);
         if (begin == end) return {std::move(update), {}};
@@ -1068,7 +1161,9 @@ Result<RuntimeUpdate> Runtime::clip(NodeHandle field, const TextEditState& state
         if (auto written = clipboard.write(std::string_view(state.text).substr(begin, end - begin)); !written.empty())
             return report(std::move(written));
         if (key == Key::c) return {std::move(update), {}};
-        return edit(field, state, TextEditErase{TextErase::forward}, std::move(update), source);
+        const auto current = target();
+        if (!current) return report({error("stale_clipboard_target", stale)});
+        return edit(*current, state, TextEditErase{TextErase::forward}, std::move(update), source);
     }
     if (!clipboard.read) return unavailable("Supply RuntimeOptions::clipboard to paste text.");
     auto text = clipboard.read();
@@ -1076,6 +1171,8 @@ Result<RuntimeUpdate> Runtime::clip(NodeHandle field, const TextEditState& state
     if (text.value->find('\0') != std::string::npos)
         return report({error("clipboard_nul", "Clipboard text contains an embedded NUL.")});
     if (text.value->empty()) return {std::move(update), {}};
+    const auto current = target();
+    if (!current) return report({error("stale_clipboard_target", stale)});
     // A multiple-line field takes LF only: platform CRLF and lone CR line breaks become LF.
     if (state.lines == TextLines::multiple) {
         std::string lines;
@@ -1086,7 +1183,7 @@ Result<RuntimeUpdate> Runtime::clip(NodeHandle field, const TextEditState& state
         }
         *text.value = std::move(lines);
     }
-    return edit(field, state, TextEditInsert{std::move(*text.value)}, std::move(update), source);
+    return edit(*current, state, TextEditInsert{std::move(*text.value)}, std::move(update), source);
 }
 
 // A primary press on a text field focuses it and places the caret; moves of that pointer extend the selection.
@@ -1244,7 +1341,8 @@ Result<RuntimeUpdate> Runtime::update(const std::function<void(Change&)>& work) 
     change.rules_ = &rules_;
     work(change);
     if (change.failure_) return fail<RuntimeUpdate>(*change.failure_);
-    return recorded(settle(stage(change, viewport_, {}, false), CommandSource::agent));
+    const bool focuses = change.focus_.has_value();
+    return recorded(settle(stage(change, viewport_, {}, focuses), CommandSource::agent));
 }
 
 Result<RuntimeUpdate> Runtime::resize(Size viewport) {
@@ -1266,6 +1364,8 @@ Result<RuntimeUpdate> Runtime::advance(double time) {
     // Time moves paint only: styles, layout, focus and pointer state stay as accepted.
     auto paint = build_paint_list({accepted_->tree.get(), accepted_->styles, &accepted_->layout, options_.text, time});
     if (!paint) return located<RuntimeUpdate>(*accepted_, paint);
+    if (*paint.value != accepted_->paint)
+        if (auto prepared = prepared_paint(*paint.value); !prepared) return fail<RuntimeUpdate>(prepared);
     time_ = time;
     RuntimeUpdate update;
     update.replaced = *paint.value != accepted_->paint;
@@ -1378,6 +1478,9 @@ Result<RuntimeUpdate> Runtime::recorded(Result<RuntimeUpdate> result) {
 
 const UiDrawList& Runtime::frame() const { return accepted_->paint; }
 const InspectionSnapshot& Runtime::inspection() const { return accepted_->inspection; }
+RuntimePresentation Runtime::presentation() const {
+    return {*accepted_->tree, accepted_->styles, accepted_->layout, accepted_->commands, accepted_->focused};
+}
 
 Result<SemanticNode> Runtime::semantic(std::string_view author_id) const {
     if (!accepted_) return fail<SemanticNode>(error("runtime_unmounted", "Mount the runtime first."));

@@ -373,12 +373,15 @@ void clipboard() {
     std::string board;
     int writes = 0;
     std::optional<Diagnostic> broken;
+    std::function<void()> during; // Host work the service runs, such as input of its own.
     RuntimeClipboard service{[&]() -> Result<std::string> {
+                                 if (during) during();
                                  if (broken) return {std::nullopt, {*broken}};
                                  return {board, {}};
                              },
                              [&](std::string_view copied) {
                                  ++writes;
+                                 if (during) during();
                                  if (broken) return std::vector<Diagnostic>{*broken};
                                  board = copied;
                                  return std::vector<Diagnostic>{};
@@ -444,6 +447,26 @@ void clipboard() {
     board = "one\r\ntwo\rthree";
     (void)shortcut(Key::v);
     check(notes.read().text == "one\ntwo\nthree", "Paste must turn CRLF and CR into LF in a multiple-line field");
+
+    // A service that moves focus or changes the field leaves the shortcut without an edit.
+    during = [&] { (void)app.update([](Change& change) { change.focus("field"); }); };
+    board = "late";
+    update = shortcut(Key::v);
+    check(has(update.diagnostics, "stale_clipboard_target", "") && update.executions.empty() &&
+              notes.read().text == "one\ntwo\nthree" && app.focused() == "field",
+          "Paste must not edit a field that lost focus during the read");
+    during = {};
+    (void)send(FocusNext{});
+    (void)send(KeyDown{Key::a, {.control = true}});
+    during = [&] {
+        (void)app.update(
+            [&](Change& change) { change.set(notes, take(make_text_edit_state(2, "new", TextLines::multiple))); });
+    };
+    update = shortcut(Key::x);
+    check(has(update.diagnostics, "stale_clipboard_target", "") && board == "one\ntwo\nthree" &&
+              notes.read().text == "new",
+          "Cut must not erase text that changed during the write");
+    during = {};
 
     // Without a clipboard the keys are taken and reported.
     Runtime bare({.viewport = viewport, .text = &text});
@@ -1972,6 +1995,131 @@ void replay_recording() {
           "A semantic activation must be recorded as a semantic action step");
     check(take(load_replay(take(save_replay(recorded)))) == recorded, "The recording must save and load unchanged");
 }
+// A host that routes some input with dispatchers of its own observes the accepted presentation, marks its own
+// interaction state, prepares paint resources, publishes the object IDs its typed commands take and asks for
+// reveals; the runtime marks the control a drag holds and tells a command which control requested it.
+void host_integration() {
+    PlaceholderTextShaper text;
+    std::vector<std::string> active;
+    bool target = false, refuse = false;
+    int prepared = 0;
+    constexpr Color dropping{0, 1, 0, 1};
+    StyleSheet sheet;
+    sheet.rules = {{StyleSelector::of_id("item-0", {.drop_target = true}), {.border_color = dropping}}};
+    Runtime app({.viewport = {320, 240},
+                 .text = &text,
+                 .sheet = &sheet,
+                 .marks =
+                     [&](const UiTree& tree, InteractionState& state) {
+                         active.clear();
+                         for (const auto node : state.active) active.push_back(tree.get(node)->id.value_or(""));
+                         if (const auto item = tree.find("item-0"); target && item) state.drop_targets.push_back(*item);
+                     },
+                 .prepare = [&](const UiDrawList&) -> std::vector<Diagnostic> {
+                     ++prepared;
+                     if (refuse) return {{"host_paint", Severity::error, "/paint", "No room for this paint."}};
+                     return {};
+                 }});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto volume = app.state("volume", 50);
+    const auto saved = app.state("saved", true);
+    const auto ids = app.state("ids", CommandObjectIds{"a", "b"});
+    std::string control, moved;
+    (void)app.command(Command("app.add", "Add").action("add").run([&](Change& change) { control = change.control(); }));
+    (void)app.command(Command("app.save", "Save")
+                          .enabled(app.computed("unsaved", [&] { return !saved.read(); }))
+                          .reason(app.computed("save_reason", [&] {
+                              return saved.read() ? std::string("Nothing to save.") : std::string();
+                          })));
+    (void)app.command(
+        Command("app.move", "Move")
+            .parameter({.name = "item", .type = CommandParameterType::object_id})
+            .run([&](Change& change) { moved = std::get<CommandObjectId>(change.arguments().at("item")).value; }));
+    (void)app.command(Command("app.volume", "Volume").action("volume").run([&](Change& change) {
+        if (change.value()) change.set(volume, *change.value());
+    }));
+    check(app.objects(app.computed("objects", [&] { return ids.read(); })).empty(), "Publishing object IDs differs");
+    take(app.mount([&] {
+        std::vector<Element> items;
+        for (int i = 0; i < 6; ++i)
+            items.push_back(Button("Item " + std::to_string(i), "add").id("item-" + std::to_string(i)));
+        return Column({Slider("Volume", volume.read(), {0, 100, 5}, "volume").id("volume"),
+                       ScrollView(std::move(items)).id("list").height(60.f).gap(8)})
+            .id("root");
+    }));
+    check(prepared == 1, "The first presentation's paint must be prepared");
+
+    // The presentation exposes the stages a host dispatcher reads.
+    const auto shown = app.presentation();
+    check(shown.tree.find("item-0") && !shown.focused && shown.styles.size() == shown.tree.size() &&
+              shown.layout.boxes.size() == shown.tree.size() && shown.commands.lookup("app.add"),
+          "The presentation must expose the accepted stages");
+    const auto save = take(shown.commands.lookup("app.save"));
+    check(!save.state.enabled && save.state.disabled_reason == "Nothing to save.",
+          "A disabled command must publish its reason");
+    (void)take(app.update([&](Change& change) { change.set(saved, false); }));
+    check(take(app.presentation().commands.lookup("app.save")).state.enabled, "An enabled command has no reason");
+
+    // Typed commands take the published object IDs only.
+    check(take(app.invoke("app.move", {{"item", CommandObjectId{"b"}}})).executions.size() == 1 && moved == "b",
+          "A published object ID must be accepted");
+    check(!app.invoke("app.move", {{"item", CommandObjectId{"c"}}}) && moved == "b",
+          "An unpublished object ID must be rejected");
+    (void)take(app.update([&](Change& change) { change.set(ids, CommandObjectIds{"c"}); }));
+    check(take(app.invoke("app.move", {{"item", CommandObjectId{"c"}}})).executions.size() == 1 && moved == "c",
+          "Object IDs must follow the state they are computed from");
+
+    // A command learns which control requested it; a node-free request names none.
+    (void)take(app.activate("item-2"));
+    check(control == "item-2", "Activation must name the requesting control");
+    (void)take(app.invoke("app.add"));
+    check(control.empty(), "A node-free request must name no control");
+
+    // A reveal scrolls a control into view without focusing it; an absent one fails the change.
+    const auto offset = [&] { return app.scroll("list")->geometry.offset.y; };
+    check(take(app.update([](Change& change) { change.reveal("item-5"); })).replaced && offset() > 0 && !app.focused(),
+          "A reveal must scroll the control into view without focus");
+    check(has(app.update([](Change& change) { change.reveal("missing"); }).diagnostics, "runtime_reveal_target", ""),
+          "Revealing an absent control must fail");
+
+    // Host marks style each presentation; refused paint rejects the change and keeps the accepted state.
+    const auto border = [&] {
+        const auto current = app.presentation();
+        return current.styles[current.tree.find("item-0")->index].border_color;
+    };
+    check(border() != dropping, "An unmarked item must not match the drop rule");
+    target = true;
+    (void)take(app.update([&](Change& change) { change.set(saved, true); }));
+    check(border() == dropping, "A host mark must match its interaction rule");
+    refuse = true;
+    const auto refused = app.update([&](Change& change) { change.set(saved, false); });
+    check(has(refused.diagnostics, "host_paint", "/paint") && saved.read(),
+          "Refused paint must reject the change and keep the state");
+    refuse = false;
+
+    // A Slider drag is active from its press until its release or cancellation, even while it holds still.
+    const auto track = box(app, "volume-track");
+    const Point stop{track.origin.x + 4 + (track.size.width - 8) / 2, track.origin.y + track.size.height / 2};
+    (void)take(app.dispatch({at(), PointerDown{{1}, stop}}, CommandSource::pointer));
+    check(volume.read() == 50 && std::find(active.begin(), active.end(), "volume") != active.end(),
+          "A stationary Slider drag must be active");
+    (void)take(app.dispatch({at(), PointerCancel{{1}}}, CommandSource::pointer));
+    check(std::find(active.begin(), active.end(), "volume") == active.end(), "Cancellation must end the active mark");
+
+    // Home and End move focus within a collection outside a text field.
+    Runtime tabs({.viewport = viewport, .text = &text});
+    const auto section = tabs.state("section", std::string("general"));
+    take(
+        tabs.mount(Tabs("Sections", bind(section), {{"general", "General"}, {"audio", "Audio"}, {"about", "About"}}, {})
+                       .id("tabs")));
+    (void)take(tabs.update([](Change& change) { change.focus("tabs-tab-audio"); }));
+    (void)take(tabs.dispatch({at(), KeyDown{Key::end}}, CommandSource::keyboard));
+    check(tabs.focused() == "tabs-tab-about", "End must focus the last tab");
+    (void)take(tabs.dispatch({at(), KeyDown{Key::home}}, CommandSource::keyboard));
+    check(tabs.focused() == "tabs-tab-general", "Home must focus the first tab");
+}
+
 int main() {
     try {
         commands_and_routes();
@@ -1999,9 +2147,10 @@ int main() {
         combobox_binding();
         ime_routing();
         replay_recording();
+        host_integration();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, clipboard, caret placement, capture, focus, "
-               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, IME routing and replay recording "
+               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, IME routing, replay recording and host integration "
                "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
