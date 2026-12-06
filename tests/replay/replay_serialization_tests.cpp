@@ -1,4 +1,5 @@
 #include <kumihimo/replay/replay_serialization.hpp>
+#include <map>
 #include "../../src/detail/sha256.hpp"
 #include "../check.hpp"
 #include <algorithm>
@@ -315,6 +316,45 @@ void wrap_styles_round_trip() {
     const auto legacy = save(recording());
     check(legacy.find("flex_wrap") == std::string::npos && load(legacy) == recording(),
           "The default no_wrap must not change legacy canonical recordings");
+}
+
+// A reload's requested offsets round-trip sorted by author ID, an empty set stays distinct from none, and a reload
+// without them keeps the legacy encoding.
+void reload_offsets_round_trip() {
+    using Offsets = std::map<std::string, kumihimo::Point, std::less<>>;
+    auto source = recording();
+    auto reload = kumihimo::ReplayReload{source.document, source.styles};
+    reload.offsets = Offsets{{"start", {0, 2.5f}}, {"menu", {1, 3}}};
+    auto none = kumihimo::ReplayReload{source.document, source.styles};
+    none.offsets.emplace();
+    source.steps = {reload, none};
+    const auto json = save(source);
+    check(load(json) == source && save(load(json)) == json, "Reload offsets must round-trip");
+    check(json.find("\"offsets\":[{\"id\":\"menu\",\"offset\":{\"x\":1,\"y\":3}},{\"id\":\"start\"") !=
+                  std::string::npos &&
+              json.find("\"offsets\":[]") != std::string::npos,
+          "Offsets must save sorted by author ID, and an empty set must stay present");
+    const auto legacy = save(recording());
+    check(legacy.find("offsets") == std::string::npos, "A reload without offsets must keep its legacy encoding");
+
+    const auto duplicate = kumihimo::load_replay(changed(json, "{\"id\":\"start\"", "{\"id\":\"menu\""));
+    check(!duplicate && has(duplicate.diagnostics, "duplicate_value", "/steps/0/offsets/1/id"),
+          "A repeated offset ID must be rejected");
+    const auto unknown = kumihimo::load_replay(changed(json, "{\"id\":\"menu\",", "{\"id\":\"menu\",\"z\":1,"));
+    check(!unknown && has(unknown.diagnostics, "unknown_field", "/steps/0/offsets/0/z"),
+          "An unknown offset field must be rejected");
+    auto invalid = source;
+    std::get<kumihimo::ReplayReload>(invalid.steps[0]).offsets = Offsets{{"", {0, 0}}};
+    check(has(kumihimo::save_replay(invalid).diagnostics, "invalid_identifier", "/steps/0/offsets/0/id"),
+          "Saving must reject an empty offset ID");
+    std::get<kumihimo::ReplayReload>(invalid.steps[0]).offsets =
+        Offsets{{"menu", {0, std::numeric_limits<float>::infinity()}}};
+    check(!kumihimo::save_replay(invalid), "Saving must reject an offset that is not finite");
+
+    source.version = kumihimo::replay_host_version;
+    source.environment.host = {{"menu-state", "menu"}};
+    source.steps = {kumihimo::ReplayHostUpdate{{"menu-state", "menu", 1, kumihimo::ReplayReadiness::loading}, reload}};
+    check(load(save(source)) == source, "A host update's view must carry its offsets under replay v2");
 }
 
 void z_index_styles_round_trip() {
@@ -1085,6 +1125,7 @@ int main() {
         grid_styles_round_trip();
         span_and_absolute_styles_round_trip();
         wrap_styles_round_trip();
+        reload_offsets_round_trip();
         z_index_styles_round_trip();
         composition_styles_round_trip();
         gradient_styles_round_trip();

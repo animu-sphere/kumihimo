@@ -120,7 +120,7 @@ With focus wrapped to the Account section, hovering the Feature section's label 
 
 Measurement or paint rejection of the summary during a press returns diagnostics located at the composition's expression origin and keeps the accepted inspection, frame, pointer and focus; the following release runs nothing and a fresh press can retry. Command-disabled Apply and Appearance show the disabled border and ink, which their labels inherit, also under the pointer, and refuse semantic, pointer and direct requests. Suppression under an authored disabled ancestor is owned by the [style resolver tests](../../tests/style/style_sheet_tests.cpp).
 
-These views are not replayed, because the runtime does not expose the accepted document that replay needs; the constrained-scrolling and reusable-style variants keep their lower-level hosts for their per-view replay comparisons. The consumer supplies no native pointer capture or additional editing operation.
+These views are not replayed; the runtime's `record()` would record them, as the [Settings starter](../guides/settings-starter.md#run-the-scripted-sequence) does, and the constrained-scrolling and reusable-style variants keep their lower-level hosts for their per-view replay comparisons. The consumer supplies no native pointer capture or additional editing operation.
 
 ## Proposed application workflow
 

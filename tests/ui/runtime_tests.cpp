@@ -1,4 +1,5 @@
 #include <kumihimo/ui/runtime.hpp>
+#include <kumihimo/replay/replay_serialization.hpp>
 #include "../check.hpp"
 #include <iostream>
 
@@ -1765,6 +1766,92 @@ void ime_routing() {
               update.executions[0].invocation.command == "app.notes",
           "Enabling the command must let the runtime cancel the composition");
 }
+// A recording plays back to every presentation the runtime accepts: input it re-dispatches, and reloads with
+// requested offsets and focus steps for the presentations playback does not reach by itself.
+void replay_recording() {
+    PlaceholderTextShaper text;
+    constexpr Color idle{0.5f, 0.5f, 0.5f, 1}, hover{0, 0, 1, 1}, focus{1, 0.5f, 0, 1};
+    StyleSheet sheet;
+    sheet.rules = {{StyleSelector::of_class("control"), {.border = Edges{1, 1, 1, 1}, .border_color = idle}},
+                   {StyleSelector::of_class("control", {.hover = true}), {.border_color = hover}},
+                   {StyleSelector::of_class("control", {.focus = true}), {.border_color = focus}}};
+    Runtime app({.viewport = viewport, .text = &text, .sheet = &sheet});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto enabled = app.state("enabled", false);
+    const auto extra = app.state("extra", false);
+    const auto name = app.state("name", take(make_text_edit_state(1, "Ada")));
+    int picks = 0;
+    const auto pick = take(app.command(Command("app.pick", "Pick").run([&](Change&) { ++picks; })));
+    take(app.mount([&] {
+        std::vector<Element> items;
+        for (int i = 0; i < 6; ++i)
+            items.push_back(
+                Button("Item " + std::to_string(i), pick).id("item-" + std::to_string(i)).classes({"control"}));
+        std::vector<Element> rows{ScrollView(std::move(items)).id("list").height(60.f).gap(8),
+                                  Checkbox("Enabled", bind(enabled)).id("enabled").classes({"control"}),
+                                  authoring::TextInput("Name", bind(name)).id("name")};
+        if (enabled.read()) rows.push_back(Checkbox("Extra", bind(extra)).id("extra"));
+        return Column(std::move(rows)).id("root");
+    }));
+    check(has(app.recording().diagnostics, "runtime_replay_inactive", ""), "Nothing is recorded before record()");
+    ReplayEnvironment slots;
+    slots.host = {{"slot", "root"}};
+    check(has(app.record(slots), "runtime_replay_host", ""), "The runtime records no host slots");
+
+    // Start with focus and a scrolled list, which playback reaches through a focus step and a reload.
+    for (int i = 0; i < 6; ++i) (void)take(app.dispatch({at(), FocusNext{}}, CommandSource::keyboard));
+    check(app.scroll("list")->geometry.offset.y > 0, "The fixture must start scrolled");
+    check(app.record().empty() && app.recording(), "Recording must start from the accepted presentation");
+    std::vector<UiDrawList> frames{app.frame()};
+    const auto keep = [&](const Result<RuntimeUpdate>& update) {
+        check(bool(update) && bool(app.recording()), "Recording must follow every accepted presentation");
+        if (frames.back() != app.frame()) frames.push_back(app.frame());
+    };
+    keep(app.dispatch({at(), Scroll{center(app, "list"), {0, -20}}}, CommandSource::pointer));
+    keep(app.dispatch({at(), PointerMove{{1}, center(app, "enabled")}}, CommandSource::pointer));
+    keep(app.dispatch({at(), PointerDown{{1}, center(app, "enabled")}}, CommandSource::pointer));
+    keep(app.dispatch({at(), PointerUp{{1}, center(app, "enabled")}}, CommandSource::pointer));
+    check(enabled.read() && app.focused() == "enabled", "A click must toggle and focus the bound Checkbox");
+    keep(app.activate("extra")); // A control the first presentation lacked adds its generated action.
+    keep(app.dispatch({at(), FocusNext{}}, CommandSource::keyboard));
+    keep(app.dispatch({at(), kumihimo::TextInput{"!"}}, CommandSource::keyboard));
+    keep(app.ime({ImeStep::Kind::start}));
+    keep(app.ime({ImeStep::Kind::update, "x", 1}));
+    keep(app.ime({ImeStep::Kind::commit, "y"}));
+    keep(app.invoke(pick));
+    keep(app.update([&](Change& change) { change.focus("item-2"); }));
+    keep(app.resize({300, 200}));
+    check(name.read().text == "Ada!y" && extra.read() && picks == 1, "The session must change the application");
+
+    const auto recorded = take(app.recording());
+    check(recorded.context.actions.contains("state.extra") && recorded.policy.press_focus &&
+              recorded.policy.reveal_focus && recorded.policy.compatible_pointer,
+          "The recording must declare every action and the runtime's input policies");
+    const auto offsets = std::any_of(recorded.steps.begin(), recorded.steps.end(), [](const ReplayStep& step) {
+        const auto* reload = std::get_if<ReplayReload>(&step);
+        return reload && reload->offsets && reload->offsets->contains("list") && reload->offsets->at("list").y > 0;
+    });
+    const auto focuses = std::count_if(recorded.steps.begin(), recorded.steps.end(), [](const ReplayStep& step) {
+        return std::holds_alternative<ReplayFocus>(step);
+    });
+    const auto inputs = std::count_if(recorded.steps.begin(), recorded.steps.end(),
+                                      [](const ReplayStep& step) { return std::holds_alternative<InputEvent>(step); });
+    check(offsets && focuses >= 1 && inputs == 5 && frames.size() > 8,
+          "Reloads must carry requested offsets, focus must be stepped, and keys and text must not be recorded");
+    const auto output = take(play_replay(recorded, text));
+    std::size_t found = 0;
+    for (const auto& generation : output.generations)
+        if (found < frames.size() && generation.paint == frames[found]) ++found;
+    check(found == frames.size(), "Playback must present every accepted frame in order");
+    check(output.generations.back().paint == app.frame() && output.semantics.back().focused &&
+              take(app.semantic("item-2")).focused,
+          "Playback must end at the accepted presentation and focus");
+    check(std::any_of(output.actions.begin(), output.actions.end(),
+                      [](const ReplayAction& action) { return action.id == "extra"; }),
+          "A semantic activation must be recorded as a semantic action step");
+    check(take(load_replay(take(save_replay(recorded)))) == recorded, "The recording must save and load unchanged");
+}
 int main() {
     try {
         commands_and_routes();
@@ -1790,9 +1877,10 @@ int main() {
         combobox_popups();
         combobox_binding();
         ime_routing();
+        replay_recording();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, capture, focus, "
-               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding and IME routing "
+               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, IME routing and replay recording "
                "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

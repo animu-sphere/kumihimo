@@ -1,4 +1,5 @@
 #include <kumihimo/replay/replay.hpp>
+#include <map>
 #include "../check.hpp"
 #include <algorithm>
 #include <cmath>
@@ -633,6 +634,39 @@ void session_steps_match_playback() {
     check(!rejected && has(rejected.diagnostics, "unsupported_version", "/version"), "Session version must be checked");
 }
 
+// A reload with requested offsets lays out at them and keeps recovered focus where it is, as a host that keeps its
+// offsets presents the replacement; an empty set lays out at zero without revealing.
+void reload_offsets_keep_requested_scroll() {
+    auto keyboard = scrolled_menu();
+    keyboard.policy.reveal_focus = true;
+    auto at = [&](float y) {
+        auto reload = kumihimo::ReplayReload{keyboard.document, keyboard.styles};
+        reload.offsets = std::map<std::string, kumihimo::Point, std::less<>>{{"menu", {0, y}}};
+        return reload;
+    };
+    auto none = kumihimo::ReplayReload{keyboard.document, keyboard.styles};
+    none.offsets.emplace();
+    keyboard.steps = {kumihimo::InputEvent{1us, kumihimo::FocusPrevious{}}, // 0: quit, revealed
+                      at(10),                                               // 1: requested, quit kept unrevealed
+                      none,                                                 // 2: zero, quit kept unrevealed
+                      at(1000)};                                            // 3: clamped by layout
+    const auto output = play(keyboard);
+    check(output.generations.size() == 5, "Each reload with offsets must settle one generation");
+    const auto revealed = offset(output.generations[1]);
+    check(revealed > 10 && offset(output.generations[2]) == 10 && offset(output.generations[3]) == 0 &&
+              offset(output.generations[4]) > revealed && offset(output.generations[4]) < 1000,
+          "A reload must lay out at its requested offsets, clamped, without revealing focus");
+    check(output.semantics.back().focused == 5u && output == play(keyboard),
+          "Focus must be restored by author ID, and playback must repeat");
+
+    auto bad = scrolled_menu();
+    auto missing = kumihimo::ReplayReload{bad.document, bad.styles};
+    missing.offsets = std::map<std::string, kumihimo::Point, std::less<>>{{"absent", {0, 1}}, {"menu", {0, 1}}};
+    bad.steps = {missing};
+    check(has(play_invalid(bad).diagnostics, "target_not_found", "/steps/0/offsets/0/id"),
+          "An offset for a node the replacement lacks must be rejected");
+}
+
 void rejected_reload_preserves_requested_scroll() {
     const auto source = scrolled_menu();
     auto session = open(source);
@@ -1052,6 +1086,7 @@ int main() {
         logical_commands_match_clicks_and_semantics();
         reveal_policy_scrolls_focus_into_view();
         reload_reveals_recovered_focus();
+        reload_offsets_keep_requested_scroll();
         compatible_capture_observes_only_settled_reveal();
         resize_keeps_visible_focus_in_view();
         semantic_action_steps_match_clicks();

@@ -10,6 +10,7 @@
 #include <kumihimo/inspection/inspection.hpp>
 #include <kumihimo/layout/layout_box.hpp>
 #include <kumihimo/render/paint.hpp>
+#include <kumihimo/replay/replay.hpp>
 #include <algorithm>
 #include <functional>
 #include <map>
@@ -287,6 +288,21 @@ public:
     // host owns the clock, its origin and pausing; the time starts at 0. If paint fails, the time stays.
     Result<RuntimeUpdate> advance(double time);
 
+    // Records the session from the accepted presentation on as a Replay recording that plays back to every
+    // presentation the runtime accepts, for example to save with save_replay and compare a later build against.
+    // Call it after mount; the environment declares what playback injects, such as the text service matching
+    // RuntimeOptions::text, and needs no host slots. Pointer, wheel and logical input and activate() are recorded
+    // as the steps they are, for playback's action observations. Every presentation playback does not reach by
+    // itself, such as a command's replacement, an edit, a hover restyle or a focus request, is recorded as a focus
+    // step and a reload of the accepted document and resolved styles with its requested scroll offsets. Under
+    // ReplayAnimation::clock, advance() records a tick when the frame changes. Recording stops with runtime_replay
+    // when playback cannot reach an accepted presentation, such as a property transition that the runtime does not
+    // ease, a focused control without an author ID, or the step limit.
+    std::vector<Diagnostic> record(ReplayEnvironment = {});
+    // The recording so far. Fails with runtime_replay_inactive before record() and with the diagnostic that
+    // stopped it.
+    Result<ReplayRecording> recording() const;
+
     // The accepted presentation. Valid after a successful mount, until the next accepted replacement.
     const UiDrawList& frame() const;
     const InspectionSnapshot& inspection() const;
@@ -353,6 +369,15 @@ private:
     Result<RuntimeUpdate> edit(NodeHandle, const TextEditState&, decltype(TextEditRequest::operation), RuntimeUpdate,
                                CommandSource);
     Result<RuntimeUpdate> route(const InputEvent&, CommandSource);
+    Result<RuntimeUpdate> route_ime(ImeStep, CommandSource);
+    // Brings the recording's session to the accepted presentation, adding focus and reload steps; returns the
+    // result it is given.
+    Result<RuntimeUpdate> recorded(Result<RuntimeUpdate>);
+    // Applies a step that mirrors input the runtime took; playback that rejects it leaves the session as it was.
+    void mirror(ReplayStep);
+    bool replayed() const;                             // Whether the session presents what the runtime accepted.
+    std::optional<std::string> replayed_focus() const; // Author ID of the session's focus.
+    void stop_recording(Diagnostic);
     // Cancels the open composition through its field's command, requested without a control.
     Result<RuntimeUpdate> cancel(RuntimeUpdate, CommandSource);
     // Cancels the open composition when the call that produced this result left its field unfocused, unable to
@@ -410,6 +435,9 @@ private:
         TextEditState state;
     };
     std::optional<Composing> composing_;
+    // The session the recording plays back to while recording, and the diagnostic that stopped it.
+    std::optional<ReplaySession> replay_;
+    std::optional<Diagnostic> replay_error_;
     CommandExecutor executor_;
     std::uint64_t generation_ = 0, sequence_ = 0;
 };
