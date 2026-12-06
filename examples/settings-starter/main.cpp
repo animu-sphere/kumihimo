@@ -47,6 +47,7 @@ ui::Element Field(FieldProps props, std::vector<ui::Element> children) {
 }
 const std::vector<std::string> sections{"account", "feature", "about"};
 constexpr ui::SliderRange volume_range{0, 100, 5};
+constexpr ui::NumberRange scale_range{.75, 2, .25}; // The interface scale's decimal stops.
 constexpr ui::SplitPaneLimits pane_limits{96, 240, 8};
 constexpr std::size_t username_limit = 24; // Bytes of UTF-8.
 // The form's scroll box as the runtime laid it out, and the thumb's hover and focus feedback.
@@ -62,8 +63,9 @@ struct SettingsCommands {
 // Constructor arguments say what each control means and does; modifiers give it an ID, classes and layout.
 ui::Element Settings(const std::string& selected, ui::Binding<TextEditState> username, ui::Binding<bool> enabled,
                      ui::Value<std::string> summary, ui::Value<std::string> saved, ui::Binding<std::string> theme,
-                     ui::Binding<bool> theme_open, ui::Binding<int> volume, ui::Binding<float> sidebar,
-                     const ScrollbarView& scrollbar, const SettingsCommands& commands) {
+                     ui::Binding<bool> theme_open, ui::Binding<int> volume, ui::Binding<float> scale,
+                     ui::Binding<float> sidebar, ui::Binding<std::string> about, const ScrollbarView& scrollbar,
+                     const SettingsCommands& commands) {
     std::vector<ui::Element> choices;
     for (const auto& id : sections)
         choices.push_back(ui::Button((selected == id ? "* " : "") + id, commands.sections.at(id))
@@ -75,7 +77,11 @@ ui::Element Settings(const std::string& selected, ui::Binding<TextEditState> use
     else if (selected == "feature")
         rows.push_back(Field({"Feature"}, {ui::Checkbox("Enable feature", enabled).id("toggle").classes({"control"})}));
     else
-        rows.push_back(Field({"About"}, {ui::Text("Apply saves the whole draft.").id("section-help")}));
+        rows.push_back(Field({"About"}, {ui::Tabs("About", about, {{"help", "Help"}, {"version", "Version"}},
+                                                  {about.state().read() == "help"
+                                                       ? ui::Text("Apply saves the whole draft.").id("section-help")
+                                                       : ui::Text("Settings starter 1.0").id("section-version")})
+                                             .id("about")}));
     rows.push_back(
         ui::Dropdown("Theme", theme, {{"system", "System"}, {"light", "Light"}, {"dark", "Dark"}}, theme_open)
             .id("theme")
@@ -89,6 +95,7 @@ ui::Element Settings(const std::string& selected, ui::Binding<TextEditState> use
                        .gap(12));
     rows.push_back(ui::Text(saved).id("save-result").classes({"status"}));
     rows.push_back(ui::Slider("Volume", volume, volume_range).id("volume").classes({"control"}));
+    rows.push_back(ui::Slider("Scale", scale, scale_range).id("scale").classes({"control"}));
     return ui::Column(
                {ui::Text("Settings"),
                 ui::HorizontalSplitPane(
@@ -113,6 +120,7 @@ struct SettingsData {
     bool feature = false;
     std::string theme = "system";
     int volume = 50;
+    float scale = 1; // Saved and restored with the draft; the saved result does not name it.
     bool operator==(const SettingsData&) const = default;
 };
 std::string saved_caption(std::size_t count, const SettingsData& data) {
@@ -174,6 +182,8 @@ int main(int argc, char** argv) {
         const auto enabled = app.state("enabled", false);
         const auto theme = app.state("theme", std::string("system"));
         const auto volume = app.state("volume", 50);
+        const auto scale = app.state("scale", 1.f);
+        const auto about_tab = app.state("about", std::string("help"));
         const auto saved = app.state("save-result", std::string("Not saved"));
         const auto selected = app.state("selected", std::string("account"));
         const auto theme_open = app.state("theme_open", false);
@@ -184,7 +194,7 @@ int main(int argc, char** argv) {
             return "User " + username.read().text + (enabled.read() ? "; feature enabled" : "; feature disabled");
         });
         const auto draft = [&] {
-            return SettingsData{username.read().text, enabled.read(), theme.read(), volume.read()};
+            return SettingsData{username.read().text, enabled.read(), theme.read(), volume.read(), scale.read()};
         };
         // The application's own data. Only a command's accepted work changes it.
         SettingsData applied = draft();
@@ -231,6 +241,7 @@ int main(int argc, char** argv) {
             change.set(enabled, applied.feature);
             change.set(theme, applied.theme);
             change.set(volume, applied.volume);
+            change.set(scale, applied.scale);
         });
         // The runtime requests the form's offset itself before this runs; accepting it needs nothing more.
         const auto scroll = command("settings.scroll", "Scroll settings", [](ui::Change&) {});
@@ -242,11 +253,12 @@ int main(int argc, char** argv) {
 
         take(app.mount([&] {
             // Bound controls request generated commands that stage each change without a hand-written command:
-            // state.username edits, state.enabled toggles, state.volume and state.sidebar take the Slider's stop
-            // and the handle's size, state.theme_open opens the theme choices and state.theme.<key> chooses one.
+            // state.username edits, state.enabled toggles, state.volume, state.scale and state.sidebar take the
+            // Sliders' stops and the handle's size, state.theme_open opens the theme choices, state.theme.<key>
+            // chooses one and state.about.<key> shows an About tab.
             return Settings(
                 selected.read(), ui::bind(username), ui::bind(enabled), summary, saved, ui::bind(theme),
-                ui::bind(theme_open), ui::bind(volume), ui::bind(sidebar),
+                ui::bind(theme_open), ui::bind(volume), ui::bind(scale), ui::bind(sidebar), ui::bind(about_tab),
                 {app.scroll("settings-form").value_or(ui::ScrollBox{}), bar_hovered.read(), bar_focused.read()},
                 registered);
         }));
@@ -544,13 +556,17 @@ int main(int argc, char** argv) {
             return resolve_target(app.inspection(), AuthorIdTarget{std::string(id)}).value.has_value();
         };
         auto observe = [&] {
-            require(name("volume") == "Volume: " + std::to_string(volume.read()), "Slider value differs");
+            require(name("volume") == "Volume: " + std::to_string(volume.read()) &&
+                        name("scale") == "Scale: " + ui::format_number(scale.read()),
+                    "Slider value differs");
             require(name("selected-section") == "Section " + selected.read(), "Section name differs");
             for (const auto& id : sections)
                 require(name("section-" + id) == (selected.read() == id ? "* " : "") + id, "Selected marker differs");
             require(present("username") == (selected.read() == "account") &&
                         present("toggle") == (selected.read() == "feature") &&
-                        present("section-help") == (selected.read() == "about"),
+                        present("about") == (selected.read() == "about") &&
+                        present("section-help") == (selected.read() == "about" && about_tab.read() == "help") &&
+                        present("section-version") == (selected.read() == "about" && about_tab.read() == "version"),
                     "Conditional branch differs");
             require(name("summary") ==
                         "User " + username.read().text + (enabled.read() ? "; feature enabled" : "; feature disabled"),
@@ -565,7 +581,10 @@ int main(int argc, char** argv) {
                 require(name("toggle") == "Enable feature" && take(app.semantic("toggle")).selected == enabled.read(),
                         "Checkbox differs");
             if (selected.read() == "about")
-                require(name("section-help") == "Apply saves the whole draft.", "Help differs");
+                require(take(app.semantic("about-tab-" + about_tab.read())).selected == true &&
+                            name(about_tab.read() == "help" ? "section-help" : "section-version") ==
+                                (about_tab.read() == "help" ? "Apply saves the whole draft." : "Settings starter 1.0"),
+                        "About tabs differ");
             require(name("save-result") == saved.read(), "Saved observation differs");
             require(name("theme-trigger") == "Theme: " +
                                                  std::string(theme.read() == "system"  ? "System"
@@ -578,11 +597,15 @@ int main(int argc, char** argv) {
                     "The handle does not name the presented sidebar width");
             // Offscreen content retains geometry; focus must be revealed in its pane.
             for (const auto& element : app.inspection().elements) {
-                if (element.id == "settings-panes-handle-label" || element.id == "settings-scrollbar-label") continue;
+                // Hidden labels name controls without geometry of their own.
+                if (element.id == "settings-panes-handle-label" || element.id == "settings-scrollbar-label" ||
+                    element.id == "about-title")
+                    continue;
                 require(element.geometry.has_value() && element.geometry->visible, "Missing visible geometry");
                 const auto& box = element.geometry->border_box;
                 require(
-                    (box.size.width > 0 || (element.id == "volume-fill" && volume.read() == volume_range.minimum)) &&
+                    (box.size.width > 0 || (element.id == "volume-fill" && volume.read() == volume_range.minimum) ||
+                     (element.id == "scale-fill" && scale.read() == scale_range.minimum)) &&
                         (box.size.height > 0 || (element.id == "settings-scrollbar-before" && box.size.height == 0)),
                     "Empty element geometry");
             }
@@ -1128,10 +1151,34 @@ int main(int argc, char** argv) {
         // The username rule rejects an edit past the limit as a failed command, keeping the field and the draft.
         seek("username");
         const auto limited = std::tuple{username.read(), draft(), applied, saves};
+        const auto limited_saves = saves;
         const auto limit_commands = commands;
         send(kumihimo::TextInput{std::string(username_limit, 'x')});
         require(commands == limit_commands + 1 && limited == std::tuple{username.read(), draft(), applied, saves},
                 "The username rule did not reject a name past the limit");
+        (void)observe();
+        // The decimal Scale Slider moves between its stops through state.scale, from a key and from Activate, and
+        // Cancel restores the applied scale with the rest of the draft.
+        seek("scale");
+        send(KeyDown{Key::right});
+        send(Activate{}, CommandSource::gamepad);
+        require(scale.read() == 1.5f && name("scale") == "Scale: 1.5" && draft().scale == 1.5f &&
+                    saves == limited_saves,
+                "Scale did not step between its decimal stops");
+        (void)observe();
+        seek("cancel");
+        send(Activate{});
+        require(scale.read() == 1.f && draft() == applied, "Cancel did not restore the scale");
+        // The bound About tabs select through state.about.<key>: a focus move along the list, then a click.
+        seek("section-about");
+        send(Activate{});
+        seek("about-tab-help");
+        send(Navigate{Direction::right, false}, CommandSource::gamepad);
+        require(about_tab.read() == "version" && app.focused() == "about-tab-version" && draft() == applied,
+                "A focus move along the About tabs did not select Version");
+        (void)observe();
+        click("about-tab-help");
+        require(about_tab.read() == "help" && draft() == applied, "A click on the Help tab did not select it");
         (void)observe();
         std::cout << saves.size() << " owned saves; " << commands << " host commands; " << extent.width << 'x'
                   << extent.height << " RGBA8 capture in memory (placeholder text, synthetic glyphs; no window)\n";

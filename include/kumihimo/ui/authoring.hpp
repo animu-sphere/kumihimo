@@ -45,7 +45,8 @@ private:
 };
 
 // The states a control can be bound to: a Checkbox's or Switch's checked value or a Dropdown's open state, a text
-// field's editing state, a Slider's value, a SplitPane's first-pane size and a Dropdown's selected key.
+// field's editing state, an integer or decimal Slider's value, a SplitPane's first-pane size and a Dropdown's or
+// Tabs' selected key.
 template<class T>
 concept BindableState = std::is_same_v<T, bool> || std::is_same_v<T, TextEditState> || std::is_same_v<T, int> ||
                         std::is_same_v<T, float> || std::is_same_v<T, std::string>;
@@ -194,6 +195,7 @@ struct NumberRange {
     double minimum = 0;
     double maximum = 100;
     double step = 1;
+    bool operator==(const NumberRange&) const = default;
 };
 // Whole-string, locale-independent ASCII -?(0|[1-9][0-9]*)(\.[0-9]+)? within the bounds;
 // rejects whitespace, '+', exponents, NaN/infinity and empty text. Negative zero is zero.
@@ -1003,6 +1005,12 @@ Element RadioGroup(std::string label, std::optional<std::string> selected, std::
 // newly focused tab's action; Up/Down keep geometric movement. Selected tabs show a bottom border.
 Element Tabs(std::string label, std::string selected, std::vector<TabOption> tabs, std::vector<Element> panel,
              CollectionProps = {});
+// Bound to the selected key: each tab requests the generated command state.<name>.<key>, which selects it, so
+// a press, Activate or a focus move along the tab list selects through one path. Leave tab actions empty and use
+// keys that are a lower-case letter followed by lower-case letters, digits or underscores, within the 128-byte
+// command ID, as for a bound Dropdown. The composition still supplies the selected tab's panel.
+Element Tabs(std::string label, Binding<std::string> selected, std::vector<TabOption> tabs, std::vector<Element> panel,
+             CollectionProps = {});
 // A Row of ordinary controls projected as a toolbar named by the display-none <id>-title.
 // Requires a stable ID. Tab enters once at the first eligible control; Left/Right (wrapping)
 // and Home/End move focus without requesting actions. No collections or nested toolbars.
@@ -1108,6 +1116,12 @@ Element Slider(std::string label, int value, SliderRange, std::string action, Sl
 // with the stop as Change::value(), which it sets; a request without one, such as Activate, steps up one stop,
 // stopping at the maximum.
 Element Slider(std::string label, Binding<int> value, SliderRange, SliderProps = {});
+// Bound to decimal state, such as a roughness from 0 to 1: the Slider's stops are minimum + n * step, at most
+// 10000 of them, so the step divides the range, and its caption shows the stop with format_number. A value off
+// those stops is rejected with slider_value when the Slider is lowered; other ranges report slider_range. Drags,
+// keys and Activate move between stops as the integer Slider does, and the generated command sets the state to
+// the stop step_number gives, so 0.1 + 0.2 sets 0.3.
+Element Slider(std::string label, Binding<float> value, NumberRange, SliderProps = {});
 // Controlled indicator of host-run work: `progress` is the completed fraction in [0, 1], or nullopt while
 // the amount is unknown. A Column <id> projected as a progress_bar named by its <id>-label Text, whose value
 // is progress_percent_text(progress), absent while indeterminate. It holds the <id>-header Row (the label
@@ -1191,6 +1205,8 @@ struct ScrollbarControl {
 struct BoundCommand {
     std::variant<Signal<bool>, Signal<TextEditState>, Signal<int>, Signal<float>, Signal<std::string>> state;
     std::optional<SliderRange> range; // A Slider's stops, for the step a request without a value takes.
+    // A decimal Slider's range. Its presented stops, `range`, are the indices 0..n of minimum + index * step.
+    std::optional<NumberRange> decimal;
     // A Dropdown option's key and the open state it closes, and the author ID a Dropdown option or trigger
     // focuses when the choices close, empty for none.
     std::string key;

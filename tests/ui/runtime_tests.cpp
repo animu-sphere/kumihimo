@@ -1388,6 +1388,94 @@ void state_rules() {
               has(app.on_accept(foreign, [](const int&) {}), "foreign_reactive_runtime", "/reactive"),
           "Another runtime's state must be rejected");
 }
+// A decimal Slider and Tabs bound to state request generated commands, from every route.
+void decimal_and_tab_bindings() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 240}, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto roughness = app.state("roughness", .5f);
+    const auto section = app.state("section", std::string("general"));
+    take(app.mount([&] {
+        return Column({Slider("Roughness", bind(roughness), {0, 1, .1}).id("roughness"),
+                       Tabs("Sections", bind(section), {{"general", "General"}, {"audio", "Audio"}, {"about", "About"}},
+                            {Text("Panel " + section.read()).id("panel-text")})
+                           .id("tabs")})
+            .id("form");
+    }));
+    const auto send = [&](auto data, CommandSource source = CommandSource::keyboard) {
+        return take(app.dispatch({at(), data}, source));
+    };
+    const auto name = [&](std::string_view id) { return take(app.semantic(id)).name; };
+    check(name("roughness") == "Roughness: 0.5", "A decimal Slider must show its stop");
+
+    // Activation steps up one stop; keys move between stops; decimal places follow the range, so 0.1 + 0.2 is 0.3.
+    auto update = take(app.activate("roughness"));
+    check(update.executions.size() == 1 && update.executions[0].invocation.command == "state.roughness" &&
+              roughness.read() == .6f && name("roughness") == "Roughness: 0.6",
+          "Activation must step a decimal Slider up one stop");
+    (void)send(FocusNext{});
+    check(app.focused() == "roughness" && send(KeyDown{Key::end}).executions.size() == 1 && roughness.read() == 1.f,
+          "End must reach the maximum");
+    check(take(app.invoke("state.roughness")).executions.size() == 1 && roughness.read() == 1.f,
+          "A step at the maximum must stay there");
+    (void)send(KeyDown{Key::home});
+    (void)send(KeyDown{Key::right});
+    (void)send(KeyDown{Key::right});
+    (void)send(KeyDown{Key::right});
+    check(roughness.read() == .3f && name("roughness") == "Roughness: 0.3", "Keys must step by the decimal step");
+
+    // A press and a drag request the nearest stop.
+    const auto track = box(app, "roughness-track");
+    const auto at_stop = [&](double fraction) {
+        return Point{static_cast<float>(track.origin.x + 4 + (track.size.width - 8) * fraction),
+                     track.origin.y + track.size.height / 2};
+    };
+    check(send(PointerDown{{1}, at_stop(.2)}, CommandSource::pointer).executions.size() == 1 &&
+              roughness.read() == .2f && app.captured() == "roughness",
+          "A press must request the nearest decimal stop");
+    check(send(PointerMove{{1}, at_stop(.7)}, CommandSource::pointer).executions.size() == 1 && roughness.read() == .7f,
+          "A drag must follow the pointer between decimal stops");
+    (void)send(PointerUp{{1}, at_stop(.7)}, CommandSource::pointer);
+
+    // A value off the stops is rejected and restored.
+    check(!app.update([&](Change& change) { change.set(roughness, .25f); }) && roughness.read() == .7f &&
+              name("roughness") == "Roughness: 0.7",
+          "An off-stop decimal value must reject the replacement and restore the state");
+
+    // Tabs: a press, Activate and a focus move along the list select through state.section.<key>.
+    update = take(app.activate("tabs-tab-audio"));
+    check(update.executions.size() == 1 && update.executions[0].invocation.command == "state.section.audio" &&
+              section.read() == "audio" && take(app.semantic("tabs-tab-audio")).selected == true &&
+              name("panel-text") == "Panel audio",
+          "Activating a bound tab must select it");
+    const auto about = center(app, "tabs-tab-about");
+    (void)send(PointerDown{{2}, about}, CommandSource::pointer);
+    (void)send(PointerUp{{2}, about}, CommandSource::pointer);
+    check(section.read() == "about" && app.focused() == "tabs-tab-about", "A click on a bound tab must select it");
+    update = send(Navigate{Direction::right, false}, CommandSource::gamepad);
+    check(update.executions.size() == 1 && section.read() == "general" && app.focused() == "tabs-tab-general",
+          "A focus move along the tab list must select the focused tab");
+
+    // Misused bindings are rejected where the control is lowered.
+    Runtime misuse({.viewport = viewport, .text = &text});
+    const auto other = misuse.state("other", std::string("a"));
+    const auto level = misuse.state("level", .5f);
+    check(has(misuse.mount(Tabs("Bad", bind(other), {{"a", "A", "app.a"}}, {}).id("bad")).diagnostics, "binding_action",
+              "/root"),
+          "A bound tab with its own action must be rejected");
+    Runtime keys({.viewport = viewport, .text = &text});
+    const auto keyed = keys.state("keyed", std::string("a"));
+    check(has(keys.mount(Tabs("Bad", bind(keyed), {{"a", "A"}, {"Big", "Big"}}, {}).id("bad")).diagnostics,
+              "binding_key", "/root"),
+          "A bound tab whose key is no command segment must be rejected");
+    check(has(misuse.mount(Slider("Level", bind(level), {0, 1, .3}).id("level")).diagnostics, "slider_range", "/root"),
+          "A decimal step that does not divide the range must be rejected");
+    Runtime off({.viewport = viewport, .text = &text});
+    const auto between = off.state("between", .25f);
+    check(has(off.mount(Slider("Level", bind(between), {0, 1, .1}).id("level")).diagnostics, "slider_value", "/root"),
+          "A decimal state off the stops must be rejected");
+}
 int main() {
     try {
         commands_and_routes();
@@ -1409,9 +1497,10 @@ int main() {
         value_bindings();
         command_handles();
         state_rules();
+        decimal_and_tab_bindings();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, capture, focus, "
-               "interaction style, appearance, click offset, frame time, document, binding, command handle and state rule "
+               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule and decimal and tab binding "
                "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

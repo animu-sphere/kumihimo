@@ -166,6 +166,12 @@ struct Lowerer {
     static Element virtual_collection(std::string, ChosenKeys, std::vector<TreeItem>, VirtualCollectionProps,
                                       bool tree);
     static Element icon_box(std::string svg, std::optional<std::string> id, const std::optional<SourceLocation>&);
+    // A Slider at stop `value` of `range` whose caption Text, which also names it, is `caption`.
+    static Element slider(std::string caption, int value, SliderRange range, std::string action, SliderProps props);
+    // The action a bound choice with this key requests, state.<name>.<key>, adding binding_action when the choice
+    // has an action of its own and binding_key when the key is no command segment. `kind` names the choice.
+    static std::string choice(const std::string& selected, const std::string& key, const std::string& own,
+                              const std::string& kind, std::vector<Diagnostic>& errors);
     // Composes a controlled form from the binding's state and generated action, and records the binding, or the
     // diagnostic that rejects it, on the composed owner; modifiers compose it again with the binding.
     template<class T, class P, class Make> static Element bound(Binding<T> binding, P props, Make make) {
@@ -226,8 +232,8 @@ struct Lowerer {
                 return std::string{};
             }
         };
-        return a.state.index() == b.state.index() && a.range == b.range && a.key == b.key && a.focus == b.focus &&
-               a.closes.has_value() == b.closes.has_value() && closes(a) == closes(b);
+        return a.state.index() == b.state.index() && a.range == b.range && a.decimal == b.decimal && a.key == b.key &&
+               a.focus == b.focus && a.closes.has_value() == b.closes.has_value() && closes(a) == closes(b);
     }
     // The loaded node at preorder `index` of its document and its subtree, with their sources from `sources`.
     static Element document(const UiNode& node, const DocumentSourceMap& sources, std::size_t& index,
@@ -2085,6 +2091,26 @@ Element Tabs(std::string label, std::string selected, std::vector<TabOption> tab
                                                                 std::move(panel), std::move(props), false));
 }
 
+Element Tabs(std::string label, Binding<std::string> selected, std::vector<TabOption> tabs, std::vector<Element> panel,
+             CollectionProps props) {
+    using L = detail::Lowerer;
+    return L::deferred(
+        std::move(props), [label, selected, tabs, panel](const ReactiveRuntime& runtime, CollectionProps p) {
+            std::vector<Diagnostic> errors;
+            const auto key = L::read(selected, runtime, errors);
+            const auto node = p.node;
+            auto shown = tabs;
+            std::vector<std::pair<std::string, BoundCommand>> bindings;
+            if (key)
+                for (auto& tab : shown) {
+                    tab.action = L::choice(L::action(selected), tab.key, tab.action, "tab", errors);
+                    bindings.push_back({tab.action, BoundCommand{.state = L::state(selected), .key = tab.key}});
+                }
+            if (!errors.empty()) return L::rejected(std::move(errors), node);
+            return L::bound_to(Tabs(label, *key, std::move(shown), panel, std::move(p)), std::move(bindings));
+        });
+}
+
 Element Accordion(std::vector<AccordionSection> sections, CollectionProps props) {
     const auto again = detail::again(props, [=](CollectionProps p) { return Accordion(sections, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
@@ -2591,6 +2617,29 @@ Element Dropdown(std::string label, std::string selected, std::vector<DropdownOp
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
+std::string detail::Lowerer::choice(const std::string& selected, const std::string& key, const std::string& own,
+                                    const std::string& kind, std::vector<Diagnostic>& errors) {
+    const bool segment =
+        !key.empty() && key.front() >= 'a' && key.front() <= 'z' && std::all_of(key.begin(), key.end(), [](char c) {
+            return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+        });
+    auto action = selected + "." + key;
+    if (!own.empty())
+        errors.push_back({"binding_action",
+                          Severity::error,
+                          {},
+                          "Leave bound " + kind + " '" + key + "' without an action; it requests " + action + "."});
+    if (!segment || action.size() > 128)
+        errors.push_back({"binding_key",
+                          Severity::error,
+                          {},
+                          "Key bound " + kind + " '" + key +
+                              "' with a lower-case letter followed by lower-case letters, digits or underscores, "
+                              "within the 128-byte command ID " +
+                              selected + ".<key>."});
+    return action;
+}
+
 Element Dropdown(std::string label, Binding<std::string> selected, std::vector<DropdownOption> options,
                  Binding<bool> expanded, DropdownProps props) {
     using L = detail::Lowerer;
@@ -2611,20 +2660,7 @@ Element Dropdown(std::string label, Binding<std::string> selected, std::vector<D
             const auto trigger = node.id ? *node.id + "-trigger" : std::string{};
             bindings.push_back({L::action(expanded), BoundCommand{.state = L::state(expanded), .focus = trigger}});
             for (auto& option : shown) {
-                const bool segment = !option.key.empty() && option.key.front() >= 'a' && option.key.front() <= 'z' &&
-                                     std::all_of(option.key.begin(), option.key.end(), [](char c) {
-                                         return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
-                                     });
-                if (!option.action.empty())
-                    fail("binding_action", "Leave bound Dropdown option '" + option.key +
-                                               "' without an action; it requests " + L::action(selected) + "." +
-                                               option.key + ".");
-                option.action = L::action(selected) + "." + option.key;
-                if (!segment || option.action.size() > 128)
-                    fail("binding_key", "Key bound Dropdown option '" + option.key +
-                                            "' with a lower-case letter followed by lower-case letters, digits or "
-                                            "underscores, within the 128-byte command ID " +
-                                            L::action(selected) + ".<key>.");
+                option.action = L::choice(L::action(selected), option.key, option.action, "Dropdown option", errors);
                 bindings.push_back({option.action, BoundCommand{.state = L::state(selected),
                                                                 .key = option.key,
                                                                 .closes = L::state(expanded),
@@ -3038,6 +3074,14 @@ Result<int> slider_value_at(SliderRange range, double position) {
 Element Slider(std::string label, int value, SliderRange range, std::string action, SliderProps props) {
     const auto again =
         detail::again(props, [=](SliderProps p) { return Slider(label, value, range, action, std::move(p)); });
+    return detail::Lowerer::attach(again, detail::Lowerer::slider(std::move(label) + ": " + std::to_string(value),
+                                                                  value, range, std::move(action), std::move(props)));
+}
+
+Element detail::Lowerer::slider(std::string caption, int value, SliderRange range, std::string action,
+                                SliderProps props) {
+    const auto again =
+        detail::again(props, [=](SliderProps p) { return slider(caption, value, range, action, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     data->diagnostics = slider_range_errors(range);
     if (data->diagnostics.empty() &&
@@ -3056,7 +3100,7 @@ Element Slider(std::string label, int value, SliderRange range, std::string acti
         node.style = std::move(style);
         return node;
     };
-    data->children.push_back(Text(std::move(label) + ": " + std::to_string(value), {.source = props.node.source}));
+    data->children.push_back(Text(std::move(caption), {.source = props.node.source}));
     data->children.push_back(
         Row({Column({}, part("-fill", {.width = Dimension::points(static_cast<float>(192 * fraction)),
                                        .height = Dimension::points(12),
@@ -3086,6 +3130,57 @@ Element Slider(std::string label, Binding<int> value, SliderRange range, SliderP
         if (!current) return L::rejected(std::move(errors), node);
         return L::bound_to(Slider(label, *current, range, L::action(value), std::move(p)),
                            {{L::action(value), BoundCommand{.state = L::state(value), .range = range}}});
+    });
+}
+
+namespace {
+constexpr std::int64_t max_decimal_stops = 10000;
+// The last stop index of a decimal Slider's range, or why it cannot be one.
+Result<int> decimal_stops(NumberRange range) {
+    const auto span = (range.maximum - range.minimum) / range.step;
+    const auto stops = std::isfinite(span) ? std::llround(span) : 0;
+    if (!std::isfinite(range.minimum) || !std::isfinite(range.maximum) || !std::isfinite(range.step) ||
+        !(range.minimum < range.maximum) || !(range.step > 0) || stops < 1 || stops > max_decimal_stops ||
+        std::abs(span - static_cast<double>(stops)) > 1e-6 * static_cast<double>(stops))
+        return {std::nullopt,
+                {{"slider_range",
+                  Severity::error,
+                  {},
+                  "Set finite minimum < maximum and a positive step that divides maximum - minimum into at most " +
+                      std::to_string(max_decimal_stops) + " stops."}}};
+    return {static_cast<int>(stops), {}};
+}
+// The decimal value of a stop index, with the decimal places of the minimum and step.
+double decimal_value(NumberRange range, int stop) {
+    auto value = step_number(range, range.minimum, stop);
+    return value ? *value.value : range.minimum + stop * range.step;
+}
+} // namespace
+
+Element Slider(std::string label, Binding<float> value, NumberRange range, SliderProps props) {
+    using L = detail::Lowerer;
+    return L::deferred(std::move(props), [label, value, range](const ReactiveRuntime& runtime, SliderProps p) {
+        std::vector<Diagnostic> errors;
+        const auto current = L::read(value, runtime, errors);
+        auto stops = decimal_stops(range);
+        if (!stops) errors.insert(errors.end(), stops.diagnostics.begin(), stops.diagnostics.end());
+        const auto node = p.node;
+        if (!errors.empty()) return L::rejected(std::move(errors), node);
+        // The stop nearest the state, which must hold that stop's value up to float precision.
+        const auto nearest = std::llround((static_cast<double>(*current) - range.minimum) / range.step);
+        const auto stop = static_cast<int>(std::clamp<long long>(nearest, 0, *stops.value));
+        const auto shown = decimal_value(range, stop);
+        if (!std::isfinite(*current) || nearest != stop ||
+            std::abs(static_cast<double>(*current) - shown) > range.step * 1e-3)
+            return L::rejected({{"slider_value",
+                                 Severity::error,
+                                 {},
+                                 "Supply a Slider value within [minimum, maximum] at a minimum + n * step stop."}},
+                               node);
+        const SliderRange stops_range{0, *stops.value, 1};
+        return L::bound_to(
+            L::slider(label + ": " + format_number(shown), stop, stops_range, L::action(value), std::move(p)),
+            {{L::action(value), BoundCommand{.state = L::state(value), .range = stops_range, .decimal = range}}});
     });
 }
 

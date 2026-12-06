@@ -147,6 +147,19 @@ Command binding_command(const std::string& action, const BoundCommand& bound) {
                 change.set(state, static_cast<int>(std::min<std::int64_t>(range->maximum,
                                                                           std::int64_t{state.read()} + range->step)));
         });
+    // A decimal Slider presents stop indices: the request's index, or the next one, maps to the stop's value.
+    if (const auto* decimal = std::get_if<Signal<float>>(&bound.state); decimal && bound.decimal && bound.range)
+        return Command(action, "Set " + name)
+            .run([state = *decimal, range = *bound.decimal, stops = bound.range->maximum](Change& change) {
+                auto stop = change.value();
+                if (!stop) {
+                    const auto current = std::llround((static_cast<double>(state.read()) - range.minimum) / range.step);
+                    stop = static_cast<int>(std::clamp<long long>(current + 1, 0, stops));
+                }
+                auto value = step_number(range, range.minimum, *stop);
+                if (!value) return change.fail(value.diagnostics.front().code, value.diagnostics.front().message);
+                change.set(state, static_cast<float>(*value.value));
+            });
     if (const auto* size = std::get_if<Signal<float>>(&bound.state))
         return Command(action, "Set " + name).run([state = *size](Change& change) {
             if (const auto requested = change.size()) change.set(state, *requested);
