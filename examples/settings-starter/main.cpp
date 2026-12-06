@@ -52,7 +52,7 @@ struct ScrollbarView {
     ui::ScrollBox form;
     bool hovered = false, focused = false;
 };
-ui::Element Settings(const std::string& selected, ui::Value<TextEditState> username, ui::Value<bool> enabled,
+ui::Element Settings(const std::string& selected, ui::Binding<TextEditState> username, ui::Binding<bool> enabled,
                      ui::Value<std::string> summary, ui::Value<std::string> saved, const std::string& theme,
                      bool theme_open, int volume, float sidebar_size, const ScrollbarView& scrollbar) {
     std::vector<ui::Element> choices;
@@ -61,10 +61,10 @@ ui::Element Settings(const std::string& selected, ui::Value<TextEditState> usern
                                      {.node = {.id = "section-" + id, .classes = {"control"}}}));
     std::vector<ui::Element> rows{ui::Text("Section " + selected, {.id = "selected-section", .classes = {"status"}})};
     if (selected == "account")
-        rows.push_back(Field({"Account"}, {ui::TextInput("Username", username, "settings.edit",
-                                                         {.node = {.id = "username", .classes = {"control"}}})}));
+        rows.push_back(Field(
+            {"Account"}, {ui::TextInput("Username", username, {.node = {.id = "username", .classes = {"control"}}})}));
     else if (selected == "feature")
-        rows.push_back(Field({"Feature"}, {ui::Checkbox("Enable feature", enabled, "settings.toggle",
+        rows.push_back(Field({"Feature"}, {ui::Checkbox("Enable feature", enabled,
                                                         {.node = {.id = "toggle", .classes = {"control"}}})}));
     else
         rows.push_back(Field({"About"}, {ui::Text("Apply saves the whole draft.", {.id = "section-help"})}));
@@ -194,11 +194,6 @@ int main(int argc, char** argv) {
             require(app.command(ui::Command(std::move(id), std::move(label)).run(std::move(run))).empty(),
                     "Command registration failed");
         };
-        command("settings.edit", "Edit username", [&](ui::Change& change) {
-            // A click or Activate on the field carries no edit and changes nothing.
-            if (const auto* edited = change.edited()) change.set(username, *edited);
-        });
-        command("settings.toggle", "Toggle feature", [&](ui::Change& change) { change.set(enabled, !enabled.read()); });
         command("settings.apply", "Apply settings", [&](ui::Change& change) {
             const auto data = draft();
             change.set(saved, saved_caption(saves.size() + 1, data));
@@ -249,9 +244,11 @@ int main(int argc, char** argv) {
                     [&, id](ui::Change& change) { change.set(selected, id); });
 
         take(app.mount([&] {
+            // Username and the feature Checkbox are bound: they request the generated commands state.username
+            // and state.enabled, which stage each edit or toggle without a hand-written command.
             return Settings(
-                selected.read(), username, enabled, summary, saved, theme.read(), theme_open.read(), volume.read(),
-                sidebar.read(),
+                selected.read(), ui::bind(username), ui::bind(enabled), summary, saved, theme.read(), theme_open.read(),
+                volume.read(), sidebar.read(),
                 {app.scroll("settings-form").value_or(ui::ScrollBox{}), bar_hovered.read(), bar_focused.read()});
         }));
 

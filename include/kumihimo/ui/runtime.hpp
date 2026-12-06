@@ -11,6 +11,7 @@
 #include <kumihimo/render/paint.hpp>
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 
 namespace kumihimo::authoring {
@@ -153,7 +154,11 @@ public:
     }
 
     // Registers a command before mount. Registration after mount changes nothing and reports runtime_mounted;
-    // duplicate IDs and invalid descriptors are reported by mount.
+    // duplicate IDs and invalid descriptors are reported by mount. A control bound with bind() needs no
+    // registration: the presentation that first shows it registers its generated command state.<name> with it,
+    // labelled "Toggle <name>" or "Edit <name>", which stays registered afterwards. The command toggles a
+    // Checkbox's or Switch's state, and sets a text field's state to Change::edited() when the request carries an
+    // edit. A registered command or action with that ID rejects the presentation with runtime_binding.
     std::vector<Diagnostic> command(Command);
     // Composes once, or composes again for every replacement so a C++ branch can change the structure.
     // Validates the commands and accepts the first presentation; mounting twice reports runtime_mounted.
@@ -236,6 +241,8 @@ private:
     Result<RuntimeUpdate> reveal(RuntimeUpdate);
     void accept(std::unique_ptr<View>);
     Result<RuntimeUpdate> unmounted() const;
+    // The registry of these commands, adding each of their actions to the context.
+    static Result<CommandRegistry> registry(const std::vector<Command>&, ValidationContext&);
 
     RuntimeOptions options_;
     // The sheet and theme styles resolve with: the borrowed ones, an empty sheet when none was supplied, or the
@@ -250,6 +257,8 @@ private:
     std::vector<Command> commands_;
     std::optional<CommandRegistry> registry_;
     ValidationContext actions_;
+    // The generated actions of bound controls, whose commands commands_ holds once a presentation shows them.
+    std::set<std::string, std::less<>> bound_;
     std::function<Element()> compose_;
     std::unique_ptr<View> accepted_;
     // Requested offsets under the scroll boxes' author IDs. Layout clamps them; an acceptance keeps what was

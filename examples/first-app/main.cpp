@@ -29,10 +29,10 @@ struct FieldProps {
 ui::Element Field(FieldProps props, std::vector<ui::Element> children) {
     return ui::Row({ui::Text(std::move(props.label)), ui::Column(std::move(children))}).gap(props.gap);
 }
-ui::Element FirstApp(ui::Value<bool> enabled, ui::Value<std::string> summary) {
+ui::Element FirstApp(ui::Binding<bool> enabled, ui::Value<std::string> summary) {
     return ui::Column({
                           ui::Text("My first app"),
-                          Field({"Feature"}, {ui::Checkbox("Enable feature", enabled, "app.toggle")
+                          Field({"Feature"}, {ui::Checkbox("Enable feature", enabled)
                                                   .id("toggle")
                                                   .padding(4, 8)
                                                   .background(Color{0.8f, 0.9f, 1, 1})}),
@@ -61,23 +61,15 @@ int main() {
     try {
         constexpr Size viewport{480, 180};
         PlaceholderTextShaper text;
-        // The application's own data. The runtime never writes it; the command's accepted work does.
-        bool feature = false;
-
         // One runtime lifetime; these weak state/derived handles expire with it.
         ui::Runtime app({.viewport = viewport, .text = &text});
-        const auto enabled = app.state("enabled", feature);
+        const auto enabled = app.state("enabled", false);
         const auto summary = app.computed("summary", [enabled] {
             return enabled.read() ? std::string("Feature enabled") : std::string("Feature disabled");
         });
-        // The command proposes the new observation; the application value changes only once the
-        // replacement presentation is accepted.
-        app.command(ui::Command("app.toggle", "Toggle feature").run([&](ui::Change& change) {
-            const bool next = !enabled.read();
-            change.set(enabled, next);
-            change.on_accept([&feature, next] { feature = next; });
-        }));
-        take(app.mount(FirstApp(enabled, summary)));
+        // The bound Checkbox requests the generated command state.enabled, which toggles the state only
+        // through a change the runtime accepts together with the replacement presentation.
+        take(app.mount(FirstApp(ui::bind(enabled), summary)));
         const auto summary_name = [&] { return take(app.semantic("summary")).name; };
 
         SyntheticGlyphs raster;
@@ -97,17 +89,17 @@ int main() {
         };
         input({1us, FocusNext{}}, CommandSource::keyboard);
         input({2us, Activate{}}, CommandSource::keyboard);
-        require(feature && summary_name() == "Feature enabled", "Keyboard toggle differs");
+        require(enabled.read() && summary_name() == "Feature enabled", "Keyboard toggle differs");
         const auto changed = capture();
         require(changed != initial && capture() == changed, "CPU capture differs");
         std::cout << summary_name() << '\n';
         // Focus is recovered by the Checkbox's author ID in each replacement.
         input({3us, Activate{}}, CommandSource::gamepad);
-        require(!feature && executed == 2 && app.focused() == "toggle" && summary_name() == "Feature disabled",
+        require(!enabled.read() && executed == 2 && app.focused() == "toggle" && summary_name() == "Feature disabled",
                 "Gamepad toggle or focus recovery differs");
         require(capture() == initial, "Restored CPU image differs");
         std::cout << summary_name() << '\n'
-                  << "2 host commands; " << extent.width << 'x' << extent.height
+                  << "2 commands; " << extent.width << 'x' << extent.height
                   << " RGBA8 capture in memory (placeholder text, synthetic glyphs; no window)\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

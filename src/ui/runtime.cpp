@@ -122,6 +122,18 @@ InteractionState interaction(const std::vector<PointerState>& pointers, std::opt
     state.focused = focused;
     return state;
 }
+// The generated command of a bound control: a Checkbox or Switch toggles its state, and a text field sets its
+// state to the runtime's edit; a request without an edit, such as a press on the field, changes nothing.
+Command binding_command(const std::string& action, const std::variant<Signal<bool>, Signal<TextEditState>>& state) {
+    const auto name = action.substr(action.find('.') + 1);
+    if (const auto* checked = std::get_if<Signal<bool>>(&state))
+        return Command(action, "Toggle " + name).run([state = *checked](Change& change) {
+            change.set(state, !state.read());
+        });
+    return Command(action, "Edit " + name).run([state = std::get<Signal<TextEditState>>(state)](Change& change) {
+        if (const auto* edited = change.edited()) change.set(state, *edited);
+    });
+}
 } // namespace
 
 Command::Command(std::string id, std::string label) : actions_{id} {
@@ -156,6 +168,11 @@ Command& Command::run(std::function<void(Change&)> work) {
 // One complete presentation candidate, with the focus and pointer state recovered against its tree.
 struct Runtime::View {
     CommandSnapshot commands;
+    // The generated commands of bound controls this candidate shows first, and the registry and actions that
+    // include them; the runtime takes them when it accepts the candidate.
+    std::vector<Command> bound;
+    std::optional<CommandRegistry> registry;
+    ValidationContext actions;
     std::unique_ptr<UiTree> tree;
     std::vector<StyleDeclarations> instance; // The composition's instance styles, to resolve again.
     std::vector<ResolvedStyle> styles;
@@ -308,6 +325,20 @@ std::vector<Diagnostic> Runtime::command(Command command) {
     return {};
 }
 
+Result<CommandRegistry> Runtime::registry(const std::vector<Command>& commands, ValidationContext& actions) {
+    std::vector<CommandDescriptor> descriptors;
+    CommandBindings bindings;
+    for (const auto& command : commands) {
+        descriptors.push_back(command.descriptor_);
+        for (const auto& action : command.actions_) {
+            if (!bindings.emplace(action, command.descriptor_.id).second)
+                return fail<CommandRegistry>(error("runtime_action", "Action '" + action + "' requests two commands."));
+            actions.actions.insert(action);
+        }
+    }
+    return CommandRegistry::create(std::move(descriptors), std::move(bindings));
+}
+
 Result<RuntimeUpdate> Runtime::mount(Element element) {
     return mount([element = std::move(element)] { return element; });
 }
@@ -315,18 +346,11 @@ Result<RuntimeUpdate> Runtime::mount(Element element) {
 Result<RuntimeUpdate> Runtime::mount(std::function<Element()> compose) {
     if (registry_) return fail<RuntimeUpdate>(error("runtime_mounted", "Mount the runtime once."));
     if (!options_.text) return fail<RuntimeUpdate>(error("runtime_text", "Supply the text service in RuntimeOptions."));
-    std::vector<CommandDescriptor> descriptors;
-    CommandBindings bindings;
-    for (const auto& command : commands_) {
-        descriptors.push_back(command.descriptor_);
-        for (const auto& action : command.actions_) {
-            if (!bindings.emplace(action, command.descriptor_.id).second)
-                return fail<RuntimeUpdate>(error("runtime_action", "Action '" + action + "' requests two commands."));
-            actions_.actions.insert(action);
-        }
+    auto registry = Runtime::registry(commands_, actions_);
+    if (!registry) {
+        actions_ = {};
+        return fail<RuntimeUpdate>(registry);
     }
-    auto registry = CommandRegistry::create(std::move(descriptors), std::move(bindings));
-    if (!registry) return fail<RuntimeUpdate>(registry);
     registry_ = std::move(*registry.value);
     compose_ = std::move(compose);
     auto view = prepare(viewport_, offsets_, false);
@@ -342,6 +366,17 @@ Result<RuntimeUpdate> Runtime::mount(std::function<Element()> compose) {
 
 void Runtime::accept(std::unique_ptr<View> view) {
     accepted_ = std::move(view);
+    // Commands of bound controls this presentation shows first stay registered from now on.
+    if (accepted_->registry) {
+        for (auto& command : accepted_->bound) {
+            bound_.insert(command.descriptor_.id);
+            commands_.push_back(std::move(command));
+        }
+        registry_ = std::move(accepted_->registry);
+        actions_ = std::move(accepted_->actions);
+        accepted_->bound.clear();
+        accepted_->registry.reset();
+    }
     // Offsets of scroll boxes absent from this presentation stay, so a branch that returns keeps its own. A box
     // keeps the offset requested of it rather than the one layout clamped, so content that shrinks and grows back
     // returns to where it was.
@@ -363,24 +398,49 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     using R = std::unique_ptr<View>;
     auto authored = session_.lower(compose_(), actions_);
     if (!authored) return fail<R>(authored);
+    // Bound controls shown for the first time bring their generated commands, registered on acceptance.
+    std::vector<Command> bound;
+    for (const auto& [action, state] : authored.value->bindings) {
+        if (bound_.contains(action)) continue;
+        if (actions_.actions.contains(action))
+            return fail<R>(error("runtime_binding", "Action '" + action +
+                                                        "' of a bound control already requests a registered "
+                                                        "command; rename the state or the command."));
+        bound.push_back(binding_command(action, state));
+    }
+    std::optional<CommandRegistry> grown;
+    auto actions = actions_;
+    if (!bound.empty()) {
+        auto commands = commands_;
+        commands.insert(commands.end(), bound.begin(), bound.end());
+        auto registry = Runtime::registry(commands, actions);
+        if (!registry) return fail<R>(registry);
+        grown = std::move(*registry.value);
+    }
     // States are read after lowering, which settles the graph that the commands' values read.
     CommandStates states;
-    for (const auto& command : commands_)
-        states[command.descriptor_.id] = {.enabled = command.enabled_.snapshot(session_.runtime_),
-                                          .checked = command.checked_.snapshot(session_.runtime_)};
-    auto commands = CommandSnapshot::publish(*registry_, ++generation_, options_.mode, std::move(states));
+    for (const auto* list : {&commands_, &bound})
+        for (const auto& command : *list)
+            states[command.descriptor_.id] = {.enabled = command.enabled_.snapshot(session_.runtime_),
+                                              .checked = command.checked_.snapshot(session_.runtime_)};
+    auto commands =
+        CommandSnapshot::publish(grown ? *grown : *registry_, ++generation_, options_.mode, std::move(states));
     if (!commands) return fail<R>(commands);
     const auto reject = [&](auto& result) {
         return Result<R>{std::nullopt,
                          locate(authored.value->document, authored.value->sources, std::move(result.diagnostics))};
     };
-    auto document = commands.value->apply_eligibility(authored.value->document, actions_);
+    auto document = commands.value->apply_eligibility(authored.value->document, actions);
     if (!document) return reject(document);
-    auto tree = UiTree::create(*document.value, actions_);
+    auto tree = UiTree::create(*document.value, actions);
     if (!tree) return reject(tree);
     auto styles = resolve_styles({tree.value->get(), sheet_, {}, authored.value->styles, theme_});
     if (!styles) return reject(styles);
+    const bool added = grown.has_value();
     auto view = std::make_unique<View>(View{.commands = std::move(*commands.value),
+                                            .bound = std::move(bound),
+                                            .registry = std::move(grown),
+                                            .actions = added ? std::move(actions) : ValidationContext{},
                                             .tree = std::move(*tree.value),
                                             .instance = std::move(authored.value->styles),
                                             .styles = std::move(*styles.value),

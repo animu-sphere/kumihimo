@@ -44,6 +44,45 @@ private:
     friend class Runtime;
 };
 
+// The states a control can be bound to: a Checkbox's or Switch's checked value, and a text field's editing state.
+template<class T>
+concept BindableState = std::is_same_v<T, bool> || std::is_same_v<T, TextEditState>;
+namespace detail {
+// The generated action of the state at this reactive path, or the diagnostic that rejects binding it.
+Result<std::string> state_action(const std::string& path);
+}
+// A control's two-way binding to named state, made by bind(). The control presents the state and requests the
+// generated command state.<name>, which the runtime facade registers when a presentation first shows the control
+// and which stages the control's new value as a Change. A binding never writes state directly.
+template<BindableState T> class Binding final {
+public:
+    const Signal<T>& state() const noexcept { return state_; }
+    // The generated action and command ID, state.<name>; empty when the state cannot be bound.
+    const std::string& action() const noexcept { return action_; }
+
+private:
+    explicit Binding(Signal<T> state) : state_(std::move(state)) {
+        try {
+            auto action = detail::state_action(state_.path());
+            if (action)
+                action_ = std::move(*action.value);
+            else
+                error_ = std::move(action.diagnostics.front());
+        } catch (const ReactiveError& error) {
+            error_ = error.diagnostic();
+        }
+    }
+    Signal<T> state_;
+    std::string action_;
+    std::optional<Diagnostic> error_; // Reported when the bound control is lowered.
+    template<BindableState U> friend Binding<U> bind(Signal<U>);
+    friend struct detail::Lowerer;
+};
+// Binds a control to state that the runtime created with Runtime::state and a name of a lower-case letter
+// followed by lower-case letters, digits or underscores, at most 122 bytes. Other state, including expired
+// handles, is reported when the control is lowered.
+template<BindableState T> Binding<T> bind(Signal<T> state) { return Binding<T>(std::move(state)); }
+
 struct Props {
     std::optional<std::string> id;
     std::vector<std::string> classes;
@@ -624,27 +663,35 @@ Element Button(Value<std::string> label, std::string action, ButtonProps = {});
 // presentational "[x]" / "[ ]" marker Text and its <id>-label Text; it projects a
 // checkbox named by the label with `selected` as its checked state. Requires a stable ID.
 Element Checkbox(Value<std::string> label, Value<bool> checked, std::string action, CheckboxProps = {});
+// Bound to state: requests the generated command, which toggles the state.
+Element Checkbox(Value<std::string> label, Binding<bool> checked, CheckboxProps = {});
 // The same controlled contract as an on/off switch: a 32x18 rounded <id>-track whose
 // <id>-thumb sits at the start when off and the end when on, then the <id>-label Text.
 // Projects a switch role; the track turns blue when on. Requires a stable ID.
 Element Switch(Value<std::string> label, Value<bool> on, std::string action, SwitchProps = {});
+Element Switch(Value<std::string> label, Binding<bool> on, SwitchProps = {}); // Toggles the bound state.
 // Controlled single-line observation: <id>-label, <id>-value (committed text) and byte
 // selection Text children; an open composition presents its preedit instead. Projects a
 // text_input named by its label whose value is the presented text. Requires a stable ID.
 // The host routes edits through this activate owner.
 Element TextInput(Value<std::string> label, Value<TextEditState> value, std::string action, TextInputProps = {});
+// Bound to state: requests the generated command, which sets the state to the runtime's edit of the field.
+Element TextInput(Value<std::string> label, Binding<TextEditState> value, TextInputProps = {});
 // Controlled multiple-line observation with TextInput's parts: <id>-label, <id>-value (the
 // presented text, one visual line per LF and wrapped to the field width) and the byte
 // selection Text. Requires a TextLines::multiple state and a stable ID. Projects a
 // text_editor named by its label whose value is the presented text. The host routes edits,
 // including Enter as an LF insertion and geometric Up/Down, through this activate owner.
 Element TextEditor(Value<std::string> label, Value<TextEditState> value, std::string action, TextEditorProps = {});
+Element TextEditor(Value<std::string> label, Binding<TextEditState> value, TextEditorProps = {}); // As TextInput.
 // Controlled numeric draft: a row with <id>-label, an <id>-field holding the <id>-value
 // draft Text, then presentational <id>-decrease / <id>-increase step parts. Projects a
 // number_input named by its label whose value is the presented draft text. The host owns
 // editing, parsing (parse_number), Enter/Escape and Up/Down or step-part adjustment
 // (step_number), and the accepted number. Requires a stable ID.
 Element NumberInput(Value<std::string> label, Value<TextEditState> draft, std::string action, NumberInputProps = {});
+// Bound to the draft as TextInput is; parsing and stepping stay with the host.
+Element NumberInput(Value<std::string> label, Binding<TextEditState> draft, NumberInputProps = {});
 // Controlled single-line search query: a row with the display-none <id>-label Text naming it, an
 // <id>-field Row that grows and clips, holding the <id>-value query Text and, while the presented
 // query is empty, the <id>-placeholder Text, then a presentational 20-unit <id>-clear part shown
@@ -653,6 +700,7 @@ Element NumberInput(Value<std::string> label, Value<TextEditState> draft, std::s
 // and presses on <id>-clear to clearing the query, and applies the query, for example with
 // filter_items. Requires a single-line state and a stable ID.
 Element SearchBox(Value<std::string> label, Value<TextEditState> query, std::string action, SearchBoxProps = {});
+Element SearchBox(Value<std::string> label, Binding<TextEditState> query, SearchBoxProps = {}); // As TextInput.
 // Controlled file or folder path with host-delegated browsing: a Column projecting a group named by its
 // display-none <id>-label Text, holding an <id>-row Row with the <id>-path field and the <id>-browse
 // Button, then the <id>-status Text while props.status is nonempty. <id>-path is a text_input named by
@@ -1110,6 +1158,9 @@ struct Presentation {
     std::map<std::string, SliderControl, std::less<>> sliders;
     std::set<std::string, std::less<>> splits;
     std::map<std::string, ScrollbarControl, std::less<>> scrollbars;
+    // The state each bound control writes, under its generated action. Lowering validates these actions without
+    // the context naming them; a host maps each to a command that stages the control's value.
+    std::map<std::string, std::variant<Signal<bool>, Signal<TextEditState>>, std::less<>> bindings;
 };
 
 // One host-owned form lifetime on its creating UI thread. Compose once using

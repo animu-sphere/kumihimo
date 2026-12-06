@@ -24,7 +24,7 @@ The program prints:
 Feature disabled
 Feature enabled
 Feature disabled
-2 host commands; 480x180 RGBA8 capture in memory (placeholder text, synthetic glyphs; no window)
+2 commands; 480x180 RGBA8 capture in memory (placeholder text, synthetic glyphs; no window)
 ```
 
 It supplies logical keyboard/gamepad events itself, inspects accepted semantic text, and captures CPU pixels in memory. It exits with a nonzero code and a diagnostic if an operation fails. It opens no window and writes no image file. Placeholder text metrics and synthetic glyph marks make this a deterministic host example rather than a real-font UI.

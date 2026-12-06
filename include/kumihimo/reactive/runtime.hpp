@@ -42,6 +42,7 @@ using ReactiveApply = std::function<std::function<void()>(const std::any&)>;
 std::any reactive_read(const ReactiveRef&);
 std::any reactive_snapshot_read(const ReactiveRef&, const std::shared_ptr<ReactiveState>&);
 std::uint64_t reactive_revision(const ReactiveRef&);
+std::string reactive_path(const ReactiveRef&);
 bool reactive_write(const ReactiveRef&, std::any);
 void reactive_dispose(const ReactiveRef&);
 template<class T, class Equal> ReactiveEqual reactive_equal(Equal equal) {
@@ -68,6 +69,8 @@ public:
     T read() const { return std::any_cast<T>(detail::reactive_read(ref_)); }
     bool write(T value) const { return detail::reactive_write(ref_, std::any(std::move(value))); }
     std::uint64_t revision() const { return detail::reactive_revision(ref_); }
+    // The diagnostic path that names this value, such as /reactive/root/values/<escaped-name>.
+    std::string path() const { return detail::reactive_path(ref_); }
 
 private:
     explicit Signal(detail::ReactiveRef ref) : ref_(std::move(ref)) {}
