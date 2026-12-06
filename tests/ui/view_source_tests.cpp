@@ -9,6 +9,7 @@ using namespace kumihimo;
 using namespace kumihimo::authoring;
 using kumihimo::test::check;
 using kumihimo::test::has;
+using namespace std::chrono_literals;
 
 namespace {
 template<class T> T take(Result<T> result) {
@@ -101,6 +102,228 @@ void first_app_parity() {
           "A composed node must carry its element's span in the view");
 }
 
+// One section of the Settings starter's form, as examples/settings-starter/main.cpp composes it without its
+// scrollbar, written as a view.
+constexpr std::string_view settings_view = R"view(
+view SettingsForm {
+    Column {
+        id: settings
+        classes: "form"
+        Text { text: "Settings" }
+        HorizontalSplitPane {
+            id: "settings-panes"
+            label: "Resize sidebar"
+            size: bind(sidebar)
+            min_first: 96
+            min_second: 240
+            handle_size: 8
+            height: 144
+            ScrollView {
+                id: categories
+                height: 64
+                gap: 12
+                Button { id: "section-account" label: "* account" classes: "control" on activate: app.account }
+                Button { id: "section-about" label: "about" classes: "control" on activate: app.about }
+            }
+            ScrollView {
+                id: "settings-form"
+                height: 144
+                gap: 12
+                grow: 1
+                Text { id: "selected-section" text: "Section account" classes: "status" }
+                Row {
+                    gap: 12
+                    Text { text: "Account" }
+                    Column {
+                        TextInput { id: username label: "Username" value: bind(username) classes: "control" }
+                    }
+                }
+                Row {
+                    gap: 12
+                    Text { text: "About" }
+                    Column {
+                        Tabs {
+                            id: about
+                            label: "About"
+                            selected: bind(about)
+                            Tab { key: help label: "Help" Text { id: "section-help" text: "Apply saves the whole draft." } }
+                            Tab { key: version label: "Version" Text { id: "section-version" text: "Settings starter 1.0" } }
+                        }
+                    }
+                }
+                Dropdown {
+                    id: theme
+                    label: "Theme"
+                    selected: bind(theme)
+                    open: bind(theme_open)
+                    classes: "control"
+                    Option { key: system label: "System" }
+                    Option { key: light label: "Light" }
+                    Option { key: dark label: "Dark" }
+                }
+                Text { id: summary text: summary classes: "status" }
+                Row {
+                    gap: 12
+                    Button {
+                        id: apply
+                        label: "Apply"
+                        classes: "control"
+                        background: rgb(0.6, 0.75, 0.95)
+                        on activate: app.apply
+                    }
+                    Button { id: cancel label: "Cancel" classes: "control" on activate: app.cancel }
+                }
+                Slider { id: volume label: "Volume" value: bind(volume) min: 0 max: 100 step: 5 classes: "control" }
+                Slider { id: scale label: "Scale" value: bind(scale) min: 0.75 max: 2 step: 0.25 classes: "control" }
+                ComboBox {
+                    id: density
+                    label: "Density"
+                    selected: bind(density)
+                    open: bind(density_open)
+                    classes: "control"
+                    Option { key: compact label: "Compact" }
+                    Option { key: comfortable label: "Comfortable" }
+                    Option { key: spacious label: "Spacious" }
+                }
+            }
+        }
+    }
+}
+)view";
+
+StyleSheet settings_styles() {
+    return {
+        {{StyleSelector::of_class("control"), {.padding = Edges{4, 8, 4, 8}, .background = Color{0.8f, 0.9f, 1, 1}}},
+         {StyleSelector::of_class("status"), {.color = Color{0.25f, 0.3f, 0.4f, 1}}}}};
+}
+
+// The same section composed in C++, again for each replacement so the About panel follows the selected tab.
+struct SettingsRun {
+    PlaceholderTextShaper text;
+    StyleSheet sheet = settings_styles();
+    Runtime app{{.viewport = {640, 240}, .text = &text, .sheet = &sheet}};
+    Signal<TextEditState> username = app.state("username", take(make_text_edit_state(1, "Ada")));
+    Signal<std::string> theme = app.state("theme", std::string("system"));
+    Signal<bool> theme_open = app.state("theme_open", false);
+    Signal<int> volume = app.state("volume", 50);
+    Signal<float> scale = app.state("scale", 1.f);
+    Signal<std::string> density = app.state("density", std::string("comfortable"));
+    Signal<bool> density_open = app.state("density_open", false);
+    Signal<std::string> about = app.state("about", std::string("help"));
+    Signal<float> sidebar = app.state("sidebar", 140.f);
+    Computed<std::string> summary =
+        app.computed("summary", [username = username] { return "User " + username.read().text; });
+    int commands = 0;
+    std::int64_t time = 0; // Microseconds of the last dispatched input.
+
+    explicit SettingsRun(bool from_view) {
+        std::map<std::string, CommandHandle> handles;
+        for (const auto* id : {"app.account", "app.about", "app.apply", "app.cancel"})
+            handles.emplace(id, take(app.command(Command(id, id).run([this](Change&) { ++commands; }))));
+        if (from_view) {
+            take(app.mount(take(Runtime::load_view(settings_view, "settings.kumihimo"))));
+            return;
+        }
+        take(app.mount([this, handles] {
+            const auto control = [](Element element) { return element.classes({"control"}); };
+            const auto field = [](std::string label, std::vector<Element> children) {
+                return Row({Text(std::move(label)), Column(std::move(children))}).gap(12);
+            };
+            auto combo = ComboBox("Density", bind(density),
+                                  {{"compact", "Compact"}, {"comfortable", "Comfortable"}, {"spacious", "Spacious"}},
+                                  bind(density_open), {.node = {.id = "density", .classes = {"control"}}});
+            std::vector<Element> rows{
+                Text("Section account").id("selected-section").classes({"status"}),
+                field("Account", {control(authoring::TextInput("Username", bind(username)).id("username"))}),
+                field("About", {Tabs("About", bind(about), {{"help", "Help"}, {"version", "Version"}},
+                                     {about.read() == "help" ? Text("Apply saves the whole draft.").id("section-help")
+                                                             : Text("Settings starter 1.0").id("section-version")})
+                                    .id("about")}),
+                control(Dropdown("Theme", bind(theme), {{"system", "System"}, {"light", "Light"}, {"dark", "Dark"}},
+                                 bind(theme_open))
+                            .id("theme")),
+                Text(summary).id("summary").classes({"status"}),
+                Row({control(Button("Apply", handles.at("app.apply")).id("apply"))
+                         .background(Color{0.6f, 0.75f, 0.95f, 1}),
+                     control(Button("Cancel", handles.at("app.cancel")).id("cancel"))})
+                    .gap(12),
+                control(Slider("Volume", bind(volume), SliderRange{0, 100, 5}).id("volume")),
+                control(Slider("Scale", bind(scale), NumberRange{.75, 2, .25}).id("scale")),
+                std::move(combo.field)};
+            return Column(
+                       {Text("Settings"),
+                        HorizontalSplitPane(
+                            ScrollView({control(Button("* account", handles.at("app.account")).id("section-account")),
+                                        control(Button("about", handles.at("app.about")).id("section-about"))})
+                                .id("categories")
+                                .height(64)
+                                .gap(12),
+                            ScrollView(std::move(rows)).id("settings-form").height(144).gap(12).grow(1), bind(sidebar),
+                            {.limits = {96, 240, 8}, .label = "Resize sidebar"})
+                            .id("settings-panes")
+                            .height(144),
+                        std::move(combo.list)})
+                .id("settings")
+                .classes({"form"});
+        }));
+    }
+};
+
+void settings_form_parity() {
+    SettingsRun cpp(false), view(true);
+    same(cpp.app, view.app, "The Settings view must present what its C++ composition presents");
+    // Each step drives both runtimes alike, and they must agree afterwards.
+    const auto both = [&](auto step, const char* message) {
+        step(cpp);
+        step(view);
+        same(cpp.app, view.app, message);
+    };
+    both([](SettingsRun& run) { (void)take(run.app.activate("about-tab-version")); },
+         "Selecting a tab must show its panel alike");
+    check(view.about.read() == "version" && view.app.semantic("section-version") && !view.app.semantic("section-help"),
+          "The view's Tabs must show the selected tab's panel");
+    both(
+        [](SettingsRun& run) {
+            (void)take(run.app.activate("theme-trigger"));
+            (void)take(run.app.activate("theme-option-dark"));
+        },
+        "Choosing a Dropdown option must present alike");
+    both(
+        [](SettingsRun& run) {
+            (void)take(run.app.activate("volume"));
+            (void)take(run.app.activate("scale"));
+        },
+        "Stepping both Sliders must present alike");
+    // Keyboard input reaches controls the form scrolls into view as focus moves to them.
+    const auto send = [](SettingsRun& run, decltype(InputEvent::data) data) {
+        (void)take(run.app.dispatch({std::chrono::microseconds(++run.time), std::move(data)}, CommandSource::keyboard));
+    };
+    const auto seek = [&](SettingsRun& run, std::string_view id) {
+        for (int i = 0; i < 24 && run.app.focused() != id; ++i) send(run, FocusNext{});
+        check(run.app.focused() == id, "Focus must reach the control");
+    };
+    both(
+        [&](SettingsRun& run) {
+            seek(run, "density");
+            send(run, Activate{});
+            send(run, Navigate{Direction::down, false});
+            send(run, Activate{});
+        },
+        "Choosing a ComboBox option must present alike");
+    both(
+        [&](SettingsRun& run) {
+            seek(run, "username");
+            send(run, kumihimo::TextInput{"!"});
+        },
+        "Typing into the bound TextInput must present alike");
+    check(view.theme.read() == "dark" && view.volume.read() == 55 && view.scale.read() == 1.25f &&
+              view.density.read() == "spacious" && !view.density_open.read() && view.username.read().text == "Ada!" &&
+              take(view.app.semantic("summary")).name == "User Ada!",
+          "The view's controls must change their bound states");
+    both([](SettingsRun& run) { (void)take(run.app.activate("apply")); }, "A Button must request its command alike");
+    check(view.commands == 1 && cpp.commands == 1, "The view's Button must request its registered command");
+}
+
 Result<Element> load(std::string_view source, const ViewScope& scope = {}) {
     return load_view(source, "test.kumihimo", scope);
 }
@@ -153,6 +376,31 @@ void diagnostics() {
            "An unregistered command must be rejected");
     expect("view V { Button { label: \"Go\" on press: app.press } }", "view_property", "on press: app.press",
            "An event other than activate must be rejected");
+    expect("view V { Text { text: \"a\" \"b\" } }", "view_value", "\"a\" \"b\"", "A text must be one string");
+    expect("view V { Column { classes: control } }", "view_value", "control", "Classes must be strings");
+    expect("view V { Option { key: a label: \"A\" } }", "view_kind", "Option { key: a label: \"A\" }",
+           "An Option outside a Dropdown or ComboBox must be rejected");
+    expect("view V { Tabs { id: t label: \"T\" selected: bind(name) Text { text: \"x\" } } }", "view_kind",
+           "Text { text: \"x\" }", "Tabs must hold only Tab elements");
+    expect("view V { Column { Tabs { id: t label: \"T\" selected: bind(name) Tab { key: a } } } }", "view_property",
+           "Tab { key: a }", "A Tab without a label must be rejected");
+    expect("view V { Dropdown { id: d label: name selected: bind(name) open: bind(on) } }", "view_value", "name",
+           "A Dropdown's label must be a string");
+    expect("view V { TextInput { id: t label: \"T\" value: bind(name) } }", "view_name", "bind(name)",
+           "A TextInput must bind a text edit state");
+    expect("view V { Slider { id: s label: \"S\" value: bind(name) } }", "view_name", "bind(name)",
+           "A Slider must bind an int or float state");
+    expect("view V { Slider { id: s label: \"S\" value: bind(count) step: 0.5 } }", "view_value", "0.5",
+           "An integer Slider's step must be whole");
+    expect("view V { HorizontalSplitPane { id: s size: bind(count) Column { } Column { } } }", "view_name",
+           "bind(count)", "A SplitPane must bind a float state");
+    expect("view V { Column { VerticalSplitPane { id: s size: bind(count) Column { } } } }", "view_property",
+           "VerticalSplitPane { id: s size: bind(count) Column { } }", "A SplitPane must hold two panes");
+    expect(
+        "view V { ComboBox { id: c label: \"C\" selected: bind(name) open: bind(on) Option { key: a label: \"A\" } } }",
+        "view_property",
+        "ComboBox { id: c label: \"C\" selected: bind(name) open: bind(on) Option { key: a label: \"A\" } }",
+        "A ComboBox's list needs a root that holds children");
 
     // Every problem in the composition is reported, not only the first.
     const std::string several = "view V { Column { spacing: 4 Text { text: missing } } }";
@@ -271,9 +519,10 @@ void runtime_names() {
 int main() {
     try {
         first_app_parity();
+        settings_form_parity();
         diagnostics();
         runtime_names();
-        std::cout << ".kumihimo view parity, name binding, diagnostic and location checks passed\n";
+        std::cout << ".kumihimo view parity, Settings widget, name binding, diagnostic and location checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

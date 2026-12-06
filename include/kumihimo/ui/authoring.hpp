@@ -1011,6 +1011,19 @@ Element Tabs(std::string label, std::string selected, std::vector<TabOption> tab
 // command ID, as for a bound Dropdown. The composition still supplies the selected tab's panel.
 Element Tabs(std::string label, Binding<std::string> selected, std::vector<TabOption> tabs, std::vector<Element> panel,
              CollectionProps = {});
+// One tab of bound Tabs together with its panel content. The panel is required, so a tab list without panels still
+// means the TabOption form.
+struct TabPanel {
+    TabPanel(std::string key, std::string label, std::vector<Element> panel, bool disabled = false)
+        : key(std::move(key)), label(std::move(label)), panel(std::move(panel)), disabled(disabled) {}
+    std::string key;
+    std::string label;
+    std::vector<Element> panel;
+    bool disabled = false;
+};
+// Bound Tabs whose panels belong to their tabs: lowering reads the selected key and composes that tab's panel, so a
+// composition made once still shows the selected tab's content. A key no tab has shows an empty panel.
+Element Tabs(std::string label, Binding<std::string> selected, std::vector<TabPanel> tabs, CollectionProps = {});
 // A Row of ordinary controls projected as a toolbar named by the display-none <id>-title.
 // Requires a stable ID. Tab enters once at the first eligible control; Left/Right (wrapping)
 // and Home/End move focus without requesting actions. No collections or nested toolbars.

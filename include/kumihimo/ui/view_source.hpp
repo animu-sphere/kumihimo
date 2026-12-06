@@ -50,10 +50,11 @@ private:
 // Parses a `.kumihimo` source holding one `view <Name> { <element> }` and composes its element as the C++ form
 // functions would, each node located at its span in `file`, so a later rejection such as a Checkbox without an ID
 // names the source's byte range. The source is at most 1 MiB of UTF-8, nested at most max_document_depth deep.
-// Elements are Column and Row, which hold child elements, Text (`text`), Button (`label` and `on activate`) and
-// Checkbox (`label` and `checked: bind(<state>)`); every element takes `id`, `padding`, `gap`, `width`, `height`,
-// `grow`, `background`, `color` and `font_size`. A property reads a string, numbers, a #RRGGBB[AA], rgb(r, g, b) or
-// rgba(r, g, b, a) color, or a name from the scope. Problems are reported with the source span: view_syntax,
+// Elements are Column, Row and ScrollView, which hold child elements, Text, Button, Checkbox, TextInput, Slider,
+// Tabs of Tab entries, Dropdown and ComboBox of Option entries, and Horizontal and VerticalSplitPane of two panes, as
+// docs/architecture/ui-model.md lists their properties; every element takes `id`, `classes`, `padding`, `gap`,
+// `width`, `height`, `grow`, `background`, `color` and `font_size`. A property reads one or more strings, numbers, a
+// #RRGGBB[AA], rgb(r, g, b) or rgba(r, g, b, a) color, a name from the scope or `bind(<state>)`. Problems are reported with the source span: view_syntax,
 // view_kind, view_property, view_value and view_name, and view_size or view_depth past the bounds.
 Result<Element> load_view(std::string_view source, std::string file, const ViewScope& scope);
 

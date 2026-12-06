@@ -2126,6 +2126,29 @@ Element Tabs(std::string label, Binding<std::string> selected, std::vector<TabOp
         });
 }
 
+Element Tabs(std::string label, Binding<std::string> selected, std::vector<TabPanel> tabs, CollectionProps props) {
+    using L = detail::Lowerer;
+    return L::deferred(std::move(props), [label, selected, tabs](const ReactiveRuntime& runtime, CollectionProps p) {
+        std::vector<Diagnostic> errors;
+        const auto key = L::read(selected, runtime, errors);
+        const auto node = p.node;
+        std::vector<TabOption> shown;
+        std::vector<Element> panel;
+        std::vector<std::pair<std::string, BoundCommand>> bindings;
+        for (const auto& tab : tabs) {
+            TabOption option{tab.key, tab.label, {}, tab.disabled};
+            if (key) {
+                option.action = L::choice(L::action(selected), tab.key, option.action, "tab", errors);
+                bindings.push_back({option.action, BoundCommand{.state = L::state(selected), .key = tab.key}});
+                if (tab.key == *key) panel = tab.panel;
+            }
+            shown.push_back(std::move(option));
+        }
+        if (!errors.empty()) return L::rejected(std::move(errors), node);
+        return L::bound_to(Tabs(label, *key, std::move(shown), std::move(panel), std::move(p)), std::move(bindings));
+    });
+}
+
 Element Accordion(std::vector<AccordionSection> sections, CollectionProps props) {
     const auto again = detail::again(props, [=](CollectionProps p) { return Accordion(sections, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
