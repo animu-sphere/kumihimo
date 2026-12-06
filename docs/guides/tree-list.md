@@ -62,6 +62,20 @@ Pointer activation happens on release, so take the modifiers from the `PointerUp
 
 ## Drag items to reorder
 
+On the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade), give the ListView or TreeView a `CollectionReorder` and the runtime routes the drag for you. Register a typed move command taking object ID `item` and `target` and enumeration `placement` (`before`, `after`), publish the row keys with `Runtime::objects`, and make a state for the drag in progress. The runtime stages each drag on that state, so a `validate` check can refuse a source or clear a target that would not move the item, and a release over the target the state holds requests the command once:
+
+```cpp
+auto drag = runtime.state("drag", std::optional<ui::CollectionDrag>{});
+(void)runtime.validate(drag, [&](std::optional<ui::CollectionDrag>& value, ui::Change& change) {
+    if (value && value->source == pinned) return change.fail("item_move", "This row stays first.");
+    if (value && value->target && !moves(value->source, *value->target)) value->target.reset();
+});
+// In the composition: read drag to dim the source, mark the target and place a DragPreview.
+ui::ListView("Items", selected, rows, {.node = {.id = "items"}, .reorder = ui::CollectionReorder{drag, "item.move"}});
+```
+
+A disabled move command or a refused source leaves the press an ordinary click. The steps below are what the runtime does, for a host that composes the stages itself.
+
 Include [collection_drag.hpp](../../include/kumihimo/input/collection_drag.hpp) and retain a `CollectionDragDispatcher` constructed with the collection's ID to let users drag rows to a new position. The host owns the order; the dispatcher only reports where a row would land.
 
 1. Dispatch it before ordinary pointer routing and refresh it at every accepted view. A press on a row is not consumed, so selection by click and focus on press work as before. A press that travels 4 logical units (`CollectionDragOptions::threshold`) starts a drag; on `started`, reset the ordinary `PointerDispatcher` so the release selects nothing. Reset the dispatcher instead when the source cannot move.

@@ -13,6 +13,18 @@ Diagnostic error(std::string code, std::string message) {
 }
 template<class T, class U> Result<T> fail(Result<U>& result) { return {std::nullopt, std::move(result.diagnostics)}; }
 template<class T> Result<T> fail(Diagnostic diagnostic) { return {std::nullopt, {std::move(diagnostic)}}; }
+// What an earlier router left that routing continued from, followed by what later routing returned.
+Result<RuntimeUpdate> after(RuntimeUpdate earlier, Result<RuntimeUpdate> later) {
+    if (!later) return later;
+    auto& update = *later.value;
+    earlier.executions.insert(earlier.executions.end(), std::make_move_iterator(update.executions.begin()),
+                              std::make_move_iterator(update.executions.end()));
+    earlier.diagnostics.insert(earlier.diagnostics.end(), std::make_move_iterator(update.diagnostics.begin()),
+                               std::make_move_iterator(update.diagnostics.end()));
+    earlier.replaced = earlier.replaced || update.replaced;
+    earlier.consumed = earlier.consumed || update.consumed;
+    return {std::move(earlier), {}};
+}
 
 using TextEditOperation = decltype(TextEditRequest::operation);
 // What a key or committed text does in a focused text field: whether the field takes it, and the edit it
@@ -243,6 +255,8 @@ struct Runtime::View {
     std::map<std::string, ScrollbarDispatcher, std::less<>> scrollbars;
     // ComboBox list routing by trigger author ID, which keeps each list's open state across replacements.
     std::map<std::string, ComboBoxDispatcher, std::less<>> comboboxes;
+    // The row dragging of each ListView and TreeView that reorders, by author ID.
+    std::map<std::string, CollectionReorder, std::less<>> reorders;
     InspectionSnapshot inspection;
     UiDrawList paint;
     HitTestInput hit() const { return {tree.get(), styles, &layout}; }
@@ -627,6 +641,13 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     view->edits = std::move(authored.value->edits);
     view->sliders = std::move(authored.value->sliders);
     view->scrollbar_controls = std::move(authored.value->scrollbars);
+    for (auto& [id, reorder] : authored.value->reorders) {
+        if (auto errors = own(reorder.drag); !errors.empty()) return {std::nullopt, std::move(errors)};
+        if (!view->commands.lookup(reorder.command))
+            return fail<R>(error("runtime_reorder", "Register the command '" + reorder.command +
+                                                        "' that a row drop in '" + id + "' requests."));
+    }
+    view->reorders = std::move(authored.value->reorders);
     for (const auto& id : authored.value->splits) {
         const auto* kept = accepted_ && accepted_->splits.contains(id) ? &accepted_->splits.at(id) : nullptr;
         view->splits.emplace(id, kept ? *kept : SplitPaneDispatcher(id));
@@ -974,9 +995,11 @@ Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource sour
     // An open list takes a press anywhere, even on a scrollbar or SplitPane handle, before a capture can.
     auto popped = pop(event, source);
     if (popped.done) return std::move(*popped.done);
-    if (auto captured = capture(event, source)) return std::move(*captured);
-    if (auto slid = slide(event, source)) return std::move(*slid);
-    if (auto placed = place(event, source)) return std::move(*placed);
+    reorder(event, source, popped);
+    if (popped.done) return std::move(*popped.done);
+    if (auto captured = capture(event, source)) return after(std::move(popped.update), std::move(*captured));
+    if (auto slid = slide(event, source)) return after(std::move(popped.update), std::move(*slid));
+    if (auto placed = place(event, source)) return after(std::move(popped.update), std::move(*placed));
     if (const auto* wheel = std::get_if<Scroll>(&event.data)) {
         auto routed = route_scroll(accepted_->hit(), *wheel);
         if (!routed) return fail<RuntimeUpdate>(routed);
@@ -1100,6 +1123,145 @@ Runtime::Popped Runtime::pop(const InputEvent& event, CommandSource source) {
         popped.done = Result<RuntimeUpdate>{std::move(popped.update), {}};
     }
     return popped;
+}
+
+// Row drags in each ListView and TreeView with CollectionProps::reorder. A press on a row stays an ordinary press
+// until it travels the dispatcher's threshold. The drag then starts, unless the collection's command is disabled or
+// the state's checks refuse it, which leaves the press as it was, and ends the ordinary press so its release
+// activates nothing. Each move that changes the drag stages it again; a check that refuses it ends the drag.
+void Runtime::reorder(const InputEvent& event, CommandSource source, Popped& popped) {
+    for (const auto& [id, reorder] : accepted_->reorders) {
+        const auto [entry, added] = row_drags_.try_emplace(id, RowDrag{CollectionDragDispatcher(id), reorder, {}});
+        if (!added) entry->second.reorder = reorder;
+    }
+    for (auto& [id, drag] : row_drags_) {
+        if (!accepted_->reorders.contains(id)) continue;
+        auto routed = drag.dispatcher.dispatch(accepted_->hit(), event);
+        if (!routed) {
+            popped.done = fail<RuntimeUpdate>(routed);
+            return;
+        }
+        const auto result = std::move(*routed.value);
+        const auto shown = [&]() -> std::optional<CollectionDrag> {
+            if (!result.source || !result.position) return std::nullopt;
+            return CollectionDrag{*result.source, *result.position, result.target};
+        };
+        if (result.started) {
+            const auto info = accepted_->commands.lookup(drag.reorder.command);
+            auto presented = info && info.value->state.enabled ? present(drag, shown(), {}) : std::nullopt;
+            if (!presented) {
+                drag.dispatcher.reset();
+                continue;
+            }
+            if (*presented) {
+                auto grabbed = grab(*accepted_, std::nullopt);
+                if (!grabbed) {
+                    popped.done = fail<RuntimeUpdate>(grabbed);
+                    return;
+                }
+                presented->value->replaced = presented->value->replaced || *grabbed.value;
+                presented->value->consumed = true;
+            }
+            popped.done = after(std::move(popped.update), std::move(*presented));
+            return;
+        }
+        if (result.ended) {
+            RuntimeUpdate update;
+            update.consumed = result.consumed;
+            auto ended = drop(drag, result.drop.has_value(), std::move(update), source);
+            if (ended && !result.consumed) {
+                // Input such as Tab ends the drag and continues through ordinary routing.
+                popped.update = std::move(*after(std::move(popped.update), std::move(ended)).value);
+                popped.hovered.reset();
+                return;
+            }
+            popped.done = after(std::move(popped.update), std::move(ended));
+            return;
+        }
+        if (!result.consumed) continue;
+        RuntimeUpdate update;
+        update.consumed = true;
+        auto next = shown();
+        if (!next || next == drag.staged) {
+            popped.done = after(std::move(popped.update), {std::move(update), {}});
+            return;
+        }
+        auto presented = present(drag, std::move(next), update);
+        if (!presented) {
+            drag.dispatcher.reset();
+            presented = drop(drag, false, std::move(update), source);
+        }
+        popped.done = after(std::move(popped.update), std::move(*presented));
+        return;
+    }
+}
+
+std::optional<Result<RuntimeUpdate>> Runtime::present(RowDrag& drag, std::optional<CollectionDrag> value,
+                                                      RuntimeUpdate update) {
+    Change change;
+    change.rules_ = &rules_;
+    change.set(drag.reorder.drag, value);
+    if (change.failure_) return std::nullopt;
+    drag.staged = std::move(value);
+    return stage(change, viewport_, std::move(update), false);
+}
+
+Result<RuntimeUpdate> Runtime::drop(RowDrag& drag, bool released, RuntimeUpdate update, CommandSource source) {
+    // The drop lands on the target the state's checks left.
+    const auto shown = drag.reorder.drag.read();
+    drag.staged.reset();
+    if (shown) {
+        Change change;
+        change.rules_ = &rules_;
+        change.set(drag.reorder.drag, std::optional<CollectionDrag>{});
+        if (change.failure_) return fail<RuntimeUpdate>(*change.failure_);
+        auto cleared = stage(change, viewport_, std::move(update), false);
+        if (!cleared) return cleared;
+        update = std::move(*cleared.value);
+    }
+    if (!released || !shown || !shown->target) return {std::move(update), {}};
+    const auto& target = *shown->target;
+    CommandArguments arguments{
+        {"item", CommandObjectId{shown->source}},
+        {"target", CommandObjectId{target.key}},
+        {"placement", std::string(target.placement == DropPlacement::after ? "after" : "before")}};
+    auto invocation = accepted_->commands.resolve(
+        {accepted_->commands.generation(), drag.reorder.command, std::move(arguments), source, ++sequence_});
+    return execute(std::move(invocation), std::move(update), {}, false);
+}
+
+Result<RuntimeUpdate> Runtime::follow(Result<RuntimeUpdate> result) {
+    if (!result || !accepted_) return result;
+    for (auto entry = row_drags_.begin(); entry != row_drags_.end();) {
+        auto& [id, drag] = *entry;
+        // Staging replaces the accepted presentation, so whether the collection stays is read first.
+        const auto kept = accepted_->reorders.find(id);
+        const bool vanished = kept == accepted_->reorders.end();
+        bool ended = vanished;
+        std::optional<CollectionDrag> next;
+        if (!vanished) drag.reorder = kept->second;
+        if (!ended && drag.dispatcher.pressed()) {
+            auto refreshed = drag.dispatcher.refresh(accepted_->hit());
+            if (!refreshed) return fail<RuntimeUpdate>(refreshed);
+            ended = refreshed.value->ended;
+            if (!ended && refreshed.value->source && refreshed.value->position)
+                next = CollectionDrag{*refreshed.value->source, *refreshed.value->position, refreshed.value->target};
+        }
+        if (ended) {
+            drag.dispatcher.reset();
+            result = drop(drag, false, std::move(*result.value), CommandSource::pointer);
+        } else if (next && next != drag.staged) {
+            auto presented = present(drag, std::move(next), *result.value);
+            if (!presented) {
+                drag.dispatcher.reset();
+                presented = drop(drag, false, std::move(*result.value), CommandSource::pointer);
+            }
+            result = std::move(*presented);
+        }
+        if (!result) return result;
+        entry = vanished ? row_drags_.erase(entry) : std::next(entry);
+    }
+    return result;
 }
 
 // Key and text input edit the focused text field through its activate owner, as the field's contract asks.
@@ -1296,6 +1458,7 @@ Result<RuntimeUpdate> Runtime::cancel(RuntimeUpdate update, CommandSource source
 }
 
 Result<RuntimeUpdate> Runtime::settle(Result<RuntimeUpdate> result, CommandSource source) {
+    result = follow(std::move(result));
     if (!composing_ || !accepted_) return result;
     const auto state = accepted_->edits.find(composing_->id);
     if (state != accepted_->edits.end()) {
@@ -1571,6 +1734,8 @@ std::optional<std::string> Runtime::captured() const {
         if (split.dragging()) return id;
     for (const auto& [id, scrollbar] : accepted_->scrollbars)
         if (scrollbar.dragging()) return id;
+    for (const auto& [id, drag] : row_drags_)
+        if (drag.dispatcher.dragging()) return id;
     return std::nullopt;
 }
 
