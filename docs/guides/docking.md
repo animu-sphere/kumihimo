@@ -61,6 +61,21 @@ Tabs behave as ordinary Tabs: Tab enters at the shown tab, and Left/Right/Home/E
 
 Resize each split with its own [SplitPaneDispatcher](split-pane.md#route-and-accept), created for `<id>-split-<key>`. After every accepted replacement, create dispatchers for new splits, drop those whose split is gone, refresh the rest and store each split's resolved size with `resize_split`. A handled adjustment carries the size the host passes to its resize command.
 
+On the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade), give the DockSpace a `DockRearrange` and the runtime routes the tab drags for you. Register a typed move command taking `panel` and `target` (strings or enumerations) and enumeration `placement` (`center`, `left`, `right`, `top`, `bottom`), and make a state for the drag in progress. The runtime stages each drag on that state, so a `validate` check can refuse a panel or clear a target, and a release over the target the state holds clears it and requests the command once:
+
+```cpp
+auto drag = runtime.state("tab_drag", std::optional<ui::DockDrag>{});
+// In the composition: show the target and place a DragPreview from the state.
+const auto shown = drag.read();
+ui::DockSpace("Panels", layout.read(), panels,
+              {.node = {.id = "dock"},
+               .resize_action = "dock.resize",
+               .indicator = shown && shown->target ? std::optional{shown->target->indicator} : std::nullopt,
+               .rearrange = ui::DockRearrange{drag, "dock.move"}});
+```
+
+The command can call `dock_drop_preview` against `Runtime::presentation()` to size a new split, as below. A disabled move command or a refused panel leaves the press an ordinary tab click. The steps below are what the runtime does, for a host that composes the stages itself.
+
 Drag tabs with one host-owned `DockDragDispatcher`, dispatched before ordinary pointer routing with the layout the view was composed from:
 
 ```cpp

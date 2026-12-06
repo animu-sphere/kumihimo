@@ -527,11 +527,6 @@ struct State {
     std::set<std::string, std::less<>> help_open{"items"}; // Expanded help topics; shared by every item.
     // The docked panels' arrangement: view state, so moving and resizing panels record no history.
     DockLayout dock = default_dock();
-    // Presentation of an active panel tab drag: the dragged panel and the pointer for its preview,
-    // and where a drop would put the panel.
-    std::optional<std::string> dock_panel;
-    std::optional<Point> dock_drag;
-    std::optional<DockDropTarget> dock_drop;
     OpenMenu menu = OpenMenu::none;
     std::string bar_menu;    // The open menu bar menu's key while `menu` is OpenMenu::bar.
     std::string bar_submenu; // The submenu.<key> command of its open submenu, or empty.
@@ -1427,16 +1422,16 @@ ui::Element drag_chip(std::string id, Point pointer, std::string name) {
 }
 // The preview of the active drag, if any. Only one drag is active at a time.
 std::optional<ui::Element> drag_preview(const State& state, const std::optional<ui::CollectionDrag>& row,
-                                        const Item& shown) {
+                                        const std::optional<ui::DockDrag>& tab, const Item& shown) {
     if (row) {
         const auto item = std::find_if(state.items.begin(), state.items.end(),
                                        [&](const Item& entry) { return entry.id == row->source; });
         if (item != state.items.end()) return drag_chip("hierarchy-drag-preview", row->position, item->name.text);
     }
-    if (state.dock_drag && state.dock_panel) {
+    if (tab) {
         const auto title = std::find_if(panel_titles.begin(), panel_titles.end(),
-                                        [&](const auto& entry) { return entry.first == *state.dock_panel; });
-        if (title != panel_titles.end()) return drag_chip("dock-drag-preview", *state.dock_drag, title->second);
+                                        [&](const auto& entry) { return entry.first == tab->panel; });
+        if (title != panel_titles.end()) return drag_chip("dock-drag-preview", tab->position, title->second);
     }
     if (state.color_drag)
         return ui::DragPreview(*state.color_drag, {},
@@ -1530,9 +1525,9 @@ ui::Element ItemsTable(const State& state) {
          .cell = {.min_height = 36.f, .border = Edges{0, 0, 1, 0}, .border_color = Color{.86f, .89f, .94f, 1}},
          .selected = {.background = Color{.9f, .94f, 1, 1}}});
 }
-// `row_drag` is the state the runtime stages the Hierarchy's reorder drag on.
-ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDrag>>& row_drag, Size viewport,
-                 const CommandSnapshot& snapshot) {
+// `row_drag` and `tab_drag` are the states the runtime stages the Hierarchy's reorder drag and the panel tab drag on.
+ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDrag>>& row_drag,
+                 const Signal<std::optional<ui::DockDrag>>& tab_drag, Size viewport, const CommandSnapshot& snapshot) {
     const float height = std::max(100.f, viewport.height - 72 - menu_bar_height - status_bar_height);
     const auto& item = state.item();
     const bool show_items = state.section == "items";
@@ -1788,6 +1783,8 @@ ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDr
                    ui::Accordion(std::move(help), {.node = {.id = "help"}})},
                   inspector_props);
     panels.push_back({"inspector", "Inspector", "dock.show.inspector", {std::move(inspector)}});
+    const auto tab = tab_drag.read();
+    const auto dropping = tab && tab->target ? tab : std::nullopt;
     std::vector<ui::Element> content{
         std::move(bar.bar),
         ui::Column(
@@ -1797,7 +1794,9 @@ ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDr
                             .limits = pane_limits,
                             .vertical_limits = stacked_limits,
                             .resize_action = "dock.resize",
-                            .indicator = state.dock_drop ? std::optional{state.dock_drop->indicator} : std::nullopt})},
+                            .indicator = dropping ? std::optional{dropping->target->indicator} : std::nullopt,
+                            // The runtime routes panel tab drags; a drop requests dock.move.
+                            .rearrange = ui::DockRearrange{tab_drag, "dock.move"}})},
             {.id = "workspace",
              .style = {.min_height = 0.f, .padding = Edges{12, 12, 12, 12}, .gap = 16.f, .grow = 1.f, .shrink = 1.f}}),
         // The status bar keeps the window's bottom edge, below the workspace it reports on.
@@ -1819,7 +1818,7 @@ ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDr
     for (auto& layer : layers) content.push_back(std::move(layer));
     // The active drag's preview follows the pointer beside it, out of the way of the targets, and above
     // the popups: a dragged Hierarchy row or panel tab shows its name, a dragged Display color a swatch.
-    if (auto preview = drag_preview(state, row_drag.read(), item)) content.push_back(std::move(*preview));
+    if (auto preview = drag_preview(state, row_drag.read(), tab, item)) content.push_back(std::move(*preview));
     // The palette is the root's only Modal, after every popup.
     content.push_back(Palette(state, snapshot));
     return ui::Column(std::move(content), {.id = "application",
@@ -2061,11 +2060,11 @@ std::vector<Diagnostic> problems(const Result<ui::RuntimeUpdate>& result) {
 }
 // The Inspector application on the runtime facade. The runtime composes Form from the presented state, runs the
 // Inspector's commands and routes the input it handles: focus and pointer routing, text editing with the clipboard
-// and IME, the Purpose ComboBox, the amount Slider, the dock splitters, wheel scrolling and caret placement. Input
-// it does not route yet goes to the Inspector's own dispatchers first, which observe the accepted presentation and
-// answer through runtime updates, commands and focus requests: the command palette Modal, the menu bar and item
-// menus, the Material SearchableComboBox, the Display ColorPicker, numeric scrubbing and the Hierarchy, color and
-// panel tab drags.
+// and IME, the Purpose ComboBox, the amount Slider, the dock splitters and panel tab drags, the Hierarchy row drags,
+// wheel scrolling and caret placement. Input it does not route yet goes to the Inspector's own dispatchers first,
+// which observe the accepted presentation and answer through runtime updates, commands and focus requests: the
+// command palette Modal, the menu bar and item menus, the Material SearchableComboBox, the Display ColorPicker,
+// numeric scrubbing and the color drag.
 class App final {
 public:
     // The accepted state, which host work changes before it presents it with refresh(); every command starts its
@@ -2141,6 +2140,8 @@ private:
     Signal<std::shared_ptr<const State>> shown = runtime.state("inspector", std::make_shared<const State>(state));
     // The Hierarchy row drag the runtime routes and presents through this state.
     Signal<std::optional<ui::CollectionDrag>> row_drag = runtime.state("row_drag", std::optional<ui::CollectionDrag>{});
+    // The panel tab drag the runtime routes and presents through this state.
+    Signal<std::optional<ui::DockDrag>> tab_drag = runtime.state("tab_drag", std::optional<ui::DockDrag>{});
 
 public:
     View view{take(CommandSnapshot::publish(registry, 1, CommandMode::production, eligibility))};
@@ -2176,7 +2177,7 @@ public:
         (void)runtime.objects(runtime.computed("item_ids", [this] { return item_ids(*shown.read()); }));
         (void)take(runtime.mount([this] {
             const auto current = shown.read();
-            return Form(*current, row_drag, viewport, palette_commands_of(*current));
+            return Form(*current, row_drag, tab_drag, viewport, palette_commands_of(*current));
         }));
         sync();
         settle();
@@ -2393,18 +2394,17 @@ private:
             // Arguments are validated against the descriptor; the target and the move against the layout.
             const auto panel = std::get<std::string>(arguments.at("panel"));
             const auto target = std::get<std::string>(arguments.at("target"));
-            // A new split gives the panel half of the target group's accepted extent.
+            // A new split gives the panel half of the target group's accepted extent. A tab drop clears the drag
+            // in an earlier replacement of the same call, so the geometry is the runtime's, not the host's copy.
             const auto preview = take(dock_drop_preview(
-                view.hit(), dock_id, candidate.dock, panel, target,
+                runtime.presentation().hit(), dock_id, candidate.dock, panel, target,
                 dock_placement(std::get<std::string>(arguments.at("placement"))), pane_limits.handle_size));
             if (!preview)
                 return fail("dock_move", "/arguments",
                             "Move the panel into another shown panel group, or beside a group that keeps a panel.");
             candidate.dock = take(move_panel(candidate.dock, preview->move(panel)));
-            candidate.dock_drop.reset();
         } else if (command == "dock.reset") {
             candidate.dock = default_dock();
-            candidate.dock_drop.reset();
         } else if (command == "menu.open")
             candidate.menu = OpenMenu::actions;
         else if (command.starts_with("menubar.")) {
@@ -3004,7 +3004,6 @@ public:
         if (picked.consumed) return hover(event, source);
         if (drag_color(take(color_drag.dispatch(view.hit(), color_scope(), event)), source)) return;
         if (scrub(take(number_drag.dispatch(view.hit(), event)), source)) return;
-        if (dock_tab_drag(take(dock_drag.dispatch(view.hit(), state.dock, event)), source)) return;
         if (const auto* down = std::get_if<PointerDown>(&event.data); down && down->button == PointerButton::primary) {
             const auto target = take(hit_test(view.hit(), down->position)).target;
             const auto within = [&](const char* id) {
@@ -3305,7 +3304,9 @@ public:
     }
     // A vertical resize cursor over top/bottom splitters.
     bool vertical_cursor(Point point) const { return split_cursor(point, DockAxis::vertical); }
-    bool docking() const { return dock_drag.dragging(); }
+    bool docking() const { return runtime.captured() == dock_id; }
+    // The panel tab drag the runtime presents.
+    std::optional<ui::DockDrag> dragged_tab() const { return tab_drag.read(); }
     bool reordering() const { return runtime.captured() == "hierarchy"; }
     // The Hierarchy row drag the runtime presents.
     std::optional<ui::CollectionDrag> dragged_row() const { return row_drag.read(); }
@@ -3394,7 +3395,6 @@ private:
     std::optional<std::pair<std::size_t, double>> scrub_origin; // Field and value the active scrub started at.
     std::optional<std::string> scrubbed;                        // The input the presentation marks as scrubbed.
     DragDropDispatcher color_drag;
-    DockDragDispatcher dock_drag{std::string(dock_id), {.handle_size = pane_limits.handle_size}};
     // Host requests a command reads while it runs, set only around the runtime call that runs it.
     std::optional<TextEditRequest> edit;
     std::optional<std::pair<std::size_t, NumberRequest>> number_request;
@@ -3503,8 +3503,6 @@ private:
         }
         // Scrolling or replacement can move the insertion point under a stationary pointer.
         if (present_color(take(color_drag.refresh(view.hit(), color_scope())))) return true;
-        const auto docked = take(dock_drag.refresh(view.hit(), state.dock));
-        if (present_dock(docked.ended ? DockDragDispatchResult{} : docked)) return true;
         // A scrub that started or ended marks its input again.
         if (number_drag.captured() != scrubbed) {
             scrubbed = number_drag.captured();
@@ -3691,35 +3689,6 @@ private:
         }
         return result.consumed;
     }
-    // Panel tab dragging by pointer. The press stays an ordinary tab press until the drag starts; a drop requests
-    // dock.move. Returns true when the event was consumed.
-    bool dock_tab_drag(const DockDragDispatchResult& result, CommandSource source) {
-        if (result.started) cancel_pointers();
-        if (result.drop && result.panel) {
-            const auto panel = *result.panel;
-            const auto drop = *result.drop;
-            state.dock_panel.reset();
-            state.dock_drag.reset();
-            state.dock_drop.reset();
-            checked(dock(panel, drop.stack, drop.placement, source));
-        } else {
-            present_dock(result.ended ? DockDragDispatchResult{} : result);
-        }
-        return result.consumed;
-    }
-    // Presents the state again when the dragged panel's preview moves or the drop target changes.
-    bool present_dock(const DockDragDispatchResult& result) {
-        const bool active = dock_drag.dragging() && result.panel && result.position;
-        auto panel = active ? result.panel : std::nullopt;
-        auto position = active ? result.position : std::nullopt;
-        auto target = active ? result.target : std::nullopt;
-        if (state.dock_panel == panel && state.dock_drag == position && state.dock_drop == target) return false;
-        state.dock_panel = std::move(panel);
-        state.dock_drag = position;
-        state.dock_drop = std::move(target);
-        refresh();
-        return true;
-    }
     // Presents the state again when the preview moves or the droppable or recolored rows change.
     bool present_color(const DragDropDispatchResult& result) {
         const bool active = result.source && !result.ended;
@@ -3772,6 +3741,11 @@ std::optional<std::string> drag_source(const App& app) {
 std::optional<CollectionDropTarget> drop_target(const App& app) {
     const auto row = app.dragged_row();
     return row ? row->target : std::nullopt;
+}
+// Where a drop of the panel tab drag the runtime presents would put the panel.
+std::optional<DockDropTarget> dock_drop(const App& app) {
+    const auto tab = app.dragged_tab();
+    return tab ? tab->target : std::nullopt;
 }
 
 void search_smoke() {
@@ -7958,7 +7932,7 @@ void dock_smoke() {
     const auto tab = app.view.reachable("dock-stack-right-tab-inspector");
     input(PointerDown{{1}, tab});
     input(PointerUp{{1}, tab});
-    require(app.state.dock == default_dock() && !app.state.dock_drop && focused("dock-stack-right-tab-inspector"),
+    require(app.state.dock == default_dock() && !dock_drop(app) && focused("dock-stack-right-tab-inspector"),
             "A tab click must keep the layout");
 
     // Dragging the Inspector tab previews, then drops below the Hierarchy.
@@ -7967,7 +7941,7 @@ void dock_smoke() {
     const Point middle{left.origin.x + left.size.width / 2, left.origin.y + left.size.height / 2};
     input(PointerDown{{1}, tab});
     input(PointerMove{{1}, middle});
-    require(app.docking() && app.state.dock_drop && app.state.dock_drop->placement == DockPlacement::center &&
+    require(app.docking() && dock_drop(app) && dock_drop(app)->placement == DockPlacement::center &&
                 shows("dock-indicator") && app.executions == executions + 1,
             "The middle of the Hierarchy must preview joining its tabs without a command");
     require(app.view.box("dock-drag-preview").border_box.origin == Point{middle.x + 14, middle.y + 14} &&
@@ -7977,7 +7951,7 @@ void dock_smoke() {
             "The dragged tab's title must follow the pointer without pointer input or a semantic entry");
     input(PointerMove{{1}, below});
     const auto preview = app.view.box("dock-indicator").border_box;
-    require(app.state.dock_drop->placement == DockPlacement::bottom && app.state.dock_drop->stack == "left" &&
+    require(dock_drop(app)->placement == DockPlacement::bottom && dock_drop(app)->stack == "left" &&
                 std::abs(preview.origin.y + preview.size.height - (left.origin.y + left.size.height)) < 1e-3f &&
                 std::abs(preview.size.height - (left.size.height - 8) / 2) < 1e-3f,
             "Near the bottom the preview must cover the lower half");
@@ -7993,11 +7967,11 @@ void dock_smoke() {
                     chip.origin == Point{edge.x + 14, edge.y - 14 - chip.size.height},
                 "Near the window's bottom edge the tab preview must flip above the pointer");
         input(PointerMove{{1}, below});
-        require(app.state.dock_drop && app.state.dock_drop->placement == DockPlacement::bottom,
+        require(dock_drop(app) && dock_drop(app)->placement == DockPlacement::bottom,
                 "Returning near the bottom must preview the lower half again");
     }
     input(PointerUp{{1}, below});
-    require(!app.docking() && !app.state.dock_drop && !shows("dock-indicator") && !shows("dock-drag-preview") &&
+    require(!app.docking() && !dock_drop(app) && !shows("dock-indicator") && !shows("dock-drag-preview") &&
                 app.executions == executions + 2 && !shows("dock-stack-right") && shows("dock-split-split-1-handle") &&
                 app.state.dock.root.axis == DockAxis::vertical &&
                 dock_panels(app.state.dock) == std::vector<std::string>{"hierarchy", "inspector"},
@@ -8030,16 +8004,16 @@ void dock_smoke() {
     const auto inspector_tab = app.view.reachable("dock-stack-stack-1-tab-inspector");
     input(PointerDown{{1}, inspector_tab});
     input(PointerMove{{1}, app.view.center("dock-stack-left")});
-    require(app.state.dock_drop.has_value(), "Dragging over the Hierarchy must preview");
+    require(dock_drop(app).has_value(), "Dragging over the Hierarchy must preview");
     input(KeyDown{Key::escape}, CommandSource::keyboard);
-    require(!app.docking() && !app.state.dock_drop && !shows("dock-drag-preview") && app.executions == moving,
+    require(!app.docking() && !dock_drop(app) && !shows("dock-drag-preview") && app.executions == moving,
             "Escape must cancel without a command and remove the preview");
     input(PointerUp{{1}, app.view.center("dock-stack-left")});
     require(app.executions == moving && app.state.dock.root.panes[1].panels == std::vector<std::string>{"inspector"},
             "The release after Escape must neither move nor show a panel");
     input(PointerDown{{1}, inspector_tab});
     input(PointerMove{{1}, app.view.center("heading")});
-    require(!app.state.dock_drop, "The header must not preview a drop");
+    require(!dock_drop(app), "The header must not preview a drop");
     input(PointerUp{{1}, app.view.center("heading")});
     require(app.executions == moving, "A release outside the panels must cancel");
 
@@ -8074,7 +8048,7 @@ void dock_smoke() {
     const Point leftmost{group.origin.x + 12, group.origin.y + group.size.height / 2};
     input(PointerDown{{1}, from});
     input(PointerMove{{1}, leftmost});
-    require(app.state.dock_drop && app.state.dock_drop->placement == DockPlacement::left,
+    require(dock_drop(app) && dock_drop(app)->placement == DockPlacement::left,
             "The left edge of the panel's own group must preview a split");
     input(PointerUp{{1}, leftmost});
     require(app.state.dock.root.split() && app.state.dock.root.axis == DockAxis::horizontal &&
@@ -9447,7 +9421,7 @@ int native(bool smoke) {
                 host.physical({left.origin.x + left.size.width / 2, left.origin.y + left.size.height - 12});
             host.message(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(tab.x, tab.y));
             host.message(WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(below.x, below.y));
-            require(GetCapture() == host.handle && app.docking() && app.state.dock_drop.has_value(),
+            require(GetCapture() == host.handle && app.docking() && dock_drop(app).has_value(),
                     "Native tab drag must capture and preview the drop");
             host.message(WM_LBUTTONUP, 0, MAKELPARAM(below.x, below.y));
             require(!app.docking() && app.state.dock.root.axis == DockAxis::vertical && app.state.item() == cube,

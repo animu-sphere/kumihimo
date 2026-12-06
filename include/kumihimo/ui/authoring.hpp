@@ -2,6 +2,7 @@
 
 #include <kumihimo/reactive/runtime.hpp>
 #include <kumihimo/input/collection_drop_target.hpp>
+#include <kumihimo/input/dock_drop_target.hpp>
 #include <kumihimo/input/text_edit.hpp>
 #include <kumihimo/style/style_sheet.hpp>
 #include <kumihimo/ui/serialization.hpp>
@@ -538,6 +539,24 @@ struct ColorPickerProps {
 };
 class Element;
 struct DockPanel;
+// A panel tab drag in progress in a DockSpace that the runtime facade routes: the dragged panel's key, the pointer
+// for a drag preview and the target a release would drop on, if any.
+struct DockDrag {
+    std::string panel;
+    Point position;
+    std::optional<DockDropTarget> target;
+    bool operator==(const DockDrag&) const = default;
+};
+// Panel tab dragging that the runtime facade routes for a DockSpace. The runtime presents the drag in progress by
+// staging it on `drag`, which the runtime made with Runtime::state, as a host change does: Runtime::validate checks
+// can refuse a panel or clear a target, and the composition reads the state to show feedback, such as the target's
+// indicator as DockSpaceProps::indicator. A release over the target the state holds requests `command`, the ID of a
+// typed command taking `panel` and `target` (the stack's key) as strings or enumerations and enumeration `placement`
+// (`center`, `left`, `right`, `top` or `bottom`).
+struct DockRearrange {
+    Signal<std::optional<DockDrag>> drag;
+    std::string command;
+};
 struct DockSpaceProps {
     Props node;                                     // Required stable ID; generated parts use it as a prefix.
     SplitPaneLimits limits;                         // Horizontal splits' pane minima and handle size.
@@ -546,6 +565,8 @@ struct DockSpaceProps {
     // A drop preview in the DockSpace's padding-box coordinates, such as DockDropTarget::indicator, painted
     // above the panels as the <id>-indicator part; nullopt composes none.
     std::optional<Rect> indicator;
+    // Tab dragging the runtime facade routes; a host composing the stages itself uses DockDragDispatcher.
+    std::optional<DockRearrange> rearrange;
 };
 class InspectorRow;
 struct AccordionSection;
@@ -1248,7 +1269,8 @@ struct DockPanel {
 // clips. Then the optional <id>-indicator, an absolute pointer-transparent preview. Every layout panel needs
 // exactly one DockPanel and every DockPanel a layout panel (dock_space_panels); an invalid layout reports
 // its validate() diagnostics. Route split handles with one SplitPaneDispatcher per split and tab drags
-// with DockDragDispatcher; see docs/guides/docking.md.
+// with DockDragDispatcher, or let the runtime facade route both with DockSpaceProps::rearrange; see
+// docs/guides/docking.md.
 Element DockSpace(std::string label, const DockLayout& layout, std::vector<DockPanel> panels, DockSpaceProps = {});
 
 // A Slider as lowering presented it, for the runtime facade's capture.
@@ -1262,6 +1284,13 @@ struct ScrollbarControl {
     bool horizontal = false;
     float viewport = 0;
     ScrollGeometry scroll;
+};
+// A DockSpace whose tab drags the runtime facade routes: what a drop requests, the layout it was composed from and
+// its split handle size, for the targets' edge sizes.
+struct DockControl {
+    DockRearrange rearrange;
+    DockLayout layout;
+    float handle_size = 8;
 };
 
 // The command a bound control requests, as lowering presented it: the state it writes and what it writes there.
@@ -1292,6 +1321,8 @@ struct Presentation {
     std::set<std::string, std::less<>> comboboxes;
     // The row dragging of each ListView and TreeView with CollectionProps::reorder, under its author ID.
     std::map<std::string, CollectionReorder, std::less<>> reorders;
+    // The tab dragging of each DockSpace with DockSpaceProps::rearrange, under its author ID.
+    std::map<std::string, DockControl, std::less<>> docks;
     // What each bound control's generated command does, under its generated action. Lowering validates these
     // actions without the context naming them; a host maps each to a command that stages the control's value.
     std::map<std::string, BoundCommand, std::less<>> bindings;

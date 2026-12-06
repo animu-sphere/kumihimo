@@ -3,6 +3,7 @@
 #include <kumihimo/text/text_caret.hpp>
 #include <kumihimo/ui/tree.hpp>
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 
@@ -257,6 +258,8 @@ struct Runtime::View {
     std::map<std::string, ComboBoxDispatcher, std::less<>> comboboxes;
     // The row dragging of each ListView and TreeView that reorders, by author ID.
     std::map<std::string, CollectionReorder, std::less<>> reorders;
+    // The tab dragging of each DockSpace that rearranges, by author ID.
+    std::map<std::string, DockControl, std::less<>> docks;
     InspectionSnapshot inspection;
     UiDrawList paint;
     HitTestInput hit() const { return {tree.get(), styles, &layout}; }
@@ -648,6 +651,13 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
                                                         "' that a row drop in '" + id + "' requests."));
     }
     view->reorders = std::move(authored.value->reorders);
+    for (auto& [id, dock] : authored.value->docks) {
+        if (auto errors = own(dock.rearrange.drag); !errors.empty()) return {std::nullopt, std::move(errors)};
+        if (!view->commands.lookup(dock.rearrange.command))
+            return fail<R>(error("runtime_rearrange", "Register the command '" + dock.rearrange.command +
+                                                          "' that a tab drop in '" + id + "' requests."));
+    }
+    view->docks = std::move(authored.value->docks);
     for (const auto& id : authored.value->splits) {
         const auto* kept = accepted_ && accepted_->splits.contains(id) ? &accepted_->splits.at(id) : nullptr;
         view->splits.emplace(id, kept ? *kept : SplitPaneDispatcher(id));
@@ -995,7 +1005,9 @@ Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource sour
     // An open list takes a press anywhere, even on a scrollbar or SplitPane handle, before a capture can.
     auto popped = pop(event, source);
     if (popped.done) return std::move(*popped.done);
-    reorder(event, source, popped);
+    route_drag(tab_drags_, event, source, popped);
+    if (popped.done) return std::move(*popped.done);
+    route_drag(row_drags_, event, source, popped);
     if (popped.done) return std::move(*popped.done);
     if (auto captured = capture(event, source)) return after(std::move(popped.update), std::move(*captured));
     if (auto slid = slide(event, source)) return after(std::move(popped.update), std::move(*slid));
@@ -1125,30 +1137,91 @@ Runtime::Popped Runtime::pop(const InputEvent& event, CommandSource source) {
     return popped;
 }
 
-// Row drags in each ListView and TreeView with CollectionProps::reorder. A press on a row stays an ordinary press
-// until it travels the dispatcher's threshold. The drag then starts, unless the collection's command is disabled or
-// the state's checks refuse it, which leaves the press as it was, and ends the ordinary press so its release
-// activates nothing. Each move that changes the drag stages it again; a check that refuses it ends the drag.
-void Runtime::reorder(const InputEvent& event, CommandSource source, Popped& popped) {
-    for (const auto& [id, reorder] : accepted_->reorders) {
-        const auto [entry, added] = row_drags_.try_emplace(id, RowDrag{CollectionDragDispatcher(id), reorder, {}});
-        if (!added) entry->second.reorder = reorder;
+const std::map<std::string, CollectionReorder, std::less<>>& Runtime::RowDrag::routes(const View& view) {
+    return view.reorders;
+}
+const std::map<std::string, DockControl, std::less<>>& Runtime::TabDrag::routes(const View& view) { return view.docks; }
+
+namespace {
+
+// What differs between row and tab drags: the dispatcher each control routes through, the state and command its
+// routing names, the drag a dispatch result presents and the arguments a drop requests.
+CollectionDragDispatcher dispatcher_for(const std::string& id, const CollectionReorder&) {
+    return CollectionDragDispatcher(id);
+}
+DockDragDispatcher dispatcher_for(const std::string& id, const DockControl& dock) {
+    return DockDragDispatcher(id, {.handle_size = dock.handle_size});
+}
+Result<CollectionDragDispatchResult> dispatched(CollectionDragDispatcher& dispatcher, const HitTestInput& hit,
+                                                const CollectionReorder&, const InputEvent& event) {
+    return dispatcher.dispatch(hit, event);
+}
+Result<DockDragDispatchResult> dispatched(DockDragDispatcher& dispatcher, const HitTestInput& hit,
+                                          const DockControl& dock, const InputEvent& event) {
+    return dispatcher.dispatch(hit, dock.layout, event);
+}
+Result<CollectionDragDispatchResult> refreshed(CollectionDragDispatcher& dispatcher, const HitTestInput& hit,
+                                               const CollectionReorder&) {
+    return dispatcher.refresh(hit);
+}
+Result<DockDragDispatchResult> refreshed(DockDragDispatcher& dispatcher, const HitTestInput& hit,
+                                         const DockControl& dock) {
+    return dispatcher.refresh(hit, dock.layout);
+}
+const Signal<std::optional<CollectionDrag>>& drag_state(const CollectionReorder& reorder) { return reorder.drag; }
+const Signal<std::optional<DockDrag>>& drag_state(const DockControl& dock) { return dock.rearrange.drag; }
+const std::string& drop_command(const CollectionReorder& reorder) { return reorder.command; }
+const std::string& drop_command(const DockControl& dock) { return dock.rearrange.command; }
+std::optional<CollectionDrag> shown(const CollectionDragDispatchResult& result) {
+    if (!result.source || !result.position) return std::nullopt;
+    return CollectionDrag{*result.source, *result.position, result.target};
+}
+std::optional<DockDrag> shown(const DockDragDispatchResult& result) {
+    if (!result.panel || !result.position) return std::nullopt;
+    return DockDrag{*result.panel, *result.position, result.target};
+}
+// Only a drag whose target the state's checks left reaches these.
+CommandArguments drop_arguments(const CollectionDrag& drag) {
+    return {{"item", CommandObjectId{drag.source}},
+            {"target", CommandObjectId{drag.target->key}},
+            {"placement", std::string(drag.target->placement == DropPlacement::after ? "after" : "before")}};
+}
+CommandArguments drop_arguments(const DockDrag& drag) {
+    static constexpr std::array<std::string_view, 5> placements{"center", "left", "right", "top", "bottom"};
+    return {{"panel", drag.panel},
+            {"target", drag.target->stack},
+            {"placement", std::string(placements.at(static_cast<std::size_t>(drag.target->placement)))}};
+}
+
+} // namespace
+
+// Row drags in each ListView and TreeView with CollectionProps::reorder, and tab drags in each DockSpace with
+// DockSpaceProps::rearrange. A press stays an ordinary press until it travels the dispatcher's threshold. The drag
+// then starts, unless the control's command is disabled or the state's checks refuse it, which leaves the press as
+// it was, and ends the ordinary press so its release activates nothing. Each move that changes the drag stages it
+// again; a check that refuses it ends the drag.
+template<class Drag>
+void Runtime::route_drag(std::map<std::string, Drag, std::less<>>& drags, const InputEvent& event, CommandSource source,
+                         Popped& popped) {
+    for (const auto& [id, routing] : Drag::routes(*accepted_)) {
+        const auto [entry, added] = drags.try_emplace(id, Drag{dispatcher_for(id, routing), routing, {}});
+        if (added) continue;
+        auto& drag = entry->second;
+        drag.routing = routing;
+        // An idle dispatcher follows what the presentation routes, such as a DockSpace's handle size.
+        if (!drag.dispatcher.pressed()) drag.dispatcher = dispatcher_for(id, routing);
     }
-    for (auto& [id, drag] : row_drags_) {
-        if (!accepted_->reorders.contains(id)) continue;
-        auto routed = drag.dispatcher.dispatch(accepted_->hit(), event);
+    for (auto& [id, drag] : drags) {
+        if (!Drag::routes(*accepted_).contains(id)) continue;
+        auto routed = dispatched(drag.dispatcher, accepted_->hit(), drag.routing, event);
         if (!routed) {
             popped.done = fail<RuntimeUpdate>(routed);
             return;
         }
         const auto result = std::move(*routed.value);
-        const auto shown = [&]() -> std::optional<CollectionDrag> {
-            if (!result.source || !result.position) return std::nullopt;
-            return CollectionDrag{*result.source, *result.position, result.target};
-        };
         if (result.started) {
-            const auto info = accepted_->commands.lookup(drag.reorder.command);
-            auto presented = info && info.value->state.enabled ? present(drag, shown(), {}) : std::nullopt;
+            const auto info = accepted_->commands.lookup(drop_command(drag.routing));
+            auto presented = info && info.value->state.enabled ? present(drag, shown(result), {}) : std::nullopt;
             if (!presented) {
                 drag.dispatcher.reset();
                 continue;
@@ -1181,7 +1254,7 @@ void Runtime::reorder(const InputEvent& event, CommandSource source, Popped& pop
         if (!result.consumed) continue;
         RuntimeUpdate update;
         update.consumed = true;
-        auto next = shown();
+        auto next = shown(result);
         if (!next || next == drag.staged) {
             popped.done = after(std::move(popped.update), {std::move(update), {}});
             return;
@@ -1196,56 +1269,54 @@ void Runtime::reorder(const InputEvent& event, CommandSource source, Popped& pop
     }
 }
 
-std::optional<Result<RuntimeUpdate>> Runtime::present(RowDrag& drag, std::optional<CollectionDrag> value,
+template<class Drag>
+std::optional<Result<RuntimeUpdate>> Runtime::present(Drag& drag, std::optional<typename Drag::Shown> value,
                                                       RuntimeUpdate update) {
     Change change;
     change.rules_ = &rules_;
-    change.set(drag.reorder.drag, value);
+    change.set(drag_state(drag.routing), value);
     if (change.failure_) return std::nullopt;
     drag.staged = std::move(value);
     return stage(change, viewport_, std::move(update), false);
 }
 
-Result<RuntimeUpdate> Runtime::drop(RowDrag& drag, bool released, RuntimeUpdate update, CommandSource source) {
+template<class Drag>
+Result<RuntimeUpdate> Runtime::drop(Drag& drag, bool released, RuntimeUpdate update, CommandSource source) {
     // The drop lands on the target the state's checks left.
-    const auto shown = drag.reorder.drag.read();
+    const auto& state = drag_state(drag.routing);
+    const auto shown = state.read();
     drag.staged.reset();
     if (shown) {
         Change change;
         change.rules_ = &rules_;
-        change.set(drag.reorder.drag, std::optional<CollectionDrag>{});
+        change.set(state, std::optional<typename Drag::Shown>{});
         if (change.failure_) return fail<RuntimeUpdate>(*change.failure_);
         auto cleared = stage(change, viewport_, std::move(update), false);
         if (!cleared) return cleared;
         update = std::move(*cleared.value);
     }
     if (!released || !shown || !shown->target) return {std::move(update), {}};
-    const auto& target = *shown->target;
-    CommandArguments arguments{
-        {"item", CommandObjectId{shown->source}},
-        {"target", CommandObjectId{target.key}},
-        {"placement", std::string(target.placement == DropPlacement::after ? "after" : "before")}};
     auto invocation = accepted_->commands.resolve(
-        {accepted_->commands.generation(), drag.reorder.command, std::move(arguments), source, ++sequence_});
+        {accepted_->commands.generation(), drop_command(drag.routing), drop_arguments(*shown), source, ++sequence_});
     return execute(std::move(invocation), std::move(update), {}, false);
 }
 
-Result<RuntimeUpdate> Runtime::follow(Result<RuntimeUpdate> result) {
-    if (!result || !accepted_) return result;
-    for (auto entry = row_drags_.begin(); entry != row_drags_.end();) {
+template<class Drag>
+Result<RuntimeUpdate> Runtime::follow(std::map<std::string, Drag, std::less<>>& drags, Result<RuntimeUpdate> result) {
+    for (auto entry = drags.begin(); entry != drags.end();) {
         auto& [id, drag] = *entry;
-        // Staging replaces the accepted presentation, so whether the collection stays is read first.
-        const auto kept = accepted_->reorders.find(id);
-        const bool vanished = kept == accepted_->reorders.end();
+        // Staging replaces the accepted presentation, so whether the control stays is read first.
+        const auto& routes = Drag::routes(*accepted_);
+        const auto kept = routes.find(id);
+        const bool vanished = kept == routes.end();
         bool ended = vanished;
-        std::optional<CollectionDrag> next;
-        if (!vanished) drag.reorder = kept->second;
+        std::optional<typename Drag::Shown> next;
+        if (!vanished) drag.routing = kept->second;
         if (!ended && drag.dispatcher.pressed()) {
-            auto refreshed = drag.dispatcher.refresh(accepted_->hit());
-            if (!refreshed) return fail<RuntimeUpdate>(refreshed);
-            ended = refreshed.value->ended;
-            if (!ended && refreshed.value->source && refreshed.value->position)
-                next = CollectionDrag{*refreshed.value->source, *refreshed.value->position, refreshed.value->target};
+            auto refresh = refreshed(drag.dispatcher, accepted_->hit(), drag.routing);
+            if (!refresh) return fail<RuntimeUpdate>(refresh);
+            ended = refresh.value->ended;
+            if (!ended) next = shown(*refresh.value);
         }
         if (ended) {
             drag.dispatcher.reset();
@@ -1259,9 +1330,16 @@ Result<RuntimeUpdate> Runtime::follow(Result<RuntimeUpdate> result) {
             result = std::move(*presented);
         }
         if (!result) return result;
-        entry = vanished ? row_drags_.erase(entry) : std::next(entry);
+        entry = vanished ? drags.erase(entry) : std::next(entry);
     }
     return result;
+}
+
+Result<RuntimeUpdate> Runtime::follow(Result<RuntimeUpdate> result) {
+    if (!result || !accepted_) return result;
+    result = follow(tab_drags_, std::move(result));
+    if (!result) return result;
+    return follow(row_drags_, std::move(result));
 }
 
 // Key and text input edit the focused text field through its activate owner, as the field's contract asks.
@@ -1735,6 +1813,8 @@ std::optional<std::string> Runtime::captured() const {
     for (const auto& [id, scrollbar] : accepted_->scrollbars)
         if (scrollbar.dragging()) return id;
     for (const auto& [id, drag] : row_drags_)
+        if (drag.dispatcher.dragging()) return id;
+    for (const auto& [id, drag] : tab_drags_)
         if (drag.dispatcher.dragging()) return id;
     return std::nullopt;
 }

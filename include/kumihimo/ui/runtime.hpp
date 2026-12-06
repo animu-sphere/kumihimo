@@ -4,6 +4,7 @@
 #include <kumihimo/ui/view_source.hpp>
 #include <kumihimo/commands/execution.hpp>
 #include <kumihimo/input/collection_drag.hpp>
+#include <kumihimo/input/dock_drag.hpp>
 #include <kumihimo/input/focus.hpp>
 #include <kumihimo/input/pointer.hpp>
 #include <kumihimo/input/popup.hpp>
@@ -350,6 +351,10 @@ public:
     // including a wheel scroll or replacement that moves the insertion point under a still pointer. A release clears
     // the state and, over the target it holds, requests the command with `item`, `target` and `placement`; Escape,
     // Cancel and PointerCancel clear it and are consumed, and other keys clear it and are routed on.
+    // Tab drags in each DockSpace with DockSpaceProps::rearrange are routed the same way, as DockDragDispatcher
+    // routes them, before the row drags: a press on a tab stays an ordinary press, and a release over the target its
+    // state holds requests the command with `panel`, `target` and `placement`. A replacement that still shows the
+    // dragged panel's tab, in any stack, keeps the drag.
     Result<RuntimeUpdate> dispatch(const InputEvent&, CommandSource);
     // Routes one IME step to the text field it composes in, through the field's activate command with
     // Change::edited() as key and text input do, so a bound field needs nothing more and the preedit presents
@@ -411,8 +416,8 @@ public:
     // it with any preedit, for the host to place the platform's composition and candidate windows; absent without
     // such a field or when its value Text is not laid out.
     std::optional<Rect> caret() const;
-    // Author ID of the Slider, SplitPane, scrollbar or reordering collection whose drag holds a pointer, for example
-    // to keep a resize cursor while the pointer leaves the handle; absent when no drag is in progress.
+    // Author ID of the Slider, SplitPane, scrollbar, reordering collection or DockSpace whose drag holds a pointer,
+    // for example to keep a resize cursor while the pointer leaves the handle; absent when no drag is in progress.
     std::optional<std::string> captured() const;
     // Author ID of the control this pointer's press holds until its release or cancellation, whether or not the
     // pointer is still over it; absent when it holds none.
@@ -436,6 +441,7 @@ private:
     struct Host;
     struct Restyled;
     struct RowDrag;
+    struct TabDrag;
     using Offsets = std::map<std::string, Point, std::less<>>;
     template<class T, class U> static Result<T> located(const View&, Result<U>&);
     Result<std::optional<Restyled>> restyle(const View&, const InteractionState&) const;
@@ -465,16 +471,20 @@ private:
         std::optional<Result<RuntimeUpdate>> done;
     };
     Popped pop(const InputEvent&, CommandSource);
-    // Row drags in the collections that reorder; a drag that ends without taking the input, as Tab ends it, leaves
-    // its update in `popped` for ordinary routing to continue.
-    void reorder(const InputEvent&, CommandSource, Popped&);
-    // Stages the drag a collection presents through its state's checks; absent when a check refuses it.
-    std::optional<Result<RuntimeUpdate>> present(RowDrag&, std::optional<CollectionDrag>, RuntimeUpdate);
-    // Ends a row drag: clears what it presents and, for a release over the target its state holds, requests the
-    // collection's command.
-    Result<RuntimeUpdate> drop(RowDrag&, bool released, RuntimeUpdate, CommandSource);
-    // Recomputes each row drag against the accepted presentation, after the call that produced this result, so
-    // a scroll or replacement moves the insertion point under a still pointer and a vanished collection ends it.
+    // Tab drags in the DockSpaces or row drags in the collections that the accepted presentation routes, each a
+    // RowDrag or TabDrag; a drag that ends without taking the input, as Tab ends it, leaves its update in `popped`
+    // for ordinary routing to continue.
+    template<class Drag>
+    void route_drag(std::map<std::string, Drag, std::less<>>&, const InputEvent&, CommandSource, Popped&);
+    // Stages the drag a control presents through its state's checks; absent when a check refuses it.
+    template<class Drag>
+    std::optional<Result<RuntimeUpdate>> present(Drag&, std::optional<typename Drag::Shown>, RuntimeUpdate);
+    // Ends a drag: clears what it presents and, for a release over the target its state holds, requests the
+    // control's command.
+    template<class Drag> Result<RuntimeUpdate> drop(Drag&, bool released, RuntimeUpdate, CommandSource);
+    // Recomputes each drag against the accepted presentation, after the call that produced this result, so a scroll
+    // or replacement moves the target under a still pointer and a vanished control ends it.
+    template<class Drag> Result<RuntimeUpdate> follow(std::map<std::string, Drag, std::less<>>&, Result<RuntimeUpdate>);
     Result<RuntimeUpdate> follow(Result<RuntimeUpdate>);
     Result<RuntimeUpdate> edit(const InputEvent&, CommandSource, RuntimeUpdate);
     // Requests a text field's command with this operation applied to its presented state.
@@ -552,14 +562,27 @@ private:
     std::optional<SliderDrag> slider_;
     // The text field a pointer drags a selection in, by author ID and pointer identity.
     TextPointerDispatcher text_pointer_;
-    // Row dragging in each ListView and TreeView that reorders, by author ID: its dispatcher, the state and command
-    // it requests, and the drag it last staged, before the state's checks.
+    // Row dragging in each ListView and TreeView that reorders, and tab dragging in each DockSpace that rearranges,
+    // by author ID: its dispatcher, what the accepted presentation routes, which names the state and command it
+    // requests, and the drag it last staged, before the state's checks.
     struct RowDrag final {
+        using Shown = CollectionDrag;
+        using Routing = CollectionReorder;
+        static const std::map<std::string, Routing, std::less<>>& routes(const View&);
         CollectionDragDispatcher dispatcher;
-        CollectionReorder reorder;
-        std::optional<CollectionDrag> staged;
+        Routing routing;
+        std::optional<Shown> staged;
+    };
+    struct TabDrag final {
+        using Shown = DockDrag;
+        using Routing = DockControl;
+        static const std::map<std::string, Routing, std::less<>>& routes(const View&);
+        DockDragDispatcher dispatcher;
+        Routing routing;
+        std::optional<Shown> staged;
     };
     std::map<std::string, RowDrag, std::less<>> row_drags_;
+    std::map<std::string, TabDrag, std::less<>> tab_drags_;
     // The text field holding an open composition: its author ID, the action its command answers and the state it
     // last presented, which a cancel edits even after the field leaves the presentation.
     struct Composing {

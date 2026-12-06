@@ -67,6 +67,7 @@ struct ElementData {
     bool split = false;
     bool combobox = false;                    // A ComboBox trigger, recorded under its author ID.
     std::optional<CollectionReorder> reorder; // A ListView's or TreeView's row dragging, under its author ID.
+    std::optional<DockControl> dock;          // A DockSpace's tab dragging, under its author ID.
     // The generated actions a bound control requests and what their commands do.
     std::vector<std::pair<std::string, BoundCommand>> bindings;
     // A bound control that takes its state as a plain value: lowering composes it from the state as the
@@ -356,6 +357,7 @@ struct Lowerer {
             if (data.split) result.splits.insert(*data.props.id);
             if (data.combobox) result.comboboxes.insert(*data.props.id);
             if (data.reorder) result.reorders.emplace(*data.props.id, *data.reorder);
+            if (data.dock) result.docks.emplace(*data.props.id, *data.dock);
         }
         node.kind = data.kind;
         node.id = data.props.id;
@@ -4157,8 +4159,11 @@ Element DockSpace(std::string label, const DockLayout& layout, std::vector<DockP
             !std::isfinite(box.size.height) || box.size.width < 0 || box.size.height < 0)
             error("dock_space_indicator", "Supply a finite dock indicator with a nonnegative size.");
     }
+    if (props.rearrange && props.rearrange->command.empty())
+        error("dock_space_rearrange", "Name the typed command a tab drop requests in DockRearrange::command.");
     if (!data->diagnostics.empty()) return detail::Lowerer::attach(again, Element(std::move(data)));
 
+    if (props.rearrange) data->dock = DockControl{*props.rearrange, layout, props.limits.handle_size};
     auto tree = detail::Lowerer::dock_node(id, label, layout.root, by_key, props);
     auto filled = std::make_shared<detail::ElementData>(*tree.data_);
     filled->props.style.grow = 1.f;
