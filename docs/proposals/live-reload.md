@@ -34,8 +34,8 @@ Invalid parse, validation, lowering, or presentation candidates leave the previo
 
 ## Reload control
 
-- Start with an explicit reload API over the existing JSON v1 documents and IR; add file watching afterwards.
-- The file watcher lives in the host or an optional module, never in core. It debounces temporary files, renames and bursts of events on save.
+- Start with an explicit reload API over the existing JSON v1 documents and IR, then over the first app's and Settings' [`.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views): accepted and rejected changes, with focus and scroll kept. File watching and bundler hot module replacement, such as Vite's on the [Web host](web-host.md), follow.
+- The file watcher and HMR live in host adapters or an optional module, never in core. A watcher debounces temporary files, renames and bursts of events on save.
 - Content hashes and a dependency graph identify what changed; a change to an import or a shader include propagates to its dependents.
 - Each asynchronous candidate carries a revision and the generation it was based on. A stale compile result is discarded and, when needed, prepared again from the latest state.
 - Interdependent UI, shader and metadata changes form one compatibility unit.
@@ -78,7 +78,7 @@ The menu's [shader hot reload](../architecture/rendering.md#implemented-shader-h
 
 ## Development connection
 
-Path-finder and agents send revisioned reload requests to a running host and receive acceptance or rejection with diagnostics. The connection is enabled explicitly, for development only: initially local, authenticated and permission-limited, restricted to allowed asset roots and bounded in size. It allows no arbitrary code execution or file access. A conflicting edit is rejected against its base revision or resolved explicitly. Transport and protocol versioning stay open under the [Path-finder bridge](../integrations/path-finder.md#proposed-editor-bridge).
+Path-finder and agents send revisioned patches to a running host, which reloads them and returns acceptance or rejection with diagnostics; inspection and snapshots then observe the accepted generation. The connection is enabled explicitly, for development only: initially local, authenticated and permission-limited, restricted to allowed asset roots and bounded in size. It allows no arbitrary code execution or file access, and sensitive values such as passwords never reach inspection, replay or snapshots. A conflicting edit is rejected against its base revision or resolved explicitly. Transport and protocol versioning stay open under the [Path-finder bridge](../integrations/path-finder.md#proposed-editor-bridge).
 
 ## Replay
 
@@ -88,7 +88,7 @@ An accepted reload is recorded as an ordinary generation update, as [replay](../
 - the state-migration rules and their observed results, the clock, resource readiness and command generation;
 - where useful, rejected candidates and their diagnostics.
 
-Playback depends on neither live file watching nor real compile timing: recorded artifacts apply at their recorded boundaries, and host commands' external side effects do not run again. A hash alone cannot reproduce an edit, so the needed sources, artifacts and environment are kept. CPU and GPU results compare under the existing numeric and image tolerances.
+Native and Web playback compare semantic, layout and paint observations first and GPU images under conditional tolerances. Playback depends on neither live file watching nor real compile timing: recorded artifacts apply at their recorded boundaries, and host commands' external side effects do not run again. A hash alone cannot reproduce an edit, so the needed sources, artifacts and environment are kept. CPU and GPU results compare under the existing numeric and image tolerances.
 
 ## Verification
 
