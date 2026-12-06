@@ -1063,6 +1063,14 @@ struct ComboBoxParts {
 };
 ComboBoxParts ComboBox(std::string label, std::string selected, std::vector<ComboBoxOption> options,
                        std::string toggle_action, ComboBoxProps = {});
+// Bound to the selected key and the open state; both parts are composed from them as lowering reads them. The
+// trigger requests the open state's generated command, which toggles it and focuses the trigger when the list
+// closes; each option requests state.<name>.<key>, which selects it, closes the list and focuses the trigger. The
+// runtime facade routes the list's keys and presses through the same commands. Leave option actions empty and
+// props.open unset, and key options as for a bound Dropdown. Neither part can be composed again: pass node and
+// list props here.
+ComboBoxParts ComboBox(std::string label, Binding<std::string> selected, std::vector<ComboBoxOption> options,
+                       Binding<bool> open, ComboBoxProps = {});
 // Controlled searchable combobox: an editable query field whose list shows the options matching the query.
 // `field` is the inline <id> owner, projected as a combobox named by the display-none <id>-label whose value
 // is the presented query and whose `expanded` is the open state. It holds the <id>-field Row (the <id>-value
@@ -1225,6 +1233,8 @@ struct Presentation {
     std::map<std::string, SliderControl, std::less<>> sliders;
     std::set<std::string, std::less<>> splits;
     std::map<std::string, ScrollbarControl, std::less<>> scrollbars;
+    // The trigger author ID of each ComboBox, whose list the runtime facade routes.
+    std::set<std::string, std::less<>> comboboxes;
     // What each bound control's generated command does, under its generated action. Lowering validates these
     // actions without the context naming them; a host maps each to a command that stages the control's value.
     std::map<std::string, BoundCommand, std::less<>> bindings;

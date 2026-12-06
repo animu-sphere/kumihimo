@@ -1476,6 +1476,170 @@ void decimal_and_tab_bindings() {
     check(has(off.mount(Slider("Level", bind(between), {0, 1, .1}).id("level")).diagnostics, "slider_value", "/root"),
           "A decimal state off the stops must be rejected");
 }
+// A ComboBox list routes input before ordinary dispatch: opening and closing request the trigger's command.
+void combobox_popups() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 240}, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto size = app.state("size", std::string("medium"));
+    const auto open = app.state("open", false);
+    int resets = 0;
+    const auto toggle = take(app.command(
+        Command("size.toggle", "Toggle size").run([&](Change& change) { change.set(open, !open.read()); })));
+    for (const auto* key : {"small", "medium", "large"})
+        (void)take(app.command(Command(std::string("size.") + key, key).run([&, key](Change& change) {
+            change.set(size, std::string(key));
+            change.set(open, false);
+        })));
+    const auto reset = take(app.command(Command("app.reset", "Reset").run([&](Change&) { ++resets; })));
+    take(app.mount([&] {
+        auto parts = ComboBox(
+            "Size", size.read(),
+            {{"small", "Small", "size.small"}, {"medium", "Medium", "size.medium"}, {"large", "Large", "size.large"}},
+            toggle.id(), {.node = {.id = "size"}, .open = open.read()});
+        // The gap keeps Reset clear of the open list.
+        return Column({std::move(parts.field), Button("Reset", reset).id("reset"), std::move(parts.list)})
+            .id("form")
+            .gap(100);
+    }));
+    const auto send = [&](auto data, CommandSource source = CommandSource::keyboard) {
+        return take(app.dispatch({at(), data}, source));
+    };
+    const auto click = [&](std::string_view id) {
+        const auto point = center(app, id);
+        auto down = send(PointerDown{{1}, point}, CommandSource::pointer);
+        auto up = send(PointerUp{{1}, point}, CommandSource::pointer);
+        down.executions.insert(down.executions.end(), up.executions.begin(), up.executions.end());
+        return down;
+    };
+
+    // A click on the trigger opens the list through its command and focuses the selected option.
+    auto update = click("size");
+    check(update.executions.size() == 1 && update.executions[0].invocation.command == "size.toggle" && open.read() &&
+              app.focused() == "size-option-medium",
+          "Opening a ComboBox must focus its selected option");
+    update = send(PointerMove{{1}, center(app, "size-option-large")}, CommandSource::pointer);
+    check(update.executions.empty() && app.focused() == "size-option-large", "Hovering an option must focus it");
+    update = send(KeyDown{Key::escape});
+    check(update.consumed && update.executions.size() == 1 && !open.read() && app.focused() == "size",
+          "Escape must close the list through the trigger's command and focus the trigger");
+    update = send(KeyDown{Key::down, {.alt = true}});
+    check(update.consumed && update.executions.size() == 1 && open.read() && app.focused() == "size-option-medium",
+          "Alt+Down on the trigger must open the list");
+    update = click("reset");
+    check(update.executions.size() == 1 && !open.read() && resets == 0 && app.focused() == "size",
+          "A press outside the list must close it without reaching what it presses");
+    (void)click("size");
+    update = click("size");
+    check(update.executions.size() == 1 && !open.read() && app.focused() == "size",
+          "A press on the open trigger must close the list once");
+
+    // Choosing stays on the ordinary command path; the closed list returns focus to the trigger.
+    (void)send(Activate{});
+    check(open.read() && app.focused() == "size-option-medium", "Activate on the trigger must open the list");
+    (void)send(Navigate{Direction::down, false});
+    update = send(Activate{});
+    check(update.executions.size() == 1 && update.executions[0].invocation.command == "size.large" &&
+              size.read() == "large" && !open.read() && app.focused() == "size" &&
+              take(app.semantic("size")).value == "Large",
+          "Choosing an option must select it and return focus to the trigger");
+
+    // Tab closes the list and leaves the key to the host; FocusNext closes and moves on from the trigger.
+    (void)send(Activate{});
+    update = send(KeyDown{Key::tab});
+    check(!update.consumed && update.executions.size() == 1 && !open.read() && app.focused() == "size",
+          "Tab must close the list and leave the key unconsumed");
+    (void)send(Activate{});
+    update = send(FocusNext{});
+    check(update.executions.size() == 1 && !open.read() && app.focused() == "reset",
+          "FocusNext must close the list and move on from the trigger");
+}
+// A bound ComboBox opens, closes and chooses through generated commands, routed as any ComboBox list.
+void combobox_binding() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 240}, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto size = app.state("size", std::string("medium"));
+    const auto open = app.state("open", false);
+    const std::vector<ComboBoxOption> sizes{{"small", "Small"}, {"medium", "Medium"}, {"large", "Large"}};
+    // Composed once: both parts follow the states.
+    auto parts = ComboBox("Size", bind(size), sizes, bind(open), {.node = {.id = "size"}});
+    take(app.mount(Column({parts.field, Text("Below").id("below"), parts.list}).id("form").gap(100)));
+    const auto send = [&](auto data, CommandSource source = CommandSource::keyboard) {
+        return take(app.dispatch({at(), data}, source));
+    };
+    const auto press = [&](Point point) {
+        auto down = send(PointerDown{{1}, point}, CommandSource::pointer);
+        auto up = send(PointerUp{{1}, point}, CommandSource::pointer);
+        down.executions.insert(down.executions.end(), up.executions.begin(), up.executions.end());
+        return down;
+    };
+
+    auto update = press(center(app, "size"));
+    check(update.executions.size() == 1 && update.executions[0].invocation.command == "state.open" && open.read() &&
+              app.focused() == "size-option-medium" && take(app.semantic("size")).expanded == true,
+          "A click on a bound trigger must open the list on the selected option");
+    update = press(center(app, "size-option-large"));
+    check(update.executions.size() == 1 && update.executions[0].invocation.command == "state.size.large" &&
+              size.read() == "large" && !open.read() && app.focused() == "size" &&
+              take(app.semantic("size")).value == "Large",
+          "A click on an option must select it, close the list and focus the trigger");
+    (void)send(KeyDown{Key::down, {.alt = true}});
+    check(open.read() && app.focused() == "size-option-large", "Alt+Down must open the list on the new selection");
+    update = send(KeyDown{Key::escape});
+    check(update.consumed && update.executions.size() == 1 && update.executions[0].invocation.command == "state.open" &&
+              !open.read() && app.focused() == "size",
+          "Escape must close the list through the generated command");
+    (void)send(Activate{});
+    update = press(center(app, "below"));
+    check(update.executions.size() == 1 && !open.read() && app.focused() == "size",
+          "A press outside must close the list");
+    (void)send(Activate{});
+    (void)send(Navigate{Direction::up, false});
+    update = send(Activate{}, CommandSource::gamepad);
+    check(update.executions.size() == 1 && size.read() == "medium" && !open.read() && app.focused() == "size",
+          "Keyboard and gamepad must choose through the same commands");
+
+    // Misuse is reported on the field where it is lowered.
+    const auto rejected = [&](auto compose, std::string_view code) {
+        Runtime other({.viewport = viewport, .text = &text});
+        auto parts = compose(other);
+        return has(other.mount(Column({parts.field, parts.list})).diagnostics, code, "/root/children/0");
+    };
+    const auto make = [](std::vector<ComboBoxOption> options, ComboBoxProps props = {.node = {.id = "pick"}}) {
+        return [options, props](Runtime& other) {
+            return ComboBox("Pick", bind(other.state("pick", options.front().key)), options,
+                            bind(other.state("open", false)), props);
+        };
+    };
+    check(rejected(make({{"a", "A", "app.a"}}), "binding_action"),
+          "A bound ComboBox option with its own action must be rejected");
+    check(rejected(make({{"a", "A"}}, {.node = {.id = "pick"}, .open = true}), "binding_expanded"),
+          "A bound ComboBox that also sets open must be rejected");
+    check(rejected(make({{"Big", "Big"}}), "binding_key"),
+          "A ComboBox key that is no command segment must be rejected");
+    check(rejected(
+              [&](Runtime& other) {
+                  auto parts = make({{"a", "A"}})(other);
+                  parts.field = parts.field.width(80);
+                  return parts;
+              },
+              "modifier_unsupported"),
+          "A bound ComboBox part must not be composed again");
+
+    // Lowering alone reports what each generated command does.
+    Session session;
+    const auto pick = session.state("pick", std::string("b"));
+    const auto shown = session.state("shown", false);
+    auto lowered_parts = ComboBox("Pick", bind(pick), {{"a", "A"}, {"b", "B"}}, bind(shown), {.node = {.id = "pick"}});
+    const auto lowered = take(session.lower(Column({lowered_parts.field, lowered_parts.list})));
+    check(lowered.bindings.size() == 3 && lowered.bindings.at("state.shown").focus == "pick" &&
+              lowered.bindings.at("state.pick.a").key == "a" && lowered.bindings.at("state.pick.a").closes &&
+              lowered.comboboxes.contains("pick"),
+          "Lowering must report the toggle, each option's selection and the routed ComboBox");
+}
 int main() {
     try {
         commands_and_routes();
@@ -1498,9 +1662,11 @@ int main() {
         command_handles();
         state_rules();
         decimal_and_tab_bindings();
+        combobox_popups();
+        combobox_binding();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, capture, focus, "
-               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule and decimal and tab binding "
+               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding and ComboBox popup and binding "
                "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
