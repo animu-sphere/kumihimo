@@ -36,13 +36,13 @@ void commands_and_routes() {
     std::vector<CommandSource> sources;
     const auto shown = app.state("shown", 0);
     const auto label = app.computed("label", [shown] { return "Count " + std::to_string(shown.read()); });
-    check(app.command(Command("app.add", "Add").action("add").run([&](Change& change) {
-                 sources.push_back(change.source());
-                 const int next = shown.read() + 1;
-                 change.set(shown, next);
-                 change.on_accept([&count, next] { count = next; });
-             }))
-              .empty(),
+    const auto added = app.command(Command("app.add", "Add").action("add").run([&](Change& change) {
+        sources.push_back(change.source());
+        const int next = shown.read() + 1;
+        change.set(shown, next);
+        change.on_accept([&count, next] { count = next; });
+    }));
+    check(added && added.value->id() == "app.add" && added.diagnostics.empty(),
           "Registration before mount must succeed");
     check(has(app.dispatch({1us, FocusNext{}}, CommandSource::keyboard).diagnostics, "runtime_unmounted", "") &&
               has(app.activate("add").diagnostics, "runtime_unmounted", ""),
@@ -50,7 +50,7 @@ void commands_and_routes() {
     check(take(app.mount(Column({Text(label).id("label"), Button("Add", "add").id("add")}).id("form").gap(8))).replaced,
           "Mount must accept the first presentation");
     check(has(app.mount(Text("again")).diagnostics, "runtime_mounted", "") &&
-              has(app.command(Command("app.late", "Late")), "runtime_mounted", ""),
+              has(app.command(Command("app.late", "Late")).diagnostics, "runtime_mounted", ""),
           "Mounting twice and late registration must be rejected");
     check(take(app.semantic("label")).name == "Count 0" && !app.focused() && !app.frame().commands.empty(),
           "Initial presentation differs");
@@ -1236,6 +1236,55 @@ void value_bindings() {
 }
 } // namespace
 
+// A registered command's handle requests it from a Button or scrollbar without spelling its ID again.
+void command_handles() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = viewport, .text = &text});
+    int applies = 0, scrolls = 0;
+    const auto apply = take(app.command(Command("app.apply", "Apply").action("apply").run([&](Change& change) {
+        change.on_accept([&] { ++applies; });
+    })));
+    const auto scroll = take(app.command(Command("app.scroll", "Scroll").run([&](Change&) { ++scrolls; })));
+    const auto copy = apply;
+    check(apply.id() == "app.apply" && copy == apply && !(scroll == apply),
+          "A handle must name the command it registered, and copies the same one");
+    take(app.mount([&] {
+        const auto list = app.scroll("list").value_or(ScrollBox{});
+        std::vector<Element> items;
+        for (int i = 0; i < 8; ++i) items.push_back(Text("Line " + std::to_string(i)));
+        return Column({Button("Apply", apply, {.node = {.id = "apply"}}),
+                       // A modifier composes the Button again from the same handle.
+                       Button("Again", apply).id("again").padding(4),
+                       Row({ScrollView(std::move(items)).id("list").height(40.f).grow(1),
+                            VerticalScrollbar("List scroll", list.viewport.height, list.geometry, scroll,
+                                              {.node = {.id = "bar"}, .target = "list"})})})
+            .id("root");
+    }));
+    const auto pressed = take(app.activate("apply"));
+    const auto again = take(app.activate("again"));
+    check(pressed.executions.size() == 1 && pressed.executions[0].invocation.command == "app.apply" &&
+              again.executions.size() == 1 && again.executions[0].invocation.command == "app.apply" && applies == 2,
+          "A Button given a handle must request its command, also when a modifier composes it again");
+    check(take(app.invoke(apply)).executions.size() == 1 && applies == 3, "invoke must take a handle");
+    check(take(app.dispatch({1us, FocusNext{}}, CommandSource::keyboard)).executions.empty() &&
+              take(app.dispatch({2us, FocusNext{}}, CommandSource::keyboard)).executions.empty() &&
+              take(app.dispatch({3us, FocusNext{}}, CommandSource::keyboard)).executions.empty() &&
+              app.focused() == "bar-thumb",
+          "Tab must reach the scrollbar thumb");
+    const auto moved = take(app.dispatch({4us, KeyDown{Key::end}}, CommandSource::keyboard));
+    check(moved.executions.size() == 1 && moved.executions[0].invocation.command == "app.scroll" && scrolls == 1 &&
+              app.scroll("list")->geometry.offset.y > 0,
+          "A scrollbar given a handle must request its command");
+
+    // A handle names a command of the runtime that registered it; another runtime rejects it like any unknown
+    // action, and a registration after mount returns none.
+    Runtime other({.viewport = viewport, .text = &text});
+    check(has(other.mount(Column({Button("Apply", apply).id("apply")})).diagnostics, "unknown_action",
+              "/root/children/0/events/activate"),
+          "A handle from another runtime must be rejected as an unknown action");
+    const auto late = app.command(Command("app.late", "Late"));
+    check(!late && has(late.diagnostics, "runtime_mounted", ""), "A late registration must return no handle");
+}
 int main() {
     try {
         commands_and_routes();
@@ -1255,8 +1304,10 @@ int main() {
         documents();
         bindings();
         value_bindings();
+        command_handles();
         std::cout << "Runtime facade command, input, rejection, resize, scrolling, text editing, capture, focus, "
-                     "interaction style, appearance, click offset, frame time, document and binding checks passed\n";
+                     "interaction style, appearance, click offset, frame time, document, binding and command handle "
+                     "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -346,10 +346,12 @@ Runtime::Runtime(RuntimeOptions options)
       viewport_(options.viewport) {}
 Runtime::~Runtime() = default;
 
-std::vector<Diagnostic> Runtime::command(Command command) {
-    if (registry_) return {error("runtime_mounted", "Register commands before mounting the runtime.")};
+Result<CommandHandle> Runtime::command(Command command) {
+    if (registry_)
+        return fail<CommandHandle>(error("runtime_mounted", "Register commands before mounting the runtime."));
+    CommandHandle handle(command.descriptor_.id);
     commands_.push_back(std::move(command));
-    return {};
+    return {std::move(handle), {}};
 }
 
 Result<CommandRegistry> Runtime::registry(const std::vector<Command>& commands, ValidationContext& actions) {

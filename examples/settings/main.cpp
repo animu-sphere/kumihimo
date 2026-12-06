@@ -1561,36 +1561,31 @@ void run_feedback() {
         return "User " + username.read().text + (enabled.read() ? "; feature enabled" : "; feature disabled");
     });
     for (const auto& id : order.order)
-        require(app.command(ui::Command("settings.section." + id, id).run([selected, id](ui::Change& change) {
-                       change.set(selected, id);
-                   }))
-                    .empty(),
+        require(bool(app.command(ui::Command("settings.section." + id, id).run([selected, id](ui::Change& change) {
+                    change.set(selected, id);
+                }))),
                 "Section command rejected");
     require(
         app.command(ui::Command("settings.edit", "Edit username").run([username](ui::Change& change) {
-               if (const auto* edited = change.edited()) change.set(username, *edited);
-           })).empty() &&
+            if (const auto* edited = change.edited()) change.set(username, *edited);
+        })) &&
             app.command(ui::Command("settings.toggle", "Toggle feature").run([enabled](ui::Change& change) {
-                   change.set(enabled, !enabled.read());
-               }))
-                .empty() &&
+                change.set(enabled, !enabled.read());
+            })) &&
             app.command(ui::Command("settings.apply", "Apply settings").enabled(allowed).run([&](ui::Change& change) {
-                   const SettingsData draft{username.read().text, enabled.read()};
-                   change.set(saved, saved_caption(unsigned(saves.calls.size()) + 1, draft));
-                   change.on_accept([&saves, draft] { saves.save(draft); });
-               }))
-                .empty() &&
-            app.command(ui::Command("settings.appearance", "Change appearance")
-                            .enabled(allowed)
-                            .run([&](ui::Change& change) {
-                                const bool next = !compact.read();
-                                auto styles = malformed ? *malformed : appearance(next, true);
-                                change.set(compact, next);
-                                change.sheet(std::move(styles.sheet));
-                                change.theme(std::move(styles.theme));
-                                change.on_accept([&] { ++appearances; });
-                            }))
-                .empty(),
+                const SettingsData draft{username.read().text, enabled.read()};
+                change.set(saved, saved_caption(unsigned(saves.calls.size()) + 1, draft));
+                change.on_accept([&saves, draft] { saves.save(draft); });
+            })) &&
+            app.command(
+                ui::Command("settings.appearance", "Change appearance").enabled(allowed).run([&](ui::Change& change) {
+                    const bool next = !compact.read();
+                    auto styles = malformed ? *malformed : appearance(next, true);
+                    change.set(compact, next);
+                    change.sheet(std::move(styles.sheet));
+                    change.theme(std::move(styles.theme));
+                    change.on_accept([&] { ++appearances; });
+                })),
         "Settings commands rejected");
     take(app.mount([&] {
         SettingsSections sections;

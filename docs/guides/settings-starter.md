@@ -115,7 +115,7 @@ The application's own data are `applied`, the last applied copy, and `saves`, th
 
 `applied` starts with the initial draft and changes only when an Apply presentation is accepted. Cancel restores that copy, preserving the selected section, saved copies and saved-result Text. Two pure `edit_text` transforms select all current bytes and replace them with the applied username; the owner stays the same, revision advances twice, and selection collapses at the restored buffer end. A rejected transform fails the change with `Change::fail`. Cancel therefore also works while Account is absent.
 
-Every other command is a `ui::Command` registered before `mount`: Apply/Cancel, section selection and the form scrollbar. The runtime resolves each request against the accepted command generation and runs the command after dispatch returns; the starter counts the executions each `RuntimeUpdate` lists. The [runtime facade contract](../architecture/ui-model.md#implemented-c-runtime-facade) owns registration, staging and rejection.
+Every other command is a `ui::Command` registered before `mount`: Apply/Cancel, section selection and the form scrollbar. Each registration returns a `ui::CommandHandle`, and `Settings` receives them in `SettingsCommands`, so the Buttons and scrollbar request their commands without spelling an action name again. The runtime resolves each request against the accepted command generation and runs the command after dispatch returns; the starter counts the executions each `RuntimeUpdate` lists. The [runtime facade contract](../architecture/ui-model.md#implemented-c-runtime-facade) owns registration, staging and rejection.
 
 ## Route editing before navigation
 

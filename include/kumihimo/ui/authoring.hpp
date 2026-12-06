@@ -85,6 +85,21 @@ private:
 // handles, is reported when the control is lowered.
 template<BindableState T> Binding<T> bind(Signal<T> state) { return Binding<T>(std::move(state)); }
 
+// A command that Runtime::command registered. Only the runtime makes one, so a control given a handle in place of
+// an action name requests a command the application registered rather than a name spelled again by hand. Copies
+// name the same command; the handle owns nothing and stays a plain value after the runtime is destroyed.
+class CommandHandle final {
+public:
+    // The command's ID, which is also the action name the controls given this handle request.
+    const std::string& id() const noexcept { return id_; }
+    bool operator==(const CommandHandle&) const = default;
+
+private:
+    explicit CommandHandle(std::string id) : id_(std::move(id)) {}
+    std::string id_;
+    friend class Runtime;
+};
+
 struct Props {
     std::optional<std::string> id;
     std::vector<std::string> classes;
@@ -662,6 +677,8 @@ Element VerticalSeparator(Props = {});
 // label, 6 units apart unless Props::style sets direction, alignment or gap. The icon takes the Button's text
 // color for currentColor and adds no name or semantic entry.
 Element Button(Value<std::string> label, std::string action, ButtonProps = {});
+// Requests the registered command, as Button(label, command.id()) would.
+Element Button(Value<std::string> label, const CommandHandle& command, ButtonProps = {});
 // Controlled value: activation only requests a host command. A row with a
 // presentational "[x]" / "[ ]" marker Text and its <id>-label Text; it projects a
 // checkbox named by the label with `selected` as its checked state. Requires a stable ID.
@@ -892,6 +909,11 @@ Element ScrollView(std::vector<Element> children, Props = {});
 Element VerticalScrollbar(std::string label, float viewport, ScrollGeometry, std::string action, ScrollbarProps = {});
 // The same control below a ScrollView, using its accepted padding-box width and horizontal offset.
 Element HorizontalScrollbar(std::string label, float viewport, ScrollGeometry, std::string action, ScrollbarProps = {});
+// Request the registered command, as the forms with command.id() would.
+Element VerticalScrollbar(std::string label, float viewport, ScrollGeometry, const CommandHandle& command,
+                          ScrollbarProps = {});
+Element HorizontalScrollbar(std::string label, float viewport, ScrollGeometry, const CommandHandle& command,
+                            ScrollbarProps = {});
 // Controlled single selection; nullopt means no selection. Branch expansion never
 // changes selection. IDs: <id>-item-<key>, -label-<key>, -toggle-<key>, and <id>-title. An item's icon
 // adds the decorative 16-unit vector_image Box <id>-icon-<key> before the label, in the row's text color, and

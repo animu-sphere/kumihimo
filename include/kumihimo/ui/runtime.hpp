@@ -153,8 +153,9 @@ public:
         return session_.computed(std::move(name), std::move(calculate));
     }
 
-    // Registers a command before mount. Registration after mount changes nothing and reports runtime_mounted;
-    // duplicate IDs and invalid descriptors are reported by mount. A control bound with bind() needs no
+    // Registers a command before mount and returns its handle, which a Button or scrollbar requests in place of
+    // the command's ID. Registration after mount changes nothing and reports runtime_mounted; duplicate IDs and
+    // invalid descriptors are reported by mount. A control bound with bind() needs no
     // registration: the presentation that first shows it registers its generated command state.<name> with it,
     // labelled "Toggle <name>", "Edit <name>" or "Set <name>", which stays registered afterwards; a Dropdown's
     // options register state.<name>.<key>, labelled "Set <name> to <key>". The command toggles a Checkbox's,
@@ -164,7 +165,7 @@ public:
     // close the choices and focus <id>-trigger. Each accepted presentation's controls decide what the command
     // does from then on, such as a Slider's range. A registered command or action with that ID rejects the
     // presentation with runtime_binding.
-    std::vector<Diagnostic> command(Command);
+    Result<CommandHandle> command(Command);
     // Composes once, or composes again for every replacement so a C++ branch can change the structure.
     // Validates the commands and accepts the first presentation; mounting twice reports runtime_mounted.
     Result<RuntimeUpdate> mount(Element);
@@ -188,6 +189,10 @@ public:
     Result<RuntimeUpdate> activate(std::string_view author_id, CommandSource = CommandSource::accessibility);
     // Requests a command by ID without a control, such as from a menu shortcut or an agent.
     Result<RuntimeUpdate> invoke(std::string_view command, CommandArguments = {}, CommandSource = CommandSource::agent);
+    Result<RuntimeUpdate> invoke(const CommandHandle& command, CommandArguments arguments = {},
+                                 CommandSource source = CommandSource::agent) {
+        return invoke(command.id(), std::move(arguments), source);
+    }
     // Stages a change the host makes outside any command, such as data arriving from elsewhere.
     Result<RuntimeUpdate> update(const std::function<void(Change&)>&);
     Result<RuntimeUpdate> resize(Size viewport);
