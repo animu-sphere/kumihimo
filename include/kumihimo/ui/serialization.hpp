@@ -61,6 +61,7 @@ std::vector<Diagnostic> locate_diagnostics(const UiDocument&, const DocumentSour
 struct SourcedDocument {
     UiDocument document;
     DocumentSourceMap sources;
+    bool operator==(const SourcedDocument&) const = default;
 };
 
 // load_document plus node/property spans and owned diagnostic source ranges.

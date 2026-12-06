@@ -164,7 +164,8 @@ public:
     // up, cancel), a wheel Scroll, or key and text input against the accepted presentation. Every requested
     // action runs its command after dispatch, then the change replaces the presentation. A primary press
     // focuses the control it presses. A focus move scrolls its control into view; a wheel moves the scroll
-    // boxes under the pointer and leaves focus where it is. KeyDown and TextInput edit the focused text field
+    // boxes under the pointer and leaves focus where it is. A command that pointer input requests keeps the
+    // offsets, so a click never moves its control out from under the pointer, unless the change focuses a control. KeyDown and TextInput edit the focused text field
     // (TextInput, TextEditor, NumberInput, SearchBox): its command runs with Change::edited(), and a rejected
     // edit is a failed execution. A primary press on a Slider track, SplitPane handle or scrollbar thumb
     // captures that pointer until its release or cancellation, and moves request a new value, size or offset
@@ -180,6 +181,11 @@ public:
     // Stages a change the host makes outside any command, such as data arriving from elsewhere.
     Result<RuntimeUpdate> update(const std::function<void(Change&)>&);
     Result<RuntimeUpdate> resize(Size viewport);
+    // Paints the accepted presentation, and every later one, at this finite host time in seconds, for the
+    // procedural fills, custom shapes and shader parameter animation that follow time. Only paint is built again:
+    // styles, layout, focus and pointer state stay as they are, and `replaced` says whether the frame changed. The
+    // host owns the clock, its origin and pausing; the time starts at 0. If paint fails, the time stays.
+    Result<RuntimeUpdate> advance(double time);
 
     // The accepted presentation. Valid after a successful mount, until the next accepted replacement.
     const UiDrawList& frame() const;
@@ -190,6 +196,13 @@ public:
     // Author ID of the Slider, SplitPane or scrollbar whose drag holds a pointer, for example to keep a resize
     // cursor while the pointer leaves the handle; absent when no drag is in progress.
     std::optional<std::string> captured() const;
+    // Author ID of the control this pointer's press holds until its release or cancellation, whether or not the
+    // pointer is still over it; absent when it holds none.
+    std::optional<std::string> pressed(PointerId) const;
+    // Author ID of the control a primary press at this point would press, as pointer dispatch chooses it: the
+    // first control on the hit's ancestry with an activate binding that takes input; absent when there is none.
+    // Nothing is dispatched.
+    std::optional<std::string> press_target(Point) const;
     // The scroll box with this author ID; absent when there is none. While the runtime composes a
     // replacement again because a scrollbar did not match its target, this is the box the replacement laid
     // out, so compose scrollbars from it.
@@ -198,6 +211,7 @@ public:
     // minima; absent when there is none.
     std::optional<float> split(std::string_view author_id) const;
     Size viewport() const noexcept { return viewport_; }
+    double time() const noexcept { return time_; }
 
 private:
     struct View;
@@ -231,13 +245,15 @@ private:
     std::unique_ptr<const StyleSheet> owned_sheet_;
     std::unique_ptr<const Theme> owned_theme_;
     Size viewport_;
+    double time_ = 0;
     Session session_;
     std::vector<Command> commands_;
     std::optional<CommandRegistry> registry_;
     ValidationContext actions_;
     std::function<Element()> compose_;
     std::unique_ptr<View> accepted_;
-    // Requested offsets under the scroll boxes' author IDs; each acceptance stores the clamped ones.
+    // Requested offsets under the scroll boxes' author IDs. Layout clamps them; an acceptance keeps what was
+    // requested of each box it lays out, and stores the clamped offset of a box nothing requested.
     Offsets offsets_;
     // The scroll boxes of the candidate laid out last, which scroll() returns while a replacement is composed
     // again so its scrollbars match it.

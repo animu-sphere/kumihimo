@@ -1,6 +1,6 @@
 # C++ authoring and widget composition
 
-> Partly implemented: the bounded form vocabulary, session state, lowering and [Element modifiers](../architecture/ui-model.md#implemented-c-form-authoring) are Implemented C++ form authoring, and the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) joins commands, interaction styles, sheet and theme replacement and the presentation stages for the [first app](../guides/first-app.md), the [Settings starter](../guides/settings-starter.md) and the Settings fixture's interaction feedback and Appearance switching. Each widget's scope is in the [support matrix](../reference/support-matrix.md#widgets-and-authoring). The remaining surface below is proposed, alongside the [`.kumihimo` source language](kumihimo-language.md) that lowers to the same model. Active scope is in [current work](../roadmap/current.md).
+> Partly implemented: the bounded form vocabulary, session state, lowering and [Element modifiers](../architecture/ui-model.md#implemented-c-form-authoring) are Implemented C++ form authoring, and the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) joins commands, interaction styles, sheet and theme replacement, host time, loaded JSON documents and the presentation stages for the [first app](../guides/first-app.md), the [Settings starter](../guides/settings-starter.md), the Settings fixture's interaction feedback and Appearance switching and the [Win32 Vulkan menu](../architecture/rendering.md#implemented-win32-vulkan-example-host). Each widget's scope is in the [support matrix](../reference/support-matrix.md#widgets-and-authoring). The remaining surface below is proposed, alongside the [`.kumihimo` source language](kumihimo-language.md) that lowers to the same model. Active scope is in [current work](../roadmap/current.md).
 
 ## Direction
 
@@ -165,7 +165,7 @@ Style objects/classes, theme variables and interaction styles lower into the [sh
 
 ## Proposed runtime facade
 
-The [implemented facade](../architecture/ui-model.md#implemented-c-runtime-facade) prepares, accepts and observes presentations, runs commands from focus, pointer, semantic and node-free requests, edits the focused text field from key and text input, captures Slider, SplitPane and Scrollbar drags, lets a command focus a control in its replacement, restyles for hover, press, focus and disabled state and replaces the sheet and theme with a change. The facade alone should be enough to build settings screens, forms, lists, inspectors and dialogs:
+The [implemented facade](../architecture/ui-model.md#implemented-c-runtime-facade) prepares, accepts and observes presentations, runs commands from focus, pointer, semantic and node-free requests, edits the focused text field from key and text input, captures Slider, SplitPane and Scrollbar drags, lets a command focus a control in its replacement, restyles for hover, press, focus and disabled state, replaces the sheet and theme with a change, paints at the host's time and composes a loaded JSON document that a change can replace. The facade alone should be enough to build settings screens, forms, lists, inspectors and dialogs:
 
 | Area | Direction |
 | --- | --- |
@@ -176,7 +176,7 @@ The [implemented facade](../architecture/ui-model.md#implemented-c-runtime-facad
 | `.kumihimo` sources | Share the C++ facade's normalized UI and command model |
 | IDE and diagnostics | Report type errors, ID collisions and shader parameter mismatches at the use site |
 
-Still proposed, each when an application operation needs it: loading `.kumihimo` or JSON document views and binding their names to state and commands, IME routing, frame time for paint, replay recording and reload requests. The `.kumihimo` syntax and hot reload details are not decided here. Illustrative syntax:
+Still proposed, each when an application operation needs it: loading `.kumihimo` document views, binding a loaded document's names to state and commands, IME routing, replay recording and reload requests. The `.kumihimo` syntax and hot reload details are not decided here. Illustrative syntax:
 
 ```cpp
 ui::Runtime runtime({.text = textService, .resources = resources});
@@ -235,6 +235,6 @@ A new state runtime, bypassing commands, turning authoring wholesale into a cust
 
 ## Promotion criteria
 
-Promote only the facade or widget behavior needed by a named reference-application operation, with its ownership, lowering, input and observable acceptance defined first. The first app, the Settings starter and the Settings fixture's interaction feedback and Appearance switching run through the facade; the Settings fixture's replayed variants keep their lower-level hosts until the facade exposes what replay needs. The next operation is running the [Win32 Vulkan menu](../architecture/rendering.md#implemented-win32-vulkan-example-host) through it: frame time for its animated paint and sheet replacement for its shader reload first, then loading its JSON document and reloading it with focus, presses and scroll kept by author ID. Stop when that operation and the affected existing contracts pass. Syntax stabilization, new lifecycle abstractions, language bindings and generalized widget frameworks need separate consumer evidence.
+Promote only the facade or widget behavior needed by a named reference-application operation, with its ownership, lowering, input and observable acceptance defined first. The first app, the Settings starter, the Settings fixture's interaction feedback and Appearance switching and the Win32 Vulkan menu, with its animated paint, shader reload and UI document reload, run through the facade; the Settings fixture's replayed variants keep their lower-level hosts until the facade exposes what replay needs. Syntax stabilization, new lifecycle abstractions, language bindings and generalized widget frameworks need separate consumer evidence.
 
 The facade is done when authors build correct UI without knowing the internal structure, write everything from standard widgets to Slang-backed custom UI in one vocabulary, and descend to the low level only when they need to: strict at the low level, intuitive at the high level.

@@ -797,6 +797,176 @@ void appearance() {
               border("save") == idle,
           "A host update must replace the theme and keep the sheet");
 }
+
+// A command a click requests keeps the offsets; a command that focuses a control still reveals it.
+void click_offsets() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = viewport, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    int picks = 0;
+    (void)app.command(Command("app.pick", "Pick").run([&](Change& change) { change.on_accept([&] { ++picks; }); }));
+    (void)app.command(Command("app.last", "Last").run([](Change& change) { change.focus("item-5"); }));
+    take(app.mount([&] {
+        std::vector<Element> items;
+        for (int i = 0; i < 5; ++i)
+            items.push_back(Button("Item " + std::to_string(i), "app.pick").id("item-" + std::to_string(i)));
+        items.push_back(Button("Last", "app.last").id("item-5"));
+        return Column({ScrollView(std::move(items)).id("list").height(60.f).gap(8)}).id("root");
+    }));
+    const auto offset = [&] { return app.scroll("list")->geometry.offset.y; };
+    // The first item the list clips, pressed at a point it still shows.
+    std::string clipped;
+    Point visible;
+    const auto list = box(app, "list");
+    for (int i = 0; i < 5 && clipped.empty(); ++i) {
+        const auto id = "item-" + std::to_string(i);
+        const auto item = box(app, id);
+        if (!inside(item, list)) {
+            clipped = id;
+            visible = {item.origin.x + 4, item.origin.y + 2};
+        }
+    }
+    check(!clipped.empty() && visible.y < list.origin.y + list.size.height, "The list must clip an item");
+    check(app.press_target(visible) == clipped && app.press_target(center(app, "item-0")) == "item-0" &&
+              !app.press_target({list.origin.x + 2, list.origin.y + list.size.height + 40}),
+          "The press target must name the control a press would press");
+    check(take(app.dispatch({at(), PointerDown{{1}, visible}}, CommandSource::pointer)).executions.empty() &&
+              app.pressed({1}) == clipped && !app.pressed({2}) && app.focused() == clipped,
+          "A primary press must hold and focus its control");
+    const auto released = take(app.dispatch({at(), PointerUp{{1}, visible}}, CommandSource::pointer));
+    check(released.executions.size() == 1 && picks == 1 && !app.pressed({1}) && offset() == 0,
+          "A clicked command must keep the offsets");
+    check(take(app.dispatch({at(), Activate{}}, CommandSource::keyboard)).executions.size() == 1 && picks == 2 &&
+              offset() > 0 && inside(box(app, clipped), box(app, "list")),
+          "A keyboard command must reveal focus");
+    (void)take(app.dispatch({at(), Scroll{center(app, "list"), {0, -4096}}}, CommandSource::pointer));
+    const auto first = center(app, "item-0");
+    (void)take(app.dispatch({at(), PointerDown{{1}, first}}, CommandSource::pointer));
+    (void)take(app.update([](Change&) {}));
+    check(app.pressed({1}) == "item-0", "A replacement must keep the held press");
+    (void)take(app.dispatch({at(), PointerUp{{1}, first}}, CommandSource::pointer));
+    check(app.invoke("app.last") && app.focused() == "item-5" && offset() > 0 &&
+              inside(box(app, "item-5"), box(app, "list")),
+          "A command focusing a control must reveal it");
+}
+
+// Host time moves paint alone; later replacements paint at the accepted time.
+void frame_time() {
+    PlaceholderTextShaper text;
+    StyleSheet sheet;
+    StyleDeclarations sky;
+    sky.background_procedural = ProceduralFill{.shader = "test.sky", .time = .5f, .time_rate = 2};
+    sheet.rules.push_back({StyleSelector::of_id("sky"), sky});
+    Runtime app({.viewport = viewport, .text = &text, .sheet = &sheet});
+    const auto label = app.state("label", std::string("Pick"));
+    (void)app.command(
+        Command("app.pick", "Pick").run([&](Change& change) { change.set(label, std::string("Picked")); }));
+    take(app.mount([&] {
+        return Column({Stack({}).id("sky").width(40.f).height(40.f), Button(label, "app.pick").id("pick")}).id("root");
+    }));
+    const auto shader_time = [&] {
+        for (const auto& command : app.frame().commands)
+            if (const auto* rect = std::get_if<DrawRect>(&command); rect && rect->procedural)
+                return rect->procedural->time;
+        throw std::runtime_error("The procedural fill is missing from paint");
+    };
+    check(app.time() == 0 && shader_time() == .5f, "Paint must start at host time 0");
+    const auto before = app.inspection();
+    const auto moved = take(app.advance(1.5));
+    check(moved.replaced && moved.executions.empty() && app.time() == 1.5 && shader_time() == 3.5f &&
+              app.inspection() == before,
+          "Advancing must repaint at the new time and keep every other observation");
+    check(!take(app.advance(1.5)).replaced, "The same time must not change the frame");
+    const auto invalid = app.advance(std::numeric_limits<double>::quiet_NaN());
+    check(!invalid && has(invalid.diagnostics, "runtime_time", "") && app.time() == 1.5,
+          "A time that is not finite must be rejected and keep the time");
+    check(take(app.invoke("app.pick")).replaced && take(app.semantic("pick")).name == "Picked" && shader_time() == 3.5f,
+          "A replacement must paint at the accepted time");
+    (void)take(app.dispatch({1us, FocusNext{}}, CommandSource::keyboard));
+    check(shader_time() == 3.5f, "Feedback must paint at the accepted time");
+}
+
+// A loaded JSON document composes as authored. Its rejections are located in its file, and a host update that
+// replaces it keeps focus, a held press and requested offsets on nodes that keep their author IDs.
+void documents() {
+    PlaceholderTextShaper text;
+    StyleSheet sheet;
+    StyleDeclarations list, item;
+    list.height = Dimension::points(60);
+    list.gap = 8.0f;
+    list.overflow = Overflow::scroll;
+    item.padding = Edges{8, 8, 8, 8};
+    sheet.rules = {{StyleSelector::of_id("list"), list}, {StyleSelector::of_class("item"), item}};
+    const auto source = [](std::vector<std::string> ids, std::string action = "pick") {
+        std::string items;
+        for (const auto& id : ids)
+            items += std::string(items.empty() ? "" : ",\n") + R"(      {"type": "Box", "id": ")" + id +
+                     R"(", "classes": ["item"], "properties": {"focusable": true}, "events": {"activate": ")" +
+                     (id == "c" ? action : "pick") + R"("}, "children": [{"type": "Text", "id": ")" + id +
+                     R"(-label", "properties": {"text": ")" + id + R"("}}]})";
+        return "{\"version\": 1, \"root\": {\"type\": \"Box\", \"id\": \"root\", \"children\": [\n"
+               "    {\"type\": \"Box\", \"id\": \"list\", \"children\": [\n" +
+               items + "]}]}}";
+    };
+    const auto load = [](const std::string& json, std::set<std::string, std::less<>> actions = {"pick"}) {
+        return take(load_document_with_sources(json, "menu.ui.json", {std::move(actions)}));
+    };
+    const auto original = source({"a", "b", "c", "d"});
+    Runtime app({.viewport = viewport, .text = &text, .sheet = &sheet});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto document = app.state("document", load(original));
+    int picks = 0;
+    (void)app.command(
+        Command("app.pick", "Pick").action("pick").run([&](Change& change) { change.on_accept([&] { ++picks; }); }));
+    take(app.mount([&] { return Document(document.read()); }));
+    const auto& elements = app.inspection().elements;
+    check(elements.size() == 10 && elements[0].id == "root" && elements[2].id == "a" &&
+              elements[2].events.at("activate") == "pick" && elements[2].classes == std::vector<std::string>{"item"} &&
+              elements[2].source && elements[2].source->span.begin == original.find(R"({"type": "Box", "id": "a")"),
+          "A document must compose as authored with its sources");
+    const auto offset = [&] { return app.scroll("list")->geometry.offset.y; };
+    (void)take(app.dispatch({at(), Scroll{center(app, "list"), {0, 12}}}, CommandSource::pointer));
+    const auto held = center(app, "b");
+    (void)take(app.dispatch({at(), PointerDown{{1}, held}}, CommandSource::pointer));
+    (void)take(app.dispatch({at(), FocusNext{}}, CommandSource::keyboard));
+    const auto scrolled = offset();
+    check(scrolled > 0 && app.pressed({1}) == "b" && app.focused() == "c", "The document must take input");
+
+    // An edit, then a reorder, keep focus, the press and the offset by author ID.
+    const auto generation = app.inspection().generation;
+    check(take(app.update([&](Change& change) {
+              change.set(document, load(source({"a", "b", "c", "d", "e"})));
+          })).replaced &&
+              app.inspection().generation != generation && app.inspection().elements.size() == 12 &&
+              app.focused() == "c" && app.pressed({1}) == "b" && offset() == scrolled,
+          "A replaced document must keep focus, the press and the offset");
+    // A document requesting an action no command registers is rejected where the action is authored.
+    const auto unknown = source({"a", "b", "c", "d"}, "open");
+    const auto kept = app.inspection();
+    const auto rejected = app.update([&](Change& change) { change.set(document, load(unknown, {"pick", "open"})); });
+    check(!rejected && rejected.diagnostics.front().code == "unknown_action" && rejected.diagnostics.front().source &&
+              rejected.diagnostics.front().source->location.file == "menu.ui.json" &&
+              rejected.diagnostics.front().source->location.span.begin <= unknown.find("\"open\"") &&
+              rejected.diagnostics.front().source->location.span.end > unknown.find("\"open\"") &&
+              app.inspection() == kept && document.read().document.root.children[0].children.size() == 5,
+          "A rejected document must be located in its file and keep the accepted one");
+    // A list that shrinks clamps the offset; growing back returns to the requested one.
+    check(take(app.update([&](Change& change) { change.set(document, load(source({"c"}))); })).replaced &&
+              offset() == 0 && app.focused() == "c" && app.pressed({1}) == std::nullopt,
+          "A shrunk list must clamp its offset and drop the press on a removed control");
+    check(take(app.update([&](Change& change) { change.set(document, load(original)); })).replaced &&
+              offset() == scrolled && app.focused() == "c",
+          "A list that grows back must return to its requested offset");
+    (void)take(app.dispatch({at(), Activate{}}, CommandSource::keyboard));
+    check(picks == 1, "The restored document must run its commands");
+    // A source map of another document would locate diagnostics at the wrong bytes.
+    Runtime mismatched({.viewport = viewport, .text = &text});
+    (void)mismatched.command(Command("app.pick", "Pick").action("pick"));
+    check(!mismatched.mount(Document(SourcedDocument{load(original).document, load(source({"a"})).sources})),
+          "A source map of another document must be rejected");
+}
 } // namespace
 
 int main() {
@@ -813,8 +983,11 @@ int main() {
         focus_request();
         interaction_styles();
         appearance();
+        click_offsets();
+        frame_time();
+        documents();
         std::cout << "Runtime facade command, input, rejection, resize, scrolling, text editing, capture, focus, "
-                     "interaction style and appearance checks passed\n";
+                     "interaction style, appearance, click offset, frame time and document checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

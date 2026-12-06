@@ -1,7 +1,8 @@
 // Win32 + Vulkan native menu host. The host owns the window, OS input normalization, DPI, the
 // Vulkan instance/device/queue/surface/swapchain, synchronization, presentation and retirement.
-// Kumihimo receives logical pointer/scroll events and focus commands, resolved styles, scroll offsets
-// and a recording command buffer only. Gamepad polling and its dead-zone/repeat policy also stay in the host.
+// Kumihimo's runtime facade receives the menu's JSON document, style sheet, logical pointer/scroll events, focus
+// commands and host time, and the renderer a recording command buffer only. Gamepad polling and its
+// dead-zone/repeat policy also stay in the host.
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -15,9 +16,6 @@
 #include <Xinput.h>
 #define VK_USE_PLATFORM_WIN32_KHR
 #include <kumihimo/vulkan/renderer.hpp>
-#include <kumihimo/input/focus.hpp>
-#include <kumihimo/input/scroll.hpp>
-#include <kumihimo/render/paint.hpp>
 #include <kumihimo/render/glyph_atlas.hpp>
 #include <kumihimo/replay/replay_serialization.hpp>
 #ifdef KUMIHIMO_MENU_FONTS
@@ -25,6 +23,7 @@
 #endif
 #include <kumihimo/style/style_sheet.hpp>
 #include <kumihimo/ui/document_reload.hpp>
+#include <kumihimo/ui/runtime.hpp>
 #include <kumihimo/ui/serialization.hpp>
 #include "gamepad.hpp"
 #include "directinput.hpp"
@@ -40,6 +39,7 @@
 #include <cwchar>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <limits>
@@ -238,8 +238,19 @@ kumihimo::Modifiers modifiers(WPARAM wparam) {
             GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0};
 }
 
-// Backend-neutral document state: JSON -> tree -> stylesheet + interaction state -> styles -> layout -> paint.
+// The menu's document, look and text. The runtime facade joins the document with the menu's commands, interaction
+// state, scroll offsets, styles, layout and paint; the menu keeps what the host owns: the document's file, the
+// style sheet built for the shader manifests, the text service and the animation clock's value.
 struct Menu {
+    // The menu's commands, each requested by one action the document's buttons name.
+    struct Action {
+        const char* command;
+        const char* label;
+        const char* action;
+    };
+    static constexpr Action menu_actions[]{{"menu.start_game", "Start", "start-game"},
+                                           {"menu.quit_game", "Quit", "quit-game"},
+                                           {"menu.show_credits", "Credits", "show-credits"}};
     inline static const kumihimo::ValidationContext actions{{"start-game", "quit-game", "show-credits"}};
     static constexpr kumihimo::Color screen = rgb(18, 20, 26), panel = rgb(34, 39, 52), label = rgb(255, 255, 255);
     static constexpr kumihimo::Color idle = rgb(47, 74, 128), hover = rgb(66, 104, 176), pressed = rgb(32, 50, 88);
@@ -288,26 +299,30 @@ struct Menu {
         const auto ring = (std::abs(int(2 * x) - 7) + std::abs(int(2 * y) - 7)) / 2;
         return mosaic_palette[std::size_t(ring) % mosaic_palette.size()];
     }
-    std::unique_ptr<kumihimo::UiTree> tree;
-    std::vector<std::uint32_t> parents;
-    kumihimo::StyleSheet sheet;
-    std::vector<kumihimo::ResolvedStyle> styles;
+    kumihimo::StyleSheet sheet; // The accepted sheet: borrowed by the runtime until a change replaces it.
+    Manifests manifests;        // The declarations that `sheet`'s shader requests follow.
     std::unique_ptr<kumihimo::TextShaper> text;
     // The borrowed rasterizer in the cache is the real shaper; destroy the cache first.
     std::unique_ptr<kumihimo::GlyphCache> glyph_cache;
-    kumihimo::LayoutResult layout;
-    kumihimo::UiDrawList paint;
-    kumihimo::Size viewport;
-    std::vector<kumihimo::Point> offsets;       // Host-owned requested scroll offsets by node index.
-    std::chrono::microseconds animation_time{}; // Animation clock value used to build `paint`.
-    bool changed = true;                        // `paint` differs from the last presented frame.
     kumihimo::FontId menu_font;
-    kumihimo::InteractionState state; // Hover, active and focus that resolved `styles`.
-    Manifests manifests;              // The declarations that `sheet`'s shader requests follow.
     std::filesystem::path document_path = menu_document;
-    std::string source; // The accepted document's bytes.
+    std::string source;                         // The accepted document's bytes.
+    std::chrono::microseconds animation_time{}; // Animation clock value of the runtime's paint.
+    bool changed = true;                        // The runtime's paint differs from the last presented frame.
+    bool laid_out = false;                      // The first swapchain sized the viewport; input waits for it.
+    // Host work for an accepted command's action, which runs after the runtime accepts its replacement.
+    std::function<void(const char* action)> on_action;
+    // Declared last, so it is destroyed before the text service and sheet it borrows.
+    std::unique_ptr<kumihimo::authoring::Runtime> runtime;
+    kumihimo::Signal<kumihimo::SourcedDocument> document; // The accepted document, which the composition reads.
 
-    Menu(const std::vector<std::filesystem::path>& fonts = {}) {
+    Menu() = default;
+    Menu(const Menu&) = delete;
+    Menu& operator=(const Menu&) = delete;
+
+    // Reads the fonts, manifests and document and mounts the menu. Throws, printing located diagnostics, when the
+    // document cannot be read or is rejected.
+    void open(const std::vector<std::filesystem::path>& fonts) {
         text = std::make_unique<kumihimo::PlaceholderTextShaper>();
         if (!fonts.empty()) {
 #ifdef KUMIHIMO_MENU_FONTS
@@ -352,7 +367,68 @@ struct Menu {
         }
         manifests = load_manifests(KUMIHIMO_SHADER_DIR);
         sheet = sheet_for(manifests);
-        load_document(document_path);
+        auto bytes = shader_reload::read(document_path);
+        if (!bytes) throw std::runtime_error("Cannot read the menu document " + path_text(document_path));
+        auto loaded = load(*bytes);
+        if (!loaded) {
+            print(loaded.diagnostics, *bytes);
+            throw std::runtime_error("Menu document rejected");
+        }
+        // The first viewport is the window's default; the first swapchain resizes it.
+        runtime = std::make_unique<kumihimo::authoring::Runtime>(
+            kumihimo::authoring::RuntimeOptions{.viewport = {480, 360}, .text = text.get(), .sheet = &sheet});
+        document = runtime->state("document", std::move(*loaded.value));
+        for (const auto& [command, name, action] : menu_actions)
+            (void)runtime->command(kumihimo::authoring::Command(command, name)
+                                       .action(action)
+                                       .run([this, action](kumihimo::authoring::Change& change) {
+                                           change.on_accept([this, action] {
+                                               if (on_action) on_action(action);
+                                           });
+                                       }));
+        auto mounted = runtime->mount([document = document] { return kumihimo::authoring::Document(document.read()); });
+        if (!mounted) {
+            print(mounted.diagnostics, *bytes);
+            throw std::runtime_error("Menu document rejected");
+        }
+        source = std::move(*bytes);
+    }
+    // The document `bytes` loaded against the menu's actions, with their source map.
+    kumihimo::Result<kumihimo::SourcedDocument> load(std::string_view bytes) const {
+        auto loaded = kumihimo::load_document_with_sources(bytes, path_text(document_path), actions);
+        if (loaded && glyph_cache) {
+            // The real-text fixture names each button in both scripts while its label still reads as authored.
+            static const std::array<std::array<const char*, 3>, 3> names{
+                {{"start-label", "Start", "Start スタート"},
+                 {"quit-label", "Quit", "Quit 終了"},
+                 {"credits-label", "Credits", "Credits クレジット"}}};
+            for (const auto& [id, english, both] : names)
+                if (auto* node = find_node(loaded.value->document.root, id))
+                    if (const auto authored = node->properties.find("text");
+                        authored != node->properties.end() &&
+                        authored->second == kumihimo::Property(std::string(english)))
+                        authored->second = std::string(both);
+        }
+        return loaded;
+    }
+    // What rejected a document: the document itself, or the presentation composed from it.
+    struct Rejection {
+        std::string stage;
+        std::vector<kumihimo::Diagnostic> diagnostics;
+    };
+    // One UI document transaction. The bytes must load against the menu's actions, and the runtime must accept the
+    // replacement composed from them through every stage at the current viewport and host time; otherwise the menu
+    // keeps its document, presentation, focus, press and scroll offsets. The runtime carries focus, a held press and
+    // requested scroll offsets to the nodes that keep their author IDs.
+    std::optional<Rejection> offer(std::string bytes) {
+        auto loaded = load(bytes);
+        if (!loaded) return Rejection{"the document", std::move(loaded.diagnostics)};
+        auto replaced = runtime->update(
+            [&](kumihimo::authoring::Change& change) { change.set(document, std::move(*loaded.value)); });
+        if (!replaced) return Rejection{"the presentation", std::move(replaced.diagnostics)};
+        source = std::move(bytes);
+        changed = true;
+        return std::nullopt;
     }
     // Reads and accepts the document at `path`, which later reloads read again. Throws, printing located
     // diagnostics, when it cannot be read or is rejected.
@@ -360,113 +436,10 @@ struct Menu {
         document_path = std::move(path);
         auto bytes = shader_reload::read(document_path);
         if (!bytes) throw std::runtime_error("Cannot read the menu document " + path_text(document_path));
-        auto prepared = prepare(std::move(*bytes));
-        if (!prepared.candidate) {
-            print(prepared.diagnostics, prepared.source);
-            throw std::runtime_error("Menu document rejected by " + prepared.stage);
+        if (auto rejected = offer(*bytes)) {
+            print(rejected->diagnostics, *bytes);
+            throw std::runtime_error("Menu document rejected by " + rejected->stage);
         }
-        accept(std::move(*prepared.candidate));
-    }
-    // A UI document reload candidate: the edited source loaded into a new tree, with the host's per-node state carried
-    // over by author ID and checked through styles, layout and paint before anything is replaced.
-    struct Document {
-        std::string source;
-        std::unique_ptr<kumihimo::UiTree> tree;
-        std::vector<std::uint32_t> parents;
-        std::vector<kumihimo::Point> offsets;
-        kumihimo::InteractionState state;
-        std::vector<kumihimo::ResolvedStyle> styles;
-        kumihimo::LayoutResult layout;
-        kumihimo::UiDrawList paint;
-    };
-    struct Prepared {
-        std::optional<Document> candidate;
-        std::string source;
-        std::string stage; // What rejected it: the document, styles, layout or paint.
-        std::vector<kumihimo::Diagnostic> diagnostics;
-    };
-    // Prepares the document `bytes` against the current menu without changing it. A menu that has not been laid out
-    // yet stays unlaid; otherwise the candidate is laid out for the current viewport and painted at the current host
-    // time.
-    Prepared prepare(std::string bytes) const {
-        Prepared result{{}, std::move(bytes)};
-        const auto reject = [&](const char* stage, std::vector<kumihimo::Diagnostic> diagnostics) {
-            result.stage = stage;
-            result.diagnostics = std::move(diagnostics);
-            return std::move(result);
-        };
-        auto loaded = kumihimo::load_document_with_sources(result.source, path_text(document_path), actions);
-        if (!loaded) return reject("the document", std::move(loaded.diagnostics));
-        auto& document = loaded.value->document;
-        if (glyph_cache) {
-            // The real-text fixture names each button in both scripts while its label still reads as authored.
-            static const std::array<std::array<const char*, 3>, 3> names{
-                {{"start-label", "Start", "Start スタート"},
-                 {"quit-label", "Quit", "Quit 終了"},
-                 {"credits-label", "Credits", "Credits クレジット"}}};
-            for (const auto& [id, english, both] : names)
-                if (auto* node = find_node(document.root, id))
-                    if (const auto authored = node->properties.find("text");
-                        authored != node->properties.end() &&
-                        authored->second == kumihimo::Property(std::string(english)))
-                        authored->second = std::string(both);
-        }
-        auto created = kumihimo::UiTree::create(document, actions);
-        if (!created) return reject("the document", std::move(created.diagnostics));
-        Document next{result.source, std::move(*created.value)};
-        next.parents.assign(next.tree->size(), 0);
-        next.offsets.assign(next.tree->size(), {});
-        std::vector<kumihimo::NodeHandle> pending{next.tree->root()};
-        while (!pending.empty()) {
-            const auto node = pending.back();
-            pending.pop_back();
-            for (const auto child : next.tree->children(node)) {
-                next.parents[child.index] = node.index;
-                pending.push_back(child);
-            }
-        }
-        if (tree) {
-            // Scroll requests and the interaction state follow their nodes' author IDs; layout clamps the offsets.
-            const auto matches = kumihimo::match_author_ids(*tree, *next.tree);
-            std::vector<std::optional<kumihimo::NodeHandle>> moved(tree->size());
-            for (std::uint32_t i = 0; i < matches.size(); ++i)
-                if (matches[i]) {
-                    moved[matches[i]->index] = kumihimo::NodeHandle{next.tree->root().tree, i};
-                    next.offsets[i] = offsets[matches[i]->index];
-                }
-            for (const auto& [from, to] :
-                 {std::pair{&state.hovered, &next.state.hovered}, std::pair{&state.active, &next.state.active}})
-                for (const auto node : *from)
-                    if (moved[node.index]) to->push_back(*moved[node.index]);
-            if (state.focused) next.state.focused = moved[state.focused->index];
-        }
-        auto resolved = kumihimo::resolve_styles({next.tree.get(), &sheet, next.state, {}});
-        if (!resolved) return reject("styles", std::move(resolved.diagnostics));
-        next.styles = std::move(*resolved.value);
-        if (!layout.boxes.empty()) {
-            auto laid = kumihimo::compute_layout({next.tree.get(), next.styles, viewport, text.get(), next.offsets});
-            if (!laid) return reject("layout", std::move(laid.diagnostics));
-            next.layout = std::move(*laid.value);
-            auto painted =
-                kumihimo::build_paint_list({next.tree.get(), next.styles, &next.layout, text.get(), host_time()});
-            if (!painted) return reject("paint", std::move(painted.diagnostics));
-            next.paint = std::move(*painted.value);
-        }
-        result.candidate = std::move(next);
-        return result;
-    }
-    // Publishes a prepared document. The previous tree's handles are stale afterwards: the host refreshes its
-    // dispatchers against the new snapshot before mapping more input.
-    void accept(Document next) {
-        source = std::move(next.source);
-        tree = std::move(next.tree);
-        parents = std::move(next.parents);
-        offsets = std::move(next.offsets);
-        state = std::move(next.state);
-        styles = std::move(next.styles);
-        layout = std::move(next.layout);
-        paint = std::move(next.paint);
-        changed = true;
     }
     static kumihimo::UiNode* find_node(kumihimo::UiNode& node, std::string_view id) {
         if (node.id == id) return &node;
@@ -619,42 +592,80 @@ struct Menu {
         }
         return rules;
     }
-    const kumihimo::ResolvedStyle& style(const char* id) const { return styles[tree->find(id)->index]; }
-    const kumihimo::LayoutBox& box(const char* id) const {
-        const auto node = *tree->find(id);
-        for (const auto& b : layout.boxes)
-            if (b.node == node) return b;
-        throw std::logic_error("Displayed box missing");
-    }
-    kumihimo::HitTestInput snapshot() const { return {tree.get(), styles, &layout}; }
-    void resize(kumihimo::Size size) {
-        viewport = size;
-        layout =
-            take(kumihimo::compute_layout({tree.get(), styles, viewport, text.get(), offsets}), "Menu layout rejected");
-        repaint();
-    }
-    // Update point for new scroll offsets: layout clamps them, and paint and hit testing share the result.
-    void scroll(const std::vector<kumihimo::ScrollUpdate>& updates) {
-        for (const auto& update : updates) offsets[update.container.index] = update.offset;
-        resize(viewport);
-    }
-    double host_time() const { return std::chrono::duration<double>(animation_time).count(); }
-    void repaint() {
-        auto next = take(kumihimo::build_paint_list({tree.get(), styles, &layout, text.get(), host_time()}),
-                         "Menu paint rejected");
-        if (next == paint) return;
-        paint = std::move(next);
+    // Replaces the accepted sheet with `rules`; the runtime resolves, lays out and paints the menu with it at the
+    // current host time, or keeps the current sheet and presentation. Returns the rejection's diagnostics.
+    std::vector<kumihimo::Diagnostic> use(kumihimo::StyleSheet rules) {
+        auto replaced = runtime->update([&](kumihimo::authoring::Change& change) { change.sheet(rules); });
+        if (!replaced) return std::move(replaced.diagnostics);
+        sheet = std::move(rules); // The runtime keeps its own copy now, so the borrowed one may change.
         changed = true;
+        return {};
+    }
+    // Restyles the menu for new manifests. Throws, printing any diagnostics, when the manifests cannot supply every
+    // request or the restyled menu is rejected.
+    void restyle(Manifests next) {
+        const auto errors = use(sheet_for(next));
+        if (!errors.empty()) {
+            print(errors);
+            throw std::runtime_error("Restyled menu rejected");
+        }
+        manifests = std::move(next);
     }
     // Update point for host time: motion is paint-only, so styles and layout stay as they are.
     void advance(std::chrono::microseconds time) {
         if (time == animation_time) return;
         animation_time = time;
-        repaint();
+        if (take(runtime->advance(std::chrono::duration<double>(time).count()), "Menu paint rejected").replaced)
+            changed = true;
+    }
+    // Takes a runtime update: a rejection prints its diagnostics and counts as an error.
+    bool took(const kumihimo::Result<kumihimo::authoring::RuntimeUpdate>& update, unsigned& errors) {
+        if (!update) {
+            print(update.diagnostics);
+            ++errors;
+            return false;
+        }
+        if (update.value->replaced) changed = true;
+        return true;
+    }
+    // ---- Observations of the accepted presentation ----
+    const kumihimo::UiDrawList& paint() const { return runtime->frame(); }
+    kumihimo::Size viewport() const { return runtime->viewport(); }
+    double host_time() const { return runtime->time(); }
+    std::uint64_t generation() const { return runtime->inspection().generation; }
+    // Preorder index of the node with this author ID; absent when the document has none.
+    std::optional<std::size_t> index(std::string_view id) const {
+        const auto& elements = runtime->inspection().elements;
+        for (std::size_t i = 0; i < elements.size(); ++i)
+            if (elements[i].id == id) return i;
+        return std::nullopt;
+    }
+    const kumihimo::InspectionElement& element(std::string_view id) const {
+        const auto found = index(id);
+        if (!found) throw std::logic_error("Menu node missing: " + std::string(id));
+        return runtime->inspection().elements[*found];
+    }
+    const kumihimo::ResolvedStyle& style(std::string_view id) const { return element(id).style; }
+    const kumihimo::GeometryObservation& box(std::string_view id) const {
+        const auto& geometry = element(id).geometry;
+        if (!geometry) throw std::logic_error("Displayed box missing");
+        return *geometry;
+    }
+    const kumihimo::Property& text_of(std::string_view id) const {
+        for (const auto& property : element(id).properties)
+            if (property.name == "text" && property.value) return *property.value;
+        throw std::logic_error("Menu text missing: " + std::string(id));
+    }
+    // How far the scroll box with this author ID can scroll.
+    kumihimo::Point scroll_limit(std::string_view id) const {
+        const auto scroll = runtime->scroll(id);
+        if (!scroll) return {};
+        return {scroll->geometry.extent.width - scroll->viewport.width,
+                scroll->geometry.extent.height - scroll->viewport.height};
     }
     // Shader time of the aurora in the current paint.
     float aurora_time() const {
-        for (const auto& command : paint.commands)
+        for (const auto& command : paint().commands)
             if (const auto* rect = std::get_if<kumihimo::DrawRect>(&command);
                 rect && rect->procedural && rect->procedural->shader == aurora && !rect->custom_shape)
                 return rect->procedural->time;
@@ -662,64 +673,18 @@ struct Menu {
     }
     // Shader time of the emblem in the current paint.
     float mosaic_time() const {
-        for (const auto& command : paint.commands)
+        for (const auto& command : paint().commands)
             if (const auto* rect = std::get_if<kumihimo::DrawRect>(&command);
                 rect && rect->procedural && rect->procedural->shader == mosaic)
                 return rect->procedural->time;
         throw std::logic_error("Mosaic emblem missing from paint");
     }
     const kumihimo::DrawRect& badge_draw() const {
-        for (const auto& command : paint.commands)
+        for (const auto& command : paint().commands)
             if (const auto* rect = std::get_if<kumihimo::DrawRect>(&command);
                 rect && rect->custom_shape && rect->custom_shape->shader == blob)
                 return *rect;
         throw std::logic_error("Blob badge missing from paint");
-    }
-    // Full-tree restyle for the current interaction state; changed styles re-run layout and paint.
-    void show(kumihimo::InteractionState next) {
-        state = std::move(next);
-        auto resolved = take(kumihimo::resolve_styles({tree.get(), &sheet, state, {}}), "Menu styles rejected");
-        if (resolved == styles) return;
-        styles = std::move(resolved);
-        resize(viewport);
-    }
-    // A shader reload candidate: the menu restyled for new manifests, checked through layout and paint before the
-    // renderer registers the new artifact. Its paint uses the current host time.
-    struct Restyle {
-        Manifests manifests;
-        kumihimo::StyleSheet sheet;
-        std::vector<kumihimo::ResolvedStyle> styles;
-        kumihimo::LayoutResult layout;
-        kumihimo::UiDrawList paint;
-    };
-    // Throws, printing any diagnostics, when the manifests cannot supply every request or the result is rejected.
-    Restyle restyle(Manifests next) const {
-        Restyle result{std::move(next)};
-        result.sheet = sheet_for(result.manifests);
-        result.styles =
-            take(kumihimo::resolve_styles({tree.get(), &result.sheet, state, {}}), "Reloaded menu styles rejected");
-        result.layout = take(kumihimo::compute_layout({tree.get(), result.styles, viewport, text.get(), offsets}),
-                             "Reloaded menu layout rejected");
-        result.paint =
-            take(kumihimo::build_paint_list({tree.get(), result.styles, &result.layout, text.get(), host_time()}),
-                 "Reloaded menu paint rejected");
-        return result;
-    }
-    void accept(Restyle next) {
-        manifests = std::move(next.manifests);
-        sheet = std::move(next.sheet);
-        styles = std::move(next.styles);
-        layout = std::move(next.layout);
-        paint = std::move(next.paint);
-        changed = true;
-    }
-    std::optional<kumihimo::NodeHandle> button_of(std::optional<kumihimo::NodeHandle> node) const {
-        while (node) {
-            if (tree->get(*node)->events.contains("activate")) return node;
-            if (node->index == 0) return std::nullopt;
-            node = kumihimo::NodeHandle{node->tree, parents[node->index]};
-        }
-        return std::nullopt;
     }
 };
 
@@ -736,8 +701,9 @@ public:
             recording_.viewport = viewport_ = frame.logical_size;
             recording_.environment.scale = scale_ = frame.device_scale;
             recording_.environment.animation = kumihimo::ReplayAnimation::clock;
-            recording_.document = menu.tree->document();
-            recording_.styles = menu.styles;
+            // The document the runtime presents, and the styles it resolved for each of its nodes in preorder.
+            recording_.document = menu.document.read().document;
+            for (const auto& element : menu.runtime->inspection().elements) recording_.styles.push_back(element.style);
         }
         const bool resized = viewport_ != frame.logical_size;
         const bool scaled = scale_ != frame.device_scale;
@@ -756,7 +722,7 @@ public:
             recording_.steps.emplace_back(kumihimo::ReplayScale{scale_});
         }
         recording_.steps.emplace_back(kumihimo::ReplayTick{menu.animation_time});
-        if (smoke_) expected_.push_back({viewport_, scale_, menu.animation_time, animated_rects(menu.paint)});
+        if (smoke_) expected_.push_back({viewport_, scale_, menu.animation_time, animated_rects(menu.paint())});
     }
 
     void save(kumihimo::TextShaper& text) const {
@@ -921,12 +887,9 @@ struct App {
     std::uint64_t tree_identity = 0;           // Smoke-only: the tree shown when the last file was written.
     kumihimo::Point scrolled;                  // Smoke-only: the list offset each reload keeps.
     std::chrono::microseconds smoke_clock{0};  // Smoke-only scripted source: 60 Hz frames plus 1 s per step.
+    // Its runtime keeps the pointer and focus state: a reloaded document is hit-tested again, and focus and a held
+    // press follow their author IDs.
     Menu menu;
-    // A reloaded document is a new tree: hover is hit-tested again and a held press survives on the same author ID.
-    kumihimo::PointerDispatcher dispatcher{kumihimo::PointerSnapshotPolicy::compatible_author_ids};
-    kumihimo::FocusDispatcher focus;
-    std::vector<kumihimo::PointerState> pointers;
-    std::optional<kumihimo::NodeHandle> focused;
     std::vector<std::string> actions;
     gamepad::Navigator navigator;
     std::optional<DWORD> pad_slot;
@@ -1235,8 +1198,7 @@ struct App {
                 throw std::runtime_error("The badge manifests differ from their standalone declarations");
         }
         // Requests follow the registered manifests, which the menu read from the build output at construction.
-        if (auto registered = offered_manifests(); registered != menu.manifests)
-            menu.accept(menu.restyle(std::move(registered)));
+        if (auto registered = offered_manifests(); registered != menu.manifests) menu.restyle(std::move(registered));
         create_mosaic();
         if (menu.glyph_cache) {
             VkFormatProperties properties;
@@ -1333,9 +1295,11 @@ struct App {
         std::cout << "Shader sources changed; building kumihimo_vulkan_menu_shaders.\n";
         if (!build.start(command)) std::cerr << "Cannot start the shader build (" << GetLastError() << ").\n";
     }
-    // One reload transaction. The candidate's manifests must load and supply every shader request the menu makes,
-    // and the renderer must accept the artifact; otherwise the menu keeps its current shader and styles. The renderer
-    // replaces a shader only when no unretired frame uses it, so every frame in flight completes first.
+    // One reload transaction. The candidate's manifests must load and supply every shader request the menu makes, the
+    // runtime must accept the menu restyled for them, and the renderer must accept the artifact; otherwise the menu
+    // keeps its current shader and styles. The runtime takes the new sheet first, and takes the previous one back if
+    // the renderer then refuses the artifact; no frame is presented in between. The renderer replaces a shader only
+    // when no unretired frame uses it, so every frame in flight completes first.
     void reload(HostShader& shader) {
         auto bytes = read_shader(shader);
         if (!bytes) {
@@ -1346,12 +1310,12 @@ struct App {
         }
         if (*bytes == shader.offered) return;
         shader.offered = *bytes; // A rejected candidate is offered again only after its files change.
-        std::optional<Menu::Restyle> restyled;
+        auto next = menu.manifests;
+        kumihimo::StyleSheet sheet;
         try {
-            auto next = menu.manifests;
             for (std::size_t i = 0; i < shader.manifests.size(); ++i)
                 next[shader.manifests[i]] = parse_manifest(bytes->at(i + 1), shader.manifests[i]);
-            restyled = menu.restyle(std::move(next));
+            sheet = menu.sheet_for(next);
             if (bytes->front().empty() || bytes->front().size() % 4)
                 throw std::runtime_error(std::string(shader.artifact) + " is not a whole number of 32-bit words");
         } catch (const std::exception& error) {
@@ -1359,30 +1323,40 @@ struct App {
             std::cerr << "Shader reload of the " << shader.name << " rejected: " << error.what() << '\n';
             return;
         }
+        const auto previous = menu.sheet;
+        if (const auto errors = menu.use(std::move(sheet)); !errors.empty()) {
+            ++shader_rejections;
+            std::cerr << "Shader reload of the " << shader.name << " rejected by the menu's styles:\n";
+            print(errors);
+            return;
+        }
+        // The runtime presents the requests of the new manifests now; the renderer must take their artifact.
+        const auto refuse = [&](const char* why, const std::vector<kumihimo::Diagnostic>& errors) {
+            ++shader_rejections;
+            std::cerr << "Shader reload of the " << shader.name << ' ' << why << '\n';
+            print(errors);
+            if (const auto restored = menu.use(previous); !restored.empty()) {
+                print(restored);
+                fail("The menu could not take its previous styles back");
+            }
+        };
         require(vkDeviceWaitIdle(device), "wait for device idle before shader reload");
         renderer->retire(last_frame);
         std::vector<kumihimo::Diagnostic> errors;
         try {
             errors = register_shader(shader, *bytes);
         } catch (const std::exception& error) { // Pipeline creation; the renderer keeps the current shader.
-            ++shader_rejections;
-            std::cerr << "Shader reload of the " << shader.name << " failed: " << error.what() << '\n';
-            return;
+            return refuse((std::string("failed: ") + error.what()).c_str(), {});
         }
-        if (!errors.empty()) {
-            ++shader_rejections;
-            std::cerr << "Shader reload of the " << shader.name << " rejected by the renderer:\n";
-            print(errors);
-            return;
-        }
+        if (!errors.empty()) return refuse("rejected by the renderer:", errors);
         shader.registered = true;
-        menu.accept(std::move(*restyled));
+        menu.manifests = std::move(next);
         ++shader_reloads;
         std::cout << "Reloaded the " << shader.name << ".\n";
     }
-    // One UI reload transaction. The candidate must load and validate against the menu's actions, and resolve, lay
-    // out and paint; otherwise the menu keeps its current tree, scroll offsets, focus and frame and prints where the
-    // source is wrong. An accepted tree replaces the current one at once: GPU work in flight holds only its own paint.
+    // One UI reload transaction (Menu::offer). A rejected document keeps the current one, and the host prints where
+    // the source is wrong. An accepted one replaces the presentation at once: GPU work in flight holds only its own
+    // paint.
     void reload_document() {
         auto bytes = shader_reload::read(menu.document_path);
         if (!bytes) {
@@ -1393,21 +1367,15 @@ struct App {
         }
         if (*bytes == document_offered) return;
         document_offered = *bytes;
-        auto prepared = menu.prepare(std::move(*bytes));
-        if (!prepared.candidate) {
+        if (auto rejected = menu.offer(*bytes)) {
             ++document_rejections;
-            std::cerr << "UI reload rejected by " << prepared.stage << "; the menu keeps its current document:\n";
-            print(prepared.diagnostics, prepared.source);
-            document_diagnostics = std::move(prepared.diagnostics);
+            std::cerr << "UI reload rejected by " << rejected->stage << "; the menu keeps its current document:\n";
+            print(rejected->diagnostics, *bytes);
+            document_diagnostics = std::move(rejected->diagnostics);
             return;
         }
-        menu.accept(std::move(*prepared.candidate));
-        // Focus returns to the same author ID, or recovers in place of a removed node.
-        pointers = take(dispatcher.refresh(menu.snapshot()), "Pointer refresh rejected").pointers;
-        focused = take(focus.refresh(menu.snapshot()), "Focus refresh rejected").focused;
-        present();
         ++document_reloads;
-        std::cout << "Reloaded the menu document (" << menu.tree->size() << " nodes).\n";
+        std::cout << "Reloaded the menu document (" << menu.runtime->inspection().elements.size() << " nodes).\n";
     }
     std::uint32_t memory_type(std::uint32_t bits, VkMemoryPropertyFlags flags) const {
         VkPhysicalDeviceMemoryProperties properties;
@@ -1697,18 +1665,10 @@ struct App {
         const kumihimo::Size logical{logical_length(extent.width, scale), logical_length(extent.height, scale)};
         std::cout << "Swapchain " << extent.width << 'x' << extent.height << " at scale " << scale << " -> logical "
                   << logical.width << 'x' << logical.height << '\n';
-        // Host reveal policy: focus in view before the resize is revealed again if the new layout hides it;
+        // The runtime's reveal policy: focus in view before the resize is revealed again if the new layout hides it;
         // focus the user scrolled away from stays where it is.
-        const bool keep =
-            focused && take(kumihimo::scroll_into_view(menu.snapshot(), *focused), "Focus reveal rejected").empty();
-        menu.resize(logical);
-        if (keep) {
-            const auto revealed = take(kumihimo::scroll_into_view(menu.snapshot(), *focused), "Focus reveal rejected");
-            if (!revealed.empty()) menu.scroll(revealed);
-        }
-        pointers = take(dispatcher.refresh(menu.snapshot()), "Pointer refresh rejected").pointers;
-        focused = take(focus.refresh(menu.snapshot()), "Focus refresh rejected").focused;
-        present();
+        take(menu.runtime->resize(logical), "Menu layout rejected");
+        menu.changed = menu.laid_out = true;
     }
     void shutdown_vulkan() {
         if (device) {
@@ -1783,7 +1743,7 @@ struct App {
     bool moving() const {
         return !hidden &&
                std::any_of(shaders.begin(), shaders.end(), [](const auto& shader) { return shader.registered; }) &&
-               kumihimo::time_dependent(menu.paint, {{0, 0}, menu.viewport});
+               kumihimo::time_dependent(menu.paint(), {{0, 0}, menu.viewport()});
     }
     // Presents a frame only for visible change: motion, new paint, a new swapchain or exposure.
     // Returns whether one was presented; otherwise the caller waits for messages.
@@ -1834,7 +1794,7 @@ struct App {
         upload_mosaic(slot.layers);
         std::optional<kumihimo::GlyphAtlasFrame> atlas;
         if (menu.glyph_cache) {
-            atlas = take(kumihimo::prepare_glyph_atlas(menu.paint, *menu.glyph_cache, scale,
+            atlas = take(kumihimo::prepare_glyph_atlas(menu.paint(), *menu.glyph_cache, scale,
                                                        {1 + slot_index * atlas_pages_per_slot},
                                                        {256, atlas_pages_per_slot, 4096}),
                          "Menu glyph preparation rejected");
@@ -1856,8 +1816,8 @@ struct App {
                               slot.layers,
                               {target.image, target.framebuffer, capture ? capture_resume : present_resume,
                                capture ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR}});
-        const kumihimo::FrameInfo frame{last_frame + 1, menu.viewport, scale};
-        const auto diagnostics = renderer->submit(frame, atlas ? atlas->draw_list : menu.paint);
+        const kumihimo::FrameInfo frame{last_frame + 1, menu.viewport(), scale};
+        const auto diagnostics = renderer->submit(frame, atlas ? atlas->draw_list : menu.paint());
         if (smoke && diagnostics.empty()) {
             const auto stats = renderer->submission_stats();
             // Placeholder: the procedural backdrop, two solid batches, the shaped-fill badge, the preview
@@ -2017,17 +1977,16 @@ struct App {
         std::array<std::size_t, 2> ink{};
         for (const char* id : ::buttons) {
             const auto label_id = std::string(id) + "-label";
-            const auto& box = menu.box(label_id.c_str());
-            const auto content = box.content_box();
+            const auto& box = menu.box(label_id);
+            const auto content = box.content_box;
             const kumihimo::DrawGlyphRun* run = nullptr;
-            for (const auto& command : menu.paint.commands)
+            for (const auto& command : menu.paint().commands)
                 if (const auto* candidate = std::get_if<kumihimo::DrawGlyphRun>(&command);
                     candidate && candidate->origin == content.origin)
                     run = candidate;
             if (!run) return fail("Real label paint missing in " + name);
-            const auto& node = *menu.tree->get(*menu.tree->find(label_id));
-            const auto measured = take(menu.text->measure(std::get<std::string>(node.properties.at("text")),
-                                                          menu.style(label_id.c_str()).text, {content.size.width}),
+            const auto measured = take(menu.text->measure(std::get<std::string>(menu.text_of(label_id)),
+                                                          menu.style(label_id).text, {content.size.width}),
                                        "Native label measurement failed");
             if (measured != run->run.metrics || std::abs(measured.size.height - content.size.height) > 0.001f ||
                 (label_id == "start-label" && measured.lines != 2))
@@ -2115,7 +2074,7 @@ struct App {
             c = std::clamp(c, 0.0, 1.0);
             return c <= 0.0031308 ? c * 12.92 : 1.055 * std::pow(c, 1 / 2.4) - 0.055;
         };
-        const auto size = menu.viewport;
+        const auto size = menu.viewport();
         const double time = menu.aurora_time();
         if (time != float(Menu::aurora_phase + double(Menu::aurora_rate) * menu.host_time()))
             return fail("Aurora time in " + name + " is not phase + rate * host time");
@@ -2160,7 +2119,8 @@ struct App {
         const int want[3]{encode(tint.r), encode(tint.g), encode(tint.b)};
         for (const double fx : {.01, .5})
             for (const double fy : {.01, .3, .8, .99}) {
-                const auto px = unsigned(panel.origin.x * fx * scale), py = unsigned(menu.viewport.height * fy * scale);
+                const auto px = unsigned(panel.origin.x * fx * scale),
+                           py = unsigned(menu.viewport().height * fy * scale);
                 if (px >= extent.width || py >= extent.height) continue;
                 const auto at = (std::size_t(py) * extent.width + px) * 4;
                 for (int c = 0; c < 3; ++c)
@@ -2437,7 +2397,7 @@ struct App {
             if (!matches(border_x, pixel(button.origin.y + button.size.height / 2), menu.style(id).border_color))
                 fail(std::string("Button border pixel mismatch for ") + id + " in " + name);
             if (menu.glyph_cache) continue;
-            const auto label = menu.box((std::string(id) + "-label").c_str()).content_box();
+            const auto label = menu.box(std::string(id) + "-label").content_box;
             bool glyph = false;
             for (auto y = pixel(label.origin.y); y < pixel(label.origin.y + label.size.height) && !glyph; ++y)
                 for (auto x = pixel(label.origin.x); x < pixel(label.origin.x + label.size.width) && !glyph; ++x)
@@ -2445,10 +2405,9 @@ struct App {
             if (!glyph) fail(std::string("No placeholder label pixels for ") + id + " in " + name);
         }
         if (menu.glyph_cache) verify_real_labels(pixels, name);
-        // Clip agreement: near a list clip edge, a pixel shows the straddling button exactly when its
-        // pixel-center pointer position targets that button.
+        // Clip agreement: near a list clip edge, a pixel shows the straddling button exactly when a press at its
+        // pixel-center pointer position would press that button.
         const auto agree = [&](const char* id, float logical_edge) {
-            const auto node = menu.tree->find(id);
             const auto& straddling = menu.box(id);
             const auto edge = pixel(logical_edge);
             const kumihimo::Color shown[]{menu.style(id).background, menu.style(id).border_color, Menu::label};
@@ -2462,12 +2421,7 @@ struct App {
                                             ? !matches(x, y, Menu::panel)
                                             : std::any_of(std::begin(shown), std::end(shown),
                                                           [&](kumihimo::Color c) { return matches(x, y, c); });
-                    const auto hit = kumihimo::hit_test(menu.snapshot(), logical_point(int(x), int(y), scale));
-                    if (!hit) {
-                        fail("Hit test rejected during clip agreement");
-                        return false;
-                    }
-                    const bool targets = menu.button_of(hit.value->target) == node;
+                    const bool targets = menu.runtime->press_target(logical_point(int(x), int(y), scale)) == id;
                     if (paints != targets) {
                         fail("Clip edge paint/hit disagreement for " + std::string(id) + " in " + name + " at pixel " +
                              std::to_string(x) + ',' + std::to_string(y));
@@ -2490,101 +2444,43 @@ struct App {
     }
 
     // ---- Input normalization -------------------------------------------------------------
-    void present() {
-        kumihimo::InteractionState state{{}, {}, focused};
-        for (const auto& pointer : pointers) {
-            if (pointer.hovered) state.hovered.push_back(*pointer.hovered);
-            if (pointer.active) state.active.push_back(*pointer.active);
-        }
-        menu.show(std::move(state));
+    // Host work for a command the runtime accepted; it runs after dispatch has returned.
+    void act(const char* action) {
+        actions.push_back(action);
+        std::cout << "Host action: " << action << '\n';
+        if (action == std::string_view("start-game"))
+            SetWindowTextW(window, L"Kumihimo Vulkan menu - started");
+        else if (action == std::string_view("quit-game"))
+            quit = true;
+        else if (action == std::string_view("show-credits"))
+            SetWindowTextW(window, L"Kumihimo Vulkan menu - credits");
     }
-    void run(const std::vector<kumihimo::ActionRequest>& requests) {
-        // Action names are owned copies; host work runs after dispatch has returned.
-        for (const auto& action : requests) {
-            actions.push_back(action.action);
-            std::cout << "Host action " << action.binding << ": " << action.action << " from "
-                      << menu.tree->get(action.target)->id.value_or("<unnamed>") << '\n';
-            if (action.action == "start-game")
-                SetWindowTextW(window, L"Kumihimo Vulkan menu - started");
-            else if (action.action == "quit-game")
-                quit = true;
-            else if (action.action == "show-credits")
-                SetWindowTextW(window, L"Kumihimo Vulkan menu - credits");
-        }
-    }
+    bool focused_on(std::string_view id) const { return menu.runtime->focused() == id; }
+    // Pointer input against the accepted presentation. The runtime's press policy: a primary press on a button
+    // also focuses it, so keyboard navigation continues from the button the mouse last pressed, and the command a
+    // click requests keeps the scroll offsets, so a click never moves its button out from under the cursor.
     void pointer(const kumihimo::InputEvent& event) {
-        if (menu.layout.boxes.empty()) return; // No snapshot before the first swapchain/layout.
-        const auto result = dispatcher.dispatch(menu.snapshot(), event);
-        if (!result) {
-            print(result.diagnostics);
-            ++input_errors;
-            return;
-        }
-        pointers = result.value->pointers;
-        // Host press policy: a primary press on a button also focuses it, so keyboard navigation
-        // continues from the button the mouse last pressed. Pointer dispatch never moves focus.
-        if (const auto* down = std::get_if<kumihimo::PointerDown>(&event.data);
-            down && down->button == kumihimo::PointerButton::primary)
-            for (const auto& state : pointers)
-                if (state.pointer == down->pointer && state.pressed && state.pressed != focused) {
-                    const auto moved = focus.focus(menu.snapshot(), *state.pressed);
-                    if (!moved) {
-                        print(moved.diagnostics);
-                        ++input_errors;
-                    } else
-                        focused = moved.value->focused;
-                }
-        present();
-        run(result.value->actions);
+        if (!menu.laid_out) return; // Nothing is presented before the first swapchain.
+        (void)menu.took(menu.runtime->dispatch(event, kumihimo::CommandSource::pointer), input_errors);
     }
-    // New offsets change geometry under stationary pointers and focus, so both dispatchers refresh.
-    void scroll_to(const std::vector<kumihimo::ScrollUpdate>& updates) {
-        if (updates.empty()) return;
-        menu.scroll(updates);
-        pointers = take(dispatcher.refresh(menu.snapshot()), "Pointer refresh rejected").pointers;
-        focused = take(focus.refresh(menu.snapshot()), "Focus refresh rejected").focused;
-        present();
-    }
-    void command(const kumihimo::InputEvent& event) {
-        if (menu.layout.boxes.empty()) return;
-        const auto result = focus.dispatch(menu.snapshot(), event);
-        if (!result) {
-            print(result.diagnostics);
-            ++input_errors;
-            return;
-        }
-        const auto previous = focused;
-        focused = result.value->focused;
-        present();
-        // Host focus policy: focus moved by a logical command scrolls into view; pointer presses do not,
-        // so a click never moves its button out from under the cursor.
-        if (focused && focused != previous) {
-            const auto revealed = kumihimo::scroll_into_view(menu.snapshot(), *focused);
-            if (!revealed) {
-                print(revealed.diagnostics);
-                ++input_errors;
-            } else
-                scroll_to(*revealed.value);
-        }
-        run(result.value->actions);
+    // Logical focus input. The runtime's focus policy: focus moved by a logical command scrolls into view.
+    void command(const kumihimo::InputEvent& event,
+                 kumihimo::CommandSource source = kumihimo::CommandSource::keyboard) {
+        if (!menu.laid_out) return;
+        (void)menu.took(menu.runtime->dispatch(event, source), input_errors);
     }
     // Wheel policy: WHEEL_DELTA scrolls wheel_step logical units. A forward vertical wheel reveals content
-    // above, and a right horizontal tilt content to the right. Message positions are screen pixels.
+    // above, and a right horizontal tilt content to the right. Message positions are screen pixels. The runtime
+    // scrolls the boxes under the pointer and leaves focus where it is.
     void wheel(WPARAM wparam, LPARAM lparam, bool horizontal) {
-        if (menu.layout.boxes.empty()) return;
+        if (!menu.laid_out) return;
         POINT p{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
         ScreenToClient(window, &p);
         const float amount = float(GET_WHEEL_DELTA_WPARAM(wparam)) / WHEEL_DELTA * wheel_step;
         const kumihimo::Scroll scroll{logical_point(p.x, p.y, scale),
                                       horizontal ? kumihimo::Point{amount, 0} : kumihimo::Point{0, -amount},
                                       modifiers(GET_KEYSTATE_WPARAM(wparam))};
-        const auto routed = kumihimo::route_scroll(menu.snapshot(), scroll);
-        if (!routed) {
-            print(routed.diagnostics);
-            ++input_errors;
-            return;
-        }
-        scroll_to(routed.value->updates);
+        (void)menu.took(menu.runtime->dispatch({now(), scroll}, kumihimo::CommandSource::pointer), input_errors);
     }
     // Keyboard policy: each handled key press becomes one logical command and never also a
     // KeyDown. Navigation repeats with the OS auto-repeat; Activate/Cancel fire once per press.
@@ -2674,20 +2570,11 @@ struct App {
                     std::cout << (std::holds_alternative<kumihimo::Activate>(event.data) ? "activate" : "cancel");
                 std::cout << '\n';
             }
-            command(event);
-            if (!smoke) {
-                std::cout << "Gamepad focus=";
-                if (focused)
-                    std::cout << menu.tree->get(*focused)->id.value_or("<unnamed>");
-                else
-                    std::cout << "<none>";
-                std::cout << std::endl;
-            }
+            command(event, kumihimo::CommandSource::gamepad);
+            if (!smoke) std::cout << "Gamepad focus=" << menu.runtime->focused().value_or("<none>") << std::endl;
         }
     }
-    bool pressed() const {
-        return std::any_of(pointers.begin(), pointers.end(), [](const auto& p) { return p.pressed.has_value(); });
-    }
+    bool pressed() const { return menu.runtime->pressed(mouse).has_value(); }
     void cancel(const char* reason) {
         if (pressed()) std::cout << "Host cancelled pointer press: " << reason << '\n';
         buttons = 0;
@@ -2923,7 +2810,7 @@ struct App {
         ClientToScreen(window, &p);
         PostMessageW(window, WM_MOUSEWHEEL, MAKEWPARAM(0, WORD(delta)), MAKELPARAM(p.x, p.y));
     }
-    const kumihimo::LayoutBox& list() const { return menu.box("list"); }
+    const kumihimo::GeometryObservation& list() const { return menu.box("list"); }
     // Revealing a fractional list position can land within float rounding of its limit.
     static bool close_to(float a, float b) { return std::abs(a - b) <= 1e-4f; }
     // The Credits column's last pixel row inside the list clip, or the first row outside it, by the
@@ -2950,8 +2837,8 @@ struct App {
         expect(scale == expected, "device scale not applied");
         expect(extent.width == std::uint32_t(client.right) && extent.height == std::uint32_t(client.bottom),
                "swapchain extent differs from client area");
-        expect(std::ceil(double(menu.viewport.width) * scale) == extent.width &&
-                   std::ceil(double(menu.viewport.height) * scale) == extent.height,
+        expect(std::ceil(double(menu.viewport().width) * scale) == extent.width &&
+                   std::ceil(double(menu.viewport().height) * scale) == extent.height,
                "logical viewport does not map to the extent");
     }
     void smoke_step() {
@@ -3009,14 +2896,14 @@ struct App {
             case 10:
                 expect_scale(1.25f);
                 expect(captures == 3, "1.25x presentation was not captured");
-                expect(focused == menu.tree->find("credits"), "Primary press did not focus Credits");
+                expect(focused_on("credits"), "Primary press did not focus Credits");
                 expect(list().scroll->offset == kumihimo::Point{}, "Primary press focus scrolled the list");
                 post_key(VK_UP);
                 post_key(VK_UP, true);
                 post_key(VK_RETURN);
                 break;
             case 11:
-                expect(focused == menu.tree->find("start"), "Up arrows did not focus Start");
+                expect(focused_on("start"), "Up arrows did not focus Start");
                 expect(actions.size() == 4 && actions.back() == "start-game", "Enter did not request start-game");
                 post_key(VK_TAB);
                 post_key(VK_RETURN, true);
@@ -3024,35 +2911,35 @@ struct App {
                 capture_next = true;
                 break;
             case 12:
-                expect(focused == menu.tree->find("quit"), "Tab did not focus Quit");
+                expect(focused_on("quit"), "Tab did not focus Quit");
                 expect(actions.size() == 4, "Repeated Enter or unbound Escape requested an action");
                 expect(captures == 4 && menu.style("quit").border_color == Menu::focus_ring,
                        "Focus ring was not presented");
                 scripted_pad = gamepad::Sample{gamepad::accept};
                 break; // Connects with A held.
             case 13:
-                expect(actions.size() == 4 && focused == menu.tree->find("quit"),
-                       "Gamepad button held at connection acted");
+                expect(actions.size() == 4 && focused_on("quit"), "Gamepad button held at connection acted");
                 scripted_pad = gamepad::Sample{0, 0, 12000};
                 break;
             case 14:
-                expect(focused == menu.tree->find("quit"), "Stick inside the engage threshold navigated");
+                expect(focused_on("quit"), "Stick inside the engage threshold navigated");
                 scripted_pad = gamepad::Sample{0, 0, 32767};
                 break;
             case 15:
-                expect(focused == menu.tree->find("start"), "Stick up did not focus Start");
+                expect(focused_on("start"), "Stick up did not focus Start");
                 scripted_pad = gamepad::Sample{gamepad::dpad_down};
                 break;
             case 16:
-                expect(focused == menu.tree->find("quit"), "D-pad down did not focus Quit");
+                expect(focused_on("quit"), "D-pad down did not focus Quit");
                 scripted_pad = gamepad::Sample{};
                 break;
             case 17:
                 scripted_pad = gamepad::Sample{gamepad::dpad_down};
                 break;
             case 18:
-                expect(focused == menu.tree->find("credits"), "Second D-pad down did not focus Credits");
-                expect(list().scroll_limit().y > 0 && close_to(list().scroll->offset.y, list().scroll_limit().y),
+                expect(focused_on("credits"), "Second D-pad down did not focus Credits");
+                expect(menu.scroll_limit("list").y > 0 &&
+                           close_to(list().scroll->offset.y, menu.scroll_limit("list").y),
                        "Gamepad focus did not scroll Credits into view");
                 scripted_pad = gamepad::Sample{gamepad::accept};
                 break;
@@ -3065,8 +2952,8 @@ struct App {
                 scripted_pad = gamepad::Sample{gamepad::dpad_up};
                 break;
             case 21:
-                expect(focused == menu.tree->find("quit"), "D-pad up did not focus Quit");
-                expect(close_to(list().scroll->offset.y, list().scroll_limit().y),
+                expect(focused_on("quit"), "D-pad up did not focus Quit");
+                expect(close_to(list().scroll->offset.y, menu.scroll_limit("list").y),
                        "Focusing visible Quit scrolled the list");
                 scripted_pad = gamepad::Sample{};
                 wheeled_from = list().scroll->offset.y;
@@ -3165,7 +3052,7 @@ struct App {
     }
     std::vector<std::string> aurora_parameters() const {
         std::vector<std::string> names;
-        for (const auto& command : menu.paint.commands)
+        for (const auto& command : menu.paint().commands)
             if (const auto* rect = std::get_if<kumihimo::DrawRect>(&command);
                 rect && rect->procedural && rect->procedural->shader == Menu::aurora && !rect->custom_shape)
                 for (const auto& [name, value] : *rect->procedural->named_parameters) names.push_back(name);
@@ -3252,7 +3139,7 @@ struct App {
     }
     void write_document(const std::string& bytes) {
         written_document = bytes;
-        tree_identity = menu.tree->root().tree;
+        tree_identity = menu.generation();
         write_file(menu.document_path, bytes);
     }
     // Waits for the UI reload counters; false while they have not reached the expected values.
@@ -3272,19 +3159,10 @@ struct App {
                 return;
         fail("Smoke step " + std::to_string(step) + ": rejection " + code + " was not located in the edited source");
     }
-    const kumihimo::Property& label_text(const char* id) const {
-        return menu.tree->get(*menu.tree->find(id))->properties.at("text");
-    }
-    const kumihimo::PointerState* mouse_state() const {
-        for (const auto& state : pointers)
-            if (state.pointer == mouse) return &state;
-        return nullptr;
-    }
-    // Start's press is held and the pointer is over it (`active`) or elsewhere.
+    const kumihimo::Property& label_text(const char* id) const { return menu.text_of(id); }
+    // Start's press is held and the pointer is over it, so the press is active and Start presents it, or elsewhere.
     bool holds_start(bool active) const {
-        const auto* state = mouse_state();
-        const auto start = menu.tree->find("start");
-        return state && state->pressed == start && (active ? state->active == start : !state->active);
+        return menu.runtime->pressed(mouse) == "start" && (menu.style("start").background == Menu::pressed) == active;
     }
     // Edits the document while Quit is focused, a press on Start is held and the list is scrolled: a label change and
     // a reorder keep all three, two broken files keep the current tree, removing Quit recovers focus in its place,
@@ -3311,14 +3189,14 @@ struct App {
                 break;
             case 2:
                 expect(holds_start(true) && menu.style("start").background == Menu::pressed, "Start press missing");
-                expect(focused == menu.tree->find("quit"), "Tab did not focus Quit");
+                expect(focused_on("quit"), "Tab did not focus Quit");
                 write_document(edited_document([&](auto& d) { quit_label(d) = std::string("Exit"); }));
                 break;
             case 3:
                 if (!ui_reloaded(1, 0)) return;
-                expect(menu.tree->root().tree != tree_identity, "Accepted document did not replace the tree");
+                expect(menu.generation() != tree_identity, "Accepted document did not replace the tree");
                 expect(label_text("quit-label") == exit, "Label edit missing");
-                expect(focused == menu.tree->find("quit"), "Reload did not keep focus on Quit");
+                expect(focused_on("quit"), "Reload did not keep focus on Quit");
                 expect(list().scroll->offset == scrolled, "Reload did not keep the list's scroll offset");
                 expect(holds_start(true) && menu.style("start").background == Menu::pressed,
                        "Reload did not keep the press on Start");
@@ -3331,8 +3209,8 @@ struct App {
                 break;
             case 5:
                 if (!ui_reloaded(1, 1)) return;
-                expect(menu.tree->root().tree == tree_identity, "Invalid JSON replaced the tree");
-                expect(focused == menu.tree->find("quit") && list().scroll->offset == scrolled && holds_start(true),
+                expect(menu.generation() == tree_identity, "Invalid JSON replaced the tree");
+                expect(focused_on("quit") && list().scroll->offset == scrolled && holds_start(true),
                        "Invalid JSON changed focus, scrolling or the press");
                 // The parser stops at the brace where a member name should follow the comma.
                 expect_located("json_syntax", written_document.find(R"(",})") + 2);
@@ -3340,15 +3218,15 @@ struct App {
                 break;
             case 6:
                 if (!ui_reloaded(1, 2)) return;
-                expect(menu.tree->root().tree == tree_identity && label_text("quit-label") == exit,
+                expect(menu.generation() == tree_identity && label_text("quit-label") == exit,
                        "An unknown action replaced the tree");
                 expect_located("unknown_action", written_document.find(R"("open-options")"));
                 write_document(edited_document([&](auto& d) { std::swap(list_items(d)[0], list_items(d)[1]); }));
                 break;
             case 7:
                 if (!ui_reloaded(2, 2)) return;
-                expect(menu.tree->find("quit")->index < menu.tree->find("start")->index, "Quit did not move first");
-                expect(focused == menu.tree->find("quit"), "Focus did not follow Quit to its new place");
+                expect(*menu.index("quit") < *menu.index("start"), "Quit did not move first");
+                expect(focused_on("quit"), "Focus did not follow Quit to its new place");
                 expect(list().scroll->offset == scrolled, "Reorder changed the list's scroll offset");
                 // The stationary pointer is hit-tested again: it is over Quit now, so the press is held but inactive.
                 expect(holds_start(false) && menu.style("start").background == Menu::idle,
@@ -3357,17 +3235,17 @@ struct App {
                 break;
             case 8:
                 if (!ui_reloaded(3, 2)) return;
-                expect(!menu.tree->find("quit"), "Removed Quit is still present");
-                expect(focused == menu.tree->find("start"), "Focus did not recover in place of the removed Quit");
+                expect(!menu.index("quit"), "Removed Quit is still present");
+                expect(focused_on("start"), "Focus did not recover in place of the removed Quit");
                 expect(holds_start(true), "Start back under the pointer did not reactivate its press");
                 write_document(ui_original);
                 break;
             case 9:
                 if (!ui_reloaded(4, 2)) return;
-                expect(menu.tree->document() ==
+                expect(menu.document.read().document ==
                            take(kumihimo::load_document(ui_original, Menu::actions), "Original menu rejected"),
                        "Restored document differs from the original");
-                expect(focused == menu.tree->find("start"), "Restoring Quit moved focus");
+                expect(focused_on("start"), "Restoring Quit moved focus");
                 expect(list().scroll->offset == scrolled, "Restored list lost its requested scroll offset");
                 capture_next = true;
                 break;
@@ -3553,7 +3431,8 @@ int wmain(int argc, wchar_t** argv) {
             if (clock_path->filename().empty()) throw std::runtime_error("--record-clock requires a file path");
             app.clock_recording.emplace(std::move(*clock_path), app.smoke);
         }
-        if (!fonts.empty()) app.menu = Menu(fonts);
+        app.menu.on_action = [&app](const char* action) { app.act(action); };
+        app.menu.open(fonts);
         if (reload_smoke) app.prepare_hot_reload_smoke(*reload_smoke);
         if (ui_reload_smoke) app.prepare_ui_reload_smoke(*ui_reload_smoke);
         if (watch_sources) {

@@ -3,6 +3,7 @@
 #include <kumihimo/ui/tree.hpp>
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 
 namespace kumihimo::authoring {
 namespace {
@@ -165,6 +166,8 @@ struct Runtime::View {
     std::vector<PointerState> pointers; // The pointer state the dispatcher last returned.
     std::optional<NodeHandle> focused;
     InteractionState state; // What `styles` were resolved for.
+    // The offsets requested of its scroll boxes by author ID, before layout clamped them.
+    std::map<std::string, Point, std::less<>> requested;
     DocumentSourceMap sources;
     std::map<std::string, TextEditState, std::less<>> edits; // Text fields' presented states by author ID.
     std::map<std::string, SliderControl, std::less<>> sliders;
@@ -259,7 +262,7 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
     }
     std::optional<UiDrawList> paint;
     if (restyled) {
-        auto built = build_paint_list({view.tree.get(), styles, &layout, options_.text});
+        auto built = build_paint_list({view.tree.get(), styles, &layout, options_.text, time_});
         if (!built) return located<bool>(view, built);
         paint = std::move(*built.value);
     }
@@ -339,9 +342,14 @@ Result<RuntimeUpdate> Runtime::mount(std::function<Element()> compose) {
 
 void Runtime::accept(std::unique_ptr<View> view) {
     accepted_ = std::move(view);
-    // Offsets of scroll boxes absent from this presentation stay, so a branch that returns keeps its own.
+    // Offsets of scroll boxes absent from this presentation stay, so a branch that returns keeps its own. A box
+    // keeps the offset requested of it rather than the one layout clamped, so content that shrinks and grows back
+    // returns to where it was.
     for (const auto& box : accepted_->layout.boxes)
-        if (const auto& id = accepted_->tree->get(box.node)->id; id && box.scroll) offsets_[*id] = box.scroll->offset;
+        if (const auto& id = accepted_->tree->get(box.node)->id; id && box.scroll) {
+            const auto requested = accepted_->requested.find(*id);
+            offsets_[*id] = requested == accepted_->requested.end() ? box.scroll->offset : requested->second;
+        }
     // A Slider drag ends when its Slider leaves or stops taking input.
     if (slider_) {
         const auto node = accepted_->sliders.contains(slider_->id) ? accepted_->tree->find(slider_->id) : std::nullopt;
@@ -379,7 +387,10 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
                                             .viewport = viewport});
     std::vector<Point> requested(view->tree->size());
     for (const auto& [id, offset] : offsets)
-        if (const auto node = view->tree->find(id)) requested[node->index] = offset;
+        if (const auto node = view->tree->find(id)) {
+            requested[node->index] = offset;
+            view->requested[id] = offset;
+        }
     auto layout = compute_layout({view->tree.get(), view->styles, viewport, options_.text, requested});
     if (!layout) return reject(layout);
     view->layout = std::move(*layout.value);
@@ -404,7 +415,10 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
         auto revealed = view->reveal();
         if (!revealed) return reject(revealed);
         if (!revealed.value->empty()) {
-            for (const auto& [id, offset] : *revealed.value) requested[view->tree->find(id)->index] = offset;
+            for (const auto& [id, offset] : *revealed.value) {
+                requested[view->tree->find(id)->index] = offset;
+                view->requested[id] = offset;
+            }
             layout = compute_layout({view->tree.get(), view->styles, viewport, options_.text, requested});
             if (!layout) return reject(layout);
             view->layout = std::move(*layout.value);
@@ -481,7 +495,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
     auto inspection = capture_inspection(view->inspection_input());
     if (!inspection) return located<R>(*view, inspection);
     view->inspection = std::move(*inspection.value);
-    auto paint = build_paint_list({view->tree.get(), view->styles, &view->layout, options_.text});
+    auto paint = build_paint_list({view->tree.get(), view->styles, &view->layout, options_.text, time_});
     if (!paint) return located<R>(*view, paint);
     view->paint = std::move(*paint.value);
     return {std::move(view), {}};
@@ -543,7 +557,9 @@ Result<RuntimeUpdate> Runtime::execute(Result<CommandInvocation> invocation, Run
     const bool succeeded = execution.value->outcome.status == CommandOutcomeStatus::success;
     update.executions.push_back(std::move(*execution.value));
     if (!succeeded) return {std::move(update), {}};
-    return stage(change, viewport_, std::move(update), reveal);
+    // A command that focuses a control scrolls it into view, even when its input keeps the offsets.
+    const bool focuses = change.focus_.has_value();
+    return stage(change, viewport_, std::move(update), reveal || focuses);
 }
 
 // Requests the activate action of a control, such as a text field or Slider, with what its input proposes.
@@ -742,10 +758,12 @@ Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& event, CommandSource s
     std::vector<ActionRequest> actions;
     bool focus_moved = false;
     Result<bool> shown{false, {}};
+    // A command a click requests keeps the scroll offsets, so its control never moves out from under the pointer.
+    const bool pointer = pointer_input(event);
     // Pointer and focus state change on copies, which the accepted view takes once they are restyled.
-    if (pointer_input(event)) {
-        auto pointer = accepted_->pointer;
-        auto result = pointer.dispatch(accepted_->hit(), event);
+    if (pointer) {
+        auto dispatcher = accepted_->pointer;
+        auto result = dispatcher.dispatch(accepted_->hit(), event);
         if (!result) return fail<RuntimeUpdate>(result);
         actions = std::move(result.value->actions);
         auto focus = accepted_->focus;
@@ -760,7 +778,7 @@ Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& event, CommandSource s
                         focused = moved.value->focused;
                     }
                 }
-        shown = show(*accepted_, std::move(focus), focused, std::move(pointer), std::move(result.value->pointers));
+        shown = show(*accepted_, std::move(focus), focused, std::move(dispatcher), std::move(result.value->pointers));
     } else if (std::holds_alternative<FocusNext>(event.data) || std::holds_alternative<FocusPrevious>(event.data) ||
                std::holds_alternative<Navigate>(event.data) || std::holds_alternative<Activate>(event.data) ||
                std::holds_alternative<Cancel>(event.data)) {
@@ -780,7 +798,7 @@ Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& event, CommandSource s
         const auto current = accepted_->semantic();
         auto invocation = accepted_->commands.resolve_action(current, action, accepted_->commands.generation(), {},
                                                              source, ++sequence_);
-        auto result = execute(std::move(invocation), std::move(update));
+        auto result = execute(std::move(invocation), std::move(update), {}, !pointer);
         if (!result) return result;
         update = std::move(*result.value);
     }
@@ -846,6 +864,21 @@ Result<RuntimeUpdate> Runtime::resize(Size viewport) {
     return stage(change, viewport, {}, offsets.value->empty());
 }
 
+Result<RuntimeUpdate> Runtime::advance(double time) {
+    if (!accepted_) return unmounted();
+    if (!std::isfinite(time))
+        return fail<RuntimeUpdate>(error("runtime_time", "Supply a finite host time in seconds."));
+    if (time == time_) return {RuntimeUpdate{}, {}};
+    // Time moves paint only: styles, layout, focus and pointer state stay as accepted.
+    auto paint = build_paint_list({accepted_->tree.get(), accepted_->styles, &accepted_->layout, options_.text, time});
+    if (!paint) return located<RuntimeUpdate>(*accepted_, paint);
+    time_ = time;
+    RuntimeUpdate update;
+    update.replaced = *paint.value != accepted_->paint;
+    if (update.replaced) accepted_->paint = std::move(*paint.value);
+    return {std::move(update), {}};
+}
+
 const UiDrawList& Runtime::frame() const { return accepted_->paint; }
 const InspectionSnapshot& Runtime::inspection() const { return accepted_->inspection; }
 
@@ -880,6 +913,22 @@ std::optional<float> Runtime::split(std::string_view author_id) const {
 std::optional<std::string> Runtime::focused() const {
     if (!accepted_ || !accepted_->focused) return std::nullopt;
     return accepted_->inspection.elements[accepted_->focused->index].id;
+}
+
+std::optional<std::string> Runtime::pressed(PointerId pointer) const {
+    if (!accepted_) return std::nullopt;
+    for (const auto& state : accepted_->pointers)
+        if (state.pointer == pointer && state.pressed) return accepted_->tree->get(*state.pressed)->id;
+    return std::nullopt;
+}
+
+std::optional<std::string> Runtime::press_target(Point position) const {
+    if (!accepted_) return std::nullopt;
+    // A pointer of its own, so the accepted pointers neither take part nor change.
+    PointerDispatcher probe{PointerSnapshotPolicy::compatible_author_ids};
+    auto pressed = probe.dispatch(accepted_->hit(), {{}, PointerDown{{1}, position}});
+    if (!pressed || pressed.value->pointers.empty() || !pressed.value->pointers.front().pressed) return std::nullopt;
+    return accepted_->tree->get(*pressed.value->pointers.front().pressed)->id;
 }
 
 std::optional<std::string> Runtime::captured() const {
