@@ -4,6 +4,7 @@
 #include <kumihimo/commands/execution.hpp>
 #include <kumihimo/input/focus.hpp>
 #include <kumihimo/input/pointer.hpp>
+#include <kumihimo/input/popup.hpp>
 #include <kumihimo/input/scrollbar.hpp>
 #include <kumihimo/input/split_pane.hpp>
 #include <kumihimo/inspection/inspection.hpp>
@@ -238,6 +239,14 @@ public:
     // without such a focused control, change nothing. When pointer or focus input changes which interaction
     // rules match, the accepted tree is restyled before any command runs; if that fails, the input is rejected
     // and the pointer and focus state stay as they were.
+    // Each ComboBox with an ID sees the input first, as ComboBoxDispatcher routes it. Opening or closing its list
+    // requests the trigger's command, so that command toggles the open state. A list that opens focuses and reveals
+    // its selected option, else the first eligible one, and a list that closes focuses the trigger. Escape, Cancel,
+    // Alt+Up, a press on the open trigger and a press outside the list close it and go no further; Tab,
+    // Shift-Tab, FocusNext and FocusPrevious close it and are then routed from the trigger, so a Tab key stays
+    // unconsumed. Alt+Down on the focused trigger opens it, and hovering an option focuses it. Choosing an option
+    // stays on the ordinary command path: the option's command closes the list. A list whose trigger takes no
+    // input stays as the composition presents it.
     Result<RuntimeUpdate> dispatch(const InputEvent&, CommandSource);
     // Activates the control with this author ID through its semantic entry, as assistive technology would.
     Result<RuntimeUpdate> activate(std::string_view author_id, CommandSource = CommandSource::accessibility);
@@ -301,7 +310,15 @@ private:
     Result<RuntimeUpdate> request(NodeHandle, RuntimeUpdate, Change, CommandSource, bool reveal = true);
     std::optional<Result<RuntimeUpdate>> capture(const InputEvent&, CommandSource);
     std::optional<Result<RuntimeUpdate>> slide(const InputEvent&, CommandSource);
-    Result<RuntimeUpdate> edit(const InputEvent&, CommandSource);
+    // What ComboBox lists made of an input: the commands they requested so far, an option the pointer hovers, which
+    // ordinary routing focuses, and the finished update when a list took the input.
+    struct Popped {
+        RuntimeUpdate update;
+        std::optional<NodeHandle> hovered;
+        std::optional<Result<RuntimeUpdate>> done;
+    };
+    Popped pop(const InputEvent&, CommandSource);
+    Result<RuntimeUpdate> edit(const InputEvent&, CommandSource, RuntimeUpdate);
     Result<RuntimeUpdate> reveal(RuntimeUpdate);
     void accept(std::unique_ptr<View>);
     Result<RuntimeUpdate> unmounted() const;

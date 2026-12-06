@@ -232,6 +232,8 @@ struct Runtime::View {
     // Captures by author ID, which keep their drags across replacements as focus and pointer state do.
     std::map<std::string, SplitPaneDispatcher, std::less<>> splits;
     std::map<std::string, ScrollbarDispatcher, std::less<>> scrollbars;
+    // ComboBox list routing by trigger author ID, which keeps each list's open state across replacements.
+    std::map<std::string, ComboBoxDispatcher, std::less<>> comboboxes;
     InspectionSnapshot inspection;
     UiDrawList paint;
     HitTestInput hit() const { return {tree.get(), styles, &layout}; }
@@ -511,6 +513,21 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     }
     auto focus = view->focus.refresh(view->hit());
     if (!focus) return reject(focus);
+    // A ComboBox list that opened focuses its selected option, or its first eligible one, and a list that closed
+    // focuses its trigger. The move is revealed, so a list a click opened still scrolls to the selected option.
+    for (const auto& id : authored.value->comboboxes) {
+        auto combobox = ComboBoxDispatcher(id);
+        if (accepted_)
+            if (const auto kept = accepted_->comboboxes.find(id); kept != accepted_->comboboxes.end())
+                combobox = kept->second;
+        auto refreshed = combobox.refresh(view->hit());
+        if (!refreshed) return reject(refreshed);
+        view->comboboxes.emplace(id, std::move(combobox));
+        if (!refreshed.value->focus) continue;
+        focus = view->focus.focus(view->hit(), *refreshed.value->focus);
+        if (!focus) return reject(focus);
+        reveal = true;
+    }
     if (focus_request) {
         // A requested control takes focus before reveal, so the replacement scrolls it into view.
         const auto node = view->tree->find(*focus_request);
@@ -852,6 +869,9 @@ std::optional<Result<RuntimeUpdate>> Runtime::slide(const InputEvent& event, Com
 
 Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& event, CommandSource source) {
     if (!accepted_) return unmounted();
+    // An open list takes a press anywhere, even on a scrollbar or SplitPane handle, before a capture can.
+    auto popped = pop(event, source);
+    if (popped.done) return std::move(*popped.done);
     if (auto captured = capture(event, source)) return std::move(*captured);
     if (auto slid = slide(event, source)) return std::move(*slid);
     if (const auto* wheel = std::get_if<Scroll>(&event.data)) {
@@ -882,6 +902,13 @@ Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& event, CommandSource s
         actions = std::move(result.value->actions);
         auto focus = accepted_->focus;
         auto focused = accepted_->focused;
+        if (popped.hovered) {
+            auto candidate = focus;
+            if (auto moved = candidate.focus(accepted_->hit(), *popped.hovered)) {
+                focus = std::move(candidate);
+                focused = moved.value->focused;
+            }
+        }
         // A primary press focuses the control it presses, when that control can take focus.
         if (const auto* down = std::get_if<PointerDown>(&event.data); down && down->button == PointerButton::primary)
             for (const auto& state : result.value->pointers)
@@ -903,10 +930,10 @@ Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& event, CommandSource s
         actions = std::move(result.value->actions);
         shown = show(*accepted_, std::move(focus), result.value->focused, accepted_->pointer, accepted_->pointers);
     } else {
-        return edit(event, source);
+        return edit(event, source, std::move(popped.update));
     }
     if (!shown) return fail<RuntimeUpdate>(shown);
-    RuntimeUpdate update;
+    auto update = std::move(popped.update);
     // A replacement makes later owners of the same event stale; they are rejected like any stale request.
     for (const auto& action : actions) {
         const auto current = accepted_->semantic();
@@ -923,9 +950,49 @@ Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& event, CommandSource s
     return {std::move(update), {}};
 }
 
+// Every ComboBox list sees the input first. Opening or closing one requests its trigger's command, which toggles the
+// open state: the runtime owns no open state of its own. A trigger that takes no input, such as a disabled one, is
+// left as it is. A list that dismisses without consuming the input, as Tab does, closes before ordinary routing
+// forwards it from the trigger.
+Runtime::Popped Runtime::pop(const InputEvent& event, CommandSource source) {
+    Popped popped;
+    std::vector<std::pair<std::string, ComboBoxDispatchResult>> results;
+    for (auto& [id, combobox] : accepted_->comboboxes) {
+        auto result = combobox.dispatch(accepted_->hit(), event, accepted_->focused);
+        if (!result) {
+            popped.done = fail<RuntimeUpdate>(result);
+            return popped;
+        }
+        results.emplace_back(id, *result.value);
+    }
+    bool consumed = false;
+    for (const auto& [id, result] : results) {
+        consumed = consumed || result.consumed;
+        if (!result.open && !result.dismiss) {
+            if (result.focus) popped.hovered = result.focus;
+            continue;
+        }
+        // An earlier list's command may have replaced the tree, so the trigger is found again by its ID.
+        const auto trigger = accepted_->tree->find(id);
+        if (!trigger || !accepted_->enabled(*trigger)) continue;
+        auto requested = request(*trigger, std::move(popped.update), {}, source, !pointer_input(event));
+        if (!requested) {
+            popped.done = std::move(requested);
+            return popped;
+        }
+        popped.update = std::move(*requested.value);
+    }
+    // A hovered option belongs to the accepted tree only while no command replaced it.
+    if (!popped.update.executions.empty()) popped.hovered.reset();
+    if (consumed) {
+        popped.update.consumed = true;
+        popped.done = Result<RuntimeUpdate>{std::move(popped.update), {}};
+    }
+    return popped;
+}
+
 // Key and text input edit the focused text field through its activate owner, as the field's contract asks.
-Result<RuntimeUpdate> Runtime::edit(const InputEvent& event, CommandSource source) {
-    RuntimeUpdate update;
+Result<RuntimeUpdate> Runtime::edit(const InputEvent& event, CommandSource source, RuntimeUpdate update) {
     const auto focused = accepted_->focused;
     const auto& id = focused ? accepted_->tree->get(*focused)->id : std::nullopt;
     const auto state = id ? accepted_->edits.find(*id) : accepted_->edits.end();

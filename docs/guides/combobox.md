@@ -43,6 +43,18 @@ Include [popup.hpp](../../include/kumihimo/input/popup.hpp) and retain a `ComboB
 5. After an accepted option command, store the key, close in host state and publish; refresh then restores trigger focus. A rejected command must not close the list as if a choice had been made.
 6. Escape, `Cancel`, Alt+Up and presses outside the list, including on the trigger, return consumed dismissal with trigger focus. Reset ordinary pointer presses so later releases cannot click through. Tab/Shift-Tab or `FocusNext`/`FocusPrevious` return **unconsumed** dismissal: close, publish and refresh first, then forward that one sequential command from the trigger.
 
+With the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) none of this wiring is written by hand: the runtime keeps a dispatcher for every ComboBox with an ID and runs its trigger's toggle command to open or close the list. Binding the selected key and the open state also generates the commands:
+
+```cpp
+const auto purpose = app.state("purpose", std::string("default"));
+const auto purpose_open = app.state("purpose_open", false);
+auto parts = ui::ComboBox("Purpose", ui::bind(purpose),
+                          {{"default", "Default"}, {"render", "Render"}, {"proxy", "Proxy"}, {"guide", "Guide"}},
+                          ui::bind(purpose_open), {.node = {.id = "purpose"}});
+```
+
+The trigger requests `state.purpose_open`, which toggles the list and focuses the trigger when it closes, and each option requests `state.purpose.<key>`, which selects it, closes the list and focuses the trigger. Option actions stay empty, `ComboBoxProps::open` stays unset and keys are command segments; neither part takes modifiers.
+
 Replay plays normalized `Navigate`/`Activate` and semantic action steps through the same focus dispatcher; host-built replacement views carry the accepted selection and open state.
 
 ## Build and check

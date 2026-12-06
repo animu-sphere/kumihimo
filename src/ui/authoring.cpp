@@ -65,6 +65,7 @@ struct ElementData {
     std::optional<SliderControl> slider;
     std::optional<ScrollbarControl> scrollbar;
     bool split = false;
+    bool combobox = false; // A ComboBox trigger, recorded under its author ID.
     // The generated actions a bound control requests and what their commands do.
     std::vector<std::pair<std::string, BoundCommand>> bindings;
     // A bound control that takes its state as a plain value: lowering composes it from the state as the
@@ -193,6 +194,14 @@ struct Lowerer {
         data->deferred = [compose, props](const ReactiveRuntime& runtime) { return compose(runtime, props); };
         return attach(again, Element(std::move(data)));
     }
+    // A bound part of a composition that cannot be composed again, such as a ComboBox's field or list. Lowering
+    // composes it from the runtime; modifiers report modifier_unsupported.
+    static Element deferred_part(Props node, std::function<Element(const ReactiveRuntime&)> compose) {
+        auto data = std::make_shared<ElementData>();
+        data->props = std::move(node);
+        data->deferred = std::move(compose);
+        return Element(std::move(data));
+    }
     // The binding's state as the presentation runtime holds it, or nullopt after adding the diagnostic that
     // rejects the binding to `errors`.
     template<class T>
@@ -317,6 +326,11 @@ struct Lowerer {
             return false;
         }
         if (element.data_->deferred) {
+            // A deferred part that cannot be composed again carries the modifier's diagnostic itself.
+            for (auto error : element.data_->diagnostics) {
+                error.path = path;
+                errors.push_back(std::move(error));
+            }
             composed.push_back(element.data_->deferred(*presenting));
             return describe(composed.back(), node, path, depth, checked);
         }
@@ -339,6 +353,7 @@ struct Lowerer {
             if (data.slider) result.sliders[*data.props.id] = *data.slider;
             if (data.scrollbar) result.scrollbars[*data.props.id] = *data.scrollbar;
             if (data.split) result.splits.insert(*data.props.id);
+            if (data.combobox) result.comboboxes.insert(*data.props.id);
         }
         node.kind = data.kind;
         node.id = data.props.id;
@@ -2733,6 +2748,7 @@ ComboBoxParts ComboBox(std::string label, std::string selected, std::vector<Comb
     if (!field->props.style.gap) field->props.style.gap = 8.f;
     field->action = std::move(toggle_action);
     field->disabled = props.disabled;
+    field->combobox = true;
     field->properties["collection_role"] = std::string("combobox");
     field->properties["expanded"] = props.open;
     field->properties["edit_value"] = shown;
@@ -2751,6 +2767,45 @@ ComboBoxParts ComboBox(std::string label, std::string selected, std::vector<Comb
     data->properties["popup_match_width"] = true;
     data->diagnostics = std::move(list->diagnostics);
     return {Element(std::move(field)), Element(std::move(data))};
+}
+
+ComboBoxParts ComboBox(std::string label, Binding<std::string> selected, std::vector<ComboBoxOption> options,
+                       Binding<bool> open, ComboBoxProps props) {
+    using L = detail::Lowerer;
+    // Each part composes the controlled ComboBox from the states and keeps its own half: the field records the
+    // toggle and reports why a binding is rejected, the list records the options.
+    const auto compose = [label, selected, options, open, props](const ReactiveRuntime& runtime, bool field) {
+        std::vector<Diagnostic> errors;
+        const auto key = L::read(selected, runtime, errors);
+        const auto shown = L::read(open, runtime, errors);
+        if (props.open)
+            errors.push_back({"binding_expanded",
+                              Severity::error,
+                              {},
+                              "Leave ComboBoxProps::open unset; the bound open state decides it."});
+        const auto trigger = props.node.id.value_or("");
+        auto choices = options;
+        std::vector<std::pair<std::string, BoundCommand>> bindings;
+        if (key && shown) {
+            if (field) bindings.push_back({L::action(open), BoundCommand{.state = L::state(open), .focus = trigger}});
+            for (auto& option : choices) {
+                option.action = L::choice(L::action(selected), option.key, option.action, "ComboBox option", errors);
+                if (!field)
+                    bindings.push_back({option.action, BoundCommand{.state = L::state(selected),
+                                                                    .key = option.key,
+                                                                    .closes = L::state(open),
+                                                                    .focus = trigger}});
+            }
+        }
+        if (!errors.empty()) return field ? L::rejected(std::move(errors), props.node) : L::rejected({}, props.list);
+        auto p = props;
+        p.open = *shown;
+        auto parts = ComboBox(label, *key, std::move(choices), L::action(open), std::move(p));
+        return L::bound_to(field ? parts.field : parts.list, std::move(bindings));
+    };
+    return {
+        L::deferred_part(props.node, [compose](const ReactiveRuntime& runtime) { return compose(runtime, true); }),
+        L::deferred_part(props.list, [compose](const ReactiveRuntime& runtime) { return compose(runtime, false); })};
 }
 
 SearchableComboBoxParts SearchableComboBox(std::string label, Value<TextEditState> query,
