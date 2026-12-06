@@ -21,6 +21,9 @@ endif()
 
 add_executable(settings_starter main.cpp)
 target_link_libraries(settings_starter PRIVATE kumihimo::core)
+# main.cpp runs the form written in the view beside it too.
+target_compile_definitions(settings_starter PRIVATE
+    SETTINGS_STARTER_VIEW="${CMAKE_CURRENT_SOURCE_DIR}/settings.kumihimo")
 if(WIN32)
     target_link_libraries(settings_starter PRIVATE user32 gdi32 imm32)
 endif()

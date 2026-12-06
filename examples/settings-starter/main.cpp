@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <fstream>
 #include <iostream>
+#include <functional>
 #include <map>
+#include <sstream>
 #include <stdexcept>
 #include <string_view>
 #include <tuple>
@@ -161,112 +163,111 @@ struct SyntheticGlyphs final : GlyphRasterizer {
         return {std::move(bitmap), {}};
     }
 };
-} // namespace
-
-#ifdef KUMIHIMO_EXAMPLE_LIBRARY
-#include "../fixtures.hpp"
-int kumihimo::examples::run_settings_starter(const FrameObserver& observer) {
-    const int argc = 1;
-    char** argv = nullptr;
-    const auto frame_observer = [&](std::string_view name, Size size, const UiDrawList& paint) {
-        if (observer) observer(name, size, paint);
+// How one run of the Settings session is driven.
+struct RunOptions {
+    const ui::LoadedView* view = nullptr; // Mounted instead of the C++ composition.
+    std::ostream* out = nullptr;          // Receives the observed names and the summary.
+    std::string_view native;              // "--native" or "--native-smoke" opens a window instead of the script.
+    const char* record = nullptr;         // Where the scripted sequence's Replay JSON recording is saved.
+    std::function<void(std::string_view, Size, const UiDrawList&)> frame_observer = [](auto, auto, const auto&) {};
+};
+// Runs the Settings session on one runtime, from the C++ composition or from a loaded view, and returns the native
+// window's exit status, or 0 with the frames the scripted sequence left accepted.
+int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
+    const bool native = !options.native.empty();
+    auto& out = *options.out;
+    const auto sheet = application_styles();
+    PlaceholderTextShaper text;
+    // One runtime lifetime; these weak state and derived handles expire with it.
+    ui::Runtime app({.viewport = viewport, .text = &text, .sheet = &sheet});
+    // The draft and UI state the form is composed from. Commands stage changes to them, and the runtime
+    // writes them back if the replacement presentation fails.
+    const auto username = app.state("username", take(make_text_edit_state(1, "Ada")));
+    const auto enabled = app.state("enabled", false);
+    const auto theme = app.state("theme", std::string("system"));
+    const auto volume = app.state("volume", 50);
+    const auto scale = app.state("scale", 1.f);
+    const auto density = app.state("density", std::string("comfortable"));
+    const auto about_tab = app.state("about", std::string("help"));
+    const auto saved = app.state("save-result", std::string("Not saved"));
+    const auto selected = app.state("selected", std::string("account"));
+    const auto theme_open = app.state("theme_open", false);
+    const auto density_open = app.state("density_open", false);
+    const auto sidebar = app.state("sidebar", 140.f);
+    const auto bar_hovered = app.state("scrollbar-hovered", false);
+    const auto bar_focused = app.state("scrollbar-focused", false);
+    const auto summary = app.computed("summary", [username, enabled] {
+        return "User " + username.read().text + (enabled.read() ? "; feature enabled" : "; feature disabled");
+    });
+    const auto draft = [&] {
+        return SettingsData{username.read().text, enabled.read(), theme.read(),
+                            volume.read(),        scale.read(),   density.read()};
     };
-#else
-int main(int argc, char** argv) {
-    const auto frame_observer = [](std::string_view, Size, const UiDrawList&) {};
-#endif
-    try {
-        const bool native =
-            argc == 2 && (std::string_view(argv[1]) == "--native" || std::string_view(argv[1]) == "--native-smoke");
-        // --record <file> saves the scripted sequence as a Replay JSON recording.
-        const bool record = argc == 3 && std::string_view(argv[1]) == "--record";
-        require(argc == 1 || native || record, "Usage: settings_starter [--native | --native-smoke | --record <file>]");
-#ifndef _WIN32
-        require(!native, "The Settings native host currently requires Windows");
-#endif
-        const auto sheet = application_styles();
-        PlaceholderTextShaper text;
-        // One runtime lifetime; these weak state and derived handles expire with it.
-        ui::Runtime app({.viewport = viewport, .text = &text, .sheet = &sheet});
-        // The draft and UI state the form is composed from. Commands stage changes to them, and the runtime
-        // writes them back if the replacement presentation fails.
-        const auto username = app.state("username", take(make_text_edit_state(1, "Ada")));
-        const auto enabled = app.state("enabled", false);
-        const auto theme = app.state("theme", std::string("system"));
-        const auto volume = app.state("volume", 50);
-        const auto scale = app.state("scale", 1.f);
-        const auto density = app.state("density", std::string("comfortable"));
-        const auto about_tab = app.state("about", std::string("help"));
-        const auto saved = app.state("save-result", std::string("Not saved"));
-        const auto selected = app.state("selected", std::string("account"));
-        const auto theme_open = app.state("theme_open", false);
-        const auto density_open = app.state("density_open", false);
-        const auto sidebar = app.state("sidebar", 140.f);
-        const auto bar_hovered = app.state("scrollbar-hovered", false);
-        const auto bar_focused = app.state("scrollbar-focused", false);
-        const auto summary = app.computed("summary", [username, enabled] {
-            return "User " + username.read().text + (enabled.read() ? "; feature enabled" : "; feature disabled");
-        });
-        const auto draft = [&] {
-            return SettingsData{username.read().text, enabled.read(), theme.read(),
-                                volume.read(),        scale.read(),   density.read()};
-        };
-        // The application's own data. Only a command's accepted work changes it.
-        SettingsData applied = draft();
-        std::vector<SettingsData> saves;
-        // The host's audio output, which previews the volume as soon as a change to it is accepted, while Apply
-        // saves the draft.
-        int output_volume = volume.read();
+    // The application's own data. Only a command's accepted work changes it.
+    SettingsData applied = draft();
+    std::vector<SettingsData> saves;
+    // The host's audio output, which previews the volume as soon as a change to it is accepted, while Apply
+    // saves the draft.
+    int output_volume = volume.read();
 
-        // Rules on the bound states, without a hand-written command: every change that stages a username is checked
-        // against the limit, and every accepted volume, including Cancel's restore, reaches the output.
-        require(app.validate(username,
-                             [](TextEditState& value, ui::Change& change) {
-                                 if (value.text.size() > username_limit)
-                                     change.fail("settings_username",
-                                                 "Use at most " + std::to_string(username_limit) + " bytes.");
-                             })
-                        .empty() &&
-                    app.on_accept(volume, [&](const int& value) { output_volume = value; }).empty(),
-                "State rules rejected");
+    // Rules on the bound states, without a hand-written command: every change that stages a username is checked
+    // against the limit, and every accepted volume, including Cancel's restore, reaches the output.
+    require(app.validate(username,
+                         [](TextEditState& value, ui::Change& change) {
+                             if (value.text.size() > username_limit)
+                                 change.fail("settings_username",
+                                             "Use at most " + std::to_string(username_limit) + " bytes.");
+                         })
+                    .empty() &&
+                app.on_accept(volume, [&](const int& value) { output_volume = value; }).empty(),
+            "State rules rejected");
 
-        // Each registration returns the handle the form's controls request, so no action name is spelled twice.
-        const auto command = [&](std::string id, std::string label, std::function<void(ui::Change&)> run) {
-            return take(app.command(ui::Command(std::move(id), std::move(label)).run(std::move(run))));
-        };
-        const auto apply = command("settings.apply", "Apply settings", [&](ui::Change& change) {
-            const auto data = draft();
-            change.set(saved, saved_caption(saves.size() + 1, data));
-            // One owned copy, appended only once the presentation showing it is accepted.
-            change.on_accept([&, data] {
-                saves.push_back(data);
-                applied = data;
-            });
+    // Each registration returns the handle the form's controls request, so no action name is spelled twice.
+    const auto command = [&](std::string id, std::string label, std::function<void(ui::Change&)> run) {
+        return take(app.command(ui::Command(std::move(id), std::move(label)).run(std::move(run))));
+    };
+    const auto apply = command("settings.apply", "Apply settings", [&](ui::Change& change) {
+        const auto data = draft();
+        change.set(saved, saved_caption(saves.size() + 1, data));
+        // One owned copy, appended only once the presentation showing it is accepted.
+        change.on_accept([&, data] {
+            saves.push_back(data);
+            applied = data;
         });
-        const auto cancel = command("settings.cancel", "Cancel pending settings", [&](ui::Change& change) {
-            // Restore through the public edit API, keeping the owner and advancing the revision.
-            const auto current = username.read();
-            auto selection =
-                edit_text(current, {current.owner, current.revision, TextEditSelection{0, current.text.size()}});
-            auto restored = selection ? edit_text(*selection.value, {current.owner, selection.value->revision,
-                                                                     TextEditInsert{applied.username}})
-                                      : std::move(selection);
-            if (!restored) return change.fail(restored.diagnostics.front().code, restored.diagnostics.front().message);
-            change.set(username, *restored.value);
-            change.set(enabled, applied.feature);
-            change.set(theme, applied.theme);
-            change.set(volume, applied.volume);
-            change.set(scale, applied.scale);
-            change.set(density, applied.density);
-        });
-        // The runtime requests the form's offset itself before this runs; accepting it needs nothing more.
-        const auto scroll = command("settings.scroll", "Scroll settings", [](ui::Change&) {});
-        std::map<std::string, ui::CommandHandle> select;
-        for (const std::string id : sections)
-            select.emplace(id, command("settings.section." + id, "Select " + id,
-                                       [&, id](ui::Change& change) { change.set(selected, id); }));
-        const SettingsCommands registered{apply, cancel, scroll, std::move(select)};
+    });
+    const auto cancel = command("settings.cancel", "Cancel pending settings", [&](ui::Change& change) {
+        // Restore through the public edit API, keeping the owner and advancing the revision.
+        const auto current = username.read();
+        auto selection =
+            edit_text(current, {current.owner, current.revision, TextEditSelection{0, current.text.size()}});
+        auto restored = selection ? edit_text(*selection.value, {current.owner, selection.value->revision,
+                                                                 TextEditInsert{applied.username}})
+                                  : std::move(selection);
+        if (!restored) return change.fail(restored.diagnostics.front().code, restored.diagnostics.front().message);
+        change.set(username, *restored.value);
+        change.set(enabled, applied.feature);
+        change.set(theme, applied.theme);
+        change.set(volume, applied.volume);
+        change.set(scale, applied.scale);
+        change.set(density, applied.density);
+    });
+    // The runtime requests the form's offset itself before this runs; accepting it needs nothing more.
+    const auto scroll = command("settings.scroll", "Scroll settings", [](ui::Change&) {});
+    std::map<std::string, ui::CommandHandle> select;
+    for (const std::string id : sections)
+        select.emplace(id, command("settings.section." + id, "Select " + id,
+                                   [&, id](ui::Change& change) { change.set(selected, id); }));
+    const SettingsCommands registered{apply, cancel, scroll, std::move(select)};
 
+    if (options.view) {
+        // The view's other names resolve to the runtime's states, summary and commands of the same name.
+        auto view = *options.view;
+        view.value("saved", saved)
+            .list("sections", ui::Value<std::vector<std::string>>(sections))
+            .bind("scrollbar_hovered", bar_hovered)
+            .bind("scrollbar_focused", bar_focused);
+        take(app.mount(view));
+    } else
         take(app.mount([&] {
             // Bound controls request generated commands that stage each change without a hand-written command:
             // state.username edits, state.enabled toggles, state.volume, state.scale and state.sidebar take the
@@ -281,1067 +282,1104 @@ int main(int argc, char** argv) {
                 registered);
         }));
 
-        std::size_t commands = 0;     // Commands run, including failed ones.
-        std::optional<Point> pointer; // The last pointer position, for the thumb's hover feedback.
-        const auto at = [&](Point position) -> std::optional<std::string> {
-            const auto target = resolve_target(app.inspection(), PointTarget{position});
-            if (!target) return std::nullopt;
-            return app.inspection().elements[target.value->index].id;
-        };
-        // Brings what the form is composed from in line with the accepted presentation. Layout can clamp the
-        // sidebar, for example in a narrower window; keeping the clamped width as the application's makes the
-        // handle's label name the width shown, and a wider window keeps it. The thumb's colors follow hover and
-        // focus, which change without a command.
-        std::vector<UiDrawList> presented; // Each frame the scripted sequence leaves accepted, once recording starts.
-        const auto settle = [&] {
-            const auto split = app.split("settings-panes");
-            const bool hovered = pointer && at(*pointer) == "settings-scrollbar-thumb";
-            const bool focused = app.focused() == "settings-scrollbar-thumb";
-            if ((split && *split != sidebar.read()) || hovered != bar_hovered.read() || focused != bar_focused.read())
-                take(app.update([&](ui::Change& change) {
-                    if (split) change.set(sidebar, *split);
-                    change.set(bar_hovered, hovered);
-                    change.set(bar_focused, focused);
-                }));
-            if (!presented.empty() && presented.back() != app.frame()) presented.push_back(app.frame());
-        };
-        auto input = [&](InputEvent event, CommandSource source = CommandSource::keyboard) {
-            require(validate(event).empty(), "Invalid normalized input");
-            std::visit(
-                [&](const auto& data) {
-                    using T = std::decay_t<decltype(data)>;
-                    if constexpr (std::is_same_v<T, PointerMove> || std::is_same_v<T, PointerDown> ||
-                                  std::is_same_v<T, PointerUp> || std::is_same_v<T, Scroll>)
-                        pointer = data.position;
-                    else if constexpr (std::is_same_v<T, PointerCancel> || std::is_same_v<T, Cancel>)
-                        pointer.reset();
-                },
-                event.data);
-            // Cancel or a plain Escape closes the theme choices through the trigger's command, unless a drag
-            // takes it first.
-            const auto* key = std::get_if<KeyDown>(&event.data);
-            const bool dismiss = std::holds_alternative<Cancel>(event.data) ||
-                                 (key && key->key == Key::escape && key->modifiers == Modifiers{} && !key->repeat);
-            if (theme_open.read() && dismiss && !app.captured())
-                commands += take(app.activate("theme-trigger", source)).executions.size();
-            else
-                commands += take(app.dispatch(event, source)).executions.size();
-            settle();
-            require(output_volume == volume.read(), "The output volume did not follow the accepted volume");
-        };
+    std::size_t commands = 0;     // Commands run, including failed ones.
+    std::optional<Point> pointer; // The last pointer position, for the thumb's hover feedback.
+    const auto at = [&](Point position) -> std::optional<std::string> {
+        const auto target = resolve_target(app.inspection(), PointTarget{position});
+        if (!target) return std::nullopt;
+        return app.inspection().elements[target.value->index].id;
+    };
+    // Brings what the form is composed from in line with the accepted presentation. Layout can clamp the
+    // sidebar, for example in a narrower window; keeping the clamped width as the application's makes the
+    // handle's label name the width shown, and a wider window keeps it. The thumb's colors follow hover and
+    // focus, which change without a command.
+    std::vector<UiDrawList> presented; // Each frame the scripted sequence leaves accepted, once recording starts.
+    const auto settle = [&] {
+        const auto split = app.split("settings-panes");
+        const bool hovered = pointer && at(*pointer) == "settings-scrollbar-thumb";
+        const bool focused = app.focused() == "settings-scrollbar-thumb";
+        if ((split && *split != sidebar.read()) || hovered != bar_hovered.read() || focused != bar_focused.read())
+            take(app.update([&](ui::Change& change) {
+                if (split) change.set(sidebar, *split);
+                change.set(bar_hovered, hovered);
+                change.set(bar_focused, focused);
+            }));
+        if (!presented.empty() && presented.back() != app.frame()) presented.push_back(app.frame());
+    };
+    auto input = [&](InputEvent event, CommandSource source = CommandSource::keyboard) {
+        require(validate(event).empty(), "Invalid normalized input");
+        std::visit(
+            [&](const auto& data) {
+                using T = std::decay_t<decltype(data)>;
+                if constexpr (std::is_same_v<T, PointerMove> || std::is_same_v<T, PointerDown> ||
+                              std::is_same_v<T, PointerUp> || std::is_same_v<T, Scroll>)
+                    pointer = data.position;
+                else if constexpr (std::is_same_v<T, PointerCancel> || std::is_same_v<T, Cancel>)
+                    pointer.reset();
+            },
+            event.data);
+        // Cancel or a plain Escape closes the theme choices through the trigger's command, unless a drag
+        // takes it first.
+        const auto* key = std::get_if<KeyDown>(&event.data);
+        const bool dismiss = std::holds_alternative<Cancel>(event.data) ||
+                             (key && key->key == Key::escape && key->modifiers == Modifiers{} && !key->repeat);
+        if (theme_open.read() && dismiss && !app.captured())
+            commands += take(app.activate("theme-trigger", source)).executions.size();
+        else
+            commands += take(app.dispatch(event, source)).executions.size();
         settle();
+        require(output_volume == volume.read(), "The output volume did not follow the accepted volume");
+    };
+    settle();
 
-        auto geometry = [&](std::string_view id) -> const GeometryObservation& {
-            const auto target = take(resolve_target(app.inspection(), AuthorIdTarget{std::string(id)}));
-            const auto& found = app.inspection().elements[target.index].geometry;
-            require(found.has_value(), "Missing geometry");
-            return *found;
-        };
-        auto focused = [&](const char* id) {
-            require(app.focused() == id, "Unexpected focus");
-            require(revealed(geometry(id)), "Navigation did not reveal the focused control");
-        };
-        auto offset = [&](const char* pane) { return app.scroll(pane)->geometry.offset; };
-        auto offsets = [&] { return std::pair{offset("categories"), offset("settings-form")}; };
-        auto handle_label = [&] { return "Resize sidebar: " + std::to_string(sidebar.read()) + " logical units"; };
+    auto geometry = [&](std::string_view id) -> const GeometryObservation& {
+        const auto target = take(resolve_target(app.inspection(), AuthorIdTarget{std::string(id)}));
+        const auto& found = app.inspection().elements[target.index].geometry;
+        require(found.has_value(), "Missing geometry");
+        return *found;
+    };
+    auto focused = [&](const char* id) {
+        require(app.focused() == id, "Unexpected focus");
+        require(revealed(geometry(id)), "Navigation did not reveal the focused control");
+    };
+    auto offset = [&](const char* pane) { return app.scroll(pane)->geometry.offset; };
+    auto offsets = [&] { return std::pair{offset("categories"), offset("settings-form")}; };
+    auto handle_label = [&] { return "Resize sidebar: " + std::to_string(sidebar.read()) + " logical units"; };
 
 #ifdef _WIN32
-        if (native) {
-            settings_native::Glyphs glyphs;
-            GlyphCache native_cache(glyphs);
-            CpuFrameCapture native_frames(&native_cache);
-            settings_native::Window window;
-            window.input = input;
-            window.capture = [&] {
-                return take(
-                    native_frames.capture({static_cast<std::size_t>(app.inspection().generation), app.viewport(), 1,
-                                           take(capture_extent(app.viewport(), 1)), &app.frame(), 0us}));
-            };
-            window.focused = [&]() -> std::optional<Rect> {
-                const auto target = app.focused();
-                if (!target || !revealed(geometry(*target))) return {};
-                return geometry(*target).border_box;
-            };
-            // The runtime routes IME sessions to the focused text field and places the candidate window at its caret.
-            window.editing = [&] { return app.editing(); };
-            window.composition = [&](settings_native::Window::ImeEvent event) {
-                using Kind = settings_native::Window::ImeKind;
-                using Step = ui::ImeStep::Kind;
-                const auto step = event.kind == Kind::start    ? Step::start
-                                  : event.kind == Kind::update ? Step::update
-                                  : event.kind == Kind::commit ? Step::commit
-                                                               : Step::cancel;
-                take(app.ime({step, std::move(event.text), event.caret}));
-                settle();
-            };
-            window.caret = [&] { return app.caret(); };
-            window.resized = [&](Size available) {
-                take(app.resize(available));
-                settle();
-            };
-            window.resize_cursor = [&](Point point) {
-                const auto handle = app.semantic("settings-panes-handle");
-                return handle && handle.value->enabled &&
-                       (app.captured() == "settings-panes" || at(point) == "settings-panes-handle");
-            };
-            auto smoke = [&](settings_native::Window& native_window) {
-                auto key = [&](WPARAM code) { native_window.message(WM_KEYDOWN, code, 1); };
-                auto seek = [&](const char* id) {
-                    for (int i = 0; i < 24; ++i) {
-                        if (app.focused() == id) {
-                            focused(id);
-                            return;
-                        }
-                        key(VK_TAB);
+    if (native) {
+        settings_native::Glyphs glyphs;
+        GlyphCache native_cache(glyphs);
+        CpuFrameCapture native_frames(&native_cache);
+        settings_native::Window window;
+        window.input = input;
+        window.capture = [&] {
+            return take(native_frames.capture({static_cast<std::size_t>(app.inspection().generation), app.viewport(), 1,
+                                               take(capture_extent(app.viewport(), 1)), &app.frame(), 0us}));
+        };
+        window.focused = [&]() -> std::optional<Rect> {
+            const auto target = app.focused();
+            if (!target || !revealed(geometry(*target))) return {};
+            return geometry(*target).border_box;
+        };
+        // The runtime routes IME sessions to the focused text field and places the candidate window at its caret.
+        window.editing = [&] { return app.editing(); };
+        window.composition = [&](settings_native::Window::ImeEvent event) {
+            using Kind = settings_native::Window::ImeKind;
+            using Step = ui::ImeStep::Kind;
+            const auto step = event.kind == Kind::start    ? Step::start
+                              : event.kind == Kind::update ? Step::update
+                              : event.kind == Kind::commit ? Step::commit
+                                                           : Step::cancel;
+            take(app.ime({step, std::move(event.text), event.caret}));
+            settle();
+        };
+        window.caret = [&] { return app.caret(); };
+        window.resized = [&](Size available) {
+            take(app.resize(available));
+            settle();
+        };
+        window.resize_cursor = [&](Point point) {
+            const auto handle = app.semantic("settings-panes-handle");
+            return handle && handle.value->enabled &&
+                   (app.captured() == "settings-panes" || at(point) == "settings-panes-handle");
+        };
+        auto smoke = [&](settings_native::Window& native_window) {
+            auto key = [&](WPARAM code) { native_window.message(WM_KEYDOWN, code, 1); };
+            auto seek = [&](const char* id) {
+                for (int i = 0; i < 24; ++i) {
+                    if (app.focused() == id) {
+                        focused(id);
+                        return;
                     }
-                    throw std::runtime_error(std::string("Native Tab cannot reach ") + id);
-                };
-                auto middle = [&](const char* id) { return native_window.physical(center(geometry(id).border_box)); };
-                auto mouse = [&](UINT type, POINT point) {
-                    native_window.message(type, type == WM_LBUTTONDOWN ? MK_LBUTTON : 0, MAKELPARAM(point.x, point.y));
-                };
-                auto click = [&](const char* id) {
-                    const auto point = middle(id);
-                    mouse(WM_LBUTTONDOWN, point);
-                    mouse(WM_LBUTTONUP, point);
-                };
-                auto wheel = [&](const char* pane, short delta) {
-                    auto point = middle(pane);
-                    ClientToScreen(native_window.handle, &point);
-                    native_window.message(WM_MOUSEWHEEL, MAKEWPARAM(0, static_cast<WORD>(delta)),
-                                          MAKELPARAM(point.x, point.y));
-                };
-                require(native_window.presentations > 0, "Native window did not present");
-                const auto glyph = take(native_cache.get({{}, 'A', 16 * 64}));
-                require(
-                    std::any_of(glyph->coverage.begin(), glyph->coverage.end(), [](auto value) { return value != 0; }),
+                    key(VK_TAB);
+                }
+                throw std::runtime_error(std::string("Native Tab cannot reach ") + id);
+            };
+            auto middle = [&](const char* id) { return native_window.physical(center(geometry(id).border_box)); };
+            auto mouse = [&](UINT type, POINT point) {
+                native_window.message(type, type == WM_LBUTTONDOWN ? MK_LBUTTON : 0, MAKELPARAM(point.x, point.y));
+            };
+            auto click = [&](const char* id) {
+                const auto point = middle(id);
+                mouse(WM_LBUTTONDOWN, point);
+                mouse(WM_LBUTTONUP, point);
+            };
+            auto wheel = [&](const char* pane, short delta) {
+                auto point = middle(pane);
+                ClientToScreen(native_window.handle, &point);
+                native_window.message(WM_MOUSEWHEEL, MAKEWPARAM(0, static_cast<WORD>(delta)),
+                                      MAKELPARAM(point.x, point.y));
+            };
+            require(native_window.presentations > 0, "Native window did not present");
+            const auto glyph = take(native_cache.get({{}, 'A', 16 * 64}));
+            require(std::any_of(glyph->coverage.begin(), glyph->coverage.end(), [](auto value) { return value != 0; }),
                     "Native glyph coverage is empty");
-                seek("username");
-                const auto before_click = username.read();
-                click("username");
-                key(VK_RETURN);
-                require(username.read() == before_click && window.editing(),
-                        "A TextInput click or Enter changed the username");
-                for (const wchar_t unit : std::wstring_view(L" 本\U0001f600")) native_window.message(WM_CHAR, unit);
-                require(username.read().text == "Ada 本😀", "Native UTF-16 text mapping differs");
-                // Injected IME session: the window reads strings from these services instead of an IME.
-                std::wstring preedit, result;
-                LONG cursor = 0;
-                std::vector<DWORD> notifications;
-                native_window.ime_string = [&](DWORD kind) -> std::optional<std::wstring> {
-                    return kind == GCS_RESULTSTR ? result : preedit;
-                };
-                native_window.ime_cursor = [&] { return cursor; };
-                native_window.ime_notify = [&](DWORD action) { notifications.push_back(action); };
-                auto compose = [&](std::wstring text, LONG at) {
-                    preedit = std::move(text);
-                    cursor = at;
-                    native_window.message(WM_IME_COMPOSITION, 0, GCS_COMPSTR | GCS_CURSORPOS);
-                };
-                require(native_window.ime_attached(), "The focused username did not attach the IME");
-                native_window.message(WM_IME_STARTCOMPOSITION);
-                compose(L"にほん", 3);
-                require(app.composing() == "username" && username.read().text == "Ada 本😀" &&
-                            username.read().composition->preedit == "にほん" &&
-                            take(app.semantic("username")).value == "Ada 本😀にほん",
-                        "Native composition did not present its preedit through the runtime");
-                const auto placed = native_window.physical(app.caret()->origin);
-                require(native_window.ime_area && native_window.ime_area->left == placed.x &&
-                            native_window.ime_area->top == placed.y,
-                        "Native candidate placement did not follow the preedit caret");
-                result = L"日本";
-                native_window.message(WM_IME_COMPOSITION, 0, GCS_RESULTSTR);
-                native_window.message(WM_IME_ENDCOMPOSITION);
-                require(!app.composing() && username.read().text == "Ada 本😀日本" && !username.read().composition,
-                        "Native result did not commit once");
-                native_window.message(WM_IME_STARTCOMPOSITION);
-                compose(L"か", 1);
-                native_window.message(WM_IME_ENDCOMPOSITION);
-                require(!app.composing() && username.read().text == "Ada 本😀日本",
-                        "Ending without a result kept the preedit");
-                // A press on a category moves focus, and the runtime cancels the preedit the IME did not complete.
-                native_window.message(WM_IME_STARTCOMPOSITION);
-                compose(L"か", 1);
-                // The first category a press reaches in the scrolled sidebar.
-                const auto category = std::find_if(sections.begin(), sections.end(), [&](const std::string& id) {
-                    return app.press_target(center(geometry("section-" + id).border_box)) == "section-" + id;
-                });
-                require(category != sections.end(), "No category takes a press");
-                click(("section-" + *category).c_str());
-                require(notifications.back() == CPS_CANCEL && !app.composing() && !username.read().composition &&
-                            username.read().text == "Ada 本😀日本" && !window.editing() &&
-                            !native_window.ime_attached(),
-                        "Moving focus did not cancel the composition and detach the IME");
-                seek("section-account");
-                key(VK_RETURN);
-                seek("username");
-                require(native_window.ime_attached(), "Returning to the username did not reattach the IME");
-                native_window.ime_string = {};
-                native_window.ime_cursor = {};
-                native_window.ime_notify = {};
-                const auto edited = username.read();
-                seek("section-feature");
-                key(VK_RETURN);
-                seek("toggle");
-                click("toggle");
-                require(enabled.read() && username.read() == edited && saves.empty(),
-                        "Native category/toggle lost the draft");
-                seek("theme-trigger");
-                key(VK_SPACE);
-                native_window.message(WM_KEYDOWN, VK_ESCAPE, 1 | (LPARAM{1} << 30));
-                require(theme_open.read(), "Repeated Escape dismissed native choices");
-                key(VK_ESCAPE);
-                require(!theme_open.read() && theme.read() == "system", "Native Escape edited the preference");
-                key(VK_SPACE);
-                seek("theme-option-dark");
-                key(VK_RETURN);
-                require(theme.read() == "dark" && !theme_open.read(), "Native Dropdown did not select Dark");
-                seek("volume");
-                key(VK_END);
-                key(VK_LEFT);
-                require(volume.read() == 95 && username.read() == edited, "Native slider keyboard mapping differs");
-                auto track = [&](float fraction) {
-                    const auto& rect = geometry("volume-track").border_box;
-                    return native_window.physical(
-                        {rect.origin.x + 4 + fraction * (rect.size.width - 8), rect.origin.y + rect.size.height / 2});
-                };
-                mouse(WM_LBUTTONDOWN, track(.25f));
-                require(GetCapture() == native_window.handle && app.captured() == "volume",
-                        "Native slider did not capture the mouse");
-                mouse(WM_MOUSEMOVE, track(2));
-                require(volume.read() == 100, "Native outside-track drag did not clamp");
-                mouse(WM_LBUTTONUP, track(.75f));
-                require(volume.read() == 75 && GetCapture() != native_window.handle && !app.captured(),
-                        "Native release/capture mapping differs");
-                mouse(WM_LBUTTONDOWN, track(.5f));
-                ReleaseCapture();
-                const auto cancelled_volume = volume.read();
-                mouse(WM_LBUTTONUP, track(1));
-                require(volume.read() == cancelled_volume, "Capture loss executed a deferred slider edit");
-                mouse(WM_LBUTTONDOWN, track(.75f));
-                mouse(WM_LBUTTONUP, track(.75f));
-                seek("settings-panes-handle");
-                const auto split_draft = std::tuple{username.read(), draft(), saves, selected.read(), offsets()};
-                key(VK_HOME);
-                key(VK_RIGHT);
-                require(sidebar.read() == 104, "Native SplitPane keyboard adjustment differs");
-                auto split_point = middle("settings-panes-handle");
-                require(window.resize_cursor(geometry("settings-panes-handle").border_box.origin),
-                        "Native SplitPane did not expose a resize cursor");
-                mouse(WM_LBUTTONDOWN, split_point);
-                require(GetCapture() == native_window.handle && app.captured() == "settings-panes",
-                        "Native SplitPane did not capture");
-                split_point.x += static_cast<LONG>(std::lround(40.f * GetDpiForWindow(native_window.handle) / 96));
-                mouse(WM_MOUSEMOVE, split_point);
-                require(std::abs(sidebar.read() - 144) < 1 && app.captured() == "settings-panes",
-                        "Native SplitPane drag lost logical coordinates or capture on replacement");
-                ReleaseCapture();
-                const auto cancelled_split = sidebar.read();
-                split_point.x += 80;
-                mouse(WM_LBUTTONUP, split_point);
-                require(sidebar.read() == cancelled_split && !app.captured() &&
-                            split_draft == std::tuple{username.read(), draft(), saves, selected.read(), offsets()},
-                        "Native SplitPane cancellation changed pending edits, scroll or saves");
-                seek("apply");
-                const auto apply_point = middle("apply");
-                mouse(WM_LBUTTONDOWN, apply_point);
-                native_window.message(WM_CANCELMODE);
-                mouse(WM_LBUTTONUP, apply_point);
-                require(saves.empty(), "Cancelled native press executed Apply");
-                key(VK_RETURN);
-                const auto saved_draft = draft();
-                require(saves == std::vector<SettingsData>{saved_draft} && saved_draft.volume == 75,
-                        "Native Apply did not save exactly once");
-                // Repeated activation must not append another save.
-                native_window.message(WM_KEYDOWN, VK_RETURN, 1 | (LPARAM{1} << 30));
-                require(saves.size() == 1, "Native activation auto-repeat saved twice");
-                seek("section-account");
-                key(VK_RETURN);
-                seek("username");
-                native_window.message(WM_CHAR, '!');
-                seek("volume");
-                key(VK_HOME);
-                seek("cancel");
-                key(VK_RETURN);
-                require(draft() == saved_draft && selected.read() == "account" && saves.size() == 1,
-                        "Native Cancel lost applied values, category or saves");
-                wheel("categories", -WHEEL_DELTA * 10);
-                click("section-about");
-                require(selected.read() == "about" && draft() == saved_draft,
-                        "Native wheel/pointer did not reach About");
-                wheel("settings-form", -WHEEL_DELTA * 10);
-                require(offset("settings-form").y > 0, "Native wheel did not scroll the form");
-                // Client size and DPI define the logical viewport, not a scaled fixed canvas.
-                SetWindowPos(native_window.handle, nullptr, 0, 0, 1000, 620,
-                             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-                RECT dpi_rect{};
-                GetWindowRect(native_window.handle, &dpi_rect);
-                dpi_rect.right += 40;
-                native_window.message(WM_DPICHANGED, MAKEWPARAM(144, 144), reinterpret_cast<LPARAM>(&dpi_rect));
-                RECT actual_rect{};
-                GetWindowRect(native_window.handle, &actual_rect);
-                require(actual_rect.right == dpi_rect.right && draft() == saved_draft,
-                        "Native DPI resize lost bounds or draft");
-                wheel("categories", WHEEL_DELTA * 10);
-                click("section-account");
-                require(selected.read() == "account" && draft() == saved_draft,
-                        "Resized pointer coordinates differ from presentation");
-                seek("username");
-                wheel("settings-form", -WHEEL_DELTA * 10);
-                const auto user_scroll = offset("settings-form");
-                require(!revealed(geometry("username")), "Native scroll-away fixture did not hide focus");
-                SetWindowPos(native_window.handle, nullptr, 0, 0, 1100, 620,
-                             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-                require(offset("settings-form") == user_scroll,
-                        "Native resize revealed focus the user deliberately scrolled away from");
-                seek("settings-panes-handle");
-                key(VK_END);
-                const auto large_split = sidebar.read();
-                mouse(WM_LBUTTONDOWN, middle("settings-panes-handle"));
-                SetWindowPos(native_window.handle, nullptr, 0, 0, 440, 420, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-                require(
-                    !app.captured() && sidebar.read() < large_split && app.split("settings-panes") == sidebar.read() &&
+            seek("username");
+            const auto before_click = username.read();
+            click("username");
+            key(VK_RETURN);
+            require(username.read() == before_click && window.editing(),
+                    "A TextInput click or Enter changed the username");
+            for (const wchar_t unit : std::wstring_view(L" 本\U0001f600")) native_window.message(WM_CHAR, unit);
+            require(username.read().text == "Ada 本😀", "Native UTF-16 text mapping differs");
+            // Injected IME session: the window reads strings from these services instead of an IME.
+            std::wstring preedit, result;
+            LONG cursor = 0;
+            std::vector<DWORD> notifications;
+            native_window.ime_string = [&](DWORD kind) -> std::optional<std::wstring> {
+                return kind == GCS_RESULTSTR ? result : preedit;
+            };
+            native_window.ime_cursor = [&] { return cursor; };
+            native_window.ime_notify = [&](DWORD action) { notifications.push_back(action); };
+            auto compose = [&](std::wstring text, LONG at) {
+                preedit = std::move(text);
+                cursor = at;
+                native_window.message(WM_IME_COMPOSITION, 0, GCS_COMPSTR | GCS_CURSORPOS);
+            };
+            require(native_window.ime_attached(), "The focused username did not attach the IME");
+            native_window.message(WM_IME_STARTCOMPOSITION);
+            compose(L"にほん", 3);
+            require(app.composing() == "username" && username.read().text == "Ada 本😀" &&
+                        username.read().composition->preedit == "にほん" &&
+                        take(app.semantic("username")).value == "Ada 本😀にほん",
+                    "Native composition did not present its preedit through the runtime");
+            const auto placed = native_window.physical(app.caret()->origin);
+            require(native_window.ime_area && native_window.ime_area->left == placed.x &&
+                        native_window.ime_area->top == placed.y,
+                    "Native candidate placement did not follow the preedit caret");
+            result = L"日本";
+            native_window.message(WM_IME_COMPOSITION, 0, GCS_RESULTSTR);
+            native_window.message(WM_IME_ENDCOMPOSITION);
+            require(!app.composing() && username.read().text == "Ada 本😀日本" && !username.read().composition,
+                    "Native result did not commit once");
+            native_window.message(WM_IME_STARTCOMPOSITION);
+            compose(L"か", 1);
+            native_window.message(WM_IME_ENDCOMPOSITION);
+            require(!app.composing() && username.read().text == "Ada 本😀日本",
+                    "Ending without a result kept the preedit");
+            // A press on a category moves focus, and the runtime cancels the preedit the IME did not complete.
+            native_window.message(WM_IME_STARTCOMPOSITION);
+            compose(L"か", 1);
+            // The first category a press reaches in the scrolled sidebar.
+            const auto category = std::find_if(sections.begin(), sections.end(), [&](const std::string& id) {
+                return app.press_target(center(geometry("section-" + id).border_box)) == "section-" + id;
+            });
+            require(category != sections.end(), "No category takes a press");
+            click(("section-" + *category).c_str());
+            require(notifications.back() == CPS_CANCEL && !app.composing() && !username.read().composition &&
+                        username.read().text == "Ada 本😀日本" && !window.editing() && !native_window.ime_attached(),
+                    "Moving focus did not cancel the composition and detach the IME");
+            seek("section-account");
+            key(VK_RETURN);
+            seek("username");
+            require(native_window.ime_attached(), "Returning to the username did not reattach the IME");
+            native_window.ime_string = {};
+            native_window.ime_cursor = {};
+            native_window.ime_notify = {};
+            const auto edited = username.read();
+            seek("section-feature");
+            key(VK_RETURN);
+            seek("toggle");
+            click("toggle");
+            require(enabled.read() && username.read() == edited && saves.empty(),
+                    "Native category/toggle lost the draft");
+            seek("theme-trigger");
+            key(VK_SPACE);
+            native_window.message(WM_KEYDOWN, VK_ESCAPE, 1 | (LPARAM{1} << 30));
+            require(theme_open.read(), "Repeated Escape dismissed native choices");
+            key(VK_ESCAPE);
+            require(!theme_open.read() && theme.read() == "system", "Native Escape edited the preference");
+            key(VK_SPACE);
+            seek("theme-option-dark");
+            key(VK_RETURN);
+            require(theme.read() == "dark" && !theme_open.read(), "Native Dropdown did not select Dark");
+            seek("volume");
+            key(VK_END);
+            key(VK_LEFT);
+            require(volume.read() == 95 && username.read() == edited, "Native slider keyboard mapping differs");
+            auto track = [&](float fraction) {
+                const auto& rect = geometry("volume-track").border_box;
+                return native_window.physical(
+                    {rect.origin.x + 4 + fraction * (rect.size.width - 8), rect.origin.y + rect.size.height / 2});
+            };
+            mouse(WM_LBUTTONDOWN, track(.25f));
+            require(GetCapture() == native_window.handle && app.captured() == "volume",
+                    "Native slider did not capture the mouse");
+            mouse(WM_MOUSEMOVE, track(2));
+            require(volume.read() == 100, "Native outside-track drag did not clamp");
+            mouse(WM_LBUTTONUP, track(.75f));
+            require(volume.read() == 75 && GetCapture() != native_window.handle && !app.captured(),
+                    "Native release/capture mapping differs");
+            mouse(WM_LBUTTONDOWN, track(.5f));
+            ReleaseCapture();
+            const auto cancelled_volume = volume.read();
+            mouse(WM_LBUTTONUP, track(1));
+            require(volume.read() == cancelled_volume, "Capture loss executed a deferred slider edit");
+            mouse(WM_LBUTTONDOWN, track(.75f));
+            mouse(WM_LBUTTONUP, track(.75f));
+            seek("settings-panes-handle");
+            const auto split_draft = std::tuple{username.read(), draft(), saves, selected.read(), offsets()};
+            key(VK_HOME);
+            key(VK_RIGHT);
+            require(sidebar.read() == 104, "Native SplitPane keyboard adjustment differs");
+            auto split_point = middle("settings-panes-handle");
+            require(window.resize_cursor(geometry("settings-panes-handle").border_box.origin),
+                    "Native SplitPane did not expose a resize cursor");
+            mouse(WM_LBUTTONDOWN, split_point);
+            require(GetCapture() == native_window.handle && app.captured() == "settings-panes",
+                    "Native SplitPane did not capture");
+            split_point.x += static_cast<LONG>(std::lround(40.f * GetDpiForWindow(native_window.handle) / 96));
+            mouse(WM_MOUSEMOVE, split_point);
+            require(std::abs(sidebar.read() - 144) < 1 && app.captured() == "settings-panes",
+                    "Native SplitPane drag lost logical coordinates or capture on replacement");
+            ReleaseCapture();
+            const auto cancelled_split = sidebar.read();
+            split_point.x += 80;
+            mouse(WM_LBUTTONUP, split_point);
+            require(sidebar.read() == cancelled_split && !app.captured() &&
+                        split_draft == std::tuple{username.read(), draft(), saves, selected.read(), offsets()},
+                    "Native SplitPane cancellation changed pending edits, scroll or saves");
+            seek("apply");
+            const auto apply_point = middle("apply");
+            mouse(WM_LBUTTONDOWN, apply_point);
+            native_window.message(WM_CANCELMODE);
+            mouse(WM_LBUTTONUP, apply_point);
+            require(saves.empty(), "Cancelled native press executed Apply");
+            key(VK_RETURN);
+            const auto saved_draft = draft();
+            require(saves == std::vector<SettingsData>{saved_draft} && saved_draft.volume == 75,
+                    "Native Apply did not save exactly once");
+            // Repeated activation must not append another save.
+            native_window.message(WM_KEYDOWN, VK_RETURN, 1 | (LPARAM{1} << 30));
+            require(saves.size() == 1, "Native activation auto-repeat saved twice");
+            seek("section-account");
+            key(VK_RETURN);
+            seek("username");
+            native_window.message(WM_CHAR, '!');
+            seek("volume");
+            key(VK_HOME);
+            seek("cancel");
+            key(VK_RETURN);
+            require(draft() == saved_draft && selected.read() == "account" && saves.size() == 1,
+                    "Native Cancel lost applied values, category or saves");
+            wheel("categories", -WHEEL_DELTA * 10);
+            click("section-about");
+            require(selected.read() == "about" && draft() == saved_draft, "Native wheel/pointer did not reach About");
+            wheel("settings-form", -WHEEL_DELTA * 10);
+            require(offset("settings-form").y > 0, "Native wheel did not scroll the form");
+            // Client size and DPI define the logical viewport, not a scaled fixed canvas.
+            SetWindowPos(native_window.handle, nullptr, 0, 0, 1000, 620, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            RECT dpi_rect{};
+            GetWindowRect(native_window.handle, &dpi_rect);
+            dpi_rect.right += 40;
+            native_window.message(WM_DPICHANGED, MAKEWPARAM(144, 144), reinterpret_cast<LPARAM>(&dpi_rect));
+            RECT actual_rect{};
+            GetWindowRect(native_window.handle, &actual_rect);
+            require(actual_rect.right == dpi_rect.right && draft() == saved_draft,
+                    "Native DPI resize lost bounds or draft");
+            wheel("categories", WHEEL_DELTA * 10);
+            click("section-account");
+            require(selected.read() == "account" && draft() == saved_draft,
+                    "Resized pointer coordinates differ from presentation");
+            seek("username");
+            wheel("settings-form", -WHEEL_DELTA * 10);
+            const auto user_scroll = offset("settings-form");
+            require(!revealed(geometry("username")), "Native scroll-away fixture did not hide focus");
+            SetWindowPos(native_window.handle, nullptr, 0, 0, 1100, 620, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            require(offset("settings-form") == user_scroll,
+                    "Native resize revealed focus the user deliberately scrolled away from");
+            seek("settings-panes-handle");
+            key(VK_END);
+            const auto large_split = sidebar.read();
+            mouse(WM_LBUTTONDOWN, middle("settings-panes-handle"));
+            SetWindowPos(native_window.handle, nullptr, 0, 0, 440, 420, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            require(!app.captured() && sidebar.read() < large_split && app.split("settings-panes") == sidebar.read() &&
                         take(app.semantic("settings-panes-handle")).name == handle_label() && draft() == saved_draft,
                     "Native resize did not cancel and clamp the SplitPane");
-                const auto clamped_split = sidebar.read();
-                SetWindowPos(native_window.handle, nullptr, 0, 0, 1000, 620,
-                             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-                require(sidebar.read() == clamped_split && app.split("settings-panes") == clamped_split &&
-                            saves.size() == 1,
-                        "Native viewport growth restored an obsolete split or saved state");
-                seek("username");
-                native_window.message(WM_CHAR, 0xd83d);
-                native_window.message(WM_KILLFOCUS);
-                native_window.message(WM_CHAR, 0xde00);
-                require(draft() == saved_draft, "Focus loss retained an incomplete surrogate pair");
-                require(native_window.presentations > 10, "Native updates were not presented");
-                std::cout
-                    << "Native Settings smoke passed: window, text, IME, focus, scroll, Dropdown, Slider, SplitPane, Apply/Cancel and capture loss; "
-                    << native_window.presentations << " presentations\n";
-            };
-            if (std::string_view(argv[1]) == "--native-smoke") return window.run(smoke);
-            return window.run();
-        }
+            const auto clamped_split = sidebar.read();
+            SetWindowPos(native_window.handle, nullptr, 0, 0, 1000, 620, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            require(sidebar.read() == clamped_split && app.split("settings-panes") == clamped_split &&
+                        saves.size() == 1,
+                    "Native viewport growth restored an obsolete split or saved state");
+            seek("username");
+            native_window.message(WM_CHAR, 0xd83d);
+            native_window.message(WM_KILLFOCUS);
+            native_window.message(WM_CHAR, 0xde00);
+            require(draft() == saved_draft, "Focus loss retained an incomplete surrogate pair");
+            require(native_window.presentations > 10, "Native updates were not presented");
+            out << "Native Settings smoke passed: window, text, IME, focus, scroll, Dropdown, Slider, SplitPane, Apply/Cancel and capture loss; "
+                << native_window.presentations << " presentations\n";
+        };
+        if (options.native == "--native-smoke") return window.run(smoke);
+        return window.run();
+    }
 #endif
-        // The runtime records the scripted sequence as it runs; playback must reach every frame it accepts.
-        require(app.record().empty(), "Recording did not start");
-        presented = {app.frame()};
-        SyntheticGlyphs raster;
-        GlyphCache cache(raster);
-        CpuFrameCapture frames(&cache);
-        const auto extent = take(capture_extent(viewport, 1));
-        auto capture = [&] { return take(frames.capture({0, viewport, 1, extent, &app.frame(), 0us})); };
-        auto name = [&](std::string_view id) { return take(app.semantic(id)).name; };
-        // The presented selection Text, the TextInput's third generated child.
-        auto selection = [&](std::string_view id) {
-            const auto& elements = app.inspection().elements;
-            const auto& parts =
-                elements[take(resolve_target(app.inspection(), AuthorIdTarget{std::string(id)})).index].children;
-            require(parts.size() == 3, "TextInput parts differ");
-            for (const auto& property : elements[parts[2]].properties)
-                if (property.name == "text" && property.value) return std::get<std::string>(*property.value);
-            throw std::runtime_error("TextInput selection has no text");
+    // The runtime records the scripted sequence as it runs; playback must reach every frame it accepts.
+    require(app.record().empty(), "Recording did not start");
+    presented = {app.frame()};
+    SyntheticGlyphs raster;
+    GlyphCache cache(raster);
+    CpuFrameCapture frames(&cache);
+    const auto extent = take(capture_extent(viewport, 1));
+    auto capture = [&] { return take(frames.capture({0, viewport, 1, extent, &app.frame(), 0us})); };
+    auto name = [&](std::string_view id) { return take(app.semantic(id)).name; };
+    // The presented selection Text, the TextInput's third generated child.
+    auto selection = [&](std::string_view id) {
+        const auto& elements = app.inspection().elements;
+        const auto& parts =
+            elements[take(resolve_target(app.inspection(), AuthorIdTarget{std::string(id)})).index].children;
+        require(parts.size() == 3, "TextInput parts differ");
+        for (const auto& property : elements[parts[2]].properties)
+            if (property.name == "text" && property.value) return std::get<std::string>(*property.value);
+        throw std::runtime_error("TextInput selection has no text");
+    };
+    auto present = [&](std::string_view id) {
+        return resolve_target(app.inspection(), AuthorIdTarget{std::string(id)}).value.has_value();
+    };
+    auto observe = [&] {
+        require(name("volume") == "Volume: " + std::to_string(volume.read()) &&
+                    name("scale") == "Scale: " + ui::format_number(scale.read()),
+                "Slider value differs");
+        require(name("selected-section") == "Section " + selected.read(), "Section name differs");
+        for (const auto& id : sections)
+            require(name("section-" + id) == (selected.read() == id ? "* " : "") + id, "Selected marker differs");
+        require(present("username") == (selected.read() == "account") &&
+                    present("toggle") == (selected.read() == "feature") &&
+                    present("about") == (selected.read() == "about") &&
+                    present("section-help") == (selected.read() == "about" && about_tab.read() == "help") &&
+                    present("section-version") == (selected.read() == "about" && about_tab.read() == "version"),
+                "Conditional branch differs");
+        require(name("summary") ==
+                    "User " + username.read().text + (enabled.read() ? "; feature enabled" : "; feature disabled"),
+                "Summary differs");
+        if (selected.read() == "account")
+            require(name("username") == "Username" && take(app.semantic("username")).value == username.read().text &&
+                        selection("username") == "Selection " + std::to_string(username.read().anchor) + ":" +
+                                                     std::to_string(username.read().caret),
+                    "Edit observation differs");
+        if (selected.read() == "feature")
+            require(name("toggle") == "Enable feature" && take(app.semantic("toggle")).selected == enabled.read(),
+                    "Checkbox differs");
+        if (selected.read() == "about")
+            require(take(app.semantic("about-tab-" + about_tab.read())).selected == true &&
+                        name(about_tab.read() == "help" ? "section-help" : "section-version") ==
+                            (about_tab.read() == "help" ? "Apply saves the whole draft." : "Settings starter 1.0"),
+                    "About tabs differ");
+        require(name("save-result") == saved.read(), "Saved observation differs");
+        require(name("theme-trigger") == "Theme: " +
+                                             std::string(theme.read() == "system"  ? "System"
+                                                         : theme.read() == "light" ? "Light"
+                                                                                   : "Dark") +
+                                             (theme_open.read() ? " [-]" : " [+]"),
+                "Dropdown observation differs");
+        require(present("theme-option-system") == theme_open.read(), "Collapsed Dropdown retained options");
+        const auto& chosen = *std::find_if(densities.begin(), densities.end(),
+                                           [&](const auto& option) { return option.key == density.read(); });
+        require(name("density") == "Density" && take(app.semantic("density")).value == chosen.label &&
+                    take(app.semantic("density")).expanded == density_open.read() &&
+                    (!density_open.read() || take(app.semantic("density-option-" + density.read())).selected),
+                "ComboBox observation differs");
+        require(name("settings-panes-handle") == handle_label() && app.split("settings-panes") == sidebar.read(),
+                "The handle does not name the presented sidebar width");
+        // Offscreen content retains geometry; focus must be revealed in its pane.
+        const auto& elements = app.inspection().elements;
+        // A display-none part, such as a closed list, has no geometry, and neither does anything under it.
+        const auto hidden = [&](const InspectionElement& element) {
+            for (const auto* at = &element;; at = &elements[at->parent]) {
+                if (at->style.display == Display::none) return true;
+                if (at->parent == no_inspection_parent) return false;
+            }
         };
-        auto present = [&](std::string_view id) {
-            return resolve_target(app.inspection(), AuthorIdTarget{std::string(id)}).value.has_value();
-        };
-        auto observe = [&] {
-            require(name("volume") == "Volume: " + std::to_string(volume.read()) &&
-                        name("scale") == "Scale: " + ui::format_number(scale.read()),
-                    "Slider value differs");
-            require(name("selected-section") == "Section " + selected.read(), "Section name differs");
-            for (const auto& id : sections)
-                require(name("section-" + id) == (selected.read() == id ? "* " : "") + id, "Selected marker differs");
-            require(present("username") == (selected.read() == "account") &&
-                        present("toggle") == (selected.read() == "feature") &&
-                        present("about") == (selected.read() == "about") &&
-                        present("section-help") == (selected.read() == "about" && about_tab.read() == "help") &&
-                        present("section-version") == (selected.read() == "about" && about_tab.read() == "version"),
-                    "Conditional branch differs");
-            require(name("summary") ==
-                        "User " + username.read().text + (enabled.read() ? "; feature enabled" : "; feature disabled"),
-                    "Summary differs");
-            if (selected.read() == "account")
-                require(name("username") == "Username" &&
-                            take(app.semantic("username")).value == username.read().text &&
-                            selection("username") == "Selection " + std::to_string(username.read().anchor) + ":" +
-                                                         std::to_string(username.read().caret),
-                        "Edit observation differs");
-            if (selected.read() == "feature")
-                require(name("toggle") == "Enable feature" && take(app.semantic("toggle")).selected == enabled.read(),
-                        "Checkbox differs");
-            if (selected.read() == "about")
-                require(take(app.semantic("about-tab-" + about_tab.read())).selected == true &&
-                            name(about_tab.read() == "help" ? "section-help" : "section-version") ==
-                                (about_tab.read() == "help" ? "Apply saves the whole draft." : "Settings starter 1.0"),
-                        "About tabs differ");
-            require(name("save-result") == saved.read(), "Saved observation differs");
-            require(name("theme-trigger") == "Theme: " +
-                                                 std::string(theme.read() == "system"  ? "System"
-                                                             : theme.read() == "light" ? "Light"
-                                                                                       : "Dark") +
-                                                 (theme_open.read() ? " [-]" : " [+]"),
-                    "Dropdown observation differs");
-            require(present("theme-option-system") == theme_open.read(), "Collapsed Dropdown retained options");
-            const auto& chosen = *std::find_if(densities.begin(), densities.end(),
-                                               [&](const auto& option) { return option.key == density.read(); });
-            require(name("density") == "Density" && take(app.semantic("density")).value == chosen.label &&
-                        take(app.semantic("density")).expanded == density_open.read() &&
-                        (!density_open.read() || take(app.semantic("density-option-" + density.read())).selected),
-                    "ComboBox observation differs");
-            require(name("settings-panes-handle") == handle_label() && app.split("settings-panes") == sidebar.read(),
-                    "The handle does not name the presented sidebar width");
-            // Offscreen content retains geometry; focus must be revealed in its pane.
-            const auto& elements = app.inspection().elements;
-            // A display-none part, such as a closed list, has no geometry, and neither does anything under it.
-            const auto hidden = [&](const InspectionElement& element) {
-                for (const auto* at = &element;; at = &elements[at->parent]) {
-                    if (at->style.display == Display::none) return true;
-                    if (at->parent == no_inspection_parent) return false;
-                }
-            };
-            for (const auto& element : elements) {
-                // Hidden labels name controls without geometry of their own.
-                if (element.id == "settings-panes-handle-label" || element.id == "settings-scrollbar-label" ||
-                    element.id == "about-title" || hidden(element))
-                    continue;
-                require(element.geometry.has_value() && element.geometry->visible, "Missing visible geometry");
-                const auto& box = element.geometry->border_box;
-                require(
-                    (box.size.width > 0 || (element.id == "volume-fill" && volume.read() == volume_range.minimum) ||
+        for (const auto& element : elements) {
+            // Hidden labels name controls without geometry of their own.
+            if (element.id == "settings-panes-handle-label" || element.id == "settings-scrollbar-label" ||
+                element.id == "about-title" || hidden(element))
+                continue;
+            require(element.geometry.has_value() && element.geometry->visible, "Missing visible geometry");
+            const auto& box = element.geometry->border_box;
+            require((box.size.width > 0 || (element.id == "volume-fill" && volume.read() == volume_range.minimum) ||
                      (element.id == "scale-fill" && scale.read() == scale_range.minimum)) &&
                         (box.size.height > 0 || (element.id == "settings-scrollbar-before" && box.size.height == 0)),
                     "Empty element geometry");
+        }
+        if (const auto target = app.focused()) require(revealed(geometry(*target)), "Focused control is clipped");
+        const auto image = capture();
+        require(capture() == image, "Repeated CPU capture differs");
+        out << name("selected-section") << '\n' << name("summary") << '\n' << name("save-result") << '\n';
+        return image;
+    };
+    std::int64_t tick = 0;
+    auto send = [&](auto event, CommandSource source = CommandSource::keyboard) {
+        input({std::chrono::microseconds{++tick}, std::move(event)}, source);
+    };
+    auto observations = [&] {
+        return std::tuple{selected.read(), username.read(), draft(),          applied,     saves,
+                          saved.read(),    commands,        app.inspection(), app.frame(), app.focused()};
+    };
+    auto ignore_editing = [&] {
+        const auto before = observations();
+        send(kumihimo::TextInput{"ignored"});
+        for (const auto key : {Key::left, Key::right, Key::home, Key::end, Key::backspace, Key::delete_key})
+            send(KeyDown{key});
+        send(KeyDown{Key::a, {.control = true}});
+        require(observations() == before, "Absent username consumed editing input");
+    };
+    auto seek = [&](const char* id) {
+        for (int i = 0; i < 16; ++i) {
+            require(present(id), "Missing navigation target");
+            if (app.focused() == id) {
+                focused(id);
+                return;
             }
-            if (const auto target = app.focused()) require(revealed(geometry(*target)), "Focused control is clipped");
-            const auto image = capture();
-            require(capture() == image, "Repeated CPU capture differs");
-            std::cout << name("selected-section") << '\n' << name("summary") << '\n' << name("save-result") << '\n';
-            return image;
-        };
-        std::int64_t tick = 0;
-        auto send = [&](auto event, CommandSource source = CommandSource::keyboard) {
-            input({std::chrono::microseconds{++tick}, std::move(event)}, source);
-        };
-        auto observations = [&] {
-            return std::tuple{selected.read(), username.read(), draft(),          applied,     saves,
-                              saved.read(),    commands,        app.inspection(), app.frame(), app.focused()};
-        };
-        auto ignore_editing = [&] {
-            const auto before = observations();
-            send(kumihimo::TextInput{"ignored"});
-            for (const auto key : {Key::left, Key::right, Key::home, Key::end, Key::backspace, Key::delete_key})
-                send(KeyDown{key});
-            send(KeyDown{Key::a, {.control = true}});
-            require(observations() == before, "Absent username consumed editing input");
-        };
-        auto seek = [&](const char* id) {
-            for (int i = 0; i < 16; ++i) {
-                require(present(id), "Missing navigation target");
-                if (app.focused() == id) {
-                    focused(id);
-                    return;
-                }
-                send(FocusNext{});
-            }
-            require(false, "Control unreachable by keyboard");
-        };
-        // Before the first Apply, Cancel restores initial values even with Account absent.
-        const auto initial_edit = username.read();
-        for (const auto* id :
-             {"section-account", "section-feature", "section-about", "settings-panes-handle", "username"}) {
             send(FocusNext{});
-            focused(id);
         }
-        send(kumihimo::TextInput{"discard日😀"});
-        send(FocusPrevious{});
-        send(FocusPrevious{});
-        send(FocusPrevious{});
-        focused("section-feature");
-        send(Activate{});
+        require(false, "Control unreachable by keyboard");
+    };
+    // Before the first Apply, Cancel restores initial values even with Account absent.
+    const auto initial_edit = username.read();
+    for (const auto* id :
+         {"section-account", "section-feature", "section-about", "settings-panes-handle", "username"}) {
         send(FocusNext{});
+        focused(id);
+    }
+    send(kumihimo::TextInput{"discard日😀"});
+    send(FocusPrevious{});
+    send(FocusPrevious{});
+    send(FocusPrevious{});
+    focused("section-feature");
+    send(Activate{});
+    send(FocusNext{});
+    send(FocusNext{});
+    send(FocusNext{});
+    focused("toggle");
+    send(Activate{});
+    require(draft() != applied && enabled.read(), "Initial pending edits missing");
+    (void)observe();
+    const auto before_initial_cancel = username.read();
+    send(FocusNext{});
+    focused("theme-trigger");
+    send(FocusNext{});
+    focused("apply");
+    send(FocusNext{});
+    focused("cancel");
+    send(Activate{});
+    focused("cancel");
+    require(selected.read() == "feature" && draft() == SettingsData{"Ada", false} && applied == draft() &&
+                saves.empty() && saved.read() == "Not saved" && username.read().owner == initial_edit.owner &&
+                username.read().text == "Ada" && username.read().revision == before_initial_cancel.revision + 2 &&
+                username.read().anchor == 3 && username.read().caret == 3 && commands == 4,
+            "Initial Cancel changed selection, saved values or edit lifetime");
+    (void)observe();
+    seek("section-account");
+    send(Activate{});
+    focused("section-account");
+    const auto command_start = commands;
+    const auto edit_start = username.read().revision;
+    const auto initial = observe();
+    options.frame_observer("settings-initial", app.viewport(), app.frame());
+    const auto unfocused = observations();
+    send(KeyDown{Key::a, {.control = true}});
+    require(observations() == unfocused, "Select All outside the username changed observations");
+    for (const auto* id : {"section-feature", "section-about", "settings-panes-handle", "username"}) {
         send(FocusNext{});
-        send(FocusNext{});
-        focused("toggle");
-        send(Activate{});
-        require(draft() != applied && enabled.read(), "Initial pending edits missing");
-        (void)observe();
-        const auto before_initial_cancel = username.read();
-        send(FocusNext{});
-        focused("theme-trigger");
-        send(FocusNext{});
-        focused("apply");
-        send(FocusNext{});
-        focused("cancel");
-        send(Activate{});
-        focused("cancel");
-        require(selected.read() == "feature" && draft() == SettingsData{"Ada", false} && applied == draft() &&
-                    saves.empty() && saved.read() == "Not saved" && username.read().owner == initial_edit.owner &&
-                    username.read().text == "Ada" && username.read().revision == before_initial_cancel.revision + 2 &&
-                    username.read().anchor == 3 && username.read().caret == 3 && commands == 4,
-                "Initial Cancel changed selection, saved values or edit lifetime");
-        (void)observe();
-        seek("section-account");
-        send(Activate{});
-        focused("section-account");
-        const auto command_start = commands;
-        const auto edit_start = username.read().revision;
-        const auto initial = observe();
-        frame_observer("settings-initial", app.viewport(), app.frame());
-        const auto unfocused = observations();
-        send(KeyDown{Key::a, {.control = true}});
-        require(observations() == unfocused, "Select All outside the username changed observations");
-        for (const auto* id : {"section-feature", "section-about", "settings-panes-handle", "username"}) {
-            send(FocusNext{});
-            focused(id);
-        }
-        send(kumihimo::TextInput{"本"});
-        focused("username");
-        require(username.read().text == "Ada本" && username.read().anchor == 6 && username.read().caret == 6 &&
-                    username.read().revision == edit_start + 1 && saves.empty(),
-                "First edit differs or saved prematurely");
-        const auto retained_edit = username.read();
-        const auto edited_account = observe();
-        require(edited_account != initial, "Editing did not change pixels");
-        send(FocusPrevious{});
-        focused("settings-panes-handle");
-        send(FocusPrevious{});
-        focused("section-about");
-        send(FocusPrevious{});
-        focused("section-feature");
-        send(Activate{});
-        focused("section-feature");
-        require(selected.read() == "feature" && username.read() == retained_edit &&
-                    draft() == SettingsData{"Ada本", false} && saves.empty(),
-                "Feature selection changed the draft or saved");
-        require(observe() != edited_account, "Branch selection did not change pixels");
-        ignore_editing(); // Absent username while a section choice holds focus.
-        send(FocusNext{});
-        focused("section-about");
-        send(FocusNext{});
-        focused("settings-panes-handle");
-        send(FocusNext{});
-        focused("toggle");
-        send(Activate{});
-        focused("toggle");
-        require(saves.empty(), "Toggle saved prematurely");
-        (void)observe();
-        send(FocusNext{});
-        focused("theme-trigger");
-        send(FocusNext{});
-        focused("apply");
-        send(Activate{}, CommandSource::gamepad);
-        focused("apply");
-        require(saves == std::vector<SettingsData>{{"Ada本", true}}, "First Apply differs");
-        const auto first_saved = observe();
-        send(FocusPrevious{});
-        focused("theme-trigger");
-        send(FocusPrevious{});
-        focused("toggle");
-        send(FocusPrevious{});
-        focused("settings-panes-handle");
-        send(FocusPrevious{});
-        focused("section-about");
-        send(Activate{}, CommandSource::gamepad);
-        focused("section-about");
-        require(selected.read() == "about", "About selection differs");
-        const auto about = observe();
-        require(about != first_saved, "About branch did not change pixels");
-        ignore_editing(); // Absent username while About holds focus.
-        send(FocusPrevious{});
-        send(FocusPrevious{});
-        focused("section-account");
-        send(Activate{});
-        focused("section-account");
-        require(selected.read() == "account" && username.read() == retained_edit &&
-                    draft() == SettingsData{"Ada本", true} && saves == std::vector<SettingsData>{{"Ada本", true}} &&
-                    saved.read() == "Saved 1: Ada本; feature enabled; theme system; volume 50",
-                "Branch return changed retained observations");
-        const auto returned_account = observe();
-        require(returned_account != about, "Account return did not change pixels");
-        send(FocusNext{});
-        focused("section-feature");
-        send(FocusNext{});
-        focused("section-about");
-        send(FocusNext{});
-        focused("settings-panes-handle");
-        send(FocusNext{});
-        focused("username");
-        send(kumihimo::TextInput{"!"});
-        focused("username");
-        require(draft() == SettingsData{"Ada本!", true} && username.read().revision == edit_start + 2 &&
-                    saves == std::vector<SettingsData>{{"Ada本", true}} &&
-                    saved.read() == "Saved 1: Ada本; feature enabled; theme system; volume 50",
-                "Later edit changed the owned save");
-        require(observe() != returned_account, "Later draft edit did not change pixels");
-        send(FocusNext{});
-        focused("theme-trigger");
-        send(FocusNext{});
-        focused("apply");
-        send(Activate{});
-        focused("apply");
-        require(saves == std::vector<SettingsData>{{"Ada本", true}, {"Ada本!", true}} && commands == command_start + 8,
-                "Second Apply or once-only command count differs");
-        (void)observe();
-        const auto apply_focused = observations();
-        send(KeyDown{Key::a, {.control = true}});
-        require(observations() == apply_focused, "Apply focus consumed Select All");
-        send(FocusPrevious{});
-        focused("theme-trigger");
-        send(FocusPrevious{});
-        focused("username");
-        send(KeyDown{Key::home, {.shift = true}});
-        require(username.read().anchor == 7 && username.read().caret == 0, "Expected reversed selection");
-        const auto before_select = username.read();
-        const auto ignored_keys = observations();
-        for (const auto key :
-             {KeyDown{Key::a}, KeyDown{Key::a, {.shift = true, .control = true}},
-              KeyDown{Key::a, {.control = true, .alt = true}}, KeyDown{Key::a, {.control = true, .super = true}},
-              KeyDown{Key::a, {.control = true}, true}})
-            send(key);
-        require(observations() == ignored_keys, "Unsupported Select All chord changed observations");
-        send(KeyDown{Key::a, {.control = true}});
-        focused("username");
-        require(username.read().owner == before_select.owner &&
-                    username.read().revision == before_select.revision + 1 &&
-                    username.read().text == before_select.text && username.read().anchor == 0 &&
-                    username.read().caret == 7 && draft() == SettingsData{"Ada本!", true} && saves.size() == 2 &&
-                    commands == command_start + 10,
-                "Select All did not publish one full UTF-8 selection command");
-        const auto selected_all = observe();
-        send(kumihimo::TextInput{"日😀"});
-        focused("username");
-        require(username.read().text == "日😀" && username.read().anchor == 7 && username.read().caret == 7 &&
-                    username.read().revision == before_select.revision + 2 && draft() == SettingsData{"日😀", true} &&
-                    saves == std::vector<SettingsData>{{"Ada本", true}, {"Ada本!", true}} &&
-                    saved.read() == "Saved 2: Ada本!; feature enabled; theme system; volume 50",
-                "Replacement changed a saved copy or split UTF-8");
-        require(observe() != selected_all, "Whole-field replacement did not change pixels");
-        send(FocusNext{});
-        focused("theme-trigger");
-        send(FocusNext{});
-        focused("apply");
-        send(Activate{});
-        focused("apply");
-        require(saves == std::vector<SettingsData>{{"Ada本", true}, {"Ada本!", true}, {"日😀", true}} &&
-                    applied == draft() && commands == command_start + 12,
-                "Replacement Apply or once-only command count differs");
-        (void)observe();
-        // Cancel both fields against the latest Apply, retaining all earlier save copies.
-        const auto saved_copies = saves;
-        const auto saved_result = saved.read();
-        send(FocusPrevious{});
-        focused("theme-trigger");
-        send(FocusPrevious{});
-        focused("username");
-        send(kumihimo::TextInput{"!"});
-        send(FocusPrevious{});
-        send(FocusPrevious{});
-        send(FocusPrevious{});
-        focused("section-feature");
-        send(Activate{});
-        send(FocusNext{});
-        send(FocusNext{});
-        send(FocusNext{});
-        focused("toggle");
-        send(Activate{});
-        require(draft() == SettingsData{"日😀!", false}, "Later pending edits missing");
-        (void)observe();
-        const auto before_cancel = username.read();
-        send(FocusNext{});
-        focused("theme-trigger");
-        send(FocusNext{});
-        send(FocusNext{});
-        focused("cancel");
-        send(Activate{}, CommandSource::gamepad);
-        focused("cancel");
-        require(selected.read() == "feature" && draft() == SettingsData{"日😀", true} && applied == draft() &&
-                    saves == saved_copies && saved.read() == saved_result &&
-                    username.read().owner == before_cancel.owner && username.read().text == "日😀" &&
-                    username.read().revision == before_cancel.revision + 2 && username.read().anchor == 7 &&
-                    username.read().caret == 7 && commands == command_start + 16,
-                "Cancel did not restore the latest Apply or changed unrelated state");
-        (void)observe();
-        seek("section-account");
-        send(Activate{});
-        focused("section-account");
-        require(draft() == applied && saves == saved_copies && saved.read() == saved_result,
-                "Returning to Account lost cancelled values");
-        (void)observe();
-        // Wheel input preserves focus and application data; each pane owns its offset.
-        auto limit = [&](const char* pane) {
-            const auto box = *app.scroll(pane);
-            return Point{box.geometry.extent.width - box.viewport.width,
-                         box.geometry.extent.height - box.viewport.height};
-        };
-        const auto before_wheel =
-            std::tuple{selected.read(), username.read(), draft(), applied, saves, saved.read(), commands};
-        for (const auto* pane : {"categories", "settings-form"}) {
-            const auto* other = std::string_view(pane) == "categories" ? "settings-form" : "categories";
-            const auto other_offset = offset(other);
-            send(Scroll{center(geometry(pane).padding_box), {0, 4096}}, CommandSource::pointer);
-            require(offset(pane) == limit(pane) && offset(pane).y > 0 && offset(other) == other_offset,
-                    "Wheel did not clamp the intended pane independently");
-            require(app.focused() == "section-account", "Wheel changed logical focus"); // Wheel does not reveal focus.
-            send(Scroll{center(geometry(pane).padding_box), {0, -4096}}, CommandSource::pointer);
-            require(offset(pane) == Point{} && offset(other) == other_offset, "Wheel did not return the pane to zero");
-        }
-        require(before_wheel ==
-                    std::tuple{selected.read(), username.read(), draft(), applied, saves, saved.read(), commands},
-                "Wheel changed application data or executed a command");
-        // Reveal About by wheel, then activate it through clipped hit testing.
-        send(Scroll{center(geometry("categories").padding_box), {0, 4096}}, CommandSource::pointer);
-        send(Scroll{center(geometry("settings-form").padding_box), {0, 4096}}, CommandSource::pointer);
-        const auto account_bottom = offset("settings-form");
-        auto click = [&](const char* id) {
-            const auto& target = geometry(id);
-            const auto visible = target.clip ? intersect(target.border_box, *target.clip) : target.border_box;
-            require(visible.size.width > 0 && visible.size.height > 0, "Pointer control is clipped");
-            const auto position = center(visible);
-            const auto before = commands;
-            send(PointerDown{{1}, position}, CommandSource::pointer);
-            require(commands == before, "Pointer press executed a command");
-            send(PointerUp{{1}, position}, CommandSource::pointer);
-            require(commands == before + 1, "Pointer release must execute one command");
-        };
-        click("section-about");
-        require(selected.read() == "about" && username.read().text == "日😀" && saves == saved_copies,
-                "Pointer category selection changed retained state");
-        require(offset("settings-form").y < account_bottom.y && offset("settings-form") == limit("settings-form"),
-                "Shorter branch did not clamp the retained form offset");
-        focused("section-about");
-        send(Scroll{center(geometry("categories").padding_box), {0, -4096}}, CommandSource::pointer);
-        click("section-account");
-        require(selected.read() == "account" && draft() == applied && saves == saved_copies &&
-                    saved.read() == saved_result,
-                "Pointer category return lost retained state");
-        (void)observe();
-        // Dropdown commands retain independent edits and save only through Apply.
-        seek("username");
-        send(kumihimo::TextInput{"?"});
-        const auto pending_username = username.read();
-        const auto before_theme = draft();
-        seek("theme-trigger");
-        send(Activate{});
-        focused("theme-trigger");
-        require(theme_open.read() && name("theme-option-system") == "* System", "Dropdown did not open");
-        frame_observer("settings-dropdown", app.viewport(), app.frame());
-        (void)observe();
-        send(FocusNext{});
-        focused("theme-option-system");
-        send(Cancel{});
-        focused("theme-trigger");
-        require(!theme_open.read() && draft() == before_theme, "Dismissal changed the draft");
-        send(Activate{});
-        const auto before_ignored_escape = observations();
-        send(KeyDown{Key::escape, {.control = true}});
-        send(KeyDown{Key::escape, {}, true});
-        require(observations() == before_ignored_escape, "Unsupported Escape chord changed the Dropdown");
-        send(KeyDown{Key::escape});
-        focused("theme-trigger");
-        require(!theme_open.read() && draft() == before_theme && saves == saved_copies,
-                "Escape dismissal changed pending values or saves");
-        send(Activate{}, CommandSource::gamepad);
-        seek("theme-option-dark");
-        send(Activate{}, CommandSource::gamepad);
-        focused("theme-trigger");
-        require(!theme_open.read() && theme.read() == "dark" && username.read() == pending_username &&
-                    draft().username == before_theme.username && draft().feature == before_theme.feature &&
-                    saves == saved_copies && saved.read() == saved_result,
-                "Theme selection changed independent observations");
-        (void)observe();
-        seek("section-about");
-        send(Activate{});
-        require(theme.read() == "dark" && username.read() == pending_username,
-                "Category replacement lost the theme draft");
-        seek("theme-trigger");
-        send(Activate{});
-        seek("theme-option-light");
-        click("theme-option-light");
-        focused("theme-trigger");
-        require(theme.read() == "light" && !theme_open.read() && saves == saved_copies,
-                "Pointer choice saved prematurely");
-        seek("apply");
-        send(Activate{});
-        const auto theme_applied = draft();
-        const auto theme_saves = saves;
-        const auto theme_result = saved.read();
-        require(theme_saves.size() == saved_copies.size() + 1 && theme_saves.back() == theme_applied &&
-                    theme_applied.theme == "light" &&
-                    std::equal(saved_copies.begin(), saved_copies.end(), theme_saves.begin()),
-                "Apply did not copy the selected theme exactly once");
-        seek("theme-trigger");
-        send(Activate{});
-        seek("theme-option-dark");
-        send(Activate{});
-        seek("cancel");
-        send(Activate{});
-        require(selected.read() == "about" && draft() == theme_applied && saves == theme_saves &&
-                    saved.read() == theme_result && theme.read() == "light",
-                "Cancel did not restore the applied theme");
-        (void)observe();
-        // Numeric editing shares the same candidate/Apply/Cancel boundary.
-        const auto before_volume = std::tuple{selected.read(), username.read(), draft(), saves, saved.read()};
-        const auto unfocused_volume = observations();
-        send(KeyDown{Key::end});
-        require(observations() == unfocused_volume, "Unfocused Slider consumed a key");
-        seek("volume");
-        const auto initial_volume_image = observe();
-        const auto ignored_volume = observations();
-        send(KeyDown{Key::left, {.control = true}});
-        send(KeyDown{Key::home, {.shift = true}});
-        require(observations() == ignored_volume, "Modified Slider key changed state");
-        const auto volume_start = commands;
-        send(KeyDown{Key::home});
-        focused("volume");
-        require(volume.read() == 0, "Slider Home did not reach minimum");
-        const auto minimum = observations();
-        send(KeyDown{Key::left});
-        send(KeyDown{Key::down, {}, true});
-        require(observations() == minimum, "Slider underflow executed a command");
-        require(observe() != initial_volume_image, "Slider change did not change visible pixels");
-        frame_observer("settings-slider", app.viewport(), app.frame());
-        send(KeyDown{Key::end});
-        require(volume.read() == 100, "Slider End did not reach maximum");
-        const auto maximum = observations();
-        send(KeyDown{Key::right});
-        send(KeyDown{Key::up, {}, true});
-        require(observations() == maximum, "Slider overflow executed a command");
-        send(KeyDown{Key::left, {}, true});
-        require(volume.read() == 95, "Slider repeat did not move one step");
-        send(KeyDown{Key::right});
-        require(volume.read() == 100 && commands == volume_start + 4, "Slider step command count differs");
-        auto track_point = [&](float fraction) {
-            const auto& track = geometry("volume-track");
-            const auto visible = track.clip ? intersect(track.border_box, *track.clip) : track.border_box;
-            require(visible.size.height > 0, "Slider track is clipped");
-            return Point{track.border_box.origin.x + 4 + fraction * (track.border_box.size.width - 8),
-                         visible.origin.y + visible.size.height / 2};
-        };
-        const auto before_secondary = observations();
-        send(PointerDown{{7}, track_point(.5f), PointerButton::secondary}, CommandSource::pointer);
-        send(PointerUp{{7}, track_point(.5f), PointerButton::secondary}, CommandSource::pointer);
-        require(observations() == before_secondary, "Secondary pointer changed Slider");
-        send(PointerDown{{7}, track_point(.5f)}, CommandSource::pointer);
-        require(volume.read() == 50 && app.captured() == "volume", "Track press did not set nearest value");
-        const auto captured = observations();
-        send(PointerMove{{8}, track_point(0)}, CommandSource::pointer);
-        send(PointerUp{{7}, track_point(0), PointerButton::secondary}, CommandSource::pointer);
-        require(observations() == captured, "Foreign pointer/secondary release changed capture");
-        send(PointerMove{{7}, track_point(2)}, CommandSource::pointer);
-        require(volume.read() == 100, "Captured drag did not clamp beyond the track");
-        send(PointerMove{{7}, track_point(-1)}, CommandSource::pointer);
-        require(volume.read() == 0, "Captured drag lost ownership after tree replacement");
-        send(PointerCancel{{7}}, CommandSource::pointer);
-        const auto cancelled_drag = observations();
-        send(PointerMove{{7}, track_point(1)}, CommandSource::pointer);
-        send(PointerUp{{7}, track_point(1)}, CommandSource::pointer);
-        require(observations() == cancelled_drag && !app.captured(), "Cancelled drag executed a deferred edit");
-        send(PointerDown{{7}, track_point(.5f)}, CommandSource::pointer);
-        send(PointerUp{{7}, track_point(.75f)}, CommandSource::pointer);
-        require(volume.read() == 75 && selected.read() == std::get<0>(before_volume) &&
-                    username.read() == std::get<1>(before_volume) &&
-                    draft().username == std::get<2>(before_volume).username &&
-                    draft().feature == std::get<2>(before_volume).feature &&
-                    draft().theme == std::get<2>(before_volume).theme && saves == std::get<3>(before_volume) &&
-                    saved.read() == std::get<4>(before_volume),
-                "Slider changed independent settings or saved prematurely");
-        (void)observe();
-        const auto before_invalid_volume = observations();
-        const auto invalid_volume = app.update([&](ui::Change& change) { change.set(volume, 101); });
-        require(!invalid_volume && invalid_volume.diagnostics.front().code == "slider_value" &&
-                    observations() == before_invalid_volume,
-                "Invalid numeric candidate changed accepted state");
-        seek("apply");
-        send(Activate{}, CommandSource::gamepad);
-        const auto volume_applied = draft();
-        const auto volume_saves = saves;
-        const auto volume_result = saved.read();
-        require(volume_saves.size() == theme_saves.size() + 1 && volume_saves.back().volume == 75 &&
-                    std::equal(theme_saves.begin(), theme_saves.end(), volume_saves.begin()),
-                "Apply did not copy volume once");
-        seek("volume");
-        send(KeyDown{Key::left});
-        seek("section-account");
-        send(Activate{});
-        seek("username");
-        send(kumihimo::TextInput{"^"});
-        seek("section-feature");
-        send(Activate{});
-        require(volume.read() == 70 && draft().username != volume_applied.username,
-                "Category replacement lost pending numeric/text edits");
-        seek("cancel");
-        send(Activate{});
-        require(selected.read() == "feature" && draft() == volume_applied && saves == volume_saves &&
-                    saved.read() == volume_result && username.read().text == volume_applied.username,
-                "Cancel did not restore volume and text while retaining category and saves");
-        (void)observe();
-        seek("section-account");
-        send(Activate{});
-        seek("username");
-        send(kumihimo::TextInput{"split"});
-        seek("settings-panes-handle");
-        const auto split_retained =
-            std::tuple{selected.read(), username.read(), draft(), applied, saves, saved.read(), offsets()};
-        const auto before_split_image = capture();
-        auto split_position = center(geometry("settings-panes-handle").border_box);
-        send(PointerDown{{9}, split_position}, CommandSource::pointer);
-        require(app.captured() == "settings-panes", "Settings splitter did not capture");
-        split_position.x += 32;
-        send(PointerMove{{9}, split_position}, CommandSource::pointer);
-        require(sidebar.read() == 172 && app.captured() == "settings-panes" && capture() != before_split_image,
-                "Settings split did not resize visible panes through replacement");
-        frame_observer("settings-split-dragged", app.viewport(), app.frame());
-        send(PointerCancel{{9}}, CommandSource::pointer);
-        split_position.x += 32;
-        send(PointerUp{{9}, split_position}, CommandSource::pointer);
-        require(sidebar.read() == 172 && !app.captured(), "Settings cancelled drag applied a release");
-        send(KeyDown{Key::left});
-        require(sidebar.read() == 164, "Settings splitter keyboard step differs");
-        send(Navigate{Direction::right}, CommandSource::gamepad);
-        require(sidebar.read() == 172 && split_retained == std::tuple{selected.read(), username.read(), draft(),
-                                                                      applied, saves, saved.read(), offsets()},
-                "Settings splitter changed pending edits, category, scrolling or Apply/Cancel state");
-        // A narrower window clamps the sidebar; the clamped width becomes the application's, so the handle names
-        // it and growing the window again keeps it.
-        take(app.resize({420, viewport.height}));
-        settle();
-        require(sidebar.read() == 148 && app.split("settings-panes") == 148 &&
-                    name("settings-panes-handle") == handle_label(),
-                "Settings parent resize did not clamp its canonical split");
-        frame_observer("settings-narrow", app.viewport(), app.frame());
-        take(app.resize(viewport));
-        settle();
-        require(sidebar.read() == 148 && app.split("settings-panes") == 148 &&
-                    username.read() == std::get<1>(split_retained),
-                "Settings growth restored an old split or lost text");
-        const auto before_split_apply = draft();
-        seek("apply");
-        send(Activate{});
-        require(saves.back() == before_split_apply && saves.size() == volume_saves.size() + 1 && sidebar.read() == 148,
-                "Apply lost the split or failed to save the independent draft");
-        seek("username");
-        send(kumihimo::TextInput{"cancel"});
-        seek("cancel");
-        send(Activate{});
-        require(draft() == before_split_apply && sidebar.read() == 148, "Cancel restored a stale split");
-        frame_observer("settings-restored", app.viewport(), app.frame());
-        (void)observe();
-        seek("settings-scrollbar-thumb");
-        require(bar_focused.read(), "The focused thumb did not show focus");
-        send(KeyDown{Key::home});
-        const auto scroll_retained =
-            std::tuple{username.read(), draft(), applied, saves, saved.read(), selected.read()};
-        const auto scroll_commands = commands;
-        auto scroll_point = center(geometry("settings-scrollbar-thumb").border_box);
-        send(PointerMove{{10}, scroll_point}, CommandSource::pointer);
-        require(bar_hovered.read() && commands == scroll_commands, "Hovering the thumb did not show it");
-        send(PointerDown{{10}, scroll_point}, CommandSource::pointer);
-        scroll_point.y += 24;
-        send(PointerMove{{10}, scroll_point}, CommandSource::pointer);
-        require(app.captured() == "settings-scrollbar" && offset("settings-form").y > 0 &&
-                    commands == scroll_commands + 1,
-                "Settings scrollbar did not use the ordinary host command exactly once");
-        send(PointerUp{{10}, scroll_point}, CommandSource::pointer);
-        require(!app.captured() && commands == scroll_commands + 1,
-                "Settings scrollbar release duplicated the accepted command");
-        const auto dragged = offset("settings-form");
-        send(KeyDown{Key::end});
-        require(offset("settings-form") == limit("settings-form") && offset("settings-form").y > dragged.y &&
-                    scroll_retained ==
-                        std::tuple{username.read(), draft(), applied, saves, saved.read(), selected.read()},
-                "Settings scrollbar keyboard operation lost independent application state");
-        (void)observe();
-        // The username rule rejects an edit past the limit as a failed command, keeping the field and the draft.
-        seek("username");
-        const auto limited = std::tuple{username.read(), draft(), applied, saves};
-        const auto limited_saves = saves;
-        const auto limit_commands = commands;
-        send(kumihimo::TextInput{std::string(username_limit, 'x')});
-        require(commands == limit_commands + 1 && limited == std::tuple{username.read(), draft(), applied, saves},
-                "The username rule did not reject a name past the limit");
-        (void)observe();
-        // The decimal Scale Slider moves between its stops through state.scale, from a key and from Activate, and
-        // Cancel restores the applied scale with the rest of the draft.
-        seek("scale");
-        send(KeyDown{Key::right});
-        send(Activate{}, CommandSource::gamepad);
-        require(scale.read() == 1.5f && name("scale") == "Scale: 1.5" && draft().scale == 1.5f &&
-                    saves == limited_saves,
-                "Scale did not step between its decimal stops");
-        (void)observe();
-        seek("cancel");
-        send(Activate{});
-        require(scale.read() == 1.f && draft() == applied, "Cancel did not restore the scale");
-        // The bound About tabs select through state.about.<key>: a focus move along the list, then a click.
-        seek("section-about");
-        send(Activate{});
-        seek("about-tab-help");
-        send(Navigate{Direction::right, false}, CommandSource::gamepad);
-        require(about_tab.read() == "version" && app.focused() == "about-tab-version" && draft() == applied,
-                "A focus move along the About tabs did not select Version");
-        (void)observe();
-        click("about-tab-help");
-        require(about_tab.read() == "help" && draft() == applied, "A click on the Help tab did not select it");
-        (void)observe();
-        // The bound Density ComboBox opens on its selected option, chooses through state.density.<key> and closes
-        // to its trigger; the runtime routes Escape and an outside press through state.density_open.
-        seek("density");
-        send(Activate{});
-        require(density_open.read() && app.focused() == "density-option-comfortable",
-                "The density list did not open on the selected option");
-        (void)observe();
-        send(Navigate{Direction::down, false}, CommandSource::gamepad);
-        send(Activate{}, CommandSource::gamepad);
-        require(density.read() == "spacious" && !density_open.read() && app.focused() == "density" &&
-                    draft().density == "spacious" && saves == limited_saves,
-                "A gamepad choice did not select Spacious");
-        (void)observe();
-        const auto density_commands = commands;
-        send(KeyDown{Key::down, {.alt = true}});
-        require(density_open.read() && app.focused() == "density-option-spacious", "Alt+Down did not open the list");
-        send(KeyDown{Key::escape});
-        require(!density_open.read() && density.read() == "spacious" && app.focused() == "density" &&
-                    commands == density_commands + 2,
-                "Escape did not close the density list through its command");
-        click("density");
-        require(density_open.read(), "A click did not open the density list");
-        (void)observe();
-        click("density-option-compact");
-        require(density.read() == "compact" && !density_open.read() && app.focused() == "density",
-                "A click on Compact did not choose it");
-        click("density");
-        // The press itself closes the list, and its release reaches nothing.
-        const auto outside = commands;
-        const auto summary_point = center(geometry("summary").border_box);
-        send(PointerDown{{1}, summary_point}, CommandSource::pointer);
-        send(PointerUp{{1}, summary_point}, CommandSource::pointer);
-        require(!density_open.read() && density.read() == "compact" && app.focused() == "density" &&
-                    commands == outside + 1,
-                "A press outside did not close the density list alone");
-        (void)observe();
-        seek("cancel");
-        send(Activate{});
-        require(density.read() == "comfortable" && draft() == applied, "Cancel did not restore the density");
-        (void)observe();
-        const auto recording = take(app.recording());
-        const auto replayed = take(play_replay(recording, text));
-        std::size_t reached = 0;
-        for (const auto& generation : replayed.generations)
-            if (reached < presented.size() && generation.paint == presented[reached]) ++reached;
-        require(reached == presented.size() && replayed.generations.back().paint == app.frame(),
-                "Replay did not present every accepted frame in order");
-        if (record) {
-            std::ofstream file(argv[2], std::ios::binary);
-            file << take(save_replay(recording));
-            require(static_cast<bool>(file), "The recording could not be written");
-        }
-        std::cout << saves.size() << " owned saves; " << commands << " host commands; " << extent.width << 'x'
-                  << extent.height << " RGBA8 capture in memory (placeholder text, synthetic glyphs; no window); "
-                  << recording.steps.size() << " replay steps reach " << presented.size() << " accepted frames\n";
+        focused(id);
+    }
+    send(kumihimo::TextInput{"本"});
+    focused("username");
+    require(username.read().text == "Ada本" && username.read().anchor == 6 && username.read().caret == 6 &&
+                username.read().revision == edit_start + 1 && saves.empty(),
+            "First edit differs or saved prematurely");
+    const auto retained_edit = username.read();
+    const auto edited_account = observe();
+    require(edited_account != initial, "Editing did not change pixels");
+    send(FocusPrevious{});
+    focused("settings-panes-handle");
+    send(FocusPrevious{});
+    focused("section-about");
+    send(FocusPrevious{});
+    focused("section-feature");
+    send(Activate{});
+    focused("section-feature");
+    require(selected.read() == "feature" && username.read() == retained_edit &&
+                draft() == SettingsData{"Ada本", false} && saves.empty(),
+            "Feature selection changed the draft or saved");
+    require(observe() != edited_account, "Branch selection did not change pixels");
+    ignore_editing(); // Absent username while a section choice holds focus.
+    send(FocusNext{});
+    focused("section-about");
+    send(FocusNext{});
+    focused("settings-panes-handle");
+    send(FocusNext{});
+    focused("toggle");
+    send(Activate{});
+    focused("toggle");
+    require(saves.empty(), "Toggle saved prematurely");
+    (void)observe();
+    send(FocusNext{});
+    focused("theme-trigger");
+    send(FocusNext{});
+    focused("apply");
+    send(Activate{}, CommandSource::gamepad);
+    focused("apply");
+    require(saves == std::vector<SettingsData>{{"Ada本", true}}, "First Apply differs");
+    const auto first_saved = observe();
+    send(FocusPrevious{});
+    focused("theme-trigger");
+    send(FocusPrevious{});
+    focused("toggle");
+    send(FocusPrevious{});
+    focused("settings-panes-handle");
+    send(FocusPrevious{});
+    focused("section-about");
+    send(Activate{}, CommandSource::gamepad);
+    focused("section-about");
+    require(selected.read() == "about", "About selection differs");
+    const auto about = observe();
+    require(about != first_saved, "About branch did not change pixels");
+    ignore_editing(); // Absent username while About holds focus.
+    send(FocusPrevious{});
+    send(FocusPrevious{});
+    focused("section-account");
+    send(Activate{});
+    focused("section-account");
+    require(selected.read() == "account" && username.read() == retained_edit &&
+                draft() == SettingsData{"Ada本", true} && saves == std::vector<SettingsData>{{"Ada本", true}} &&
+                saved.read() == "Saved 1: Ada本; feature enabled; theme system; volume 50",
+            "Branch return changed retained observations");
+    const auto returned_account = observe();
+    require(returned_account != about, "Account return did not change pixels");
+    send(FocusNext{});
+    focused("section-feature");
+    send(FocusNext{});
+    focused("section-about");
+    send(FocusNext{});
+    focused("settings-panes-handle");
+    send(FocusNext{});
+    focused("username");
+    send(kumihimo::TextInput{"!"});
+    focused("username");
+    require(draft() == SettingsData{"Ada本!", true} && username.read().revision == edit_start + 2 &&
+                saves == std::vector<SettingsData>{{"Ada本", true}} &&
+                saved.read() == "Saved 1: Ada本; feature enabled; theme system; volume 50",
+            "Later edit changed the owned save");
+    require(observe() != returned_account, "Later draft edit did not change pixels");
+    send(FocusNext{});
+    focused("theme-trigger");
+    send(FocusNext{});
+    focused("apply");
+    send(Activate{});
+    focused("apply");
+    require(saves == std::vector<SettingsData>{{"Ada本", true}, {"Ada本!", true}} && commands == command_start + 8,
+            "Second Apply or once-only command count differs");
+    (void)observe();
+    const auto apply_focused = observations();
+    send(KeyDown{Key::a, {.control = true}});
+    require(observations() == apply_focused, "Apply focus consumed Select All");
+    send(FocusPrevious{});
+    focused("theme-trigger");
+    send(FocusPrevious{});
+    focused("username");
+    send(KeyDown{Key::home, {.shift = true}});
+    require(username.read().anchor == 7 && username.read().caret == 0, "Expected reversed selection");
+    const auto before_select = username.read();
+    const auto ignored_keys = observations();
+    for (const auto key : {KeyDown{Key::a}, KeyDown{Key::a, {.shift = true, .control = true}},
+                           KeyDown{Key::a, {.control = true, .alt = true}},
+                           KeyDown{Key::a, {.control = true, .super = true}}, KeyDown{Key::a, {.control = true}, true}})
+        send(key);
+    require(observations() == ignored_keys, "Unsupported Select All chord changed observations");
+    send(KeyDown{Key::a, {.control = true}});
+    focused("username");
+    require(username.read().owner == before_select.owner && username.read().revision == before_select.revision + 1 &&
+                username.read().text == before_select.text && username.read().anchor == 0 &&
+                username.read().caret == 7 && draft() == SettingsData{"Ada本!", true} && saves.size() == 2 &&
+                commands == command_start + 10,
+            "Select All did not publish one full UTF-8 selection command");
+    const auto selected_all = observe();
+    send(kumihimo::TextInput{"日😀"});
+    focused("username");
+    require(username.read().text == "日😀" && username.read().anchor == 7 && username.read().caret == 7 &&
+                username.read().revision == before_select.revision + 2 && draft() == SettingsData{"日😀", true} &&
+                saves == std::vector<SettingsData>{{"Ada本", true}, {"Ada本!", true}} &&
+                saved.read() == "Saved 2: Ada本!; feature enabled; theme system; volume 50",
+            "Replacement changed a saved copy or split UTF-8");
+    require(observe() != selected_all, "Whole-field replacement did not change pixels");
+    send(FocusNext{});
+    focused("theme-trigger");
+    send(FocusNext{});
+    focused("apply");
+    send(Activate{});
+    focused("apply");
+    require(saves == std::vector<SettingsData>{{"Ada本", true}, {"Ada本!", true}, {"日😀", true}} &&
+                applied == draft() && commands == command_start + 12,
+            "Replacement Apply or once-only command count differs");
+    (void)observe();
+    // Cancel both fields against the latest Apply, retaining all earlier save copies.
+    const auto saved_copies = saves;
+    const auto saved_result = saved.read();
+    send(FocusPrevious{});
+    focused("theme-trigger");
+    send(FocusPrevious{});
+    focused("username");
+    send(kumihimo::TextInput{"!"});
+    send(FocusPrevious{});
+    send(FocusPrevious{});
+    send(FocusPrevious{});
+    focused("section-feature");
+    send(Activate{});
+    send(FocusNext{});
+    send(FocusNext{});
+    send(FocusNext{});
+    focused("toggle");
+    send(Activate{});
+    require(draft() == SettingsData{"日😀!", false}, "Later pending edits missing");
+    (void)observe();
+    const auto before_cancel = username.read();
+    send(FocusNext{});
+    focused("theme-trigger");
+    send(FocusNext{});
+    send(FocusNext{});
+    focused("cancel");
+    send(Activate{}, CommandSource::gamepad);
+    focused("cancel");
+    require(selected.read() == "feature" && draft() == SettingsData{"日😀", true} && applied == draft() &&
+                saves == saved_copies && saved.read() == saved_result && username.read().owner == before_cancel.owner &&
+                username.read().text == "日😀" && username.read().revision == before_cancel.revision + 2 &&
+                username.read().anchor == 7 && username.read().caret == 7 && commands == command_start + 16,
+            "Cancel did not restore the latest Apply or changed unrelated state");
+    (void)observe();
+    seek("section-account");
+    send(Activate{});
+    focused("section-account");
+    require(draft() == applied && saves == saved_copies && saved.read() == saved_result,
+            "Returning to Account lost cancelled values");
+    (void)observe();
+    // Wheel input preserves focus and application data; each pane owns its offset.
+    auto limit = [&](const char* pane) {
+        const auto box = *app.scroll(pane);
+        return Point{box.geometry.extent.width - box.viewport.width, box.geometry.extent.height - box.viewport.height};
+    };
+    const auto before_wheel =
+        std::tuple{selected.read(), username.read(), draft(), applied, saves, saved.read(), commands};
+    for (const auto* pane : {"categories", "settings-form"}) {
+        const auto* other = std::string_view(pane) == "categories" ? "settings-form" : "categories";
+        const auto other_offset = offset(other);
+        send(Scroll{center(geometry(pane).padding_box), {0, 4096}}, CommandSource::pointer);
+        require(offset(pane) == limit(pane) && offset(pane).y > 0 && offset(other) == other_offset,
+                "Wheel did not clamp the intended pane independently");
+        require(app.focused() == "section-account", "Wheel changed logical focus"); // Wheel does not reveal focus.
+        send(Scroll{center(geometry(pane).padding_box), {0, -4096}}, CommandSource::pointer);
+        require(offset(pane) == Point{} && offset(other) == other_offset, "Wheel did not return the pane to zero");
+    }
+    require(before_wheel ==
+                std::tuple{selected.read(), username.read(), draft(), applied, saves, saved.read(), commands},
+            "Wheel changed application data or executed a command");
+    // Reveal About by wheel, then activate it through clipped hit testing.
+    send(Scroll{center(geometry("categories").padding_box), {0, 4096}}, CommandSource::pointer);
+    send(Scroll{center(geometry("settings-form").padding_box), {0, 4096}}, CommandSource::pointer);
+    const auto account_bottom = offset("settings-form");
+    auto click = [&](const char* id) {
+        const auto& target = geometry(id);
+        const auto visible = target.clip ? intersect(target.border_box, *target.clip) : target.border_box;
+        require(visible.size.width > 0 && visible.size.height > 0, "Pointer control is clipped");
+        const auto position = center(visible);
+        const auto before = commands;
+        send(PointerDown{{1}, position}, CommandSource::pointer);
+        require(commands == before, "Pointer press executed a command");
+        send(PointerUp{{1}, position}, CommandSource::pointer);
+        require(commands == before + 1, "Pointer release must execute one command");
+    };
+    click("section-about");
+    require(selected.read() == "about" && username.read().text == "日😀" && saves == saved_copies,
+            "Pointer category selection changed retained state");
+    require(offset("settings-form").y < account_bottom.y && offset("settings-form") == limit("settings-form"),
+            "Shorter branch did not clamp the retained form offset");
+    focused("section-about");
+    send(Scroll{center(geometry("categories").padding_box), {0, -4096}}, CommandSource::pointer);
+    click("section-account");
+    require(selected.read() == "account" && draft() == applied && saves == saved_copies && saved.read() == saved_result,
+            "Pointer category return lost retained state");
+    (void)observe();
+    // Dropdown commands retain independent edits and save only through Apply.
+    seek("username");
+    send(kumihimo::TextInput{"?"});
+    const auto pending_username = username.read();
+    const auto before_theme = draft();
+    seek("theme-trigger");
+    send(Activate{});
+    focused("theme-trigger");
+    require(theme_open.read() && name("theme-option-system") == "* System", "Dropdown did not open");
+    options.frame_observer("settings-dropdown", app.viewport(), app.frame());
+    (void)observe();
+    send(FocusNext{});
+    focused("theme-option-system");
+    send(Cancel{});
+    focused("theme-trigger");
+    require(!theme_open.read() && draft() == before_theme, "Dismissal changed the draft");
+    send(Activate{});
+    const auto before_ignored_escape = observations();
+    send(KeyDown{Key::escape, {.control = true}});
+    send(KeyDown{Key::escape, {}, true});
+    require(observations() == before_ignored_escape, "Unsupported Escape chord changed the Dropdown");
+    send(KeyDown{Key::escape});
+    focused("theme-trigger");
+    require(!theme_open.read() && draft() == before_theme && saves == saved_copies,
+            "Escape dismissal changed pending values or saves");
+    send(Activate{}, CommandSource::gamepad);
+    seek("theme-option-dark");
+    send(Activate{}, CommandSource::gamepad);
+    focused("theme-trigger");
+    require(!theme_open.read() && theme.read() == "dark" && username.read() == pending_username &&
+                draft().username == before_theme.username && draft().feature == before_theme.feature &&
+                saves == saved_copies && saved.read() == saved_result,
+            "Theme selection changed independent observations");
+    (void)observe();
+    seek("section-about");
+    send(Activate{});
+    require(theme.read() == "dark" && username.read() == pending_username, "Category replacement lost the theme draft");
+    seek("theme-trigger");
+    send(Activate{});
+    seek("theme-option-light");
+    click("theme-option-light");
+    focused("theme-trigger");
+    require(theme.read() == "light" && !theme_open.read() && saves == saved_copies, "Pointer choice saved prematurely");
+    seek("apply");
+    send(Activate{});
+    const auto theme_applied = draft();
+    const auto theme_saves = saves;
+    const auto theme_result = saved.read();
+    require(theme_saves.size() == saved_copies.size() + 1 && theme_saves.back() == theme_applied &&
+                theme_applied.theme == "light" &&
+                std::equal(saved_copies.begin(), saved_copies.end(), theme_saves.begin()),
+            "Apply did not copy the selected theme exactly once");
+    seek("theme-trigger");
+    send(Activate{});
+    seek("theme-option-dark");
+    send(Activate{});
+    seek("cancel");
+    send(Activate{});
+    require(selected.read() == "about" && draft() == theme_applied && saves == theme_saves &&
+                saved.read() == theme_result && theme.read() == "light",
+            "Cancel did not restore the applied theme");
+    (void)observe();
+    // Numeric editing shares the same candidate/Apply/Cancel boundary.
+    const auto before_volume = std::tuple{selected.read(), username.read(), draft(), saves, saved.read()};
+    const auto unfocused_volume = observations();
+    send(KeyDown{Key::end});
+    require(observations() == unfocused_volume, "Unfocused Slider consumed a key");
+    seek("volume");
+    const auto initial_volume_image = observe();
+    const auto ignored_volume = observations();
+    send(KeyDown{Key::left, {.control = true}});
+    send(KeyDown{Key::home, {.shift = true}});
+    require(observations() == ignored_volume, "Modified Slider key changed state");
+    const auto volume_start = commands;
+    send(KeyDown{Key::home});
+    focused("volume");
+    require(volume.read() == 0, "Slider Home did not reach minimum");
+    const auto minimum = observations();
+    send(KeyDown{Key::left});
+    send(KeyDown{Key::down, {}, true});
+    require(observations() == minimum, "Slider underflow executed a command");
+    require(observe() != initial_volume_image, "Slider change did not change visible pixels");
+    options.frame_observer("settings-slider", app.viewport(), app.frame());
+    send(KeyDown{Key::end});
+    require(volume.read() == 100, "Slider End did not reach maximum");
+    const auto maximum = observations();
+    send(KeyDown{Key::right});
+    send(KeyDown{Key::up, {}, true});
+    require(observations() == maximum, "Slider overflow executed a command");
+    send(KeyDown{Key::left, {}, true});
+    require(volume.read() == 95, "Slider repeat did not move one step");
+    send(KeyDown{Key::right});
+    require(volume.read() == 100 && commands == volume_start + 4, "Slider step command count differs");
+    auto track_point = [&](float fraction) {
+        const auto& track = geometry("volume-track");
+        const auto visible = track.clip ? intersect(track.border_box, *track.clip) : track.border_box;
+        require(visible.size.height > 0, "Slider track is clipped");
+        return Point{track.border_box.origin.x + 4 + fraction * (track.border_box.size.width - 8),
+                     visible.origin.y + visible.size.height / 2};
+    };
+    const auto before_secondary = observations();
+    send(PointerDown{{7}, track_point(.5f), PointerButton::secondary}, CommandSource::pointer);
+    send(PointerUp{{7}, track_point(.5f), PointerButton::secondary}, CommandSource::pointer);
+    require(observations() == before_secondary, "Secondary pointer changed Slider");
+    send(PointerDown{{7}, track_point(.5f)}, CommandSource::pointer);
+    require(volume.read() == 50 && app.captured() == "volume", "Track press did not set nearest value");
+    const auto captured = observations();
+    send(PointerMove{{8}, track_point(0)}, CommandSource::pointer);
+    send(PointerUp{{7}, track_point(0), PointerButton::secondary}, CommandSource::pointer);
+    require(observations() == captured, "Foreign pointer/secondary release changed capture");
+    send(PointerMove{{7}, track_point(2)}, CommandSource::pointer);
+    require(volume.read() == 100, "Captured drag did not clamp beyond the track");
+    send(PointerMove{{7}, track_point(-1)}, CommandSource::pointer);
+    require(volume.read() == 0, "Captured drag lost ownership after tree replacement");
+    send(PointerCancel{{7}}, CommandSource::pointer);
+    const auto cancelled_drag = observations();
+    send(PointerMove{{7}, track_point(1)}, CommandSource::pointer);
+    send(PointerUp{{7}, track_point(1)}, CommandSource::pointer);
+    require(observations() == cancelled_drag && !app.captured(), "Cancelled drag executed a deferred edit");
+    send(PointerDown{{7}, track_point(.5f)}, CommandSource::pointer);
+    send(PointerUp{{7}, track_point(.75f)}, CommandSource::pointer);
+    require(volume.read() == 75 && selected.read() == std::get<0>(before_volume) &&
+                username.read() == std::get<1>(before_volume) &&
+                draft().username == std::get<2>(before_volume).username &&
+                draft().feature == std::get<2>(before_volume).feature &&
+                draft().theme == std::get<2>(before_volume).theme && saves == std::get<3>(before_volume) &&
+                saved.read() == std::get<4>(before_volume),
+            "Slider changed independent settings or saved prematurely");
+    (void)observe();
+    const auto before_invalid_volume = observations();
+    const auto invalid_volume = app.update([&](ui::Change& change) { change.set(volume, 101); });
+    require(!invalid_volume && invalid_volume.diagnostics.front().code == "slider_value" &&
+                observations() == before_invalid_volume,
+            "Invalid numeric candidate changed accepted state");
+    seek("apply");
+    send(Activate{}, CommandSource::gamepad);
+    const auto volume_applied = draft();
+    const auto volume_saves = saves;
+    const auto volume_result = saved.read();
+    require(volume_saves.size() == theme_saves.size() + 1 && volume_saves.back().volume == 75 &&
+                std::equal(theme_saves.begin(), theme_saves.end(), volume_saves.begin()),
+            "Apply did not copy volume once");
+    seek("volume");
+    send(KeyDown{Key::left});
+    seek("section-account");
+    send(Activate{});
+    seek("username");
+    send(kumihimo::TextInput{"^"});
+    seek("section-feature");
+    send(Activate{});
+    require(volume.read() == 70 && draft().username != volume_applied.username,
+            "Category replacement lost pending numeric/text edits");
+    seek("cancel");
+    send(Activate{});
+    require(selected.read() == "feature" && draft() == volume_applied && saves == volume_saves &&
+                saved.read() == volume_result && username.read().text == volume_applied.username,
+            "Cancel did not restore volume and text while retaining category and saves");
+    (void)observe();
+    seek("section-account");
+    send(Activate{});
+    seek("username");
+    send(kumihimo::TextInput{"split"});
+    seek("settings-panes-handle");
+    const auto split_retained =
+        std::tuple{selected.read(), username.read(), draft(), applied, saves, saved.read(), offsets()};
+    const auto before_split_image = capture();
+    auto split_position = center(geometry("settings-panes-handle").border_box);
+    send(PointerDown{{9}, split_position}, CommandSource::pointer);
+    require(app.captured() == "settings-panes", "Settings splitter did not capture");
+    split_position.x += 32;
+    send(PointerMove{{9}, split_position}, CommandSource::pointer);
+    require(sidebar.read() == 172 && app.captured() == "settings-panes" && capture() != before_split_image,
+            "Settings split did not resize visible panes through replacement");
+    options.frame_observer("settings-split-dragged", app.viewport(), app.frame());
+    send(PointerCancel{{9}}, CommandSource::pointer);
+    split_position.x += 32;
+    send(PointerUp{{9}, split_position}, CommandSource::pointer);
+    require(sidebar.read() == 172 && !app.captured(), "Settings cancelled drag applied a release");
+    send(KeyDown{Key::left});
+    require(sidebar.read() == 164, "Settings splitter keyboard step differs");
+    send(Navigate{Direction::right}, CommandSource::gamepad);
+    require(sidebar.read() == 172 && split_retained == std::tuple{selected.read(), username.read(), draft(), applied,
+                                                                  saves, saved.read(), offsets()},
+            "Settings splitter changed pending edits, category, scrolling or Apply/Cancel state");
+    // A narrower window clamps the sidebar; the clamped width becomes the application's, so the handle names
+    // it and growing the window again keeps it.
+    take(app.resize({420, viewport.height}));
+    settle();
+    require(sidebar.read() == 148 && app.split("settings-panes") == 148 &&
+                name("settings-panes-handle") == handle_label(),
+            "Settings parent resize did not clamp its canonical split");
+    options.frame_observer("settings-narrow", app.viewport(), app.frame());
+    take(app.resize(viewport));
+    settle();
+    require(sidebar.read() == 148 && app.split("settings-panes") == 148 &&
+                username.read() == std::get<1>(split_retained),
+            "Settings growth restored an old split or lost text");
+    const auto before_split_apply = draft();
+    seek("apply");
+    send(Activate{});
+    require(saves.back() == before_split_apply && saves.size() == volume_saves.size() + 1 && sidebar.read() == 148,
+            "Apply lost the split or failed to save the independent draft");
+    seek("username");
+    send(kumihimo::TextInput{"cancel"});
+    seek("cancel");
+    send(Activate{});
+    require(draft() == before_split_apply && sidebar.read() == 148, "Cancel restored a stale split");
+    options.frame_observer("settings-restored", app.viewport(), app.frame());
+    (void)observe();
+    seek("settings-scrollbar-thumb");
+    require(bar_focused.read(), "The focused thumb did not show focus");
+    send(KeyDown{Key::home});
+    const auto scroll_retained = std::tuple{username.read(), draft(), applied, saves, saved.read(), selected.read()};
+    const auto scroll_commands = commands;
+    auto scroll_point = center(geometry("settings-scrollbar-thumb").border_box);
+    send(PointerMove{{10}, scroll_point}, CommandSource::pointer);
+    require(bar_hovered.read() && commands == scroll_commands, "Hovering the thumb did not show it");
+    send(PointerDown{{10}, scroll_point}, CommandSource::pointer);
+    scroll_point.y += 24;
+    send(PointerMove{{10}, scroll_point}, CommandSource::pointer);
+    require(app.captured() == "settings-scrollbar" && offset("settings-form").y > 0 && commands == scroll_commands + 1,
+            "Settings scrollbar did not use the ordinary host command exactly once");
+    send(PointerUp{{10}, scroll_point}, CommandSource::pointer);
+    require(!app.captured() && commands == scroll_commands + 1,
+            "Settings scrollbar release duplicated the accepted command");
+    const auto dragged = offset("settings-form");
+    send(KeyDown{Key::end});
+    require(offset("settings-form") == limit("settings-form") && offset("settings-form").y > dragged.y &&
+                scroll_retained == std::tuple{username.read(), draft(), applied, saves, saved.read(), selected.read()},
+            "Settings scrollbar keyboard operation lost independent application state");
+    (void)observe();
+    // The username rule rejects an edit past the limit as a failed command, keeping the field and the draft.
+    seek("username");
+    const auto limited = std::tuple{username.read(), draft(), applied, saves};
+    const auto limited_saves = saves;
+    const auto limit_commands = commands;
+    send(kumihimo::TextInput{std::string(username_limit, 'x')});
+    require(commands == limit_commands + 1 && limited == std::tuple{username.read(), draft(), applied, saves},
+            "The username rule did not reject a name past the limit");
+    (void)observe();
+    // The decimal Scale Slider moves between its stops through state.scale, from a key and from Activate, and
+    // Cancel restores the applied scale with the rest of the draft.
+    seek("scale");
+    send(KeyDown{Key::right});
+    send(Activate{}, CommandSource::gamepad);
+    require(scale.read() == 1.5f && name("scale") == "Scale: 1.5" && draft().scale == 1.5f && saves == limited_saves,
+            "Scale did not step between its decimal stops");
+    (void)observe();
+    seek("cancel");
+    send(Activate{});
+    require(scale.read() == 1.f && draft() == applied, "Cancel did not restore the scale");
+    // The bound About tabs select through state.about.<key>: a focus move along the list, then a click.
+    seek("section-about");
+    send(Activate{});
+    seek("about-tab-help");
+    send(Navigate{Direction::right, false}, CommandSource::gamepad);
+    require(about_tab.read() == "version" && app.focused() == "about-tab-version" && draft() == applied,
+            "A focus move along the About tabs did not select Version");
+    (void)observe();
+    click("about-tab-help");
+    require(about_tab.read() == "help" && draft() == applied, "A click on the Help tab did not select it");
+    (void)observe();
+    // The bound Density ComboBox opens on its selected option, chooses through state.density.<key> and closes
+    // to its trigger; the runtime routes Escape and an outside press through state.density_open.
+    seek("density");
+    send(Activate{});
+    require(density_open.read() && app.focused() == "density-option-comfortable",
+            "The density list did not open on the selected option");
+    (void)observe();
+    send(Navigate{Direction::down, false}, CommandSource::gamepad);
+    send(Activate{}, CommandSource::gamepad);
+    require(density.read() == "spacious" && !density_open.read() && app.focused() == "density" &&
+                draft().density == "spacious" && saves == limited_saves,
+            "A gamepad choice did not select Spacious");
+    (void)observe();
+    const auto density_commands = commands;
+    send(KeyDown{Key::down, {.alt = true}});
+    require(density_open.read() && app.focused() == "density-option-spacious", "Alt+Down did not open the list");
+    send(KeyDown{Key::escape});
+    require(!density_open.read() && density.read() == "spacious" && app.focused() == "density" &&
+                commands == density_commands + 2,
+            "Escape did not close the density list through its command");
+    click("density");
+    require(density_open.read(), "A click did not open the density list");
+    (void)observe();
+    click("density-option-compact");
+    require(density.read() == "compact" && !density_open.read() && app.focused() == "density",
+            "A click on Compact did not choose it");
+    click("density");
+    // The press itself closes the list, and its release reaches nothing.
+    const auto outside = commands;
+    const auto summary_point = center(geometry("summary").border_box);
+    send(PointerDown{{1}, summary_point}, CommandSource::pointer);
+    send(PointerUp{{1}, summary_point}, CommandSource::pointer);
+    require(!density_open.read() && density.read() == "compact" && app.focused() == "density" &&
+                commands == outside + 1,
+            "A press outside did not close the density list alone");
+    (void)observe();
+    seek("cancel");
+    send(Activate{});
+    require(density.read() == "comfortable" && draft() == applied, "Cancel did not restore the density");
+    (void)observe();
+    const auto recording = take(app.recording());
+    const auto replayed = take(play_replay(recording, text));
+    std::size_t reached = 0;
+    for (const auto& generation : replayed.generations)
+        if (reached < presented.size() && generation.paint == presented[reached]) ++reached;
+    require(reached == presented.size() && replayed.generations.back().paint == app.frame(),
+            "Replay did not present every accepted frame in order");
+    if (options.record) {
+        std::ofstream file(options.record, std::ios::binary);
+        file << take(save_replay(recording));
+        require(static_cast<bool>(file), "The recording could not be written");
+    }
+    out << saves.size() << " owned saves; " << commands << " host commands; " << extent.width << 'x' << extent.height
+        << " RGBA8 capture in memory (placeholder text, synthetic glyphs; no window); " << recording.steps.size()
+        << " replay steps reach " << presented.size() << " accepted frames\n";
+    accepted = std::move(presented);
+    return 0;
+}
+
+#ifndef KUMIHIMO_EXAMPLE_LIBRARY
+// The view source beside this file, whose path CMake passes in.
+std::string read_view() {
+    std::ifstream file(SETTINGS_STARTER_VIEW, std::ios::binary);
+    require(bool(file), "Cannot read " SETTINGS_STARTER_VIEW);
+    std::ostringstream source;
+    source << file.rdbuf();
+    return source.str();
+}
+#endif
+} // namespace
+
+#ifdef KUMIHIMO_EXAMPLE_LIBRARY
+#include "../fixtures.hpp"
+int kumihimo::examples::run_settings_starter(const FrameObserver& observer) {
+    try {
+        std::vector<UiDrawList> frames;
+        return run({.out = &std::cout,
+                    .frame_observer =
+                        [&](std::string_view name, Size size, const UiDrawList& paint) {
+                            if (observer) observer(name, size, paint);
+                        }},
+                   frames);
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}
+#else
+int main(int argc, char** argv) {
+    try {
+        const bool native =
+            argc == 2 && (std::string_view(argv[1]) == "--native" || std::string_view(argv[1]) == "--native-smoke");
+        // --record <file> saves the scripted sequence as a Replay JSON recording.
+        const bool record = argc == 3 && std::string_view(argv[1]) == "--record";
+        require(argc == 1 || native || record, "Usage: settings_starter [--native | --native-smoke | --record <file>]");
+#ifndef _WIN32
+        require(!native, "The Settings native host currently requires Windows");
+#endif
+        std::vector<UiDrawList> composed;
+        if (native) return run({.out = &std::cout, .native = argv[1]}, composed);
+        std::ostringstream composed_out;
+        if (const int status = run({.out = &composed_out, .record = record ? argv[2] : nullptr}, composed))
+            return status;
+        std::cout << composed_out.str();
+        // The same form written in settings.kumihimo, run through the same script: every accepted frame and every
+        // observed name must match the C++ composition's.
+        const auto view = take(ui::Runtime::load_view(read_view(), "settings.kumihimo"));
+        std::vector<UiDrawList> written;
+        std::ostringstream written_out;
+        (void)run({.view = &view, .out = &written_out}, written);
+        require(written == composed && written_out.str() == composed_out.str(),
+                "The view's frames differ from the C++ composition's");
+        std::cout << "settings.kumihimo presents the same " << written.size() << " frames\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
     }
 }
+#endif

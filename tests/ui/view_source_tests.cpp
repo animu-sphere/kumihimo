@@ -384,7 +384,7 @@ void diagnostics() {
            "Text { text: \"x\" }", "Tabs must hold only Tab elements");
     expect("view V { Column { Tabs { id: t label: \"T\" selected: bind(name) Tab { key: a } } } }", "view_property",
            "Tab { key: a }", "A Tab without a label must be rejected");
-    expect("view V { Dropdown { id: d label: name selected: bind(name) open: bind(on) } }", "view_value", "name",
+    expect("view V { Dropdown { id: d label: count selected: bind(name) open: bind(on) } }", "view_name", "count",
            "A Dropdown's label must be a string");
     expect("view V { TextInput { id: t label: \"T\" value: bind(name) } }", "view_name", "bind(name)",
            "A TextInput must bind a text edit state");
@@ -514,6 +514,113 @@ void runtime_names() {
     check(has(Runtime::load_view("view V { Column { gap 1 } }", "names.kumihimo").diagnostics, "view_syntax", ""),
           "Loading must report syntax errors before any name is bound");
 }
+// Components with props and a Slot, `if`/`else if`/`else`, `for` over a list, and expressions, composed again for
+// every replacement once mounted.
+void composition() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 240}, .text = &text});
+    const auto mode = app.state("mode", std::string("a"));
+    const auto items = app.state("items", std::vector<std::string>{"x", "y"});
+    const auto shown = app.state("shown", true);
+    int pressed = 0;
+    (void)take(app.command(Command("app.press", "Press").run([&](Change&) { ++pressed; })));
+    (void)take(app.command(Command("app.x", "X").run([&](Change&) { pressed += 10; })));
+    const std::string view_source = R"(
+component Labelled {
+    prop label: string
+    prop strong: bool = false
+    Row { Text { id: "label." + label text: label } if strong { Text { id: "strong." + label text: "!" } } Slot { } }
+}
+view Composed {
+    Column {
+        id: root
+        Labelled { label: "A" strong: mode == "a" Text { id: inner text: "inner" } }
+        if mode == "a" { Text { id: chosen text: "first" } }
+        else if !shown { Text { id: chosen text: "second" } }
+        else { Text { id: chosen text: "third: " + mode } }
+        for item in items {
+            if item == "x" { Button { id: "go." + item label: "Go " + item on activate: app.x } }
+            else { Button { id: "go." + item label: "Go " + item on activate: app.press } }
+        }
+    }
+})";
+    take(app.mount(take(Runtime::load_view(view_source, "composed.kumihimo"))));
+    check(take(app.semantic("label.A")).name == "A" && take(app.semantic("strong.A")).name == "!" &&
+              take(app.semantic("inner")).name == "inner" && take(app.semantic("chosen")).name == "first",
+          "A component must take its props and place its content at its Slot, and `if` must choose its arm");
+    (void)take(app.activate("go.x"));
+    (void)take(app.activate("go.y"));
+    check(pressed == 11 && take(app.semantic("go.y")).name == "Go y", "`for` must repeat its body for every item");
+
+    // The mounted view composes again when the states its `if` and `for` read change.
+    (void)take(app.update([&](Change& change) {
+        change.set(mode, std::string("b"));
+        change.set(items, std::vector<std::string>{"y", "z"});
+    }));
+    check(take(app.semantic("chosen")).name == "third: b" && !app.semantic("strong.A") && !app.semantic("go.x") &&
+              take(app.semantic("go.z")).name == "Go z",
+          "A mounted view must follow the states its conditions and lists read");
+    (void)take(app.update([&](Change& change) { change.set(shown, false); }));
+    check(take(app.semantic("chosen")).name == "second", "`else if` must choose its arm");
+
+    // A replacement whose composition fails is rejected with the view's diagnostics.
+    const auto rejected = app.update([&](Change& change) { change.set(items, std::vector<std::string>{"y", "y"}); });
+    const auto repeated = std::any_of(rejected.diagnostics.begin(), rejected.diagnostics.end(), [](const auto& error) {
+        return error.code == "view_value" && error.source && error.source->location.file == "composed.kumihimo";
+    });
+    check(!rejected && repeated && take(app.semantic("go.z")).name == "Go z",
+          "A replacement whose list repeats an item must be rejected and keep the presentation");
+}
+
+void composition_diagnostics() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 160}, .text = &text});
+    const auto on = app.state("on", false);
+    const auto name = app.state("name", std::string("Ada"));
+    const auto count = app.state("count", 1);
+    const auto keys = app.state("keys", std::vector<std::string>{"a", "a"});
+    const auto scope = ViewScope().state("on", on).state("name", name).state("count", count).list("keys", keys);
+    const auto expect = [&](std::string_view source, std::string_view code, std::string_view covered,
+                            const char* message) {
+        check(reports(load(source, scope), code, source, covered), message);
+    };
+    expect("view V { Column { } } view W { Column { } }", "view_syntax", "view", "A source must hold one view");
+    expect("component C { Column { } } component C { Row { } } view V { C { } }", "view_syntax", "C",
+           "A component must be defined once");
+    expect("component C { prop p: list Column { } } view V { C { } }", "view_syntax", "list",
+           "A prop must have a known type");
+    expect("view V { Column { Text { text: \"a\" + 1 } } }", "view_value", "\"a\" + 1", "Only strings must join");
+    expect("view V { Column { if count { Column { } } } }", "view_value", "count", "An `if` must test a bool");
+    expect("view V { Column { if name == count { Column { } } } }", "view_value", "name == count",
+           "A comparison must take values of one type");
+    expect("view V { Column { if !name { Column { } } } }", "view_value", "!name", "`!` must negate a bool");
+    expect("view V { Column { for k in name { Column { } } } }", "view_name", "name", "`for` must repeat over a list");
+    expect("view V { Column { for k in keys { Column { } } } }", "view_value", "keys",
+           "`for` must repeat over distinct items");
+    expect("view V { Column { Slot { } } }", "view_kind", "Slot { }", "A Slot must stand inside a component");
+    expect("component C { prop p: string Column { } } view V { Column { C { } } }", "view_property", "C { }",
+           "A prop without a default must be given");
+    expect("component C { prop p: string Column { } } view V { Column { C { p: count } } }", "view_value", "count",
+           "A prop must be given a value of its type");
+    expect("component C { Column { } } view V { Column { C { q: 1 } } }", "view_property", "q: 1",
+           "An undeclared prop must be rejected");
+    expect("component C { Column { } } view V { Column { C { Text { text: \"a\" } } } }", "view_property",
+           "Text { text: \"a\" }", "Content for a component without a Slot must be rejected");
+    expect("component C { Column { D { } } } component D { Column { C { } } } view V { Column { C { } } }", "view_kind",
+           "C { }", "A component must not use itself");
+    expect("component Outer { prop p: string Column { Inner { } } } component Inner { Column { Text { text: p } } } "
+           "view V { Column { Outer { p: \"x\" } } }",
+           "view_name", "p", "A component's body must not reach its caller's props");
+    expect("view V { Column { VerticalScrollbar { id: s label: \"S\" target: list on activate: app.missing } } }",
+           "view_name", "app.missing", "A scrollbar must request a registered command");
+
+    // Repetition is bounded by the composed element count.
+    std::vector<std::string> many;
+    for (int i = 0; i < 6000; ++i) many.push_back(std::to_string(i));
+    const auto wide = ViewScope().list("many", Value<std::vector<std::string>>(many));
+    const std::string repeated = "view V { Column { for a in many { Column { } Column { } } } }";
+    check(has(load(repeated, wide).diagnostics, "view_size", ""), "Repetition past the element bound must be rejected");
+}
 } // namespace
 
 int main() {
@@ -522,7 +629,10 @@ int main() {
         settings_form_parity();
         diagnostics();
         runtime_names();
-        std::cout << ".kumihimo view parity, Settings widget, name binding, diagnostic and location checks passed\n";
+        composition();
+        composition_diagnostics();
+        std::cout << ".kumihimo view parity, Settings widget, name binding, composition, diagnostic and location "
+                     "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

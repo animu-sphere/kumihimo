@@ -282,7 +282,7 @@ Automatic CTest imports use add_subdirectory only, including when Vulkan is enab
 | --- | --- |
 | `source_consumer` | Public alias compile/link requirements, embedded development defaults, host project/testing ownership, no core-only Vulkan/Slang discovery, document/tree use |
 | `first_app_consumer` | Copied three-file CMake application and its state/composition/input/CPU smoke |
-| `settings_starter_consumer` | Copied three-file application, Windows host libraries and window-free edit/Apply/Cancel smoke |
+| `settings_starter_consumer` | Copied four-file application with its view, Windows host libraries and window-free edit/Apply/Cancel smoke on the C++ composition and the view |
 | `renderer_diagnostics_consumer` | Copied panel/host/sample sources and synthetic telemetry/settings smoke |
 | `source_consumer_vulkan` (optional) | Backend alias linkage and empty-context rejection without a GPU/window |
 

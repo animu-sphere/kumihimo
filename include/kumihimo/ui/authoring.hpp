@@ -27,6 +27,17 @@ public:
     Value(const char* value)
         requires std::is_same_v<T, std::string>
         : value_(std::string(value)) {}
+    // The value now: the literal, or the state or computed value as C++ code reads it.
+    T read() const {
+        return std::visit(
+            [](const auto& value) -> T {
+                if constexpr (std::is_same_v<std::decay_t<decltype(value)>, T>)
+                    return value;
+                else
+                    return value.read();
+            },
+            value_);
+    }
 
 private:
     T snapshot(const ReactiveRuntime& runtime) const {
@@ -305,6 +316,14 @@ struct SplitPaneProps {
     SplitPaneLimits limits;
     std::string label = "Resize panes";
     bool disabled = false;
+};
+// A scroll box as a scrollbar beside it presents it: the padding-box size its content scrolls in, and its
+// scroll geometry. Compose a Vertical or HorizontalScrollbar from viewport.height or viewport.width and
+// geometry.
+struct ScrollBox {
+    Size viewport;
+    ScrollGeometry geometry;
+    bool operator==(const ScrollBox&) const = default;
 };
 struct ScrollbarProps {
     Props node; // Required stable ID; reserve <id>-before, <id>-thumb and <id>-label.
@@ -651,6 +670,10 @@ private:
 // again: modifiers report modifier_unsupported, so style its nodes through the sheet.
 Element Document(SourcedDocument);
 Element Document(UiDocument);
+namespace detail {
+// An element whose lowering reports these diagnostics, for a composition that could not be made.
+Element rejected_element(std::vector<Diagnostic> errors);
+} // namespace detail
 Element Text(Value<std::string>, Props = {});
 // A read-only paragraph whose text mixes styles, links and inline elements and wraps as one flow. Text breaks
 // after spaces and hyphens and between Japanese characters, never before closing punctuation or after opening

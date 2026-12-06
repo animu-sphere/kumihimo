@@ -4,6 +4,8 @@ target_compile_definitions(kumihimo_first_app PRIVATE
     FIRST_APP_VIEW="${CMAKE_CURRENT_SOURCE_DIR}/examples/first-app/first-app.kumihimo")
 add_executable(kumihimo_settings_starter examples/settings-starter/main.cpp)
 target_link_libraries(kumihimo_settings_starter PRIVATE kumihimo::core)
+target_compile_definitions(kumihimo_settings_starter PRIVATE
+    SETTINGS_STARTER_VIEW="${CMAKE_CURRENT_SOURCE_DIR}/examples/settings-starter/settings.kumihimo")
 if(WIN32)
     target_link_libraries(kumihimo_settings_starter PRIVATE user32 gdi32 imm32)
 endif()

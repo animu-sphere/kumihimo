@@ -9,7 +9,25 @@ namespace {
 
 constexpr std::size_t max_view_bytes = 1u << 20;
 
-enum class Token { name, string, number, color, open, close, colon, left, right, comma, semicolon, end };
+enum class Token {
+    name,
+    string,
+    number,
+    color,
+    open,
+    close,
+    colon,
+    left,
+    right,
+    comma,
+    semicolon,
+    plus,
+    equal,
+    not_equal,
+    bang,
+    assign,
+    end
+};
 
 struct Lexeme {
     Token token = Token::end;
@@ -19,13 +37,24 @@ struct Lexeme {
     SourceSpan span;
 };
 
+// A bounded expression: a literal, a name, `a + b` joining strings, `a == b` or `a != b` comparing values of one
+// type, or `!a` negating a bool.
+struct Expr {
+    enum class Op { string, number, name, join, equal, not_equal, negate } op = Op::string;
+    std::string text; // A string literal or a name.
+    double number = 0;
+    std::vector<Expr> operands;
+    SourceSpan span;
+};
+
 // A property's value as written.
 struct Written {
-    enum class Form { string, numbers, color, name, bind } form = Form::string;
+    enum class Form { string, numbers, color, name, bind, expression } form = Form::string;
     std::string text;                 // The first string, the name or the bound state's name.
     std::vector<std::string> strings; // Every string of a string value, such as `classes: "a" "b"`.
     std::vector<float> numbers;
     Color color;
+    std::shared_ptr<const Expr> expression;
     SourceSpan span;
 };
 struct Property {
@@ -34,11 +63,34 @@ struct Property {
     Written value;
     SourceSpan span;
 };
+// An element, an `if` with its arms or a `for` with its body.
 struct Node {
-    std::string kind;
+    enum class Shape { element, branch, loop } shape = Shape::element;
+    std::string kind; // An element's kind, `if` or `for`.
     SourceSpan span;
     std::vector<Property> properties;
-    std::vector<Node> children;
+    std::vector<Node> children;                  // An element's children or a loop's body.
+    std::vector<std::optional<Expr>> conditions; // Each arm's condition; an `else` arm has none.
+    std::vector<std::vector<Node>> arms;
+    std::string variable, collection; // for <variable> in <collection>
+    SourceSpan collection_span;
+};
+// `prop <name>: <string | bool | number> [= <value>]`
+struct Prop {
+    enum class Type { string, boolean, number } type = Type::string;
+    std::string name;
+    std::optional<Written> fallback;
+    SourceSpan span;
+};
+struct Component {
+    std::string name;
+    std::vector<Prop> props;
+    Node root;
+};
+struct Document {
+    std::string name;
+    Node root;
+    std::map<std::string, Component, std::less<>> components;
 };
 
 struct Failure {
@@ -55,16 +107,43 @@ class Parser {
 public:
     Parser(std::string_view source, const std::string& file) : source_(source), file_(file) { advance(); }
 
-    // view <Name> { <element> }: the view's name and its element.
-    std::pair<std::string, Node> view() {
-        const auto keyword = take(Token::name, "Start the source with `view <Name> {`.");
-        if (keyword.text != "view") fail(keyword.span, "Start the source with `view <Name> {`.");
-        auto name = take(Token::name, "Name the view after `view`.").text;
-        take(Token::open, "Open the view with `{`.");
-        auto root = element(take(Token::name, "Write an element kind, such as `Column {`."), 1);
-        take(Token::close, "Close the view with `}` after its one element.");
-        if (current_.token != Token::end) fail(current_.span, "Write nothing after the view's closing `}`.");
-        return {std::move(name), std::move(root)};
+    // Components and one view, in any order.
+    Document document() {
+        Document parsed;
+        bool viewed = false;
+        std::optional<SourceSpan> first;
+        do {
+            const auto keyword = take(Token::name, "Start with `view <Name> {` or `component <Name> {`.");
+            if (!first) first = keyword.span;
+            if (keyword.text == "view") {
+                if (viewed) fail(keyword.span, "Write one view in a source.");
+                viewed = true;
+                parsed.name = take(Token::name, "Name the view after `view`.").text;
+                take(Token::open, "Open the view with `{`.");
+                parsed.root = element(take(Token::name, "Write an element kind, such as `Column {`."), 1);
+                take(Token::close, "Close the view with `}` after its one element.");
+            } else if (keyword.text == "component") {
+                const auto name = take(Token::name, "Name the component after `component`.");
+                if (parsed.components.contains(name.text))
+                    fail(name.span, "Define component '" + name.text + "' once.");
+                Component component{name.text, {}, {}};
+                take(Token::open, "Open the component with `{`.");
+                while (current_.token == Token::name && current_.text == "prop") {
+                    auto declared = prop();
+                    for (const auto& earlier : component.props)
+                        if (earlier.name == declared.name)
+                            fail(declared.span, "Declare prop `" + declared.name + "` once.");
+                    component.props.push_back(std::move(declared));
+                }
+                component.root = element(take(Token::name, "Write the component's element after its props."), 1);
+                take(Token::close, "Close the component with `}` after its one element.");
+                parsed.components.emplace(name.text, std::move(component));
+            } else {
+                fail(keyword.span, "Start with `view <Name> {` or `component <Name> {`.");
+            }
+        } while (current_.token != Token::end);
+        if (!viewed) fail(*first, "Write a view: `view <Name> { <element> }`.");
+        return parsed;
     }
 
 private:
@@ -78,17 +157,47 @@ private:
         return taken;
     }
 
-    // An element whose kind has been read: `{`, then properties, events and child elements, then `}`.
+    Prop prop() {
+        const auto keyword = take(Token::name, "");
+        Prop made;
+        made.name = take(Token::name, "Name the prop after `prop`.").text;
+        take(Token::colon, "Write `:` and the prop's type after its name.");
+        const auto type = take(Token::name, "Give the prop a type: string, bool or number.");
+        if (type.text == "string")
+            made.type = Prop::Type::string;
+        else if (type.text == "bool")
+            made.type = Prop::Type::boolean;
+        else if (type.text == "number")
+            made.type = Prop::Type::number;
+        else
+            fail(type.span, "Give the prop a type: string, bool or number.");
+        made.span = {keyword.span.begin, type.span.end};
+        if (current_.token == Token::assign) {
+            advance();
+            made.fallback = value();
+            made.span.end = made.fallback->span.end;
+        }
+        return made;
+    }
+
+    // An element whose kind has been read: `{`, then properties, events, child elements, `if` and `for`, then `}`.
     Node element(const Lexeme& kind, std::size_t depth) {
         if (depth > max_document_depth)
             fail(kind.span, "Nest elements at most " + std::to_string(max_document_depth) + " deep.", "view_depth");
-        Node node{kind.text, kind.span, {}, {}};
+        Node node;
+        node.kind = kind.text;
+        node.span = kind.span;
         take(Token::open, "Open the element with `{` after its kind.");
         while (current_.token != Token::close) {
-            if (current_.token != Token::name) fail(current_.span, "Write a property, an event or an element.");
+            if (current_.token != Token::name)
+                fail(current_.span, "Write a property, an event, an element, `if` or `for`.");
             auto name = take(Token::name, "");
             if (current_.token == Token::open) {
                 node.children.push_back(element(name, depth + 1));
+                continue;
+            }
+            if (auto control = statement(name, depth + 1)) {
+                node.children.push_back(std::move(*control));
                 continue;
             }
             Property property{name.text, false, {}, name.span};
@@ -106,38 +215,179 @@ private:
         advance();
         return node;
     }
+    // `if` or `for` after its keyword, unless the keyword names a property.
+    std::optional<Node> statement(const Lexeme& keyword, std::size_t depth) {
+        if (current_.token == Token::colon || (keyword.text != "if" && keyword.text != "for")) return std::nullopt;
+        if (depth > max_document_depth)
+            fail(keyword.span, "Nest elements at most " + std::to_string(max_document_depth) + " deep.", "view_depth");
+        Node node;
+        node.kind = keyword.text;
+        node.span = keyword.span;
+        if (keyword.text == "if") {
+            node.shape = Node::Shape::branch;
+            node.conditions.push_back(expression());
+            node.arms.push_back(block(depth, node.span));
+            while (current_.token == Token::name && current_.text == "else") {
+                advance();
+                if (current_.token == Token::name && current_.text == "if") {
+                    advance();
+                    node.conditions.push_back(expression());
+                    node.arms.push_back(block(depth, node.span));
+                } else {
+                    node.conditions.push_back(std::nullopt);
+                    node.arms.push_back(block(depth, node.span));
+                    break;
+                }
+            }
+            return node;
+        }
+        node.shape = Node::Shape::loop;
+        node.variable = take(Token::name, "Name the item after `for`: `for <item> in <list> {`.").text;
+        const auto in = take(Token::name, "Write `in` after the item: `for <item> in <list> {`.");
+        if (in.text != "in") fail(in.span, "Write `in` after the item: `for <item> in <list> {`.");
+        const auto collection = take(Token::name, "Name the list after `in`.");
+        node.collection = collection.text;
+        node.collection_span = collection.span;
+        node.children = block(depth, node.span);
+        return node;
+    }
+    // `{`, elements, `if` and `for`, then `}`, which ends the span.
+    std::vector<Node> block(std::size_t depth, SourceSpan& span) {
+        take(Token::open, "Open the block with `{`.");
+        std::vector<Node> nodes;
+        while (current_.token != Token::close) {
+            if (current_.token != Token::name) fail(current_.span, "Write elements, `if` and `for` in a block.");
+            auto name = take(Token::name, "");
+            if (current_.token == Token::open)
+                nodes.push_back(element(name, depth + 1));
+            else if (auto control = statement(name, depth + 1))
+                nodes.push_back(std::move(*control));
+            else
+                fail(name.span, "Write elements, `if` and `for` in a block, not properties.");
+        }
+        span.end = current_.span.end;
+        advance();
+        return nodes;
+    }
+
+    Expr expression() { return equality(unary()); }
+    // A join, compared once with `==` or `!=`.
+    Expr equality(Expr first) {
+        auto left = join(std::move(first));
+        if (current_.token == Token::equal || current_.token == Token::not_equal) {
+            const auto op = current_.token == Token::equal ? Expr::Op::equal : Expr::Op::not_equal;
+            advance();
+            auto right = join(unary());
+            Expr made{op, {}, 0, {}, {left.span.begin, right.span.end}};
+            made.operands.push_back(std::move(left));
+            made.operands.push_back(std::move(right));
+            left = std::move(made);
+        }
+        if (current_.token == Token::equal || current_.token == Token::not_equal)
+            fail(current_.span, "Compare once; group further comparisons with parentheses.");
+        return left;
+    }
+    Expr join(Expr first) {
+        while (current_.token == Token::plus) {
+            advance();
+            auto right = unary();
+            Expr made{Expr::Op::join, {}, 0, {}, {first.span.begin, right.span.end}};
+            made.operands.push_back(std::move(first));
+            made.operands.push_back(std::move(right));
+            first = std::move(made);
+        }
+        return first;
+    }
+    Expr unary() {
+        if (current_.token != Token::bang) return primary();
+        const auto begin = current_.span.begin;
+        advance();
+        auto operand = unary();
+        Expr made{Expr::Op::negate, {}, 0, {}, {begin, operand.span.end}};
+        made.operands.push_back(std::move(operand));
+        return made;
+    }
+    Expr primary() {
+        Expr made{Expr::Op::string, current_.text, current_.number, {}, current_.span};
+        switch (current_.token) {
+            case Token::string:
+                break;
+            case Token::number:
+                made.op = Expr::Op::number;
+                break;
+            case Token::name:
+                made.op = Expr::Op::name;
+                break;
+            case Token::left: {
+                const auto begin = current_.span.begin;
+                advance();
+                auto inner = expression();
+                inner.span = {begin, current_.span.end};
+                take(Token::right, "Close the group with `)`.");
+                return inner;
+            }
+            default:
+                fail(current_.span, "Write a string, a number, a name or `(` in an expression.");
+        }
+        advance();
+        return made;
+    }
+
     Written value() {
         Written written;
         written.span = current_.span;
+        const auto operation = [&] {
+            return current_.token == Token::plus || current_.token == Token::equal ||
+                   current_.token == Token::not_equal;
+        };
+        const auto expressed = [&](Expr first) {
+            auto made = equality(std::move(first));
+            written.form = Written::Form::expression;
+            written.span = made.span;
+            written.expression = std::make_shared<const Expr>(std::move(made));
+            return written;
+        };
         switch (current_.token) {
-            case Token::string:
+            case Token::bang:
+            case Token::left:
+                return expressed(unary());
+            case Token::string: {
+                Expr first{Expr::Op::string, current_.text, 0, {}, current_.span};
                 written.text = current_.text;
                 while (current_.token == Token::string) {
                     written.strings.push_back(std::move(current_.text));
                     written.span.end = current_.span.end;
                     advance();
                 }
-                return written;
+                if (!operation()) return written;
+                if (written.strings.size() > 1) fail(current_.span, "Join one string at a time with `+`.");
+                return expressed(std::move(first));
+            }
             case Token::color:
                 written.form = Written::Form::color;
                 written.color = current_.color;
                 advance();
                 return written;
-            case Token::number:
+            case Token::number: {
+                Expr first{Expr::Op::number, {}, current_.number, {}, current_.span};
                 written.form = Written::Form::numbers;
                 while (current_.token == Token::number) {
                     written.numbers.push_back(current_.number);
                     written.span.end = current_.span.end;
                     advance();
                 }
-                return written;
+                if (!operation()) return written;
+                if (written.numbers.size() > 1) fail(current_.span, "Compare one number at a time.");
+                return expressed(std::move(first));
+            }
             case Token::name:
                 break;
             default:
-                fail(current_.span, "Write a value: a string, numbers, a color or a name.");
+                fail(current_.span, "Write a value: a string, numbers, a color, a name or an expression.");
         }
         auto name = take(Token::name, "");
         if (current_.token != Token::left) {
+            if (operation()) return expressed(Expr{Expr::Op::name, name.text, 0, {}, name.span});
             written.form = Written::Form::name;
             written.text = std::move(name.text);
             return written;
@@ -180,6 +430,13 @@ private:
             current_.token = token;
             current_.span.end = ++at_;
         };
+        // `=` or `!`, or `==` or `!=` when `=` follows.
+        const auto paired = [&](Token alone, Token doubled) {
+            const bool both = at_ + 1 < source_.size() && source_[at_ + 1] == '=';
+            current_.token = both ? doubled : alone;
+            at_ += both ? 2 : 1;
+            current_.span.end = at_;
+        };
         switch (c) {
             case '{':
                 return single(Token::open);
@@ -195,6 +452,12 @@ private:
                 return single(Token::comma);
             case ';':
                 return single(Token::semicolon);
+            case '+':
+                return single(Token::plus);
+            case '=':
+                return paired(Token::assign, Token::equal);
+            case '!':
+                return paired(Token::bang, Token::not_equal);
             case '"':
                 return string();
             case '#':
@@ -293,66 +556,190 @@ private:
     Lexeme current_;
 };
 
+// A value an expression reads: a string, a number or a bool.
+using Scalar = std::variant<std::string, double, bool>;
+std::string type_of(const Scalar& value) {
+    static const char* const names[] = {"a string", "a number", "a bool"};
+    return names[value.index()];
+}
+
+constexpr std::string_view builtin_kinds[] = {"Column",
+                                              "Row",
+                                              "ScrollView",
+                                              "Text",
+                                              "Button",
+                                              "Checkbox",
+                                              "TextInput",
+                                              "Slider",
+                                              "Tabs",
+                                              "Dropdown",
+                                              "ComboBox",
+                                              "HorizontalSplitPane",
+                                              "VerticalSplitPane",
+                                              "VerticalScrollbar",
+                                              "HorizontalScrollbar"};
+bool builtin(std::string_view kind) {
+    return std::find(std::begin(builtin_kinds), std::end(builtin_kinds), kind) != std::end(builtin_kinds);
+}
+
 } // namespace
 
-// A parsed view: its name, file and element tree.
+// A parsed view: its name, file, element tree and the components it may use.
 struct detail::ViewTree {
     std::string name, file;
     Node root;
+    std::map<std::string, Component, std::less<>> components;
 };
 
-// Composes parsed elements with the C++ form functions, reporting every problem it finds. A name resolves to what
-// the view binds, else to the fallback's entry of that name.
+// Composes parsed elements with the C++ form functions, reporting every problem it finds. A name resolves to a
+// prop of the component being composed or an item of an enclosing `for`, then to what the view binds, then to the
+// fallback's entry of that name. Expressions, conditions and lists are read when the view is composed.
 struct detail::ViewLoader {
     const ViewScope& bound; // What the view binds itself.
     const ViewScope& fallback;
-    const std::string& file;
+    const ViewTree& tree;
     std::vector<Diagnostic> errors;
     std::vector<Element> lists;           // ComboBox lists, composed last under the root.
     std::optional<SourceSpan> list_owner; // The first ComboBox, which a root that holds no children names.
+    // The props of the component being composed and the items of enclosing loops, innermost last.
+    std::vector<std::pair<std::string, Scalar>> locals;
+    // The content each component invocation passes to its Slot, innermost last, and whether a Slot placed it.
+    struct Slotted {
+        const std::vector<Element>* content;
+        bool placed = false;
+    };
+    std::vector<Slotted> slots;
+    std::vector<std::string> active; // Components being composed, to reject one that uses itself.
+    std::size_t expanded = 0;        // Elements composed, bounded by max_document_nodes.
 
     void report(const char* code, SourceSpan span, std::string message) {
-        errors.push_back(view_error(code, file, span, std::move(message)));
+        errors.push_back(view_error(code, tree.file, span, std::move(message)));
     }
     // The scope that answers for this name.
     const ViewScope& scope(std::string_view name) const { return bound.contains(name) ? bound : fallback; }
+    const Scalar* local(std::string_view name) const {
+        for (auto it = locals.rbegin(); it != locals.rend(); ++it)
+            if (it->first == name) return &it->second;
+        return nullptr;
+    }
     static bool container(std::string_view kind) { return kind == "Column" || kind == "Row" || kind == "ScrollView"; }
 
-    // The text a property names: a literal, a scope value or a string state.
+    // The value a name holds now.
+    std::optional<Scalar> read(const std::string& name, SourceSpan span) {
+        if (const auto* found = local(name)) return *found;
+        const auto& names = scope(name);
+        try {
+            if (const auto found = names.values_.find(name); found != names.values_.end())
+                return Scalar(found->second.read());
+            if (const auto found = names.states_.find(name); found != names.states_.end()) {
+                std::optional<Scalar> value;
+                std::visit(
+                    [&](const auto& state) {
+                        using T = std::decay_t<decltype(state.read())>;
+                        if constexpr (std::is_same_v<T, std::string> || std::is_same_v<T, bool>)
+                            value = Scalar(state.read());
+                        else if constexpr (std::is_same_v<T, int> || std::is_same_v<T, float>)
+                            value = Scalar(static_cast<double>(state.read()));
+                    },
+                    found->second);
+                if (value) return value;
+                report("view_name", span, "'" + name + "' is a text edit state, which only a TextInput binds.");
+                return std::nullopt;
+            }
+        } catch (const ReactiveError& error) {
+            auto diagnostic = error.diagnostic();
+            diagnostic.byte_offset = span.begin;
+            diagnostic.source = DiagnosticSource{{tree.file, span}, DiagnosticOrigin::value};
+            errors.push_back(std::move(diagnostic));
+            return std::nullopt;
+        }
+        report("view_name", span,
+               names.contains(name) ? "'" + name + "' is not a value an expression reads."
+                                    : "Nothing the view reaches is named '" + name + "'.");
+        return std::nullopt;
+    }
+    std::optional<Scalar> evaluate(const Expr& expr) {
+        switch (expr.op) {
+            case Expr::Op::string:
+                return Scalar(expr.text);
+            case Expr::Op::number:
+                return Scalar(expr.number);
+            case Expr::Op::name:
+                return read(expr.text, expr.span);
+            case Expr::Op::negate: {
+                const auto value = evaluate(expr.operands[0]);
+                if (!value) return std::nullopt;
+                if (const auto* flag = std::get_if<bool>(&*value)) return Scalar(!*flag);
+                report("view_value", expr.span, "Negate only a bool with `!`, not " + type_of(*value) + ".");
+                return std::nullopt;
+            }
+            case Expr::Op::join: {
+                const auto left = evaluate(expr.operands[0]);
+                const auto right = evaluate(expr.operands[1]);
+                if (!left || !right) return std::nullopt;
+                const auto* a = std::get_if<std::string>(&*left);
+                const auto* b = std::get_if<std::string>(&*right);
+                if (a && b) return Scalar(*a + *b);
+                report("view_value", expr.span, "Join only strings with `+`.");
+                return std::nullopt;
+            }
+            default: {
+                const auto left = evaluate(expr.operands[0]);
+                const auto right = evaluate(expr.operands[1]);
+                if (!left || !right) return std::nullopt;
+                if (left->index() != right->index()) {
+                    report("view_value", expr.span,
+                           "Compare values of one type, not " + type_of(*left) + " and " + type_of(*right) + ".");
+                    return std::nullopt;
+                }
+                const bool same = *left == *right;
+                return Scalar(expr.op == Expr::Op::equal ? same : !same);
+            }
+        }
+    }
+    // A property's value read now: one string, one number, a name or an expression.
+    std::optional<Scalar> scalar(const Property& property) {
+        const auto& written = property.value;
+        if (written.form == Written::Form::string && written.strings.size() == 1) return Scalar(written.text);
+        if (written.form == Written::Form::numbers && written.numbers.size() == 1)
+            return Scalar(static_cast<double>(written.numbers.front()));
+        if (written.form == Written::Form::name) return read(written.text, written.span);
+        if (written.form == Written::Form::expression) return evaluate(*written.expression);
+        report("view_value", written.span, "Give `" + property.name + "` one string, number, name or expression.");
+        return std::nullopt;
+    }
+    template<class T> std::optional<T> typed(const Property& property, const char* type) {
+        const auto value = scalar(property);
+        if (!value) return std::nullopt;
+        if (const auto* typed = std::get_if<T>(&*value)) return *typed;
+        const auto& written = property.value;
+        const bool named = written.form == Written::Form::name && !local(written.text);
+        report(named ? "view_name" : "view_value", written.span,
+               (named ? "'" + written.text + "' is " + type_of(*value) + "; " : std::string()) + "Give `" +
+                   property.name + "` " + type + ".");
+        return std::nullopt;
+    }
+
+    // The text a property shows: a string, a scope value or string state the text follows, or a value read now.
     std::optional<Value<std::string>> text(const Property& property) {
         const auto& written = property.value;
-        if (written.form == Written::Form::string && written.strings.size() == 1)
-            return Value<std::string>(written.text);
-        if (written.form == Written::Form::name) {
+        if (written.form == Written::Form::name && !local(written.text)) {
             const auto& names = scope(written.text);
             if (const auto found = names.values_.find(written.text); found != names.values_.end()) return found->second;
             if (const auto found = names.states_.find(written.text); found != names.states_.end())
                 if (const auto* state = std::get_if<Signal<std::string>>(&found->second))
                     return Value<std::string>(*state);
-            report("view_name", written.span,
-                   names.contains(written.text)
-                       ? "'" + written.text + "' is not a text; `" + property.name + "` reads a string value or state."
-                       : "Nothing the view reaches is named '" + written.text + "'.");
-            return std::nullopt;
         }
-        report("view_value", written.span, "Give `" + property.name + "` a string or a name.");
+        if (auto value = typed<std::string>(property, "a string")) return Value<std::string>(std::move(*value));
         return std::nullopt;
     }
     // A fixed string, such as the label of a widget that does not read one from state.
-    std::optional<std::string> literal(const Property& property) {
-        if (property.value.form == Written::Form::string && property.value.strings.size() == 1)
-            return property.value.text;
-        report("view_value", property.value.span, "Give `" + property.name + "` one string.");
-        return std::nullopt;
-    }
-    // An option's or tab's key: a name or a string.
-    std::optional<std::string> key(const Property& property) {
+    std::optional<std::string> literal(const Property& property) { return typed<std::string>(property, "a string"); }
+    // An ID or an entry's key: a bare name is itself, unless it names a prop or an item.
+    std::optional<std::string> identifier(const Property& property) {
         const auto& written = property.value;
-        if (written.form == Written::Form::name ||
-            (written.form == Written::Form::string && written.strings.size() == 1))
-            return written.text;
-        report("view_value", written.span, "Give `key` a name or a string.");
-        return std::nullopt;
+        if (written.form == Written::Form::name && !local(written.text)) return written.text;
+        return typed<std::string>(property, "a name or a string");
     }
     // The state `bind(<state>)` names, of the type the property binds.
     template<class T> std::optional<Signal<T>> state(const Property& property, const char* type) {
@@ -377,10 +764,30 @@ struct detail::ViewLoader {
                    : "No state the view reaches is named '" + written.text + "'.");
         return nullptr;
     }
+    // The command `on activate:` requests: a command name, or a prop, item or expression that makes one.
+    const CommandHandle* command(const Property& property) {
+        const auto& written = property.value;
+        std::optional<std::string> name;
+        if (written.form == Written::Form::name && !local(written.text))
+            name = written.text;
+        else if (written.form == Written::Form::name || written.form == Written::Form::expression)
+            name = typed<std::string>(property, "a command name");
+        else
+            report("view_value", written.span, "Name a command after `on activate:`.");
+        if (!name) return nullptr;
+        const auto& names = scope(*name);
+        if (const auto found = names.commands_.find(*name); found != names.commands_.end()) return &found->second;
+        report("view_name", written.span, "No command the view reaches is named '" + *name + "'.");
+        return nullptr;
+    }
     std::optional<float> number(const Property& property) {
-        if (property.value.form == Written::Form::numbers && property.value.numbers.size() == 1)
-            return property.value.numbers.front();
-        report("view_value", property.value.span, "Give `" + property.name + "` one number.");
+        const auto& written = property.value;
+        if (written.form == Written::Form::numbers && written.numbers.size() == 1) return written.numbers.front();
+        if (written.form == Written::Form::name || written.form == Written::Form::expression) {
+            if (const auto value = typed<double>(property, "a number")) return static_cast<float>(*value);
+            return std::nullopt;
+        }
+        report("view_value", written.span, "Give `" + property.name + "` one number.");
         return std::nullopt;
     }
     std::optional<int> whole(const Property& property) {
@@ -400,12 +807,7 @@ struct detail::ViewLoader {
         auto& style = props.style;
         const auto& name = property.name;
         if (name == "id") {
-            const auto& written = property.value;
-            if (written.form == Written::Form::name ||
-                (written.form == Written::Form::string && written.strings.size() == 1))
-                props.id = written.text;
-            else
-                report("view_value", written.span, "Give `id` a name or a string.");
+            if (auto value = identifier(property)) props.id = std::move(*value);
         } else if (name == "classes") {
             if (property.value.form == Written::Form::string)
                 props.classes = property.value.strings;
@@ -440,6 +842,159 @@ struct detail::ViewLoader {
         return true;
     }
 
+    // Composes these nodes in order: elements, the chosen arm of each `if`, each item of each `for`, and the
+    // invocation's content where a Slot stands.
+    void children(const std::vector<Node>& nodes, std::vector<Element>& out) {
+        for (const auto& node : nodes) {
+            if (expanded > max_document_nodes) return;
+            if (node.shape == Node::Shape::branch) {
+                for (std::size_t i = 0; i < node.arms.size(); ++i) {
+                    if (node.conditions[i]) {
+                        const auto chosen = evaluate(*node.conditions[i]);
+                        if (!chosen) break;
+                        const auto* flag = std::get_if<bool>(&*chosen);
+                        if (!flag) {
+                            report("view_value", node.conditions[i]->span,
+                                   "Give `if` a bool condition, not " + type_of(*chosen) + ".");
+                            break;
+                        }
+                        if (!*flag) continue;
+                    }
+                    children(node.arms[i], out);
+                    break;
+                }
+            } else if (node.shape == Node::Shape::loop) {
+                const auto items = list(node);
+                if (!items) continue;
+                for (const auto& item : *items) {
+                    locals.emplace_back(node.variable, Scalar(item));
+                    children(node.children, out);
+                    locals.pop_back();
+                }
+            } else if (node.kind == "Slot") {
+                if (slots.empty()) {
+                    report("view_kind", node.span, "Write a Slot inside a component.");
+                    continue;
+                }
+                if (!node.properties.empty() || !node.children.empty())
+                    report("view_property", node.span, "A Slot takes no properties or children.");
+                slots.back().placed = true;
+                for (const auto& element : *slots.back().content) out.push_back(element);
+            } else if (auto composed = element(node)) {
+                out.push_back(std::move(*composed));
+            }
+        }
+    }
+    // The distinct items a `for` repeats over.
+    std::optional<std::vector<std::string>> list(const Node& node) {
+        const auto& names = scope(node.collection);
+        const auto found = local(node.collection) ? names.lists_.end() : names.lists_.find(node.collection);
+        if (found == names.lists_.end()) {
+            report("view_name", node.collection_span,
+                   local(node.collection) || names.contains(node.collection)
+                       ? "'" + node.collection + "' is not a list; `for` repeats over one."
+                       : "No list the view reaches is named '" + node.collection + "'.");
+            return std::nullopt;
+        }
+        std::vector<std::string> items;
+        try {
+            items = found->second.read();
+        } catch (const ReactiveError& error) {
+            errors.push_back(error.diagnostic());
+            return std::nullopt;
+        }
+        std::set<std::string, std::less<>> seen;
+        for (const auto& item : items)
+            if (!seen.insert(item).second) {
+                report("view_value", node.collection_span,
+                       "Repeat over distinct items: '" + item + "' appears in '" + node.collection + "' twice.");
+                return std::nullopt;
+            }
+        return items;
+    }
+
+    // A component invocation: its props evaluated where it stands, its children composed there for its Slot, and
+    // its element composed with only its props as local names.
+    std::optional<Element> invoke(const Node& node, const Component& component) {
+        if (std::find(active.begin(), active.end(), component.name) != active.end()) {
+            report("view_kind", node.span, "Component '" + component.name + "' uses itself.");
+            return std::nullopt;
+        }
+        const auto matches = [](const Scalar& value, Prop::Type type) {
+            return value.index() == (type == Prop::Type::string ? 0u : type == Prop::Type::number ? 1u : 2u);
+        };
+        const auto type_name = [](Prop::Type type) {
+            return type == Prop::Type::string ? "a string" : type == Prop::Type::number ? "a number" : "a bool";
+        };
+        std::vector<std::pair<std::string, Scalar>> props;
+        bool valid = true;
+        std::set<std::string, std::less<>> seen;
+        for (const auto& property : node.properties) {
+            const auto key = (property.event ? "on " : "") + property.name;
+            if (!seen.insert(key).second) {
+                report("view_property", property.span, "Set `" + key + "` once.");
+                valid = false;
+                continue;
+            }
+            const auto declared = std::find_if(component.props.begin(), component.props.end(), [&](const Prop& prop) {
+                return !property.event && prop.name == property.name;
+            });
+            if (declared == component.props.end()) {
+                report("view_property", property.span, component.name + " has no prop `" + key + "`.");
+                valid = false;
+                continue;
+            }
+            auto value = scalar(property);
+            if (value && !matches(*value, declared->type)) {
+                report("view_value", property.value.span,
+                       "Give `" + property.name + "` " + type_name(declared->type) + ", not " + type_of(*value) + ".");
+                value.reset();
+            }
+            if (!value) {
+                valid = false;
+                continue;
+            }
+            props.emplace_back(property.name, std::move(*value));
+        }
+        for (const auto& prop : component.props) {
+            if (seen.contains(prop.name)) continue;
+            if (!prop.fallback) {
+                report("view_property", node.span, component.name + " needs `" + prop.name + "`.");
+                valid = false;
+                continue;
+            }
+            // A default reads no prop or item.
+            auto outer = std::exchange(locals, {});
+            auto value = scalar(Property{prop.name, false, *prop.fallback, prop.span});
+            locals = std::move(outer);
+            if (value && !matches(*value, prop.type)) {
+                report("view_value", prop.fallback->span,
+                       "Give `" + prop.name + "` " + type_name(prop.type) + ", not " + type_of(*value) + ".");
+                value.reset();
+            }
+            if (!value) {
+                valid = false;
+                continue;
+            }
+            props.emplace_back(prop.name, std::move(*value));
+        }
+        std::vector<Element> content;
+        children(node.children, content);
+        if (!valid) return std::nullopt;
+        auto outer = std::exchange(locals, std::move(props));
+        slots.push_back({&content});
+        active.push_back(component.name);
+        auto made = element(component.root);
+        active.pop_back();
+        const bool placed = slots.back().placed;
+        slots.pop_back();
+        locals = std::move(outer);
+        if (!content.empty() && !placed)
+            report("view_property", node.children.front().span,
+                   component.name + " has no Slot for the elements written inside it.");
+        return made;
+    }
+
     // An Option of a Dropdown or ComboBox, or a Tab of Tabs, whose children are its panel.
     struct Entry {
         std::string key, label;
@@ -455,7 +1010,7 @@ struct detail::ViewLoader {
                 report("view_property", property.span, "Set `" + name + "` once.");
                 valid = false;
             } else if (name == "key") {
-                key = this->key(property);
+                key = identifier(property);
             } else if (name == "label") {
                 label = literal(property);
             } else {
@@ -475,8 +1030,7 @@ struct detail::ViewLoader {
                 valid = false;
             }
         } else {
-            for (const auto& child : node.children)
-                if (auto composed = element(child)) made.panel.push_back(std::move(*composed));
+            children(node.children, made.panel);
         }
         if (!valid || !key || !label) return std::nullopt;
         made.key = std::move(*key);
@@ -488,7 +1042,7 @@ struct detail::ViewLoader {
         std::vector<Entry> made;
         bool valid = true;
         for (const auto& child : node.children) {
-            if (child.kind != kind) {
+            if (child.shape != Node::Shape::element || child.kind != kind) {
                 report("view_kind", child.span,
                        node.kind + " holds only " + kind + " elements, not '" + child.kind + "'.");
                 valid = false;
@@ -503,30 +1057,34 @@ struct detail::ViewLoader {
     }
 
     std::optional<Element> element(const Node& node, bool root = false) {
-        static const std::vector<std::string_view> kinds{
-            "Column",           "Row",    "ScrollView", "Text",     "Button",   "Checkbox",
-            "TextInput",        "Slider", "Tabs",       "Dropdown", "ComboBox", "HorizontalSplitPane",
-            "VerticalSplitPane"};
-        if (std::find(kinds.begin(), kinds.end(), node.kind) == kinds.end()) {
+        if (++expanded > max_document_nodes) {
+            if (expanded == max_document_nodes + 1)
+                report("view_size", node.span,
+                       "Keep the composed view within " + std::to_string(max_document_nodes) + " elements.");
+            return std::nullopt;
+        }
+        if (!builtin(node.kind)) {
+            if (const auto found = tree.components.find(node.kind); found != tree.components.end())
+                return invoke(node, found->second);
             std::string message;
             if (node.kind == "Option")
                 message = "Write an Option inside a Dropdown or ComboBox.";
             else if (node.kind == "Tab")
                 message = "Write a Tab inside Tabs.";
             else {
-                message = "Use";
-                for (std::size_t i = 0; i < kinds.size(); ++i)
-                    message += std::string(i == 0                  ? " "
-                                           : i + 1 == kinds.size() ? " or "
-                                                                   : ", ") +
-                               std::string(kinds[i]);
+                message = "Use a component or";
+                for (std::size_t i = 0; i < std::size(builtin_kinds); ++i)
+                    message += std::string(i == 0                              ? " "
+                                           : i + 1 == std::size(builtin_kinds) ? " or "
+                                                                               : ", ") +
+                               std::string(builtin_kinds[i]);
                 message += ", not '" + node.kind + "'.";
             }
             report("view_kind", node.span, std::move(message));
             return std::nullopt;
         }
         Props props;
-        props.source = SourceLocation{file, node.span};
+        props.source = SourceLocation{tree.file, node.span};
         std::map<std::string, const Property*, std::less<>> own; // Kind-specific properties and events.
         std::set<std::string, std::less<>> seen;
         for (const auto& property : node.properties) {
@@ -553,16 +1111,15 @@ struct detail::ViewLoader {
         const auto& kind = node.kind;
         std::optional<Element> made;
         if (container(kind)) {
-            std::vector<Element> children;
-            for (const auto& child : node.children)
-                if (auto composed = element(child)) children.push_back(std::move(*composed));
+            std::vector<Element> composed;
+            children(node.children, composed);
             if (root) {
-                for (auto& list : lists) children.push_back(std::move(list));
+                for (auto& list : lists) composed.push_back(std::move(list));
                 lists.clear();
             }
-            made = kind == "Column" ? Column(std::move(children), std::move(props))
-                   : kind == "Row"  ? Row(std::move(children), std::move(props))
-                                    : ScrollView(std::move(children), std::move(props));
+            made = kind == "Column" ? Column(std::move(composed), std::move(props))
+                   : kind == "Row"  ? Row(std::move(composed), std::move(props))
+                                    : ScrollView(std::move(composed), std::move(props));
         } else if (kind == "HorizontalSplitPane" || kind == "VerticalSplitPane") {
             const auto* size = require("size");
             SplitPaneProps split;
@@ -575,13 +1132,13 @@ struct detail::ViewLoader {
             if (const auto* handle = optional("handle_size"))
                 if (const auto value = number(*handle)) split.limits.handle_size = *value;
             const auto state = size ? this->state<float>(*size, "a float") : std::nullopt;
+            const auto before = errors.size();
             std::vector<Element> panes;
-            for (const auto& child : node.children)
-                if (auto composed = element(child)) panes.push_back(std::move(*composed));
-            if (node.children.size() != 2)
-                report("view_property", node.span, kind + " holds exactly two child elements.");
+            children(node.children, panes);
+            if (panes.size() != 2 && errors.size() == before)
+                report("view_property", node.span, kind + " holds exactly two panes.");
             split.node = std::move(props);
-            if (state && node.children.size() == 2 && panes.size() == 2)
+            if (state && panes.size() == 2)
                 made =
                     kind == "HorizontalSplitPane"
                         ? HorizontalSplitPane(std::move(panes[0]), std::move(panes[1]), bind(*state), std::move(split))
@@ -595,7 +1152,7 @@ struct detail::ViewLoader {
             if (title && state && tabs) {
                 std::vector<TabPanel> panels;
                 for (auto& tab : *tabs)
-                    panels.push_back({std::move(tab.key), std::move(tab.label), std::move(tab.panel)});
+                    panels.emplace_back(std::move(tab.key), std::move(tab.label), std::move(tab.panel));
                 made = Tabs(std::move(*title), bind(*state), std::move(panels), {.node = std::move(props)});
             }
         } else if (kind == "Dropdown" || kind == "ComboBox") {
@@ -633,19 +1190,8 @@ struct detail::ViewLoader {
                 const auto* label = require("label");
                 const auto* activate = require("on activate");
                 auto value = label ? text(*label) : std::nullopt;
-                const CommandHandle* command = nullptr;
-                if (activate && activate->value.form != Written::Form::name)
-                    report("view_value", activate->value.span, "Name a command after `on activate:`.");
-                else if (activate) {
-                    const auto& names = scope(activate->value.text);
-                    const auto found = names.commands_.find(activate->value.text);
-                    if (found == names.commands_.end())
-                        report("view_name", activate->value.span,
-                               "No command the view reaches is named '" + activate->value.text + "'.");
-                    else
-                        command = &found->second;
-                }
-                if (value && command) made = Button(std::move(*value), *command, {.node = std::move(props)});
+                const auto* requested = activate ? command(*activate) : nullptr;
+                if (value && requested) made = Button(std::move(*value), *requested, {.node = std::move(props)});
             } else if (kind == "Checkbox") {
                 const auto* label = require("label");
                 const auto* checked = require("checked");
@@ -658,6 +1204,27 @@ struct detail::ViewLoader {
                 auto value = label ? text(*label) : std::nullopt;
                 const auto state = edited ? this->state<TextEditState>(*edited, "a text edit") : std::nullopt;
                 if (value && state) made = TextInput(std::move(*value), bind(*state), {.node = std::move(props)});
+            } else if (kind == "VerticalScrollbar" || kind == "HorizontalScrollbar") {
+                const auto* label = require("label");
+                const auto* target = require("target");
+                const auto* activate = require("on activate");
+                const auto* hovered = optional("hovered");
+                const auto* focused = optional("focused");
+                auto title = label ? literal(*label) : std::nullopt;
+                auto box_id = target ? identifier(*target) : std::nullopt;
+                const auto* requested = activate ? command(*activate) : nullptr;
+                const auto hover = hovered ? typed<bool>(*hovered, "a bool") : std::optional<bool>(false);
+                const auto focus = focused ? typed<bool>(*focused, "a bool") : std::optional<bool>(false);
+                if (title && box_id && requested && hover && focus) {
+                    const auto& find = bound.scroll_boxes_ ? bound.scroll_boxes_ : fallback.scroll_boxes_;
+                    const auto box = find ? find(*box_id).value_or(ScrollBox{}) : ScrollBox{};
+                    ScrollbarProps bar{
+                        .node = std::move(props), .target = *box_id, .hovered = *hover, .focused = *focus};
+                    made = kind == "VerticalScrollbar" ? VerticalScrollbar(std::move(*title), box.viewport.height,
+                                                                           box.geometry, *requested, std::move(bar))
+                                                       : HorizontalScrollbar(std::move(*title), box.viewport.width,
+                                                                             box.geometry, *requested, std::move(bar));
+                }
             } else {
                 const auto* label = require("label");
                 const auto* value = require("value");
@@ -711,9 +1278,9 @@ Result<LoadedView> LoadedView::parse(std::string_view source, std::string file) 
     if (source.size() > max_view_bytes)
         return {std::nullopt, {view_error("view_size", file, {0, 0}, "Keep a view source within 1 MiB.")}};
     try {
-        auto [name, root] = Parser(source, file).view();
-        return {LoadedView(std::make_shared<const detail::ViewTree>(
-                    detail::ViewTree{std::move(name), std::move(file), std::move(root)})),
+        auto parsed = Parser(source, file).document();
+        return {LoadedView(std::make_shared<const detail::ViewTree>(detail::ViewTree{
+                    std::move(parsed.name), std::move(file), std::move(parsed.root), std::move(parsed.components)})),
                 {}};
     } catch (const Failure& failure) {
         return {std::nullopt, {failure.diagnostic}};
@@ -724,7 +1291,7 @@ const std::string& LoadedView::name() const noexcept { return tree_->name; }
 const std::string& LoadedView::file() const noexcept { return tree_->file; }
 
 Result<Element> LoadedView::compose(const ViewScope& fallback) const {
-    detail::ViewLoader loader{scope_, fallback, tree_->file, {}};
+    detail::ViewLoader loader{scope_, fallback, *tree_};
     auto element = loader.element(tree_->root, true);
     if (!loader.lists.empty())
         loader.report(

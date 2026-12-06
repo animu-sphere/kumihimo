@@ -1,6 +1,6 @@
 # Select, scroll, edit, Apply and Cancel Settings
 
-Extend [your first app](first-app.md) with the [Settings starter](../../examples/settings-starter/main.cpp), its [CMake project](../../examples/settings-starter/CMakeLists.txt) and [Windows host](../../examples/settings-starter/native_win32.hpp). `Field` and `Settings` compose the application; `main` creates a `ui::Runtime`, registers the commands, mounts the form and drives it with scripted input or the Windows host. The [form API](../architecture/ui-model.md#implemented-c-form-authoring), [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) and [Settings consumer](../integrations/settings-app.md#implemented-copyable-editapply-starter-boundary) own their contracts.
+Extend [your first app](first-app.md) with the [Settings starter](../../examples/settings-starter/main.cpp), its [view](../../examples/settings-starter/settings.kumihimo), [CMake project](../../examples/settings-starter/CMakeLists.txt) and [Windows host](../../examples/settings-starter/native_win32.hpp). `Field` and `Settings` compose the application; `run` creates a `ui::Runtime`, registers the commands, mounts the form and drives it with scripted input or the Windows host, and `main` runs the scripted sequence on the C++ composition and then on the [same form written as a view](#write-the-form-as-a-view). The [form API](../architecture/ui-model.md#implemented-c-form-authoring), [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) and [Settings consumer](../integrations/settings-app.md#implemented-copyable-editapply-starter-boundary) own their contracts.
 
 ## Copy, build and run
 
@@ -8,7 +8,7 @@ Use the compiler and CMake prerequisites from [Getting Started](getting-started.
 
 ```powershell
 New-Item -ItemType Directory -Path build-settings-starter-source -Force | Out-Null
-Copy-Item examples/settings-starter/main.cpp, examples/settings-starter/CMakeLists.txt, examples/settings-starter/native_win32.hpp -Destination build-settings-starter-source
+Copy-Item examples/settings-starter/main.cpp, examples/settings-starter/settings.kumihimo, examples/settings-starter/CMakeLists.txt, examples/settings-starter/native_win32.hpp -Destination build-settings-starter-source
 cmake -S build-settings-starter-source -B build-settings-starter -G "Visual Studio 18 2026" -A x64 `
     -DKUMIHIMO_SOURCE_DIR=C:/dev/kumihimo
 cmake --build build-settings-starter --config Debug --parallel 4 -- /nodeReuse:false
@@ -18,7 +18,7 @@ cmake --build build-settings-starter --config Release --parallel 4 -- /nodeReuse
 ctest --test-dir build-settings-starter -C Release --output-on-failure --no-tests=error
 ```
 
-Replace `C:/dev/kumihimo` with the absolute checkout path. The three copied files are self-contained application sources; they may live outside the checkout. The project consumes only the public `kumihimo::core` target, inherits C++20 and public includes, and disables optional fonts/Vulkan. On Windows the application also links the Windows SDK's `user32` and `gdi32`. Embedded Kumihimo defaults exclude its tests/examples; the copied project's own default CTest runs the window-free `settings_starter` sequence.
+Replace `C:/dev/kumihimo` with the absolute checkout path. The four copied files are self-contained application sources; they may live outside the checkout. The project consumes only the public `kumihimo::core` target, inherits C++20 and public includes, and disables optional fonts/Vulkan. On Windows the application also links the Windows SDK's `user32` and `gdi32`. Embedded Kumihimo defaults exclude its tests/examples; the copied project's own default CTest runs the window-free `settings_starter` sequence.
 
 For local-source FetchContent, configure a separate directory with the same source:
 
@@ -31,7 +31,7 @@ cmake --build build-settings-starter-fetch --config Release --parallel 4 -- /nod
 ctest --test-dir build-settings-starter-fetch -C Release --output-on-failure --no-tests=error
 ```
 
-No network fetch is needed for either import. Independent checks copy these exact three files through the [consumer driver](../../tests/cmake/run-consumer.cmake). Actual configurations and results belong to [support](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#settings-native-host-evidence--2026-11-03).
+No network fetch is needed for either import. Independent checks copy these exact four files through the [consumer driver](../../tests/cmake/run-consumer.cmake). Actual configurations and results belong to [support](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#settings-native-host-evidence--2026-11-03).
 
 ## Run in a Windows window
 
@@ -95,11 +95,27 @@ The numeric sequence then focuses Volume, checks endpoints/steps and pointer dra
 
 ```text
 6 owned saves; 80 host commands; 640x240 RGBA8 capture in memory (placeholder text, synthetic glyphs; no window); 519 replay steps reach 234 accepted frames
+settings.kumihimo presents the same 234 frames
 ```
 
 The runtime [records](../architecture/ui-model.md#implemented-c-runtime-facade) the sequence from the first presentation on with `app.record()`. At the end the starter plays `app.recording()` back and requires every frame the sequence left accepted to appear in order, ending at the final one. `--record <file>` runs the same sequence and also saves the recording as [Replay JSON](../architecture/replay.md#implemented-replay-json-v1), which `kumihimo_snapshot capture` [turns into a snapshot bundle](../architecture/inspection.md#implemented-snapshot-bundle-tooling).
 
 The process exits nonzero with diagnostics on failure. Running without arguments is window-free and uses placeholder text and synthetic glyph marks; the Windows modes above supply the window, physical input normalization and display services.
+
+## Write the form as a view
+
+[settings.kumihimo](../../examples/settings-starter/settings.kumihimo) writes `Settings` as a [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views). A `Field` component takes the caption as a typed prop and places the control written inside it at its `Slot`. `for section in sections` repeats the category Buttons, `if selected == section` chooses the marked one, `"settings.section." + section` names its command, and `if`/`else if`/`else` chooses the Account, Feature or About branch. The scrollbar names its target, and the runtime supplies the form's scroll box.
+
+```cpp
+auto view = take(ui::Runtime::load_view(source, "settings.kumihimo"));
+view.value("saved", saved)
+    .list("sections", ui::Value<std::vector<std::string>>(sections))
+    .bind("scrollbar_hovered", bar_hovered)
+    .bind("scrollbar_focused", bar_focused);
+take(app.mount(view));
+```
+
+The runtime binds every other name to its state, the `summary` computed value or the command of that name. `saved`, `sections` and the scrollbar flags are bound explicitly, because the runtime's names for them are not view identifiers or the list is not a runtime state. The runtime composes the view again for every replacement, as it calls the C++ composition function again. `main` runs the scripted sequence a second time on the view and requires the same accepted frames, in order, and the same printed observations as the C++ run; the Windows modes and `--record` use the C++ composition.
 
 ## Compose the application and its styles
 

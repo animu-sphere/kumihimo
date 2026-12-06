@@ -359,7 +359,9 @@ struct Runtime::Host final : CommandHost {
 
 Runtime::Runtime(RuntimeOptions options)
     : options_(options), sheet_(options.sheet ? options.sheet : &no_sheet), theme_(options.theme),
-      viewport_(options.viewport) {}
+      viewport_(options.viewport) {
+    names_.scroll_boxes([this](std::string_view author_id) { return scroll(author_id); });
+}
 Runtime::~Runtime() = default;
 
 Result<CommandHandle> Runtime::command(Command command) {
@@ -391,9 +393,12 @@ Result<RuntimeUpdate> Runtime::mount(Element element) {
 
 Result<RuntimeUpdate> Runtime::mount(const LoadedView& view) {
     if (registry_) return fail<RuntimeUpdate>(error("runtime_mounted", "Mount the runtime once."));
-    auto element = view.compose(names_);
-    if (!element) return fail<RuntimeUpdate>(element);
-    return mount(std::move(*element.value));
+    if (auto element = view.compose(names_); !element) return fail<RuntimeUpdate>(element);
+    return mount([this, view] {
+        auto element = view.compose(names_);
+        if (!element) return detail::rejected_element(std::move(element.diagnostics));
+        return std::move(*element.value);
+    });
 }
 
 Result<RuntimeUpdate> Runtime::mount(std::function<Element()> compose) {
