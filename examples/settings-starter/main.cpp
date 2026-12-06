@@ -49,6 +49,8 @@ const std::vector<std::string> sections{"account", "feature", "about"};
 constexpr ui::SliderRange volume_range{0, 100, 5};
 constexpr ui::NumberRange scale_range{.75, 2, .25}; // The interface scale's decimal stops.
 constexpr ui::SplitPaneLimits pane_limits{96, 240, 8};
+const std::vector<ui::ComboBoxOption> densities{
+    {"compact", "Compact"}, {"comfortable", "Comfortable"}, {"spacious", "Spacious"}};
 constexpr std::size_t username_limit = 24; // Bytes of UTF-8.
 // The form's scroll box as the runtime laid it out, and the thumb's hover and focus feedback.
 struct ScrollbarView {
@@ -64,8 +66,8 @@ struct SettingsCommands {
 ui::Element Settings(const std::string& selected, ui::Binding<TextEditState> username, ui::Binding<bool> enabled,
                      ui::Value<std::string> summary, ui::Value<std::string> saved, ui::Binding<std::string> theme,
                      ui::Binding<bool> theme_open, ui::Binding<int> volume, ui::Binding<float> scale,
-                     ui::Binding<float> sidebar, ui::Binding<std::string> about, const ScrollbarView& scrollbar,
-                     const SettingsCommands& commands) {
+                     ui::Binding<float> sidebar, ui::Binding<std::string> about, ui::Binding<std::string> density,
+                     ui::Binding<bool> density_open, const ScrollbarView& scrollbar, const SettingsCommands& commands) {
     std::vector<ui::Element> choices;
     for (const auto& id : sections)
         choices.push_back(ui::Button((selected == id ? "* " : "") + id, commands.sections.at(id))
@@ -96,6 +98,10 @@ ui::Element Settings(const std::string& selected, ui::Binding<TextEditState> use
     rows.push_back(ui::Text(saved).id("save-result").classes({"status"}));
     rows.push_back(ui::Slider("Volume", volume, volume_range).id("volume").classes({"control"}));
     rows.push_back(ui::Slider("Scale", scale, scale_range).id("scale").classes({"control"}));
+    // The ComboBox's field sits in the form; its list is composed under the root after ordinary content.
+    auto density_parts =
+        ui::ComboBox("Density", density, densities, density_open, {.node = {.id = "density", .classes = {"control"}}});
+    rows.push_back(std::move(density_parts.field));
     return ui::Column(
                {ui::Text("Settings"),
                 ui::HorizontalSplitPane(
@@ -109,7 +115,8 @@ ui::Element Settings(const std::string& selected, ui::Binding<TextEditState> use
                              .id("settings-scrollbar")}),
                     sidebar, {.limits = pane_limits, .label = "Resize sidebar"})
                     .id("settings-panes")
-                    .height(144)})
+                    .height(144),
+                std::move(density_parts.list)})
         .id("settings")
         .classes({"form"});
 }
@@ -120,7 +127,8 @@ struct SettingsData {
     bool feature = false;
     std::string theme = "system";
     int volume = 50;
-    float scale = 1; // Saved and restored with the draft; the saved result does not name it.
+    float scale = 1;                     // Saved and restored with the draft; the saved result does not name it.
+    std::string density = "comfortable"; // Saved and restored like the scale.
     bool operator==(const SettingsData&) const = default;
 };
 std::string saved_caption(std::size_t count, const SettingsData& data) {
@@ -183,10 +191,12 @@ int main(int argc, char** argv) {
         const auto theme = app.state("theme", std::string("system"));
         const auto volume = app.state("volume", 50);
         const auto scale = app.state("scale", 1.f);
+        const auto density = app.state("density", std::string("comfortable"));
         const auto about_tab = app.state("about", std::string("help"));
         const auto saved = app.state("save-result", std::string("Not saved"));
         const auto selected = app.state("selected", std::string("account"));
         const auto theme_open = app.state("theme_open", false);
+        const auto density_open = app.state("density_open", false);
         const auto sidebar = app.state("sidebar", 140.f);
         const auto bar_hovered = app.state("scrollbar-hovered", false);
         const auto bar_focused = app.state("scrollbar-focused", false);
@@ -194,7 +204,8 @@ int main(int argc, char** argv) {
             return "User " + username.read().text + (enabled.read() ? "; feature enabled" : "; feature disabled");
         });
         const auto draft = [&] {
-            return SettingsData{username.read().text, enabled.read(), theme.read(), volume.read(), scale.read()};
+            return SettingsData{username.read().text, enabled.read(), theme.read(),
+                                volume.read(),        scale.read(),   density.read()};
         };
         // The application's own data. Only a command's accepted work changes it.
         SettingsData applied = draft();
@@ -242,6 +253,7 @@ int main(int argc, char** argv) {
             change.set(theme, applied.theme);
             change.set(volume, applied.volume);
             change.set(scale, applied.scale);
+            change.set(density, applied.density);
         });
         // The runtime requests the form's offset itself before this runs; accepting it needs nothing more.
         const auto scroll = command("settings.scroll", "Scroll settings", [](ui::Change&) {});
@@ -255,10 +267,12 @@ int main(int argc, char** argv) {
             // Bound controls request generated commands that stage each change without a hand-written command:
             // state.username edits, state.enabled toggles, state.volume, state.scale and state.sidebar take the
             // Sliders' stops and the handle's size, state.theme_open opens the theme choices, state.theme.<key>
-            // chooses one and state.about.<key> shows an About tab.
+            // chooses one, state.about.<key> shows an About tab, state.density_open opens the density list and
+            // state.density.<key> chooses a density. The runtime routes the density list's keys and presses.
             return Settings(
                 selected.read(), ui::bind(username), ui::bind(enabled), summary, saved, ui::bind(theme),
                 ui::bind(theme_open), ui::bind(volume), ui::bind(scale), ui::bind(sidebar), ui::bind(about_tab),
+                ui::bind(density), ui::bind(density_open),
                 {app.scroll("settings-form").value_or(ui::ScrollBox{}), bar_hovered.read(), bar_focused.read()},
                 registered);
         }));
@@ -593,13 +607,27 @@ int main(int argc, char** argv) {
                                                  (theme_open.read() ? " [-]" : " [+]"),
                     "Dropdown observation differs");
             require(present("theme-option-system") == theme_open.read(), "Collapsed Dropdown retained options");
+            const auto& chosen = *std::find_if(densities.begin(), densities.end(),
+                                               [&](const auto& option) { return option.key == density.read(); });
+            require(name("density") == "Density" && take(app.semantic("density")).value == chosen.label &&
+                        take(app.semantic("density")).expanded == density_open.read() &&
+                        (!density_open.read() || take(app.semantic("density-option-" + density.read())).selected),
+                    "ComboBox observation differs");
             require(name("settings-panes-handle") == handle_label() && app.split("settings-panes") == sidebar.read(),
                     "The handle does not name the presented sidebar width");
             // Offscreen content retains geometry; focus must be revealed in its pane.
-            for (const auto& element : app.inspection().elements) {
+            const auto& elements = app.inspection().elements;
+            // A display-none part, such as a closed list, has no geometry, and neither does anything under it.
+            const auto hidden = [&](const InspectionElement& element) {
+                for (const auto* at = &element;; at = &elements[at->parent]) {
+                    if (at->style.display == Display::none) return true;
+                    if (at->parent == no_inspection_parent) return false;
+                }
+            };
+            for (const auto& element : elements) {
                 // Hidden labels name controls without geometry of their own.
                 if (element.id == "settings-panes-handle-label" || element.id == "settings-scrollbar-label" ||
-                    element.id == "about-title")
+                    element.id == "about-title" || hidden(element))
                     continue;
                 require(element.geometry.has_value() && element.geometry->visible, "Missing visible geometry");
                 const auto& box = element.geometry->border_box;
@@ -1179,6 +1207,46 @@ int main(int argc, char** argv) {
         (void)observe();
         click("about-tab-help");
         require(about_tab.read() == "help" && draft() == applied, "A click on the Help tab did not select it");
+        (void)observe();
+        // The bound Density ComboBox opens on its selected option, chooses through state.density.<key> and closes
+        // to its trigger; the runtime routes Escape and an outside press through state.density_open.
+        seek("density");
+        send(Activate{});
+        require(density_open.read() && app.focused() == "density-option-comfortable",
+                "The density list did not open on the selected option");
+        (void)observe();
+        send(Navigate{Direction::down, false}, CommandSource::gamepad);
+        send(Activate{}, CommandSource::gamepad);
+        require(density.read() == "spacious" && !density_open.read() && app.focused() == "density" &&
+                    draft().density == "spacious" && saves == limited_saves,
+                "A gamepad choice did not select Spacious");
+        (void)observe();
+        const auto density_commands = commands;
+        send(KeyDown{Key::down, {.alt = true}});
+        require(density_open.read() && app.focused() == "density-option-spacious", "Alt+Down did not open the list");
+        send(KeyDown{Key::escape});
+        require(!density_open.read() && density.read() == "spacious" && app.focused() == "density" &&
+                    commands == density_commands + 2,
+                "Escape did not close the density list through its command");
+        click("density");
+        require(density_open.read(), "A click did not open the density list");
+        (void)observe();
+        click("density-option-compact");
+        require(density.read() == "compact" && !density_open.read() && app.focused() == "density",
+                "A click on Compact did not choose it");
+        click("density");
+        // The press itself closes the list, and its release reaches nothing.
+        const auto outside = commands;
+        const auto summary_point = center(geometry("summary").border_box);
+        send(PointerDown{{1}, summary_point}, CommandSource::pointer);
+        send(PointerUp{{1}, summary_point}, CommandSource::pointer);
+        require(!density_open.read() && density.read() == "compact" && app.focused() == "density" &&
+                    commands == outside + 1,
+                "A press outside did not close the density list alone");
+        (void)observe();
+        seek("cancel");
+        send(Activate{});
+        require(density.read() == "comfortable" && draft() == applied, "Cancel did not restore the density");
         (void)observe();
         std::cout << saves.size() << " owned saves; " << commands << " host commands; " << extent.width << 'x'
                   << extent.height << " RGBA8 capture in memory (placeholder text, synthetic glyphs; no window)\n";
