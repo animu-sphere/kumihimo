@@ -536,11 +536,6 @@ struct State {
     std::string bar_menu;    // The open menu bar menu's key while `menu` is OpenMenu::bar.
     std::string bar_submenu; // The submenu.<key> command of its open submenu, or empty.
     Point position;
-    // Presentation of an active Hierarchy drag: the dimmed source row, the pointer for its preview and
-    // a valid insertion point.
-    std::optional<std::string> drag_source;
-    std::optional<Point> row_drag;
-    std::optional<CollectionDropTarget> drop_target;
     // Presentation of an active Display color drag: the pointer for the preview swatch, every Hierarchy
     // item a drop could recolor and the one under the pointer whose color a drop would replace.
     std::optional<Point> color_drag;
@@ -1108,7 +1103,8 @@ constexpr Transition row_motion{
     .16f,
     Easing::ease_out};
 constexpr Transition toggle_motion{{.background = true}, .18f, Easing::ease_in_out};
-StyleSheet appearance(const State& state) {
+// `dragged` is the Hierarchy drag the runtime presents, which dims its source and marks its insertion point.
+StyleSheet appearance(const State& state, const std::optional<ui::CollectionDrag>& dragged) {
     StyleSheet sheet{
         {{StyleSelector::of_class("control"),
           {.min_height = 32.f,
@@ -1234,15 +1230,15 @@ StyleSheet appearance(const State& state) {
         sheet.rules.push_back(
             {StyleSelector::of_id(selected, {.focus = true}), {.border_color = Color{.55f, .72f, 1, 1}}});
     }
-    if (state.drag_source)
+    if (dragged)
         // The dragged row fades as one offscreen layer, like a snapshot of itself: its fill covers its own
         // elevation shadow and label, instead of each showing through the others.
-        sheet.rules.push_back({StyleSelector::of_id("hierarchy-item-" + *state.drag_source),
+        sheet.rules.push_back({StyleSelector::of_id("hierarchy-item-" + dragged->source),
                                {.opacity = .45f, .composition = Composition::layer}});
-    if (state.drop_target) {
+    if (dragged && dragged->target) {
         // A two-unit inset band on the target row's top or bottom edge marks the insertion point.
-        const float edge = state.drop_target->placement == DropPlacement::before ? 2.f : -2.f;
-        sheet.rules.push_back({StyleSelector::of_id("hierarchy-item-" + state.drop_target->key),
+        const float edge = dragged->target->placement == DropPlacement::before ? 2.f : -2.f;
+        sheet.rules.push_back({StyleSelector::of_id("hierarchy-item-" + dragged->target->key),
                                {.box_shadow = BoxShadow{{0, edge}, 0, {.2f, .4f, .85f, 1}, true}}});
     }
     for (const auto* split : dock_splits(state.dock)) {
@@ -1430,11 +1426,12 @@ ui::Element drag_chip(std::string id, Point pointer, std::string name) {
                                                .box_shadow = BoxShadow{{0, 4}, 10, {.12f, .22f, .46f, .3f}}}}});
 }
 // The preview of the active drag, if any. Only one drag is active at a time.
-std::optional<ui::Element> drag_preview(const State& state, const Item& shown) {
-    if (state.row_drag && state.drag_source) {
+std::optional<ui::Element> drag_preview(const State& state, const std::optional<ui::CollectionDrag>& row,
+                                        const Item& shown) {
+    if (row) {
         const auto item = std::find_if(state.items.begin(), state.items.end(),
-                                       [&](const Item& entry) { return entry.id == *state.drag_source; });
-        if (item != state.items.end()) return drag_chip("hierarchy-drag-preview", *state.row_drag, item->name.text);
+                                       [&](const Item& entry) { return entry.id == row->source; });
+        if (item != state.items.end()) return drag_chip("hierarchy-drag-preview", row->position, item->name.text);
     }
     if (state.dock_drag && state.dock_panel) {
         const auto title = std::find_if(panel_titles.begin(), panel_titles.end(),
@@ -1533,7 +1530,9 @@ ui::Element ItemsTable(const State& state) {
          .cell = {.min_height = 36.f, .border = Edges{0, 0, 1, 0}, .border_color = Color{.86f, .89f, .94f, 1}},
          .selected = {.background = Color{.9f, .94f, 1, 1}}});
 }
-ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snapshot) {
+// `row_drag` is the state the runtime stages the Hierarchy's reorder drag on.
+ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDrag>>& row_drag, Size viewport,
+                 const CommandSnapshot& snapshot) {
     const float height = std::max(100.f, viewport.height - 72 - menu_bar_height - status_bar_height);
     const auto& item = state.item();
     const bool show_items = state.section == "items";
@@ -1693,7 +1692,9 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
                                                                    .gap = 4.f,
                                                                    .background = Color{1, 1, 1, 1},
                                                                    .border_color = Color{.8f, .85f, .93f, 1},
-                                                                   .corner_radius = 10.f}}})};
+                                                                   .corner_radius = 10.f}},
+                                                // The runtime routes row drags; a drop requests item.move.
+                                                .reorder = ui::CollectionReorder{row_drag, "item.move"}})};
     std::vector<ui::Element> pane{
         ui::SearchBox("Search hierarchy", state.search, "hierarchy.search",
                       {.node = {.id = "search", .classes = {"control"}}, .placeholder = "Filter items"})};
@@ -1818,7 +1819,7 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
     for (auto& layer : layers) content.push_back(std::move(layer));
     // The active drag's preview follows the pointer beside it, out of the way of the targets, and above
     // the popups: a dragged Hierarchy row or panel tab shows its name, a dragged Display color a swatch.
-    if (auto preview = drag_preview(state, item)) content.push_back(std::move(*preview));
+    if (auto preview = drag_preview(state, row_drag.read(), item)) content.push_back(std::move(*preview));
     // The palette is the root's only Modal, after every popup.
     content.push_back(Palette(state, snapshot));
     return ui::Column(std::move(content), {.id = "application",
@@ -2115,7 +2116,7 @@ public:
     PresenceTransitions presence;
 
 private:
-    StyleSheet sheet = appearance(state); // The first presentation's; later states bring their own.
+    StyleSheet sheet = appearance(state, {}); // The first presentation's; later states bring their own.
     ui::Runtime runtime{{.viewport = viewport,
                          .text = &text,
                          .sheet = &sheet,
@@ -2138,13 +2139,15 @@ private:
                          }}};
     // The state the runtime presents: the accepted state, or a change's candidate while it is prepared.
     Signal<std::shared_ptr<const State>> shown = runtime.state("inspector", std::make_shared<const State>(state));
+    // The Hierarchy row drag the runtime routes and presents through this state.
+    Signal<std::optional<ui::CollectionDrag>> row_drag = runtime.state("row_drag", std::optional<ui::CollectionDrag>{});
 
 public:
     View view{take(CommandSnapshot::publish(registry, 1, CommandMode::production, eligibility))};
 
     explicit App(std::size_t extra_items = default_extra_items) : state(initial_state(extra_items)) {
         present_material(state);
-        sheet = appearance(state);
+        sheet = appearance(state, {});
         (void)shown.write(std::make_shared<const State>(state));
         // Every state the runtime presents keeps the Material field and texture status consistent and brings its
         // own style sheet; the accepted one becomes the host's.
@@ -2152,7 +2155,7 @@ public:
             auto next = *value;
             present_material(next);
             present_texture(next);
-            change.sheet(appearance(next));
+            change.sheet(appearance(next, row_drag.read()));
             // The palette keeps its active row in view, and the Material list its active option.
             if (next.palette)
                 if (const auto active = palette_view(next, palette_commands_of(next)).active)
@@ -2161,11 +2164,19 @@ public:
             value = std::make_shared<const State>(std::move(next));
         });
         (void)runtime.on_accept(shown, [this](const std::shared_ptr<const State>& value) { state = *value; });
+        // The Scene root cannot move, so dragging it leaves an ordinary press; a position that would leave the order
+        // unchanged shows no insertion point. The drag brings the sheet that dims its row and marks its target.
+        (void)runtime.validate(row_drag, [this](std::optional<ui::CollectionDrag>& value, ui::Change& change) {
+            if (value && value->source == state.items.front().id)
+                return change.fail("item_move", "The Scene root cannot move.");
+            if (value && value->target && !move_index(state, value->source, *value->target)) value->target.reset();
+            change.sheet(appearance(state, value));
+        });
         register_commands();
         (void)runtime.objects(runtime.computed("item_ids", [this] { return item_ids(*shown.read()); }));
         (void)take(runtime.mount([this] {
             const auto current = shown.read();
-            return Form(*current, viewport, palette_commands_of(*current));
+            return Form(*current, row_drag, viewport, palette_commands_of(*current));
         }));
         sync();
         settle();
@@ -2994,7 +3005,6 @@ public:
         if (drag_color(take(color_drag.dispatch(view.hit(), color_scope(), event)), source)) return;
         if (scrub(take(number_drag.dispatch(view.hit(), event)), source)) return;
         if (dock_tab_drag(take(dock_drag.dispatch(view.hit(), state.dock, event)), source)) return;
-        if (drag(take(hierarchy_drag.dispatch(view.hit(), event)), source)) return;
         if (const auto* down = std::get_if<PointerDown>(&event.data); down && down->button == PointerButton::primary) {
             const auto target = take(hit_test(view.hit(), down->position)).target;
             const auto within = [&](const char* id) {
@@ -3296,7 +3306,9 @@ public:
     // A vertical resize cursor over top/bottom splitters.
     bool vertical_cursor(Point point) const { return split_cursor(point, DockAxis::vertical); }
     bool docking() const { return dock_drag.dragging(); }
-    bool reordering() const { return hierarchy_drag.dragging(); }
+    bool reordering() const { return runtime.captured() == "hierarchy"; }
+    // The Hierarchy row drag the runtime presents.
+    std::optional<ui::CollectionDrag> dragged_row() const { return row_drag.read(); }
     bool dragging_color() const { return color_drag.dragging(); }
     // The text I-beam over the text editors.
     bool text_cursor(Point point) const { return take(text_pointer_target(view.hit(), point)).has_value(); }
@@ -3381,7 +3393,6 @@ private:
     NumberDragDispatcher number_drag;
     std::optional<std::pair<std::size_t, double>> scrub_origin; // Field and value the active scrub started at.
     std::optional<std::string> scrubbed;                        // The input the presentation marks as scrubbed.
-    CollectionDragDispatcher hierarchy_drag{"hierarchy"};
     DragDropDispatcher color_drag;
     DockDragDispatcher dock_drag{std::string(dock_id), {.handle_size = pane_limits.handle_size}};
     // Host requests a command reads while it runs, set only around the runtime call that runs it.
@@ -3491,7 +3502,6 @@ private:
             return true;
         }
         // Scrolling or replacement can move the insertion point under a stationary pointer.
-        if (present_drag(take(hierarchy_drag.refresh(view.hit())))) return true;
         if (present_color(take(color_drag.refresh(view.hit(), color_scope())))) return true;
         const auto docked = take(dock_drag.refresh(view.hit(), state.dock));
         if (present_dock(docked.ended ? DockDragDispatchResult{} : docked)) return true;
@@ -3651,31 +3661,6 @@ private:
         if (result.consumed) hover({}, source);
         return result.consumed;
     }
-    // Hierarchy reordering by pointer. The press stays an ordinary row press until the drag starts; a drop
-    // requests item.move. Returns true when the event was consumed.
-    bool drag(const CollectionDragDispatchResult& result, CommandSource source) {
-        if (result.started && (result.source == state.items.front().id || searching(state))) {
-            // The Scene root cannot move, and a filtered Hierarchy hides neighbors: leave the press to ordinary
-            // click routing.
-            hierarchy_drag.reset();
-            return false;
-        }
-        if (result.started) cancel_pointers();
-        if (result.drop && result.source) {
-            const auto item = *result.source;
-            const auto target = *result.drop;
-            state.drag_source.reset();
-            state.row_drag.reset();
-            state.drop_target.reset();
-            if (move_index(state, item, target))
-                checked(move(item, target, source));
-            else
-                refresh();
-        } else {
-            present_drag(result.ended ? CollectionDragDispatchResult{} : result);
-        }
-        return result.consumed;
-    }
     // The Display color swatch is a copy source while its panel is closed. Every other Hierarchy row whose color
     // differs accepts its color, so the dispatcher's accepting targets are the rows a drop changes.
     DragDropScope color_scope() const {
@@ -3751,19 +3736,6 @@ private:
         refresh();
         return true;
     }
-    // Presents the state again when the drag presentation changes; only valid moves show an insertion point.
-    bool present_drag(const CollectionDragDispatchResult& result) {
-        auto source = result.position ? result.source : std::nullopt;
-        auto position = source ? result.position : std::nullopt;
-        auto target = source ? result.target : std::nullopt;
-        if (target && !move_index(state, *source, *target)) target.reset();
-        if (state.drag_source == source && state.row_drag == position && state.drop_target == target) return false;
-        state.drag_source = std::move(source);
-        state.row_drag = position;
-        state.drop_target = std::move(target);
-        refresh();
-        return true;
-    }
     // The host's marks on each presentation the runtime styles: a Display color drag marks the rows a drop could
     // recolor and the one under the pointer, and a scrubbed input is active.
     void mark(const UiTree& tree, InteractionState& marks) const {
@@ -3791,6 +3763,16 @@ private:
         checked(outcome);
     }
 };
+
+// The source and insertion point of the Hierarchy row drag the runtime presents.
+std::optional<std::string> drag_source(const App& app) {
+    const auto row = app.dragged_row();
+    return row ? std::optional(row->source) : std::nullopt;
+}
+std::optional<CollectionDropTarget> drop_target(const App& app) {
+    const auto row = app.dragged_row();
+    return row ? row->target : std::nullopt;
+}
 
 void search_smoke() {
     App app;
@@ -3855,7 +3837,7 @@ void search_smoke() {
     const auto from = app.view.reachable("hierarchy-item-sphere");
     input(PointerDown{{1}, from}, CommandSource::pointer);
     input(PointerMove{{1}, {from.x, from.y + 40}}, CommandSource::pointer);
-    require(!app.state.drag_source && !app.reordering(), "A filtered Hierarchy must not start a reorder drag");
+    require(!drag_source(app) && !app.reordering(), "A filtered Hierarchy must not start a reorder drag");
     input(PointerUp{{1}, {from.x, from.y + 40}}, CommandSource::pointer);
     require(order() == before && app.executions == executions, "Alt+Down and dragging must not reorder while filtered");
     app.focus_id("hierarchy-item-scene");
@@ -6302,10 +6284,10 @@ void reorder_smoke() {
     auto executions = app.executions;
     input(PointerDown{{1}, row("cube", .5f)});
     input(PointerMove{{1}, row("cube", .6f)});
-    require(!app.reordering() && !app.state.drag_source, "Travel below the threshold must not drag");
+    require(!app.reordering() && !drag_source(app), "Travel below the threshold must not drag");
     input(PointerMove{{1}, row("light", .8f)});
-    require(app.reordering() && app.state.drag_source == "cube" &&
-                app.state.drop_target == CollectionDropTarget{"light", DropPlacement::after} &&
+    require(app.reordering() && drag_source(app) == "cube" &&
+                drop_target(app) == CollectionDropTarget{"light", DropPlacement::after} &&
                 style("cube").opacity == .45f && style("cube").composition == Composition::layer &&
                 style("light").box_shadow && style("light").box_shadow->inset &&
                 style("light").box_shadow->offset.y < 0 && app.executions == executions,
@@ -6373,19 +6355,19 @@ void reorder_smoke() {
                 "The layer must hide the row's own shadow under its fill, unlike per-command alpha");
     }
     input(PointerMove{{1}, row("camera", .2f)});
-    require(app.state.drop_target == CollectionDropTarget{"camera", DropPlacement::before} &&
-                !style("light").box_shadow && style("camera").box_shadow->offset.y > 0 &&
+    require(drop_target(app) == CollectionDropTarget{"camera", DropPlacement::before} && !style("light").box_shadow &&
+                style("camera").box_shadow->offset.y > 0 &&
                 app.view.box("hierarchy-drag-preview").border_box.origin ==
                     Point{row("camera", .2f).x + 14, row("camera", .2f).y + 14},
             "The insertion point and the preview must follow the pointer");
     input(PointerMove{{1}, row("cube", .8f)});
-    require(app.state.drag_source == "cube" && !app.state.drop_target,
+    require(drag_source(app) == "cube" && !drop_target(app),
             "A position that would not move the item must show no insertion point");
     input(PointerMove{{1}, row("light", .8f)});
     input(PointerUp{{1}, row("light", .8f)});
     require(order() == std::vector<std::string>{"sphere", "light", "cube", "camera"} &&
                 app.executions == executions + 1 && app.state.selected == "cube" && app.state.item() == cube &&
-                !app.state.drag_source && !app.state.drop_target && style("cube").opacity == 1 &&
+                !drag_source(app) && !drop_target(app) && style("cube").opacity == 1 &&
                 !app.view.tree->find("hierarchy-drag-preview") && style("cube").composition == Composition::direct &&
                 std::none_of(app.view.paint.commands.begin(), app.view.paint.commands.end(),
                              [](const DrawCommand& c) { return std::holds_alternative<PushLayer>(c); }) &&
@@ -6395,10 +6377,10 @@ void reorder_smoke() {
     executions = app.executions;
     input(PointerDown{{1}, row("camera", .5f)});
     input(PointerMove{{1}, row("scene", .9f)});
-    require(app.state.drop_target == CollectionDropTarget{"scene", DropPlacement::after},
+    require(drop_target(app) == CollectionDropTarget{"scene", DropPlacement::after},
             "Below the Scene row must be the first child position");
     input(KeyDown{Key::escape}, CommandSource::keyboard);
-    require(!app.reordering() && !app.state.drag_source && order()[0] == "sphere" && app.executions == executions &&
+    require(!app.reordering() && !drag_source(app) && order()[0] == "sphere" && app.executions == executions &&
                 !app.view.tree->find("hierarchy-drag-preview"),
             "Escape must cancel without moving and remove the preview");
     input(PointerUp{{1}, row("scene", .9f)});
@@ -6413,12 +6395,12 @@ void reorder_smoke() {
     input(PointerDown{{1}, row("sphere", .5f)});
     input(PointerMove{{1}, row("light", .5f)});
     input(PointerCancel{{1}});
-    require(!app.state.drag_source && order()[1] == "sphere", "PointerCancel must cancel without moving");
+    require(!drag_source(app) && order()[1] == "sphere", "PointerCancel must cancel without moving");
 
     // Scene cannot move; its drag stays an ordinary press and the release selects it.
     input(PointerDown{{1}, row("scene", .3f)});
     input(PointerMove{{1}, row("scene", .8f)});
-    require(!app.reordering() && !app.state.drag_source, "The Scene row must not drag");
+    require(!app.reordering() && !drag_source(app), "The Scene row must not drag");
     input(PointerUp{{1}, row("scene", .8f)});
     require(app.state.selected == "scene", "A press and release on Scene must still select it");
     app.action("hierarchy-item-cube");
@@ -7924,14 +7906,14 @@ void transition_smoke() {
     const auto below = app.view.center("hierarchy-item-camera");
     app.input({0us, PointerDown{{1}, start}}, CommandSource::pointer);
     app.input({0us, PointerMove{{1}, below}}, CommandSource::pointer);
-    require(app.state.drag_source == "light", "The fade check drags a row");
+    require(drag_source(app) == "light", "The fade check drags a row");
     app.present(now);
     auto fading = layer_opacity(app.present(now + .08));
     require(fading && *fading > .45f && *fading < 1, "A row starting to drag fades as one layer");
     now += .5;
     app.present(now);
     app.input({0us, PointerCancel{{1}}}, CommandSource::pointer);
-    require(!app.state.drag_source && style(app.view.styles, "hierarchy-item-light").composition == Composition::direct,
+    require(!drag_source(app) && style(app.view.styles, "hierarchy-item-light").composition == Composition::direct,
             "Cancelling the drag restores direct composition in the accepted view");
     app.present(now);
     fading = layer_opacity(app.present(now + .08));
@@ -9421,8 +9403,8 @@ int native(bool smoke) {
             host.physical({camera.origin.x + camera.size.width / 2, camera.origin.y + camera.size.height * .8f});
         host.message(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(light.x, light.y));
         host.message(WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(below.x, below.y));
-        require(GetCapture() == host.handle && app.reordering() && app.state.drop_target &&
-                    app.state.drop_target->key == "camera",
+        require(GetCapture() == host.handle && app.reordering() && drop_target(app) &&
+                    drop_target(app)->key == "camera",
                 "A native row drag must capture and mark the insertion point");
         host.message(WM_LBUTTONUP, 0, MAKELPARAM(below.x, below.y));
         require(app.state.items[3].id == "camera" && app.state.items[4].id == "light" && app.state.selected == "cube" &&

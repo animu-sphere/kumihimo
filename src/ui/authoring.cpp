@@ -65,7 +65,8 @@ struct ElementData {
     std::optional<SliderControl> slider;
     std::optional<ScrollbarControl> scrollbar;
     bool split = false;
-    bool combobox = false; // A ComboBox trigger, recorded under its author ID.
+    bool combobox = false;                    // A ComboBox trigger, recorded under its author ID.
+    std::optional<CollectionReorder> reorder; // A ListView's or TreeView's row dragging, under its author ID.
     // The generated actions a bound control requests and what their commands do.
     std::vector<std::pair<std::string, BoundCommand>> bindings;
     // A bound control that takes its state as a plain value: lowering composes it from the state as the
@@ -354,6 +355,7 @@ struct Lowerer {
             if (data.scrollbar) result.scrollbars[*data.props.id] = *data.scrollbar;
             if (data.split) result.splits.insert(*data.props.id);
             if (data.combobox) result.comboboxes.insert(*data.props.id);
+            if (data.reorder) result.reorders.emplace(*data.props.id, *data.reorder);
         }
         node.kind = data.kind;
         node.id = data.props.id;
@@ -1465,6 +1467,9 @@ Element detail::Lowerer::collection(std::string label, ChosenKeys chosen, std::v
     data->props.style.direction = FlexDirection::column;
     data->props.style.overflow = Overflow::scroll;
     data->disabled = props.disabled;
+    if (props.reorder && props.reorder->command.empty())
+        error("collection_reorder", "Name the typed command a row drop requests in CollectionReorder::command.");
+    data->reorder = std::move(props.reorder);
     data->properties["collection_role"] = std::string(role);
     if (chosen.multiple) data->properties["multiselectable"] = true;
     data->properties["labelled_by"] = NodeReference{prefix + "-title"};
@@ -2047,6 +2052,7 @@ Element detail::Lowerer::tabs(std::string label, std::string selected, std::vect
     if (label.empty()) error("tabs_label", "Give the Tabs a nonempty label.");
     if (tabs.empty()) error("tabs_empty", "Supply at least one tab.");
     if (tabs.size() > max_document_nodes) error("tabs_limit", "Keep tabs within document node limits.");
+    if (props.reorder) error("collection_reorder", "Only ListView and TreeView rows reorder.");
     auto part = [&](std::string id) { return Props{.id = std::move(id), .source = source}; };
     auto list = std::make_shared<detail::ElementData>();
     list->props = part(prefix + "-list");

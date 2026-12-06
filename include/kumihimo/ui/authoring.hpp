@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kumihimo/reactive/runtime.hpp>
+#include <kumihimo/input/collection_drop_target.hpp>
 #include <kumihimo/input/text_edit.hpp>
 #include <kumihimo/style/style_sheet.hpp>
 #include <kumihimo/ui/serialization.hpp>
@@ -430,9 +431,27 @@ struct TreeItem {
     // Optional SVG markup in the vector_image subset, shown before the label; empty shows none.
     std::string icon;
 };
+// A row drag in progress in a ListView or TreeView that the runtime facade routes: the dragged item's key, the
+// pointer for a drag preview and the insertion point a release would drop on, if any.
+struct CollectionDrag {
+    std::string source;
+    Point position;
+    std::optional<CollectionDropTarget> target;
+    bool operator==(const CollectionDrag&) const = default;
+};
+// Row dragging that the runtime facade routes for a ListView or TreeView. The runtime presents the drag in progress
+// by staging it on `drag`, which the runtime made with Runtime::state, as a host change does: Runtime::validate
+// checks can refuse a source or clear a target that would not move the item, and the composition reads the state to
+// show feedback. A release over the target the state holds requests `command`, the ID of a typed command taking
+// object_id `item` and `target` and enumeration `placement` (`before` or `after`).
+struct CollectionReorder {
+    Signal<std::optional<CollectionDrag>> drag;
+    std::string command;
+};
 struct CollectionProps {
     Props node; // Required stable ID; item keys are unique across the collection.
     bool disabled = false;
+    std::optional<CollectionReorder> reorder; // ListView and TreeView only.
 };
 // The controlled selection of a multiselectable ListView or TreeView: every listed key is selected, and an
 // empty list selects nothing. Keys are unique and name existing items, including collapsed descendants.
@@ -1271,6 +1290,8 @@ struct Presentation {
     std::map<std::string, ScrollbarControl, std::less<>> scrollbars;
     // The trigger author ID of each ComboBox, whose list the runtime facade routes.
     std::set<std::string, std::less<>> comboboxes;
+    // The row dragging of each ListView and TreeView with CollectionProps::reorder, under its author ID.
+    std::map<std::string, CollectionReorder, std::less<>> reorders;
     // What each bound control's generated command does, under its generated action. Lowering validates these
     // actions without the context naming them; a host maps each to a command that stages the control's value.
     std::map<std::string, BoundCommand, std::less<>> bindings;

@@ -2120,6 +2120,182 @@ void host_integration() {
     check(tabs.focused() == "tabs-tab-general", "Home must focus the first tab");
 }
 
+// Row drags in a ListView with CollectionProps::reorder stage the drag on its state, whose checks refuse a source or
+// clear a target, and a release over the target the state holds requests the typed move command once.
+std::vector<std::string> moved_order(std::vector<std::string> order, const std::string& item,
+                                     const CollectionDropTarget& target) {
+    order.erase(std::find(order.begin(), order.end(), item));
+    auto at = std::find(order.begin(), order.end(), target.key);
+    if (at == order.end()) return order;
+    order.insert(target.placement == DropPlacement::after ? std::next(at) : at, item);
+    return order;
+}
+void row_reorder() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 240}, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto order = app.state("order", std::vector<std::string>{"a", "b", "c", "d"});
+    const auto drag = app.state("drag", std::optional<CollectionDrag>{});
+    const auto movable = app.state("movable", true);
+    std::vector<std::string> picked;
+    (void)app.objects(app.computed("rows", [&] {
+        const auto rows = order.read();
+        return CommandObjectIds(rows.begin(), rows.end());
+    }));
+    (void)app.command(
+        Command("list.pick", "Pick").action("pick").run([&](Change& change) { picked.push_back(change.control()); }));
+    (void)app.command(
+        Command("list.move", "Move")
+            .parameter({.name = "item", .type = CommandParameterType::object_id})
+            .parameter({.name = "target", .type = CommandParameterType::object_id})
+            .parameter({.name = "placement", .type = CommandParameterType::enumeration, .choices = {"before", "after"}})
+            .enabled(movable)
+            .run([&](Change& change) {
+                const auto& arguments = change.arguments();
+                const CollectionDropTarget target{std::get<CommandObjectId>(arguments.at("target")).value,
+                                                  std::get<std::string>(arguments.at("placement")) == "after"
+                                                      ? DropPlacement::after
+                                                      : DropPlacement::before};
+                change.set(order,
+                           moved_order(order.read(), std::get<CommandObjectId>(arguments.at("item")).value, target));
+            }));
+    // The first row stays first, and a target that would leave the order as it is shows none.
+    check(app.validate(drag,
+                       [&](std::optional<CollectionDrag>& value, Change& change) {
+                           if (!value) return;
+                           if (value->source == "a") return change.fail("fixed_row", "The first row stays first.");
+                           if (value->target &&
+                               moved_order(order.read(), value->source, *value->target) == order.read())
+                               value->target.reset();
+                       })
+              .empty(),
+          "Checking the drag state differs");
+    take(app.mount([&] {
+        std::vector<ListItem> rows;
+        for (const auto& key : order.read()) rows.push_back({key, key, "pick"});
+        return Column({ListView("Items", std::nullopt, std::move(rows),
+                                {.node = {.id = "items"}, .reorder = CollectionReorder{drag, "list.move"}})})
+            .id("root");
+    }));
+    const auto send = [&](auto data, CommandSource source = CommandSource::pointer) {
+        return take(app.dispatch({at(), data}, source));
+    };
+    const auto top = [&](std::string_view key) {
+        const auto row = box(app, "items-item-" + std::string(key));
+        return Point{row.origin.x + 10, row.origin.y + 2};
+    };
+    const auto bottom = [&](std::string_view key) {
+        const auto row = box(app, "items-item-" + std::string(key));
+        return Point{row.origin.x + 10, row.origin.y + row.size.height - 2};
+    };
+
+    // A press stays an ordinary press until it travels the threshold.
+    auto b = center(app, "items-item-b");
+    check(!send(PointerDown{{1}, b}).consumed && app.pressed({1}) == "items-item-b", "A row press must stay ordinary");
+    check(!send(PointerMove{{1}, {b.x, b.y + 2}}).consumed && !drag.read() && !app.captured(),
+          "Travel below the threshold must not drag");
+    const auto started = send(PointerMove{{1}, bottom("d")});
+    check(started.consumed && started.replaced && started.executions.empty() && app.captured() == "items" &&
+              !app.pressed({1}) &&
+              drag.read() == CollectionDrag{"b", bottom("d"), CollectionDropTarget{"d", DropPlacement::after}},
+          "A drag must stage its source, pointer and target and end the ordinary press");
+    check(send(PointerMove{{1}, top("c")}).consumed && drag.read() && drag.read()->source == "b" &&
+              !drag.read()->target,
+          "A target the state's checks clear must show none");
+    check(send(PointerMove{{1}, top("c")}).executions.empty(), "An unchanged drag must stage nothing");
+    (void)send(PointerMove{{1}, bottom("d")});
+    const auto dropped = send(PointerUp{{1}, bottom("d")});
+    check(dropped.consumed && dropped.executions.size() == 1 &&
+              dropped.executions.front().outcome.status == CommandOutcomeStatus::success &&
+              order.read() == std::vector<std::string>{"a", "c", "d", "b"} && !drag.read() && !app.captured() &&
+              picked.empty(),
+          "A release over the target must clear the drag and request one move, activating no row");
+
+    // A release over a cleared target, Escape and PointerCancel end the drag without a command.
+    const auto cancelled = [&](InputEvent ending, CommandSource source) {
+        const auto row = center(app, "items-item-c");
+        (void)send(PointerDown{{2}, row});
+        (void)send(PointerMove{{2}, top("a")});
+        check(drag.read() && drag.read()->target == CollectionDropTarget{"a", DropPlacement::before},
+              "The second drag differs");
+        const auto ended = take(app.dispatch(ending, source));
+        check(ended.consumed && ended.executions.empty() && !drag.read() && !app.captured() &&
+                  order.read() == std::vector<std::string>{"a", "c", "d", "b"},
+              "Ending a drag without a drop must change no order");
+    };
+    cancelled({at(), KeyDown{Key::escape}}, CommandSource::keyboard);
+    cancelled({at(), PointerCancel{{2}}}, CommandSource::pointer);
+    (void)send(PointerDown{{3}, center(app, "items-item-d")});
+    (void)send(PointerMove{{3}, top("b")});
+    check(send(PointerUp{{3}, bottom("c")}).executions.empty() && !drag.read() &&
+              order.read() == std::vector<std::string>{"a", "c", "d", "b"},
+          "A release over a cleared target must request nothing");
+
+    // Tab ends the drag and continues through ordinary routing.
+    (void)send(PointerDown{{4}, center(app, "items-item-d")});
+    (void)send(PointerMove{{4}, top("c")});
+    check(drag.read() && !send(KeyDown{Key::tab}, CommandSource::keyboard).consumed && !drag.read(),
+          "Tab must end the drag unconsumed");
+    (void)send(PointerUp{{4}, top("c")});
+
+    // A refused source stays an ordinary press, so its release activates the row.
+    const auto a = center(app, "items-item-a");
+    (void)send(PointerDown{{5}, a});
+    check(!send(PointerMove{{5}, {a.x + 5, a.y}}).consumed && !drag.read() && !app.captured() &&
+              app.pressed({5}) == "items-item-a",
+          "A refused drag must leave the press");
+    check(send(PointerUp{{5}, {a.x + 5, a.y}}).executions.size() == 1 &&
+              picked == std::vector<std::string>{"items-item-a"},
+          "A refused drag's release must activate the row");
+
+    // A disabled command drags nothing.
+    (void)take(app.update([&](Change& change) { change.set(movable, false); }));
+    (void)send(PointerDown{{6}, center(app, "items-item-c")});
+    check(!send(PointerMove{{6}, bottom("b")}).consumed && !drag.read(), "A disabled command must drag nothing");
+    (void)send(PointerCancel{{6}});
+    (void)take(app.update([&](Change& change) { change.set(movable, true); }));
+
+    // A replacement without the dragged row ends the drag.
+    (void)send(PointerDown{{7}, center(app, "items-item-c")});
+    (void)send(PointerMove{{7}, bottom("b")});
+    check(drag.read() && drag.read()->target == CollectionDropTarget{"b", DropPlacement::after},
+          "The last drag differs");
+    (void)take(app.update([&](Change& change) { change.set(order, std::vector<std::string>{"a", "d", "b"}); }));
+    check(!drag.read() && !app.captured() && !send(PointerUp{{7}, bottom("b")}).consumed,
+          "A replacement without the dragged row must end the drag");
+
+    // The collection's command must be registered, and its state the runtime's own.
+    const auto rejected = [&](auto mount, std::string_view code) {
+        Runtime other({.viewport = viewport, .text = &text});
+        (void)other.command(Command("list.pick", "Pick").action("pick"));
+        auto result = mount(other);
+        check(!result && std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
+                                     [&](const Diagnostic& diagnostic) { return diagnostic.code == code; }),
+              std::string(code) + " differs");
+    };
+    rejected(
+        [&](Runtime& other) {
+            const auto state = other.state("drag", std::optional<CollectionDrag>{});
+            return other.mount(ListView("Items", std::nullopt, {{"a", "A", "pick"}},
+                                        {.node = {.id = "items"}, .reorder = CollectionReorder{state, "list.move"}}));
+        },
+        "runtime_reorder");
+    rejected(
+        [&](Runtime& other) {
+            return other.mount(ListView("Items", std::nullopt, {{"a", "A", "pick"}},
+                                        {.node = {.id = "items"}, .reorder = CollectionReorder{drag, "list.move"}}));
+        },
+        "foreign_reactive_runtime");
+    rejected(
+        [&](Runtime& other) {
+            const auto state = other.state("drag", std::optional<CollectionDrag>{});
+            return other.mount(ListView("Items", std::nullopt, {{"a", "A", "pick"}},
+                                        {.node = {.id = "items"}, .reorder = CollectionReorder{state, ""}}));
+        },
+        "collection_reorder");
+}
+
 int main() {
     try {
         commands_and_routes();
@@ -2145,12 +2321,13 @@ int main() {
         decimal_and_tab_bindings();
         combobox_popups();
         combobox_binding();
+        row_reorder();
         ime_routing();
         replay_recording();
         host_integration();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, clipboard, caret placement, capture, focus, "
-               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, IME routing, replay recording and host integration "
+               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, row reorder, IME routing, replay recording and host integration "
                "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

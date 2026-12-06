@@ -3,6 +3,7 @@
 #include <kumihimo/ui/authoring.hpp>
 #include <kumihimo/ui/view_source.hpp>
 #include <kumihimo/commands/execution.hpp>
+#include <kumihimo/input/collection_drag.hpp>
 #include <kumihimo/input/focus.hpp>
 #include <kumihimo/input/pointer.hpp>
 #include <kumihimo/input/popup.hpp>
@@ -342,6 +343,13 @@ public:
     // unconsumed. Alt+Down on the focused trigger opens it, and hovering an option focuses it. Choosing an option
     // stays on the ordinary command path: the option's command closes the list. A list whose trigger takes no
     // input stays as the composition presents it.
+    // Row drags in each ListView and TreeView with CollectionProps::reorder come next, as CollectionDragDispatcher
+    // routes them. A press on a row stays an ordinary press until it travels the threshold; the drag then starts,
+    // ending the ordinary press, unless the reorder's command is disabled or a check on its state refuses it. The
+    // runtime stages the drag in progress on that state, as a host update does, after every call that changes it,
+    // including a wheel scroll or replacement that moves the insertion point under a still pointer. A release clears
+    // the state and, over the target it holds, requests the command with `item`, `target` and `placement`; Escape,
+    // Cancel and PointerCancel clear it and are consumed, and other keys clear it and are routed on.
     Result<RuntimeUpdate> dispatch(const InputEvent&, CommandSource);
     // Routes one IME step to the text field it composes in, through the field's activate command with
     // Change::edited() as key and text input do, so a bound field needs nothing more and the preedit presents
@@ -403,8 +411,8 @@ public:
     // it with any preedit, for the host to place the platform's composition and candidate windows; absent without
     // such a field or when its value Text is not laid out.
     std::optional<Rect> caret() const;
-    // Author ID of the Slider, SplitPane or scrollbar whose drag holds a pointer, for example to keep a resize
-    // cursor while the pointer leaves the handle; absent when no drag is in progress.
+    // Author ID of the Slider, SplitPane, scrollbar or reordering collection whose drag holds a pointer, for example
+    // to keep a resize cursor while the pointer leaves the handle; absent when no drag is in progress.
     std::optional<std::string> captured() const;
     // Author ID of the control this pointer's press holds until its release or cancellation, whether or not the
     // pointer is still over it; absent when it holds none.
@@ -427,6 +435,7 @@ private:
     struct View;
     struct Host;
     struct Restyled;
+    struct RowDrag;
     using Offsets = std::map<std::string, Point, std::less<>>;
     template<class T, class U> static Result<T> located(const View&, Result<U>&);
     Result<std::optional<Restyled>> restyle(const View&, const InteractionState&) const;
@@ -456,6 +465,17 @@ private:
         std::optional<Result<RuntimeUpdate>> done;
     };
     Popped pop(const InputEvent&, CommandSource);
+    // Row drags in the collections that reorder; a drag that ends without taking the input, as Tab ends it, leaves
+    // its update in `popped` for ordinary routing to continue.
+    void reorder(const InputEvent&, CommandSource, Popped&);
+    // Stages the drag a collection presents through its state's checks; absent when a check refuses it.
+    std::optional<Result<RuntimeUpdate>> present(RowDrag&, std::optional<CollectionDrag>, RuntimeUpdate);
+    // Ends a row drag: clears what it presents and, for a release over the target its state holds, requests the
+    // collection's command.
+    Result<RuntimeUpdate> drop(RowDrag&, bool released, RuntimeUpdate, CommandSource);
+    // Recomputes each row drag against the accepted presentation, after the call that produced this result, so
+    // a scroll or replacement moves the insertion point under a still pointer and a vanished collection ends it.
+    Result<RuntimeUpdate> follow(Result<RuntimeUpdate>);
     Result<RuntimeUpdate> edit(const InputEvent&, CommandSource, RuntimeUpdate);
     // Requests a text field's command with this operation applied to its presented state.
     Result<RuntimeUpdate> edit(NodeHandle, const TextEditState&, decltype(TextEditRequest::operation), RuntimeUpdate,
@@ -532,6 +552,14 @@ private:
     std::optional<SliderDrag> slider_;
     // The text field a pointer drags a selection in, by author ID and pointer identity.
     TextPointerDispatcher text_pointer_;
+    // Row dragging in each ListView and TreeView that reorders, by author ID: its dispatcher, the state and command
+    // it requests, and the drag it last staged, before the state's checks.
+    struct RowDrag final {
+        CollectionDragDispatcher dispatcher;
+        CollectionReorder reorder;
+        std::optional<CollectionDrag> staged;
+    };
+    std::map<std::string, RowDrag, std::less<>> row_drags_;
     // The text field holding an open composition: its author ID, the action its command answers and the state it
     // last presented, which a cancel edits even after the field leaves the presentation.
     struct Composing {
