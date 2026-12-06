@@ -22,7 +22,8 @@ struct Lexeme {
 // A property's value as written.
 struct Written {
     enum class Form { string, numbers, color, name, bind } form = Form::string;
-    std::string text; // The string, the name or the bound state's name.
+    std::string text;                 // The first string, the name or the bound state's name.
+    std::vector<std::string> strings; // Every string of a string value, such as `classes: "a" "b"`.
     std::vector<float> numbers;
     Color color;
     SourceSpan span;
@@ -110,8 +111,12 @@ private:
         written.span = current_.span;
         switch (current_.token) {
             case Token::string:
-                written.text = std::move(current_.text);
-                advance();
+                written.text = current_.text;
+                while (current_.token == Token::string) {
+                    written.strings.push_back(std::move(current_.text));
+                    written.span.end = current_.span.end;
+                    advance();
+                }
                 return written;
             case Token::color:
                 written.form = Written::Form::color;
@@ -303,16 +308,21 @@ struct detail::ViewLoader {
     const ViewScope& fallback;
     const std::string& file;
     std::vector<Diagnostic> errors;
+    std::vector<Element> lists;           // ComboBox lists, composed last under the root.
+    std::optional<SourceSpan> list_owner; // The first ComboBox, which a root that holds no children names.
 
     void report(const char* code, SourceSpan span, std::string message) {
         errors.push_back(view_error(code, file, span, std::move(message)));
     }
     // The scope that answers for this name.
     const ViewScope& scope(std::string_view name) const { return bound.contains(name) ? bound : fallback; }
+    static bool container(std::string_view kind) { return kind == "Column" || kind == "Row" || kind == "ScrollView"; }
+
     // The text a property names: a literal, a scope value or a string state.
     std::optional<Value<std::string>> text(const Property& property) {
         const auto& written = property.value;
-        if (written.form == Written::Form::string) return Value<std::string>(written.text);
+        if (written.form == Written::Form::string && written.strings.size() == 1)
+            return Value<std::string>(written.text);
         if (written.form == Written::Form::name) {
             const auto& names = scope(written.text);
             if (const auto found = names.values_.find(written.text); found != names.values_.end()) return found->second;
@@ -328,10 +338,56 @@ struct detail::ViewLoader {
         report("view_value", written.span, "Give `" + property.name + "` a string or a name.");
         return std::nullopt;
     }
+    // A fixed string, such as the label of a widget that does not read one from state.
+    std::optional<std::string> literal(const Property& property) {
+        if (property.value.form == Written::Form::string && property.value.strings.size() == 1)
+            return property.value.text;
+        report("view_value", property.value.span, "Give `" + property.name + "` one string.");
+        return std::nullopt;
+    }
+    // An option's or tab's key: a name or a string.
+    std::optional<std::string> key(const Property& property) {
+        const auto& written = property.value;
+        if (written.form == Written::Form::name ||
+            (written.form == Written::Form::string && written.strings.size() == 1))
+            return written.text;
+        report("view_value", written.span, "Give `key` a name or a string.");
+        return std::nullopt;
+    }
+    // The state `bind(<state>)` names, of the type the property binds.
+    template<class T> std::optional<Signal<T>> state(const Property& property, const char* type) {
+        const auto* found = state(property, type);
+        if (!found) return std::nullopt;
+        if (const auto* typed = std::get_if<Signal<T>>(found)) return *typed;
+        report("view_name", property.value.span,
+               "'" + property.value.text + "' is not " + type + " state; `" + property.name + "` binds one.");
+        return std::nullopt;
+    }
+    const ViewScope::State* state(const Property& property, const char* type) {
+        const auto& written = property.value;
+        if (written.form != Written::Form::bind) {
+            report("view_value", written.span, "Bind `" + property.name + "` to a state: `bind(<state>)`.");
+            return nullptr;
+        }
+        const auto& names = scope(written.text);
+        if (const auto found = names.states_.find(written.text); found != names.states_.end()) return &found->second;
+        report("view_name", written.span,
+               names.contains(written.text)
+                   ? "'" + written.text + "' is not " + type + " state; `" + property.name + "` binds one."
+                   : "No state the view reaches is named '" + written.text + "'.");
+        return nullptr;
+    }
     std::optional<float> number(const Property& property) {
         if (property.value.form == Written::Form::numbers && property.value.numbers.size() == 1)
             return property.value.numbers.front();
         report("view_value", property.value.span, "Give `" + property.name + "` one number.");
+        return std::nullopt;
+    }
+    std::optional<int> whole(const Property& property) {
+        const auto value = number(property);
+        if (!value) return std::nullopt;
+        if (std::floor(*value) == *value && std::abs(*value) <= 1e9f) return static_cast<int>(*value);
+        report("view_value", property.value.span, "Give `" + property.name + "` a whole number.");
         return std::nullopt;
     }
     std::optional<Color> color(const Property& property) {
@@ -344,11 +400,17 @@ struct detail::ViewLoader {
         auto& style = props.style;
         const auto& name = property.name;
         if (name == "id") {
-            const auto form = property.value.form;
-            if (form == Written::Form::string || form == Written::Form::name)
-                props.id = property.value.text;
+            const auto& written = property.value;
+            if (written.form == Written::Form::name ||
+                (written.form == Written::Form::string && written.strings.size() == 1))
+                props.id = written.text;
             else
-                report("view_value", property.value.span, "Give `id` a name or a string.");
+                report("view_value", written.span, "Give `id` a name or a string.");
+        } else if (name == "classes") {
+            if (property.value.form == Written::Form::string)
+                props.classes = property.value.strings;
+            else
+                report("view_value", property.value.span, "Give `classes` one or more strings.");
         } else if (name == "padding") {
             const auto& n = property.value.numbers;
             if (property.value.form != Written::Form::numbers || (n.size() != 1 && n.size() != 2 && n.size() != 4))
@@ -378,10 +440,89 @@ struct detail::ViewLoader {
         return true;
     }
 
-    std::optional<Element> element(const Node& node) {
-        static const std::set<std::string, std::less<>> kinds{"Column", "Row", "Text", "Button", "Checkbox"};
-        if (!kinds.contains(node.kind)) {
-            report("view_kind", node.span, "Use Column, Row, Text, Button or Checkbox, not '" + node.kind + "'.");
+    // An Option of a Dropdown or ComboBox, or a Tab of Tabs, whose children are its panel.
+    struct Entry {
+        std::string key, label;
+        std::vector<Element> panel;
+    };
+    std::optional<Entry> entry(const Node& node) {
+        std::optional<std::string> key, label;
+        bool valid = true;
+        std::set<std::string, std::less<>> seen;
+        for (const auto& property : node.properties) {
+            const auto name = (property.event ? "on " : "") + property.name;
+            if (!seen.insert(name).second) {
+                report("view_property", property.span, "Set `" + name + "` once.");
+                valid = false;
+            } else if (name == "key") {
+                key = this->key(property);
+            } else if (name == "label") {
+                label = literal(property);
+            } else {
+                report("view_property", property.span, node.kind + " has no `" + name + "`.");
+                valid = false;
+            }
+        }
+        for (const auto* required : {"key", "label"})
+            if (!seen.contains(required)) {
+                report("view_property", node.span, node.kind + " needs `" + required + "`.");
+                valid = false;
+            }
+        Entry made;
+        if (node.kind == "Option") {
+            if (!node.children.empty()) {
+                report("view_property", node.children.front().span, "Option holds no child elements.");
+                valid = false;
+            }
+        } else {
+            for (const auto& child : node.children)
+                if (auto composed = element(child)) made.panel.push_back(std::move(*composed));
+        }
+        if (!valid || !key || !label) return std::nullopt;
+        made.key = std::move(*key);
+        made.label = std::move(*label);
+        return made;
+    }
+    // The entries of a Dropdown, ComboBox or Tabs, which holds only elements of this kind.
+    std::optional<std::vector<Entry>> entries(const Node& node, const char* kind) {
+        std::vector<Entry> made;
+        bool valid = true;
+        for (const auto& child : node.children) {
+            if (child.kind != kind) {
+                report("view_kind", child.span,
+                       node.kind + " holds only " + kind + " elements, not '" + child.kind + "'.");
+                valid = false;
+            } else if (auto composed = entry(child)) {
+                made.push_back(std::move(*composed));
+            } else {
+                valid = false;
+            }
+        }
+        if (!valid) return std::nullopt;
+        return made;
+    }
+
+    std::optional<Element> element(const Node& node, bool root = false) {
+        static const std::vector<std::string_view> kinds{
+            "Column",           "Row",    "ScrollView", "Text",     "Button",   "Checkbox",
+            "TextInput",        "Slider", "Tabs",       "Dropdown", "ComboBox", "HorizontalSplitPane",
+            "VerticalSplitPane"};
+        if (std::find(kinds.begin(), kinds.end(), node.kind) == kinds.end()) {
+            std::string message;
+            if (node.kind == "Option")
+                message = "Write an Option inside a Dropdown or ComboBox.";
+            else if (node.kind == "Tab")
+                message = "Write a Tab inside Tabs.";
+            else {
+                message = "Use";
+                for (std::size_t i = 0; i < kinds.size(); ++i)
+                    message += std::string(i == 0                  ? " "
+                                           : i + 1 == kinds.size() ? " or "
+                                                                   : ", ") +
+                               std::string(kinds[i]);
+                message += ", not '" + node.kind + "'.";
+            }
+            report("view_kind", node.span, std::move(message));
             return std::nullopt;
         }
         Props props;
@@ -397,31 +538,98 @@ struct detail::ViewLoader {
             if (!property.event && common(property, props)) continue;
             own[key] = &property;
         }
-        const auto require = [&](const char* key) -> const Property* {
+        const auto optional = [&](const char* key) -> const Property* {
             const auto found = own.find(key);
-            if (found == own.end()) {
-                report("view_property", node.span, node.kind + " needs `" + key + "`.");
-                return nullptr;
-            }
+            if (found == own.end()) return nullptr;
             const auto* property = found->second;
             own.erase(found);
             return property;
         };
+        const auto require = [&](const char* key) -> const Property* {
+            const auto* property = optional(key);
+            if (!property) report("view_property", node.span, node.kind + " needs `" + key + "`.");
+            return property;
+        };
+        const auto& kind = node.kind;
         std::optional<Element> made;
-        if (node.kind == "Column" || node.kind == "Row") {
+        if (container(kind)) {
             std::vector<Element> children;
             for (const auto& child : node.children)
                 if (auto composed = element(child)) children.push_back(std::move(*composed));
-            made = node.kind == "Column" ? Column(std::move(children), std::move(props))
-                                         : Row(std::move(children), std::move(props));
+            if (root) {
+                for (auto& list : lists) children.push_back(std::move(list));
+                lists.clear();
+            }
+            made = kind == "Column" ? Column(std::move(children), std::move(props))
+                   : kind == "Row"  ? Row(std::move(children), std::move(props))
+                                    : ScrollView(std::move(children), std::move(props));
+        } else if (kind == "HorizontalSplitPane" || kind == "VerticalSplitPane") {
+            const auto* size = require("size");
+            SplitPaneProps split;
+            if (const auto* label = optional("label"))
+                if (auto value = literal(*label)) split.label = std::move(*value);
+            if (const auto* minimum = optional("min_first"))
+                if (const auto value = number(*minimum)) split.limits.minimum_first = *value;
+            if (const auto* minimum = optional("min_second"))
+                if (const auto value = number(*minimum)) split.limits.minimum_second = *value;
+            if (const auto* handle = optional("handle_size"))
+                if (const auto value = number(*handle)) split.limits.handle_size = *value;
+            const auto state = size ? this->state<float>(*size, "a float") : std::nullopt;
+            std::vector<Element> panes;
+            for (const auto& child : node.children)
+                if (auto composed = element(child)) panes.push_back(std::move(*composed));
+            if (node.children.size() != 2)
+                report("view_property", node.span, kind + " holds exactly two child elements.");
+            split.node = std::move(props);
+            if (state && node.children.size() == 2 && panes.size() == 2)
+                made =
+                    kind == "HorizontalSplitPane"
+                        ? HorizontalSplitPane(std::move(panes[0]), std::move(panes[1]), bind(*state), std::move(split))
+                        : VerticalSplitPane(std::move(panes[0]), std::move(panes[1]), bind(*state), std::move(split));
+        } else if (kind == "Tabs") {
+            const auto* label = require("label");
+            const auto* selected = require("selected");
+            auto title = label ? literal(*label) : std::nullopt;
+            const auto state = selected ? this->state<std::string>(*selected, "a string") : std::nullopt;
+            auto tabs = entries(node, "Tab");
+            if (title && state && tabs) {
+                std::vector<TabPanel> panels;
+                for (auto& tab : *tabs)
+                    panels.push_back({std::move(tab.key), std::move(tab.label), std::move(tab.panel)});
+                made = Tabs(std::move(*title), bind(*state), std::move(panels), {.node = std::move(props)});
+            }
+        } else if (kind == "Dropdown" || kind == "ComboBox") {
+            const auto* label = require("label");
+            const auto* selected = require("selected");
+            const auto* open = require("open");
+            auto title = label ? literal(*label) : std::nullopt;
+            const auto key = selected ? this->state<std::string>(*selected, "a string") : std::nullopt;
+            const auto flag = open ? this->state<bool>(*open, "a bool") : std::nullopt;
+            auto options = entries(node, "Option");
+            if (title && key && flag && options) {
+                if (kind == "Dropdown") {
+                    std::vector<DropdownOption> choices;
+                    for (auto& option : *options) choices.push_back({std::move(option.key), std::move(option.label)});
+                    made = Dropdown(std::move(*title), bind(*key), std::move(choices), bind(*flag),
+                                    {.node = std::move(props)});
+                } else {
+                    std::vector<ComboBoxOption> choices;
+                    for (auto& option : *options) choices.push_back({std::move(option.key), std::move(option.label)});
+                    auto parts = ComboBox(std::move(*title), bind(*key), std::move(choices), bind(*flag),
+                                          {.node = std::move(props)});
+                    made = std::move(parts.field);
+                    lists.push_back(std::move(parts.list));
+                    if (!list_owner) list_owner = node.span;
+                }
+            }
         } else {
             if (!node.children.empty())
-                report("view_property", node.children.front().span, node.kind + " holds no child elements.");
-            if (node.kind == "Text") {
+                report("view_property", node.children.front().span, kind + " holds no child elements.");
+            if (kind == "Text") {
                 const auto* property = require("text");
                 if (auto value = property ? text(*property) : std::nullopt)
                     made = Text(std::move(*value), std::move(props));
-            } else if (node.kind == "Button") {
+            } else if (kind == "Button") {
                 const auto* label = require("label");
                 const auto* activate = require("on activate");
                 auto value = label ? text(*label) : std::nullopt;
@@ -438,31 +646,63 @@ struct detail::ViewLoader {
                         command = &found->second;
                 }
                 if (value && command) made = Button(std::move(*value), *command, {.node = std::move(props)});
-            } else {
+            } else if (kind == "Checkbox") {
                 const auto* label = require("label");
                 const auto* checked = require("checked");
                 auto value = label ? text(*label) : std::nullopt;
-                std::optional<Signal<bool>> state;
-                if (checked && checked->value.form != Written::Form::bind)
-                    report("view_value", checked->value.span, "Bind `checked` to a state: `bind(<state>)`.");
-                else if (checked) {
-                    const auto& names = scope(checked->value.text);
-                    const auto found = names.states_.find(checked->value.text);
-                    const auto* flag =
-                        found == names.states_.end() ? nullptr : std::get_if<Signal<bool>>(&found->second);
-                    if (flag)
-                        state = *flag;
-                    else
-                        report("view_name", checked->value.span,
-                               names.contains(checked->value.text)
-                                   ? "'" + checked->value.text + "' is not a bool state; `checked` binds one."
-                                   : "No state the view reaches is named '" + checked->value.text + "'.");
-                }
+                const auto state = checked ? this->state<bool>(*checked, "a bool") : std::nullopt;
                 if (value && state) made = Checkbox(std::move(*value), bind(*state), {.node = std::move(props)});
+            } else if (kind == "TextInput") {
+                const auto* label = require("label");
+                const auto* edited = require("value");
+                auto value = label ? text(*label) : std::nullopt;
+                const auto state = edited ? this->state<TextEditState>(*edited, "a text edit") : std::nullopt;
+                if (value && state) made = TextInput(std::move(*value), bind(*state), {.node = std::move(props)});
+            } else {
+                const auto* label = require("label");
+                const auto* value = require("value");
+                const auto* minimum = optional("min");
+                const auto* maximum = optional("max");
+                const auto* step = optional("step");
+                auto title = label ? literal(*label) : std::nullopt;
+                const auto* found = value ? state(*value, "an int or float") : nullptr;
+                if (const auto* stops = found ? std::get_if<Signal<int>>(found) : nullptr) {
+                    SliderRange range;
+                    bool valid = true;
+                    for (auto [property, field] : {std::pair{minimum, &range.minimum},
+                                                   std::pair{maximum, &range.maximum}, std::pair{step, &range.step}})
+                        if (property) {
+                            if (const auto number = whole(*property))
+                                *field = *number;
+                            else
+                                valid = false;
+                        }
+                    if (title && valid)
+                        made = Slider(std::move(*title), bind(*stops), range, {.node = std::move(props)});
+                } else if (const auto* decimal = found ? std::get_if<Signal<float>>(found) : nullptr) {
+                    NumberRange range;
+                    bool valid = true;
+                    for (auto [property, field] : {std::pair{minimum, &range.minimum},
+                                                   std::pair{maximum, &range.maximum}, std::pair{step, &range.step}})
+                        if (property) {
+                            if (const auto number = this->number(*property))
+                                *field = *number;
+                            else
+                                valid = false;
+                        }
+                    if (title && valid)
+                        made = Slider(std::move(*title), bind(*decimal), range, {.node = std::move(props)});
+                } else {
+                    for (const auto* property : {minimum, maximum, step})
+                        if (property) (void)number(*property);
+                    if (found)
+                        report("view_name", value->value.span,
+                               "'" + value->value.text + "' is not an int or float state; `value` binds one.");
+                }
             }
         }
         for (const auto& [key, property] : own)
-            report("view_property", property->span, node.kind + " has no `" + key + "`.");
+            report("view_property", property->span, kind + " has no `" + key + "`.");
         return made;
     }
 };
@@ -485,7 +725,11 @@ const std::string& LoadedView::file() const noexcept { return tree_->file; }
 
 Result<Element> LoadedView::compose(const ViewScope& fallback) const {
     detail::ViewLoader loader{scope_, fallback, tree_->file, {}};
-    auto element = loader.element(tree_->root);
+    auto element = loader.element(tree_->root, true);
+    if (!loader.lists.empty())
+        loader.report(
+            "view_property", *loader.list_owner,
+            "A ComboBox's list is composed under the view's root: make the root a Column, Row or ScrollView.");
     if (!loader.errors.empty()) return {std::nullopt, std::move(loader.errors)};
     return {std::move(*element), {}};
 }
