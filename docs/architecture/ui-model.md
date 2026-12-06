@@ -221,6 +221,32 @@ Every ComboBox with an ID, bound or not, has its list routed by a [`ComboBoxDisp
 
 `frame()`, `inspection()`, `semantic(author_id)`, `focused()`, `captured()` (the Slider, SplitPane or scrollbar whose drag holds a pointer), `pressed(pointer)` (the control a pointer's press holds until its release or cancellation), `press_target(point)` (the control a primary press there would press, without dispatching it), `scroll(author_id)` (the padding-box size and `ScrollGeometry` a scrollbar is composed from) and `split(author_id)` observe the accepted presentation. Replay recording and frame capture stay with the host, which records the document it supplied and the styles `inspection()` observes, and can still compose the lower-level stages directly. The [first app](../guides/first-app.md), the [Settings starter](../guides/settings-starter.md), the [Settings fixture's interaction feedback and Appearance switching](../integrations/settings-app.md#implemented-interaction-feedback-boundary) and the [Win32 Vulkan menu](rendering.md#implemented-win32-vulkan-example-host) use this facade.
 
+## Implemented `.kumihimo` views
+
+[view_source.hpp](../../include/kumihimo/ui/view_source.hpp) defines `ViewScope` and `load_view`; [view_source.cpp](../../src/ui/view_source.cpp) parses the first slice of the [`.kumihimo` language](../proposals/kumihimo-language.md) and composes it with the [C++ form functions](#implemented-c-form-authoring), so a view lowers, binds and runs exactly as the same C++ composition does. `load_view(source, file, scope)` reads one `view <Name> { <element> }` of at most 1 MiB of UTF-8 and returns its element, or every problem it finds.
+
+```text
+view FirstApp {
+    Column {
+        id: app
+        padding: 12
+        background: rgb(0.95, 0.95, 0.95)
+        Text { text: "My first app" }
+        Checkbox { id: toggle  label: "Enable feature"  checked: bind(enabled) }
+        Text { id: summary  text: summary }
+        Button { id: add  label: "Add"  on activate: app.add }
+    }
+}
+```
+
+An element is a kind and a braced body of properties (`<name>: <value>`, optionally ended by `;`), `on activate: <command ID>` and, for Column and Row only, child elements; whitespace separates tokens and `//` starts a comment. Text needs `text`, Button `label` and `on activate`, and Checkbox `label` and `checked: bind(<state>)`. Every element takes `id` (a name or string), `padding` (one number, vertical and horizontal, or top, right, bottom and left), `gap`, `width`, `height`, `grow`, `font_size` and the colors `background` and `color`; widths and heights are points. A value is a string with the `\"`, `\\` and `\n` escapes, one or more finite numbers, a `#RRGGBB` or `#RRGGBBAA` color, `rgb(r, g, b)` or `rgba(r, g, b, a)` with channels from 0 to 1, a name, or `bind(<name>)`. Names, including dotted command IDs, are a letter or `_` followed by letters, digits and `_`.
+
+A view reaches only what the host puts in its `ViewScope`: `value(name, Value<std::string>)` for a text a property reads, such as a computed summary, `state(name, signal)` for a state a control binds, which a string state also lets a property read, and `command(handle)` for a registered command by its ID. Every name and its type are checked at load, so a Checkbox bound to a string state or a Text reading an int state is rejected before anything is composed. A binding requests the state's generated command as `bind()` does in C++, and a Button requests its command's handle.
+
+Each composed element carries its `SourceLocation`: the view's file name and the byte span from its kind to its closing brace. Inspection reports it as the node's invocation, and a rejection while the runtime lowers the view, such as a Checkbox without an ID, names that span. `load_view` reports `view_syntax` at the first malformed token and stops; otherwise it reports every `view_kind` (an unknown element kind), `view_property` (an unknown, repeated or missing property or event, or children of a Text, Button or Checkbox), `view_value` (a value of the wrong form) and `view_name` (a name missing from the scope or of the wrong type) it finds. Each diagnostic's `byte_offset` and `source` locate the offending bytes. `view_size` rejects a source over 1 MiB and `view_depth` nesting deeper than `max_document_depth`.
+
+The [first app's view](../../examples/first-app/first-app.kumihimo) presents what its C++ composition presents: the [view test](../../tests/ui/view_source_tests.cpp) mounts both in separate runtimes and compares the semantic tree, every element's kind, ID, resolved style and geometry and the frame, before and after the bound Checkbox is toggled. Components, imports, conditionals, repetition, the other widgets, live loading and generated C++ bindings are not part of this slice; the [language proposal](../proposals/kumihimo-language.md) keeps them.
+
 ## Properties and validation
 
 Separate semantic node properties, [style properties](styling.md), and host-resolved event bindings. Use a small explicit type vocabulary with named validation rules; avoid opaque reflection or silently coercing arbitrary values.

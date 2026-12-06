@@ -1,0 +1,28 @@
+// The first app's view, as main.cpp composes FirstApp in C++: the host supplies `enabled` and `summary`.
+view FirstApp {
+    Column {
+        id: app
+        padding: 12
+        gap: 12
+        background: rgb(0.95, 0.95, 0.95)
+        Text { text: "My first app" }
+        // Field({"Feature"}, ...): a caption beside a Column of controls.
+        Row {
+            gap: 12
+            Text { text: "Feature" }
+            Column {
+                Checkbox {
+                    id: toggle
+                    label: "Enable feature"
+                    checked: bind(enabled)
+                    padding: 4 8
+                    background: rgb(0.8, 0.9, 1)
+                }
+            }
+        }
+        Text {
+            id: summary
+            text: summary
+        }
+    }
+}

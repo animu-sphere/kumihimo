@@ -44,6 +44,17 @@ For each replacement the runtime lowers the form, applies command eligibility, r
 
 The CPU capture adapter borrows a glyph cache; that cache borrows the host's `SyntheticGlyphs` rasterizer. Declaration order keeps all three alive in that order. Capture uses `app.frame()`, a fixed 480×180 logical viewport, scale one and animation time zero. It returns owned RGBA8 bytes, checks that toggling changes pixels, repeats the changed capture, and checks that restoring state restores pixels. Glyphs are synthetic bit marks over placeholder metrics. Real-font, GPU and native-window examples have separate [development workflows](development.md); the first app captures only in memory.
 
+## Write the same view in `.kumihimo`
+
+[first-app.kumihimo](../../examples/first-app/first-app.kumihimo) writes `FirstApp` as a [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views). The host gives it the names it uses and mounts what it composes:
+
+```cpp
+const auto scope = ui::ViewScope().state("enabled", enabled).value("summary", summary);
+take(app.mount(take(ui::load_view(source, "first-app.kumihimo", scope))));
+```
+
+The view presents what the C++ composition presents, its Checkbox requests the same `state.enabled`, and a problem in the source is reported at its bytes in the file.
+
 ## Grow the application
 
 Continue with the copyable [Settings edit/Apply starter](settings-starter.md) for a controlled username field, Checkbox, owned save copies and reusable class styles through the same runtime. Then follow the larger [Settings fixture](development.md#settings-form-fixture) for section choices, scrolling, theme styles and hover/focus/pressed feedback. Its [consumer design](../integrations/settings-app.md) separates application behavior from runtime contracts, and its replay reconstructs accepted views without re-executing the C++ command host. The [testing guide](testing.md) explains how to verify new operations. Proposed API syntax belongs in [proposals](../proposals/cpp-authoring.md); use source-backed contracts when extending this application.

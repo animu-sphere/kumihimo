@@ -1,0 +1,479 @@
+#include <kumihimo/ui/view_source.hpp>
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <set>
+
+namespace kumihimo::authoring {
+namespace {
+
+constexpr std::size_t max_view_bytes = 1u << 20;
+
+enum class Token { name, string, number, color, open, close, colon, left, right, comma, semicolon, end };
+
+struct Lexeme {
+    Token token = Token::end;
+    std::string text; // A name or a string's decoded bytes.
+    float number = 0;
+    Color color;
+    SourceSpan span;
+};
+
+// A property's value as written.
+struct Written {
+    enum class Form { string, numbers, color, name, bind } form = Form::string;
+    std::string text; // The string, the name or the bound state's name.
+    std::vector<float> numbers;
+    Color color;
+    SourceSpan span;
+};
+struct Property {
+    std::string name;
+    bool event = false; // `on <name>: ...`
+    Written value;
+    SourceSpan span;
+};
+struct Node {
+    std::string kind;
+    SourceSpan span;
+    std::vector<Property> properties;
+    std::vector<Node> children;
+};
+
+struct Failure {
+    Diagnostic diagnostic;
+};
+
+class Parser {
+public:
+    Parser(std::string_view source, const std::string& file) : source_(source), file_(file) { advance(); }
+
+    // view <Name> { <element> }
+    Node view() {
+        const auto keyword = take(Token::name, "Start the source with `view <Name> {`.");
+        if (keyword.text != "view") fail(keyword.span, "Start the source with `view <Name> {`.");
+        take(Token::name, "Name the view after `view`.");
+        take(Token::open, "Open the view with `{`.");
+        auto root = element(take(Token::name, "Write an element kind, such as `Column {`."), 1);
+        take(Token::close, "Close the view with `}` after its one element.");
+        if (current_.token != Token::end) fail(current_.span, "Write nothing after the view's closing `}`.");
+        return root;
+    }
+    Diagnostic error(const char* code, SourceSpan span, std::string message) const {
+        return {code,       Severity::error,
+                {},         std::move(message),
+                span.begin, DiagnosticSource{{file_, span}, DiagnosticOrigin::value}};
+    }
+
+private:
+    [[noreturn]] void fail(SourceSpan span, std::string message, const char* code = "view_syntax") const {
+        throw Failure{error(code, span, std::move(message))};
+    }
+    Lexeme take(Token token, const char* message) {
+        if (current_.token != token) fail(current_.span, message);
+        auto taken = std::move(current_);
+        advance();
+        return taken;
+    }
+
+    // An element whose kind has been read: `{`, then properties, events and child elements, then `}`.
+    Node element(const Lexeme& kind, std::size_t depth) {
+        if (depth > max_document_depth)
+            fail(kind.span, "Nest elements at most " + std::to_string(max_document_depth) + " deep.", "view_depth");
+        Node node{kind.text, kind.span, {}, {}};
+        take(Token::open, "Open the element with `{` after its kind.");
+        while (current_.token != Token::close) {
+            if (current_.token != Token::name) fail(current_.span, "Write a property, an event or an element.");
+            auto name = take(Token::name, "");
+            if (current_.token == Token::open) {
+                node.children.push_back(element(name, depth + 1));
+                continue;
+            }
+            Property property{name.text, false, {}, name.span};
+            if (name.text == "on" && current_.token == Token::name) {
+                property.name = take(Token::name, "").text;
+                property.event = true;
+            }
+            take(Token::colon, "Write `:` after a property name, or `{` after an element kind.");
+            property.value = value();
+            property.span.end = property.value.span.end;
+            if (current_.token == Token::semicolon) advance();
+            node.properties.push_back(std::move(property));
+        }
+        node.span.end = current_.span.end;
+        advance();
+        return node;
+    }
+    Written value() {
+        Written written;
+        written.span = current_.span;
+        switch (current_.token) {
+            case Token::string:
+                written.text = std::move(current_.text);
+                advance();
+                return written;
+            case Token::color:
+                written.form = Written::Form::color;
+                written.color = current_.color;
+                advance();
+                return written;
+            case Token::number:
+                written.form = Written::Form::numbers;
+                while (current_.token == Token::number) {
+                    written.numbers.push_back(current_.number);
+                    written.span.end = current_.span.end;
+                    advance();
+                }
+                return written;
+            case Token::name:
+                break;
+            default:
+                fail(current_.span, "Write a value: a string, numbers, a color or a name.");
+        }
+        auto name = take(Token::name, "");
+        if (current_.token != Token::left) {
+            written.form = Written::Form::name;
+            written.text = std::move(name.text);
+            return written;
+        }
+        advance();
+        if (name.text == "bind") {
+            written.form = Written::Form::bind;
+            written.text = take(Token::name, "Name the bound state: `bind(<state>)`.").text;
+        } else if (name.text == "rgb" || name.text == "rgba") {
+            written.form = Written::Form::color;
+            const std::size_t count = name.text == "rgb" ? 3 : 4;
+            float channels[4] = {0, 0, 0, 1};
+            for (std::size_t i = 0; i < count; ++i) {
+                if (i) take(Token::comma, "Separate color channels with `,`.");
+                const auto channel = take(Token::number, "Write each color channel as a number from 0 to 1.");
+                if (channel.number < 0 || channel.number > 1)
+                    fail(channel.span, "Write each color channel as a number from 0 to 1.", "view_value");
+                channels[i] = channel.number;
+            }
+            written.color = {channels[0], channels[1], channels[2], channels[3]};
+        } else {
+            fail(name.span, "Use bind(<state>), rgb(r, g, b) or rgba(r, g, b, a).");
+        }
+        written.span.end = current_.span.end;
+        take(Token::right, "Close the call with `)`.");
+        return written;
+    }
+
+    void advance() {
+        skip();
+        current_ = {};
+        const auto begin = at_;
+        current_.span = {begin, begin};
+        if (at_ >= source_.size()) {
+            current_.token = Token::end;
+            return;
+        }
+        const char c = source_[at_];
+        const auto single = [&](Token token) {
+            current_.token = token;
+            current_.span.end = ++at_;
+        };
+        switch (c) {
+            case '{':
+                return single(Token::open);
+            case '}':
+                return single(Token::close);
+            case ':':
+                return single(Token::colon);
+            case '(':
+                return single(Token::left);
+            case ')':
+                return single(Token::right);
+            case ',':
+                return single(Token::comma);
+            case ';':
+                return single(Token::semicolon);
+            case '"':
+                return string();
+            case '#':
+                return color();
+            default:
+                break;
+        }
+        if (letter(c)) return name();
+        if (c == '-' || digit(c)) return number();
+        fail({begin, begin + 1}, "Unexpected character.");
+    }
+    static bool letter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
+    static bool digit(char c) { return c >= '0' && c <= '9'; }
+    void skip() {
+        while (at_ < source_.size()) {
+            const char c = source_[at_];
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
+                ++at_;
+            else if (c == '/' && at_ + 1 < source_.size() && source_[at_ + 1] == '/')
+                while (at_ < source_.size() && source_[at_] != '\n') ++at_;
+            else
+                return;
+        }
+    }
+    // A name, with `.` between segments as in a command ID.
+    void name() {
+        const auto begin = at_;
+        while (at_ < source_.size() && (letter(source_[at_]) || digit(source_[at_]))) {
+            ++at_;
+            if (at_ + 1 < source_.size() && source_[at_] == '.' && letter(source_[at_ + 1])) ++at_;
+        }
+        current_.token = Token::name;
+        current_.text = std::string(source_.substr(begin, at_ - begin));
+        current_.span.end = at_;
+    }
+    void number() {
+        const auto begin = at_;
+        if (source_[at_] == '-') ++at_;
+        while (at_ < source_.size() && (digit(source_[at_]) || source_[at_] == '.')) ++at_;
+        const auto text = source_.substr(begin, at_ - begin);
+        float value = 0;
+        const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+        if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || !std::isfinite(value))
+            fail({begin, at_}, "Write a finite decimal number.");
+        current_.token = Token::number;
+        current_.number = value;
+        current_.span.end = at_;
+    }
+    void string() {
+        const auto begin = at_++;
+        std::string text;
+        while (true) {
+            if (at_ >= source_.size() || source_[at_] == '\n') fail({begin, at_}, "Close the string with `\"`.");
+            const char c = source_[at_++];
+            if (c == '"') break;
+            if (c != '\\') {
+                text += c;
+                continue;
+            }
+            const char escaped = at_ < source_.size() ? source_[at_++] : '\0';
+            if (escaped == '"' || escaped == '\\')
+                text += escaped;
+            else if (escaped == 'n')
+                text += '\n';
+            else
+                fail({at_ - 2, at_}, "Escape only `\\\"`, `\\\\` and `\\n` in a string.");
+        }
+        current_.token = Token::string;
+        current_.text = std::move(text);
+        current_.span.end = at_;
+    }
+    void color() {
+        const auto begin = at_++;
+        const auto hex = [](char c) {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+            return -1;
+        };
+        while (at_ < source_.size() && (letter(source_[at_]) || digit(source_[at_]))) ++at_;
+        const auto digits = source_.substr(begin + 1, at_ - begin - 1);
+        if ((digits.size() != 6 && digits.size() != 8) ||
+            std::any_of(digits.begin(), digits.end(), [&](char c) { return hex(c) < 0; }))
+            fail({begin, at_}, "Write a color as #RRGGBB or #RRGGBBAA.");
+        float channels[4] = {0, 0, 0, 1};
+        for (std::size_t i = 0; i < digits.size() / 2; ++i)
+            channels[i] = static_cast<float>(hex(digits[2 * i]) * 16 + hex(digits[2 * i + 1])) / 255.f;
+        current_.token = Token::color;
+        current_.color = {channels[0], channels[1], channels[2], channels[3]};
+        current_.span.end = at_;
+    }
+
+    std::string_view source_;
+    const std::string& file_;
+    std::size_t at_ = 0;
+    Lexeme current_;
+};
+
+} // namespace
+
+// Composes parsed elements with the C++ form functions, reporting every problem it finds.
+struct detail::ViewLoader {
+    const ViewScope& scope;
+    const std::string& file;
+    const Parser& parser;
+    std::vector<Diagnostic> errors;
+
+    void report(const char* code, SourceSpan span, std::string message) {
+        errors.push_back(parser.error(code, span, std::move(message)));
+    }
+    // The text a property names: a literal, a scope value or a string state.
+    std::optional<Value<std::string>> text(const Property& property) {
+        const auto& written = property.value;
+        if (written.form == Written::Form::string) return Value<std::string>(written.text);
+        if (written.form == Written::Form::name) {
+            if (const auto found = scope.values_.find(written.text); found != scope.values_.end()) return found->second;
+            if (const auto found = scope.states_.find(written.text); found != scope.states_.end()) {
+                if (const auto* state = std::get_if<Signal<std::string>>(&found->second))
+                    return Value<std::string>(*state);
+                report("view_name", written.span,
+                       "'" + written.text + "' is not a text; `" + property.name + "` reads a string value or state.");
+                return std::nullopt;
+            }
+            report("view_name", written.span, "Add '" + written.text + "' to the view's scope.");
+            return std::nullopt;
+        }
+        report("view_value", written.span, "Give `" + property.name + "` a string or a name.");
+        return std::nullopt;
+    }
+    std::optional<float> number(const Property& property) {
+        if (property.value.form == Written::Form::numbers && property.value.numbers.size() == 1)
+            return property.value.numbers.front();
+        report("view_value", property.value.span, "Give `" + property.name + "` one number.");
+        return std::nullopt;
+    }
+    std::optional<Color> color(const Property& property) {
+        if (property.value.form == Written::Form::color) return property.value.color;
+        report("view_value", property.value.span, "Give `" + property.name + "` a color.");
+        return std::nullopt;
+    }
+    // Applies a property every element takes; false when it is not one.
+    bool common(const Property& property, Props& props) {
+        auto& style = props.style;
+        const auto& name = property.name;
+        if (name == "id") {
+            const auto form = property.value.form;
+            if (form == Written::Form::string || form == Written::Form::name)
+                props.id = property.value.text;
+            else
+                report("view_value", property.value.span, "Give `id` a name or a string.");
+        } else if (name == "padding") {
+            const auto& n = property.value.numbers;
+            if (property.value.form != Written::Form::numbers || (n.size() != 1 && n.size() != 2 && n.size() != 4))
+                report("view_value", property.value.span,
+                       "Give `padding` one number, vertical and horizontal, or top, right, bottom and left.");
+            else
+                style.padding = n.size() == 1   ? Edges{n[0], n[0], n[0], n[0]}
+                                : n.size() == 2 ? Edges{n[0], n[1], n[0], n[1]}
+                                                : Edges{n[0], n[1], n[2], n[3]};
+        } else if (name == "gap") {
+            if (const auto value = number(property)) style.gap = *value;
+        } else if (name == "width") {
+            if (const auto value = number(property)) style.width = Dimension::points(*value);
+        } else if (name == "height") {
+            if (const auto value = number(property)) style.height = Dimension::points(*value);
+        } else if (name == "grow") {
+            if (const auto value = number(property)) style.grow = *value;
+        } else if (name == "font_size") {
+            if (const auto value = number(property)) style.text.size = *value;
+        } else if (name == "background") {
+            if (const auto value = color(property)) style.background = *value;
+        } else if (name == "color") {
+            if (const auto value = color(property)) style.color = *value;
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    std::optional<Element> element(const Node& node) {
+        static const std::set<std::string, std::less<>> kinds{"Column", "Row", "Text", "Button", "Checkbox"};
+        if (!kinds.contains(node.kind)) {
+            report("view_kind", node.span, "Use Column, Row, Text, Button or Checkbox, not '" + node.kind + "'.");
+            return std::nullopt;
+        }
+        Props props;
+        props.source = SourceLocation{file, node.span};
+        std::map<std::string, const Property*, std::less<>> own; // Kind-specific properties and events.
+        std::set<std::string, std::less<>> seen;
+        for (const auto& property : node.properties) {
+            const auto key = (property.event ? "on " : "") + property.name;
+            if (!seen.insert(key).second) {
+                report("view_property", property.span, "Set `" + key + "` once.");
+                continue;
+            }
+            if (!property.event && common(property, props)) continue;
+            own[key] = &property;
+        }
+        const auto require = [&](const char* key) -> const Property* {
+            const auto found = own.find(key);
+            if (found == own.end()) {
+                report("view_property", node.span, node.kind + " needs `" + key + "`.");
+                return nullptr;
+            }
+            const auto* property = found->second;
+            own.erase(found);
+            return property;
+        };
+        std::optional<Element> made;
+        if (node.kind == "Column" || node.kind == "Row") {
+            std::vector<Element> children;
+            for (const auto& child : node.children)
+                if (auto composed = element(child)) children.push_back(std::move(*composed));
+            made = node.kind == "Column" ? Column(std::move(children), std::move(props))
+                                         : Row(std::move(children), std::move(props));
+        } else {
+            if (!node.children.empty())
+                report("view_property", node.children.front().span, node.kind + " holds no child elements.");
+            if (node.kind == "Text") {
+                const auto* property = require("text");
+                if (auto value = property ? text(*property) : std::nullopt)
+                    made = Text(std::move(*value), std::move(props));
+            } else if (node.kind == "Button") {
+                const auto* label = require("label");
+                const auto* activate = require("on activate");
+                auto value = label ? text(*label) : std::nullopt;
+                const CommandHandle* command = nullptr;
+                if (activate && activate->value.form != Written::Form::name)
+                    report("view_value", activate->value.span, "Name a command after `on activate:`.");
+                else if (activate) {
+                    const auto found = scope.commands_.find(activate->value.text);
+                    if (found == scope.commands_.end())
+                        report("view_name", activate->value.span,
+                               "Add command '" + activate->value.text + "' to the view's scope.");
+                    else
+                        command = &found->second;
+                }
+                if (value && command) made = Button(std::move(*value), *command, {.node = std::move(props)});
+            } else {
+                const auto* label = require("label");
+                const auto* checked = require("checked");
+                auto value = label ? text(*label) : std::nullopt;
+                std::optional<Signal<bool>> state;
+                if (checked && checked->value.form != Written::Form::bind)
+                    report("view_value", checked->value.span, "Bind `checked` to a state: `bind(<state>)`.");
+                else if (checked) {
+                    const auto found = scope.states_.find(checked->value.text);
+                    const auto* flag =
+                        found == scope.states_.end() ? nullptr : std::get_if<Signal<bool>>(&found->second);
+                    if (flag)
+                        state = *flag;
+                    else
+                        report("view_name", checked->value.span,
+                               found == scope.states_.end()
+                                   ? "Add state '" + checked->value.text + "' to the view's scope."
+                                   : "'" + checked->value.text + "' is not a bool state; `checked` binds one.");
+                }
+                if (value && state) made = Checkbox(std::move(*value), bind(*state), {.node = std::move(props)});
+            }
+        }
+        for (const auto& [key, property] : own)
+            report("view_property", property->span, node.kind + " has no `" + key + "`.");
+        return made;
+    }
+};
+
+Result<Element> load_view(std::string_view source, std::string file, const ViewScope& scope) {
+    if (source.size() > max_view_bytes)
+        return {std::nullopt,
+                {{"view_size",
+                  Severity::error,
+                  {},
+                  "Keep a view source within 1 MiB.",
+                  std::nullopt,
+                  DiagnosticSource{{file, {0, 0}}, DiagnosticOrigin::value}}}};
+    try {
+        Parser parser(source, file);
+        const auto root = parser.view();
+        detail::ViewLoader loader{scope, file, parser, {}};
+        auto element = loader.element(root);
+        if (!loader.errors.empty()) return {std::nullopt, std::move(loader.errors)};
+        return {std::move(*element), {}};
+    } catch (const Failure& failure) {
+        return {std::nullopt, {failure.diagnostic}};
+    }
+}
+
+} // namespace kumihimo::authoring
