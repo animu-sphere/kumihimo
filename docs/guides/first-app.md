@@ -1,14 +1,14 @@
 # Your first app
 
-Start with the build and copy commands in [Getting Started](getting-started.md). Read the [complete first-app source](../../examples/first-app/main.cpp) in two parts: `Field`/`FirstApp` compose the UI; `main` creates a `ui::Runtime`, registers one command, mounts the form and drives it with scripted input. The public [form contract](../architecture/ui-model.md#implemented-c-form-authoring) and [runtime facade contract](../architecture/ui-model.md#implemented-c-runtime-facade) own exact API and lifetime rules.
+Start with the build and copy commands in [Getting Started](getting-started.md). Read the [complete first-app source](../../examples/first-app/main.cpp) in two parts: `Field`/`FirstApp` compose the UI; `main` creates a `ui::Runtime`, mounts the form with its Checkbox bound to state and drives it with scripted input. The public [form contract](../architecture/ui-model.md#implemented-c-form-authoring) and [runtime facade contract](../architecture/ui-model.md#implemented-c-runtime-facade) own exact API and lifetime rules.
 
 ## Compose a form
 
 `FirstApp` returns an immutable `authoring::Element` made from `Text`, `Checkbox`, `Row` and `Column`. These are ordinary Box/Text compositions lowered into one document. `Field` is a reusable C++ function with typed `FieldProps`, a default gap and ordered child elements. Reusing this function requires no component mounting records, owner registrations or reconciliation tables.
 
-`ui::Value<T>` accepts an exact-type literal, state handle or computed handle. In the source, the Checkbox receives the enabled observation and the summary Text receives a computed string. Modifiers such as `.id("toggle")`, `.gap(12)`, `.padding(4, 8)` and `.background(...)` set the element's node props; each returns a new element composed again as if those props had been passed, so the Checkbox's generated label still takes its ID from `toggle`. `Props` passed as the last argument remain equivalent. Gap, padding, background and other declarations resolve through the shared [style cascade](../architecture/styling.md#implemented-prototype-style-resolution). Repeated explicit IDs in one lowered form are invalid.
+`ui::Value<T>` accepts an exact-type literal, state handle or computed handle; the summary Text receives a computed string. The Checkbox receives `ui::Binding<bool>`, made by `ui::bind(enabled)`, which both presents the state and lets the Checkbox change it. Modifiers such as `.id("toggle")`, `.gap(12)`, `.padding(4, 8)` and `.background(...)` set the element's node props; each returns a new element composed again as if those props had been passed, so the Checkbox's generated label still takes its ID from `toggle`. `Props` passed as the last argument remain equivalent. Gap, padding, background and other declarations resolve through the shared [style cascade](../architecture/styling.md#implemented-prototype-style-resolution). Repeated explicit IDs in one lowered form are invalid.
 
-The Checkbox's `app.toggle` string declares an activate action. It does not register a callback or change its controlled value. The [Checkbox contract](../architecture/ui-model.md#implemented-c-form-authoring) projects it as a `checkbox` named by its label, with its checked state in `selected`.
+The binding never writes the state itself: the Checkbox declares the generated activate action `state.enabled`, named after the state. The [Checkbox contract](../architecture/ui-model.md#implemented-c-form-authoring) projects it as a `checkbox` named by its label, with its checked state in `selected`.
 
 ## Keep one runtime alive
 
@@ -16,21 +16,21 @@ The source creates the runtime and its named state before composing the form:
 
 ```cpp
 ui::Runtime app({.viewport = viewport, .text = &text});
-const auto enabled = app.state("enabled", feature);
+const auto enabled = app.state("enabled", false);
 const auto summary = app.computed("summary", [enabled] {
     return enabled.read() ? std::string("Feature enabled") : std::string("Feature disabled");
 });
 ```
 
-`feature` is the application's own boolean; the runtime's state is its UI observation, and the pure calculation derives text from it. The runtime borrows the text service, which must outlive it. Named state belongs to the runtime's lifetime, and the returned handles are weak: keeping an Element or handle alive does not keep the runtime alive. Keep the runtime on its creating UI thread for the form's entire use.
+The state is the UI observation the Checkbox presents, and the pure calculation derives text from it. The runtime borrows the text service, which must outlive it. Named state belongs to the runtime's lifetime, and the returned handles are weak: keeping an Element or handle alive does not keep the runtime alive. Keep the runtime on its creating UI thread for the form's entire use.
 
-`app.mount(FirstApp(enabled, summary))` composes once. Pass a function instead when a C++ branch must change the structure: the runtime then composes again for every replacement. Literal C++ branches are not reactive conditionals.
+`app.mount(FirstApp(ui::bind(enabled), summary))` composes once. Pass a function instead when a C++ branch must change the structure: the runtime then composes again for every replacement. Literal C++ branches are not reactive conditionals.
 
 ## Run commands after input dispatch
 
-`ui::Command("app.toggle", "Toggle feature")` registers the command before mount, and its ID is also the action name the Checkbox requests. Its work receives a `ui::Change`: `change.set(enabled, next)` stages the new observation, and `change.on_accept(...)` defers the write to `feature` until the replacement presentation is accepted. If the replacement fails, the runtime writes the earlier observation back, keeps the accepted presentation and never runs the deferred work. A command's `enabled` observation, when given, disables the controls that request it.
+The bound Checkbox needs no command of its own. When the first presentation shows it, the runtime registers the generated command `state.enabled`, which toggles the state through a `ui::Change`: the runtime writes the new value, prepares the replacement presentation and writes the earlier value back if that fails. The [binding contract](../architecture/ui-model.md#implemented-c-runtime-facade) owns the rules for each bound widget. When the application must validate a value or change its own data only once the replacement is accepted, register a `ui::Command` and pass its action instead, as the [Settings starter](settings-starter.md) does for Apply: `change.set(state, value)` stages an observation and `change.on_accept(...)` defers application work until acceptance.
 
-`app.dispatch(event, source)` consumes normalized logical focus events and pointer events against the accepted presentation. The scripted sequence supplies `FocusNext`, keyboard `Activate`, then gamepad `Activate`. A real host owns physical key/button normalization, monotonic event timestamps and repeat policy; [input](../architecture/input.md#host-boundary) owns that boundary. Merely changing `CommandSource` does not poll a device. `app.activate("toggle")` and `app.invoke("app.toggle")` reach the same command semantically and without a control.
+`app.dispatch(event, source)` consumes normalized logical focus events and pointer events against the accepted presentation. The scripted sequence supplies `FocusNext`, keyboard `Activate`, then gamepad `Activate`. A real host owns physical key/button normalization, monotonic event timestamps and repeat policy; [input](../architecture/input.md#host-boundary) owns that boundary. Merely changing `CommandSource` does not poll a device. `app.activate("toggle")` and `app.invoke("state.enabled")` reach the same command semantically and without a control.
 
 Each requested command runs after dispatch returns, through the ordinary [command execution contract](../architecture/commands.md#implemented-host-execution-and-result-boundary), with eligibility and owner identity checked again and one increasing request sequence. No callback runs during core traversal. The returned `RuntimeUpdate` lists the executions; the example counts them.
 

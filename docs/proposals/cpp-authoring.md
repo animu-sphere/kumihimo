@@ -1,6 +1,6 @@
 # C++ authoring and widget composition
 
-> Partly implemented: the bounded form vocabulary, session state, lowering and [Element modifiers](../architecture/ui-model.md#implemented-c-form-authoring) are Implemented C++ form authoring, and the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) joins commands, interaction styles, sheet and theme replacement, host time, loaded JSON documents and the presentation stages for the [first app](../guides/first-app.md), the [Settings starter](../guides/settings-starter.md), the Settings fixture's interaction feedback and Appearance switching and the [Win32 Vulkan menu](../architecture/rendering.md#implemented-win32-vulkan-example-host). Each widget's scope is in the [support matrix](../reference/support-matrix.md#widgets-and-authoring). The remaining surface below is proposed, alongside the [`.kumihimo` source language](kumihimo-language.md) that lowers to the same model. Active scope is in [current work](../roadmap/current.md).
+> Partly implemented: the bounded form vocabulary, session state, lowering, [Element modifiers](../architecture/ui-model.md#implemented-c-form-authoring) and `bind()` for bool and text-editing state are Implemented C++ form authoring, and the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) joins commands, interaction styles, sheet and theme replacement, host time, loaded JSON documents and the presentation stages for the [first app](../guides/first-app.md), the [Settings starter](../guides/settings-starter.md), the Settings fixture's interaction feedback and Appearance switching and the [Win32 Vulkan menu](../architecture/rendering.md#implemented-win32-vulkan-example-host). Each widget's scope is in the [support matrix](../reference/support-matrix.md#widgets-and-authoring). The remaining surface below is proposed, alongside the [`.kumihimo` source language](kumihimo-language.md) that lowers to the same model. Active scope is in [current work](../roadmap/current.md).
 
 ## Direction
 
@@ -41,7 +41,7 @@ Element Settings(SettingsModel& model) {
 }
 ```
 
-`SettingsModel` is an application struct holding typed state and command handles; their ownership and lifetime must stay valid whenever the composition function runs again. The short forms must not bypass the runtime's validation, state updates or semantic operations. Still proposed against today's API: typed command handles in place of action strings, `bind()` from a typed state handle, a named reusable style (which must not collide with the existing `style` declarations modifier), a floating-point Slider (the implemented one is integer), and length units such as `Fill`.
+`SettingsModel` is an application struct holding typed state and command handles; their ownership and lifetime must stay valid whenever the composition function runs again. The short forms must not bypass the runtime's validation, state updates or semantic operations. Still proposed against today's API: typed command handles in place of action strings, a named reusable style (which must not collide with the existing `style` declarations modifier), a floating-point Slider (the implemented one is integer), and length units such as `Fill`.
 
 The minimum conceptual coverage is primitive nodes, ordered children, typed props and defaults, state and computed values, event/command bindings, conditional and repeated UI, reusable components, style attachment and stable identity where required. Test names, fluent syntax and binding deduction against the [Settings consumer](../integrations/settings-app.md) and the [representative applications](#verification).
 
@@ -69,30 +69,17 @@ Accepted when equivalent props and modifiers produce equal normalized elements a
 
 ## Proposed typed binding
 
+[`bind(state)`](../architecture/ui-model.md#implemented-c-form-authoring) binds a Checkbox, Switch or text field to bool or text-editing state through a [generated command](../architecture/ui-model.md#implemented-c-runtime-facade), which toggles the state or sets it to the runtime's edit; the first app and the Settings starter use it. Still proposed, each when an application operation needs it:
+
 ```cpp
-Checkbox("Shadows", bind(shadows));
 Slider(bind(roughness), 0.0f, 1.0f);
-TextField(bind(username));
 ```
 
-A simple two-way input should not need a hand-written command each time. A binding never writes state directly; it goes through the existing [command](../architecture/commands.md) and runtime facade `Change` path:
+- Slider, SplitPane and Dropdown bindings. Slider dragging stays distinct from committing, and TextField editing from committing; an uncommitted IME composition never becomes persistent state.
+- Normalization and validation of a bound value, and host side effects that run after acceptance, without falling back to a hand-written command.
+- Binding a loaded document's names to state, under the [runtime facade](#proposed-runtime-facade).
 
-```text
-Widget / semantic action
-    → binding adapter
-    → command / change
-    → state validation / presentation update
-    → accept or reject
-```
-
-- Typed state handles are the first target; no implicit binding to arbitrary raw references.
-- Types distinguish read-only computed values from writable state, as `Computed<T>` and `Signal<T>` do today.
-- Generated operation identifiers are stable and traceable from inspection and Replay. An author can still name an explicit command.
-- Normalization, validation and rejection of input values happen in the ordinary change path. A rejection leaves the UI and the observed state consistent.
-- Slider dragging is distinct from committing, and TextField editing from committing. An uncommitted IME composition never becomes persistent state.
-- Host side effects are not assumed to roll back. Side effects run after acceptance.
-
-Accepted when mouse, keyboard and semantic actions produce the same value updates, and rejection, expired handles, reentrancy, continuous operation and IME commit are tested.
+Accepted when mouse, keyboard and semantic actions produce the same value updates, and rejection, continuous operation and IME commit are tested for each new binding.
 
 ## Proposed state, identity scopes and structural composition
 

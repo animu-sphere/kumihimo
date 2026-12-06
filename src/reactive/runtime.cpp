@@ -309,6 +309,7 @@ std::uint64_t reactive_revision(const ReactiveRef& ref) {
     state->refresh(ref.id);
     return state->node(ref.id).revision;
 }
+std::string reactive_path(const ReactiveRef& ref) { return lock(ref)->node(ref.id).path; }
 bool reactive_write(const ReactiveRef& ref, std::any value) {
     auto state = lock(ref);
     auto& n = state->node(ref.id);

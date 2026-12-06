@@ -9,6 +9,10 @@ using kumihimo::test::has;
 using namespace std::chrono_literals;
 
 static_assert(!std::is_copy_constructible_v<Runtime>);
+template<class T>
+concept Bindable = requires(Signal<T> state) { authoring::bind(state); };
+static_assert(Bindable<bool> && Bindable<TextEditState> && !Bindable<int> && !Bindable<std::string>,
+              "Only states a control presents can be bound");
 
 namespace {
 template<class T> T take(Result<T> result) {
@@ -967,6 +971,116 @@ void documents() {
     check(!mismatched.mount(Document(SourcedDocument{load(original).document, load(source({"a"})).sources})),
           "A source map of another document must be rejected");
 }
+
+// Bound controls request generated commands, which the runtime registers when a presentation first shows them and
+// which stage each route's value through the ordinary change path.
+void bindings() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = viewport, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto enabled = app.state("enabled", false);
+    const auto name = app.state("name", take(make_text_edit_state(1, "Ada")));
+    const auto advanced = app.state("advanced", false);
+    const auto extra = app.state("extra", false);
+    // Modifiers compose each bound control again with its binding.
+    take(app.mount([&] {
+        std::vector<Element> rows{Checkbox("Enabled", bind(enabled)).id("enabled"),
+                                  authoring::TextInput("Name", bind(name)).id("name"),
+                                  Switch("Advanced", bind(advanced)).id("advanced")};
+        if (advanced.read()) rows.push_back(Checkbox("Extra", bind(extra)).id("extra"));
+        return Column(std::move(rows)).id("form");
+    }));
+    const auto selected = [&](std::string_view id) { return take(app.semantic(id)).selected == true; };
+    check(!selected("enabled") && !app.invoke("state.extra"),
+          "A bound control's command must wait until a presentation shows the control");
+
+    // Keyboard, pointer, semantic and node-free requests toggle the same state through one generated command.
+    (void)take(app.dispatch({at(), FocusNext{}}, CommandSource::keyboard));
+    auto update = take(app.dispatch({at(), Activate{}}, CommandSource::keyboard));
+    check(update.replaced && update.executions.size() == 1 &&
+              update.executions[0].invocation.command == "state.enabled" && enabled.read() && selected("enabled"),
+          "Keyboard activation must toggle the bound state");
+    const auto box = center(app, "enabled");
+    (void)take(app.dispatch({at(), PointerDown{{1}, box}}, CommandSource::pointer));
+    (void)take(app.dispatch({at(), PointerUp{{1}, box}}, CommandSource::pointer));
+    check(!enabled.read() && !selected("enabled"), "A click must toggle the bound state");
+    check(take(app.activate("enabled")).executions.size() == 1 && enabled.read() && selected("enabled"),
+          "Semantic activation must toggle the bound state");
+    check(take(app.invoke("state.enabled")).executions.size() == 1 && !enabled.read() && !selected("enabled"),
+          "A node-free request must toggle the bound state");
+
+    // Text input sets the bound editing state to the runtime's edit; a press without an edit changes nothing.
+    (void)take(app.dispatch({at(), FocusNext{}}, CommandSource::keyboard));
+    update = take(app.dispatch({at(), kumihimo::TextInput{"!"}}, CommandSource::keyboard));
+    check(update.executions.size() == 1 && update.executions[0].invocation.command == "state.name" &&
+              name.read().text == "Ada!" && take(app.semantic("name")).value == "Ada!",
+          "Text input must edit the bound state");
+    const auto edited = name.read();
+    const auto field = center(app, "name");
+    (void)take(app.dispatch({at(), PointerDown{{1}, field}}, CommandSource::pointer));
+    update = take(app.dispatch({at(), PointerUp{{1}, field}}, CommandSource::pointer));
+    check(update.executions.size() == 1 && update.executions[0].outcome.status == CommandOutcomeStatus::success &&
+              name.read() == edited,
+          "A press on a bound field must leave its state");
+
+    // A control shown later registers its command then, and the command stays registered when it leaves.
+    (void)take(app.activate("advanced"));
+    check(advanced.read() && take(app.activate("extra")).executions.size() == 1 && extra.read(),
+          "A bound control shown by a replacement must run its generated command");
+    (void)take(app.activate("advanced"));
+    check(!app.semantic("extra") && take(app.invoke("state.extra")).executions.size() == 1 && !extra.read(),
+          "A generated command must stay registered after its control leaves");
+
+    // A rejected replacement restores the bound state and keeps the accepted presentation.
+    Runtime broken_app({.viewport = viewport, .text = &text});
+    const auto broken = broken_app.state("broken", false);
+    take(broken_app.mount([&] {
+        return Column({Checkbox("Broken", bind(broken)).id("broken"), Label("Caption", broken.read() ? "" : "broken")});
+    }));
+    const auto before = broken_app.inspection();
+    check(has(broken_app.activate("broken").diagnostics, "label_target", "/root/children/1") && !broken.read() &&
+              broken_app.inspection() == before,
+          "A rejected bound change must restore the state");
+
+    // State that cannot be bound is reported where the control is lowered.
+    const auto rejected = [&](auto compose, std::string_view code, std::string_view path = "/root") {
+        Runtime other({.viewport = viewport, .text = &text});
+        return has(compose(other).diagnostics, code, path);
+    };
+    check(rejected(
+              [](Runtime& other) {
+                  return other.mount(Checkbox("Saved", bind(other.state("save-result", false))).id("saved"));
+              },
+              "binding_name"),
+          "A state name that is no command segment must be rejected");
+    const auto nested = authoring::detail::state_action("/reactive/root/owners/row/values/open");
+    check(!nested && has(nested.diagnostics, "binding_state", ""), "State of another owner must be rejected");
+    check(rejected(
+              [](Runtime& other) {
+                  const auto state = other.state("enabled", false);
+                  (void)other.command(Command("state.enabled", "Taken"));
+                  return other.mount(Checkbox("Enabled", bind(state)).id("enabled"));
+              },
+              "runtime_binding", ""),
+          "A registered command with a generated ID must reject the binding");
+    Signal<bool> expired;
+    {
+        Runtime gone({.viewport = viewport, .text = &text});
+        expired = gone.state("enabled", false);
+    }
+    check(rejected([&](Runtime& other) { return other.mount(Checkbox("Gone", bind(expired)).id("gone")); },
+                   "expired_reactive_runtime"),
+          "An expired state handle must be rejected");
+
+    // Lowering alone reports the binding for a host to map.
+    Session session;
+    const auto shown = session.state("shown", true);
+    const auto lowered = take(session.lower(Switch("Shown", bind(shown)).id("shown")));
+    check(lowered.bindings.size() == 1 && lowered.bindings.contains("state.shown") &&
+              lowered.document.root.events.at("activate") == "state.shown",
+          "Lowering must report the bound control's generated action");
+}
 } // namespace
 
 int main() {
@@ -986,8 +1100,9 @@ int main() {
         click_offsets();
         frame_time();
         documents();
+        bindings();
         std::cout << "Runtime facade command, input, rejection, resize, scrolling, text editing, capture, focus, "
-                     "interaction style, appearance, click offset, frame time and document checks passed\n";
+                     "interaction style, appearance, click offset, frame time, document and binding checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

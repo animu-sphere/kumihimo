@@ -65,6 +65,8 @@ struct ElementData {
     std::optional<SliderControl> slider;
     std::optional<ScrollbarControl> scrollbar;
     bool split = false;
+    // A bound control's generated action and the state its command writes.
+    std::optional<std::pair<std::string, std::variant<Signal<bool>, Signal<TextEditState>>>> binding;
     // A loaded document's node: its extensions and its authored source, located in the document's file.
     JsonValue::Object extensions;
     std::optional<NodeSource> loaded;
@@ -161,6 +163,18 @@ struct Lowerer {
     static Element virtual_collection(std::string, ChosenKeys, std::vector<TreeItem>, VirtualCollectionProps,
                                       bool tree);
     static Element icon_box(std::string svg, std::optional<std::string> id, const std::optional<SourceLocation>&);
+    // Composes a controlled form from the binding's state and generated action, and records the binding, or the
+    // diagnostic that rejects it, on the composed owner; modifiers compose it again with the binding.
+    template<class T, class P, class Make> static Element bound(Binding<T> binding, P props, Make make) {
+        const auto again = detail::again(props, [=](P p) { return bound(binding, std::move(p), make); });
+        auto element = make(Value<T>(binding.state_), binding.action_, std::move(props));
+        auto data = std::make_shared<ElementData>(*element.data_);
+        if (binding.error_)
+            data->diagnostics.push_back(*binding.error_);
+        else
+            data->binding.emplace(binding.action_, binding.state_);
+        return attach(again, Element(std::move(data)));
+    }
     // The loaded node at preorder `index` of its document and its subtree, with their sources from `sources`.
     static Element document(const UiNode& node, const DocumentSourceMap& sources, std::size_t& index,
                             std::size_t depth) {
@@ -247,6 +261,7 @@ struct Lowerer {
             errors.push_back(std::move(error));
         }
         elements.push_back(&data);
+        if (data.binding) result.bindings.insert(*data.binding);
         if (data.props.id) {
             if (data.slider) result.sliders[*data.props.id] = *data.slider;
             if (data.scrollbar) result.scrollbars[*data.props.id] = *data.scrollbar;
@@ -853,6 +868,31 @@ Element Checkbox(Value<std::string> label, Value<bool> checked, std::string acti
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
+Result<std::string> detail::state_action(const std::string& path) {
+    constexpr std::string_view root = "/reactive/root/values/";
+    const auto fail = [](std::string code, std::string message) -> Result<std::string> {
+        return {std::nullopt, {{std::move(code), Severity::error, {}, std::move(message)}}};
+    };
+    if (!path.starts_with(root))
+        return fail("binding_state", "Bind state that Runtime::state created, not a value of another owner.");
+    const auto name = std::string_view(path).substr(root.size());
+    const bool named = !name.empty() && name.size() <= 122 && name.front() >= 'a' && name.front() <= 'z' &&
+                       std::all_of(name.begin(), name.end(),
+                                   [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
+    if (!named)
+        return fail("binding_name", "Name bound state '" + std::string(name) +
+                                        "' with a lower-case letter followed by lower-case letters, digits or "
+                                        "underscores, at most 122 bytes.");
+    return {"state." + std::string(name), {}};
+}
+
+Element Checkbox(Value<std::string> label, Binding<bool> checked, CheckboxProps props) {
+    return detail::Lowerer::bound(std::move(checked), std::move(props),
+                                  [label](Value<bool> value, std::string action, CheckboxProps p) {
+                                      return Checkbox(label, std::move(value), std::move(action), std::move(p));
+                                  });
+}
+
 Element Switch(Value<std::string> label, Value<bool> on, std::string action, SwitchProps props) {
     const auto again = detail::again(props, [=](SwitchProps p) { return Switch(label, on, action, std::move(p)); });
     auto data = toggle_owner("switch", "Switch", std::move(on), std::move(action), props);
@@ -948,6 +988,13 @@ void detail::Lowerer::add_number_input_parts(ElementData& owner, Value<std::stri
                                  .source = source}));
 }
 
+Element Switch(Value<std::string> label, Binding<bool> on, SwitchProps props) {
+    return detail::Lowerer::bound(std::move(on), std::move(props),
+                                  [label](Value<bool> value, std::string action, SwitchProps p) {
+                                      return Switch(label, std::move(value), std::move(action), std::move(p));
+                                  });
+}
+
 Element TextInput(Value<std::string> label, Value<TextEditState> value, std::string action, TextInputProps props) {
     const auto again =
         detail::again(props, [=](TextInputProps p) { return TextInput(label, value, action, std::move(p)); });
@@ -1038,6 +1085,31 @@ Element SearchBox(Value<std::string> label, Value<TextEditState> query, std::str
     clear->children.push_back(Text("\xc3\x97", {.source = source})); // U+00D7 MULTIPLICATION SIGN
     data->children.push_back(detail::Lowerer::presence_part(std::move(clear), query, false));
     return detail::Lowerer::attach(again, Element(std::move(data)));
+}
+
+Element TextInput(Value<std::string> label, Binding<TextEditState> value, TextInputProps props) {
+    return detail::Lowerer::bound(std::move(value), std::move(props),
+                                  [label](Value<TextEditState> state, std::string action, TextInputProps p) {
+                                      return TextInput(label, std::move(state), std::move(action), std::move(p));
+                                  });
+}
+Element TextEditor(Value<std::string> label, Binding<TextEditState> value, TextEditorProps props) {
+    return detail::Lowerer::bound(std::move(value), std::move(props),
+                                  [label](Value<TextEditState> state, std::string action, TextEditorProps p) {
+                                      return TextEditor(label, std::move(state), std::move(action), std::move(p));
+                                  });
+}
+Element NumberInput(Value<std::string> label, Binding<TextEditState> value, NumberInputProps props) {
+    return detail::Lowerer::bound(std::move(value), std::move(props),
+                                  [label](Value<TextEditState> state, std::string action, NumberInputProps p) {
+                                      return NumberInput(label, std::move(state), std::move(action), std::move(p));
+                                  });
+}
+Element SearchBox(Value<std::string> label, Binding<TextEditState> value, SearchBoxProps props) {
+    return detail::Lowerer::bound(std::move(value), std::move(props),
+                                  [label](Value<TextEditState> state, std::string action, SearchBoxProps p) {
+                                      return SearchBox(label, std::move(state), std::move(action), std::move(p));
+                                  });
 }
 
 Element FilePathInput(Value<std::string> label, Value<TextEditState> path, FilePathInputActions actions,
@@ -3789,7 +3861,13 @@ Result<Presentation> Session::lower(const Element& element, const ValidationCont
         if (!location_errors.empty()) return {std::nullopt, location_errors};
         return {std::nullopt, std::move(lowering.errors)};
     };
-    auto document_errors = validate(result.document, context);
+    // Bound controls request generated actions that the caller's context need not name.
+    auto actions = context;
+    for (const auto& [action, state] : result.bindings) {
+        (void)state;
+        actions.actions.insert(action);
+    }
+    auto document_errors = validate(result.document, actions);
     lowering.errors.insert(lowering.errors.end(), document_errors.begin(), document_errors.end());
     if (!lowering.errors.empty()) return finish_errors();
     try {
@@ -3801,7 +3879,7 @@ Result<Presentation> Session::lower(const Element& element, const ValidationCont
     } catch (const ReactiveError& error) {
         return {std::nullopt, {error.diagnostic()}};
     }
-    lowering.errors = validate(result.document, context);
+    lowering.errors = validate(result.document, actions);
     if (!lowering.errors.empty()) return finish_errors();
     return {std::move(result), {}};
 }
