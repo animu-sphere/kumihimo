@@ -94,8 +94,10 @@ The program supplies normalized input itself. Each checkpoint prints `Section <i
 The numeric sequence then focuses Volume, checks endpoints/steps and pointer dragging, Applies volume 75, edits both volume and username across categories, and Cancels back to that fifth save. Earlier saves remain unchanged. It ends with:
 
 ```text
-6 owned saves; 80 host commands; 640x240 RGBA8 capture in memory (placeholder text, synthetic glyphs; no window)
+6 owned saves; 80 host commands; 640x240 RGBA8 capture in memory (placeholder text, synthetic glyphs; no window); 519 replay steps reach 234 accepted frames
 ```
+
+The runtime [records](../architecture/ui-model.md#implemented-c-runtime-facade) the sequence from the first presentation on with `app.record()`. At the end the starter plays `app.recording()` back and requires every frame the sequence left accepted to appear in order, ending at the final one. `--record <file>` runs the same sequence and also saves the recording as [Replay JSON](../architecture/replay.md#implemented-replay-json-v1), which `kumihimo_snapshot capture` [turns into a snapshot bundle](../architecture/inspection.md#implemented-snapshot-bundle-tooling).
 
 The process exits nonzero with diagnostics on failure. Running without arguments is window-free and uses placeholder text and synthetic glyph marks; the Windows modes above supply the window, physical input normalization and display services.
 

@@ -162,7 +162,7 @@ The [implemented facade](../architecture/ui-model.md#implemented-c-runtime-facad
 | `.kumihimo` sources | Share the C++ facade's normalized UI and command model |
 | IDE and diagnostics | Report type errors, ID collisions and shader parameter mismatches at the use site |
 
-Still proposed, each when an application operation needs it: loading `.kumihimo` document views, binding a loaded document's names to state and commands, replay recording and reload requests. The `.kumihimo` syntax and hot reload details are not decided here. Illustrative syntax:
+Still proposed, each when an application operation needs it: loading `.kumihimo` document views, binding a loaded document's names to state and commands and reload requests. The `.kumihimo` syntax and hot reload details are not decided here. Illustrative syntax:
 
 ```cpp
 ui::Runtime runtime({.text = textService, .resources = resources});

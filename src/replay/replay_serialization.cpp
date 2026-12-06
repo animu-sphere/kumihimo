@@ -487,6 +487,24 @@ UiDocument document(const JsonValue& value, const std::string& path, const Valid
     return std::move(*result.value);
 }
 
+// A reload's optional requested scroll offsets, by author ID. Any order loads; saving writes them sorted by ID.
+std::optional<std::map<std::string, Point, std::less<>>> offsets(const Object& o, const std::string& path) {
+    const auto found = o.find("offsets");
+    if (found == o.end()) return std::nullopt;
+    const auto& values = array(found->second, path + "/offsets");
+    if (values.size() > max_document_nodes)
+        fail("out_of_range", path + "/offsets", "Use at most one offset per document node (10000).");
+    std::map<std::string, Point, std::less<>> result;
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        const auto at = path + "/offsets/" + std::to_string(i);
+        const auto& item = object(values[i], at, {"id", "offset"});
+        const auto& id = string(item.at("id"), at + "/id");
+        if (!result.emplace(id, point(item.at("offset"), at + "/offset")).second)
+            fail("duplicate_value", at + "/id", "Name each scroll box once.");
+    }
+    return result;
+}
+
 InspectionTarget target(const JsonValue& value, const std::string& path) {
     const auto& kind = tag(value, path, "kind");
     if (kind == "id") {
@@ -568,16 +586,16 @@ ReplayStep step(const JsonValue& value, const std::string& path, const Validatio
                                               "a nonnegative integer microsecond count within 2^53 - 1"))}};
     }
     if (type == "reload") {
-        const auto& o = fields({"type", "document", "styles"});
+        const auto& o = object(value, path, {"type", "document", "styles"}, {"offsets"});
         auto replacement = document(o.at("document"), path + "/document", context);
-        return ReplayReload{std::move(replacement), styles(o.at("styles"), path + "/styles")};
+        return ReplayReload{std::move(replacement), styles(o.at("styles"), path + "/styles"), offsets(o, path)};
     }
     if (type == "host_update") {
         const auto& o = fields({"type", "slot", "view"});
-        const auto& view = object(o.at("view"), path + "/view", {"document", "styles"});
+        const auto& view = object(o.at("view"), path + "/view", {"document", "styles"}, {"offsets"});
         return ReplayHostUpdate{host_slot(o.at("slot"), path + "/slot"),
                                 {document(view.at("document"), path + "/view/document", context),
-                                 styles(view.at("styles"), path + "/view/styles")}};
+                                 styles(view.at("styles"), path + "/view/styles"), offsets(view, path + "/view")}};
     }
     if (type == "focus") return ReplayFocus{target(fields({"type", "target"}).at("target"), path + "/target")};
     if (type == "semantic_action") {
@@ -664,6 +682,21 @@ void relocate(std::vector<Diagnostic>& out, std::vector<Diagnostic> diagnostics,
     }
 }
 
+void check_offsets(const std::optional<std::map<std::string, Point, std::less<>>>& offsets, const std::string& path,
+                   detail::Checker& check) {
+    if (!offsets) return;
+    if (offsets->size() > max_document_nodes)
+        check.error("out_of_range", path + "/offsets", "Use at most one offset per document node (10000).");
+    std::size_t index = 0;
+    for (const auto& [id, offset] : *offsets) {
+        const auto at = path + "/offsets/" + std::to_string(index++);
+        if (!identifier(id))
+            check.error("invalid_identifier", at + "/id",
+                        "Author IDs must be nonempty valid UTF-8 without control characters.");
+        check.point(offset, at + "/offset");
+    }
+}
+
 void check_target(const InspectionTarget& value, const std::string& path, detail::Checker& check) {
     if (const auto* id = std::get_if<AuthorIdTarget>(&value)) {
         if (!detail::valid_utf8(id->id)) check.error("invalid_utf8", path + "/id", "Use valid UTF-8.");
@@ -736,6 +769,7 @@ std::vector<Diagnostic> check_values(const ReplayRecording& recording, bool docu
                 } else if constexpr (std::is_same_v<T, ReplayReload>) {
                     if (documents) relocate(errors, validate(step.document, recording.context), at + "/document");
                     styles(step.styles, at + "/styles");
+                    check_offsets(step.offsets, at, check);
                 } else if constexpr (std::is_same_v<T, ReplayHostUpdate>) {
                     if (recording.version != replay_host_version)
                         check.error("unsupported_event", at, "Host updates require Replay version 2.");
@@ -743,6 +777,7 @@ std::vector<Diagnostic> check_values(const ReplayRecording& recording, bool docu
                     if (documents)
                         relocate(errors, validate(step.view.document, recording.context), at + "/view/document");
                     styles(step.view.styles, at + "/view/styles");
+                    check_offsets(step.view.offsets, at + "/view", check);
                 } else if constexpr (std::is_same_v<T, ReplayFocus>) {
                     check_target(step.target, at + "/target", check);
                 } else {
@@ -1054,6 +1089,17 @@ JsonValue host_json(const ReplayHostSlot& slot) {
                             {"readiness", name(slot.readiness, readiness_names)},
                             {"value", JsonValue{slot.value}}}};
 }
+// A replacement view's document and styles, and its requested offsets sorted by author ID when it has them.
+Object view_json(const ReplayReload& view) {
+    Object result{{"document", detail::write_document_json(view.document)}, {"styles", styles_json(view.styles)}};
+    if (view.offsets) {
+        Array offsets;
+        for (const auto& [id, offset] : *view.offsets)
+            offsets.push_back(JsonValue{Object{{"id", text(id)}, {"offset", point_json(offset)}}});
+        result["offsets"] = JsonValue{std::move(offsets)};
+    }
+    return result;
+}
 JsonValue step_json(const ReplayStep& step) {
     return std::visit(
         [](const auto& s) -> JsonValue {
@@ -1066,16 +1112,14 @@ JsonValue step_json(const ReplayStep& step) {
                 return JsonValue{Object{{"type", text("scale")}, {"scale", real_json(s.scale)}}};
             else if constexpr (std::is_same_v<T, ReplayTick>)
                 return JsonValue{Object{{"type", text("tick")}, {"time", number(static_cast<double>(s.time.count()))}}};
-            else if constexpr (std::is_same_v<T, ReplayReload>)
-                return JsonValue{Object{{"type", text("reload")},
-                                        {"document", detail::write_document_json(s.document)},
-                                        {"styles", styles_json(s.styles)}}};
-            else if constexpr (std::is_same_v<T, ReplayHostUpdate>)
-                return JsonValue{
-                    Object{{"type", text("host_update")},
-                           {"slot", host_json(s.slot)},
-                           {"view", JsonValue{Object{{"document", detail::write_document_json(s.view.document)},
-                                                     {"styles", styles_json(s.view.styles)}}}}}};
+            else if constexpr (std::is_same_v<T, ReplayReload>) {
+                auto view = view_json(s);
+                view["type"] = text("reload");
+                return JsonValue{std::move(view)};
+            } else if constexpr (std::is_same_v<T, ReplayHostUpdate>)
+                return JsonValue{Object{{"type", text("host_update")},
+                                        {"slot", host_json(s.slot)},
+                                        {"view", JsonValue{view_json(s.view)}}}};
             else if constexpr (std::is_same_v<T, ReplayFocus>)
                 return JsonValue{Object{{"type", text("focus")}, {"target", target_json(s.target)}}};
             else

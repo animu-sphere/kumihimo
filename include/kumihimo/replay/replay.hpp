@@ -7,6 +7,7 @@
 #include <kumihimo/semantics/semantic_snapshot.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -53,10 +54,14 @@ struct ReplayTick {
     bool operator==(const ReplayTick&) const = default;
 };
 // Replaces the document at an update point. styles[i] belongs to the new tree's preorder node i.
-// Pointer state follows the recording's compatible_pointer policy (off by default).
+// Pointer state follows the recording's compatible_pointer policy (off by default). Without offsets every scroll
+// box starts at zero and, under reveal_focus, recovered focus is revealed. With offsets, even none, the view lays
+// out at the requested offsets of the scroll boxes they name by author ID, every other box at zero, and focus is
+// not revealed, as a host that keeps its offsets across replacements presents it.
 struct ReplayReload {
     UiDocument document;
     std::vector<ResolvedStyle> styles;
+    std::optional<std::map<std::string, Point, std::less<>>> offsets;
     bool operator==(const ReplayReload&) const = default;
 };
 // One update point publishes a readiness transition, declared value, and host-built replacement view.

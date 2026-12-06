@@ -75,7 +75,7 @@ public:
                 return false;
             }
         }
-        if (!install_view(std::move(tree), recording_.styles, {}, "")) return false;
+        if (!install_view(std::move(tree), recording_.styles, std::nullopt, {}, "")) return false;
         for (auto& step : steps) {
             if (!apply(std::move(step))) return false;
         }
@@ -113,7 +113,7 @@ public:
         } else if (const auto* reload = std::get_if<ReplayReload>(&step)) {
             cancel_pending();
             auto tree = create_tree(reload->document, at);
-            ok = tree && install_view(std::move(tree), reload->styles, i, at);
+            ok = tree && install_view(std::move(tree), reload->styles, reload->offsets, i, at);
         } else if (const auto* update = std::get_if<ReplayHostUpdate>(&step)) {
             ok = host_update(*update, i, at);
         } else if (const auto* focus = std::get_if<ReplayFocus>(&step)) {
@@ -234,7 +234,7 @@ private:
         const auto index = static_cast<std::size_t>(found - slots.begin());
         cancel_pending();
         slots[index] = update.slot;
-        return install_view(std::move(tree), update.view.styles, step, view_at);
+        return install_view(std::move(tree), update.view.styles, update.view.offsets, step, view_at);
     }
 
     // Tree, styles and layout travel together when a view is installed.
@@ -265,15 +265,35 @@ private:
         return std::move(*created.value);
     }
 
-    // Prepare the view with zero scroll offsets before installing it. A replacement can then reveal recovered focus.
+    // Prepare the view with zero scroll offsets, or the requested ones, before installing it. A replacement without
+    // requested offsets can then reveal recovered focus.
     bool install_view(std::unique_ptr<UiTree> tree, const std::vector<ResolvedStyle>& styles,
+                      const std::optional<std::map<std::string, Point, std::less<>>>& requested,
                       std::optional<std::size_t> step, const std::string& at) {
+        std::vector<Point> offsets(tree->size(), Point{});
+        if (requested) {
+            std::size_t index = 0;
+            for (const auto& [id, offset] : *requested) {
+                const auto node = tree->find(id);
+                if (!node) {
+                    errors_.push_back({"target_not_found",
+                                       Severity::error,
+                                       at + "/offsets/" + std::to_string(index) + "/id",
+                                       "Name a node of the replacement document.",
+                                       {}});
+                    return false;
+                }
+                offsets[node->index] = offset;
+                ++index;
+            }
+        }
         Snapshot next{std::move(tree), styles, {}, {}};
-        auto paint = layout_and_paint(next, {}, at);
+        auto paint = layout_and_paint(next, offsets, at);
         if (!paint) return false;
-        state_.offsets.assign(next.tree->size(), Point{});
+        state_.offsets = std::move(offsets);
         current_ = std::move(next);
-        return finish_update(std::move(*paint), step, at, step.has_value() && recording_.policy.reveal_focus);
+        return finish_update(std::move(*paint), step, at,
+                             step.has_value() && recording_.policy.reveal_focus && !requested);
     }
 
     // Lays out the new viewport. Under the host reveal policy, focus that was in view, so that revealing it

@@ -1,6 +1,8 @@
 #include <kumihimo/ui/runtime.hpp>
 #include <kumihimo/render/cpu_renderer.hpp>
+#include <kumihimo/replay/replay_serialization.hpp>
 #include <algorithm>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <stdexcept>
@@ -176,7 +178,9 @@ int main(int argc, char** argv) {
     try {
         const bool native =
             argc == 2 && (std::string_view(argv[1]) == "--native" || std::string_view(argv[1]) == "--native-smoke");
-        require(argc == 1 || native, "Usage: settings_starter [--native | --native-smoke]");
+        // --record <file> saves the scripted sequence as a Replay JSON recording.
+        const bool record = argc == 3 && std::string_view(argv[1]) == "--record";
+        require(argc == 1 || native || record, "Usage: settings_starter [--native | --native-smoke | --record <file>]");
 #ifndef _WIN32
         require(!native, "The Settings native host currently requires Windows");
 #endif
@@ -288,6 +292,7 @@ int main(int argc, char** argv) {
         // sidebar, for example in a narrower window; keeping the clamped width as the application's makes the
         // handle's label name the width shown, and a wider window keeps it. The thumb's colors follow hover and
         // focus, which change without a command.
+        std::vector<UiDrawList> presented; // Each frame the scripted sequence leaves accepted, once recording starts.
         const auto settle = [&] {
             const auto split = app.split("settings-panes");
             const bool hovered = pointer && at(*pointer) == "settings-scrollbar-thumb";
@@ -298,6 +303,7 @@ int main(int argc, char** argv) {
                     change.set(bar_hovered, hovered);
                     change.set(bar_focused, focused);
                 }));
+            if (!presented.empty() && presented.back() != app.frame()) presented.push_back(app.frame());
         };
         auto input = [&](InputEvent event, CommandSource source = CommandSource::keyboard) {
             require(validate(event).empty(), "Invalid normalized input");
@@ -617,6 +623,9 @@ int main(int argc, char** argv) {
             return window.run();
         }
 #endif
+        // The runtime records the scripted sequence as it runs; playback must reach every frame it accepts.
+        require(app.record().empty(), "Recording did not start");
+        presented = {app.frame()};
         SyntheticGlyphs raster;
         GlyphCache cache(raster);
         CpuFrameCapture frames(&cache);
@@ -1315,8 +1324,21 @@ int main(int argc, char** argv) {
         send(Activate{});
         require(density.read() == "comfortable" && draft() == applied, "Cancel did not restore the density");
         (void)observe();
+        const auto recording = take(app.recording());
+        const auto replayed = take(play_replay(recording, text));
+        std::size_t reached = 0;
+        for (const auto& generation : replayed.generations)
+            if (reached < presented.size() && generation.paint == presented[reached]) ++reached;
+        require(reached == presented.size() && replayed.generations.back().paint == app.frame(),
+                "Replay did not present every accepted frame in order");
+        if (record) {
+            std::ofstream file(argv[2], std::ios::binary);
+            file << take(save_replay(recording));
+            require(static_cast<bool>(file), "The recording could not be written");
+        }
         std::cout << saves.size() << " owned saves; " << commands << " host commands; " << extent.width << 'x'
-                  << extent.height << " RGBA8 capture in memory (placeholder text, synthetic glyphs; no window)\n";
+                  << extent.height << " RGBA8 capture in memory (placeholder text, synthetic glyphs; no window); "
+                  << recording.steps.size() << " replay steps reach " << presented.size() << " accepted frames\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

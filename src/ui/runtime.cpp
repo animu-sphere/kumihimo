@@ -870,7 +870,11 @@ std::optional<Result<RuntimeUpdate>> Runtime::slide(const InputEvent& event, Com
 
 Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& event, CommandSource source) {
     if (!accepted_) return unmounted();
-    return settle(route(event, source), source);
+    auto result = settle(route(event, source), source);
+    if (replay_ && result && !std::holds_alternative<KeyDown>(event.data) &&
+        !std::holds_alternative<KeyUp>(event.data) && !std::holds_alternative<kumihimo::TextInput>(event.data))
+        mirror(event);
+    return recorded(std::move(result));
 }
 
 Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource source) {
@@ -1023,6 +1027,10 @@ Result<RuntimeUpdate> Runtime::edit(NodeHandle field, const TextEditState& state
 
 Result<RuntimeUpdate> Runtime::ime(ImeStep step, CommandSource source) {
     if (!accepted_) return unmounted();
+    return recorded(route_ime(std::move(step), source));
+}
+
+Result<RuntimeUpdate> Runtime::route_ime(ImeStep step, CommandSource source) {
     RuntimeUpdate update;
     if (step.kind == ImeStep::Kind::cancel) {
         if (!composing_) return {std::move(update), {}};
@@ -1114,14 +1122,16 @@ Result<RuntimeUpdate> Runtime::activate(std::string_view author_id, CommandSourc
     if (!action) return fail<RuntimeUpdate>(action);
     auto invocation = accepted_->commands.resolve_action(current, *action.value, accepted_->commands.generation(), {},
                                                          source, ++sequence_);
-    return settle(execute(std::move(invocation), {}), source);
+    auto result = settle(execute(std::move(invocation), {}), source);
+    if (replay_ && result) mirror(ReplaySemanticAction{AuthorIdTarget{std::string(author_id)}});
+    return recorded(std::move(result));
 }
 
 Result<RuntimeUpdate> Runtime::invoke(std::string_view command, CommandArguments arguments, CommandSource source) {
     if (!accepted_) return unmounted();
     auto invocation = accepted_->commands.resolve(
         {accepted_->commands.generation(), std::string(command), std::move(arguments), source, ++sequence_});
-    return settle(execute(std::move(invocation), {}), source);
+    return recorded(settle(execute(std::move(invocation), {}), source));
 }
 
 Result<RuntimeUpdate> Runtime::update(const std::function<void(Change&)>& work) {
@@ -1130,7 +1140,7 @@ Result<RuntimeUpdate> Runtime::update(const std::function<void(Change&)>& work) 
     change.rules_ = &rules_;
     work(change);
     if (change.failure_) return fail<RuntimeUpdate>(*change.failure_);
-    return settle(stage(change, viewport_, {}, false), CommandSource::agent);
+    return recorded(settle(stage(change, viewport_, {}, false), CommandSource::agent));
 }
 
 Result<RuntimeUpdate> Runtime::resize(Size viewport) {
@@ -1139,7 +1149,9 @@ Result<RuntimeUpdate> Runtime::resize(Size viewport) {
     auto offsets = accepted_->reveal();
     if (!offsets) return fail<RuntimeUpdate>(offsets);
     Change change;
-    return settle(stage(change, viewport, {}, offsets.value->empty()), CommandSource::agent);
+    auto result = settle(stage(change, viewport, {}, offsets.value->empty()), CommandSource::agent);
+    if (replay_ && result) mirror(ReplayResize{viewport});
+    return recorded(std::move(result));
 }
 
 Result<RuntimeUpdate> Runtime::advance(double time) {
@@ -1154,7 +1166,110 @@ Result<RuntimeUpdate> Runtime::advance(double time) {
     RuntimeUpdate update;
     update.replaced = *paint.value != accepted_->paint;
     if (update.replaced) accepted_->paint = std::move(*paint.value);
-    return {std::move(update), {}};
+    // Playback paints at its clock only under the clock declaration, and only a changed frame needs a tick.
+    if (replay_ && update.replaced && replay_->recording().environment.animation == ReplayAnimation::clock) {
+        const auto microseconds = std::llround(time * 1e6);
+        if (auto ticked = replay_->apply(ReplayTick{std::chrono::microseconds{microseconds}}); !ticked)
+            stop_recording(ticked.diagnostics.front());
+    }
+    return recorded({std::move(update), {}});
+}
+
+std::vector<Diagnostic> Runtime::record(ReplayEnvironment environment) {
+    if (!accepted_) return {error("runtime_unmounted", "Mount the runtime first.")};
+    if (!environment.host.empty())
+        return {error("runtime_replay_host", "Record without host slots; the runtime declares none.")};
+    ReplayRecording recording;
+    recording.context = actions_;
+    // The runtime focuses what a primary press presses, reveals focus it moves and keeps presses by author ID.
+    recording.policy = {.press_focus = true, .reveal_focus = true, .compatible_pointer = true};
+    recording.environment = std::move(environment);
+    recording.viewport = viewport_;
+    recording.document = accepted_->tree->document();
+    recording.styles = accepted_->styles;
+    auto session = ReplaySession::open(std::move(recording), *options_.text);
+    if (!session) return session.diagnostics;
+    replay_.emplace(std::move(*session.value));
+    replay_error_.reset();
+    if (time_ != 0 && replay_->recording().environment.animation == ReplayAnimation::clock)
+        mirror(ReplayTick{std::chrono::microseconds{std::llround(time_ * 1e6)}});
+    (void)recorded({RuntimeUpdate{}, {}});
+    if (replay_error_) return {*replay_error_};
+    return {};
+}
+
+Result<ReplayRecording> Runtime::recording() const {
+    if (replay_error_) return fail<ReplayRecording>(*replay_error_);
+    if (!replay_)
+        return fail<ReplayRecording>(error("runtime_replay_inactive", "Call record() to start recording first."));
+    return {replay_->recording(), {}};
+}
+
+void Runtime::mirror(ReplayStep step) { (void)replay_->apply(std::move(step)); }
+
+void Runtime::stop_recording(Diagnostic diagnostic) {
+    replay_.reset();
+    replay_error_ = std::move(diagnostic);
+}
+
+std::optional<std::string> Runtime::replayed_focus() const {
+    auto captured = replay_->capture();
+    if (!captured) return std::nullopt;
+    for (const auto& node : captured.value->semantics.nodes)
+        if (node.focused) return node.id;
+    return std::nullopt;
+}
+
+bool Runtime::replayed() const {
+    // Paint differs first in most cases, and costs less than capturing the session's inspection.
+    if (replay_->output().generations.empty() || replay_->output().generations.back().paint != accepted_->paint)
+        return false;
+    auto captured = replay_->capture();
+    if (!captured) return false;
+    const auto& mine = accepted_->inspection.elements;
+    const auto& theirs = captured.value->elements;
+    if (mine.size() != theirs.size()) return false;
+    for (std::size_t i = 0; i < mine.size(); ++i) {
+        auto a = mine[i], b = theirs[i];
+        a.source.reset();
+        b.source.reset();
+        if (a != b) return false;
+    }
+    return own_semantic_records(accepted_->inspection.semantics) == own_semantic_records(captured.value->semantics);
+}
+
+Result<RuntimeUpdate> Runtime::recorded(Result<RuntimeUpdate> result) {
+    if (!replay_ || !accepted_) return result;
+    // Focus playback did not reach is requested where it can be resolved, then the accepted view is reloaded with
+    // its offsets, which keeps that focus by author ID; a second round covers focus the reload could not keep.
+    const auto focus = focused();
+    for (int round = 0; round < 2 && !replayed(); ++round) {
+        if (focus && replayed_focus() != focus) {
+            mirror(ReplayFocus{AuthorIdTarget{*focus}});
+            if (replayed()) return result;
+        }
+        if (replay_->recording().context != actions_) {
+            // A bound control shown later added its action: play the recording again with every action declared.
+            auto recording = replay_->recording();
+            recording.context = actions_;
+            auto session = ReplaySession::open(std::move(recording), *options_.text);
+            if (!session) {
+                stop_recording(session.diagnostics.front());
+                return result;
+            }
+            replay_.emplace(std::move(*session.value));
+        }
+        ReplayReload reload{accepted_->tree->document(), accepted_->styles};
+        reload.offsets.emplace(accepted_->requested.begin(), accepted_->requested.end());
+        if (auto reloaded = replay_->apply(std::move(reload)); !reloaded) {
+            stop_recording(reloaded.diagnostics.front());
+            return result;
+        }
+    }
+    if (!replayed())
+        stop_recording(
+            error("runtime_replay", "Playback cannot reach the accepted presentation, so recording stopped."));
+    return result;
 }
 
 const UiDrawList& Runtime::frame() const { return accepted_->paint; }
