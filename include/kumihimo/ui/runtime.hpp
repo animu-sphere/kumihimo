@@ -156,9 +156,14 @@ public:
     // Registers a command before mount. Registration after mount changes nothing and reports runtime_mounted;
     // duplicate IDs and invalid descriptors are reported by mount. A control bound with bind() needs no
     // registration: the presentation that first shows it registers its generated command state.<name> with it,
-    // labelled "Toggle <name>" or "Edit <name>", which stays registered afterwards. The command toggles a
-    // Checkbox's or Switch's state, and sets a text field's state to Change::edited() when the request carries an
-    // edit. A registered command or action with that ID rejects the presentation with runtime_binding.
+    // labelled "Toggle <name>", "Edit <name>" or "Set <name>", which stays registered afterwards; a Dropdown's
+    // options register state.<name>.<key>, labelled "Set <name> to <key>". The command toggles a Checkbox's,
+    // Switch's or Dropdown trigger's state, focusing <id>-trigger when the Dropdown closes, sets a text field's state to Change::edited() when the request
+    // carries an edit, sets a Slider's state to Change::value() or steps it up one stop without one, sets a
+    // SplitPane's state to Change::size() when the request carries one, and has a Dropdown option select its key,
+    // close the choices and focus <id>-trigger. Each accepted presentation's controls decide what the command
+    // does from then on, such as a Slider's range. A registered command or action with that ID rejects the
+    // presentation with runtime_binding.
     std::vector<Diagnostic> command(Command);
     // Composes once, or composes again for every replacement so a C++ branch can change the structure.
     // Validates the commands and accepts the first presentation; mounting twice reports runtime_mounted.

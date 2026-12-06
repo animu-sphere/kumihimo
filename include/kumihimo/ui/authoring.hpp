@@ -44,9 +44,11 @@ private:
     friend class Runtime;
 };
 
-// The states a control can be bound to: a Checkbox's or Switch's checked value, and a text field's editing state.
+// The states a control can be bound to: a Checkbox's or Switch's checked value or a Dropdown's open state, a text
+// field's editing state, a Slider's value, a SplitPane's first-pane size and a Dropdown's selected key.
 template<class T>
-concept BindableState = std::is_same_v<T, bool> || std::is_same_v<T, TextEditState>;
+concept BindableState = std::is_same_v<T, bool> || std::is_same_v<T, TextEditState> || std::is_same_v<T, int> ||
+                        std::is_same_v<T, float> || std::is_same_v<T, std::string>;
 namespace detail {
 // The generated action of the state at this reactive path, or the diagnostic that rejects binding it.
 Result<std::string> state_action(const std::string& path);
@@ -202,6 +204,7 @@ struct SliderRange {
     int minimum = 0;
     int maximum = 100;
     int step = 1;
+    bool operator==(const SliderRange&) const = default;
 };
 struct SliderProps {
     Props node;
@@ -1010,6 +1013,13 @@ Element Accordion(std::vector<AccordionSection> sections, CollectionProps = {});
 // Options are ordinary buttons in layout, reached through normal focus/scroll.
 Element Dropdown(std::string label, std::string selected, std::vector<DropdownOption> options,
                  std::string toggle_action, DropdownProps = {});
+// Bound to the selected key and the open state, composed from both as lowering reads them. The trigger requests
+// the open state's generated command, which toggles it; each option requests state.<name>.<key>, which selects
+// it and closes the choices. Closing either way focuses <id>-trigger when the Dropdown has an ID. Leave option actions empty and
+// props.expanded unset, and use keys that are a lower-case letter followed by lower-case letters, digits or
+// underscores, within the 128-byte command ID.
+Element Dropdown(std::string label, Binding<std::string> selected, std::vector<DropdownOption> options,
+                 Binding<bool> expanded, DropdownProps = {});
 // Controlled select-only combobox. `field` is the inline <id> trigger, projected as a combobox
 // named by the display-none <id>-title whose value is the selected label; it holds <id>-value and
 // an <id>-arrow marker and requests toggle_action. `list` is the root-sibling <id>-list listbox
@@ -1072,6 +1082,10 @@ ColorPickerParts ColorPicker(std::string label, HsvColor value, ColorPickerActio
 // Generated IDs: <id>-track, <id>-fill, <id>-thumb. The host owns input,
 // commands and values; map thumb centers over track width minus 8 units.
 Element Slider(std::string label, int value, SliderRange, std::string action, SliderProps = {});
+// Bound to state, composed from its value as lowering reads it. Drags and keys request the generated command
+// with the stop as Change::value(), which it sets; a request without one, such as Activate, steps up one stop,
+// stopping at the maximum.
+Element Slider(std::string label, Binding<int> value, SliderRange, SliderProps = {});
 // Controlled indicator of host-run work: `progress` is the completed fraction in [0, 1], or nullopt while
 // the amount is unknown. A Column <id> projected as a progress_bar named by its <id>-label Text, whose value
 // is progress_percent_text(progress), absent while indeterminate. It holds the <id>-header Row (the label
@@ -1116,6 +1130,10 @@ Element Breadcrumb(std::string label, std::vector<BreadcrumbItem> items, Breadcr
 // compose more panes. Parts: <id>-first, -handle, -handle-label, -second.
 Element HorizontalSplitPane(Element first, Element second, float size, std::string action, SplitPaneProps = {});
 Element VerticalSplitPane(Element first, Element second, float size, std::string action, SplitPaneProps = {});
+// Bound to the first-pane size, composed from it as lowering reads it. Handle drags and keys request the generated
+// command with the size as Change::size(), which it sets; a request without one changes nothing.
+Element HorizontalSplitPane(Element first, Element second, Binding<float> size, SplitPaneProps = {});
+Element VerticalSplitPane(Element first, Element second, Binding<float> size, SplitPaneProps = {});
 // One panel of a DockSpace: its tab and, only while its stack shows it, its content.
 struct DockPanel {
     std::string key;              // A panel key of the layout.
@@ -1147,6 +1165,17 @@ struct ScrollbarControl {
     ScrollGeometry scroll;
 };
 
+// The command a bound control requests, as lowering presented it: the state it writes and what it writes there.
+struct BoundCommand {
+    std::variant<Signal<bool>, Signal<TextEditState>, Signal<int>, Signal<float>, Signal<std::string>> state;
+    std::optional<SliderRange> range; // A Slider's stops, for the step a request without a value takes.
+    // A Dropdown option's key and the open state it closes, and the author ID a Dropdown option or trigger
+    // focuses when the choices close, empty for none.
+    std::string key;
+    std::optional<Signal<bool>> closes;
+    std::string focus;
+};
+
 struct Presentation {
     UiDocument document;
     std::vector<StyleDeclarations> styles; // Ordinary preorder instance overrides.
@@ -1158,9 +1187,9 @@ struct Presentation {
     std::map<std::string, SliderControl, std::less<>> sliders;
     std::set<std::string, std::less<>> splits;
     std::map<std::string, ScrollbarControl, std::less<>> scrollbars;
-    // The state each bound control writes, under its generated action. Lowering validates these actions without
-    // the context naming them; a host maps each to a command that stages the control's value.
-    std::map<std::string, std::variant<Signal<bool>, Signal<TextEditState>>, std::less<>> bindings;
+    // What each bound control's generated command does, under its generated action. Lowering validates these
+    // actions without the context naming them; a host maps each to a command that stages the control's value.
+    std::map<std::string, BoundCommand, std::less<>> bindings;
 };
 
 // One host-owned form lifetime on its creating UI thread. Compose once using

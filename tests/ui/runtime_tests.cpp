@@ -11,7 +11,8 @@ using namespace std::chrono_literals;
 static_assert(!std::is_copy_constructible_v<Runtime>);
 template<class T>
 concept Bindable = requires(Signal<T> state) { authoring::bind(state); };
-static_assert(Bindable<bool> && Bindable<TextEditState> && !Bindable<int> && !Bindable<std::string>,
+static_assert(Bindable<bool> && Bindable<TextEditState> && Bindable<int> && Bindable<float> && Bindable<std::string> &&
+                  !Bindable<double> && !Bindable<std::vector<std::string>>,
               "Only states a control presents can be bound");
 
 namespace {
@@ -1081,6 +1082,158 @@ void bindings() {
               lowered.document.root.events.at("activate") == "state.shown",
           "Lowering must report the bound control's generated action");
 }
+
+// Controls that take their state as a plain value compose from bound state as lowering reads it, so an element
+// composed once still presents the state, and their generated commands take each route's value.
+void value_bindings() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 240}, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto volume = app.state("volume", 50);
+    const auto size = app.state("size", 120.f);
+    const auto theme = app.state("theme", std::string("system"));
+    const auto open = app.state("open", false);
+    const auto coarse = app.state("coarse", false);
+    // Composed once: modifiers compose each bound control again with its binding.
+    take(app.mount([&] {
+        const SliderRange range = coarse.read() ? SliderRange{0, 100, 10} : SliderRange{0, 100, 5};
+        return Column(
+                   {Slider("Volume", bind(volume), range).id("volume"),
+                    Dropdown("Theme", bind(theme), {{"system", "System"}, {"dark", "Dark"}}, bind(open)).id("theme"),
+                    HorizontalSplitPane(Text("First"), Text("Second"), bind(size),
+                                        {.node = {.style = {.height = Dimension::points(40)}}, .limits = {80, 80, 8}})
+                        .id("panes")})
+            .id("form");
+    }));
+    const auto send = [&](auto data, CommandSource source = CommandSource::pointer) {
+        return take(app.dispatch({at(), data}, source));
+    };
+    const auto name = [&](std::string_view id) { return take(app.semantic(id)).name; };
+
+    // Slider: a press, a drag and keys request stops; a request without one steps up, stopping at the maximum.
+    const auto track = box(app, "volume-track");
+    const auto at_stop = [&](double fraction) {
+        return Point{static_cast<float>(track.origin.x + 4 + (track.size.width - 8) * fraction),
+                     track.origin.y + track.size.height / 2};
+    };
+    auto update = send(PointerDown{{1}, at_stop(.25)});
+    check(update.executions.size() == 1 && update.executions[0].invocation.command == "state.volume" &&
+              volume.read() == 25 && name("volume") == "Volume: 25",
+          "A press on a bound Slider must set its state to the stop");
+    check(send(PointerMove{{1}, at_stop(.6)}).executions.size() == 1 && volume.read() == 60,
+          "A drag must follow the pointer through the generated command");
+    (void)send(PointerUp{{1}, at_stop(.6)});
+    check(send(KeyDown{Key::right}, CommandSource::keyboard).executions.size() == 1 && volume.read() == 65,
+          "A key must step the bound Slider");
+    check(take(app.activate("volume")).executions.size() == 1 && volume.read() == 70 && name("volume") == "Volume: 70",
+          "Semantic activation must step the bound Slider up");
+    (void)take(app.update([&](Change& change) { change.set(volume, 100); }));
+    check(take(app.invoke("state.volume")).executions.size() == 1 && volume.read() == 100,
+          "A step at the maximum must stay there");
+    // The accepted presentation's range decides the step from then on.
+    (void)take(app.update([&](Change& change) {
+        change.set(coarse, true);
+        change.set(volume, 50);
+    }));
+    check(take(app.invoke("state.volume")).executions.size() == 1 && volume.read() == 60,
+          "The generated command must step by the range of the accepted presentation");
+    check(!app.update([&](Change& change) { change.set(volume, 55); }) && volume.read() == 60 &&
+              name("volume") == "Volume: 60",
+          "An off-step bound value must reject the replacement and restore the state");
+
+    // SplitPane: drags and keys request sizes; a request without one changes nothing.
+    const auto handle = center(app, "panes-handle");
+    (void)send(PointerDown{{2}, handle});
+    check(send(PointerMove{{2}, {handle.x + 40, handle.y}}).executions.size() == 1 && size.read() == 160 &&
+              app.split("panes") == 160.f,
+          "A handle drag must set the bound size");
+    (void)send(PointerUp{{2}, {handle.x + 40, handle.y}});
+    check(send(KeyDown{Key::home}, CommandSource::keyboard).executions.size() == 1 && size.read() == 80,
+          "A key on the handle must set the bound size");
+    update = take(app.invoke("state.size"));
+    check(update.executions.size() == 1 && update.executions[0].outcome.status == CommandOutcomeStatus::success &&
+              size.read() == 80,
+          "A request without a size must leave the bound size");
+
+    // Dropdown: the trigger toggles the open state; an option selects its key, closes and focuses the trigger.
+    check(take(app.activate("theme-trigger")).executions.size() == 1 && open.read() &&
+              app.semantic("theme-option-dark"),
+          "The trigger must open the bound choices");
+    update = take(app.activate("theme-option-dark"));
+    check(update.executions.size() == 1 && update.executions[0].invocation.command == "state.theme.dark" &&
+              theme.read() == "dark" && !open.read() && app.focused() == "theme-trigger" &&
+              name("theme-trigger").starts_with("Theme: Dark"),
+          "An option must select its key, close the choices and focus the trigger");
+    (void)take(app.activate("theme-trigger"));
+    while (app.focused() != "theme-option-system") (void)send(FocusNext{}, CommandSource::keyboard);
+    check(take(app.invoke("state.open")).executions.size() == 1 && !open.read() && app.focused() == "theme-trigger",
+          "Closing the choices must return focus to the trigger");
+    while (app.focused() != "theme-trigger") (void)send(FocusNext{}, CommandSource::keyboard);
+    (void)send(Activate{}, CommandSource::keyboard);
+    (void)send(FocusNext{}, CommandSource::keyboard);
+    check(app.focused() == "theme-option-system" && send(Activate{}, CommandSource::gamepad).executions.size() == 1 &&
+              theme.read() == "system" && !open.read(),
+          "Keyboard and gamepad must open and choose through the same commands");
+
+    // Misuse is reported where the bound control is lowered.
+    const auto rejected = [&](auto compose, std::string_view code, std::string_view path = "/root") {
+        Runtime other({.viewport = viewport, .text = &text});
+        return has(compose(other).diagnostics, code, path);
+    };
+    const std::vector<DropdownOption> plain{{"system", "System"}};
+    check(rejected(
+              [&](Runtime& other) {
+                  return other.mount(Dropdown("Theme", bind(other.state("theme", std::string("system"))),
+                                              {{"system", "System", "app.theme"}}, bind(other.state("open", false))));
+              },
+              "binding_action"),
+          "A bound Dropdown option with its own action must be rejected");
+    check(rejected(
+              [&](Runtime& other) {
+                  return other.mount(Dropdown("Theme", bind(other.state("theme", std::string("system"))), plain,
+                                              bind(other.state("open", false)), {.expanded = true}));
+              },
+              "binding_expanded"),
+          "A bound Dropdown that also sets expanded must be rejected");
+    check(rejected(
+              [&](Runtime& other) {
+                  return other.mount(Dropdown("Theme", bind(other.state("theme", std::string("Dark"))),
+                                              {{"Dark", "Dark"}}, bind(other.state("open", false))));
+              },
+              "binding_key"),
+          "A Dropdown key that is no command segment must be rejected");
+    check(rejected(
+              [&](Runtime& other) {
+                  const auto level = other.state("level", 0);
+                  return other.mount(Column({Slider("Level", bind(level), {0, 10, 1}).id("a"),
+                                             Slider("Level", bind(level), {0, 10, 2}).id("b")}));
+              },
+              "binding_conflict", "/root/children/1"),
+          "Controls requesting one generated command for different work must be rejected");
+    check(rejected([&](Runtime& other) { return other.mount(Slider("Volume", bind(volume), {0, 100, 5}).id("v")); },
+                   "foreign_reactive_runtime"),
+          "State of another runtime must be rejected");
+    Signal<float> expired;
+    {
+        Runtime gone({.viewport = viewport, .text = &text});
+        expired = gone.state("size", 100.f);
+    }
+    check(rejected(
+              [&](Runtime& other) {
+                  return other.mount(HorizontalSplitPane(Text("A"), Text("B"), bind(expired)).id("panes"));
+              },
+              "expired_reactive_runtime"),
+          "An expired state handle must be rejected");
+
+    // Lowering alone reports what each generated command does.
+    Session session;
+    const auto level = session.state("level", 4);
+    const auto lowered = take(session.lower(Slider("Level", bind(level), {0, 10, 2}).id("level")));
+    check(lowered.bindings.size() == 1 && lowered.bindings.at("state.level").range == SliderRange{0, 10, 2} &&
+              lowered.sliders.at("level").value == 4,
+          "Lowering must present the bound value and report its range");
+}
 } // namespace
 
 int main() {
@@ -1101,6 +1254,7 @@ int main() {
         frame_time();
         documents();
         bindings();
+        value_bindings();
         std::cout << "Runtime facade command, input, rejection, resize, scrolling, text editing, capture, focus, "
                      "interaction style, appearance, click offset, frame time, document and binding checks passed\n";
     } catch (const std::exception& error) {
