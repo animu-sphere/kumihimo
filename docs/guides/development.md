@@ -61,7 +61,7 @@ Use `Release` for the other configuration. The executable checks panel invariant
 
 ## Settings form fixture
 
-The [Settings example](../../examples/settings/main.cpp) uses the [C++ form authoring API](../architecture/ui-model.md#implemented-c-form-authoring) for composition, named state and derived text. The application form and reusable row function are separate from its scripted host/verification code. The host executes commands after normalized input dispatch and publishes only after preparing the complete presentation.
+The [Settings example](../../examples/settings/main.cpp) uses the [C++ form authoring API](../architecture/ui-model.md#implemented-c-form-authoring) for composition, named state and derived text. The application form and reusable row function are separate from its scripted host/verification code. Its first Checkbox scenario's host executes commands after normalized input dispatch and publishes only after preparing the complete presentation; the other scenarios run on the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade).
 
 Run it through the ordinary core build:
 

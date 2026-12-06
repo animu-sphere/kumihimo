@@ -218,7 +218,7 @@ The scripted smoke creates independent pending text, drags to 172, cancels a def
 
 ## Stage, accept and observe
 
-The runtime stages and accepts each replacement whole. Lowering, command eligibility, tree creation, style resolution, layout, inspection and paint must all succeed. Otherwise the runtime writes the staged states back, keeps the accepted presentation and returns the stage's diagnostics, and Apply's deferred copy never runs. Allocation failures and arbitrary exceptions have no general rollback guarantee; rejection/retry and stale-owner injection belong to the [Settings regression fixture](../../examples/settings/main.cpp).
+The runtime stages and accepts each replacement whole. Lowering, command eligibility, tree creation, style resolution, layout, inspection and paint must all succeed. Otherwise the runtime writes the staged states back, keeps the accepted presentation and returns the stage's diagnostics, and Apply's deferred copy never runs. Allocation failures and arbitrary exceptions have no general rollback guarantee; rejection/retry injection belongs to the [Settings regression fixture](../../examples/settings/main.cpp) and stale owners to the [command tests](../../tests/commands/commands_tests.cpp).
 
 The runtime borrows the sheet and shaper for its lifetime. `frame()`, `inspection()`, `semantic`, `focused`, `captured`, `scroll` and `split` observe the accepted presentation; a reference into it lasts until the next accepted replacement. Focus is recovered by author ID in each replacement.
 

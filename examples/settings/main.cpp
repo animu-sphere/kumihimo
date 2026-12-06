@@ -34,12 +34,6 @@ template<class Node> std::string checked_name(const Node& node) {
     if (node.role != SemanticRole::checkbox) return node.name;
     return (node.selected == true ? "checked " : "unchecked ") + node.name;
 }
-// The presented selection Text, the username TextInput's third generated child.
-template<class View> std::string selection_text(const View& view) {
-    const auto parts = view.tree->children(*view.tree->find("username"));
-    if (parts.size() != 3) throw std::runtime_error("Username parts differ");
-    return std::get<std::string>(view.tree->get(parts[2])->properties.at("text"));
-}
 const ValidationContext actions{{"settings.toggle", "settings.edit", "settings.apply", "settings.section.account",
                                  "settings.section.feature", "settings.section.about", "settings.appearance"}};
 constexpr Size viewport{480, 240};
@@ -268,22 +262,6 @@ struct FixtureGlyphs final : GlyphRasterizer {
     }
 };
 
-// Each synchronous host edit owns its request envelope; it cannot borrow the
-// next input's mutable payload. The executor checks the ordinary live UI owner.
-struct UsernameEdit final : CommandHost {
-    const TextEditState& accepted;
-    TextEditRequest request;
-    std::optional<TextEditState> candidate;
-    UsernameEdit(const TextEditState& state, TextEditRequest edit) : accepted(state), request(std::move(edit)) {}
-    CommandOutcome execute(const CommandInvocationRecord& invocation) override {
-        require(invocation.command == "settings.edit", "Unexpected username command");
-        auto edited = edit_text(accepted, request);
-        if (!edited) return {CommandOutcomeStatus::error, {}, std::move(edited.diagnostics)};
-        candidate = std::move(*edited.value);
-        return {};
-    }
-};
-
 struct RejectingShaper final : TextShaper {
     PlaceholderTextShaper fallback;
     bool layout;
@@ -304,268 +282,248 @@ struct RejectingShaper final : TextShaper {
     }
 };
 
+using Names = std::map<std::string, std::string>;
+// Observed names by author ID, with a checkbox's checked state or a text input's value beside its label.
+template<class Node> Names named(const std::vector<Node>& nodes) {
+    Names values;
+    for (const auto& node : nodes)
+        if (node.id) values.emplace(*node.id, checked_name(node));
+    return values;
+}
+const InspectionElement& element(const ui::Runtime& app, std::string_view id) {
+    return app.inspection().elements[take(resolve_target(app.inspection(), AuthorIdTarget{std::string(id)})).index];
+}
+bool shown(const ui::Runtime& app, std::string_view id) {
+    return bool(resolve_target(app.inspection(), AuthorIdTarget{std::string(id)}));
+}
+// The text a Text element presents.
+std::string presented_text(const ui::Runtime& app, std::uint32_t index) {
+    for (const auto& property : app.inspection().elements[index].properties)
+        if (property.name == "text" && property.value) return std::get<std::string>(*property.value);
+    throw std::runtime_error("Text element without text");
+}
+// The username TextInput's presented value and selection, its second and third generated children.
+std::pair<std::string, std::string> field_text(const ui::Runtime& app) {
+    const auto& parts = element(app, "username").children;
+    if (parts.size() != 3) throw std::runtime_error("Username parts differ");
+    return {presented_text(app, parts[1]), presented_text(app, parts[2])};
+}
+std::string selection(const TextEditState& state) {
+    return "Selection " + std::to_string(state.anchor) + ":" + std::to_string(state.caret);
+}
+bool fully_visible(const ui::Runtime& app, std::string_view id) {
+    const auto& geometry = *element(app, id).geometry;
+    return geometry.clip && intersect(geometry.border_box, *geometry.clip) == geometry.border_box;
+}
+// A point just inside the control's border box.
+Point inside(const ui::Runtime& app, std::string_view id) {
+    const auto box = element(app, id).geometry->border_box;
+    return {box.origin.x + 1, box.origin.y + 1};
+}
+// Whether the update ran this one command successfully from this source.
+bool ran(const ui::RuntimeUpdate& update, std::string_view command, CommandSource source) {
+    return update.executions.size() == 1 && update.executions[0].invocation.command == command &&
+           update.executions[0].invocation.source == source &&
+           update.executions[0].outcome.status == CommandOutcomeStatus::success;
+}
+bool ran(const Result<ui::RuntimeUpdate>& update, std::string_view command, CommandSource source) {
+    return update && ran(*update.value, command, source);
+}
+// A replacement a stage rejected, located at the form's expression.
+bool located(const Result<ui::RuntimeUpdate>& result) {
+    return !result && result.diagnostics.front().source && result.diagnostics.front().source->location == form_source;
+}
+
+// Every presentation a scenario's runtime accepted, with its CPU bytes and semantics by author ID. The runtime
+// records the session as Replay; played offscreen twice, the recording must reach each of them in order with the
+// same bytes and semantics and request the same actions.
+class Presented {
+public:
+    static constexpr float scale = 1.25f;
+    // What playback injects: the placeholder text the fixture's shapers measure with, at the capture scale.
+    static ReplayEnvironment environment() { return {.scale = scale, .locale = "en"}; }
+    explicit Presented(const ui::Runtime& app) : app_(app), extent_(take(capture_extent(app.viewport(), scale))) {}
+    Names names() const { return named(app_.inspection().semantics.nodes); }
+    // Captures the accepted presentation unless it is the one remembered last, and returns its bytes.
+    CapturedImage remember() {
+        auto values = names();
+        if (paints_.empty() || paints_.back() != app_.frame() || names_.back() != values) {
+            paints_.push_back(app_.frame());
+            names_.push_back(std::move(values));
+            images_.push_back(take(frames_.capture({images_.size(), app_.viewport(), scale, extent_, &app_.frame()})));
+        }
+        return images_.back();
+    }
+    // Plays the recording twice, checks it against what was remembered and returns its frame count.
+    std::size_t verify(TextShaper& text, const std::vector<std::string>& actions) {
+        remember();
+        const auto recording = take(app_.recording());
+        const auto first = take(run_offscreen({&recording, &text, frames_.backend(), &frames_}));
+        const auto repeated = take(run_offscreen({&recording, &text, frames_.backend(), &frames_}));
+        require(first == repeated, "Repeated replay or capture differs");
+        std::size_t reached = 0;
+        for (std::size_t generation = 0; generation < first.output.generations.size() && reached < paints_.size();
+             ++generation) {
+            if (first.output.generations[generation].paint != paints_[reached]) continue;
+            if (std::none_of(first.output.semantics.begin(), first.output.semantics.end(), [&](const auto& observed) {
+                    return observed.generation == generation && named(observed.nodes) == names_[reached];
+                }))
+                continue;
+            require(first.frames[generation].image == images_[reached], "Replay CPU bytes differ from accepted ones");
+            ++reached;
+        }
+        require(reached == paints_.size() && first.output.generations.back().paint == app_.frame(),
+                "Replay did not reach every accepted presentation in order");
+        std::vector<std::string> requested;
+        for (const auto& action : first.output.actions) requested.push_back(action.action);
+        require(requested == actions, "Replay action order differs");
+        return first.frames.size();
+    }
+    std::size_t size() const noexcept { return paints_.size(); }
+
+private:
+    const ui::Runtime& app_;
+    CaptureExtent extent_;
+    FixtureGlyphs raster_;
+    GlyphCache cache_{raster_};
+    CpuFrameCapture frames_{&cache_};
+    std::vector<UiDrawList> paints_;
+    std::vector<Names> names_;
+    std::vector<CapturedImage> images_;
+};
+
+// A TextInput through the runtime facade: key and text input edit the focused field through its command with
+// Change::edited(), and its value, selection and derived summary present together. A stage that rejects an edit,
+// a line break in the single-line field, a disabled field and a malformed state change nothing.
 void run_username() {
-    ui::Session view;
-    auto username = take(make_text_edit_state(1, "Ada"));
-    const auto observed = view.state("username", username);
-    const auto disabled = view.state("disabled", false);
+    RejectingShaper text(true, "(none)");
+    ui::Runtime app({.viewport = viewport, .text = &text});
+    const auto username = app.state("username", take(make_text_edit_state(1, "Ada")));
+    const auto disabled = app.state("disabled", false);
+    const auto allowed = app.state("allowed", true);
     const auto caption =
-        view.computed("summary", [observed] { return "User " + observed.read().text + "; feature disabled"; });
-    const auto field = ui::TextInput("Username", observed, "settings.edit",
-                                     {.node = {.id = "username", .source = form_source}, .disabled = disabled});
-    const auto form = Settings(false, caption, false, field);
-    const auto registry =
-        take(CommandRegistry::create({{"settings.toggle", "Toggle feature"}, {"settings.edit", "Edit username"}},
-                                     {{"settings.toggle", "settings.toggle"}, {"settings.edit", "settings.edit"}}));
-    std::uint64_t generation = 0, sequence = 0;
-    auto commands = [&](bool allowed = true) {
-        return take(CommandSnapshot::publish(registry, ++generation, CommandMode::production,
-                                             {{"settings.toggle", {true}}, {"settings.edit", {allowed}}}));
-    };
-    PlaceholderTextShaper text;
-    auto accepted = prepare(view, form, commands(), text);
-    view.publish();
-    FocusDispatcher focus;
-    ReplayRecording recording;
-    recording.context = actions;
-    recording.viewport = viewport;
-    recording.document = accepted.tree->document();
-    recording.styles = accepted.styles;
-    recording.environment.scale = 1.25f;
-    recording.environment.locale = "en";
-    std::vector<UiDrawList> paints{accepted.paint};
-    std::vector<std::vector<ReplayBox>> boxes{geometry(accepted)};
-    std::vector<std::string> names;
-    std::vector<std::string> summaries;
-    auto field_name = [](const Snapshot& snapshot) {
-        for (const auto& node : snapshot.inspection.semantics.nodes)
-            if (node.id == "username") return checked_name(node);
-        throw std::runtime_error("Username missing from semantics");
-    };
-    auto verify_edit = [&](const Snapshot& snapshot, const TextEditState& expected) {
-        const auto owner = *snapshot.tree->find("username");
-        const auto& node = *snapshot.tree->get(owner);
-        const auto selection = "Selection " + std::to_string(expected.anchor) + ":" + std::to_string(expected.caret);
-        require(std::get<std::string>(node.children[1].properties.at("text")) == expected.text &&
-                    std::get<std::string>(node.children[2].properties.at("text")) == selection &&
-                    summary(snapshot) == "User " + expected.text + "; feature disabled",
-                "Host value, selection and summary disagree");
-        require(field_name(snapshot) == "Username " + expected.text, "Field label/value inspection differs");
-        for (std::size_t child = 1; child <= 3; ++child) {
-            const auto& source = snapshot.inspection.elements[owner.index + child].source;
+        app.computed("summary", [username] { return "User " + username.read().text + "; feature disabled"; });
+    unsigned edits = 0;
+    require(app.command(ui::Command("settings.toggle", "Toggle feature").run([](ui::Change&) {})) &&
+                app.command(ui::Command("settings.edit", "Edit username").enabled(allowed).run([&](ui::Change& change) {
+                    if (const auto* edited = change.edited()) {
+                        change.set(username, *edited);
+                        change.on_accept([&] { ++edits; });
+                    }
+                })),
+            "Username commands rejected");
+    take(app.mount(Settings(false, caption, false,
+                            ui::TextInput("Username", username, "settings.edit",
+                                          {.node = {.id = "username", .source = form_source}, .disabled = disabled}))));
+    require(app.record(Presented::environment()).empty(), "Recording did not start");
+    Presented presented(app);
+    // The field's value, selection and label and the summary derived from it present the accepted state.
+    const auto verify_edit = [&] {
+        const auto expected = username.read();
+        require(field_text(app) == std::pair{expected.text, selection(expected)} &&
+                    take(app.semantic("summary")).name == "User " + expected.text + "; feature disabled" &&
+                    checked_name(take(app.semantic("username"))) == "Username " + expected.text,
+                "Field value, selection, label and summary disagree");
+        for (const auto child : element(app, "username").children) {
+            const auto& source = app.inspection().elements[child].source;
             require(source && source->property_arguments.at("text") == form_source,
                     "Field projection lost its expression origin");
         }
+        return presented.remember();
     };
-    verify_edit(accepted, username);
-    names.push_back(field_name(accepted));
-    summaries.push_back(summary(accepted));
-    for (auto time : {1us, 2us}) {
-        const InputEvent event{time, FocusNext{}};
-        (void)take(focus.dispatch(accepted.hit(), event));
-        recording.steps.push_back(event);
-    }
-    require(take(focus.refresh(accepted.hit())).focused == accepted.tree->find("username"),
-            "Username focus order differs");
-    CommandExecutor executor;
-    std::optional<CommandInvocation> retained;
-    std::optional<ActionRequest> old_owner;
-    unsigned edits = 0;
-    auto invoke = [&](TextEditRequest request, bool expect_success, TextShaper* rejected_stage = nullptr) {
-        const auto current_ui = accepted.semantic();
-        const auto action = take(request_semantic_action(current_ui, *accepted.tree->find("username"), "activate"));
-        const auto invocation = take(accepted.commands.resolve_action(
-            current_ui, action, accepted.commands.generation(), {}, CommandSource::keyboard, ++sequence));
-        UsernameEdit host(username, std::move(request));
-        const auto execution = take(executor.execute(accepted.commands, invocation, host, &current_ui));
-        require((execution.outcome.status == CommandOutcomeStatus::success) == expect_success,
-                "Edit request eligibility differs");
-        if (!expect_success) {
-            require(!host.candidate, "Rejected edit produced a candidate");
-            return;
-        }
-        retained = take(accepted.commands.resolve_action(current_ui, action, accepted.commands.generation(), {},
-                                                         CommandSource::keyboard, ++sequence));
-        old_owner = action;
-        const auto previous = username;
-        view.update([&] { observed.write(*host.candidate); });
-        // Prepare every observable stage before accepting application state.
-        auto staged = [&] {
-            try {
-                return prepare_candidate(view, form, commands(), rejected_stage ? *rejected_stage : text);
-            } catch (...) {
-                view.update([&] { observed.write(previous); });
-                throw;
-            }
-        }();
-        if (!staged) {
-            view.update([&] { observed.write(previous); });
-            require(rejected_stage && staged.diagnostics[0].source &&
-                        staged.diagnostics[0].source->location == form_source,
-                    "Stage rejection lost source diagnostics");
-            return;
-        }
-        require(!rejected_stage, "Injected stage rejection was not reached");
-        auto candidate = std::move(*staged.value);
-        verify_edit(candidate, *host.candidate);
-        view.publish();
-        username = *host.candidate;
-        accepted = std::move(candidate);
-        ++edits;
-        require(take(focus.refresh(accepted.hit())).focused == accepted.tree->find("username"),
-                "Compatible replacement lost editing focus");
-        recording.steps.push_back(ReplayReload{accepted.tree->document(), accepted.styles});
-        paints.push_back(accepted.paint);
-        boxes.push_back(geometry(accepted));
-        names.push_back(field_name(accepted));
-        summaries.push_back(summary(accepted));
-    };
-    // The adapter consumes editing keys before ordinary focus/gamepad routing.
-    auto input = [&](InputEvent event, const Snapshot& routing) {
+    verify_edit();
+    std::chrono::microseconds time{};
+    const auto send = [&](decltype(InputEvent::data) data, CommandSource source = CommandSource::keyboard) {
+        const InputEvent event{++time, std::move(data)};
         require(validate(event).empty(), "Invalid normalized input");
-        if (take(focus.refresh(routing.hit())).focused != routing.tree->find("username")) return false;
-        require(&routing == &accepted, "Only an accepted presentation can dispatch edits");
-        std::optional<decltype(TextEditRequest::operation)> operation;
-        if (const auto* insert = std::get_if<kumihimo::TextInput>(&event.data))
-            operation = TextEditInsert{insert->text};
-        if (const auto* key = std::get_if<KeyDown>(&event.data)) {
-            if (key->modifiers.control || key->modifiers.alt || key->modifiers.super) return false;
-            switch (key->key) {
-                case Key::left:
-                    operation = TextEditMove{TextMove::left, key->modifiers.shift};
-                    break;
-                case Key::right:
-                    operation = TextEditMove{TextMove::right, key->modifiers.shift};
-                    break;
-                case Key::home:
-                    operation = TextEditMove{TextMove::home, key->modifiers.shift};
-                    break;
-                case Key::end:
-                    operation = TextEditMove{TextMove::end, key->modifiers.shift};
-                    break;
-                case Key::backspace:
-                    operation = TextEditErase{TextErase::backward};
-                    break;
-                case Key::delete_key:
-                    operation = TextEditErase{TextErase::forward};
-                    break;
-                default:
-                    return false;
-            }
-        }
-        if (!operation) return false;
-        invoke({username.owner, username.revision, *operation}, true);
-        return true;
+        return app.dispatch(event, source);
     };
-    auto expect = [&](InputEvent event, const char* value, std::size_t anchor, std::size_t caret) {
-        const auto revision = username.revision;
-        require(input(event, accepted) && username.text == value && username.anchor == anchor &&
-                    username.caret == caret && username.revision == revision + 1,
+    for (int i = 0; i < 2; ++i) (void)take(send(FocusNext{}));
+    require(app.focused() == "username", "Username focus order differs");
+    // Each editing key or text input runs the field's command once and presents its new value and selection.
+    const auto expect = [&](decltype(InputEvent::data) data, std::string_view value, std::size_t anchor,
+                            std::size_t caret) {
+        const auto before = username.read();
+        const auto image = presented.remember();
+        const auto update = take(send(std::move(data)));
+        const auto after = username.read();
+        require(update.consumed && ran(update, "settings.edit", CommandSource::keyboard) && after.text == value &&
+                    after.anchor == anchor && after.caret == caret && after.revision == before.revision + 1 &&
+                    app.focused() == "username",
                 "Normalized edit value/selection/revision differs");
+        require(verify_edit() != image, "Caret and selection changes must be visible in CPU observations");
     };
-    expect({3us, kumihimo::TextInput{"日😀"}}, "Ada日😀", 10, 10);
-    expect({4us, KeyDown{Key::left}}, "Ada日😀", 6, 6);
-    expect({5us, KeyDown{Key::left, {.shift = true}}}, "Ada日😀", 6, 3);
-    expect({6us, kumihimo::TextInput{"本"}}, "Ada本😀", 6, 6);
-    expect({7us, KeyDown{Key::delete_key}}, "Ada本", 6, 6);
-    expect({8us, KeyDown{Key::home}}, "Ada本", 0, 0);
-    expect({9us, KeyDown{Key::right}}, "Ada本", 1, 1);
-    expect({10us, KeyDown{Key::backspace}}, "da本", 0, 0);
-    expect({11us, KeyDown{Key::end}}, "da本", 5, 5);
+    expect(kumihimo::TextInput{"日😀"}, "Ada日😀", 10, 10);
+    expect(KeyDown{Key::left}, "Ada日😀", 6, 6);
+    expect(KeyDown{Key::left, {.shift = true}}, "Ada日😀", 6, 3);
+    expect(kumihimo::TextInput{"本"}, "Ada本😀", 6, 6);
+    expect(KeyDown{Key::delete_key}, "Ada本", 6, 6);
+    expect(KeyDown{Key::home}, "Ada本", 0, 0);
+    expect(KeyDown{Key::right}, "Ada本", 1, 1);
+    expect(KeyDown{Key::backspace}, "da本", 0, 0);
+    expect(KeyDown{Key::end}, "da本", 5, 5);
     require(edits == 9, "Editing keys were dispatched twice");
-    const auto unchanged = username;
-    const auto stable_document = accepted.tree->document();
-    const auto stable_generation = accepted.inspection.generation;
+    const auto unchanged = username.read();
+    // A stage that rejects the edited value keeps the field, its selection and the presentation, and the
+    // command's accepted work does not run.
     for (bool measure : {true, false}) {
-        RejectingShaper rejecting(measure);
-        // Selection is an accepted host observation, so use a fresh edit request
-        // that first selects all through the same command route.
-        invoke({username.owner, username.revision, TextEditSelection{0, username.text.size()}}, true);
-        const auto before = username;
-        const auto document = accepted.tree->document();
-        const auto generation_before = accepted.inspection.generation;
-        invoke({username.owner, username.revision, TextEditInsert{"rejected"}}, true, &rejecting);
-        require(username == before && accepted.tree->document() == document &&
-                    accepted.inspection.generation == generation_before,
-                "Stage rejection changed accepted state");
-        verify_edit(prepare(view, form, commands(), text), username);
-        invoke({username.owner, username.revision, TextEditInsert{unchanged.text}}, true);
+        expect(KeyDown{Key::home}, unchanged.text, 0, 0);
+        expect(KeyDown{Key::end, {.shift = true}}, unchanged.text, 0, unchanged.text.size());
+        const auto before = username.read();
+        const auto inspection = app.inspection();
+        const auto frame = app.frame();
+        const auto count = edits;
+        text.layout = measure;
+        text.rejected = "rejected";
+        const auto rejected = send(kumihimo::TextInput{"rejected"});
+        text.rejected = "(none)";
+        require(located(rejected) && username.read() == before && app.inspection() == inspection &&
+                    app.frame() == frame && edits == count && app.focused() == "username",
+                "Stage rejection changed the accepted field or lost its source");
+        expect(kumihimo::TextInput{unchanged.text}, unchanged.text, unchanged.text.size(), unchanged.text.size());
     }
-    const auto ui = accepted.semantic();
-    UsernameEdit stale_host(username, {username.owner, username.revision, TextEditInsert{"late"}});
-    require(retained.has_value(), "Missing retained editing invocation");
-    const auto stale_execution = executor.execute(accepted.commands, *retained, stale_host, &ui);
-    require(!stale_execution && stale_execution.diagnostics[0].code != "consumed_sequence" && !stale_host.candidate,
-            "Retained invocation entered host after replacement");
-    require(old_owner && !accepted.commands.resolve_action(ui, *old_owner, accepted.commands.generation(), {},
-                                                           CommandSource::agent, ++sequence),
-            "Old tree edit owner accepted");
-    invoke({username.owner, username.revision - 1, TextEditInsert{"stale"}}, false);
-    invoke({username.owner + 1, username.revision, TextEditInsert{"foreign"}}, false);
-    invoke({username.owner, username.revision, TextEditInsert{"\n"}}, false);
+    // A line break is a failed edit in a single-line field: the command reports it and nothing is staged.
+    const auto before_line = username.read();
+    const auto line = take(send(kumihimo::TextInput{"\n"}));
+    require(line.executions.size() == 1 && line.executions[0].outcome.status == CommandOutcomeStatus::error &&
+                username.read() == before_line,
+            "A line break entered the single-line field");
+    // A disabled command and an authored disabled field refuse focus, activation and text input.
     for (bool authored : {false, true}) {
-        view.update([&] { disabled.write(authored); });
-        const auto denied = prepare(view, form, commands(authored), text);
-        const auto owner = *denied.tree->find("username");
-        require(!request_semantic_action(denied.semantic(), owner, "activate") &&
-                    !denied.commands.resolve_action(denied.semantic(), {"activate", "settings.edit", owner},
-                                                    denied.commands.generation(), {}, CommandSource::keyboard,
-                                                    ++sequence),
-                "Disabled edit owner accepted");
-        FocusDispatcher denied_focus;
-        require(!denied_focus.focus(denied.hit(), owner), "Disabled field acquired focus");
-        require(!input({13us, kumihimo::TextInput{"disabled"}}, denied), "Disabled normalized input reached host");
-        for (const auto& node : denied.inspection.semantics.nodes)
-            if (node.id == "username")
-                require(!node.enabled && !node.focusable && node.actions.empty(), "Disabled field semantics differ");
+        take(app.update([&](ui::Change& change) {
+            change.set(disabled, authored);
+            change.set(allowed, authored);
+        }));
+        const auto node = take(app.semantic("username"));
+        const auto before = username.read();
+        require(!node.enabled && !node.focusable && node.actions.empty() && app.focused() != "username" &&
+                    !app.activate("username") && take(send(kumihimo::TextInput{"disabled"})).executions.empty() &&
+                    username.read() == before,
+                "Disabled field semantics, focus or input differ");
+        for (int i = 0; i < 3; ++i)
+            require(take(send(FocusNext{})).executions.empty() && app.focused() != "username",
+                    "Disabled field acquired focus");
+        presented.remember();
     }
-    view.update([&] { disabled.write(false); });
-    const auto accepted_document = accepted.tree->document();
-    auto malformed = username;
-    malformed.caret = 3; // Inside 本 at bytes 2..5.
-    view.update([&] { observed.write(malformed); });
-    const auto invalid = view.lower(form, actions);
-    require(!invalid && invalid.diagnostics[0].source && invalid.diagnostics[0].source->location == form_source &&
-                accepted.tree->document() == accepted_document,
-            "Malformed candidate replaced accepted presentation");
-    view.update([&] { observed.write(username); });
-    require(username.text == unchanged.text && username.anchor == unchanged.anchor &&
-                username.caret == unchanged.caret && accepted.tree->document() == stable_document &&
-                accepted.inspection.generation != stable_generation,
-            "Rejected requests changed host value/selection");
-    verify_edit(accepted, username);
-    // Keys/text are host-translated: replay stores accepted views, not raw edit events.
-    recording.steps.push_back(ReplayTick{12us});
-    FixtureGlyphs raster;
-    GlyphCache cache(raster);
-    CpuFrameCapture frames(&cache);
-    const auto first = take(run_offscreen({&recording, &text, frames.backend(), &frames}));
-    const auto repeated = take(run_offscreen({&recording, &text, frames.backend(), &frames}));
-    require(first == repeated && first.frames.size() == paints.size() + 1, "Username CPU replay differs");
-    for (std::size_t i = 0; i < paints.size(); ++i) {
-        require(first.output.generations[i].paint == paints[i] && first.output.generations[i].boxes == boxes[i],
-                "Username replay paint/geometry differs");
-    }
-    for (const auto& observation : first.output.semantics) {
-        const auto index = std::min(observation.generation, names.size() - 1);
-        bool found = false, found_summary = false;
-        for (const auto& node : observation.nodes) {
-            if (node.id == "username") {
-                found = true;
-                require(checked_name(node) == names[index], "Replay field observation differs");
-            }
-            if (node.id == "summary") {
-                found_summary = true;
-                require(node.name == summaries[index], "Replay username summary differs");
-            }
-        }
-        require(found && found_summary, "Replay omitted field or summary observation");
-    }
-    require(first.frames[1].image != first.frames[2].image && first.frames[2].image != first.frames[3].image,
-            "Caret and selection changes must be visible in CPU observations");
+    take(app.update([&](ui::Change& change) {
+        change.set(disabled, false);
+        change.set(allowed, true);
+    }));
+    // A malformed state, a caret inside 本 at bytes 2..5, rejects its replacement where the form composes the field.
+    const auto accepted = username.read();
+    auto malformed = accepted;
+    malformed.caret = 3;
+    const auto inspection = app.inspection();
+    const auto invalid = app.update([&](ui::Change& change) { change.set(username, malformed); });
+    require(located(invalid) && app.inspection() == inspection && username.read() == accepted &&
+                accepted.text == unchanged.text && accepted.caret == unchanged.caret,
+            "Malformed state replaced the accepted presentation");
+    verify_edit();
+    const auto frames = presented.verify(text, {});
     std::cout << "Settings TextInput: " << edits
-              << " staged host edits, UTF-8 value/selection/summary, disabled/stale rejection; " << first.frames.size()
-              << " deterministic CPU/replay frames\n";
+              << " runtime edits, UTF-8 value/selection/summary, staged/line-break/disabled/malformed rejection; "
+                 "replay reaches "
+              << presented.size() << " accepted frames in " << frames << " deterministic CPU/replay frames\n";
 }
 struct SettingsData {
     std::string username;
@@ -581,12 +539,6 @@ std::string saved_caption(unsigned count, const SettingsData& settings) {
 struct SaveObservation {
     std::vector<SettingsData> calls;
     void save(SettingsData settings) { calls.push_back(std::move(settings)); }
-};
-struct SettingsOperation final : CommandHost {
-    std::function<CommandOutcome(const CommandInvocationRecord&)> run;
-    explicit SettingsOperation(std::function<CommandOutcome(const CommandInvocationRecord&)> operation)
-        : run(std::move(operation)) {}
-    CommandOutcome execute(const CommandInvocationRecord& invocation) override { return run(invocation); }
 };
 
 // Application section IDs are data, separate from runtime handles and text
@@ -657,307 +609,183 @@ ui::Element SectionSettings(const SettingsSections& sections, ui::Value<TextEdit
                                         .source = form_source});
 }
 
+// Sections through the runtime facade: the selected section's branch and the repeated section Buttons are composed
+// again for every replacement, keyboard, gamepad, pointer and semantic requests select through the same commands,
+// and the draft, saved result and focus survive selection and list replacement. A state rule rejects an invalid
+// list; a stage rejection and disabled sections change nothing.
 void run_sections() {
     constexpr Size form_viewport{720, 440};
-    ui::Session view;
-    SettingsSections sections;
-    auto username = take(make_text_edit_state(1, "Ada"));
-    SettingsData draft{username.text, false};
+    RejectingShaper text(true, "(none)");
+    ui::Runtime app({.viewport = form_viewport, .text = &text});
     SaveObservation saves;
-    std::string result = "Not saved";
-    const auto observed = view.state("username", username);
-    const auto enabled = view.state("enabled", false);
-    const auto saved = view.state("save-result", result);
-    const auto caption = view.computed("summary", [observed, enabled] {
-        return "User " + observed.read().text + (enabled.read() ? "; feature enabled" : "; feature disabled");
+    std::vector<CommandSource> selections; // Sources of accepted selections, in order.
+    const auto sections = app.state("sections", SettingsSections{});
+    const auto username = app.state("username", take(make_text_edit_state(1, "Ada")));
+    const auto enabled = app.state("enabled", false);
+    const auto saved = app.state("save-result", std::string("Not saved"));
+    const auto disabled = app.state("disabled", false);
+    const auto allowed = app.state("allowed", true);
+    const auto caption = app.computed("summary", [username, enabled] {
+        return "User " + username.read().text + (enabled.read() ? "; feature enabled" : "; feature disabled");
     });
-    const auto registry = take(CommandRegistry::create({{"settings.toggle", "Toggle feature"},
-                                                        {"settings.edit", "Edit username"},
-                                                        {"settings.apply", "Apply settings"},
-                                                        {"settings.section.account", "Account"},
-                                                        {"settings.section.feature", "Feature"},
-                                                        {"settings.section.about", "About"}},
-                                                       {{"settings.toggle", "settings.toggle"},
-                                                        {"settings.edit", "settings.edit"},
-                                                        {"settings.apply", "settings.apply"},
-                                                        {"settings.section.account", "settings.section.account"},
-                                                        {"settings.section.feature", "settings.section.feature"},
-                                                        {"settings.section.about", "settings.section.about"}}));
-    std::uint64_t generation = 0, sequence = 0;
-    PlaceholderTextShaper text;
-    auto stage = [&](const SettingsSections& candidate, TextShaper& shaper, bool authored_disabled = false,
-                     bool allowed = true) -> Result<Snapshot> {
-        auto errors = validate_sections(candidate);
-        if (!errors.empty()) return {std::nullopt, std::move(errors)};
-        CommandStates states{{"settings.toggle", {true}}, {"settings.edit", {true}}, {"settings.apply", {true}}};
-        for (const auto& id : {"account", "feature", "about"})
-            states.emplace(std::string("settings.section.") + id, CommandState{allowed});
-        auto commands =
-            take(CommandSnapshot::publish(registry, ++generation, CommandMode::production, std::move(states)));
-        return prepare_candidate(view, SectionSettings(candidate, observed, enabled, caption, saved, authored_disabled),
-                                 std::move(commands), shaper, form_viewport);
-    };
-    auto accepted = take(stage(sections, text));
-    view.publish();
-    FocusDispatcher focus;
-    CommandExecutor executor;
-    ReplayRecording recording;
-    recording.context = actions;
-    recording.viewport = form_viewport;
-    recording.document = accepted.tree->document();
-    recording.styles = accepted.styles;
-    recording.environment.scale = 1.25f;
-    recording.environment.locale = "en";
-    FixtureGlyphs raster;
-    GlyphCache cache(raster);
-    CpuFrameCapture frames(&cache);
-    const auto extent = take(capture_extent(form_viewport, recording.environment.scale));
-    using Names = std::map<std::string, std::string>;
-    auto observations = [](const Snapshot& snapshot) {
-        Names values;
-        for (const auto& node : snapshot.inspection.semantics.nodes)
-            if (node.id) values.emplace(*node.id, checked_name(node));
-        return values;
-    };
-    std::vector<UiDrawList> paints;
-    std::vector<std::vector<ReplayBox>> boxes;
-    std::vector<CapturedImage> images;
-    std::vector<Names> names;
-    auto remember = [&] {
-        const auto values = observations(accepted);
-        require(values.at("selected-section") == "Section " + sections.selected &&
+    for (const auto& id : sections.read().order)
+        require(bool(app.command(
+                    ui::Command("settings.section." + id, id).enabled(allowed).run([&, id](ui::Change& change) {
+                        auto next = sections.read();
+                        next.selected = id;
+                        change.set(sections, std::move(next));
+                        change.on_accept([&selections, source = change.source()] { selections.push_back(source); });
+                    }))),
+                "Section command rejected");
+    require(app.command(ui::Command("settings.edit", "Edit username").run([username](ui::Change& change) {
+        if (const auto* edited = change.edited()) change.set(username, *edited);
+    })) && app.command(ui::Command("settings.toggle", "Toggle feature").run([enabled](ui::Change& change) {
+        change.set(enabled, !enabled.read());
+    })) && app.command(ui::Command("settings.apply", "Apply settings").run([&](ui::Change& change) {
+        const SettingsData draft{username.read().text, enabled.read()};
+        change.set(saved, saved_caption(unsigned(saves.calls.size()) + 1, draft));
+        change.on_accept([&saves, draft] { saves.save(draft); });
+    })),
+            "Settings commands rejected");
+    // The application's list rule checks every list a change proposes.
+    require(app.validate(sections,
+                         [](SettingsSections& candidate, ui::Change& change) {
+                             if (const auto errors = validate_sections(candidate); !errors.empty())
+                                 change.fail(errors[0].code, errors[0].message);
+                         })
+                .empty(),
+            "Section rule rejected");
+    take(app.mount(
+        [&] { return SectionSettings(sections.read(), username, enabled, caption, saved, disabled.read()); }));
+    require(app.record(Presented::environment()).empty(), "Recording did not start");
+    Presented presented(app);
+    const auto draft = [&] { return SettingsData{username.read().text, enabled.read()}; };
+    const auto check = [&] {
+        const auto values = presented.names();
+        const auto current = sections.read();
+        const auto settings = draft();
+        require(values.at("selected-section") == "Section " + current.selected &&
                     values.at("summary") ==
-                        "User " + draft.username + (draft.feature ? "; feature enabled" : "; feature disabled") &&
-                    values.at("save-result") == result && username.text == draft.username,
+                        "User " + settings.username + (settings.feature ? "; feature enabled" : "; feature disabled") &&
+                    values.at("save-result") == saved.read(),
                 "Section, draft, derived summary or save result differs");
-        require(values.contains("username") == (sections.selected == "account") &&
-                    values.contains("toggle") == (sections.selected == "feature") &&
-                    values.contains("section-help") == (sections.selected == "about"),
+        require(values.contains("username") == (current.selected == "account") &&
+                    values.contains("toggle") == (current.selected == "feature") &&
+                    values.contains("section-help") == (current.selected == "about"),
                 "Conditional branch differs from selection");
-        if (sections.selected == "account")
-            require(values.at("username") == "Username " + username.text &&
-                        selection_text(accepted) ==
-                            "Selection " + std::to_string(username.anchor) + ":" + std::to_string(username.caret),
+        if (current.selected == "account")
+            require(values.at("username") == "Username " + settings.username &&
+                        field_text(app).second == selection(username.read()),
                     "Restored field observation differs");
-        if (sections.selected == "feature")
-            require(values.at("toggle") == (draft.feature ? "checked Enable feature" : "unchecked Enable feature"),
+        if (current.selected == "feature")
+            require(values.at("toggle") == (settings.feature ? "checked Enable feature" : "unchecked Enable feature"),
                     "Restored Checkbox observation differs");
         std::vector<std::string> order;
-        for (const auto& element : accepted.inspection.elements)
-            if (element.id && element.id->starts_with("section-")) {
+        for (const auto& element : app.inspection().elements)
+            if (element.id && element.id->starts_with("section-") && *element.id != "section-help") {
                 const auto id = element.id->substr(8);
-                if (id == "help") continue;
                 order.push_back(id);
-                require(values.at(*element.id) == (id == sections.selected ? "* " : "") + id && element.source &&
+                require(values.at(*element.id) == (id == current.selected ? "* " : "") + id && element.source &&
                             element.source->event_arguments.at("activate") == form_source,
                         "Section identity, marker or origin differs");
             }
-        require(order == sections.order, "Repeated section order differs");
+        require(order == current.order, "Repeated section order differs");
         if (!saves.calls.empty())
-            require(result == saved_caption(static_cast<unsigned>(saves.calls.size()), saves.calls.back()),
+            require(saved.read() == saved_caption(unsigned(saves.calls.size()), saves.calls.back()),
                     "Saved observation differs from owned settings");
-        paints.push_back(accepted.paint);
-        boxes.push_back(geometry(accepted));
-        names.push_back(values);
-        images.push_back(
-            take(frames.capture({images.size(), form_viewport, recording.environment.scale, extent, &accepted.paint})));
+        return presented.remember();
     };
-    remember();
-    auto stable = [&] {
-        return std::tuple{sections,
-                          username,
-                          draft,
-                          saves.calls,
-                          result,
-                          accepted.tree->document(),
-                          accepted.inspection,
-                          accepted.commands.generation(),
-                          accepted.paint};
+    check();
+    const auto data = [&] {
+        return std::tuple{sections.read(), username.read(), enabled.read(), saves.calls, saved.read(), selections};
     };
-    unsigned entered = 0;
-    std::vector<CommandInvocationRecord> selections;
-    std::optional<CommandInvocation> pending;
-    std::optional<ActionRequest> old_owner;
-    auto operate = [&](const ActionRequest& action, CommandSource source, std::optional<TextEditRequest> request = {},
-                       TextShaper* rejecting = nullptr) {
-        const auto before = stable();
-        const auto current_ui = accepted.semantic();
-        const auto invocation = take(accepted.commands.resolve_action(
-            current_ui, action, accepted.commands.generation(), {}, source, ++sequence));
-        SettingsOperation host(
-            [&, request = std::move(request)](const CommandInvocationRecord& call) -> CommandOutcome {
-                ++entered;
-                auto next_sections = sections;
-                auto next_username = username;
-                auto next_draft = draft;
-                auto next_result = result;
-                const bool select = call.command.starts_with("settings.section.");
-                if (select)
-                    next_sections.selected = call.command.substr(17);
-                else if (call.command == "settings.edit") {
-                    require(request.has_value(), "Section field edit needs a request");
-                    auto edited = edit_text(username, *request);
-                    if (!edited) return {CommandOutcomeStatus::error, {}, std::move(edited.diagnostics)};
-                    next_username = std::move(*edited.value);
-                    next_draft.username = next_username.text;
-                } else if (call.command == "settings.toggle")
-                    next_draft.feature = !next_draft.feature;
-                else {
-                    require(call.command == "settings.apply", "Unexpected section command");
-                    next_result = saved_caption(static_cast<unsigned>(saves.calls.size()) + 1, next_draft);
-                }
-                auto restore = [&] {
-                    view.update([&] {
-                        observed.write(username);
-                        enabled.write(draft.feature);
-                        saved.write(result);
-                    });
-                };
-                view.update([&] {
-                    observed.write(next_username);
-                    enabled.write(next_draft.feature);
-                    saved.write(next_result);
-                });
-                auto staged = [&] {
-                    try {
-                        return stage(next_sections, rejecting ? *rejecting : text);
-                    } catch (...) {
-                        restore();
-                        throw;
-                    }
-                }();
-                if (!staged) {
-                    restore();
-                    return {CommandOutcomeStatus::error, {}, std::move(staged.diagnostics)};
-                }
-                pending = take(accepted.commands.resolve_action(current_ui, action, accepted.commands.generation(), {},
-                                                                source, ++sequence));
-                old_owner = action;
-                if (select) selections.push_back(call);
-                if (call.command == "settings.apply") saves.save(next_draft);
-                sections = std::move(next_sections);
-                username = std::move(next_username);
-                draft = std::move(next_draft);
-                result = std::move(next_result);
-                view.publish();
-                accepted = std::move(*staged.value);
-                return {};
-            });
-        const auto execution = take(executor.execute(accepted.commands, invocation, host, &current_ui));
-        if (rejecting)
-            require(execution.outcome.status == CommandOutcomeStatus::error && !execution.outcome.diagnostics.empty() &&
-                        execution.outcome.diagnostics[0].source &&
-                        execution.outcome.diagnostics[0].source->location == form_source && before == stable(),
-                    "Rejected selection changed accepted state or lost located diagnostics");
-        else
-            require(execution.outcome.status == CommandOutcomeStatus::success, "Section operation failed");
-        const auto after = stable();
-        const auto refreshed = accepted.semantic();
-        const auto duplicate = executor.execute(accepted.commands, invocation, host, &refreshed);
-        require(!duplicate && duplicate.diagnostics[0].code == "consumed_sequence" && stable() == after,
-                "Section request executed twice");
-        if (!rejecting) {
-            recording.steps.push_back(ReplayReload{accepted.tree->document(), accepted.styles});
-            remember();
-        }
+    const auto stable = [&] { return std::tuple{data(), app.inspection(), app.frame(), app.focused()}; };
+    std::chrono::microseconds time{};
+    const auto send = [&](decltype(InputEvent::data) data, CommandSource source = CommandSource::keyboard) {
+        const InputEvent event{++time, std::move(data)};
+        require(validate(event).empty(), "Invalid normalized input");
+        auto update = take(app.dispatch(event, source));
+        check();
+        return update;
     };
-    auto logical = [&](InputEvent event, CommandSource source = CommandSource::keyboard) {
-        const auto dispatched = take(focus.dispatch(accepted.hit(), event));
-        recording.steps.push_back(event);
-        for (const auto& action : dispatched.actions) operate(action, source);
+    const auto semantic = [&](const std::string& id) {
+        const auto update = take(app.activate(id, CommandSource::agent));
+        check();
+        return update;
     };
-    auto semantic = [&](const std::string& id) {
-        recording.steps.push_back(ReplaySemanticAction{AuthorIdTarget{id}});
-        operate(take(request_semantic_action(accepted.semantic(), *accepted.tree->find(id), "activate")),
-                CommandSource::agent);
+    const auto focused = [&](const char* id) {
+        if (app.focused() != id)
+            throw std::runtime_error(std::string("Expected focus ") + id + ", got " + app.focused().value_or("<none>"));
     };
-    auto focused = [&](const std::string& id) {
-        const auto current = take(focus.refresh(accepted.hit())).focused;
-        if (current != accepted.tree->find(id))
-            throw std::runtime_error("Expected focus " + id + ", got " +
-                                     (current ? accepted.tree->get(*current)->id.value_or("<anonymous>") : "<none>"));
-    };
-    logical({1us, FocusNext{}});
+    (void)send(FocusNext{});
     focused("section-account");
-    for (int i = 0; i < 3; ++i) logical({2us, FocusNext{}});
+    for (int i = 0; i < 3; ++i) (void)send(FocusNext{});
     focused("username");
-    const InputEvent committed{3us, kumihimo::TextInput{"本"}};
-    require(validate(committed).empty(), "Malformed section text input");
-    operate(take(request_semantic_action(accepted.semantic(), *accepted.tree->find("username"), "activate")),
-            CommandSource::keyboard,
-            TextEditRequest{username.owner, username.revision,
-                            TextEditInsert{std::get<kumihimo::TextInput>(committed.data).text}});
-    const auto retained_edit = username;
-    const auto removed_edit_owner =
-        take(request_semantic_action(accepted.semantic(), *accepted.tree->find("username"), "activate"));
-    logical({4us, FocusPrevious{}});
-    logical({4us, FocusPrevious{}});
+    require(ran(send(kumihimo::TextInput{"本"}), "settings.edit", CommandSource::keyboard), "Section edit failed");
+    const auto retained_edit = username.read();
+    for (int i = 0; i < 2; ++i) (void)send(FocusPrevious{});
     focused("section-feature");
-    logical({5us, Activate{}});
+    const auto account_image = presented.remember();
+    require(ran(send(Activate{}), "settings.section.feature", CommandSource::keyboard), "Keyboard selection failed");
     focused("section-feature");
-    logical({6us, FocusNext{}});
-    logical({6us, FocusNext{}});
+    require(presented.remember() != account_image, "Conditional content absent from CPU capture");
+    for (int i = 0; i < 2; ++i) (void)send(FocusNext{});
     focused("toggle");
-    logical({7us, Activate{}});
-    logical({8us, FocusNext{}});
-    logical({9us, Activate{}});
+    require(ran(send(Activate{}), "settings.toggle", CommandSource::keyboard), "Toggle failed");
+    (void)send(FocusNext{});
+    require(ran(send(Activate{}), "settings.apply", CommandSource::keyboard), "Apply failed");
     focused("apply");
-    require(draft == SettingsData{"Ada本", true} && saves.calls == std::vector<SettingsData>{draft},
+    require(draft() == SettingsData{"Ada本", true} && saves.calls == std::vector<SettingsData>{draft()},
             "Section draft or save differs");
-    logical({10us, FocusPrevious{}});
-    logical({10us, FocusPrevious{}});
+    for (int i = 0; i < 2; ++i) (void)send(FocusPrevious{});
     focused("section-about");
-    logical({11us, Activate{}}, CommandSource::gamepad);
+    require(ran(send(Activate{}, CommandSource::gamepad), "settings.section.about", CommandSource::gamepad),
+            "Gamepad selection failed");
     focused("section-about");
-    const auto saved_state = std::tuple{username, draft, saves.calls, result};
-    const auto box = accepted.layout.boxes[accepted.tree->find("section-account")->index].border_box;
-    const Point point{box.origin.x + 1, box.origin.y + 1};
-    PointerDispatcher pointer;
-    const InputEvent down{12us, PointerDown{{1}, point}}, up{13us, PointerUp{{1}, point}};
-    const auto before_press = stable();
-    require(take(pointer.dispatch(accepted.hit(), down)).actions.empty() && stable() == before_press,
+    const auto saved_state = std::tuple{username.read(), draft(), saves.calls, saved.read()};
+    // A press focuses the section it presses and selects nothing until its release.
+    const auto point = inside(app, "section-account");
+    const auto before_press = data();
+    require(send(PointerDown{{1}, point}, CommandSource::pointer).executions.empty() && data() == before_press,
             "Section pointer press selected");
-    recording.steps.push_back(down);
-    const auto click = take(pointer.dispatch(accepted.hit(), up));
-    recording.steps.push_back(up);
-    require(click.actions.size() == 1, "Section pointer release did not request once");
-    operate(click.actions[0], CommandSource::pointer);
-    focused("section-about");
-    semantic("section-feature");
-    focused("section-about");
-    require(std::tuple{username, draft, saves.calls, result} == saved_state,
+    focused("section-account");
+    require(
+        ran(send(PointerUp{{1}, point}, CommandSource::pointer), "settings.section.account", CommandSource::pointer),
+        "Section pointer release did not select once");
+    require(ran(semantic("section-feature"), "settings.section.feature", CommandSource::agent),
+            "Semantic selection failed");
+    focused("section-account");
+    require(std::tuple{username.read(), draft(), saves.calls, saved.read()} == saved_state,
             "Selection changed draft or saved settings");
-    require(selections.size() == 4, "Missing four section input routes");
-    const std::vector<CommandSource> sources{CommandSource::keyboard, CommandSource::gamepad, CommandSource::pointer,
-                                             CommandSource::agent};
-    for (std::size_t i = 0; i < sources.size(); ++i)
-        require(selections[i].source == sources[i] && selections[i].owner &&
-                    selections[i].owner->action == selections[i].command,
-                "Section routes did not share ordinary commands and owners");
+    require(selections == std::vector{CommandSource::keyboard, CommandSource::gamepad, CommandSource::pointer,
+                                      CommandSource::agent},
+            "Section routes did not share ordinary commands");
+    // A stage that rejects the About branch keeps the accepted selection and presentation.
     for (bool measure : {true, false}) {
-        RejectingShaper rejecting(measure, "Section about");
-        operate(take(request_semantic_action(accepted.semantic(), *accepted.tree->find("section-about"), "activate")),
-                CommandSource::agent, {}, &rejecting);
-    }
-    semantic("section-about");
-    semantic("section-account");
-    logical({14us, FocusNext{}});
-    focused("username");
-    auto replace_list = [&](SettingsSections candidate, bool valid) {
         const auto before = stable();
-        auto staged = stage(candidate, text);
+        text.layout = measure;
+        text.rejected = "Section about";
+        const auto rejected = app.activate("section-about", CommandSource::agent);
+        text.rejected = "(none)";
+        require(located(rejected) && stable() == before,
+                "Rejected selection changed accepted state or lost located diagnostics");
+    }
+    (void)semantic("section-about");
+    (void)semantic("section-account");
+    for (int i = 0; i < 8 && app.focused() != "username"; ++i) (void)send(FocusNext{});
+    focused("username");
+    // List replacements keep the draft and the focused control by author ID; the list rule rejects invalid ones.
+    const auto replace_list = [&](SettingsSections candidate, bool valid) {
+        const auto before = stable();
+        const auto replaced = app.update([&](ui::Change& change) { change.set(sections, candidate); });
         if (!valid) {
-            require(!staged && !staged.diagnostics.empty() && staged.diagnostics[0].source &&
-                        staged.diagnostics[0].source->location == form_source && before == stable(),
+            require(!replaced && replaced.diagnostics.front().code == "settings_sections" && stable() == before,
                     "Invalid section list changed accepted state");
             return;
         }
-        accepted = take(std::move(staged));
-        sections = std::move(candidate);
-        view.publish();
-        recording.steps.push_back(ReplayReload{accepted.tree->document(), accepted.styles});
-        remember();
-        require(std::tuple{username, draft, saves.calls, result} == saved_state,
+        require(replaced && sections.read() == candidate, "Section list replacement failed");
+        check();
+        require(std::tuple{username.read(), draft(), saves.calls, saved.read()} == saved_state,
                 "List replacement changed host observations");
     };
     replace_list({{"about", "account", "feature"}, "account"}, true);
@@ -968,575 +796,353 @@ void run_sections() {
     focused("toggle");
     replace_list({{"account", "feature", "about"}, "feature"}, true);
     focused("toggle");
-    semantic("section-account");
+    (void)semantic("section-account");
     focused("username");
-    require(username == retained_edit, "Removed/reinserted Account lost its host edit lifetime");
+    require(username.read() == retained_edit, "Removed/reinserted Account lost its edit state");
     for (const auto& invalid : std::vector<SettingsSections>{
              {{}, "account"}, {{"account", "account"}, "account"}, {{"unknown"}, "unknown"}, {{"account"}, "about"}})
         replace_list(invalid, false);
-    const auto before_rejections = stable();
-    const auto entered_before = entered;
-    SettingsOperation forbidden([&](const CommandInvocationRecord&) {
-        ++entered;
-        return CommandOutcome{};
-    });
-    const auto current_ui = accepted.semantic();
-    require(pending && old_owner && !executor.execute(accepted.commands, *pending, forbidden, &current_ui) &&
-                !accepted.commands.resolve_action(current_ui, *old_owner, accepted.commands.generation(), {},
-                                                  CommandSource::agent, ++sequence) &&
-                !accepted.commands.resolve_action(current_ui, removed_edit_owner, accepted.commands.generation(), {},
-                                                  CommandSource::keyboard, ++sequence),
-            "Stale section invocation/owner or removed field owner accepted");
-    const auto live_action =
-        take(request_semantic_action(current_ui, *accepted.tree->find("section-feature"), "activate"));
-    const auto live = take(accepted.commands.resolve_action(current_ui, live_action, accepted.commands.generation(), {},
-                                                            CommandSource::agent, ++sequence));
-    const auto foreign = take(prepare_candidate(view, SectionSettings(sections, observed, enabled, caption, saved),
-                                                accepted.commands, text, form_viewport));
-    const auto foreign_ui = foreign.semantic();
-    require(!executor.execute(foreign.commands, live, forbidden, &foreign_ui),
-            "Foreign section tree accepted equal command counters");
+    // A disabled command and authored disabled sections refuse every route.
+    const auto before_rejections = std::tuple{data(), presented.names(), app.frame()};
     for (bool authored : {false, true}) {
-        const auto denied = take(stage(sections, text, authored, authored));
-        const auto denied_ui = denied.semantic();
-        for (const auto& id : sections.order) {
-            const auto owner = *denied.tree->find("section-" + id);
-            require(!request_semantic_action(denied_ui, owner, "activate") &&
-                        !denied.commands.resolve_action(denied_ui, {"activate", "settings.section." + id, owner},
-                                                        denied.commands.generation(), {}, CommandSource::agent,
-                                                        ++sequence),
-                    "Disabled section resolved");
-            FocusDispatcher denied_focus;
-            require(!denied_focus.focus(denied.hit(), owner) &&
-                        take(denied_focus.dispatch(denied.hit(), {15us, Activate{}})).actions.empty(),
-                    "Disabled section focused or activated");
-            const auto bounds = denied.layout.boxes[owner.index].border_box;
-            const Point at{bounds.origin.x + 1, bounds.origin.y + 1};
-            PointerDispatcher denied_pointer;
-            require(take(denied_pointer.dispatch(denied.hit(), {16us, PointerDown{{2}, at}})).actions.empty() &&
-                        take(denied_pointer.dispatch(denied.hit(), {17us, PointerUp{{2}, at}})).actions.empty(),
-                    "Disabled section clicked");
+        take(app.update([&](ui::Change& change) {
+            change.set(disabled, authored);
+            change.set(allowed, authored);
+        }));
+        for (const auto& id : sections.read().order) {
+            const auto owner = "section-" + id;
+            const auto node = take(app.semantic(owner));
+            const auto at = inside(app, owner);
+            require(!node.enabled && !node.focusable && node.actions.empty() && !app.activate(owner) &&
+                        !app.press_target(at) &&
+                        send(PointerDown{{2}, at}, CommandSource::pointer).executions.empty() &&
+                        send(PointerUp{{2}, at}, CommandSource::pointer).executions.empty() &&
+                        (authored || !app.invoke("settings.section." + id)),
+                    "Disabled section resolved or clicked");
         }
-        require(!executor.execute(denied.commands, live, forbidden, &denied_ui), "Disabled selection entered host");
+        for (int i = 0; i < 6; ++i)
+            require(send(FocusNext{}).executions.empty() && !app.focused().value_or("").starts_with("section-"),
+                    "Disabled section focused");
     }
-    require(stable() == before_rejections && entered == entered_before &&
-                observations(take(stage(sections, text))) == names.back(),
+    take(app.update([&](ui::Change& change) {
+        change.set(disabled, false);
+        change.set(allowed, true);
+    }));
+    check();
+    require(std::tuple{data(), presented.names(), app.frame()} == before_rejections,
             "Rejected section request changed host or reactive state");
-    recording.steps.push_back(ReplayTick{18us});
-    const auto first = take(run_offscreen({&recording, &text, frames.backend(), &frames}));
-    const auto repeated = take(run_offscreen({&recording, &text, frames.backend(), &frames}));
-    require(first == repeated && first.frames.size() == paints.size() + 1, "Section CPU/replay differs");
-    for (std::size_t i = 0; i < paints.size(); ++i)
-        require(first.output.generations[i].paint == paints[i] && first.output.generations[i].boxes == boxes[i] &&
-                    first.frames[i].image == images[i],
-                "Accepted section presentation differs from replay/capture");
-    for (const auto& observation : first.output.semantics) {
-        Names values;
-        for (const auto& node : observation.nodes)
-            if (node.id) values.emplace(*node.id, checked_name(node));
-        require(values == names[std::min(observation.generation, names.size() - 1)],
-                "Section replay inspection differs");
-    }
-    const std::vector<std::string> expected_actions{
-        "settings.section.feature", "settings.toggle",          "settings.apply",
-        "settings.section.about",   "settings.section.account", "settings.section.feature",
-        "settings.section.about",   "settings.section.account", "settings.section.account"};
-    require(first.output.actions.size() == expected_actions.size(), "Section replay action count differs");
-    for (std::size_t i = 0; i < expected_actions.size(); ++i)
-        require(first.output.actions[i].action == expected_actions[i], "Section replay action order differs");
-    require(images[1] != images[2] && images[2] != images[4], "Conditional content absent from CPU capture");
-    std::cout
-        << "Settings sections: repeated/conditional composition, four selection routes, draft/save/focus retention and rejection; "
-        << first.frames.size() << " deterministic CPU/replay frames\n";
+    const auto frames =
+        presented.verify(text, {"settings.section.feature", "settings.toggle", "settings.apply",
+                                "settings.section.about", "settings.section.account", "settings.section.feature",
+                                "settings.section.about", "settings.section.account", "settings.section.account"});
+    std::cout << "Settings sections: repeated/conditional composition, four selection routes, draft/save/focus "
+                 "retention, list rule and rejection; replay reaches "
+              << presented.size() << " accepted frames in " << frames << " deterministic CPU/replay frames\n";
 }
 
-// Scrolling is host state keyed by author identity. The application composition
-// above only declares overflow; this fixture stages full presentations before
-// replacing either that state or the accepted command/inspection generation.
+// Scrolling through the runtime facade: the application composition only declares overflow on its root Column. The
+// runtime keeps the offset under that author ID, clamps it when a branch gets shorter and reveals the focused
+// control after focus moves and commands, but not after a wheel. The styled variant adds the application's
+// classes, sheet and theme, and its Appearance command switches between the comfortable and compact looks.
 void run_scrolling(bool styled = false) {
     constexpr Size form_viewport{720, 160};
-    ui::Session view;
-    SettingsSections sections;
-    auto username = take(make_text_edit_state(1, "Ada"));
-    SettingsData draft{username.text, false};
+    RejectingShaper text(true, "(none)");
+    const auto comfortable = appearance(false);
+    ui::Runtime app({.viewport = form_viewport,
+                     .text = &text,
+                     .sheet = styled ? &comfortable.sheet : nullptr,
+                     .theme = styled ? &comfortable.theme : nullptr});
     SaveObservation saves;
-    std::string result = "Not saved";
-    Point offset;
-    bool compact = false;
-    auto accepted_appearance = appearance(compact);
-    FocusDispatcher focus;
-    const auto observed = view.state("username", username);
-    const auto enabled = view.state("enabled", false);
-    const auto saved = view.state("save-result", result);
-    const auto caption = view.computed("summary", [observed, enabled] {
-        return "User " + observed.read().text + (enabled.read() ? "; feature enabled" : "; feature disabled");
+    std::optional<SettingsAppearance> malformed; // What the next Appearance request proposes instead.
+    const auto sections = app.state("sections", SettingsSections{});
+    const auto username = app.state("username", take(make_text_edit_state(1, "Ada")));
+    const auto enabled = app.state("enabled", false);
+    const auto saved = app.state("save-result", std::string("Not saved"));
+    const auto compact = app.state("compact", false);
+    const auto allowed = app.state("allowed", true);
+    const auto caption = app.computed("summary", [username, enabled] {
+        return "User " + username.read().text + (enabled.read() ? "; feature enabled" : "; feature disabled");
     });
-    const auto registry = take(CommandRegistry::create({{"settings.toggle", "Toggle feature"},
-                                                        {"settings.edit", "Edit username"},
-                                                        {"settings.apply", "Apply settings"},
-                                                        {"settings.section.account", "Account"},
-                                                        {"settings.section.feature", "Feature"},
-                                                        {"settings.section.about", "About"},
-                                                        {"settings.appearance", "Change appearance"}},
-                                                       {{"settings.toggle", "settings.toggle"},
-                                                        {"settings.edit", "settings.edit"},
-                                                        {"settings.apply", "settings.apply"},
-                                                        {"settings.section.account", "settings.section.account"},
-                                                        {"settings.section.feature", "settings.section.feature"},
-                                                        {"settings.section.about", "settings.section.about"},
-                                                        {"settings.appearance", "settings.appearance"}}));
-    std::uint64_t generation = 0, sequence = 0;
-    PlaceholderTextShaper text;
-    auto stage = [&](const SettingsSections& candidate, Point requested, TextShaper& shaper,
-                     FocusDispatcher candidate_focus, bool reveal, bool allow_apply = true,
-                     const SettingsAppearance* candidate_appearance = nullptr) -> Result<Snapshot> {
-        const auto commands = take(CommandSnapshot::publish(registry, ++generation, CommandMode::production,
-                                                            {{"settings.toggle", {true}},
-                                                             {"settings.edit", {true}},
-                                                             {"settings.apply", {allow_apply}},
-                                                             {"settings.section.account", {true}},
-                                                             {"settings.section.feature", {true}},
-                                                             {"settings.section.about", {true}},
-                                                             {"settings.appearance", {styled && allow_apply}}}));
-        const auto form = SectionSettings(candidate, observed, enabled, caption, saved, false, true, styled);
-        const auto* styles = styled ? (candidate_appearance ? candidate_appearance : &accepted_appearance) : nullptr;
-        auto staged = prepare_candidate(view, form, commands, shaper, form_viewport, {{"settings", requested}}, styles);
-        if (!staged) return staged;
-        const auto target = take(candidate_focus.refresh(staged.value->hit())).focused;
-        if (target && reveal) {
-            const auto updates = take(scroll_into_view(staged.value->hit(), *target));
-            if (!updates.empty())
-                staged = prepare_candidate(view, form, commands, shaper, form_viewport,
-                                           {{"settings", updates[0].offset}}, styles);
-        }
-        return staged;
+    for (const auto& id : sections.read().order)
+        require(bool(app.command(ui::Command("settings.section." + id, id).run([sections, id](ui::Change& change) {
+                    auto next = sections.read();
+                    next.selected = id;
+                    change.set(sections, std::move(next));
+                }))),
+                "Section command rejected");
+    require(
+        app.command(ui::Command("settings.edit", "Edit username").run([username](ui::Change& change) {
+            if (const auto* edited = change.edited()) change.set(username, *edited);
+        })) &&
+            app.command(ui::Command("settings.toggle", "Toggle feature").run([enabled](ui::Change& change) {
+                change.set(enabled, !enabled.read());
+            })) &&
+            app.command(ui::Command("settings.apply", "Apply settings").enabled(allowed).run([&](ui::Change& change) {
+                const SettingsData draft{username.read().text, enabled.read()};
+                change.set(saved, saved_caption(unsigned(saves.calls.size()) + 1, draft));
+                change.on_accept([&saves, draft] { saves.save(draft); });
+            })) &&
+            app.command(
+                ui::Command("settings.appearance", "Change appearance").enabled(allowed).run([&](ui::Change& change) {
+                    const bool next = !compact.read();
+                    auto look = malformed ? *malformed : appearance(next);
+                    change.set(compact, next);
+                    change.sheet(std::move(look.sheet));
+                    change.theme(std::move(look.theme));
+                })),
+        "Settings commands rejected");
+    take(app.mount(
+        [&] { return SectionSettings(sections.read(), username, enabled, caption, saved, false, true, styled); }));
+    require(app.record(Presented::environment()).empty(), "Recording did not start");
+    Presented presented(app);
+    const auto box = [&] { return *app.scroll("settings"); };
+    const auto offset = [&] { return box().geometry.offset; };
+    const auto limit = [&] {
+        const auto scroll = box();
+        return Point{scroll.geometry.extent.width - scroll.viewport.width,
+                     scroll.geometry.extent.height - scroll.viewport.height};
     };
-    auto accepted = take(stage(sections, offset, text, focus, false));
-    view.publish();
-    auto root = [](const Snapshot& snapshot) -> const LayoutBox& {
-        return snapshot.layout.boxes[snapshot.tree->find("settings")->index];
+    const auto draft = [&] { return SettingsData{username.read().text, enabled.read()}; };
+    const auto data = [&] {
+        return std::tuple{sections.read(), username.read(), enabled.read(), saves.calls, saved.read(), compact.read()};
     };
-    auto bounds = [](const Snapshot& snapshot, const std::string& id) -> const LayoutBox& {
-        return snapshot.layout.boxes[snapshot.tree->find(id)->index];
-    };
-    auto fully_visible = [&](const std::string& id) {
-        const auto& box = bounds(accepted, id);
-        return box.clip && intersect(box.border_box, *box.clip) == box.border_box;
-    };
-    auto commit = [&](Snapshot candidate) {
-        offset = root(candidate).scroll->offset;
-        accepted = std::move(candidate);
-        take(focus.refresh(accepted.hit()));
-    };
-    auto stable = [&] {
-        return std::tuple{sections,
-                          username,
-                          draft,
-                          saves.calls,
-                          result,
-                          offset,
-                          compact,
-                          accepted_appearance,
-                          accepted.tree->document(),
-                          accepted.inspection,
-                          accepted.commands.generation(),
-                          accepted.paint,
-                          take(focus.refresh(accepted.hit())).focused};
-    };
-    FixtureGlyphs raster;
-    GlyphCache cache(raster);
-    CpuFrameCapture frames(&cache);
-    unsigned observations = 0;
-    auto verify_view = [&] {
-        require(root(accepted).border_box == Rect{{0, 0}, form_viewport} && offset == root(accepted).scroll->offset &&
-                    offset.y >= 0 && offset.y <= root(accepted).scroll_limit().y,
+    const auto stable = [&] { return std::tuple{data(), app.inspection(), app.frame(), app.focused()}; };
+    // Each accepted view clips to the root's padding box at a clamped offset and presents the draft and save result;
+    // the styled variant resolves the accepted look's theme, shared control rule and instance precedence.
+    const auto verify_view = [&] {
+        const auto& root = element(app, "settings");
+        require(root.geometry->border_box == Rect{{0, 0}, form_viewport} && root.geometry->scroll == box().geometry &&
+                    offset().y >= 0 && offset().y <= limit().y,
                 "Scroll viewport, accepted offset or clamping differs");
-        for (const auto& box : accepted.layout.boxes) {
-            if (box.node != *accepted.tree->find("settings"))
-                require(box.clip == std::optional<Rect>{root(accepted).padding_box()}, "Descendant lost scroll clip");
-            const auto& inspected = accepted.inspection.elements[box.node.index].geometry;
-            require(inspected && inspected->border_box == box.border_box && inspected->clip == box.clip,
-                    "Inspection bounds disagree with scroll layout");
-        }
-        require(summary(accepted) ==
-                    "User " + draft.username + (draft.feature ? "; feature enabled" : "; feature disabled"),
-                "Scrolling changed derived draft");
-        std::map<std::string, std::string> names;
-        for (const auto& node : accepted.inspection.semantics.nodes)
-            if (node.id) names.emplace(*node.id, node.name);
-        require(names.at("selected-section") == "Section " + sections.selected && names.at("save-result") == result &&
-                    username.text == draft.username &&
+        for (const auto& element : app.inspection().elements)
+            if (&element != &root && element.geometry)
+                require(element.geometry->clip == std::optional<Rect>{root.geometry->padding_box},
+                        "Descendant lost scroll clip");
+        const auto names = presented.names();
+        const auto settings = draft();
+        require(names.at("summary") ==
+                        "User " + settings.username + (settings.feature ? "; feature enabled" : "; feature disabled") &&
+                    names.at("selected-section") == "Section " + sections.read().selected &&
+                    names.at("save-result") == saved.read() &&
                     (saves.calls.empty()
-                         ? result == "Not saved"
-                         : result == saved_caption(static_cast<unsigned>(saves.calls.size()), saves.calls.back())),
+                         ? saved.read() == "Not saved"
+                         : saved.read() == saved_caption(unsigned(saves.calls.size()), saves.calls.back())),
                 "Scrolled selection, edit or owned save result differs from inspection");
         if (styled) {
-            const auto style = [&](const std::string& id) -> const ResolvedStyle& {
-                return accepted.inspection.elements[accepted.tree->find(id)->index].style;
-            };
-            const auto body = compact ? 14.f : 16.f;
-            const auto ink = compact ? Color{0.1f, 0.15f, 0.2f, 1} : Color{0.2f, 0.2f, 0.25f, 1};
-            const auto surface = compact ? Color{0.85f, 0.9f, 0.95f, 1} : Color{0.95f, 0.95f, 0.98f, 1};
-            require(style("settings").text.size == body && style("settings").gap == (compact ? 8.f : 12.f) &&
+            const auto small = compact.read();
+            const auto style = [&](std::string_view id) -> const ResolvedStyle& { return element(app, id).style; };
+            const auto body = small ? 14.f : 16.f;
+            const auto ink = small ? Color{0.1f, 0.15f, 0.2f, 1} : Color{0.2f, 0.2f, 0.25f, 1};
+            const auto surface = small ? Color{0.85f, 0.9f, 0.95f, 1} : Color{0.95f, 0.95f, 0.98f, 1};
+            require(style("settings").text.size == body && style("settings").gap == (small ? 8.f : 12.f) &&
                         style("heading").text.size == 20 && style("heading").color == ink &&
                         style("summary").color == Color{0.25f, 0.3f, 0.4f, 1} &&
                         style("save-result").color == style("summary").color,
                     "Shared typography, inheritance or theme spacing differs from inspection");
-            for (const auto& id :
+            for (const auto id :
                  {"section-account", "section-feature", "section-about", "username", "toggle", "apply", "appearance"}) {
-                if (const auto owner = accepted.tree->find(id)) {
-                    const auto& resolved = style(id);
-                    const auto expected_border = Color{0.35f, 0.4f, 0.5f, 1};
-                    require(resolved.text.size == body && resolved.color == ink &&
-                                resolved.padding == (compact ? Edges{2, 2, 2, 2} : Edges{4, 4, 4, 4}) &&
-                                resolved.border == Edges{1, 1, 1, 1} && resolved.border_color == expected_border &&
-                                resolved.corner_radius == 4 &&
-                                resolved.background == (std::string_view(id) == "apply" ? apply_ink : surface),
-                            "Theme, shared control rule and instance precedence differ");
-                    if (std::string_view(id).starts_with("section-"))
-                        require(resolved.text.weight == 600, "Section style was not composed with control style");
-                    for (const auto& child : accepted.inspection.elements[owner->index].children)
-                        require(accepted.styles[child].text == resolved.text && accepted.styles[child].color == ink,
-                                "Generated control labels lost inherited typography");
-                }
+                if (!shown(app, id)) continue;
+                const auto& owner = element(app, id);
+                const auto& resolved = owner.style;
+                require(resolved.text.size == body && resolved.color == ink &&
+                            resolved.padding == (small ? Edges{2, 2, 2, 2} : Edges{4, 4, 4, 4}) &&
+                            resolved.border == Edges{1, 1, 1, 1} &&
+                            resolved.border_color == Color{0.35f, 0.4f, 0.5f, 1} && resolved.corner_radius == 4 &&
+                            resolved.background == (std::string_view(id) == "apply" ? apply_ink : surface),
+                        "Theme, shared control rule and instance precedence differ");
+                if (std::string_view(id).starts_with("section-"))
+                    require(resolved.text.weight == 600, "Section style was not composed with control style");
+                for (const auto child : owner.children)
+                    require(app.inspection().elements[child].style.text == resolved.text &&
+                                app.inspection().elements[child].style.color == ink,
+                            "Generated control labels lost inherited typography");
             }
         }
-        // Replay v1 reload resets offsets. Reconstruct this accepted host view
-        // explicitly from zero using normalized scrolling; no host command is
-        // executed by replay and no hidden offset state is assumed.
-        ReplayRecording recording;
-        recording.context = actions;
-        recording.viewport = form_viewport;
-        recording.document = accepted.tree->document();
-        recording.styles = accepted.styles;
-        recording.environment.scale = 1.25f;
-        recording.environment.locale = "en";
-        if (offset != Point{}) recording.steps.push_back(InputEvent{1us, Scroll{{16, 16}, offset}});
-        recording.steps.push_back(ReplayTick{2us});
-        const auto first = take(run_offscreen({&recording, &text, frames.backend(), &frames}));
-        const auto repeated = take(run_offscreen({&recording, &text, frames.backend(), &frames}));
-        require(first == repeated && first.output.generations.back().boxes == geometry(accepted) &&
-                    first.output.generations.back().paint == accepted.paint &&
-                    first.output.semantics.back().nodes == own_semantic_records(accepted.inspection.semantics),
-                "Accepted scroll geometry, semantics or paint differs from repeated replay");
-        const auto extent = take(capture_extent(form_viewport, recording.environment.scale));
-        require(first.frames.back().image ==
-                    take(frames.capture({0, form_viewport, recording.environment.scale, extent, &accepted.paint})),
-                "Accepted scroll CPU bytes differ from replay");
-        ++observations;
+        presented.remember();
     };
-    require(!fully_visible("username") && !fully_visible("apply") && offset == Point{} &&
-                bounds(accepted, "apply").border_box.origin.y > form_viewport.height,
+    std::chrono::microseconds time{};
+    const auto send = [&](decltype(InputEvent::data) data, CommandSource source = CommandSource::keyboard) {
+        const InputEvent event{++time, std::move(data)};
+        require(validate(event).empty(), "Invalid normalized input");
+        auto update = take(app.dispatch(event, source));
+        verify_view();
+        return update;
+    };
+    const auto semantic = [&](std::string_view id) {
+        auto update = take(app.activate(id, CommandSource::agent));
+        verify_view();
+        return update;
+    };
+    const auto wheel = [&](float delta) {
+        const auto focus = app.focused();
+        const auto update = send(Scroll{{16, 16}, {0, delta}}, CommandSource::pointer);
+        require(update.executions.empty() && app.focused() == focus, "A wheel ran a command or moved focus");
+    };
+    require(!fully_visible(app, "username") && !fully_visible(app, "apply") && offset() == Point{} &&
+                element(app, "apply").geometry->border_box.origin.y > form_viewport.height,
             "Constrained fixture must require scrolling to reach lower controls");
-    const auto clipped_apply = bounds(accepted, "apply").border_box;
-    const Point clipped_point{clipped_apply.origin.x + 1, clipped_apply.origin.y + 1};
-    require(!take(hit_test(accepted.hit(), clipped_point)).target, "Clipped Apply remained hittable");
+    require(app.press_target(inside(app, "apply")) != "apply", "Clipped Apply remained pressable");
     verify_view();
-    auto scroll = [&](Point delta, TextShaper* rejecting = nullptr) {
-        const auto before = stable();
-        const auto routed = take(route_scroll(accepted.hit(), Scroll{{16, 16}, delta}));
-        require(routed.updates.size() == 1 && routed.updates[0].container == accepted.tree->find("settings"),
-                "Wheel must update the declared scroll owner once");
-        auto candidate = stage(sections, routed.updates[0].offset, rejecting ? *rejecting : text, focus, false);
-        if (rejecting) {
-            require(!candidate && candidate.diagnostics[0].source &&
-                        candidate.diagnostics[0].source->location == form_source && stable() == before,
-                    "Rejected scroll presentation changed accepted state or lost source");
-        } else {
-            commit(take(std::move(candidate)));
-            verify_view();
-        }
+    wheel(48);
+    require(offset() == Point{0, 48}, "Wheel did not apply exact normalized delta");
+    // Navigation reveals each focused control.
+    const auto navigate = [&](decltype(InputEvent::data) data, const char* id) {
+        require(send(std::move(data)).executions.empty() && app.focused() == id && fully_visible(app, id),
+                "Logical navigation did not reveal the focused control");
     };
-    scroll({0, 48});
-    require(offset == Point{0, 48}, "Wheel did not apply exact normalized delta");
-    std::chrono::microseconds input_time{};
-    auto logical = [&](InputEvent input) {
-        input.timestamp = ++input_time;
-        auto candidate_focus = focus;
-        const auto dispatched = take(candidate_focus.dispatch(accepted.hit(), input));
-        require(dispatched.actions.empty(), "Navigation unexpectedly activated a command");
-        const auto target = dispatched.focused;
-        if (target && !take(scroll_into_view(accepted.hit(), *target)).empty())
-            commit(take(stage(sections, offset, text, candidate_focus, true)));
-        focus = std::move(candidate_focus);
-        take(focus.refresh(accepted.hit()));
-        if (const auto current = take(focus.refresh(accepted.hit())).focused) {
-            require(fully_visible(*accepted.tree->get(*current)->id) &&
-                        take(scroll_into_view(accepted.hit(), *current)).empty(),
-                    "Logical navigation did not reveal the focused control");
-        }
-        verify_view();
-    };
-    for (int i = 0; i < 4; ++i) logical({3us, FocusNext{}});
-    require(take(focus.refresh(accepted.hit())).focused == accepted.tree->find("username"), "Expected username focus");
-    const auto old_username = *accepted.tree->find("username");
-    CommandExecutor executor;
-    std::optional<CommandInvocation> pending;
-    unsigned entered = 0;
-    auto operate = [&](const ActionRequest& action, CommandSource source, std::optional<TextEditRequest> edit = {},
-                       TextShaper* rejecting = nullptr, const SettingsAppearance* invalid_appearance = nullptr) {
-        const auto before = stable();
-        const auto current_ui = accepted.semantic();
-        const auto invocation = take(accepted.commands.resolve_action(
-            current_ui, action, accepted.commands.generation(), {}, source, ++sequence));
-        SettingsOperation host([&](const CommandInvocationRecord& call) -> CommandOutcome {
-            ++entered;
-            auto next_sections = sections;
-            auto next_username = username;
-            auto next_draft = draft;
-            auto next_result = result;
-            const auto next_compact = call.command == "settings.appearance" ? !compact : compact;
-            const auto next_appearance = call.command == "settings.appearance"
-                                             ? (invalid_appearance ? *invalid_appearance : appearance(next_compact))
-                                             : accepted_appearance;
-            if (call.command.starts_with("settings.section."))
-                next_sections.selected = call.command.substr(17);
-            else if (call.command == "settings.edit") {
-                require(edit.has_value(), "Scroll form edit needs its owned request");
-                auto edited = edit_text(username, *edit);
-                if (!edited) return {CommandOutcomeStatus::error, {}, std::move(edited.diagnostics)};
-                next_username = std::move(*edited.value);
-                next_draft.username = next_username.text;
-            } else if (call.command == "settings.toggle")
-                next_draft.feature = !next_draft.feature;
-            else if (call.command != "settings.appearance") {
-                require(call.command == "settings.apply", "Unexpected scroll form command");
-                next_result = saved_caption(static_cast<unsigned>(saves.calls.size()) + 1, next_draft);
-            }
-            auto restore = [&] {
-                view.update([&] {
-                    observed.write(username);
-                    enabled.write(draft.feature);
-                    saved.write(result);
-                });
-            };
-            view.update([&] {
-                observed.write(next_username);
-                enabled.write(next_draft.feature);
-                saved.write(next_result);
-            });
-            auto candidate = [&] {
-                try {
-                    return stage(next_sections, offset, rejecting ? *rejecting : text, focus, true, true,
-                                 &next_appearance);
-                } catch (...) {
-                    restore();
-                    throw;
-                }
-            }();
-            if (!candidate) {
-                restore();
-                return {CommandOutcomeStatus::error, {}, std::move(candidate.diagnostics)};
-            }
-            pending = take(accepted.commands.resolve_action(current_ui, action, accepted.commands.generation(), {},
-                                                            source, ++sequence));
-            if (call.command == "settings.apply") saves.save(next_draft);
-            sections = std::move(next_sections);
-            username = std::move(next_username);
-            draft = std::move(next_draft);
-            result = std::move(next_result);
-            compact = next_compact;
-            accepted_appearance = next_appearance;
-            view.publish();
-            commit(std::move(*candidate.value));
-            return {};
-        });
-        const auto execution = take(executor.execute(accepted.commands, invocation, host, &current_ui));
-        if (rejecting || invalid_appearance)
-            require(execution.outcome.status == CommandOutcomeStatus::error && !execution.outcome.diagnostics.empty() &&
-                        execution.outcome.diagnostics[0].source && before == stable(),
-                    "Rejected scroll form command changed accepted state");
-        else
-            require(execution.outcome.status == CommandOutcomeStatus::success, "Scroll form command failed");
-        const auto refreshed = accepted.semantic();
-        require(!executor.execute(accepted.commands, invocation, host, &refreshed),
-                "Scroll form sequence executed twice");
-        verify_view();
-        return execution.outcome;
-    };
-    auto semantic = [&](const std::string& id, TextShaper* rejecting = nullptr) {
-        operate(take(request_semantic_action(accepted.semantic(), *accepted.tree->find(id), "activate")),
-                CommandSource::agent, {}, rejecting);
-    };
-    const InputEvent committed{4us, kumihimo::TextInput{"本"}};
-    require(validate(committed).empty(), "Malformed committed input");
-    operate(take(request_semantic_action(accepted.semantic(), *accepted.tree->find("username"), "activate")),
-            CommandSource::keyboard,
-            TextEditRequest{username.owner, username.revision,
-                            TextEditInsert{std::get<kumihimo::TextInput>(committed.data).text}});
-    const auto retained_username = username;
-    require(!scroll_into_view(accepted.hit(), old_username), "Replaced username handle revealed");
+    for (const auto id : {"section-account", "section-feature", "section-about", "username"}) navigate(FocusNext{}, id);
+    require(ran(send(kumihimo::TextInput{"本"}), "settings.edit", CommandSource::keyboard), "Scrolled edit failed");
+    const auto retained_username = username.read();
     if (styled) {
-        const auto before = std::tuple{sections, username, draft, saves.calls, result};
-        const auto extent = root(accepted).scroll->extent;
-        semantic("appearance");
-        require(compact && root(accepted).scroll->extent.height < extent.height && fully_visible("username") &&
-                    take(focus.refresh(accepted.hit())).focused == accepted.tree->find("username") &&
-                    std::tuple{sections, username, draft, saves.calls, result} == before,
+        const auto before = std::tuple{sections.read(), draft(), saves.calls, saved.read()};
+        const auto extent = box().geometry.extent;
+        require(ran(semantic("appearance"), "settings.appearance", CommandSource::agent) && compact.read() &&
+                    box().geometry.extent.height < extent.height && fully_visible(app, "username") &&
+                    app.focused() == "username" &&
+                    std::tuple{sections.read(), draft(), saves.calls, saved.read()} == before,
                 "Compact theme lost edit/focus/data or did not change content geometry");
-        semantic("appearance");
-        require(!compact && root(accepted).scroll->extent == extent && fully_visible("username"),
+        require(ran(semantic("appearance"), "settings.appearance", CommandSource::agent) && !compact.read() &&
+                    box().geometry.extent == extent && fully_visible(app, "username"),
                 "Comfortable theme did not restore geometry and reveal focus");
     }
-    logical({5us, FocusNext{}});
-    require(take(focus.refresh(accepted.hit())).focused == accepted.tree->find("apply") && fully_visible("apply"),
-            "Apply unreachable by navigation");
-    auto activate = [&](CommandSource source) {
-        const auto dispatched = take(focus.dispatch(accepted.hit(), {++input_time, Activate{}}));
-        require(dispatched.actions.size() == 1, "Focused activation missing");
-        operate(dispatched.actions[0], source);
-    };
-    activate(CommandSource::gamepad);
-    require(saves.calls == std::vector<SettingsData>{{"Ada本", false}}, "Scrolled Apply did not save draft");
-    const auto apply_box = bounds(accepted, "apply").border_box;
-    const Point apply_point{apply_box.origin.x + 1, apply_box.origin.y + 1};
-    PointerDispatcher pointer;
-    require(take(pointer.dispatch(accepted.hit(), {1us, PointerDown{{1}, apply_point}})).actions.empty(),
-            "Visible Apply activated on pointer press");
-    const auto released = take(pointer.dispatch(accepted.hit(), {2us, PointerUp{{1}, apply_point}}));
-    require(released.actions.size() == 1 && released.actions[0].action == "settings.apply" &&
-                released.actions[0].target == accepted.tree->find("apply"),
-            "Revealed Apply hit geometry disagrees with command owner");
-    scroll({0, 4096});
-    require(offset == root(accepted).scroll_limit(), "Wheel did not clamp at bottom");
-    const auto saved_state = std::tuple{username, draft, saves.calls, result};
+    navigate(FocusNext{}, "apply");
+    require(ran(send(Activate{}, CommandSource::gamepad), "settings.apply", CommandSource::gamepad) &&
+                saves.calls == std::vector<SettingsData>{{"Ada本", false}},
+            "Scrolled Apply did not save draft");
+    require(app.press_target(inside(app, "apply")) == "apply", "Revealed Apply hit geometry disagrees with its owner");
+    wheel(4096);
+    require(offset() == limit(), "Wheel did not clamp at bottom");
+    const auto saved_state = std::tuple{username.read(), draft(), saves.calls, saved.read()};
+    // A stage that rejects the summary keeps the accepted offset, presentation and save.
     for (bool measure : {true, false}) {
-        RejectingShaper rejecting(measure, "User Ada本; feature disabled");
-        scroll({0, -48}, &rejecting);
-        semantic("apply", &rejecting);
+        const auto before = stable();
+        text.layout = measure;
+        text.rejected = "User Ada本; feature disabled";
+        const auto scrolled = app.dispatch({++time, Scroll{{16, 16}, {0, -48}}}, CommandSource::pointer);
+        const auto applied = app.activate("apply", CommandSource::agent);
+        text.rejected = "(none)";
+        require(located(scrolled) && located(applied) && stable() == before,
+                "Rejected scroll or Apply changed accepted state or lost source");
     }
-    const auto account_bottom = offset;
-    semantic("section-about");
-    require(offset.y < account_bottom.y && offset == root(accepted).scroll_limit() && fully_visible("apply"),
+    const auto account_bottom = offset();
+    require(ran(semantic("section-about"), "settings.section.about", CommandSource::agent) &&
+                offset().y < account_bottom.y && offset() == limit() && fully_visible(app, "apply"),
             "Shorter branch did not clamp retained bottom offset");
-    semantic("section-account");
-    require(std::tuple{username, draft, saves.calls, result} == saved_state,
+    (void)semantic("section-account");
+    require(std::tuple{username.read(), draft(), saves.calls, saved.read()} == saved_state,
             "Branch replacement changed retained settings");
-    scroll({0, -4096});
-    require(offset == Point{} && std::tuple{username, draft, saves.calls, result} == saved_state,
+    wheel(-4096);
+    require(offset() == Point{} && std::tuple{username.read(), draft(), saves.calls, saved.read()} == saved_state,
             "Wheel changed draft or save");
-    logical({7us, FocusPrevious{}});
-    semantic("section-feature");
-    require(sections.selected == "feature" && username == retained_username && fully_visible("toggle"),
+    navigate(FocusPrevious{}, "username");
+    require(ran(semantic("section-feature"), "settings.section.feature", CommandSource::agent) &&
+                sections.read().selected == "feature" && username.read() == retained_username &&
+                app.focused() == "toggle" && fully_visible(app, "toggle"),
             "Feature replacement lost edit state or focus reveal");
-    activate(CommandSource::keyboard);
-    logical({8us, FocusNext{}});
-    activate(CommandSource::keyboard);
-    require(saves.calls.size() == 2 && saves.calls.back() == SettingsData{"Ada本", true},
+    require(ran(send(Activate{}), "settings.toggle", CommandSource::keyboard), "Toggle failed");
+    navigate(FocusNext{}, "apply");
+    require(ran(send(Activate{}), "settings.apply", CommandSource::keyboard) && saves.calls.size() == 2 &&
+                saves.calls.back() == SettingsData{"Ada本", true},
             "Feature Apply saved wrong draft");
-    scroll({0, 4096});
-    const auto prior_offset = offset;
-    semantic("section-about");
-    require(offset.y <= prior_offset.y && offset.y <= root(accepted).scroll_limit().y && fully_visible("apply"),
+    wheel(4096);
+    const auto prior_offset = offset();
+    require(ran(semantic("section-about"), "settings.section.about", CommandSource::agent) &&
+                offset().y <= prior_offset.y && offset().y <= limit().y && fully_visible(app, "apply"),
             "Shorter About content did not clamp/reveal retained offset");
-    semantic("section-account");
-    require(username == retained_username && draft == SettingsData{"Ada本", true} && saves.calls.size() == 2 &&
-                fully_visible("apply"),
+    require(ran(semantic("section-account"), "settings.section.account", CommandSource::agent) &&
+                username.read() == retained_username && draft() == SettingsData{"Ada本", true} &&
+                saves.calls.size() == 2 && fully_visible(app, "apply"),
             "Account restoration lost retained edit/draft/save observations");
+    std::vector<std::string> actions{"settings.appearance",     "settings.appearance",      "settings.apply",
+                                     "settings.section.about",  "settings.section.account", "settings.section.feature",
+                                     "settings.toggle",         "settings.apply",           "settings.section.about",
+                                     "settings.section.account"};
+    if (!styled) actions.erase(actions.begin(), actions.begin() + 2);
     if (styled) {
-        const auto retained = std::tuple{sections, username, draft, saves.calls, result};
-        const auto previous_offset = offset;
-        const auto extent = root(accepted).scroll->extent;
-        semantic("appearance");
-        require(compact && offset.y <= previous_offset.y && root(accepted).scroll->extent.height < extent.height &&
-                    fully_visible("apply") &&
-                    take(focus.refresh(accepted.hit())).focused == accepted.tree->find("apply") &&
-                    std::tuple{sections, username, draft, saves.calls, result} == retained,
+        const auto retained = std::tuple{sections.read(), username.read(), draft(), saves.calls, saved.read()};
+        const auto previous_offset = offset();
+        const auto extent = box().geometry.extent;
+        require(ran(semantic("appearance"), "settings.appearance", CommandSource::agent) && compact.read() &&
+                    offset().y <= previous_offset.y && box().geometry.extent.height < extent.height &&
+                    fully_visible(app, "apply") && app.focused() == "apply" &&
+                    std::tuple{sections.read(), username.read(), draft(), saves.calls, saved.read()} == retained,
                 "Saved draft or Apply focus did not survive compact theme and offset clamping");
+        // A look a stage rejects keeps the accepted look, presentation, focus and data.
         for (int invalid = 0; invalid < 3; ++invalid) {
-            auto malformed = appearance(false);
-            if (invalid == 0) malformed.theme.variables[0].value = ThemeValue{Color{1, 0, 0, 1}};
-            if (invalid == 1) malformed.theme.variables[0].value = ThemeValue{0.f};
-            if (invalid == 2) malformed.sheet.rules[0].declarations.corner_radius = -1.f;
-            const auto outcome = operate(
-                take(request_semantic_action(accepted.semantic(), *accepted.tree->find("appearance"), "activate")),
-                CommandSource::agent, {}, nullptr, &malformed);
-            const auto& diagnostic = outcome.diagnostics.front();
-            require(diagnostic.code == (invalid == 0 ? "theme_type" : "out_of_range") &&
-                        diagnostic.path.starts_with(invalid == 2 ? "/result/host/sheet/rules/0/declarations/"
-                                                                 : "/result/host/theme/defaults/rules/0/") &&
-                        diagnostic.source->location == form_source,
-                    "Invalid appearance lost its actionable field path or host expression source");
+            auto broken = appearance(false);
+            if (invalid == 0) broken.theme.variables[0].value = ThemeValue{Color{1, 0, 0, 1}};
+            if (invalid == 1) broken.theme.variables[0].value = ThemeValue{0.f};
+            if (invalid == 2) broken.sheet.rules[0].declarations.corner_radius = -1.f;
+            malformed = std::move(broken);
+            const auto before = stable();
+            const auto rejected = app.activate("appearance", CommandSource::agent);
+            malformed.reset();
+            require(!rejected && rejected.diagnostics.front().code == (invalid == 0 ? "theme_type" : "out_of_range") &&
+                        rejected.diagnostics.front().path.starts_with(invalid == 2 ? "/sheet/rules/0/declarations/"
+                                                                                   : "/theme/defaults/rules/0/") &&
+                        stable() == before,
+                    "Invalid appearance lost its field path or changed the accepted presentation");
         }
         for (bool measure : {true, false}) {
-            RejectingShaper rejecting(measure, "User Ada本; feature enabled");
-            semantic("appearance", &rejecting);
+            const auto before = stable();
+            text.layout = measure;
+            text.rejected = "User Ada本; feature enabled";
+            const auto rejected = app.activate("appearance", CommandSource::agent);
+            text.rejected = "(none)";
+            require(located(rejected) && stable() == before, "Rejected appearance changed the accepted presentation");
         }
-        semantic("appearance");
-        require(!compact && std::tuple{sections, username, draft, saves.calls, result} == retained &&
-                    fully_visible("apply"),
+        require(ran(semantic("appearance"), "settings.appearance", CommandSource::agent) && !compact.read() &&
+                    std::tuple{sections.read(), username.read(), draft(), saves.calls, saved.read()} == retained &&
+                    fully_visible(app, "apply"),
                 "Fresh appearance retry changed saved draft or lost focus reveal");
-        // A normalized pointer activates only on release. Its rebuilt tree
-        // clears pointer capture; later events use the newly accepted bounds.
-        logical({9us, FocusNext{}});
-        require(take(focus.refresh(accepted.hit())).focused == accepted.tree->find("appearance"),
-                "Appearance unreachable by navigation");
-        activate(CommandSource::keyboard);
-        activate(CommandSource::gamepad);
-        const auto box = bounds(accepted, "appearance").border_box;
-        const Point point{box.origin.x + 2, box.origin.y + 2};
-        PointerDispatcher appearance_pointer;
-        require(take(appearance_pointer.dispatch(accepted.hit(), {1us, PointerDown{{1}, point}})).actions.empty(),
-                "Appearance activated on pointer press");
-        const auto release = take(appearance_pointer.dispatch(accepted.hit(), {2us, PointerUp{{1}, point}}));
-        require(release.actions.size() == 1 && release.actions[0].action == "settings.appearance",
-                "Appearance pointer owner differs");
-        operate(release.actions[0], CommandSource::pointer);
-        semantic("appearance");
-        require(!compact && std::tuple{sections, username, draft, saves.calls, result} == retained &&
-                    fully_visible("appearance"),
+        // Keyboard, gamepad, pointer and semantic requests share the Appearance command.
+        navigate(FocusNext{}, "appearance");
+        require(ran(send(Activate{}), "settings.appearance", CommandSource::keyboard) &&
+                    ran(send(Activate{}, CommandSource::gamepad), "settings.appearance", CommandSource::gamepad),
+                "Logical Appearance requests failed");
+        const auto point = inside(app, "appearance");
+        require(send(PointerDown{{1}, point}, CommandSource::pointer).executions.empty() &&
+                    ran(send(PointerUp{{1}, point}, CommandSource::pointer), "settings.appearance",
+                        CommandSource::pointer) &&
+                    ran(semantic("appearance"), "settings.appearance", CommandSource::agent),
+                "Appearance pointer or semantic owner differs");
+        require(!compact.read() &&
+                    std::tuple{sections.read(), username.read(), draft(), saves.calls, saved.read()} == retained &&
+                    fully_visible(app, "appearance"),
                 "Appearance input routes changed data or failed to reveal focused control");
+        for (const auto action : {"settings.appearance", "settings.appearance", "settings.appearance",
+                                  "settings.appearance", "settings.appearance", "settings.appearance"})
+            actions.push_back(action);
     }
     const auto before_rejections = stable();
-    const auto calls_before = entered;
-    const auto invalid = route_scroll(accepted.hit(), Scroll{{16, 16}, {0, std::numeric_limits<float>::infinity()}});
-    require(!invalid && invalid.diagnostics[0].code == "invalid_number", "Nonfinite wheel accepted");
-    SettingsOperation forbidden([&](const CommandInvocationRecord&) {
-        ++entered;
-        return CommandOutcome{};
-    });
-    const auto current_ui = accepted.semantic();
-    require(pending && !executor.execute(accepted.commands, *pending, forbidden, &current_ui),
-            "Pending scroll command survived replacement");
-    const auto denied = take(stage(sections, offset, text, focus, false, false));
-    const auto owner = *denied.tree->find("apply");
-    require(!request_semantic_action(denied.semantic(), owner, "activate") &&
-                !denied.commands.resolve_action(denied.semantic(), {"activate", "settings.apply", owner},
-                                                denied.commands.generation(), {}, CommandSource::agent, ++sequence),
-            "Disabled scrolled Apply resolved");
-    FocusDispatcher denied_focus;
-    require(!denied_focus.focus(denied.hit(), owner), "Disabled scrolled Apply focused");
-    const auto disabled_box = bounds(denied, "apply").border_box;
-    const Point disabled_point{disabled_box.origin.x + 1, disabled_box.origin.y + 1};
-    PointerDispatcher denied_pointer;
-    require(take(denied_pointer.dispatch(denied.hit(), {1us, PointerDown{{1}, disabled_point}})).actions.empty() &&
-                take(denied_pointer.dispatch(denied.hit(), {2us, PointerUp{{1}, disabled_point}})).actions.empty(),
-            "Disabled scrolled Apply clicked");
-    if (styled) {
-        const auto disabled_appearance = *denied.tree->find("appearance");
-        require(!request_semantic_action(denied.semantic(), disabled_appearance, "activate") &&
-                    !denied.commands.resolve_action(
-                        denied.semantic(), {"activate", "settings.appearance", disabled_appearance},
-                        denied.commands.generation(), {}, CommandSource::agent, ++sequence) &&
-                    !denied_focus.focus(denied.hit(), disabled_appearance),
-                "Disabled appearance resolved or focused");
-        const auto box = bounds(denied, "appearance").border_box;
-        const Point point{box.origin.x + 2, box.origin.y + 2};
-        PointerDispatcher disabled_pointer;
-        require(take(disabled_pointer.dispatch(denied.hit(), {1us, PointerDown{{1}, point}})).actions.empty() &&
-                    take(disabled_pointer.dispatch(denied.hit(), {2us, PointerUp{{1}, point}})).actions.empty(),
-                "Disabled appearance clicked");
-    }
-    require(stable() == before_rejections && entered == calls_before,
-            "Invalid scroll/stale/disabled request changed accepted observations");
-    const auto restored = take(stage(sections, offset, text, focus, false));
-    require(restored.tree->document() == accepted.tree->document() && geometry(restored) == geometry(accepted) &&
-                restored.paint == accepted.paint,
-            "Rejected candidates left changed reactive observations");
+    const auto infinite =
+        app.dispatch({++time, Scroll{{16, 16}, {0, std::numeric_limits<float>::infinity()}}}, CommandSource::pointer);
+    require(!infinite && infinite.diagnostics.front().code == "invalid_number" && stable() == before_rejections,
+            "Nonfinite wheel accepted");
+    // A disabled command disables Apply and Appearance on every route.
+    const auto before_disabled = std::tuple{data(), presented.names(), app.frame()};
+    take(app.update([&](ui::Change& change) { change.set(allowed, false); }));
     verify_view();
+    for (const auto id : {"apply", "appearance"}) {
+        if (!shown(app, id)) continue;
+        const auto node = take(app.semantic(id));
+        const auto at = inside(app, id);
+        require(!node.enabled && !node.focusable && node.actions.empty() && app.focused() != id &&
+                    !app.activate(id, CommandSource::agent) && !app.invoke(std::string("settings.") + id) &&
+                    app.press_target(at) != id &&
+                    send(PointerDown{{1}, at}, CommandSource::pointer).executions.empty() &&
+                    send(PointerUp{{1}, at}, CommandSource::pointer).executions.empty(),
+                "Disabled scrolled control resolved, focused or clicked");
+    }
+    take(app.update([&](ui::Change& change) { change.set(allowed, true); }));
+    verify_view();
+    require(std::tuple{data(), presented.names(), app.frame()} == before_disabled,
+            "Invalid scroll or disabled request changed accepted observations");
+    const auto frames = presented.verify(text, actions);
     std::cout << (styled ? "Settings reusable styles: " : "Settings scrolling: ")
-              << "lower controls reachable, clamped host offsets, retained draft/save, staged rejection; "
-              << observations << " accepted views match repeated CPU/replay\n";
+              << "lower controls reachable, clamped runtime offsets, retained draft/save, staged rejection; replay "
+                 "reaches "
+              << presented.size() << " accepted frames in " << frames << " deterministic CPU/replay frames\n";
 }
 
 // Interaction feedback through the runtime facade: the application declares hover, focus, active and
@@ -1780,346 +1386,175 @@ void run_feedback() {
                  "the runtime's sheet and theme\n";
 }
 
+// Apply through the runtime facade: keyboard, gamepad, pointer and semantic requests share the Apply command,
+// which stages the saved result and saves an owned copy of the draft only once its replacement is accepted. A
+// stage rejection, a disabled command or Button and a malformed username save nothing.
 void run_apply() {
     constexpr Size form_viewport{640, 360};
-    ui::Session view;
-    auto username = take(make_text_edit_state(1, "Ada"));
-    SettingsData draft{username.text, false};
+    RejectingShaper text(true, "(none)");
+    ui::Runtime app({.viewport = form_viewport, .text = &text});
     SaveObservation saves;
-    std::string result = "Not saved";
-    const auto observed = view.state("username", username);
-    const auto enabled = view.state("enabled", draft.feature);
-    const auto saved = view.state("save-result", result);
-    const auto disabled = view.state("apply-disabled", false);
-    const auto caption = view.computed("summary", [observed, enabled] {
-        return "User " + observed.read().text + (enabled.read() ? "; feature enabled" : "; feature disabled");
+    std::vector<CommandSource> applied; // Sources of accepted Apply requests, in order.
+    const auto username = app.state("username", take(make_text_edit_state(1, "Ada")));
+    const auto enabled = app.state("enabled", false);
+    const auto saved = app.state("save-result", std::string("Not saved"));
+    const auto disabled = app.state("apply-disabled", false);
+    const auto allowed = app.state("allowed", true);
+    const auto caption = app.computed("summary", [username, enabled] {
+        return "User " + username.read().text + (enabled.read() ? "; feature enabled" : "; feature disabled");
     });
-    const auto form = Settings(
+    const auto draft = [&] { return SettingsData{username.read().text, enabled.read()}; };
+    require(app.command(ui::Command("settings.edit", "Edit username").run([username](ui::Change& change) {
+        if (const auto* edited = change.edited()) change.set(username, *edited);
+    })) && app.command(ui::Command("settings.toggle", "Toggle feature").run([enabled](ui::Change& change) {
+        change.set(enabled, !enabled.read());
+    })) && app.command(ui::Command("settings.apply", "Apply settings").enabled(allowed).run([&](ui::Change& change) {
+        const auto settings = draft();
+        change.set(saved, saved_caption(unsigned(saves.calls.size()) + 1, settings));
+        change.on_accept([&saves, &applied, settings, source = change.source()] {
+            saves.save(settings);
+            applied.push_back(source);
+        });
+    })),
+            "Settings commands rejected");
+    take(app.mount(Settings(
         enabled, caption, false,
-        ui::TextInput("Username", observed, "settings.edit", {.node = {.id = "username", .source = form_source}}),
+        ui::TextInput("Username", username, "settings.edit", {.node = {.id = "username", .source = form_source}}),
         {ui::Button("Apply", "settings.apply", {.node = {.id = "apply", .source = form_source}, .disabled = disabled}),
-         ui::Text(saved, {.id = "save-result", .source = form_source})});
-    const auto registry = take(CommandRegistry::create({{"settings.toggle", "Toggle feature"},
-                                                        {"settings.edit", "Edit username"},
-                                                        {"settings.apply", "Apply settings"}},
-                                                       {{"settings.toggle", "settings.toggle"},
-                                                        {"settings.edit", "settings.edit"},
-                                                        {"settings.apply", "settings.apply"}}));
-    std::uint64_t generation = 0, sequence = 0;
-    auto commands = [&](bool allowed = true) {
-        return take(CommandSnapshot::publish(
-            registry, ++generation, CommandMode::production,
-            {{"settings.toggle", {true}}, {"settings.edit", {true}}, {"settings.apply", {allowed}}}));
-    };
-    PlaceholderTextShaper text;
-    auto accepted = take(prepare_candidate(view, form, commands(), text, form_viewport));
-    view.publish();
-    ReplayRecording recording;
-    recording.context = actions;
-    recording.viewport = form_viewport;
-    recording.document = accepted.tree->document();
-    recording.styles = accepted.styles;
-    recording.environment.scale = 1.25f;
-    recording.environment.locale = "en";
-    FixtureGlyphs raster;
-    GlyphCache cache(raster);
-    CpuFrameCapture frames(&cache);
-    const auto extent = take(capture_extent(form_viewport, recording.environment.scale));
-    std::vector<UiDrawList> paints;
-    std::vector<std::vector<ReplayBox>> boxes;
-    std::vector<CapturedImage> images;
-    using Names = std::map<std::string, std::string>;
-    std::vector<Names> names;
-    auto observations = [](const Snapshot& snapshot) {
-        Names values;
-        for (const auto& node : snapshot.inspection.semantics.nodes)
-            if (node.id) values.emplace(*node.id, checked_name(node));
-        return values;
-    };
-    auto remember = [&] {
-        const auto values = observations(accepted);
-        require(draft.username == username.text &&
-                    values.at("summary") ==
-                        "User " + draft.username + (draft.feature ? "; feature enabled" : "; feature disabled") &&
-                    values.at("save-result") == result && values.at("apply") == "Apply" &&
-                    values.at("toggle") == (draft.feature ? "checked Enable feature" : "unchecked Enable feature"),
+         ui::Text(saved, {.id = "save-result", .source = form_source})})));
+    require(app.record(Presented::environment()).empty(), "Recording did not start");
+    Presented presented(app);
+    const auto check = [&] {
+        const auto values = presented.names();
+        const auto settings = draft();
+        require(values.at("summary") ==
+                        "User " + settings.username + (settings.feature ? "; feature enabled" : "; feature disabled") &&
+                    values.at("save-result") == saved.read() && values.at("apply") == "Apply" &&
+                    values.at("toggle") == (settings.feature ? "checked Enable feature" : "unchecked Enable feature"),
                 "Settings draft, saved result and inspection disagree");
-        require(values.at("username") == "Username " + username.text &&
-                    selection_text(accepted) ==
-                        "Selection " + std::to_string(username.anchor) + ":" + std::to_string(username.caret),
+        require(values.at("username") == "Username " + settings.username &&
+                    field_text(app).second == selection(username.read()),
                 "Combined field projection differs");
         if (!saves.calls.empty())
-            require(result == saved_caption(static_cast<unsigned>(saves.calls.size()), saves.calls.back()),
+            require(saved.read() == saved_caption(unsigned(saves.calls.size()), saves.calls.back()),
                     "Saved result must describe the owned host copy");
-        const auto owner = *accepted.tree->find("save-result");
-        require(accepted.inspection.elements[owner.index].source &&
-                    accepted.inspection.elements[owner.index].source->property_arguments.at("text") == form_source,
+        const auto& source = element(app, "save-result").source;
+        require(source && source->property_arguments.at("text") == form_source,
                 "Save observation lost its source expression");
-        paints.push_back(accepted.paint);
-        boxes.push_back(geometry(accepted));
-        names.push_back(values);
-        images.push_back(
-            take(frames.capture({images.size(), form_viewport, recording.environment.scale, extent, &accepted.paint})));
+        presented.remember();
     };
-    remember();
-    FocusDispatcher focus;
-    CommandExecutor executor;
-    std::optional<CommandInvocation> pending;
-    std::optional<ActionRequest> old_owner;
-    std::vector<CommandInvocationRecord> applied;
-    unsigned entered = 0;
-    auto stable = [&] {
-        return std::tuple{draft,
-                          username,
-                          saves.calls,
-                          result,
-                          accepted.tree->document(),
-                          accepted.inspection.generation,
-                          accepted.commands.generation(),
-                          accepted.paint};
+    check();
+    const auto data = [&] { return std::tuple{username.read(), enabled.read(), saves.calls, saved.read(), applied}; };
+    const auto stable = [&] { return std::tuple{data(), app.inspection(), app.frame(), app.focused()}; };
+    std::chrono::microseconds time{};
+    const auto send = [&](decltype(InputEvent::data) data, CommandSource source = CommandSource::keyboard) {
+        const InputEvent event{++time, std::move(data)};
+        require(validate(event).empty(), "Invalid normalized input");
+        auto update = take(app.dispatch(event, source));
+        check();
+        return update;
     };
-    auto operate = [&](const ActionRequest& action, CommandSource source, std::optional<TextEditRequest> request = {},
-                       TextShaper* rejecting = nullptr) {
-        const auto before = stable();
-        const auto current_ui = accepted.semantic();
-        const auto invocation = take(accepted.commands.resolve_action(
-            current_ui, action, accepted.commands.generation(), {}, source, ++sequence));
-        // The synchronous host request owns the edit envelope and copies its
-        // accepted settings. Stage every observable before calling save once.
-        SettingsOperation host(
-            [&, request = std::move(request)](const CommandInvocationRecord& call) -> CommandOutcome {
-                ++entered;
-                auto next_username = username;
-                auto next_draft = draft;
-                auto next_result = result;
-                const bool apply = call.command == "settings.apply";
-                if (call.command == "settings.edit") {
-                    require(request.has_value(), "Editing requires an owned request");
-                    auto edited = edit_text(username, *request);
-                    if (!edited) return {CommandOutcomeStatus::error, {}, std::move(edited.diagnostics)};
-                    next_username = std::move(*edited.value);
-                    next_draft.username = next_username.text;
-                } else if (call.command == "settings.toggle")
-                    next_draft.feature = !next_draft.feature;
-                else {
-                    require(apply, "Unexpected Settings command");
-                    next_result = saved_caption(static_cast<unsigned>(saves.calls.size()) + 1, next_draft);
-                }
-                auto restore = [&] {
-                    view.update([&] {
-                        observed.write(username);
-                        enabled.write(draft.feature);
-                        saved.write(result);
-                    });
-                };
-                view.update([&] {
-                    observed.write(next_username);
-                    enabled.write(next_draft.feature);
-                    saved.write(next_result);
-                });
-                auto staged = [&] {
-                    try {
-                        return prepare_candidate(view, form, commands(), rejecting ? *rejecting : text, form_viewport);
-                    } catch (...) {
-                        restore();
-                        throw;
-                    }
-                }();
-                if (!staged) {
-                    restore();
-                    return {CommandOutcomeStatus::error, {}, std::move(staged.diagnostics)};
-                }
-                pending = take(accepted.commands.resolve_action(current_ui, action, accepted.commands.generation(), {},
-                                                                source, ++sequence));
-                old_owner = action;
-                if (apply) {
-                    saves.save(next_draft);
-                    applied.push_back(call);
-                }
-                username = std::move(next_username);
-                draft = std::move(next_draft);
-                result = std::move(next_result);
-                view.publish();
-                accepted = std::move(*staged.value);
-                return {};
-            });
-        const auto execution = take(executor.execute(accepted.commands, invocation, host, &current_ui));
-        if (rejecting) {
-            require(execution.outcome.status == CommandOutcomeStatus::error && !execution.outcome.diagnostics.empty() &&
-                        execution.outcome.diagnostics[0].source &&
-                        execution.outcome.diagnostics[0].source->location == form_source && before == stable(),
-                    "Rejected Apply changed settings/save/presentation or lost its source");
-            // The failed request is consumed even though its presentation was retained.
-            const auto duplicate = executor.execute(accepted.commands, invocation, host, &current_ui);
-            require(!duplicate && duplicate.diagnostics[0].code == "consumed_sequence", "Failed Apply entered twice");
-            return;
-        }
-        require(execution.outcome.status == CommandOutcomeStatus::success, "Combined settings command failed");
-        const auto after = stable();
-        const auto refreshed_ui = accepted.semantic();
-        const auto duplicate = executor.execute(accepted.commands, invocation, host, &refreshed_ui);
-        require(!duplicate && duplicate.diagnostics[0].code == "consumed_sequence" && stable() == after,
-                "Accepted Settings command executed twice");
-        recording.steps.push_back(ReplayReload{accepted.tree->document(), accepted.styles});
-        remember();
+    const auto focused = [&](const char* id) {
+        if (app.focused() != id)
+            throw std::runtime_error(std::string("Expected focus ") + id + ", got " + app.focused().value_or("<none>"));
     };
-    auto logical = [&](InputEvent event, CommandSource source = CommandSource::keyboard) {
-        const auto dispatched = take(focus.dispatch(accepted.hit(), event));
-        recording.steps.push_back(event);
-        for (const auto& action : dispatched.actions) operate(action, source);
-    };
-    auto insert = [&](InputEvent event) {
-        require(validate(event).empty() &&
-                    take(focus.refresh(accepted.hit())).focused == accepted.tree->find("username"),
-                "Text insertion must target the accepted focused username");
-        const auto& input = std::get<kumihimo::TextInput>(event.data);
-        operate(take(request_semantic_action(accepted.semantic(), *accepted.tree->find("username"), "activate")),
-                CommandSource::keyboard,
-                TextEditRequest{username.owner, username.revision, TextEditInsert{input.text}});
-    };
-    auto semantic_apply = [&] {
-        recording.steps.push_back(ReplaySemanticAction{AuthorIdTarget{"apply"}});
-        operate(take(request_semantic_action(accepted.semantic(), *accepted.tree->find("apply"), "activate")),
-                CommandSource::agent);
-    };
-    logical({1us, FocusNext{}});
-    logical({2us, FocusNext{}});
-    insert({3us, kumihimo::TextInput{"本"}});
-    require(draft == SettingsData{"Ada本", false} && saves.calls.empty(), "Editing saved prematurely");
-    logical({4us, FocusPrevious{}});
-    logical({5us, Activate{}});
-    logical({6us, FocusNext{}});
-    logical({7us, FocusNext{}});
-    require(take(focus.refresh(accepted.hit())).focused == accepted.tree->find("apply"), "Apply focus order differs");
-    logical({8us, Activate{}});
-    require(saves.calls == std::vector<SettingsData>{{"Ada本", true}}, "Keyboard Apply payload differs");
-    require(take(focus.refresh(accepted.hit())).focused == accepted.tree->find("apply"),
-            "Apply replacement lost focus");
-    logical({9us, Activate{}}, CommandSource::gamepad);
-    const auto box = accepted.layout.boxes[accepted.tree->find("apply")->index].border_box;
-    const Point point{box.origin.x + 1, box.origin.y + 1};
-    PointerDispatcher pointer;
-    const InputEvent down{10us, PointerDown{{1}, point}}, up{11us, PointerUp{{1}, point}};
-    const auto before_press = stable();
-    require(take(pointer.dispatch(accepted.hit(), down)).actions.empty() && stable() == before_press,
+    (void)send(FocusNext{});
+    (void)send(FocusNext{});
+    focused("username");
+    require(ran(send(kumihimo::TextInput{"本"}), "settings.edit", CommandSource::keyboard) &&
+                draft() == SettingsData{"Ada本", false} && saves.calls.empty(),
+            "Editing saved prematurely");
+    (void)send(FocusPrevious{});
+    require(ran(send(Activate{}), "settings.toggle", CommandSource::keyboard), "Toggle failed");
+    (void)send(FocusNext{});
+    (void)send(FocusNext{});
+    focused("apply");
+    require(ran(send(Activate{}), "settings.apply", CommandSource::keyboard) &&
+                saves.calls == std::vector<SettingsData>{{"Ada本", true}},
+            "Keyboard Apply payload differs");
+    focused("apply");
+    require(ran(send(Activate{}, CommandSource::gamepad), "settings.apply", CommandSource::gamepad),
+            "Gamepad Apply failed");
+    // A press saves nothing until its release.
+    const auto point = inside(app, "apply");
+    const auto before_press = data();
+    require(send(PointerDown{{1}, point}, CommandSource::pointer).executions.empty() && data() == before_press,
             "Pointer press saved before release");
-    recording.steps.push_back(down);
-    const auto click = take(pointer.dispatch(accepted.hit(), up));
-    recording.steps.push_back(up);
-    require(click.actions.size() == 1, "Apply release must request one command");
-    operate(click.actions[0], CommandSource::pointer);
-    semantic_apply();
-    require(saves.calls.size() == 4, "Four Apply routes did not save once each");
-    for (const auto& payload : saves.calls)
-        require(payload == SettingsData{"Ada本", true}, "Apply routes copied different settings");
-    logical({12us, FocusPrevious{}});
-    insert({13us, kumihimo::TextInput{"!"}});
-    logical({14us, FocusPrevious{}});
-    logical({15us, Activate{}});
-    require(draft == SettingsData{"Ada本!", false} && saves.calls.back() == SettingsData{"Ada本", true} &&
-                result == "Saved 4: Ada本; feature enabled",
+    require(ran(send(PointerUp{{1}, point}, CommandSource::pointer), "settings.apply", CommandSource::pointer),
+            "Apply release must request one command");
+    require(ran(app.activate("apply", CommandSource::agent), "settings.apply", CommandSource::agent),
+            "Semantic Apply failed");
+    check();
+    require(saves.calls.size() == 4 &&
+                std::all_of(saves.calls.begin(), saves.calls.end(),
+                            [](const SettingsData& payload) { return payload == SettingsData{"Ada本", true}; }) &&
+                applied == std::vector{CommandSource::keyboard, CommandSource::gamepad, CommandSource::pointer,
+                                       CommandSource::agent},
+            "Four Apply routes did not save once each from their sources");
+    // A later draft does not change what was saved.
+    (void)send(FocusPrevious{});
+    focused("username");
+    require(ran(send(kumihimo::TextInput{"!"}), "settings.edit", CommandSource::keyboard), "Second edit failed");
+    (void)send(FocusPrevious{});
+    require(ran(send(Activate{}), "settings.toggle", CommandSource::keyboard), "Second toggle failed");
+    require(draft() == SettingsData{"Ada本!", false} && saves.calls.back() == SettingsData{"Ada本", true} &&
+                saved.read() == "Saved 4: Ada本; feature enabled",
             "Draft mutation changed the owned saved payload/result");
-    logical({16us, FocusNext{}});
-    logical({17us, FocusNext{}});
+    (void)send(FocusNext{});
+    (void)send(FocusNext{});
+    focused("apply");
+    // A stage that rejects the saved result keeps the save count, the draft and the presentation.
     for (bool measure : {true, false}) {
-        RejectingShaper rejecting(measure, saved_caption(5, draft));
-        operate(take(request_semantic_action(accepted.semantic(), *accepted.tree->find("apply"), "activate")),
-                CommandSource::agent, {}, &rejecting);
+        const auto before = stable();
+        text.layout = measure;
+        text.rejected = saved_caption(5, draft());
+        const auto rejected = app.activate("apply", CommandSource::agent);
+        text.rejected = "(none)";
+        require(located(rejected) && stable() == before,
+                "Rejected Apply changed settings/save/presentation or lost its source");
     }
-    semantic_apply();
-    require(saves.calls.size() == 5 && saves.calls.back() == draft && result == "Saved 5: Ada本!; feature disabled",
+    require(ran(app.activate("apply", CommandSource::agent), "settings.apply", CommandSource::agent) &&
+                saves.calls.size() == 5 && saves.calls.back() == draft() &&
+                saved.read() == "Saved 5: Ada本!; feature disabled",
             "Retry did not save the edited draft once");
-    const auto before_rejections = stable();
-    SettingsOperation forbidden([&](const CommandInvocationRecord&) {
-        ++entered;
-        saves.save(draft);
-        return CommandOutcome{};
-    });
-    const auto entered_before = entered;
-    const auto current_ui = accepted.semantic();
-    require(pending && old_owner, "Missing pending Apply guards");
-    const auto stale = executor.execute(accepted.commands, *pending, forbidden, &current_ui);
-    require(!stale && stale.diagnostics[0].code != "consumed_sequence" &&
-                !accepted.commands.resolve_action(current_ui, *old_owner, accepted.commands.generation(), {},
-                                                  CommandSource::agent, ++sequence),
-            "Stale Apply invocation or owner accepted");
-    // Even equal command counters cannot make an invocation's tree owner live.
-    const auto live_action = take(request_semantic_action(current_ui, *accepted.tree->find("apply"), "activate"));
-    const auto live_invocation = take(accepted.commands.resolve_action(
-        current_ui, live_action, accepted.commands.generation(), {}, CommandSource::agent, ++sequence));
-    const auto replacement = take(prepare_candidate(view, form, accepted.commands, text, form_viewport));
-    const auto replacement_ui = replacement.semantic();
-    require(!executor.execute(replacement.commands, live_invocation, forbidden, &replacement_ui),
-            "Foreign tree accepted equal counters");
+    check();
+    // A disabled command and an authored disabled Button refuse every route.
+    const auto before_disabled = std::tuple{data(), presented.names(), app.frame()};
     for (bool authored : {false, true}) {
-        view.update([&] { disabled.write(authored); });
-        const auto denied = take(prepare_candidate(view, form, commands(authored), text, form_viewport));
-        const auto owner = *denied.tree->find("apply");
-        const auto denied_ui = denied.semantic();
-        require(!request_semantic_action(denied_ui, owner, "activate") &&
-                    !denied.commands.resolve_action(denied_ui, {"activate", "settings.apply", owner},
-                                                    denied.commands.generation(), {}, CommandSource::agent, ++sequence),
+        take(app.update([&](ui::Change& change) {
+            change.set(disabled, authored);
+            change.set(allowed, authored);
+        }));
+        check();
+        const auto node = take(app.semantic("apply"));
+        require(!node.enabled && !node.focusable && node.actions.empty() && app.focused() != "apply" &&
+                    !app.activate("apply", CommandSource::agent) && (authored || !app.invoke("settings.apply")),
                 "Disabled Apply resolved");
-        require(!executor.execute(denied.commands, live_invocation, forbidden, &denied_ui),
-                "Disabled execution entered host");
-        for (const auto& node : denied.inspection.semantics.nodes)
-            if (node.id == "apply")
-                require(!node.enabled && !node.focusable && node.actions.empty(), "Disabled Apply semantics disagree");
-        FocusDispatcher denied_focus;
-        require(!denied_focus.focus(denied.hit(), owner), "Disabled Apply acquired focus");
-        // Keyboard and gamepad host routes both normalize to Activate.
-        require(take(denied_focus.dispatch(denied.hit(), {18us, Activate{}})).actions.empty(),
-                "Disabled logical Apply activated");
-        PointerDispatcher denied_pointer;
-        require(take(denied_pointer.dispatch(denied.hit(), {19us, PointerDown{{2}, point}})).actions.empty() &&
-                    take(denied_pointer.dispatch(denied.hit(), {20us, PointerUp{{2}, point}})).actions.empty(),
+        for (int i = 0; i < 4; ++i)
+            require(send(FocusNext{}).executions.empty() && app.focused() != "apply", "Disabled Apply acquired focus");
+        require(!app.press_target(point) && send(PointerDown{{2}, point}, CommandSource::pointer).executions.empty() &&
+                    send(PointerUp{{2}, point}, CommandSource::pointer).executions.empty(),
                 "Disabled pointer Apply activated");
     }
-    view.update([&] { disabled.write(false); });
-    auto malformed = username;
-    malformed.caret = 4; // Inside 本 at bytes 3..6.
-    view.update([&] { observed.write(malformed); });
-    const auto invalid = prepare_candidate(view, form, commands(), text, form_viewport);
-    require(!invalid && invalid.diagnostics[0].source && invalid.diagnostics[0].source->location == form_source,
-            "Invalid combined form lost located diagnostics");
-    view.update([&] { observed.write(username); });
-    require(stable() == before_rejections && entered == entered_before,
-            "Rejected request changed host state or entered save");
-    require(observations(take(prepare_candidate(view, form, commands(), text, form_viewport))) == names.back(),
-            "Rejected candidate left stale reactive observations");
-    recording.steps.push_back(ReplayTick{21us});
-    const auto first = take(run_offscreen({&recording, &text, frames.backend(), &frames}));
-    const auto repeated = take(run_offscreen({&recording, &text, frames.backend(), &frames}));
-    require(first == repeated && first.frames.size() == paints.size() + 1 && first.output.actions.size() == 7,
-            "Combined Apply CPU/replay or action count differs");
-    for (std::size_t i = 0; i < paints.size(); ++i)
-        require(first.output.generations[i].paint == paints[i] && first.output.generations[i].boxes == boxes[i] &&
-                    first.frames[i].image == images[i],
-                "Accepted presentation/capture differs from Apply replay");
-    for (const auto& observation : first.output.semantics) {
-        Names values;
-        for (const auto& node : observation.nodes)
-            if (node.id) values.emplace(*node.id, checked_name(node));
-        require(values == names[std::min(observation.generation, names.size() - 1)], "Apply replay semantics differ");
-    }
-    const std::vector<std::string> expected_actions{"settings.toggle", "settings.apply", "settings.apply",
-                                                    "settings.apply",  "settings.apply", "settings.toggle",
-                                                    "settings.apply"};
-    for (std::size_t i = 0; i < expected_actions.size(); ++i)
-        require(first.output.actions[i].action == expected_actions[i] &&
-                    first.output.actions[i].id == (expected_actions[i] == "settings.apply" ? "apply" : "toggle"),
-                "Apply replay action target/order differs");
-    const std::vector<CommandSource> sources{CommandSource::keyboard, CommandSource::gamepad, CommandSource::pointer,
-                                             CommandSource::agent, CommandSource::agent};
-    require(applied.size() == sources.size(), "Apply execution count differs from host saves");
-    for (std::size_t i = 0; i < applied.size(); ++i)
-        require(applied[i].command == "settings.apply" && applied[i].source == sources[i] && applied[i].owner &&
-                    applied[i].owner->action == "settings.apply",
-                "Apply did not share a descriptor/executor/owner");
-    require(images[2] != images[3] && images[3] != images[4], "Saved result changes are absent from CPU capture");
-    std::cout
-        << "Settings Apply: 5 owned host saves, shared keyboard/gamepad/pointer/semantic command, staged/disabled/stale rejection; "
-        << first.frames.size() << " deterministic CPU/replay frames\n";
+    take(app.update([&](ui::Change& change) {
+        change.set(disabled, false);
+        change.set(allowed, true);
+    }));
+    check();
+    require(std::get<0>(before_disabled) == data(), "Disabled requests changed settings or saves");
+    // A malformed username, a caret inside 本 at bytes 3..6, rejects its replacement where the form composes it.
+    auto malformed = username.read();
+    malformed.caret = 4;
+    const auto before_malformed = stable();
+    require(located(app.update([&](ui::Change& change) { change.set(username, malformed); })) &&
+                stable() == before_malformed,
+            "Malformed username replaced the accepted presentation");
+    const auto frames = presented.verify(text, {"settings.toggle", "settings.apply", "settings.apply", "settings.apply",
+                                                "settings.apply", "settings.toggle", "settings.apply"});
+    std::cout << "Settings Apply: " << saves.calls.size()
+              << " owned host saves, shared keyboard/gamepad/pointer/semantic command, staged/disabled rejection; "
+                 "replay reaches "
+              << presented.size() << " accepted frames in " << frames << " deterministic CPU/replay frames\n";
 }
 } // namespace
 
