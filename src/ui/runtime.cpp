@@ -366,6 +366,7 @@ Result<CommandHandle> Runtime::command(Command command) {
     if (registry_)
         return fail<CommandHandle>(error("runtime_mounted", "Register commands before mounting the runtime."));
     CommandHandle handle(command.descriptor_.id);
+    names_.command(handle);
     commands_.push_back(std::move(command));
     return {std::move(handle), {}};
 }
@@ -386,6 +387,13 @@ Result<CommandRegistry> Runtime::registry(const std::vector<Command>& commands, 
 
 Result<RuntimeUpdate> Runtime::mount(Element element) {
     return mount([element = std::move(element)] { return element; });
+}
+
+Result<RuntimeUpdate> Runtime::mount(const LoadedView& view) {
+    if (registry_) return fail<RuntimeUpdate>(error("runtime_mounted", "Mount the runtime once."));
+    auto element = view.compose(names_);
+    if (!element) return fail<RuntimeUpdate>(element);
+    return mount(std::move(*element.value));
 }
 
 Result<RuntimeUpdate> Runtime::mount(std::function<Element()> compose) {

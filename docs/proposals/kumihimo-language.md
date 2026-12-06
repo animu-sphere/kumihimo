@@ -1,6 +1,6 @@
 # `.kumihimo` source language
 
-> Partly implemented: the first slice, a `view` of Column, Row, Text, Button and Checkbox with style properties, scope names, bindings and commands that presents what the first app's C++ composition presents, is [Implemented `.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views). The rest of this page is proposed; its syntax and names are illustrative, not a grammar or API contract. Unscheduled work is in the [backlog](../roadmap/backlog.md#unscheduled--authoring-and-tooling), active scope in [current work](../roadmap/current.md).
+> Partly implemented: the first slice, a `view` of Column, Row, Text, Button and Checkbox with style properties, bindings and commands whose names the host binds or a runtime resolves to its own, and that presents what the first app's C++ composition presents, is [Implemented `.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views). The rest of this page is proposed; its syntax and names are illustrative, not a grammar or API contract. Unscheduled work is in the [backlog](../roadmap/backlog.md#unscheduled--authoring-and-tooling), active scope in [current work](../roadmap/current.md).
 
 ## Goal
 

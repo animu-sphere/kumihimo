@@ -76,7 +76,6 @@ RadioGroup("Shading", bind(shading), options);
 ```
 
 - Bindings for other widgets such as SearchableComboBox, RadioGroup and collections. Slider dragging stays distinct from committing, and TextField editing from committing; an uncommitted IME composition never becomes persistent state.
-- Binding a loaded document's names to state, under the [runtime facade](#proposed-runtime-facade).
 
 Accepted when mouse, keyboard and semantic actions produce the same value updates, and rejection, continuous operation and IME commit are tested for each new binding.
 
@@ -151,7 +150,7 @@ Style objects/classes, theme variables and interaction styles lower into the [sh
 
 ## Proposed runtime facade
 
-The [implemented facade](../architecture/ui-model.md#implemented-c-runtime-facade) prepares, accepts and observes presentations, runs commands from focus, pointer, semantic and node-free requests, edits the focused text field from key, text and IME input, captures Slider, SplitPane and Scrollbar drags, lets a command focus a control in its replacement, restyles for hover, press, focus and disabled state, replaces the sheet and theme with a change, paints at the host's time and composes a loaded JSON document that a change can replace. The facade alone should be enough to build settings screens, forms, lists, inspectors and dialogs:
+The [implemented facade](../architecture/ui-model.md#implemented-c-runtime-facade) prepares, accepts and observes presentations, runs commands from focus, pointer, semantic and node-free requests, edits the focused text field from key, text and IME input, captures Slider, SplitPane and Scrollbar drags, lets a command focus a control in its replacement, restyles for hover, press, focus and disabled state, replaces the sheet and theme with a change, paints at the host's time composes a loaded JSON document that a change can replace and mounts a loaded `.kumihimo` view with its names bound. The facade alone should be enough to build settings screens, forms, lists, inspectors and dialogs:
 
 | Area | Direction |
 | --- | --- |
@@ -162,11 +161,11 @@ The [implemented facade](../architecture/ui-model.md#implemented-c-runtime-facad
 | `.kumihimo` sources | Share the C++ facade's normalized UI and command model |
 | IDE and diagnostics | Report type errors, ID collisions and shader parameter mismatches at the use site |
 
-Still proposed, each when an application operation needs it: loading `.kumihimo` document views, binding a loaded document's names to state and commands and reload requests. The `.kumihimo` syntax and hot reload details are not decided here. Illustrative syntax:
+A runtime [loads a `.kumihimo` view and binds its names](../architecture/ui-model.md#implemented-kumihimo-views) to its own states, computed texts and commands, or to what the host binds on the view. Still proposed, each when an application operation needs it: reading view files and reload requests for a mounted view. The hot reload details are not decided here. Illustrative syntax:
 
 ```cpp
 ui::Runtime runtime({.text = textService, .resources = resources});
-auto view = runtime.load("ui/main.kumihimo");
+auto view = runtime.load_view(source, "ui/main.kumihimo");
 view.bind("enabled", model.enabled);
 view.command("toggle", commands::toggle);
 runtime.mount(view);

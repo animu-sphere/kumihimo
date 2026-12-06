@@ -41,7 +41,7 @@ Element FirstApp(Binding<bool> enabled, Value<std::string> summary) {
         .background(Color{0.95f, 0.95f, 0.95f, 1});
 }
 
-// One runtime running the first app from C++ or from its view source.
+// One runtime running the first app from C++ or from its view source, whose names resolve to the runtime's own.
 struct FirstAppRun {
     PlaceholderTextShaper text;
     Runtime app{{.viewport = {480, 180}, .text = &text}};
@@ -54,8 +54,9 @@ struct FirstAppRun {
             take(app.mount(FirstApp(bind(enabled), summary)));
             return;
         }
-        const auto scope = ViewScope().state("enabled", enabled).value("summary", summary);
-        take(app.mount(take(load_view(read(first_app_view), "first-app.kumihimo", scope))));
+        const auto view = take(Runtime::load_view(read(first_app_view), "first-app.kumihimo"));
+        check(view.name() == "FirstApp" && view.file() == "first-app.kumihimo", "A loaded view must keep its name");
+        take(app.mount(view));
     }
 };
 
@@ -186,13 +187,93 @@ void diagnostics() {
         }
     check(!mounted && located, "A lowering rejection must name the view's span");
 }
+
+// A loaded view's names resolve when it is mounted: to what the view binds, else to the runtime's own.
+void runtime_names() {
+    PlaceholderTextShaper text;
+    const std::string source = "view Names { Column { Text { id: label text: caption } Checkbox { id: flag label: "
+                               "\"Flag\" checked: bind(on) } Button { id: go label: \"Go\" on activate: app.go } } }";
+    {
+        // The runtime's names: a state created after loading, a computed text and a command by its ID.
+        Runtime app({.viewport = {320, 160}, .text = &text});
+        const auto view = take(Runtime::load_view(source, "names.kumihimo"));
+        const auto on = app.state("on", false);
+        const auto caption = app.computed("caption", [on] { return std::string(on.read() ? "On" : "Off"); });
+        int pressed = 0;
+        (void)take(app.command(Command("app.go", "Go").run([&](Change&) { ++pressed; })));
+        take(app.mount(view));
+        (void)take(app.activate("flag"));
+        (void)take(app.activate("go"));
+        check(on.read() && take(app.semantic("label")).name == "On" && pressed == 1,
+              "A view's names must resolve to the runtime's state, computed value and command");
+        check(has(app.mount(view).diagnostics, "runtime_mounted", ""), "A second mount must be rejected");
+    }
+    {
+        // What the view binds hides the runtime's names, and a command can take a name of the view's own.
+        Runtime app({.viewport = {320, 160}, .text = &text});
+        const auto on = app.state("on", false);
+        const auto other = app.state("other", false);
+        (void)app.state("caption", std::string("Runtime"));
+        int pressed = 0;
+        const auto press = take(app.command(Command("app.press", "Press").run([&](Change&) { ++pressed; })));
+        // `on activate: apply` names the command the view binds under its own name.
+        auto applied = source;
+        applied.replace(applied.find("app.go"), 6, "apply");
+        auto view = take(Runtime::load_view(applied, "names.kumihimo"));
+        view.bind("on", other).value("caption", Value<std::string>("Bound")).command("apply", press);
+        take(app.mount(view));
+        (void)take(app.activate("flag"));
+        (void)take(app.activate("go"));
+        check(!on.read() && other.read() && take(app.semantic("label")).name == "Bound" && pressed == 1,
+              "A view's own bindings must take precedence over the runtime's names");
+    }
+    {
+        // A text the view binds under a name hides the runtime's bool state of that name, whatever its kind.
+        Runtime app({.viewport = {320, 160}, .text = &text});
+        (void)app.state("on", false);
+        (void)app.state("caption", std::string("Caption"));
+        (void)take(app.command(Command("app.go", "Go")));
+        auto view = take(Runtime::load_view(source, "names.kumihimo"));
+        view.value("on", Value<std::string>("shadow"));
+        check(has(app.mount(view).diagnostics, "view_name", ""),
+              "A value the view binds must hide a state of the same name");
+    }
+    {
+        // Names are checked with their types, every problem is reported, and nothing is mounted.
+        Runtime app({.viewport = {320, 160}, .text = &text});
+        (void)app.state("on", 0);
+        (void)app.state("caption", false);
+        const auto view = take(Runtime::load_view(source, "names.kumihimo"));
+        const auto rejected = app.mount(view);
+        const auto located = [&](std::string_view covered) {
+            for (const auto& error : rejected.diagnostics) {
+                if (error.code != "view_name" || !error.source) continue;
+                const auto& span = error.source->location.span;
+                if (source.substr(span.begin, span.end - span.begin) == covered) return true;
+            }
+            return false;
+        };
+        check(!rejected && located("caption") && located("bind(on)") && located("app.go"),
+              "Names of the wrong type or missing from the runtime must be rejected at their spans");
+        auto fixed = view;
+        const auto flag = app.state("flag", false);
+        (void)take(app.command(Command("app.go", "Go")));
+        fixed.bind("on", flag).value("caption", Value<std::string>("Fixed"));
+        take(app.mount(fixed));
+        check(take(app.semantic("label")).name == "Fixed" && take(app.activate("go")).executions.size() == 1,
+              "A rejected view must leave the runtime unmounted");
+    }
+    check(has(Runtime::load_view("view V { Column { gap 1 } }", "names.kumihimo").diagnostics, "view_syntax", ""),
+          "Loading must report syntax errors before any name is bound");
+}
 } // namespace
 
 int main() {
     try {
         first_app_parity();
         diagnostics();
-        std::cout << ".kumihimo view parity, diagnostic and location checks passed\n";
+        runtime_names();
+        std::cout << ".kumihimo view parity, name binding, diagnostic and location checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

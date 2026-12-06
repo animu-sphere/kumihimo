@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/ui/view_source.hpp>
 #include <kumihimo/commands/execution.hpp>
 #include <kumihimo/input/focus.hpp>
 #include <kumihimo/input/pointer.hpp>
@@ -185,12 +186,17 @@ public:
     Runtime(const Runtime&) = delete;
     Runtime& operator=(const Runtime&) = delete;
 
-    // Named UI observations. Handles are weak and expire with the runtime.
+    // Named UI observations. Handles are weak and expire with the runtime. A loaded view reaches a state a control
+    // can bind and a string computed value by its name.
     template<class T> Signal<T> state(std::string name, T initial) {
-        return session_.state(std::move(name), std::move(initial));
+        auto state = session_.state(name, std::move(initial));
+        if constexpr (BindableState<T>) names_.state(std::move(name), state);
+        return state;
     }
     template<class Calculate> auto computed(std::string name, Calculate calculate) {
-        return session_.computed(std::move(name), std::move(calculate));
+        auto value = session_.computed(name, std::move(calculate));
+        if constexpr (std::is_same_v<decltype(value), Computed<std::string>>) names_.value(std::move(name), value);
+        return value;
     }
     // Checks every value a change stages for this state, whoever proposes it: a bound control's generated command,
     // a registered command or a host update. The check can normalize the value in place, such as clamping or
@@ -232,10 +238,19 @@ public:
     // does from then on, such as a Slider's range. A registered command or action with that ID rejects the
     // presentation with runtime_binding.
     Result<CommandHandle> command(Command);
+    // Parses a `.kumihimo` view, as LoadedView::parse does, for mount(const LoadedView&). The view's names are bound
+    // when it is mounted, so states and commands created after loading still resolve.
+    static Result<LoadedView> load_view(std::string_view source, std::string file) {
+        return LoadedView::parse(source, std::move(file));
+    }
     // Composes once, or composes again for every replacement so a C++ branch can change the structure.
     // Validates the commands and accepts the first presentation; mounting twice reports runtime_mounted.
     Result<RuntimeUpdate> mount(Element);
     Result<RuntimeUpdate> mount(std::function<Element()> compose);
+    // Composes a loaded view once and mounts it. A name the view does not bind itself resolves to this runtime's
+    // state or string computed value of that name, or to its registered command with that ID, checked with its type;
+    // composition problems are reported as LoadedView::compose reports them, and nothing is mounted.
+    Result<RuntimeUpdate> mount(const LoadedView&);
 
     // Logical focus input (FocusNext, FocusPrevious, Navigate, Activate, Cancel), pointer input (move, down,
     // up, cancel), a wheel Scroll, or key and text input against the accepted presentation. Every requested
@@ -409,6 +424,8 @@ private:
     double time_ = 0;
     Session session_;
     std::vector<Command> commands_;
+    // What a loaded view reaches by name: the bindable states, string computed values and registered commands.
+    ViewScope names_;
     detail::StateRuleMap rules_;
     std::optional<CommandRegistry> registry_;
     ValidationContext actions_;

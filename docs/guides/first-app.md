@@ -1,6 +1,6 @@
 # Your first app
 
-Start with the build and copy commands in [Getting Started](getting-started.md). Read the [complete first-app source](../../examples/first-app/main.cpp) in two parts: `Field`/`FirstApp` compose the UI; `main` creates a `ui::Runtime`, mounts the form with its Checkbox bound to state and drives it with scripted input. The public [form contract](../architecture/ui-model.md#implemented-c-form-authoring) and [runtime facade contract](../architecture/ui-model.md#implemented-c-runtime-facade) own exact API and lifetime rules.
+Start with the build and copy commands in [Getting Started](getting-started.md). Read the [complete first-app source](../../examples/first-app/main.cpp) in three parts: `Field`/`FirstApp` compose the UI; `run` creates a `ui::Runtime`, mounts the form with its Checkbox bound to state and drives it with scripted input, and `main` runs it on the C++ form and on the same view written in `.kumihimo`. The public [form contract](../architecture/ui-model.md#implemented-c-form-authoring) and [runtime facade contract](../architecture/ui-model.md#implemented-c-runtime-facade) own exact API and lifetime rules.
 
 ## Compose a form
 
@@ -46,14 +46,14 @@ The CPU capture adapter borrows a glyph cache; that cache borrows the host's `Sy
 
 ## Write the same view in `.kumihimo`
 
-[first-app.kumihimo](../../examples/first-app/first-app.kumihimo) writes `FirstApp` as a [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views). The host gives it the names it uses and mounts what it composes:
+[first-app.kumihimo](../../examples/first-app/first-app.kumihimo) writes `FirstApp` as a [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views). `main` runs its scripted session twice, first on the C++ composition and then on the view, and requires the same captures from both. Loading parses the view; mounting binds its names:
 
 ```cpp
-const auto scope = ui::ViewScope().state("enabled", enabled).value("summary", summary);
-take(app.mount(take(ui::load_view(source, "first-app.kumihimo", scope))));
+const auto view = take(ui::Runtime::load_view(source, "first-app.kumihimo"));
+take(app.mount(view));
 ```
 
-The view presents what the C++ composition presents, its Checkbox requests the same `state.enabled`, and a problem in the source is reported at its bytes in the file.
+The view's `bind(enabled)` and `summary` name the runtime's `enabled` state and `summary` computed value, so the host passes nothing else, and its Checkbox requests the same `state.enabled`. To point a name elsewhere, bind it on the view before mounting, such as `view.value("summary", other)` or `view.command("apply", handle)` for `on activate: apply`. A name that is missing or of the wrong type, and any other problem in the source, is reported at its bytes in the file, and nothing is mounted. CMake passes the view's path to `main.cpp` as `FIRST_APP_VIEW`.
 
 ## Grow the application
 
