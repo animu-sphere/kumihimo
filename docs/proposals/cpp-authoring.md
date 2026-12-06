@@ -151,18 +151,18 @@ Style objects/classes, theme variables and interaction styles lower into the [sh
 
 ## Proposed runtime facade
 
-The [implemented facade](../architecture/ui-model.md#implemented-c-runtime-facade) prepares, accepts and observes presentations, runs commands from focus, pointer, semantic and node-free requests, edits the focused text field from key and text input, captures Slider, SplitPane and Scrollbar drags, lets a command focus a control in its replacement, restyles for hover, press, focus and disabled state, replaces the sheet and theme with a change, paints at the host's time and composes a loaded JSON document that a change can replace. The facade alone should be enough to build settings screens, forms, lists, inspectors and dialogs:
+The [implemented facade](../architecture/ui-model.md#implemented-c-runtime-facade) prepares, accepts and observes presentations, runs commands from focus, pointer, semantic and node-free requests, edits the focused text field from key, text and IME input, captures Slider, SplitPane and Scrollbar drags, lets a command focus a control in its replacement, restyles for hover, press, focus and disabled state, replaces the sheet and theme with a change, paints at the host's time and composes a loaded JSON document that a change can replace. The facade alone should be enough to build settings screens, forms, lists, inspectors and dialogs:
 
 | Area | Direction |
 | --- | --- |
-| IME and text editing | One host path for composition, commit, cancel and candidate-position notification, under the [editing boundary](../architecture/input.md#proposed-editing-ime-and-clipboard-boundary) |
+| Text editing | Clipboard requests and pointer caret placement on the same path as the implemented IME routing, under the [editing boundary](../architecture/input.md#proposed-editing-ime-and-clipboard-boundary) |
 | Overlay and modal | Shared opening, closing, focus restoration, input blocking and semantic tree connection, under [overlays](overlays-and-portals.md) |
 | Scroll and SplitPane | Join the existing operation state with bindings without exposing more state than needed |
 | Component slots | Only where ordinary element arguments and functions fall short |
 | `.kumihimo` sources | Share the C++ facade's normalized UI and command model |
 | IDE and diagnostics | Report type errors, ID collisions and shader parameter mismatches at the use site |
 
-Still proposed, each when an application operation needs it: loading `.kumihimo` document views, binding a loaded document's names to state and commands, IME routing, replay recording and reload requests. The `.kumihimo` syntax and hot reload details are not decided here. Illustrative syntax:
+Still proposed, each when an application operation needs it: loading `.kumihimo` document views, binding a loaded document's names to state and commands, replay recording and reload requests. The `.kumihimo` syntax and hot reload details are not decided here. Illustrative syntax:
 
 ```cpp
 ui::Runtime runtime({.text = textService, .resources = resources});

@@ -150,6 +150,16 @@ struct RuntimeUpdate {
     bool consumed = false;
 };
 
+// One step of a platform IME session as the host normalizes it: start, a whole replacement preedit with its caret, the
+// result text to commit, or cancel. The host converts platform strings to UTF-8 and UTF-16 offsets to UTF-8 byte
+// offsets first, and delivers each result once: as a commit, never also as TextInput.
+struct ImeStep {
+    enum class Kind : std::uint8_t { start, update, commit, cancel };
+    Kind kind = Kind::start;
+    std::string text;      // An update's preedit or a commit's result.
+    std::size_t caret = 0; // An update's caret: a UTF-8 byte offset at a scalar boundary within its preedit.
+};
+
 // A scroll box as a scrollbar beside it presents it: the padding-box size its content scrolls in, and its
 // scroll geometry. Compose a Vertical or HorizontalScrollbar from viewport.height or viewport.width and
 // geometry.
@@ -248,6 +258,18 @@ public:
     // stays on the ordinary command path: the option's command closes the list. A list whose trigger takes no
     // input stays as the composition presents it.
     Result<RuntimeUpdate> dispatch(const InputEvent&, CommandSource);
+    // Routes one IME step to the text field it composes in, through the field's activate command with
+    // Change::edited() as key and text input do, so a bound field needs nothing more and the preedit presents
+    // through the field's value Text. Start opens a composition in the focused text field that takes input,
+    // cancelling an open one first, and reports runtime_ime_target without such a field. Update and commit address
+    // the field that started it and report runtime_ime_closed when no composition is open; cancel without one
+    // changes nothing. A rejected step, such as a preedit past the byte limit, is a failed execution, and a
+    // rejected commit also cancels, so the platform session ends with the field's committed text kept.
+    // Before any call returns, the runtime cancels an open composition whose text field it left unfocused, unable
+    // to take input or absent, by requesting the field's command without a control: focus moving away, a disabled
+    // field and a replacement without it all end the composition. While that command cannot run, such as when it
+    // is disabled, the preedit stays in the state and a later call cancels it.
+    Result<RuntimeUpdate> ime(ImeStep, CommandSource = CommandSource::keyboard);
     // Activates the control with this author ID through its semantic entry, as assistive technology would.
     Result<RuntimeUpdate> activate(std::string_view author_id, CommandSource = CommandSource::accessibility);
     // Requests a command by ID without a control, such as from a menu shortcut or an agent.
@@ -271,6 +293,14 @@ public:
     // The accepted semantic entry of the element with this author ID; fails if it has none.
     Result<SemanticNode> semantic(std::string_view author_id) const;
     std::optional<std::string> focused() const; // Author ID of the focused control, when it has one.
+    // Whether the focused control is a text field that takes input, so a host attaches its IME to it.
+    bool editing() const;
+    // Author ID of the text field holding the open composition; absent when none is open.
+    std::optional<std::string> composing() const;
+    // The logical caret rectangle in the composing text field, else the focused one, as its value Text presents
+    // it with any preedit, for the host to place the platform's composition and candidate windows; absent without
+    // such a field or when its value Text is not laid out.
+    std::optional<Rect> caret() const;
     // Author ID of the Slider, SplitPane or scrollbar whose drag holds a pointer, for example to keep a resize
     // cursor while the pointer leaves the handle; absent when no drag is in progress.
     std::optional<std::string> captured() const;
@@ -319,6 +349,15 @@ private:
     };
     Popped pop(const InputEvent&, CommandSource);
     Result<RuntimeUpdate> edit(const InputEvent&, CommandSource, RuntimeUpdate);
+    // Requests a text field's command with this operation applied to its presented state.
+    Result<RuntimeUpdate> edit(NodeHandle, const TextEditState&, decltype(TextEditRequest::operation), RuntimeUpdate,
+                               CommandSource);
+    Result<RuntimeUpdate> route(const InputEvent&, CommandSource);
+    // Cancels the open composition through its field's command, requested without a control.
+    Result<RuntimeUpdate> cancel(RuntimeUpdate, CommandSource);
+    // Cancels the open composition when the call that produced this result left its field unfocused, unable to
+    // take input or absent; keeps the composition when its command cannot run, to try again later.
+    Result<RuntimeUpdate> settle(Result<RuntimeUpdate>, CommandSource);
     Result<RuntimeUpdate> reveal(RuntimeUpdate);
     void accept(std::unique_ptr<View>);
     Result<RuntimeUpdate> unmounted() const;
@@ -364,6 +403,13 @@ private:
         PointerId pointer;
     };
     std::optional<SliderDrag> slider_;
+    // The text field holding an open composition: its author ID, the action its command answers and the state it
+    // last presented, which a cancel edits even after the field leaves the presentation.
+    struct Composing {
+        std::string id, action;
+        TextEditState state;
+    };
+    std::optional<Composing> composing_;
     CommandExecutor executor_;
     std::uint64_t generation_ = 0, sequence_ = 0;
 };

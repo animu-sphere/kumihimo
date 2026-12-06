@@ -1,5 +1,6 @@
 #include <kumihimo/ui/runtime.hpp>
 #include <kumihimo/input/scroll.hpp>
+#include <kumihimo/text/text_caret.hpp>
 #include <kumihimo/ui/tree.hpp>
 #include <algorithm>
 #include <charconv>
@@ -869,6 +870,10 @@ std::optional<Result<RuntimeUpdate>> Runtime::slide(const InputEvent& event, Com
 
 Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& event, CommandSource source) {
     if (!accepted_) return unmounted();
+    return settle(route(event, source), source);
+}
+
+Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource source) {
     // An open list takes a press anywhere, even on a scrollbar or SplitPane handle, before a capture can.
     auto popped = pop(event, source);
     if (popped.done) return std::move(*popped.done);
@@ -1000,13 +1005,104 @@ Result<RuntimeUpdate> Runtime::edit(const InputEvent& event, CommandSource sourc
     auto key = text_key(event, state->second);
     update.consumed = key.taken;
     if (!key.operation) return {std::move(update), {}};
+    return edit(*focused, state->second, std::move(*key.operation), std::move(update), source);
+}
+
+// A rejected edit fails the request before the command's work runs.
+Result<RuntimeUpdate> Runtime::edit(NodeHandle field, const TextEditState& state,
+                                    decltype(TextEditRequest::operation) operation, RuntimeUpdate update,
+                                    CommandSource source) {
     Change change;
-    auto edited = edit_text(state->second, {state->second.owner, state->second.revision, std::move(*key.operation)});
+    auto edited = edit_text(state, {state.owner, state.revision, std::move(operation)});
     if (edited)
         change.edited_ = std::move(*edited.value);
     else
         change.failure_ = std::move(edited.diagnostics.front());
-    return request(*focused, std::move(update), std::move(change), source);
+    return request(field, std::move(update), std::move(change), source);
+}
+
+Result<RuntimeUpdate> Runtime::ime(ImeStep step, CommandSource source) {
+    if (!accepted_) return unmounted();
+    RuntimeUpdate update;
+    if (step.kind == ImeStep::Kind::cancel) {
+        if (!composing_) return {std::move(update), {}};
+        return settle(cancel(std::move(update), source), source);
+    }
+    if (step.kind == ImeStep::Kind::start) {
+        // A restarted platform session replaces the open preedit.
+        if (composing_) {
+            auto cancelled = cancel(std::move(update), source);
+            if (!cancelled) return cancelled;
+            update = std::move(*cancelled.value);
+        }
+        const auto focused = accepted_->focused;
+        const auto& id = focused ? accepted_->tree->get(*focused)->id : std::nullopt;
+        const auto state = id ? accepted_->edits.find(*id) : accepted_->edits.end();
+        if (state == accepted_->edits.end() || !accepted_->enabled(*focused))
+            return fail<RuntimeUpdate>(
+                error("runtime_ime_target", "Focus a text field that takes input before starting a composition."));
+        auto action = request_semantic_action(accepted_->semantic(), *focused, "activate");
+        if (!action) return fail<RuntimeUpdate>(action);
+        composing_ = Composing{*id, action.value->action, state->second};
+        return settle(edit(*focused, state->second, TextCompositionStart{}, std::move(update), source), source);
+    }
+    if (!composing_)
+        return fail<RuntimeUpdate>(
+            error("runtime_ime_closed", "Start a composition before updating or committing its text."));
+    // settle() cancels a composition whose field lost focus, unless the field's command could not run.
+    const auto found = accepted_->tree->find(composing_->id);
+    if (!found || accepted_->focused != found)
+        return fail<RuntimeUpdate>(
+            error("runtime_ime_target", "The text field that started the composition no longer has focus."));
+    const auto field = *found;
+    const auto& state = composing_->state;
+    const auto id = state.composition->id;
+    const bool commit = step.kind == ImeStep::Kind::commit;
+    auto result = commit
+                      ? edit(field, state, TextCompositionCommit{id, std::move(step.text)}, std::move(update), source)
+                      : edit(field, state, TextCompositionUpdate{id, std::move(step.text), step.caret},
+                             std::move(update), source);
+    // A rejected commit still ends the platform session: drop the preedit and keep the committed text.
+    if (commit && result && composing_ &&
+        result.value->executions.back().outcome.status != CommandOutcomeStatus::success)
+        return settle(cancel(std::move(*result.value), source), source);
+    return settle(std::move(result), source);
+}
+
+Result<RuntimeUpdate> Runtime::cancel(RuntimeUpdate update, CommandSource source) {
+    const auto& state = composing_->state;
+    auto info = accepted_->commands.lookup_action(composing_->action);
+    if (!info) return fail<RuntimeUpdate>(info);
+    auto invocation = accepted_->commands.resolve(
+        {accepted_->commands.generation(), info.value->descriptor.id, {}, source, ++sequence_});
+    if (!invocation) return fail<RuntimeUpdate>(invocation);
+    Change change;
+    auto edited = edit_text(state, {state.owner, state.revision, TextCompositionCancel{state.composition->id}});
+    if (edited)
+        change.edited_ = std::move(*edited.value);
+    else
+        change.failure_ = std::move(edited.diagnostics.front());
+    composing_.reset();
+    return execute(std::move(invocation), std::move(update), std::move(change), false);
+}
+
+Result<RuntimeUpdate> Runtime::settle(Result<RuntimeUpdate> result, CommandSource source) {
+    if (!composing_ || !accepted_) return result;
+    const auto state = accepted_->edits.find(composing_->id);
+    if (state != accepted_->edits.end()) {
+        // The field no longer composes, such as after a commit, or is another field with the same ID.
+        if (state->second.owner != composing_->state.owner || !state->second.composition) {
+            composing_.reset();
+            return result;
+        }
+        composing_->state = state->second;
+        const auto field = accepted_->tree->find(composing_->id);
+        if (field && accepted_->focused == field && accepted_->enabled(*field)) return result;
+    }
+    // A failed call keeps its own diagnostics, and a cancel that cannot run keeps the call's update.
+    auto cancelled = cancel(result ? *result.value : RuntimeUpdate{}, source);
+    if (!result || !cancelled) return result;
+    return cancelled;
 }
 
 Result<RuntimeUpdate> Runtime::activate(std::string_view author_id, CommandSource source) {
@@ -1018,14 +1114,14 @@ Result<RuntimeUpdate> Runtime::activate(std::string_view author_id, CommandSourc
     if (!action) return fail<RuntimeUpdate>(action);
     auto invocation = accepted_->commands.resolve_action(current, *action.value, accepted_->commands.generation(), {},
                                                          source, ++sequence_);
-    return execute(std::move(invocation), {});
+    return settle(execute(std::move(invocation), {}), source);
 }
 
 Result<RuntimeUpdate> Runtime::invoke(std::string_view command, CommandArguments arguments, CommandSource source) {
     if (!accepted_) return unmounted();
     auto invocation = accepted_->commands.resolve(
         {accepted_->commands.generation(), std::string(command), std::move(arguments), source, ++sequence_});
-    return execute(std::move(invocation), {});
+    return settle(execute(std::move(invocation), {}), source);
 }
 
 Result<RuntimeUpdate> Runtime::update(const std::function<void(Change&)>& work) {
@@ -1034,7 +1130,7 @@ Result<RuntimeUpdate> Runtime::update(const std::function<void(Change&)>& work) 
     change.rules_ = &rules_;
     work(change);
     if (change.failure_) return fail<RuntimeUpdate>(*change.failure_);
-    return stage(change, viewport_, {}, false);
+    return settle(stage(change, viewport_, {}, false), CommandSource::agent);
 }
 
 Result<RuntimeUpdate> Runtime::resize(Size viewport) {
@@ -1043,7 +1139,7 @@ Result<RuntimeUpdate> Runtime::resize(Size viewport) {
     auto offsets = accepted_->reveal();
     if (!offsets) return fail<RuntimeUpdate>(offsets);
     Change change;
-    return stage(change, viewport, {}, offsets.value->empty());
+    return settle(stage(change, viewport, {}, offsets.value->empty()), CommandSource::agent);
 }
 
 Result<RuntimeUpdate> Runtime::advance(double time) {
@@ -1095,6 +1191,39 @@ std::optional<float> Runtime::split(std::string_view author_id) const {
 std::optional<std::string> Runtime::focused() const {
     if (!accepted_ || !accepted_->focused) return std::nullopt;
     return accepted_->inspection.elements[accepted_->focused->index].id;
+}
+
+bool Runtime::editing() const {
+    if (!accepted_ || !accepted_->focused) return false;
+    const auto& id = accepted_->tree->get(*accepted_->focused)->id;
+    return id && accepted_->edits.contains(*id) && accepted_->enabled(*accepted_->focused);
+}
+
+std::optional<std::string> Runtime::composing() const {
+    if (!composing_) return std::nullopt;
+    return composing_->id;
+}
+
+std::optional<Rect> Runtime::caret() const {
+    if (!accepted_) return std::nullopt;
+    std::optional<std::string> id;
+    if (composing_)
+        id = composing_->id;
+    else if (editing())
+        id = accepted_->tree->get(*accepted_->focused)->id;
+    const auto state = id ? accepted_->edits.find(*id) : accepted_->edits.end();
+    const auto value = id ? accepted_->tree->find(*id + "-value") : std::nullopt;
+    const auto* box = value ? accepted_->box(*value) : nullptr;
+    if (state == accepted_->edits.end() || !box || !box->visible) return std::nullopt;
+    auto shown = display_text_edit(state->second);
+    if (!shown) return std::nullopt;
+    const auto content = box->content_box();
+    auto carets = layout_text_carets(*options_.text, shown.value->text, accepted_->styles[value->index].text,
+                                     {content.size.width});
+    if (!carets) return std::nullopt;
+    auto caret = carets.value->caret(shown.value->caret);
+    caret.origin = {content.origin.x + caret.origin.x, content.origin.y + caret.origin.y};
+    return caret;
 }
 
 std::optional<std::string> Runtime::pressed(PointerId pointer) const {
