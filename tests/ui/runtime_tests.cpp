@@ -1285,6 +1285,109 @@ void command_handles() {
     const auto late = app.command(Command("app.late", "Late"));
     check(!late && has(late.diagnostics, "runtime_mounted", ""), "A late registration must return no handle");
 }
+// A state's rules check and normalize every value a change stages for it and run host work once it is accepted,
+// so a bound control validates its value and reaches application data without a hand-written command.
+void state_rules() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 240}, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto volume = app.state("volume", 50);
+    const auto name = app.state("name", take(make_text_edit_state(1, "Ada")));
+    const auto muted = app.state("muted", false);
+    const auto changes = app.state("changes", 0);
+    std::vector<std::string> log;
+    // Volume moves in tens, rounding up, and never past 80.
+    check(app.validate(volume,
+                       [](int& value, Change& change) {
+                           value = (value + 9) / 10 * 10;
+                           if (value > 80) change.fail("volume_limit", "Keep the volume at 80 or below.");
+                       })
+                  .empty() &&
+              app.on_accept(volume, [&](const int& value) { log.push_back("volume " + std::to_string(value)); })
+                  .empty() &&
+              app.on_accept(volume, [&](const int&) { log.push_back("again"); }).empty(),
+          "A runtime's own state must take rules");
+    // A name holds at most 8 bytes.
+    (void)app.validate(name, [](TextEditState& value, Change& change) {
+        if (value.text.size() > 8) change.fail("name_length", "Use at most 8 bytes.");
+    });
+    (void)app.on_accept(name, [&](const TextEditState& value) { log.push_back("name " + value.text); });
+    // A check can stage other states, and a set of its own state inside it stages without checking again.
+    (void)app.validate(muted, [&](bool& value, Change& change) {
+        change.set(changes, changes.read() + 1);
+        if (value) change.set(volume, 0);
+        change.set(muted, value);
+    });
+    (void)app.command(Command("app.reset", "Reset").run([&](Change& change) {
+        change.set(volume, 33);
+        change.on_accept([&] { log.push_back("reset"); });
+    }));
+    take(app.mount([&] {
+        return Column({Slider("Volume", bind(volume), {0, 100, 5}).id("volume"),
+                       authoring::TextInput("Name", bind(name)).id("name"), Checkbox("Muted", bind(muted)).id("muted")})
+            .id("form");
+    }));
+    const auto send = [&](auto data, CommandSource source = CommandSource::keyboard) {
+        return take(app.dispatch({at(), data}, source));
+    };
+    check(volume.read() == 50 && log.empty(), "Rules must not check the initial value");
+
+    // A bound Slider's request is normalized before it is staged, from every route.
+    check(take(app.activate("volume")).executions.size() == 1 && volume.read() == 60 &&
+              take(app.semantic("volume")).name == "Volume: 60" &&
+              log == std::vector<std::string>{"volume 60", "again"},
+          "A check must normalize a bound control's value, and accepted work must follow");
+    (void)send(FocusNext{});
+    check(app.focused() == "volume" && send(KeyDown{Key::left}).executions.size() == 1 && volume.read() == 60,
+          "A key's stop must be normalized as well");
+    log.clear();
+    const auto end = send(KeyDown{Key::end});
+    check(end.executions.size() == 1 && end.executions[0].outcome.status == CommandOutcomeStatus::error &&
+              end.executions[0].outcome.diagnostics[0].code == "volume_limit" && volume.read() == 60 && log.empty(),
+          "A rejected value must fail the execution, write nothing and run no accepted work");
+    const auto track = box(app, "volume-track");
+    const Point far{track.origin.x + track.size.width - 4, track.origin.y + track.size.height / 2};
+    check(send(PointerDown{{1}, far}, CommandSource::pointer).executions[0].outcome.status ==
+                  CommandOutcomeStatus::error &&
+              volume.read() == 60,
+          "A rejected drag must keep the accepted value");
+    (void)send(PointerCancel{{1}}, CommandSource::pointer);
+
+    // Registered commands and host updates are checked too, and accepted work runs after the change's own.
+    log.clear();
+    check(take(app.invoke("app.reset")).executions.size() == 1 && volume.read() == 40 &&
+              log == std::vector<std::string>{"reset", "volume 40", "again"},
+          "A command's value must be checked, and state work must run after the change's own work");
+    const auto refused = app.update([&](Change& change) { change.set(volume, 85); });
+    check(!refused && has(refused.diagnostics, "volume_limit", "") && volume.read() == 40,
+          "A host update must be checked");
+
+    // A text field's edit is checked; a rejected one keeps the field.
+    (void)send(FocusNext{});
+    log.clear();
+    check(app.focused() == "name" &&
+              send(kumihimo::TextInput{"Lovelace"}).executions[0].outcome.status == CommandOutcomeStatus::error &&
+              name.read().text == "Ada" && log.empty(),
+          "An edit past the limit must be rejected");
+    check(send(kumihimo::TextInput{"!"}).executions.size() == 1 && name.read().text == "Ada!" &&
+              log == std::vector<std::string>{"name Ada!"},
+          "An edit within the limit must be accepted");
+
+    // A check stages other states, whose own checks run, and its own state once.
+    log.clear();
+    check(take(app.activate("muted")).executions.size() == 1 && muted.read() && changes.read() == 1 &&
+              volume.read() == 0 && log == std::vector<std::string>{"volume 0", "again"},
+          "A check must stage other states through their own rules");
+
+    // Rules need the runtime's own state.
+    PlaceholderTextShaper other_text;
+    Runtime other({.viewport = viewport, .text = &other_text});
+    const auto foreign = other.state("volume", 0);
+    check(has(app.validate(foreign, [](int&, Change&) {}), "foreign_reactive_runtime", "/reactive") &&
+              has(app.on_accept(foreign, [](const int&) {}), "foreign_reactive_runtime", "/reactive"),
+          "Another runtime's state must be rejected");
+}
 int main() {
     try {
         commands_and_routes();
@@ -1305,9 +1408,11 @@ int main() {
         bindings();
         value_bindings();
         command_handles();
-        std::cout << "Runtime facade command, input, rejection, resize, scrolling, text editing, capture, focus, "
-                     "interaction style, appearance, click offset, frame time, document, binding and command handle "
-                     "checks passed\n";
+        state_rules();
+        std::cout
+            << "Runtime facade command, input, rejection, resize, scrolling, text editing, capture, focus, "
+               "interaction style, appearance, click offset, frame time, document, binding, command handle and state rule "
+               "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

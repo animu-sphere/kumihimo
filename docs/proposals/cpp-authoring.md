@@ -1,6 +1,6 @@
 # C++ authoring and widget composition
 
-> Partly implemented: the bounded form vocabulary, session state, lowering, [Element modifiers](../architecture/ui-model.md#implemented-c-form-authoring) and `bind()` for the states a Checkbox, Switch, text field, Slider, SplitPane or Dropdown presents are Implemented C++ form authoring, command handles for Buttons and scrollbars are part of the runtime facade, and the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) joins commands, interaction styles, sheet and theme replacement, host time, loaded JSON documents and the presentation stages for the [first app](../guides/first-app.md), the [Settings starter](../guides/settings-starter.md), the Settings fixture's interaction feedback and Appearance switching and the [Win32 Vulkan menu](../architecture/rendering.md#implemented-win32-vulkan-example-host). Each widget's scope is in the [support matrix](../reference/support-matrix.md#widgets-and-authoring). The remaining surface below is proposed, alongside the [`.kumihimo` source language](kumihimo-language.md) that lowers to the same model. Active scope is in [current work](../roadmap/current.md).
+> Partly implemented: the bounded form vocabulary, session state, lowering, [Element modifiers](../architecture/ui-model.md#implemented-c-form-authoring) and `bind()` for the states a Checkbox, Switch, text field, Slider, SplitPane or Dropdown presents are Implemented C++ form authoring, command handles for Buttons and scrollbars and state rules that validate a bound value and act on it once accepted are part of the runtime facade, and the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) joins commands, interaction styles, sheet and theme replacement, host time, loaded JSON documents and the presentation stages for the [first app](../guides/first-app.md), the [Settings starter](../guides/settings-starter.md), the Settings fixture's interaction feedback and Appearance switching and the [Win32 Vulkan menu](../architecture/rendering.md#implemented-win32-vulkan-example-host). Each widget's scope is in the [support matrix](../reference/support-matrix.md#widgets-and-authoring). The remaining surface below is proposed, alongside the [`.kumihimo` source language](kumihimo-language.md) that lowers to the same model. Active scope is in [current work](../roadmap/current.md).
 
 ## Direction
 
@@ -69,14 +69,13 @@ Accepted when equivalent props and modifiers produce equal normalized elements a
 
 ## Proposed typed binding
 
-[`bind(state)`](../architecture/ui-model.md#implemented-c-form-authoring) binds a Checkbox, Switch, text field, integer Slider, SplitPane or Dropdown to its state through [generated commands](../architecture/ui-model.md#implemented-c-runtime-facade), which toggle the state, set it to the runtime's edit, stop or size, or select a Dropdown option; the first app and the Settings starter use it. Still proposed, each when an application operation needs it:
+[`bind(state)`](../architecture/ui-model.md#implemented-c-form-authoring) binds a Checkbox, Switch, text field, integer Slider, SplitPane or Dropdown to its state through [generated commands](../architecture/ui-model.md#implemented-c-runtime-facade), which toggle the state, set it to the runtime's edit, stop or size, or select a Dropdown option; the first app and the Settings starter use it. [State rules](../architecture/ui-model.md#implemented-c-runtime-facade) validate and normalize a bound value and run host work once it is accepted, without a hand-written command. Still proposed, each when an application operation needs it:
 
 ```cpp
 Slider(bind(roughness), 0.0f, 1.0f);
 ```
 
 - A floating-point Slider, and bindings for other widgets such as ComboBox, Tabs and collections. Slider dragging stays distinct from committing, and TextField editing from committing; an uncommitted IME composition never becomes persistent state.
-- Normalization and validation of a bound value, and host side effects that run after acceptance, without falling back to a hand-written command.
 - Binding a loaded document's names to state, under the [runtime facade](#proposed-runtime-facade).
 
 Accepted when mouse, keyboard and semantic actions produce the same value updates, and rejection, continuous operation and IME commit are tested for each new binding.
