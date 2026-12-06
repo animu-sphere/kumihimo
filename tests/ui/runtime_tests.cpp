@@ -1640,6 +1640,131 @@ void combobox_binding() {
               lowered.comboboxes.contains("pick"),
           "Lowering must report the toggle, each option's selection and the routed ComboBox");
 }
+// IME steps compose in the focused text field through its command; leaving the field ends the composition.
+void ime_routing() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = viewport, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto name = app.state("name", take(make_text_edit_state(1, "Ada")));
+    const auto notes = app.state("notes", take(make_text_edit_state(2, "", TextLines::multiple)));
+    const auto shown = app.state("shown", true);
+    const auto notes_on = app.state("notes_on", true);
+    (void)app.command(Command("app.notes", "Notes").action("notes").enabled(notes_on).run([&](Change& change) {
+        if (const auto* edited = change.edited()) change.set(notes, *edited);
+    }));
+    take(app.mount([&] {
+        std::vector<Element> rows;
+        if (shown.read()) rows.push_back(authoring::TextInput("Name", bind(name)).id("name"));
+        rows.push_back(TextEditor("Notes", notes, "notes").id("notes"));
+        return Column(std::move(rows)).id("form");
+    }));
+    using Kind = ImeStep::Kind;
+    const auto ime = [&](Kind kind, std::string text = {}, std::size_t caret = 0) {
+        return app.ime({kind, std::move(text), caret});
+    };
+    const auto send = [&](auto data) { return take(app.dispatch({at(), data}, CommandSource::keyboard)); };
+    const auto value = [&](std::string_view id) { return take(app.semantic(id)).value.value_or(""); };
+    const auto coded = [](const std::vector<Diagnostic>& diagnostics, std::string_view code) {
+        return std::any_of(diagnostics.begin(), diagnostics.end(),
+                           [&](const Diagnostic& diagnostic) { return diagnostic.code == code; });
+    };
+    const auto failed = [&](const RuntimeUpdate& update, std::size_t index, std::string_view code) {
+        return update.executions.size() > index &&
+               update.executions[index].outcome.status == CommandOutcomeStatus::error &&
+               coded(update.executions[index].outcome.diagnostics, code);
+    };
+
+    // Without a focused text field nothing composes.
+    check(!app.editing() && !app.caret() && coded(ime(Kind::start).diagnostics, "runtime_ime_target") &&
+              coded(ime(Kind::update, "x").diagnostics, "runtime_ime_closed") &&
+              coded(ime(Kind::commit, "x").diagnostics, "runtime_ime_closed") &&
+              take(ime(Kind::cancel)).executions.empty(),
+          "IME steps without a focused field must change nothing");
+
+    // Start and update present the preedit through the bound field's command without committing it.
+    (void)send(FocusNext{});
+    const auto before = app.caret();
+    check(app.editing() && before && !app.composing(), "A focused field must report editing and its caret");
+    auto update = take(ime(Kind::start));
+    check(update.replaced && update.executions.size() == 1 && update.executions[0].invocation.command == "state.name" &&
+              update.executions[0].invocation.source == CommandSource::keyboard && app.composing() == "name" &&
+              name.read().composition && name.read().text == "Ada",
+          "Start must open a composition through the field's command");
+    const std::string nihon = "\xe3\x81\xab\xe3\x81\xbb\xe3\x82\x93"; // nihon
+    update = take(ime(Kind::update, nihon, 6));
+    check(update.executions.size() == 1 && name.read().text == "Ada" && name.read().composition->preedit == nihon &&
+              value("name") == "Ada" + nihon && app.caret()->origin.x > before->origin.x &&
+              app.caret()->origin.y == before->origin.y,
+          "Update must present the preedit and move the caret within it");
+    // Key and text input cannot edit committed text during the composition.
+    check(failed(send(kumihimo::TextInput{"x"}), 0, "composition_active") && name.read().text == "Ada",
+          "Text input must not edit during a composition");
+    const std::string japan = "\xe6\x97\xa5\xe6\x9c\xac"; // Nihon in kanji
+    update = take(ime(Kind::commit, japan));
+    check(update.executions.size() == 1 && name.read().text == "Ada" + japan && !name.read().composition &&
+              !app.composing() && value("name") == "Ada" + japan,
+          "Commit must replace the captured range with the result once");
+
+    // Cancel discards the preedit; a restarted session replaces an open one.
+    (void)take(ime(Kind::start));
+    (void)take(ime(Kind::update, nihon, 9));
+    update = take(ime(Kind::start));
+    check(update.executions.size() == 2 && name.read().composition && name.read().composition->preedit.empty(),
+          "A restarted session must cancel the open preedit first");
+    (void)take(ime(Kind::update, nihon, 9));
+    update = take(ime(Kind::cancel));
+    check(update.executions.size() == 1 && !name.read().composition && name.read().text == "Ada" + japan &&
+              !app.composing(),
+          "Cancel must keep the committed text");
+
+    // A rejected preedit keeps the composition; a rejected commit also cancels it.
+    (void)take(ime(Kind::start));
+    (void)take(ime(Kind::update, nihon, 9));
+    const std::string long_text(max_text_edit_bytes, 'x');
+    update = take(ime(Kind::update, long_text, 0));
+    check(failed(update, 0, "text_too_long") && name.read().composition->preedit == nihon && app.composing() == "name",
+          "A rejected preedit must keep the composition open");
+    update = take(ime(Kind::commit, long_text));
+    check(failed(update, 0, "text_too_long") && update.executions.size() == 2 &&
+              update.executions[1].outcome.status == CommandOutcomeStatus::success && !name.read().composition &&
+              name.read().text == "Ada" + japan && !app.composing(),
+          "A rejected commit must cancel the composition and keep the committed text");
+
+    // Moving focus away cancels the composition before the call returns.
+    (void)take(ime(Kind::start));
+    (void)take(ime(Kind::update, nihon, 9));
+    update = send(FocusNext{});
+    check(app.focused() == "notes" && !name.read().composition && !app.composing() && update.executions.size() == 1 &&
+              update.executions[0].invocation.command == "state.name" && value("name") == "Ada" + japan,
+          "A focus move must cancel the composition in the field it leaves");
+
+    // A field that leaves the presentation has its composition cancelled through its command.
+    (void)send(FocusPrevious{});
+    (void)take(ime(Kind::start));
+    (void)take(ime(Kind::update, nihon, 9));
+    update = take(app.update([&](Change& change) { change.set(shown, false); }));
+    check(!app.composing() && !name.read().composition && name.read().text == "Ada" + japan &&
+              update.executions.size() == 1 && update.executions[0].invocation.command == "state.name",
+          "A field leaving the presentation must have its composition cancelled");
+    (void)take(app.update([&](Change& change) { change.set(shown, true); }));
+
+    // While a disabled command cannot cancel, the preedit stays; the next call after it is enabled cancels it.
+    (void)take(app.update([&](Change& change) { change.focus("notes"); }));
+    (void)take(ime(Kind::start));
+    (void)take(ime(Kind::update, "ab", 1));
+    check(notes.read().composition && value("notes") == "ab" && app.caret(), "The editor must compose");
+    update = take(app.update([&](Change& change) { change.set(notes_on, false); }));
+    check(app.composing() == "notes" && notes.read().composition && update.executions.empty() &&
+              app.focused() != "notes",
+          "A composition whose command is disabled must stay until it can be cancelled");
+    check(coded(ime(Kind::cancel).diagnostics, "disabled_command") && app.composing() == "notes",
+          "Cancelling through a disabled command must report it");
+    update = take(app.update([&](Change& change) { change.set(notes_on, true); }));
+    check(!app.composing() && !notes.read().composition && notes.read().text.empty() && update.executions.size() == 1 &&
+              update.executions[0].invocation.command == "app.notes",
+          "Enabling the command must let the runtime cancel the composition");
+}
 int main() {
     try {
         commands_and_routes();
@@ -1664,9 +1789,10 @@ int main() {
         decimal_and_tab_bindings();
         combobox_popups();
         combobox_binding();
+        ime_routing();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, capture, focus, "
-               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding and ComboBox popup and binding "
+               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding and IME routing "
                "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

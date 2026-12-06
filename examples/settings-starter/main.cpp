@@ -356,7 +356,19 @@ int main(int argc, char** argv) {
                 if (!target || !revealed(geometry(*target))) return {};
                 return geometry(*target).border_box;
             };
-            window.editing = [&] { return app.focused() == "username"; };
+            // The runtime routes IME sessions to the focused text field and places the candidate window at its caret.
+            window.editing = [&] { return app.editing(); };
+            window.composition = [&](settings_native::Window::ImeEvent event) {
+                using Kind = settings_native::Window::ImeKind;
+                using Step = ui::ImeStep::Kind;
+                const auto step = event.kind == Kind::start    ? Step::start
+                                  : event.kind == Kind::update ? Step::update
+                                  : event.kind == Kind::commit ? Step::commit
+                                                               : Step::cancel;
+                take(app.ime({step, std::move(event.text), event.caret}));
+                settle();
+            };
+            window.caret = [&] { return app.caret(); };
             window.resized = [&](Size available) {
                 take(app.resize(available));
                 settle();
@@ -405,8 +417,63 @@ int main(int argc, char** argv) {
                 require(username.read() == before_click && window.editing(),
                         "A TextInput click or Enter changed the username");
                 for (const wchar_t unit : std::wstring_view(L" 本\U0001f600")) native_window.message(WM_CHAR, unit);
+                require(username.read().text == "Ada 本😀", "Native UTF-16 text mapping differs");
+                // Injected IME session: the window reads strings from these services instead of an IME.
+                std::wstring preedit, result;
+                LONG cursor = 0;
+                std::vector<DWORD> notifications;
+                native_window.ime_string = [&](DWORD kind) -> std::optional<std::wstring> {
+                    return kind == GCS_RESULTSTR ? result : preedit;
+                };
+                native_window.ime_cursor = [&] { return cursor; };
+                native_window.ime_notify = [&](DWORD action) { notifications.push_back(action); };
+                auto compose = [&](std::wstring text, LONG at) {
+                    preedit = std::move(text);
+                    cursor = at;
+                    native_window.message(WM_IME_COMPOSITION, 0, GCS_COMPSTR | GCS_CURSORPOS);
+                };
+                require(native_window.ime_attached(), "The focused username did not attach the IME");
+                native_window.message(WM_IME_STARTCOMPOSITION);
+                compose(L"にほん", 3);
+                require(app.composing() == "username" && username.read().text == "Ada 本😀" &&
+                            username.read().composition->preedit == "にほん" &&
+                            take(app.semantic("username")).value == "Ada 本😀にほん",
+                        "Native composition did not present its preedit through the runtime");
+                const auto placed = native_window.physical(app.caret()->origin);
+                require(native_window.ime_area && native_window.ime_area->left == placed.x &&
+                            native_window.ime_area->top == placed.y,
+                        "Native candidate placement did not follow the preedit caret");
+                result = L"日本";
+                native_window.message(WM_IME_COMPOSITION, 0, GCS_RESULTSTR);
+                native_window.message(WM_IME_ENDCOMPOSITION);
+                require(!app.composing() && username.read().text == "Ada 本😀日本" && !username.read().composition,
+                        "Native result did not commit once");
+                native_window.message(WM_IME_STARTCOMPOSITION);
+                compose(L"か", 1);
+                native_window.message(WM_IME_ENDCOMPOSITION);
+                require(!app.composing() && username.read().text == "Ada 本😀日本",
+                        "Ending without a result kept the preedit");
+                // A press on a category moves focus, and the runtime cancels the preedit the IME did not complete.
+                native_window.message(WM_IME_STARTCOMPOSITION);
+                compose(L"か", 1);
+                // The first category a press reaches in the scrolled sidebar.
+                const auto category = std::find_if(sections.begin(), sections.end(), [&](const std::string& id) {
+                    return app.press_target(center(geometry("section-" + id).border_box)) == "section-" + id;
+                });
+                require(category != sections.end(), "No category takes a press");
+                click(("section-" + *category).c_str());
+                require(notifications.back() == CPS_CANCEL && !app.composing() && !username.read().composition &&
+                            username.read().text == "Ada 本😀日本" && !window.editing() &&
+                            !native_window.ime_attached(),
+                        "Moving focus did not cancel the composition and detach the IME");
+                seek("section-account");
+                key(VK_RETURN);
+                seek("username");
+                require(native_window.ime_attached(), "Returning to the username did not reattach the IME");
+                native_window.ime_string = {};
+                native_window.ime_cursor = {};
+                native_window.ime_notify = {};
                 const auto edited = username.read();
-                require(edited.text == "Ada 本😀", "Native UTF-16 text mapping differs");
                 seek("section-feature");
                 key(VK_RETURN);
                 seek("toggle");
@@ -543,7 +610,7 @@ int main(int argc, char** argv) {
                 require(draft() == saved_draft, "Focus loss retained an incomplete surrogate pair");
                 require(native_window.presentations > 10, "Native updates were not presented");
                 std::cout
-                    << "Native Settings smoke passed: window, text, focus, scroll, Dropdown, Slider, SplitPane, Apply/Cancel and capture loss; "
+                    << "Native Settings smoke passed: window, text, IME, focus, scroll, Dropdown, Slider, SplitPane, Apply/Cancel and capture loss; "
                     << native_window.presentations << " presentations\n";
             };
             if (std::string_view(argv[1]) == "--native-smoke") return window.run(smoke);
