@@ -1,6 +1,7 @@
 #include <kumihimo/ui/authoring.hpp>
 #include <kumihimo/ui/property_reflection.hpp>
 #include <kumihimo/ui/property_metadata.hpp>
+#include <kumihimo/ui/runtime.hpp>
 #include <kumihimo/commands/execution.hpp>
 #include <kumihimo/commands/palette.hpp>
 #include <kumihimo/input/collection_drag.hpp>
@@ -1827,7 +1828,8 @@ ui::Element Form(const State& state, Size viewport, const CommandSnapshot& snaps
                                                      .text = {.size = 14.f},
                                                      .color = Color{.16f, .22f, .34f, 1}}});
 }
-using Offsets = std::map<std::string, Point, std::less<>>;
+// The runtime's accepted presentation as the Inspector observes and paints it: the runtime's tree, styles, layout,
+// inspection and commands, with the host's text editing paint over them. Valid until the next runtime call.
 struct View {
     struct MotionFrame {
         std::vector<ResolvedStyle> styles;
@@ -1835,19 +1837,19 @@ struct View {
         InspectionSnapshot inspection;
     };
     CommandSnapshot commands;
-    std::unique_ptr<UiTree> tree;
+    const UiTree* tree = nullptr;
     std::vector<ResolvedStyle> styles;
     LayoutResult layout;
     InspectionSnapshot inspection;
     UiDrawList paint;
     std::vector<TextEditingPaint> editing; // Painted with `paint`; presentation repaints it with eased styles.
-    StyleSheet sheet;
-    std::vector<StyleDeclarations> overrides;
+    std::optional<NodeHandle> focused;
     std::optional<MotionFrame> motion;
     const LayoutResult& presented_layout() const { return motion ? motion->layout : layout; }
     const InspectionSnapshot& presented_inspection() const { return motion ? motion->inspection : inspection; }
-    HitTestInput hit() const { return {tree.get(), motion ? motion->styles : styles, &presented_layout()}; }
-    SemanticInput semantic() const { return {tree.get(), motion ? motion->styles : styles, &presented_layout()}; }
+    // Hit testing and semantics follow the presented frame, eased geometry included.
+    HitTestInput hit() const { return {tree, motion ? motion->styles : styles, &presented_layout()}; }
+    SemanticInput semantic() const { return {tree, motion ? motion->styles : styles, &presented_layout(), focused}; }
     const LayoutBox& box(std::string_view id) const {
         const auto node = tree->find(id);
         const auto& boxes = presented_layout().boxes;
@@ -1910,30 +1912,6 @@ std::vector<TextEditingPaint> editing_paint(const View& view, const LayoutResult
     }
     return {};
 }
-struct Visuals {
-    std::vector<ResolvedStyle> styles;
-    InspectionSnapshot inspection;
-    UiDrawList paint;
-    std::vector<TextEditingPaint> editing;
-};
-Result<Visuals> prepare_visuals(const View& view, const InteractionState& state, const State& shown, TextShaper& text) {
-    auto styles = resolve_styles({view.tree.get(), &view.sheet, state, view.overrides});
-    if (!styles) return {std::nullopt, std::move(styles.diagnostics)};
-    auto editing = editing_paint(view, view.layout, *styles.value, shown, state.focused, text);
-    auto paint = build_paint_list({view.tree.get(), *styles.value, &view.layout, &text, 0, editing});
-    if (!paint) return {std::nullopt, std::move(paint.diagnostics)};
-    auto inspection = capture_inspection({view.tree.get(), *styles.value, &view.layout, nullptr, state.focused});
-    if (!inspection) return {std::nullopt, std::move(inspection.diagnostics)};
-    return {
-        Visuals{std::move(*styles.value), std::move(*inspection.value), std::move(*paint.value), std::move(editing)},
-        {}};
-}
-void accept_visuals(View& view, Visuals visuals) {
-    view.styles = std::move(visuals.styles);
-    view.inspection = std::move(visuals.inspection);
-    view.paint = std::move(visuals.paint);
-    view.editing = std::move(visuals.editing);
-}
 struct TextService final : TextShaper {
     inspector_text::CellTextShaper delegate;
     bool reject = false;
@@ -1948,56 +1926,8 @@ struct TextService final : TextShaper {
         return delegate.shape(text, style, constraints);
     }
 };
-std::optional<TextEditRequest> text_edit_request(const InputEvent& event, const TextEditState& state) {
-    const auto request = [&state](decltype(TextEditRequest::operation) operation) {
-        return TextEditRequest{state.owner, state.revision, std::move(operation)};
-    };
-    if (const auto* committed = std::get_if<kumihimo::TextInput>(&event.data))
-        return request(TextEditInsert{committed->text});
-    const auto* key = std::get_if<KeyDown>(&event.data);
-    if (!key) return std::nullopt;
-    if (key->key == Key::a && key->modifiers == Modifiers{.control = true} && !key->repeat)
-        return request(TextEditSelection{0, state.text.size()});
-    if (key->modifiers.alt || key->modifiers.super) return std::nullopt;
-    if (key->modifiers.control) {
-        // Control moves and erases by word; Shift extends a word move.
-        switch (key->key) {
-            case Key::left:
-                return request(TextEditMove{TextMove::word_left, key->modifiers.shift});
-            case Key::right:
-                return request(TextEditMove{TextMove::word_right, key->modifiers.shift});
-            case Key::backspace:
-                return request(TextEditErase{TextErase::word_backward});
-            case Key::delete_key:
-                return request(TextEditErase{TextErase::word_forward});
-            default:
-                return std::nullopt;
-        }
-    }
-
-    switch (key->key) {
-        case Key::left:
-            return request(TextEditMove{TextMove::left, key->modifiers.shift});
-        case Key::right:
-            return request(TextEditMove{TextMove::right, key->modifiers.shift});
-        case Key::home:
-            return request(TextEditMove{TextMove::home, key->modifiers.shift});
-        case Key::end:
-            return request(TextEditMove{TextMove::end, key->modifiers.shift});
-        case Key::backspace:
-            return request(TextEditErase{TextErase::backward});
-        case Key::delete_key:
-            return request(TextEditErase{TextErase::forward});
-        default:
-            return std::nullopt;
-    }
-}
-// One host-normalized IME step for the focused name editor; UTF-8 bytes only.
-struct ImeStep {
-    enum class Kind : std::uint8_t { start, update, commit, cancel } kind = Kind::start;
-    std::string text;      // Update preedit or commit result.
-    std::size_t caret = 0; // Byte offset within an update's preedit.
-};
+// One host-normalized IME step for the focused text editor; UTF-8 bytes only.
+using ImeStep = ui::ImeStep;
 // Host requests for one numeric field, each executed through that field's own command.
 struct NumberApply {};  // Enter: parse the draft and accept it.
 struct NumberRevert {}; // Escape: restore the canonical accepted text.
@@ -2038,35 +1968,122 @@ std::vector<Diagnostic> apply_number(Item& item, std::size_t field, const Number
     return {};
 }
 // What an accepted Reset or Display color drop changed, by the items' display names.
-std::string result_message(const State& state, const CommandInvocationRecord& invocation) {
+std::string result_message(const State& state, std::string_view command, const CommandArguments& arguments) {
     const auto name = [&](std::string_view id) {
         const auto found =
             std::find_if(state.items.begin(), state.items.end(), [&](const Item& item) { return item.id == id; });
         return found == state.items.end() ? std::string(id) : found->name.text;
     };
-    if (invocation.command == "item.color") {
-        const auto& arguments = invocation.arguments;
+    if (command == "item.color")
         return "Copied " + name(std::get<CommandObjectId>(arguments.at("from")).value) + "'s Display color to " +
                name(std::get<CommandObjectId>(arguments.at("item")).value) + ".";
-    }
     const auto count = state.selection.keys.size();
     if (count <= 1) return "Reset " + name(state.selected) + "'s properties.";
     return "Reset " + std::to_string(count) + " items' properties.";
 }
-class App final : public CommandHost {
+// The descriptors of the Inspector's commands: one per action of the context, named by command_texts, then the
+// node-free typed commands.
+std::vector<CommandDescriptor> command_descriptors(const ValidationContext& context) {
+    std::vector<CommandDescriptor> descriptors;
+    for (const auto& action : context.actions) {
+        CommandDescriptor descriptor{action, action};
+        if (const auto text = command_texts.find(action); text != command_texts.end())
+            descriptor = {action, text->second.label, text->second.description, text->second.category};
+        descriptors.push_back(std::move(descriptor));
+    }
+    // Node-free typed drop command: move a Scene child before or after another Hierarchy row.
+    descriptors.push_back(
+        {.id = "item.move",
+         .label = "Move item",
+         .parameters = {
+             {.name = "item", .type = CommandParameterType::object_id},
+             {.name = "target", .type = CommandParameterType::object_id},
+             {.name = "placement", .type = CommandParameterType::enumeration, .choices = {"before", "after"}}}});
+    // Node-free typed drop command: copy one item's Display color onto another.
+    descriptors.push_back({.id = "item.color",
+                           .label = "Copy display color",
+                           .parameters = {{.name = "item", .type = CommandParameterType::object_id},
+                                          {.name = "from", .type = CommandParameterType::object_id}}});
+    // Node-free typed command: set an item's texture path, as the file chooser's answer does.
+    descriptors.push_back({.id = "item.texture.choose",
+                           .label = "Set texture file",
+                           .description = "Set an item's texture path, as the file chooser does.",
+                           .category = "Texture",
+                           .parameters = {{.name = "item", .type = CommandParameterType::object_id},
+                                          {.name = "path", .type = CommandParameterType::string}}});
+    // Node-free typed drop command: move a panel onto a stack's tabs or beside it, as a tab drop does.
+    std::vector<std::string> panel_keys;
+    for (const auto& [key, title] : panel_titles) panel_keys.push_back(key);
+    descriptors.push_back(
+        {.id = "dock.move",
+         .label = "Move panel",
+         .description = "Move a panel into another panel group, or beside a group on one side.",
+         .category = "View",
+         .parameters = {{.name = "panel", .type = CommandParameterType::enumeration, .choices = panel_keys},
+                        {.name = "target", .type = CommandParameterType::string},
+                        {.name = "placement", .type = CommandParameterType::enumeration, .choices = dock_placements}}});
+    // Node-free: open the command palette, as Ctrl+Shift+P or F1 does.
+    const auto& open = command_texts.at("palette.open");
+    descriptors.push_back({"palette.open", open.label, open.description, open.category});
+    return descriptors;
+}
+// The Inspector's text editor whose author ID this is, if any.
+std::optional<TextField> text_editor(std::string_view id) {
+    for (const auto field : all_text_fields)
+        if (id == info(field).id) return field;
+    return std::nullopt;
+}
+// Whether the filtered Hierarchy shows this item's row.
+bool row_shown(const State& state, std::string_view key) {
+    std::function<bool(const std::vector<ui::TreeItem>&)> find = [&](const auto& level) {
+        for (const auto& item : level) {
+            if (item.key == key) return true;
+            if (item.expanded && find(item.children)) return true;
+        }
+        return false;
+    };
+    return find(hierarchy_items(state));
+}
+// The outcome a runtime call reports for the last command it ran, or why it could not run one.
+CommandOutcome outcome_of(const Result<ui::RuntimeUpdate>& result) {
+    if (!result) return {CommandOutcomeStatus::error, {}, result.diagnostics};
+    if (result.value->executions.empty()) return {};
+    return result.value->executions.back().outcome;
+}
+// Every problem a runtime call reports: why it failed, its failed commands and its host services.
+std::vector<Diagnostic> problems(const Result<ui::RuntimeUpdate>& result) {
+    if (!result) return result.diagnostics;
+    std::vector<Diagnostic> found = result.value->diagnostics;
+    for (const auto& execution : result.value->executions)
+        for (const auto& diagnostic : execution.outcome.diagnostics) found.push_back(diagnostic);
+    return found;
+}
+// The Inspector application on the runtime facade. The runtime composes Form from the presented state, runs the
+// Inspector's commands and routes the input it handles: focus and pointer routing, text editing with the clipboard
+// and IME, the Purpose ComboBox, the amount Slider, the dock splitters, wheel scrolling and caret placement. Input
+// it does not route yet goes to the Inspector's own dispatchers first, which observe the accepted presentation and
+// answer through runtime updates, commands and focus requests: the command palette Modal, the menu bar and item
+// menus, the Material SearchableComboBox, the Display ColorPicker, numeric scrubbing and the Hierarchy, color and
+// panel tab drags.
+class App final {
 public:
+    // The accepted state, which host work changes before it presents it with refresh(); every command starts its
+    // candidate from it, and it takes each state the runtime accepts.
     State state;
     ValidationContext context = action_context(state);
 
 private:
-    CommandRegistry registry = command_registry(context);
+    // The palette's own snapshot of the commands, which it searches with the candidate's command states.
+    CommandRegistry registry = take(CommandRegistry::create(command_descriptors(context), [this] {
+        CommandBindings bindings;
+        for (const auto& action : context.actions) bindings.emplace(action, action);
+        return bindings;
+    }()));
     CommandStates eligibility = command_states(context);
 
 public:
     // The menu bar and the status bar add their heights to a 960x360 workspace.
     Size viewport = default_viewport;
-    View view{take(CommandSnapshot::publish(registry, 1, CommandMode::production, eligibility))};
-    FocusDispatcher focus;
     TextService text;
     std::uint64_t executions = 0;
     // Synchronous host services, called after dispatch and outside core traversal.
@@ -2088,6 +2105,446 @@ public:
         CommandSource source = CommandSource::pointer;
     };
     std::optional<Browse> browse;
+    std::vector<Diagnostic> edit_diagnostics;
+    // Host feedback must not depend on successfully laying out the rejected edit.
+    std::string feedback;
+    // Optional host resource preparation, before the runtime accepts a presentation's paint.
+    std::function<std::vector<Diagnostic>(const UiDrawList&)> prepare_paint;
+    // Host-clock presentation of the fields named by each accepted style.
+    StyleTransitions transitions;
+    PresenceTransitions presence;
+
+private:
+    StyleSheet sheet = appearance(state); // The first presentation's; later states bring their own.
+    ui::Runtime runtime{{.viewport = viewport,
+                         .text = &text,
+                         .sheet = &sheet,
+                         .clipboard = {[this]() -> Result<std::string> {
+                                           if (!clipboard_read)
+                                               return {std::nullopt,
+                                                       {{"clipboard_unavailable", Severity::error, "/clipboard",
+                                                         "No clipboard read service is connected."}}};
+                                           return clipboard_read();
+                                       },
+                                       [this](std::string_view text) -> std::vector<Diagnostic> {
+                                           if (!clipboard_write)
+                                               return {{"clipboard_unavailable", Severity::error, "/clipboard",
+                                                        "No clipboard write service is connected."}};
+                                           return clipboard_write(text);
+                                       }},
+                         .marks = [this](const UiTree& tree, InteractionState& marks) { mark(tree, marks); },
+                         .prepare = [this](const UiDrawList& paint) -> std::vector<Diagnostic> {
+                             return prepare_paint ? prepare_paint(paint) : std::vector<Diagnostic>{};
+                         }}};
+    // The state the runtime presents: the accepted state, or a change's candidate while it is prepared.
+    Signal<std::shared_ptr<const State>> shown = runtime.state("inspector", std::make_shared<const State>(state));
+
+public:
+    View view{take(CommandSnapshot::publish(registry, 1, CommandMode::production, eligibility))};
+
+    explicit App(std::size_t extra_items = default_extra_items) : state(initial_state(extra_items)) {
+        present_material(state);
+        sheet = appearance(state);
+        (void)shown.write(std::make_shared<const State>(state));
+        // Every state the runtime presents keeps the Material field and texture status consistent and brings its
+        // own style sheet; the accepted one becomes the host's.
+        (void)runtime.validate(shown, [this](std::shared_ptr<const State>& value, ui::Change& change) {
+            auto next = *value;
+            present_material(next);
+            present_texture(next);
+            change.sheet(appearance(next));
+            // The palette keeps its active row in view, and the Material list its active option.
+            if (next.palette)
+                if (const auto active = palette_view(next, palette_commands_of(next)).active)
+                    change.reveal("palette-list-item-" + *active);
+            if (next.material_active) change.reveal("material-option-" + *next.material_active);
+            value = std::make_shared<const State>(std::move(next));
+        });
+        (void)runtime.on_accept(shown, [this](const std::shared_ptr<const State>& value) { state = *value; });
+        register_commands();
+        (void)runtime.objects(runtime.computed("item_ids", [this] { return item_ids(*shown.read()); }));
+        (void)take(runtime.mount([this] {
+            const auto current = shown.read();
+            return Form(*current, viewport, palette_commands_of(*current));
+        }));
+        sync();
+        settle();
+    }
+    App(const App&) = delete;
+    App& operator=(const App&) = delete;
+
+private:
+    // The palette's command snapshot for a state: every command with that state's eligibility.
+    CommandSnapshot palette_commands_of(const State& shown) const {
+        return take(CommandSnapshot::publish(registry, 1, CommandMode::production, view_states(eligibility, shown),
+                                             item_ids(shown)));
+    }
+    // Registers every Inspector command with the runtime, each running execute(); those whose state can change
+    // read their eligibility and disabled reason from the presented state.
+    void register_commands() {
+        const auto states =
+            runtime.computed("command_states", [this] { return view_states(eligibility, *shown.read()); });
+        std::size_t index = 0;
+        for (auto descriptor : command_descriptors(context)) {
+            const auto id = descriptor.id;
+            ui::Command command(id, descriptor.label);
+            command.description(descriptor.description).category(descriptor.category);
+            for (auto& parameter : descriptor.parameters) command.parameter(std::move(parameter));
+            if (varies(id)) {
+                const auto suffix = std::to_string(index++);
+                // A command the states leave out is enabled.
+                command.enabled(runtime.computed("enabled_" + suffix, [states, id] {
+                    const auto current = states.read();
+                    const auto found = current.find(id);
+                    return found == current.end() || found->second.enabled;
+                }));
+                command.reason(runtime.computed("reason_" + suffix, [states, id] {
+                    const auto current = states.read();
+                    const auto found = current.find(id);
+                    return found == current.end() ? std::string() : found->second.disabled_reason;
+                }));
+            }
+            command.run([this, id](ui::Change& change) { execute(id, change); });
+            (void)take(runtime.command(std::move(command)));
+        }
+    }
+    // Whether view_states can disable the command.
+    static bool varies(std::string_view id) {
+        return id == "edit.undo" || id == "edit.redo" || id == "item.move" || id == "hierarchy.clear_search" ||
+               id == "palette.open" || id == "dock.reset" || id == "table.done" || id.starts_with("table.edit.") ||
+               id.starts_with("table.enabled.") || id.starts_with("check.") || id.starts_with("notice.dismiss.");
+    }
+
+    // One Inspector command: the candidate starts from the accepted state, takes the command's edit and
+    // becomes the presented state when the runtime accepts its presentation.
+    void execute(const std::string& command, ui::Change& change) {
+        const auto fail = [&](std::string code, std::string path, std::string message) {
+            (void)path;
+            change.fail(std::move(code), std::move(message));
+        };
+        // A text field or numeric input activated without an edit, a resize, a color or an amount changes nothing.
+        if (const auto field = text_command(command); field && !change.edited() && !edit) return;
+        if (number_command(command) && !change.edited() && !number_request) return;
+        if (command == "dock.resize" && !change.size()) return;
+        if ((command == "color.area" || command == "color.hue") && !picked_color) return;
+        State candidate = state;
+        const auto& arguments = change.arguments();
+        if (command.starts_with("select.")) {
+            // The gesture comes from the input that requested it; semantic activation and replay replace.
+            const auto key = command.substr(7);
+            const auto order = ui::selectable_keys(hierarchy_items(candidate));
+            const auto next =
+                select_items(order, candidate.selection, key, selection_request.value_or(SelectionGesture::replace))
+                    .value_or(CollectionSelection{{key}, key});
+            // The Inspector always shows an item, so toggling off the last selected row keeps it.
+            if (!next.keys.empty()) {
+                const auto has = [&](const std::string& id) {
+                    return std::find(next.keys.begin(), next.keys.end(), id) != next.keys.end();
+                };
+                candidate.selection = next;
+                if (has(key))
+                    candidate.selected = key;
+                else if (!has(candidate.selected))
+                    candidate.selected = next.keys.front();
+            }
+        } else if (command == "hierarchy.select_all")
+            candidate.selection = select_all(ui::selectable_keys(hierarchy_items(candidate)), candidate.selection);
+        else if (command == "selection.show") {
+        } else if (command == "scene.toggle")
+            candidate.expanded = !candidate.expanded;
+        else if (const auto edited = text_command(command)) {
+            auto& field = text_field(candidate, *edited);
+            TextEditState next;
+            if (const auto* typed = change.edited())
+                next = *typed;
+            else {
+                auto requested = edit_text(field, *edit);
+                if (!requested)
+                    return fail(requested.diagnostics.front().code, requested.diagnostics.front().path,
+                                requested.diagnostics.front().message);
+                next = std::move(*requested.value);
+            }
+            const bool changed = field.text != next.text;
+            field = std::move(next);
+            // Starting a search reveals Scene's matching children.
+            if (*edited == TextField::search && !searching(state) && searching(candidate)) candidate.expanded = true;
+            // A changed palette query highlights its first enabled match again.
+            if (*edited == TextField::palette && changed) candidate.palette_active.reset();
+            // Typing a Material query opens its list at the first match; any other popup closes.
+            if (*edited == TextField::material && changed) {
+                candidate.menu = OpenMenu::material;
+                candidate.material_active.reset();
+            }
+        } else if (command.starts_with("table.edit.")) {
+            candidate.selected = command.substr(std::string_view("table.edit.").size());
+            candidate.selection = {{candidate.selected}, candidate.selected};
+            candidate.editing_table_name = true;
+        } else if (command == "table.done") {
+            candidate.editing_table_name = false;
+        } else if (command.starts_with("table.enabled.")) {
+            const auto key = std::string_view(command).substr(std::string_view("table.enabled.").size());
+            const auto item = std::find_if(candidate.items.begin(), candidate.items.end(),
+                                           [&](const Item& item) { return item.id == key; });
+            require(item != candidate.items.end(), "The enabled cell must name an item");
+            item->enabled = !item->enabled;
+        } else if (command == "item.enabled") {
+            // Every selected item takes the opposite of the shown item's value.
+            const bool enabled = !candidate.item().enabled;
+            for (auto* item : candidate.chosen()) item->enabled = enabled;
+        } else if (command.starts_with("visibility."))
+            candidate.item().visibility = command.substr(11);
+        else if (command.starts_with("section."))
+            candidate.section = command.substr(8);
+        else if (command.starts_with("help.")) {
+            const auto topic = command.substr(5);
+            if (!candidate.help_open.erase(topic)) candidate.help_open.insert(topic);
+        } else if (command == "item.reset") {
+            // Restore every property of each selected item that the schema gives a reset value, which
+            // keeps the display name and notes; pending numeric drafts are discarded.
+            for (auto* chosen : candidate.chosen()) {
+                auto& item = *chosen;
+                item.enabled = reset_value<bool>("enabled");
+                item.amount = reset_value<int>("amount");
+                for (std::size_t i = 0; i < number_fields.size(); ++i) {
+                    auto& draft = number_draft(item, i);
+                    number_value(item, i) = number_reset(i);
+                    draft.text = ui::format_number(number_reset(i));
+                    draft.anchor = draft.caret = draft.text.size();
+                    ++draft.revision;
+                }
+                item.visibility = reset_value<std::string>("visibility");
+                item.shadows = reset_value<bool>("shadows");
+                item.purpose = reset_value<std::string>("purpose");
+                item.color = reset_value<HsvColor>("display-color");
+                item.material = reset_value<std::string>("material");
+                if (item.texture.text != reset_value<std::string>("texture")) clear_text(item.texture);
+            }
+        } else if (command == "item.texture.browse") {
+            // Changes nothing: once the presentation is accepted the chooser request is recorded, and the host
+            // opens its chooser after dispatch returns.
+        } else if (command == "item.texture.choose") {
+            // The chooser's answer, or an agent's path: the named item takes it under a new revision.
+            const auto& id = std::get<CommandObjectId>(arguments.at("item")).value;
+            const auto item = std::find_if(candidate.items.begin(), candidate.items.end(),
+                                           [&](const Item& item) { return item.id == id; });
+            if (item == candidate.items.end()) return fail("item_texture", "/arguments/item", "Name an existing item.");
+            auto chosen = ui::apply_file_dialog_choice(item->texture, ui::file_dialog_request(item->texture, {}),
+                                                       std::get<std::string>(arguments.at("path")));
+            if (!chosen)
+                return fail(chosen.diagnostics.front().code, chosen.diagnostics.front().path,
+                            chosen.diagnostics.front().message);
+            item->texture = std::move(*chosen.value);
+        } else if (command == "item.move") {
+            // Arguments are validated against the descriptor and the published item IDs.
+            const auto placement = std::get<std::string>(arguments.at("placement")) == "after" ? DropPlacement::after
+                                                                                               : DropPlacement::before;
+            if (!move_item(candidate, std::get<CommandObjectId>(arguments.at("item")).value,
+                           {std::get<CommandObjectId>(arguments.at("target")).value, placement}))
+                return fail("item_move", "/arguments",
+                            "Move a Scene child to a different position among the Scene's children.");
+        } else if (command == "item.color") {
+            // Arguments are validated against the descriptor and the published item IDs.
+            const auto find = [&](const std::string& name) {
+                const auto& id = std::get<CommandObjectId>(arguments.at(name)).value;
+                return std::find_if(candidate.items.begin(), candidate.items.end(),
+                                    [&](const Item& item) { return item.id == id; });
+            };
+            const auto recolored = find("item"), source = find("from");
+            if (recolored == source)
+                return fail("item_color", "/arguments", "Copy a Display color from one item onto a different item.");
+            recolored->color = source->color;
+        } else if (command == "item.shadows")
+            candidate.item().shadows = !candidate.item().shadows;
+        else if (const auto field = number_command(command)) {
+            // Typing edits the draft as the runtime edited it; other requests come from the host.
+            if (const auto* typed = change.edited())
+                number_draft(candidate.item(), *field) = *typed;
+            else {
+                require(number_request->first == *field, "Numeric input needs an owned request");
+                auto rejected = apply_number(candidate.item(), *field, number_request->second);
+                if (!rejected.empty())
+                    return fail(rejected.front().code, rejected.front().path, rejected.front().message);
+            }
+        } else if (command == "item.amount") {
+            candidate.item().amount =
+                change.value().value_or(amount.value_or(std::min(100, candidate.item().amount + amount_range.step)));
+        } else if (command == "dock.resize") {
+            // The handle that requested it names its split: <dock>-split-<key>-handle.
+            const auto prefix = split_id(""), suffix = std::string("-handle");
+            auto key = change.control();
+            if (!key.starts_with(prefix) || !key.ends_with(suffix))
+                return fail("dock_resize", "/control", "Resize a split from its handle.");
+            key = key.substr(prefix.size(), key.size() - prefix.size() - suffix.size());
+            candidate.dock = take(resize_split(candidate.dock, key, *change.size()));
+        } else if (command.starts_with("dock.show.")) {
+            candidate.dock = take(activate_panel(candidate.dock, command.substr(10)));
+        } else if (command == "dock.move") {
+            // Arguments are validated against the descriptor; the target and the move against the layout.
+            const auto panel = std::get<std::string>(arguments.at("panel"));
+            const auto target = std::get<std::string>(arguments.at("target"));
+            // A new split gives the panel half of the target group's accepted extent.
+            const auto preview = take(dock_drop_preview(
+                view.hit(), dock_id, candidate.dock, panel, target,
+                dock_placement(std::get<std::string>(arguments.at("placement"))), pane_limits.handle_size));
+            if (!preview)
+                return fail("dock_move", "/arguments",
+                            "Move the panel into another shown panel group, or beside a group that keeps a panel.");
+            candidate.dock = take(move_panel(candidate.dock, preview->move(panel)));
+            candidate.dock_drop.reset();
+        } else if (command == "dock.reset") {
+            candidate.dock = default_dock();
+            candidate.dock_drop.reset();
+        } else if (command == "menu.open")
+            candidate.menu = OpenMenu::actions;
+        else if (command.starts_with("menubar.")) {
+            // A trigger opens its menu, closing any other popup, or closes it while it is open.
+            const auto key = command.substr(8);
+            const bool open = candidate.menu == OpenMenu::bar && candidate.bar_menu == key;
+            candidate.menu = open ? OpenMenu::none : OpenMenu::bar;
+            candidate.bar_menu = open ? std::string() : std::string(key);
+            candidate.bar_submenu.clear();
+        } else if (command.starts_with("submenu.")) {
+            // A submenu item opens its submenu, or closes it while it is open. Run elsewhere, such as by an
+            // agent, it first opens the menu that lists it.
+            const auto key = bar_menu_of(command);
+            const bool open =
+                candidate.menu == OpenMenu::bar && candidate.bar_menu == key && candidate.bar_submenu == command;
+            candidate.menu = OpenMenu::bar;
+            candidate.bar_menu = key;
+            candidate.bar_submenu = open ? std::string() : std::string(command);
+        } else if (command == "purpose.toggle")
+            candidate.menu = candidate.menu == OpenMenu::purpose ? OpenMenu::none : OpenMenu::purpose;
+        else if (command == "color.toggle")
+            candidate.menu = candidate.menu == OpenMenu::color ? OpenMenu::none : OpenMenu::color;
+        else if (command == "material.toggle") {
+            // Opening lists every material at the shown one; closing restores the query.
+            const bool opening = candidate.menu != OpenMenu::material;
+            candidate.menu = opening ? OpenMenu::material : OpenMenu::none;
+            candidate.material_active = candidate.item().material;
+        } else if (command.starts_with("material.")) {
+            // An accepted choice closes the list and shows the chosen material in the field.
+            candidate.item().material = command.substr(9);
+            candidate.menu = OpenMenu::none;
+        } else if (command == "color.area" || command == "color.hue") {
+            // Each accepted adjustment applies at once; the panel stays open.
+            candidate.item().color = *picked_color;
+        } else if (command.starts_with("purpose.")) {
+            // An accepted choice closes the list and returns focus to the trigger.
+            candidate.item().purpose = command.substr(8);
+            candidate.menu = OpenMenu::none;
+        } else if (command == "edit.undo" || command == "edit.redo") {
+            // Traversal applies an existing entry; it records nothing and closes the open merge.
+            const bool redo = command == "edit.redo";
+            auto& history = candidate.history;
+            if (!(redo ? history.can_redo() : history.can_undo()))
+                return fail("history_empty", "/history",
+                            redo ? "There is no edit to redo." : "There is no edit to undo.");
+            const auto entry = history.entries[redo ? history.cursor : history.cursor - 1];
+            if (!same_content(document(candidate.items), redo ? entry->before : entry->after))
+                return fail("history_mismatch", "/history", "The accepted items no longer match the edit history.");
+            restore(candidate, redo ? entry->after : entry->before);
+            candidate.selected = entry->selected;
+            candidate.selection = entry->selection;
+            candidate.section = entry->section;
+            candidate.menu = OpenMenu::none;
+            history.cursor = redo ? history.cursor + 1 : history.cursor - 1;
+            history.open.reset();
+        } else if (command == "hierarchy.clear_search") {
+            clear_text(candidate.search);
+        } else if (command == "check.start") {
+            // Replaces finished results; advance() paces the new check from its first host frame.
+            ItemCheck check;
+            for (const auto& item : candidate.items) check.order.push_back(item.id);
+            candidate.check = std::move(check);
+        } else if (command == "check.cancel") {
+            candidate.check->cancelled = true;
+        } else if (command == "check.close") {
+            candidate.check.reset();
+        } else if (command == "palette.open") {
+            // Opening starts from an empty query and closes any popup; the palette takes focus.
+            candidate.palette = true;
+            candidate.menu = OpenMenu::none;
+            candidate.palette_active.reset();
+            clear_text(candidate.palette_query);
+        } else if (command.starts_with("notice.dismiss.")) {
+            candidate.notify(command.substr(15), std::nullopt);
+        } else if (command != "item.rename")
+            throw std::runtime_error("Unknown Inspector command");
+        const auto* before = state.history.can_undo() ? state.history.entries[state.history.cursor - 1].get() : nullptr;
+        if (command != "edit.undo" && command != "edit.redo") record(state, candidate, command, merge_key(command));
+        const auto& done = candidate.history;
+        const auto last = done.can_undo() ? done.entries[done.cursor - 1] : nullptr;
+        // Reset and a Display color drop report what they changed, with Undo while that edit is the last one.
+        if (last && last.get() != before && (command == "item.reset" || command == "item.color"))
+            candidate.notify("result", Notice{"result", ui::ToastSeverity::success,
+                                              result_message(candidate, command, arguments), last});
+        std::erase_if(candidate.notices, [&](const Notice& notice) { return notice.entry && notice.entry != last; });
+        if (command == "item.rename" || command == "item.enabled") candidate.menu = OpenMenu::none;
+        // A command run from a menu bar menu closes it; focus then returns to where it was.
+        if (candidate.menu == OpenMenu::bar && !command.starts_with("menubar.") && !command.starts_with("submenu.")) {
+            candidate.menu = OpenMenu::none;
+            candidate.bar_menu.clear();
+            candidate.bar_submenu.clear();
+        }
+        // Every command other than its own query runs from the palette's rows, and closes it.
+        const bool from_palette = state.palette && command != "palette.search";
+        if (from_palette) {
+            candidate.palette = false;
+            candidate.palette_active.reset();
+            clear_text(candidate.palette_query);
+        }
+        // Rename opens the General editor, while grid activation edits the selected row in place.
+        if (command == "item.rename") candidate.section = "general";
+        if (candidate.section != "items" ||
+            (candidate.selected != state.selected && !command.starts_with("table.edit.")))
+            candidate.editing_table_name = false;
+        focus_after(command, candidate, change);
+        const bool keeps_feedback = candidate.notice("feedback") != nullptr;
+        std::optional<Browse> browsing;
+        // The chooser starts from the shown item's path; open_file_dialog() opens it.
+        if (command == "item.texture.browse")
+            browsing =
+                Browse{candidate.selected, ui::file_dialog_request(candidate.item().texture, reflected("texture").file),
+                       change.source()};
+        change.set(shown, std::make_shared<const State>(std::move(candidate)));
+        change.on_accept([this, keeps_feedback, browsing = std::move(browsing)] {
+            ++executions;
+            if (!keeps_feedback) feedback.clear();
+            if (browsing) browse = browsing;
+        });
+    }
+    // Where focus goes after a command. A chosen Purpose returns focus to its trigger as the list closes. Once the
+    // command's presentation is accepted and the popups it closed have returned focus, the name editor takes it after
+    // Rename, the edited cell after Done, the partner of a history button that runs out of entries, and the shown
+    // item's row when the pressed control leaves with its notice, check status or breadcrumb step.
+    void focus_after(const std::string& command, const State& candidate, ui::Change& change) {
+        if (command.starts_with("purpose.") && command != "purpose.toggle" && state.menu == OpenMenu::purpose)
+            return change.focus("purpose");
+        const auto pressed = runtime.focused();
+        const auto row = "hierarchy-item-" + candidate.selected;
+        std::optional<std::string> target;
+        if (command == "item.rename" || command.starts_with("table.edit."))
+            target = "name";
+        else if (command == "table.done")
+            target = ui::table_cell_id("items", candidate.selected, "name");
+        else if (command == "edit.undo" && pressed == "tool-undo" && !candidate.history.can_undo())
+            target = "tool-redo";
+        else if (command == "edit.redo" && pressed == "tool-redo" && !candidate.history.can_redo())
+            target = "tool-undo";
+        else if (command == "check.cancel" && pressed == "check-cancel")
+            target = "check-close";
+        else if (command == "check.close" && pressed == "check-close")
+            target = row;
+        else if (pressed && pressed->starts_with("notices-")) {
+            // A notice's buttons leave with it.
+            const auto key = pressed->substr(8, pressed->find('-', 8) - 8);
+            if (!candidate.notice(key)) target = row;
+        } else if (pressed && pressed->starts_with("path-") && command.starts_with("select."))
+            target = row; // A breadcrumb step becomes the current location, which takes no focus.
+        if (target) change.on_accept([this, target] { then = target; });
+    }
+
+public:
     // Opens the requested chooser, after dispatch returned and outside core traversal, and applies its answer.
     void open_file_dialog() {
         if (!browse) return;
@@ -2114,8 +2571,8 @@ public:
                           : ui::apply_file_dialog_choice(item->texture, pending.request, **answer.value);
         if (!chosen) return report("Choose texture", pending.item, chosen.diagnostics);
         const CommandArguments arguments{{"item", CommandObjectId{pending.item}}, {"path", chosen.value->text}};
-        const auto outcome = run(take(view.commands.resolve(
-            {view.commands.generation(), "item.texture.choose", arguments, pending.source, ++sequence})));
+        const auto outcome =
+            outcome_of(call([&] { return runtime.invoke("item.texture.choose", arguments, pending.source); }));
         report("Choose texture", pending.item, outcome.diagnostics);
     }
     // What the host finds at the shown item's texture path, before every presentation: a lexical type check,
@@ -2128,9 +2585,6 @@ public:
                                    : file_exists && !file_exists(path) ? "File not found."
                                                                        : std::string();
     }
-    std::vector<Diagnostic> edit_diagnostics;
-    // Host feedback must not depend on successfully laying out the rejected edit.
-    std::string feedback;
     // Whether the current feedback is on screen as the error notice.
     bool feedback_shown() const {
         const auto message = view.tree->find("notices-feedback-message");
@@ -2139,27 +2593,18 @@ public:
         const auto text = properties.find("text");
         return text != properties.end() && text->second == Property{feedback};
     }
-    // Optional host resource preparation, before a command publishes its candidate.
-    std::function<std::vector<Diagnostic>(const UiDrawList&)> prepare_paint;
-    // Host-clock presentation of the fields named by each accepted style.
-    StyleTransitions transitions;
-    PresenceTransitions presence;
-
-    explicit App(std::size_t extra_items = default_extra_items) : state(initial_state(extra_items)) { refresh(); }
     // The paint list to present at host time `now`, in nondecreasing seconds: the accepted view's own paint
     // unless a transition is running. Each call takes the current view's styles as the targets, so a change
     // starts easing from the frame that first presents it.
     const UiDrawList& present(double now) {
         require(transitions.update(*view.tree, view.styles, now).empty(), "Accepted styles must be presentable");
-        const bool had_motion = view.motion.has_value();
         view.motion.reset();
         const bool geometry = transitions.geometry_running(now);
         const bool styling = transitions.running(now);
-        if (!geometry && had_motion) (void)take(pointer.refresh(view.hit()));
         if (!styling && presence_initialized && !notices_presented && state.notices.empty()) return view.paint;
-        auto shown = styling ? transitions.present(now) : view.styles;
+        auto shown_styles = styling ? transitions.present(now) : view.styles;
         const auto paint_frame = [&](const LayoutResult& layout, std::span<const TextEditingPaint> editing) {
-            auto paint = build_paint_list({view.tree.get(), shown, &layout, &text, now, editing}, presence);
+            auto paint = build_paint_list({view.tree, shown_styles, &layout, &text, now, editing}, presence);
             if (paint) {
                 presence_initialized = true;
                 notices_presented = !state.notices.empty() || presence.running(now);
@@ -2170,23 +2615,15 @@ public:
             std::vector<Point> requested(view.tree->size());
             for (const auto& box : view.layout.boxes)
                 if (box.scroll) requested[box.node.index] = box.scroll->offset;
-            auto layout = compute_layout({view.tree.get(), shown, viewport, &text, requested});
+            auto layout = compute_layout({view.tree, shown_styles, viewport, &text, requested});
             if (!layout) return view.paint;
-            const HitTestInput hit{view.tree.get(), shown, &*layout.value};
-            auto next_pointer = pointer;
-            if (!next_pointer.refresh(hit)) return view.paint;
-            auto next_focus = focus;
-            auto focused = next_focus.refresh(hit);
-            if (!focused) return view.paint;
-            auto editing = editing_paint(view, *layout.value, shown, state, focused.value->focused, text);
-            auto inspection =
-                capture_inspection({view.tree.get(), shown, &*layout.value, nullptr, focused.value->focused});
+            auto editing = editing_paint(view, *layout.value, shown_styles, state, view.focused, text);
+            auto inspection = capture_inspection({view.tree, shown_styles, &*layout.value, nullptr, view.focused});
             if (!inspection) return view.paint;
             auto paint = paint_frame(*layout.value, editing);
             if (!paint) return view.paint;
-            view.motion = View::MotionFrame{std::move(shown), std::move(*layout.value), std::move(*inspection.value)};
-            pointer = std::move(next_pointer);
-            focus = std::move(next_focus);
+            view.motion =
+                View::MotionFrame{std::move(shown_styles), std::move(*layout.value), std::move(*inspection.value)};
             presented = std::move(*paint.value);
             return presented;
         }
@@ -2253,318 +2690,14 @@ public:
     }
     // Focuses the shown item's Hierarchy row, or nothing when the search hides it.
     void focus_row() {
-        if (const auto row = view.tree->find("hierarchy-item-" + state.selected))
-            (void)take(focus.focus(view.hit(), *row));
-        refresh(true);
+        if (view.tree->find("hierarchy-item-" + state.selected))
+            focus_id("hierarchy-item-" + state.selected);
+        else
+            refresh(true);
     }
-    CommandOutcome execute(const CommandInvocationRecord& invocation) override {
-        State candidate = state;
-        const auto& command = invocation.command;
-        if (command.starts_with("select.")) {
-            // The gesture comes from the input that requested it; semantic activation and replay replace.
-            const auto key = command.substr(7);
-            const auto order = ui::selectable_keys(hierarchy_items(candidate));
-            const auto next =
-                select_items(order, candidate.selection, key, selection_request.value_or(SelectionGesture::replace))
-                    .value_or(CollectionSelection{{key}, key});
-            // The Inspector always shows an item, so toggling off the last selected row keeps it.
-            if (!next.keys.empty()) {
-                const auto has = [&](const std::string& id) {
-                    return std::find(next.keys.begin(), next.keys.end(), id) != next.keys.end();
-                };
-                candidate.selection = next;
-                if (has(key))
-                    candidate.selected = key;
-                else if (!has(candidate.selected))
-                    candidate.selected = next.keys.front();
-            }
-        } else if (command == "hierarchy.select_all")
-            candidate.selection = select_all(ui::selectable_keys(hierarchy_items(candidate)), candidate.selection);
-        else if (command == "selection.show") {
-        } else if (command == "scene.toggle")
-            candidate.expanded = !candidate.expanded;
-        else if (const auto edited = text_command(command)) {
-            require(edit.has_value(), "Text editing needs an owned request");
-            auto& field = text_field(candidate, *edited);
-            auto next = edit_text(field, *edit);
-            if (!next) return {CommandOutcomeStatus::error, {}, std::move(next.diagnostics)};
-            const bool changed = field.text != next.value->text;
-            field = std::move(*next.value);
-            // Starting a search reveals Scene's matching children.
-            if (*edited == TextField::search && !searching(state) && searching(candidate)) candidate.expanded = true;
-            // A changed palette query highlights its first enabled match again.
-            if (*edited == TextField::palette && changed) candidate.palette_active.reset();
-            // Typing a Material query opens its list at the first match; any other popup closes.
-            if (*edited == TextField::material && changed) {
-                candidate.menu = OpenMenu::material;
-                candidate.material_active.reset();
-            }
-        } else if (command.starts_with("table.edit.")) {
-            candidate.selected = command.substr(std::string_view("table.edit.").size());
-            candidate.selection = {{candidate.selected}, candidate.selected};
-            candidate.editing_table_name = true;
-        } else if (command == "table.done") {
-            candidate.editing_table_name = false;
-        } else if (command.starts_with("table.enabled.")) {
-            const auto key = std::string_view(command).substr(std::string_view("table.enabled.").size());
-            const auto item = std::find_if(candidate.items.begin(), candidate.items.end(),
-                                           [&](const Item& item) { return item.id == key; });
-            require(item != candidate.items.end(), "The enabled cell must name an item");
-            item->enabled = !item->enabled;
-        } else if (command == "item.enabled") {
-            // Every selected item takes the opposite of the shown item's value.
-            const bool enabled = !candidate.item().enabled;
-            for (auto* item : candidate.chosen()) item->enabled = enabled;
-        } else if (command.starts_with("visibility."))
-            candidate.item().visibility = command.substr(11);
-        else if (command.starts_with("section."))
-            candidate.section = command.substr(8);
-        else if (command.starts_with("help.")) {
-            const auto topic = command.substr(5);
-            if (!candidate.help_open.erase(topic)) candidate.help_open.insert(topic);
-        } else if (command == "item.reset") {
-            // Restore every property of each selected item that the schema gives a reset value, which
-            // keeps the display name and notes; pending numeric drafts are discarded.
-            for (auto* chosen : candidate.chosen()) {
-                auto& item = *chosen;
-                item.enabled = reset_value<bool>("enabled");
-                item.amount = reset_value<int>("amount");
-                for (std::size_t i = 0; i < number_fields.size(); ++i) {
-                    auto& draft = number_draft(item, i);
-                    number_value(item, i) = number_reset(i);
-                    draft.text = ui::format_number(number_reset(i));
-                    draft.anchor = draft.caret = draft.text.size();
-                    ++draft.revision;
-                }
-                item.visibility = reset_value<std::string>("visibility");
-                item.shadows = reset_value<bool>("shadows");
-                item.purpose = reset_value<std::string>("purpose");
-                item.color = reset_value<HsvColor>("display-color");
-                item.material = reset_value<std::string>("material");
-                if (item.texture.text != reset_value<std::string>("texture")) clear_text(item.texture);
-            }
-        } else if (command == "item.texture.browse") {
-            // Changes nothing: run() records the chooser request once this generation is published, and the
-            // host opens its chooser after dispatch returns.
-        } else if (command == "item.texture.choose") {
-            // The chooser's answer, or an agent's path: the named item takes it under a new revision.
-            const auto& arguments = invocation.arguments;
-            const auto& id = std::get<CommandObjectId>(arguments.at("item")).value;
-            const auto item = std::find_if(candidate.items.begin(), candidate.items.end(),
-                                           [&](const Item& item) { return item.id == id; });
-            if (item == candidate.items.end())
-                return {CommandOutcomeStatus::error,
-                        {},
-                        {{"item_texture", Severity::error, "/arguments/item", "Name an existing item."}}};
-            auto chosen = ui::apply_file_dialog_choice(item->texture, ui::file_dialog_request(item->texture, {}),
-                                                       std::get<std::string>(arguments.at("path")));
-            if (!chosen) return {CommandOutcomeStatus::error, {}, std::move(chosen.diagnostics)};
-            item->texture = std::move(*chosen.value);
-        } else if (command == "item.move") {
-            // Arguments are validated against the descriptor and the published item IDs.
-            const auto& arguments = invocation.arguments;
-            const auto placement = std::get<std::string>(arguments.at("placement")) == "after" ? DropPlacement::after
-                                                                                               : DropPlacement::before;
-            if (!move_item(candidate, std::get<CommandObjectId>(arguments.at("item")).value,
-                           {std::get<CommandObjectId>(arguments.at("target")).value, placement}))
-                return {CommandOutcomeStatus::error,
-                        {},
-                        {{"item_move", Severity::error, "/arguments",
-                          "Move a Scene child to a different position among the Scene's children."}}};
-        } else if (command == "item.color") {
-            // Arguments are validated against the descriptor and the published item IDs.
-            const auto& arguments = invocation.arguments;
-            const auto find = [&](const std::string& name) {
-                const auto& id = std::get<CommandObjectId>(arguments.at(name)).value;
-                return std::find_if(candidate.items.begin(), candidate.items.end(),
-                                    [&](const Item& item) { return item.id == id; });
-            };
-            const auto recolored = find("item"), source = find("from");
-            if (recolored == source)
-                return {CommandOutcomeStatus::error,
-                        {},
-                        {{"item_color", Severity::error, "/arguments",
-                          "Copy a Display color from one item onto a different item."}}};
-            recolored->color = source->color;
-        } else if (command == "item.shadows")
-            candidate.item().shadows = !candidate.item().shadows;
-        else if (const auto field = number_command(command)) {
-            require(number_request && number_request->first == *field, "Numeric input needs an owned request");
-            auto rejected = apply_number(candidate.item(), *field, number_request->second);
-            if (!rejected.empty()) return {CommandOutcomeStatus::error, {}, std::move(rejected)};
-        } else if (command == "item.amount") {
-            candidate.item().amount = amount.value_or(std::min(100, candidate.item().amount + amount_range.step));
-        } else if (command == "dock.resize") {
-            require(split.has_value(), "Pane resize needs a split and a size");
-            candidate.dock = take(resize_split(candidate.dock, split->first, split->second));
-        } else if (command.starts_with("dock.show.")) {
-            candidate.dock = take(activate_panel(candidate.dock, command.substr(10)));
-        } else if (command == "dock.move") {
-            // Arguments are validated against the descriptor; the target and the move against the layout.
-            const auto& arguments = invocation.arguments;
-            const auto panel = std::get<std::string>(arguments.at("panel"));
-            const auto target = std::get<std::string>(arguments.at("target"));
-            // A new split gives the panel half of the target group's accepted extent.
-            const auto preview = take(dock_drop_preview(
-                view.hit(), dock_id, candidate.dock, panel, target,
-                dock_placement(std::get<std::string>(arguments.at("placement"))), pane_limits.handle_size));
-            if (!preview)
-                return {CommandOutcomeStatus::error,
-                        {},
-                        {{"dock_move", Severity::error, "/arguments",
-                          "Move the panel into another shown panel group, or beside a group that keeps a panel."}}};
-            candidate.dock = take(move_panel(candidate.dock, preview->move(panel)));
-            candidate.dock_drop.reset();
-        } else if (command == "dock.reset") {
-            candidate.dock = default_dock();
-            candidate.dock_drop.reset();
-        } else if (command == "menu.open")
-            candidate.menu = OpenMenu::actions;
-        else if (command.starts_with("menubar.")) {
-            // A trigger opens its menu, closing any other popup, or closes it while it is open.
-            const auto key = command.substr(8);
-            const bool open = candidate.menu == OpenMenu::bar && candidate.bar_menu == key;
-            candidate.menu = open ? OpenMenu::none : OpenMenu::bar;
-            candidate.bar_menu = open ? std::string() : std::string(key);
-            candidate.bar_submenu.clear();
-        } else if (command.starts_with("submenu.")) {
-            // A submenu item opens its submenu, or closes it while it is open. Run elsewhere, such as by an
-            // agent, it first opens the menu that lists it.
-            const auto key = bar_menu_of(command);
-            const bool open =
-                candidate.menu == OpenMenu::bar && candidate.bar_menu == key && candidate.bar_submenu == command;
-            candidate.menu = OpenMenu::bar;
-            candidate.bar_menu = key;
-            candidate.bar_submenu = open ? std::string() : std::string(command);
-        } else if (command == "purpose.toggle")
-            candidate.menu = candidate.menu == OpenMenu::purpose ? OpenMenu::none : OpenMenu::purpose;
-        else if (command == "color.toggle")
-            candidate.menu = candidate.menu == OpenMenu::color ? OpenMenu::none : OpenMenu::color;
-        else if (command == "material.toggle") {
-            // Opening lists every material at the shown one; closing restores the query.
-            const bool opening = candidate.menu != OpenMenu::material;
-            candidate.menu = opening ? OpenMenu::material : OpenMenu::none;
-            candidate.material_active = candidate.item().material;
-        } else if (command.starts_with("material.")) {
-            // An accepted choice closes the list and shows the chosen material in the field.
-            candidate.item().material = command.substr(9);
-            candidate.menu = OpenMenu::none;
-        } else if (command == "color.area" || command == "color.hue") {
-            // Each accepted adjustment applies at once; the panel stays open.
-            require(picked_color.has_value(), "Color adjustment needs a requested color");
-            candidate.item().color = *picked_color;
-        } else if (command.starts_with("purpose.")) {
-            // An accepted choice closes the list; refresh then returns focus to the trigger.
-            candidate.item().purpose = command.substr(8);
-            candidate.menu = OpenMenu::none;
-        } else if (command == "edit.undo" || command == "edit.redo") {
-            // Traversal applies an existing entry; it records nothing and closes the open merge.
-            const bool redo = command == "edit.redo";
-            auto& history = candidate.history;
-            if (!(redo ? history.can_redo() : history.can_undo()))
-                return {CommandOutcomeStatus::error,
-                        {},
-                        {{"history_empty", Severity::error, "/history",
-                          redo ? "There is no edit to redo." : "There is no edit to undo."}}};
-            const auto entry = history.entries[redo ? history.cursor : history.cursor - 1];
-            if (!same_content(document(candidate.items), redo ? entry->before : entry->after))
-                return {CommandOutcomeStatus::error,
-                        {},
-                        {{"history_mismatch", Severity::error, "/history",
-                          "The accepted items no longer match the edit history."}}};
-            restore(candidate, redo ? entry->after : entry->before);
-            candidate.selected = entry->selected;
-            candidate.selection = entry->selection;
-            candidate.section = entry->section;
-            candidate.menu = OpenMenu::none;
-            history.cursor = redo ? history.cursor + 1 : history.cursor - 1;
-            history.open.reset();
-        } else if (command == "hierarchy.clear_search") {
-            clear_text(candidate.search);
-        } else if (command == "check.start") {
-            // Replaces finished results; advance() paces the new check from its first host frame.
-            ItemCheck check;
-            for (const auto& item : candidate.items) check.order.push_back(item.id);
-            candidate.check = std::move(check);
-        } else if (command == "check.cancel") {
-            candidate.check->cancelled = true;
-        } else if (command == "check.close") {
-            candidate.check.reset();
-        } else if (command == "palette.open") {
-            // Opening starts from an empty query and closes any popup; the palette takes focus.
-            candidate.palette = true;
-            candidate.menu = OpenMenu::none;
-            candidate.palette_active.reset();
-            clear_text(candidate.palette_query);
-        } else if (command.starts_with("notice.dismiss.")) {
-            candidate.notify(command.substr(15), std::nullopt);
-        } else if (command != "item.rename")
-            throw std::runtime_error("Unknown Inspector command");
-        const auto* before = state.history.can_undo() ? state.history.entries[state.history.cursor - 1].get() : nullptr;
-        if (command != "edit.undo" && command != "edit.redo") record(state, candidate, command, merge_key(command));
-        const auto& done = candidate.history;
-        const auto last = done.can_undo() ? done.entries[done.cursor - 1] : nullptr;
-        // Reset and a Display color drop report what they changed, with Undo while that edit is the last one.
-        if (last && last.get() != before && (command == "item.reset" || command == "item.color"))
-            candidate.notify("result",
-                             Notice{"result", ui::ToastSeverity::success, result_message(candidate, invocation), last});
-        std::erase_if(candidate.notices, [&](const Notice& notice) { return notice.entry && notice.entry != last; });
-        if (command == "item.rename" || command == "item.enabled") candidate.menu = OpenMenu::none;
-        // A command run from a menu bar menu closes it; refresh then returns focus to where it was.
-        if (candidate.menu == OpenMenu::bar && !command.starts_with("menubar.") && !command.starts_with("submenu.")) {
-            candidate.menu = OpenMenu::none;
-            candidate.bar_menu.clear();
-            candidate.bar_submenu.clear();
-        }
-        // Every command other than its own query runs from the palette's rows, and closes it.
-        const bool from_palette = state.palette && command != "palette.search";
-        if (from_palette) {
-            candidate.palette = false;
-            candidate.palette_active.reset();
-            clear_text(candidate.palette_query);
-        }
-        // Rename opens the General editor, while grid activation edits the selected row in place.
-        if (command == "item.rename") candidate.section = "general";
-        if (candidate.section != "items" ||
-            (candidate.selected != state.selected && !command.starts_with("table.edit.")))
-            candidate.editing_table_name = false;
-        auto candidate_focus = focus;
-        // Behind the open palette the name editor cannot take focus; run() focuses it once the palette closes.
-        if (const auto name = view.tree->find("name"); command == "item.rename" && name && !from_palette)
-            (void)take(candidate_focus.focus(view.hit(), *name));
-        // A chosen Purpose closes its list and returns focus to the trigger. Focus it before staging, so the reveal
-        // keeps the trigger in view instead of whatever focus recovery would pick after the list's options.
-        if (const auto trigger = view.tree->find("purpose"); trigger && command.starts_with("purpose.") &&
-                                                             command != "purpose.toggle" &&
-                                                             state.menu == OpenMenu::purpose)
-            (void)take(candidate_focus.focus(view.hit(), *trigger));
-        auto prepared = stage(candidate, viewport, offsets, candidate_focus, true);
-        if (prepared && prepare_paint) {
-            auto diagnostics = prepare_paint(prepared.value->paint);
-            if (!diagnostics.empty()) prepared = {std::nullopt, std::move(diagnostics)};
-        }
-        if (!prepared) {
-            if (prepared.diagnostics.size() > max_command_result_diagnostics) {
-                prepared.diagnostics.resize(max_command_result_diagnostics);
-                prepared.diagnostics.back().message += " Further presentation diagnostics omitted.";
-            }
-            return {CommandOutcomeStatus::error, {}, std::move(prepared.diagnostics)};
-        }
-        pending_state = std::move(candidate);
-        pending_focus = std::move(candidate_focus);
-        pending_view = std::move(*prepared.value);
-        return {};
-    }
+    // Runs the command a host dispatcher requested, from the control it names.
     CommandOutcome operate(const ActionRequest& action, CommandSource source) {
-        if (text_command(action.action) && !edit) return {};
-        if (number_command(action.action) && !number_request) return {};
-        if (action.action == "dock.resize" && !split) return {};
-        // Plain activation of a panel control carries no color; only the dispatcher requests one.
-        if ((action.action == "color.area" || action.action == "color.hue") && !picked_color) return {};
-        const auto semantic = view.semantic();
-        return run(
-            take(view.commands.resolve_action(semantic, action, view.commands.generation(), {}, source, ++sequence)),
-            &semantic);
+        return outcome_of(call([&] { return runtime.invoke(action.action, {}, source); }));
     }
     // Requests the typed item.move command, as a drop or Alt+Up/Down does.
     CommandOutcome move(std::string_view item, const CollectionDropTarget& target,
@@ -2573,8 +2706,7 @@ public:
             {"item", CommandObjectId{std::string(item)}},
             {"target", CommandObjectId{target.key}},
             {"placement", std::string(target.placement == DropPlacement::after ? "after" : "before")}};
-        return run(
-            take(view.commands.resolve({view.commands.generation(), "item.move", arguments, source, ++sequence})));
+        return outcome_of(call([&] { return runtime.invoke("item.move", arguments, source); }));
     }
     // Requests the typed dock.move command, as a panel tab drop does.
     CommandOutcome dock(std::string_view panel, std::string_view target, DockPlacement placement,
@@ -2582,62 +2714,20 @@ public:
         const CommandArguments arguments{{"panel", std::string(panel)},
                                          {"target", std::string(target)},
                                          {"placement", dock_placement_name(placement)}};
-        return run(
-            take(view.commands.resolve({view.commands.generation(), "dock.move", arguments, source, ++sequence})));
+        return outcome_of(call([&] { return runtime.invoke("dock.move", arguments, source); }));
     }
     // Requests the typed item.color command, as a Display color drop does.
     CommandOutcome copy_color(std::string_view item, std::string_view from,
                               CommandSource source = CommandSource::pointer) {
         const CommandArguments arguments{{"item", CommandObjectId{std::string(item)}},
                                          {"from", CommandObjectId{std::string(from)}}};
-        return run(
-            take(view.commands.resolve({view.commands.generation(), "item.color", arguments, source, ++sequence})));
+        return outcome_of(call([&] { return runtime.invoke("item.color", arguments, source); }));
     }
     // Requests the typed item.texture.choose command, as an agent or the chooser's answer does.
     CommandOutcome choose_texture(std::string_view item, std::string path,
                                   CommandSource source = CommandSource::agent) {
         const CommandArguments arguments{{"item", CommandObjectId{std::string(item)}}, {"path", std::move(path)}};
-        return run(take(
-            view.commands.resolve({view.commands.generation(), "item.texture.choose", arguments, source, ++sequence})));
-    }
-    CommandOutcome run(const CommandInvocation& invocation, const SemanticInput* semantic = nullptr) {
-        const auto pressed = focused_id();
-        const auto result = take(executor.execute(view.commands, invocation, *this, semantic));
-        if (pending_view) {
-            require(result.outcome.status == CommandOutcomeStatus::success,
-                    "A rejected Inspector command cannot publish");
-            state = std::move(*pending_state);
-            focus = std::move(*pending_focus);
-            accept(std::move(*pending_view));
-            if (!state.notice("feedback")) feedback.clear();
-            pending_state.reset();
-            pending_focus.reset();
-            pending_view.reset();
-            ++executions;
-            const auto& command = invocation.record().command;
-            // The chooser starts from the shown item's published path; open_file_dialog() opens it.
-            if (command == "item.texture.browse")
-                browse =
-                    Browse{state.selected, ui::file_dialog_request(state.item().texture, reflected("texture").file),
-                           invocation.record().source};
-            if (command == "item.rename" || (command.starts_with("table.edit.") && view.tree->find("name")))
-                focus_id("name");
-            if (command == "table.done") {
-                const auto cell = ui::table_cell_id("items", state.selected, "name");
-                if (view.tree->find(cell)) focus_id(cell);
-            }
-            // A history button that runs out of entries passes focus to its now-enabled partner.
-            if (command == "edit.undo" && pressed == "tool-undo" && !state.history.can_undo()) focus_id("tool-redo");
-            if (command == "edit.redo" && pressed == "tool-redo" && !state.history.can_redo()) focus_id("tool-undo");
-            // Cancel and Close leave with their status, so focus moves to Close, then to the shown item's row.
-            if (command == "check.cancel" && pressed == "check-cancel") focus_id("check-close");
-            if (command == "check.close" && pressed == "check-close") focus_row();
-            // A notice's buttons leave with it; focus moves to the shown item's row.
-            if (pressed && pressed->starts_with("notices-") && !view.tree->find(*pressed)) focus_row();
-            // A breadcrumb step becomes the current location, which takes no focus; focus moves to its row.
-            if (pressed && pressed->starts_with("path-") && command.starts_with("select.")) focus_row();
-        }
-        return result.outcome;
+        return outcome_of(call([&] { return runtime.invoke("item.texture.choose", arguments, source); }));
     }
     // Ctrl+Z undoes; Ctrl+Y and Ctrl+Shift+Z redo, repeating while held. Returns true when consumed.
     bool history_key(const KeyDown& key, CommandSource source) {
@@ -2648,8 +2738,8 @@ public:
         if ((!undo && !redo) || state.palette) return false;
         // An unfinished pointer gesture keeps its edit open; history waits for its release.
         if (!pressed_pointers.empty() || !(undo ? state.history.can_undo() : state.history.can_redo())) return true;
-        const auto outcome = run(take(view.commands.resolve(
-            {view.commands.generation(), undo ? "edit.undo" : "edit.redo", {}, source, ++sequence})));
+        const auto outcome =
+            outcome_of(call([&] { return runtime.invoke(undo ? "edit.undo" : "edit.redo", {}, source); }));
         report(undo ? "Undo" : "Redo", state.selected, outcome.diagnostics);
         return true;
     }
@@ -2657,8 +2747,7 @@ public:
     bool clear_search(CommandSource source) {
         if (state.search.text.empty()) return false;
         ++gesture_serial;
-        checked(run(take(
-            view.commands.resolve({view.commands.generation(), "hierarchy.clear_search", {}, source, ++sequence}))));
+        checked(outcome_of(call([&] { return runtime.invoke("hierarchy.clear_search", {}, source); })));
         return true;
     }
     // Opens the command palette through the node-free palette.open command, as Ctrl+Shift+P and F1 do.
@@ -2666,9 +2755,9 @@ public:
     bool open_palette(CommandSource source) {
         if (state.palette || state.menu != OpenMenu::none) return false;
         // Remember the opener, so closing returns focus to it.
-        (void)take(palette_modal.refresh(view.hit(), take(focus.refresh(view.hit())).focused));
+        (void)take(palette_modal.refresh(view.hit(), view.focused));
         ++gesture_serial;
-        checked(run(take(view.commands.resolve({view.commands.generation(), "palette.open", {}, source, ++sequence}))));
+        checked(outcome_of(call([&] { return runtime.invoke("palette.open", {}, source); })));
         return true;
     }
     // Escape, Cancel and the agent entry close the palette without running a command; focus returns to
@@ -2677,8 +2766,7 @@ public:
         state.palette = false;
         state.palette_active.reset();
         clear_text(state.palette_query);
-        pointer.reset();
-        slider_pointer.reset();
+        cancel_pointers();
         refresh(true);
     }
     // Runs the palette row for `command` through its own activate action, as Enter on the active row and a
@@ -2688,20 +2776,18 @@ public:
             return CommandOutcome{
                 CommandOutcomeStatus::error, {}, {{std::move(code), Severity::error, "/palette", std::move(message)}}};
         };
-        const auto shown = palette_view(state, view.commands);
-        const auto* entry = state.palette ? shown.entry(command) : nullptr;
-        const auto row = view.tree->find("palette-list-item-" + std::string(command));
-        if (!entry || !row)
+        const auto shown_palette = palette_view(state, palette_commands_of(state));
+        const auto* entry = state.palette ? shown_palette.entry(command) : nullptr;
+        const auto row = "palette-list-item-" + std::string(command);
+        if (!entry || !view.tree->find(row))
             return error("palette_command", "The command palette does not list '" + std::string(command) + "'.");
         if (!runnable(*entry))
             return error("command_disabled", entry->needs_arguments ? "This command needs arguments."
                                              : entry->command.state.disabled_reason.empty()
                                                  ? "This command is not available now."
                                                  : entry->command.state.disabled_reason);
-        auto request = request_semantic_action(view.semantic(), *row, "activate");
-        if (!request) return {CommandOutcomeStatus::error, {}, std::move(request.diagnostics)};
         ++gesture_serial;
-        return operate(*request.value, source);
+        return outcome_of(call([&] { return runtime.activate(row, source); }));
     }
     // An agent's request for one palette command: open the palette, then run the command's row as a
     // person would. A rejected request leaves the palette closed and the items unchanged.
@@ -2741,20 +2827,22 @@ public:
         }
         enter = enter || std::holds_alternative<Activate>(event.data);
         if (!step && !enter) return false;
-        const auto shown = palette_view(state, view.commands);
-        if (!shown.active) return true;
+        const auto shown_palette = palette_view(state, palette_commands_of(state));
+        if (!shown_palette.active) return true;
         if (enter) {
             // A disabled active row keeps the palette open; its detail line says why.
-            if (runnable(*shown.entry(*shown.active))) checked(run_palette(*shown.active, source));
+            if (runnable(*shown_palette.entry(*shown_palette.active)))
+                checked(run_palette(*shown_palette.active, source));
             return true;
         }
-        const auto count = static_cast<std::ptrdiff_t>(shown.entries.size());
-        const auto at =
-            std::find_if(shown.entries.begin(), shown.entries.end(),
-                         [&](const PaletteEntry& entry) { return entry.command.descriptor.id == *shown.active; }) -
-            shown.entries.begin();
+        const auto count = static_cast<std::ptrdiff_t>(shown_palette.entries.size());
+        const auto at = std::find_if(shown_palette.entries.begin(), shown_palette.entries.end(),
+                                     [&](const PaletteEntry& entry) {
+                                         return entry.command.descriptor.id == *shown_palette.active;
+                                     }) -
+                        shown_palette.entries.begin();
         state.palette_active =
-            shown.entries[static_cast<std::size_t>((at + *step + count) % count)].command.descriptor.id;
+            shown_palette.entries[static_cast<std::size_t>((at + *step + count) % count)].command.descriptor.id;
         refresh();
         return true;
     }
@@ -2791,34 +2879,35 @@ public:
             std::find_if(state.items.begin(), state.items.end(), [&](const Item& item) { return item.id == id; });
         return found == state.items.end() ? nullptr : &*found;
     }
-    std::optional<std::string> focused_id() {
-        const auto node = take(focus.refresh(view.hit())).focused;
-        if (!node) return std::nullopt;
-        return view.tree->get(*node)->id;
-    }
+    std::optional<std::string> focused_id() const { return runtime.focused(); }
     // One discrete activation, like a press or key: it starts its own history gesture.
     void action(std::string_view id, CommandSource source = CommandSource::keyboard) {
         ++gesture_serial;
-        const auto request = take(request_semantic_action(view.semantic(), *view.tree->find(id), "activate"));
-        const auto outcome = operate(request, source);
-        checked(outcome);
+        checked(outcome_of(call([&] { return runtime.activate(id, source); })));
     }
+    // Presents the accepted state again, after host work changed it; `reveal` scrolls focus into view.
     void refresh(bool reveal = false) {
-        auto next = state;
-        auto candidate_focus = focus;
-        auto candidate = take(stage(next, viewport, offsets, candidate_focus, reveal));
-        state = std::move(next);
-        focus = std::move(candidate_focus);
-        accept(std::move(candidate));
+        const auto focused = runtime.focused();
+        auto result = call([&] {
+            return runtime.update([&](ui::Change& change) {
+                change.set(shown, std::make_shared<const State>(state));
+                if (reveal && focused) change.focus(*focused);
+            });
+        });
+        // The focused control can leave with the change, such as a closed popup's option; focus then recovers.
+        if (!result && reveal && focused)
+            result = call([&] {
+                return runtime.update(
+                    [&](ui::Change& change) { change.set(shown, std::make_shared<const State>(state)); });
+            });
+        (void)take(std::move(result));
     }
     void resize(Size size) {
-        auto next = state;
-        auto candidate_focus = focus;
-        auto candidate = take(stage(next, size, offsets, candidate_focus, true));
+        const auto previous = viewport;
         viewport = size;
-        state = std::move(next);
-        focus = std::move(candidate_focus);
-        accept(std::move(candidate));
+        auto result = call([&] { return runtime.resize(size); });
+        if (!result) viewport = previous;
+        (void)take(std::move(result));
     }
     void input(InputEvent event, CommandSource source = CommandSource::keyboard) {
         // Each press or discrete event starts a gesture; moves, releases and keys while a pointer
@@ -2830,85 +2919,56 @@ public:
         if (const auto* up = std::get_if<PointerUp>(&event.data)) released = up->pointer.value;
         if (const auto* cancel = std::get_if<PointerCancel>(&event.data)) released = cancel->pointer.value;
         const auto focused = focused_id();
+        time = std::max(time, event.timestamp);
         route(std::move(event), source);
         if (released) pressed_pointers.erase(*released);
         // Typing joins one entry until focus moves to another control.
         if (focused_id() != focused) state.history.open.reset();
     }
+    // Input goes to the Inspector's own dispatchers for what the runtime does not route yet, then to the runtime.
     void route(InputEvent event, CommandSource source = CommandSource::keyboard) {
         const auto diagnostics = validate(event);
         require(diagnostics.empty(), "Invalid normalized Inspector input");
         // Input that can move focus, selection or menus first closes the preedit; it never commits.
         if (!std::holds_alternative<PointerMove>(event.data) && !std::holds_alternative<PointerUp>(event.data) &&
-            !std::holds_alternative<PointerCancel>(event.data) && !std::holds_alternative<Scroll>(event.data))
-            cancel_composition(source);
-        auto focused = take(focus.refresh(view.hit())).focused;
+            !std::holds_alternative<PointerCancel>(event.data) && !std::holds_alternative<Scroll>(event.data) &&
+            runtime.composing())
+            (void)call([&] { return runtime.ime({ImeStep::Kind::cancel}, source); });
         // The open palette is a Modal: its keys come first, Escape and Cancel dismiss it, and background
         // controls are ineligible for the ordinary routing below.
         if (palette_input(event, source)) return;
         if (state.palette) {
-            const auto layer = take(palette_modal.dispatch(view.hit(), event, focused));
-            if (layer.reset_pointer) {
-                pointer.reset();
-                slider_pointer.reset();
-            }
-            if (layer.focus) (void)take(focus.focus(view.hit(), *layer.focus));
+            const auto layer = take(palette_modal.dispatch(view.hit(), event, view.focused));
+            const auto focus = layer.focus ? std::optional(id_of(*layer.focus)) : std::nullopt;
+            if (layer.reset_pointer) cancel_pointers();
+            if (focus) focus_id(*focus);
             if (layer.dismiss) return close_palette();
-            if (layer.consumed) return observe();
+            if (layer.consumed) return hover(event, source);
         }
         // The menu bar comes first: F10 and its open menu's keys, switching menus and leaving the bar.
-        const auto bar = take(menu_bar.dispatch(view.hit(), event, focused));
-        if (bar.focus) (void)take(focus.focus(view.hit(), *bar.focus));
-        if (bar.dismiss) {
-            state.menu = OpenMenu::none;
-            pointer.reset();
-            slider_pointer.reset();
-            refresh();
-        }
+        const auto bar = take(menu_bar.dispatch(view.hit(), event, view.focused));
+        if (bar.focus) focus_node(*bar.focus);
+        if (bar.dismiss) close_menu();
         // Switching runs the other trigger's command, which opens its menu in place of the open one.
         if (bar.action) checked(operate(*bar.action, source));
-        if (bar.consumed) {
-            observe();
-            return;
-        }
-        focused = take(focus.refresh(view.hit())).focused;
-        auto transition = take(context_menu.dispatch(view.hit(), event, focused));
-        if (!transition.consumed && !transition.dismiss) transition = take(menu.dispatch(view.hit(), event, focused));
-        if (transition.focus) (void)take(focus.focus(view.hit(), *transition.focus));
+        if (bar.consumed) return hover(event, source);
+        auto transition = take(context_menu.dispatch(view.hit(), event, view.focused));
+        if (!transition.consumed && !transition.dismiss)
+            transition = take(menu.dispatch(view.hit(), event, view.focused));
+        if (transition.focus) focus_node(*transition.focus);
         if (transition.open_at || transition.dismiss) {
             state.menu = transition.open_at ? OpenMenu::context : OpenMenu::none;
             if (transition.open_at) state.position = *transition.open_at;
-            pointer.reset();
-            slider_pointer.reset();
+            cancel_pointers();
             refresh();
         }
-        if (transition.consumed) {
-            observe();
-            return;
-        }
-        const auto choice = take(purpose.dispatch(view.hit(), event, take(focus.refresh(view.hit())).focused));
-        if (choice.focus) (void)take(focus.focus(view.hit(), *choice.focus));
-        if (choice.dismiss) {
-            state.menu = OpenMenu::none;
-            pointer.reset();
-            slider_pointer.reset();
-            refresh();
-        }
-        if (choice.open)
-            checked(operate(take(request_semantic_action(view.semantic(), *view.tree->find("purpose"), "activate")),
-                            source));
-        if (choice.consumed) {
-            observe();
-            return;
-        }
-        const auto searched = take(material.dispatch(view.hit(), event, take(focus.refresh(view.hit())).focused));
-        if (searched.focus) (void)take(focus.focus(view.hit(), *searched.focus));
-        if (searched.dismiss) {
-            state.menu = OpenMenu::none;
-            pointer.reset();
-            slider_pointer.reset();
-            refresh();
-        }
+        if (transition.consumed) return hover(event, source);
+        // The runtime's open Purpose list takes a press anywhere before the host's controls; its keys follow the
+        // ordinary routing below.
+        if (state.menu == OpenMenu::purpose && !key_input(event)) return forward(event, source);
+        const auto searched = take(material.dispatch(view.hit(), event, view.focused));
+        if (searched.focus) focus_node(*searched.focus);
+        if (searched.dismiss) close_menu();
         if (searched.open)
             checked(operate(take(request_semantic_action(view.semantic(), *view.tree->find("material"), "expand")),
                             source));
@@ -2917,19 +2977,10 @@ public:
             refresh();
         }
         if (searched.action) checked(operate(*searched.action, source));
-        if (searched.consumed) {
-            observe();
-            return;
-        }
-        const auto picked = take(
-            display_color.dispatch(view.hit(), event, take(focus.refresh(view.hit())).focused, state.item().color));
-        if (picked.focus) (void)take(focus.focus(view.hit(), *picked.focus));
-        if (picked.dismiss) {
-            state.menu = OpenMenu::none;
-            pointer.reset();
-            slider_pointer.reset();
-            refresh();
-        }
+        if (searched.consumed) return hover(event, source);
+        const auto picked = take(display_color.dispatch(view.hit(), event, view.focused, state.item().color));
+        if (picked.focus) focus_node(*picked.focus);
+        if (picked.dismiss) close_menu();
         if (picked.open)
             checked(operate(
                 take(request_semantic_action(view.semantic(), *view.tree->find("display-color"), "activate")), source));
@@ -2939,171 +2990,95 @@ public:
             picked_color.reset();
             checked(outcome);
         }
-        if (picked.consumed) {
-            observe();
-            return;
-        }
+        if (picked.consumed) return hover(event, source);
         if (drag_color(take(color_drag.dispatch(view.hit(), color_scope(), event)), source)) return;
         if (scrub(take(number_drag.dispatch(view.hit(), event)), source)) return;
-        if (select_text(take(text_pointer.dispatch(view.hit(), event)), source)) return;
         if (dock_tab_drag(take(dock_drag.dispatch(view.hit(), state.dock, event)), source)) return;
         if (drag(take(hierarchy_drag.dispatch(view.hit(), event)), source)) return;
-        for (auto& [key, splitter] : splitters) {
-            const auto adjustment = take(splitter.dispatch(view.hit(), event, take(focus.refresh(view.hit())).focused));
-            if (!adjustment.handled) continue;
-            const auto resized = key;
-            slider_pointer.reset();
-            pointer.reset();
-            if (adjustment.focus) (void)take(focus.focus(view.hit(), *adjustment.focus));
-            if (adjustment.action) {
-                split = std::pair{resized, *adjustment.size};
-                checked(operate(*adjustment.action, source));
-                split.reset();
-            }
-            observe();
-            return;
-        }
-        if (const auto* cancel = std::get_if<PointerCancel>(&event.data); cancel && slider_pointer == cancel->pointer) {
-            slider_pointer.reset();
-            observe();
-            return;
-        }
-        if (const auto* move = std::get_if<PointerMove>(&event.data); move && slider_pointer == move->pointer) {
-            set_amount(amount_at(move->position), source);
-            observe();
-            return;
-        }
-        if (const auto* up = std::get_if<PointerUp>(&event.data);
-            up && slider_pointer == up->pointer && up->button == PointerButton::primary) {
-            slider_pointer.reset();
-            set_amount(amount_at(up->position), source);
-            observe();
-            return;
-        }
         if (const auto* down = std::get_if<PointerDown>(&event.data); down && down->button == PointerButton::primary) {
             const auto target = take(hit_test(view.hit(), down->position)).target;
-            if (const auto clear = view.tree->find("search-clear"); target && clear && view.contains(*clear, *target)) {
+            const auto within = [&](const char* id) {
+                const auto node = view.tree->find(id);
+                return target && node && view.contains(*node, *target);
+            };
+            if (within("search-clear")) {
                 // The clear part focuses the search box and empties the query on press.
-                pointer.reset();
-                (void)take(focus.focus(view.hit(), *view.tree->find("search")));
+                focus_id("search");
                 if (!clear_search(source)) refresh(true);
                 return;
             }
-            if (const auto clear = view.tree->find("palette-search-clear");
-                state.palette && target && clear && view.contains(*clear, *target)) {
+            if (state.palette && within("palette-search-clear")) {
                 // The palette query is view state: its clear part empties it without a command.
-                pointer.reset();
-                (void)take(focus.focus(view.hit(), *view.tree->find("palette-search")));
+                focus_id("palette-search");
                 clear_text(state.palette_query);
                 state.palette_active.reset();
                 refresh(true);
                 return;
             }
             for (const auto& [part, steps] : {std::pair{"scale-decrease", -1}, std::pair{"scale-increase", 1}}) {
-                const auto node = view.tree->find(part);
-                if (!target || !node || !view.contains(*node, *target)) continue;
+                if (!within(part)) continue;
                 // A step part focuses the input and steps once on press; its release activates nothing.
-                pointer.reset();
-                (void)take(focus.focus(view.hit(), *view.tree->find("scale")));
+                focus_id("scale");
                 if (try_number(0, NumberStep{steps}, source).status != CommandOutcomeStatus::success) refresh(true);
                 return;
             }
-            if (target && (target == view.tree->find("amount-track") || target == view.tree->find("amount-fill") ||
-                           target == view.tree->find("amount-thumb"))) {
-                pointer.reset();
-                (void)take(focus.focus(view.hit(), *view.tree->find("amount")));
-                slider_pointer = down->pointer;
-                const int value = amount_at(down->position);
-                if (value == state.item().amount)
-                    refresh(true);
-                else
-                    set_amount(value, source);
-                return;
-            }
-        }
-        if (const auto* scroll = std::get_if<Scroll>(&event.data)) {
-            auto requested = offsets;
-            store_offsets(requested, view, take(route_scroll(view.hit(), *scroll)).updates);
-            auto next = state;
-            auto candidate_focus = focus;
-            auto candidate = take(stage(next, viewport, requested, candidate_focus, false));
-            slider_pointer.reset();
-            state = std::move(next);
-            focus = std::move(candidate_focus);
-            accept(std::move(candidate));
-            return;
         }
         if (std::holds_alternative<PointerMove>(event.data) || std::holds_alternative<PointerDown>(event.data) ||
-            std::holds_alternative<PointerUp>(event.data) || std::holds_alternative<PointerCancel>(event.data)) {
-            const auto dispatched = take(pointer.dispatch(view.hit(), event));
-            if (std::holds_alternative<PointerDown>(event.data))
-                for (const auto& state : dispatched.pointers)
-                    if (state.pressed) {
-                        auto owner = *state.pressed;
-                        const auto& id = *view.tree->get(owner)->id;
-                        if (id.starts_with("hierarchy-toggle-"))
-                            owner = *view.tree->find("hierarchy-item-" + id.substr(17));
-                        // Palette rows take no focus; it stays in the palette's search box.
-                        const auto& properties = view.tree->get(owner)->properties;
-                        if (const auto focusable = properties.find("focusable");
-                            focusable == properties.end() || std::get<bool>(focusable->second))
-                            (void)take(focus.focus(view.hit(), owner));
-                    }
-            // A primary press on a property caption focuses the control it labels, without a command.
-            // An ineligible target, such as a disabled control, leaves focus unchanged.
-            if (const auto* down = std::get_if<PointerDown>(&event.data);
-                down && down->button == PointerButton::primary && dispatched.target)
-                if (const auto labelled = take(label_target(*view.tree, *dispatched.target)))
-                    (void)focus.focus(view.hit(), *labelled);
-            // A click's modifiers choose how it changes the Hierarchy selection.
-            if (const auto* up = std::get_if<PointerUp>(&event.data))
-                selection_request = selection_gesture(up->modifiers);
-            for (const auto& request : dispatched.actions) checked(operate(request, source));
-            selection_request.reset();
-            if (std::holds_alternative<PointerDown>(event.data)) refresh(true);
-            observe();
-            return;
-        }
-        slider_pointer.reset();
-        focused = take(focus.refresh(view.hit())).focused;
-        if (const auto* key = std::get_if<KeyDown>(&event.data); key && search_key(*key, focused, source)) return;
-        if (const auto* key = std::get_if<KeyDown>(&event.data); key && history_key(*key, source)) return;
-        if (const auto* key = std::get_if<KeyDown>(&event.data); key && clipboard_key(*key, source)) return;
+            std::holds_alternative<PointerUp>(event.data) || std::holds_alternative<PointerCancel>(event.data) ||
+            std::holds_alternative<Scroll>(event.data))
+            return point(event, source);
+        const auto focused = view.focused;
+        const auto* key = std::get_if<KeyDown>(&event.data);
+        bool forwarded = false; // Whether the runtime already saw the key and took nothing.
+        if (key && search_key(*key, focused, source)) return;
+        if (key && history_key(*key, source)) return;
         if (const auto field = focused_text(focused)) {
-            if (*field == TextField::name && state.editing_table_name)
-                if (const auto* key = std::get_if<KeyDown>(&event.data);
-                    key && key->key == Key::enter && key->modifiers == Modifiers{}) {
-                    if (!key->repeat)
-                        checked(run(take(view.commands.resolve(
-                            {view.commands.generation(), "table.done", {}, source, ++sequence}))));
+            if (*field == TextField::name && state.editing_table_name && key && key->key == Key::enter &&
+                key->modifiers == Modifiers{}) {
+                if (!key->repeat) checked(outcome_of(call([&] { return runtime.invoke("table.done", {}, source); })));
+                return;
+            }
+            const auto selected = state.selected;
+            std::optional<float> goal;
+            if (*field == TextField::notes)
+                if (auto request = notes_request(event, goal)) {
+                    typing = true;
+                    const auto outcome = try_text(*field, std::move(*request), source);
+                    typing = false;
+                    edit_diagnostics = outcome.diagnostics;
+                    // Successive Up/Down keep the column they started from until another edit.
+                    const auto& notes = state.item().notes;
+                    vertical_goal.reset();
+                    if (goal && outcome.status == CommandOutcomeStatus::success)
+                        vertical_goal = VerticalGoal{notes.owner, notes.revision, *goal};
+                    report("Notes edit", selected, edit_diagnostics);
                     return;
                 }
-            std::optional<float> goal;
-            auto request = *field == TextField::notes ? notes_request(event, goal)
-                                                      : text_edit_request(event, text_field(state, *field));
-            if (request) {
-                typing = true;
-                const auto outcome = try_text(*field, std::move(*request), source);
-                typing = false;
-                edit_diagnostics = outcome.diagnostics;
-                if (outcome.status != CommandOutcomeStatus::success)
-                    require(!edit_diagnostics.empty(), "Rejected text edit needs diagnostics");
-                // Successive Up/Down keep the column they started from until another edit.
-                const auto& notes = state.item().notes;
-                vertical_goal.reset();
-                if (goal && outcome.status == CommandOutcomeStatus::success)
-                    vertical_goal = VerticalGoal{notes.owner, notes.revision, *goal};
-                report(std::string(info(*field).subject) + " edit", state.selected, edit_diagnostics);
+            // The runtime edits the focused field and copies, cuts and pastes through the clipboard services.
+            const bool clip = key && (key->key == Key::c || key->key == Key::x || key->key == Key::v) &&
+                              key->modifiers == Modifiers{.control = true} && !key->repeat;
+            typing = !clip;
+            const auto result = call([&] { return runtime.dispatch(event, source); });
+            typing = false;
+            if (clip) {
+                clipboard_diagnostics = problems(result);
+                report(key->key == Key::c   ? "Copy"
+                       : key->key == Key::x ? "Cut"
+                                            : "Paste",
+                       selected, clipboard_diagnostics);
                 return;
             }
+            if (!result || !result.value->executions.empty()) {
+                edit_diagnostics = problems(result);
+                vertical_goal.reset();
+                report(std::string(info(*field).subject) + " edit", selected, edit_diagnostics);
+                return;
+            }
+            if (result.value->consumed) return;
+            forwarded = true;
         }
         if (const auto field = focused_number(focused)) {
-            const auto& draft = number_draft(state.item(), *field);
-            if (auto request = text_edit_request(event, draft)) {
-                (void)try_number(*field, std::move(*request), source);
-                return;
-            }
-            if (const auto* key = std::get_if<KeyDown>(&event.data); key && key->modifiers == Modifiers{}) {
+            if (key && key->modifiers == Modifiers{}) {
                 std::optional<NumberRequest> request;
                 if (key->key == Key::up) request = NumberStep{1};
                 if (key->key == Key::down) request = NumberStep{-1};
@@ -3114,29 +3089,30 @@ public:
                     return;
                 }
             }
-        }
-        if (focused && focused == view.tree->find("amount")) {
-            std::optional<int> value;
-            if (const auto* key = std::get_if<KeyDown>(&event.data); key && key->modifiers == Modifiers{}) {
-                if (key->key == Key::left || key->key == Key::down) value = state.item().amount - 5;
-                if (key->key == Key::right || key->key == Key::up) value = state.item().amount + 5;
-                if (key->key == Key::home) value = 0;
-                if (key->key == Key::end) value = 100;
-            }
-            if (const auto* navigation = std::get_if<Navigate>(&event.data))
-                value =
-                    state.item().amount +
-                    ((navigation->direction == Direction::left || navigation->direction == Direction::down) ? -5 : 5);
-            if (value) {
-                set_amount(std::clamp(*value, 0, 100), source);
+            const auto selected = state.selected;
+            const auto result = call([&] { return runtime.dispatch(event, source); });
+            if (!result || !result.value->executions.empty()) {
+                edit_diagnostics = problems(result);
+                report(number_fields[*field].name, selected, edit_diagnostics, number_fields[*field].range);
                 return;
             }
+            if (result.value->consumed) return;
+            forwarded = true;
         }
-        if (const auto* key = std::get_if<KeyDown>(&event.data);
-            key && hierarchy_key(*key, event.timestamp, focused, source))
-            return;
-        if (const auto* key = std::get_if<KeyDown>(&event.data);
-            key && key->modifiers == Modifiers{.alt = true} && (key->key == Key::up || key->key == Key::down)) {
+        if (focused && focused == view.tree->find("amount")) {
+            // The runtime steps the focused Slider by key; a gamepad steps it here.
+            if (const auto* navigation = std::get_if<Navigate>(&event.data)) {
+                const bool lower = navigation->direction == Direction::left || navigation->direction == Direction::down;
+                set_amount(std::clamp(state.item().amount + (lower ? -5 : 5), 0, 100), source);
+                return;
+            }
+            if (key && key->modifiers == Modifiers{} &&
+                (key->key == Key::left || key->key == Key::right || key->key == Key::up || key->key == Key::down ||
+                 key->key == Key::home || key->key == Key::end))
+                return forward(event, source);
+        }
+        if (key && hierarchy_key(*key, event.timestamp, focused, source)) return;
+        if (key && key->modifiers == Modifiers{.alt = true} && (key->key == Key::up || key->key == Key::down)) {
             if (const auto moved = focused_item(focused)) {
                 // Alt+Up/Down move the focused Scene child one place; the ends stay put. A filtered
                 // Hierarchy hides neighbors, so reordering waits for Clear search.
@@ -3152,11 +3128,20 @@ public:
                 return;
             }
         }
-        if (const auto* key = std::get_if<KeyDown>(&event.data); key && key->key == Key::tab)
+        // Tab moves focus as logical input, which also closes an open list.
+        if (key && key->key == Key::tab)
             event.data =
                 key->modifiers.shift ? decltype(event.data){FocusPrevious{}} : decltype(event.data){FocusNext{}};
-        if (const auto* key = std::get_if<KeyDown>(&event.data); key && key->modifiers == Modifiers{}) {
-            switch (key->key) {
+        // The runtime's controls take their keys first, such as a ComboBox's Alt+Down, a split handle's arrows and
+        // Home/End in a collection; arrows none takes move focus as logical input.
+        if (!forwarded && key_input(event)) {
+            const auto result = take(call([&] { return runtime.dispatch(event, source); }));
+            for (const auto& execution : result.executions) checked(execution.outcome);
+            if (result.consumed || !result.executions.empty()) return;
+        }
+        if (std::holds_alternative<kumihimo::TextInput>(event.data)) return;
+        if (const auto* plain = std::get_if<KeyDown>(&event.data); plain && plain->modifiers == Modifiers{}) {
+            switch (plain->key) {
                 case Key::left:
                     event.data = Navigate{Direction::left};
                     break;
@@ -3173,21 +3158,16 @@ public:
                     break;
             }
         }
-        if (std::holds_alternative<kumihimo::TextInput>(event.data)) return;
-        if (const auto* key = std::get_if<KeyDown>(&event.data); key && key->key != Key::home && key->key != Key::end)
-            return;
-        const auto dispatched = take(focus.dispatch(view.hit(), event));
-        for (const auto& request : dispatched.actions) checked(operate(request, source));
-        refresh(true);
+        if (std::holds_alternative<KeyDown>(event.data)) return;
+        forward(event, source);
+    }
+    static bool key_input(const InputEvent& event) {
+        return std::holds_alternative<KeyDown>(event.data) || std::holds_alternative<kumihimo::TextInput>(event.data);
     }
     // False when the control is absent, for example on the other Inspector tab.
-    bool focused_on(std::string_view id) {
-        const auto node = view.tree->find(id);
-        return node && take(focus.refresh(view.hit())).focused == node;
-    }
+    bool focused_on(std::string_view id) const { return runtime.focused() == id; }
     void focus_id(std::string_view id) {
-        (void)take(focus.focus(view.hit(), *view.tree->find(id)));
-        refresh(true);
+        (void)take(call([&] { return runtime.update([&](ui::Change& change) { change.focus(std::string(id)); }); }));
     }
     const SemanticNode& observed(std::string id) const {
         const auto& inspection = view.presented_inspection();
@@ -3217,8 +3197,7 @@ public:
     // Executes one logical edit through the text field's own command.
     CommandOutcome try_text(TextField field, TextEditRequest request, CommandSource source = CommandSource::keyboard) {
         edit = std::move(request);
-        const auto outcome = operate(
-            take(request_semantic_action(view.semantic(), *view.tree->find(info(field).id), "activate")), source);
+        const auto outcome = outcome_of(call([&] { return runtime.invoke(info(field).command, {}, source); }));
         edit.reset();
         return outcome;
     }
@@ -3230,35 +3209,33 @@ public:
         return std::nullopt;
     }
     // Caret geometry of the presented text in an editor's <id>-value Text, with the Text's content origin.
-    std::optional<std::pair<TextCaretLayout, Point>> caret_layout(TextField field, std::string_view shown) {
+    std::optional<std::pair<TextCaretLayout, Point>> caret_layout(TextField field, std::string_view shown_text) {
         const auto value = view.tree->find(std::string(info(field).id) + "-value");
         if (!value) return std::nullopt;
         const auto found = std::find_if(view.layout.boxes.begin(), view.layout.boxes.end(),
                                         [&](const LayoutBox& box) { return box.node == *value; });
         if (found == view.layout.boxes.end() || !found->visible) return std::nullopt;
         const auto content = found->content_box();
-        auto carets = layout_text_carets(text, shown, view.styles[value->index].text, {content.size.width});
+        auto carets = layout_text_carets(text, shown_text, view.styles[value->index].text, {content.size.width});
         if (!carets) return std::nullopt;
         return std::pair{std::move(*carets.value), content.origin};
     }
-    // Notes keys that need the presented rows: Enter inserts LF, Home/End address the visual
-    // line and Up/Down move by row toward `goal` x, the column where vertical movement began.
-    // Control+Home/End address the buffer ends. Other keys share the name editor's mapping.
+    // Notes keys that need the presented rows: Home/End address the visual line and Up/Down move by row toward
+    // `goal` x, the column where vertical movement began; Control+Home/End address the buffer ends. The runtime
+    // takes every other key, Enter included as a line break.
     std::optional<TextEditRequest> notes_request(const InputEvent& event, std::optional<float>& goal) {
         const auto& notes = state.item().notes;
         const auto* key = std::get_if<KeyDown>(&event.data);
-        if (!key) return text_edit_request(event, notes);
+        if (!key) return std::nullopt;
         const auto request = [&](decltype(TextEditRequest::operation) operation) {
             return TextEditRequest{notes.owner, notes.revision, std::move(operation)};
         };
         const auto mods = key->modifiers;
         if (mods.alt || mods.super) return std::nullopt;
-        if (key->key == Key::enter && !mods.control) return request(TextEditInsert{"\n"});
         const bool home = key->key == Key::home, end = key->key == Key::end;
         if ((home || end) && mods.control)
             return request(TextEditMove{home ? TextMove::home : TextMove::end, mods.shift});
-        if (mods.control || (!home && !end && key->key != Key::up && key->key != Key::down))
-            return text_edit_request(event, notes);
+        if (mods.control || (!home && !end && key->key != Key::up && key->key != Key::down)) return std::nullopt;
         const auto layout = caret_layout(TextField::notes, notes.text);
         if (!layout) return std::nullopt;
         const auto& carets = layout->first;
@@ -3280,14 +3257,13 @@ public:
     CommandOutcome try_number(std::size_t field, NumberRequest request,
                               CommandSource source = CommandSource::keyboard) {
         number_request = {field, std::move(request)};
-        const auto outcome = operate(
-            take(request_semantic_action(view.semantic(), *view.tree->find(number_fields[field].id), "activate")),
-            source);
+        const auto selected = state.selected;
+        const auto outcome = outcome_of(call([&] { return runtime.invoke(number_fields[field].command, {}, source); }));
         number_request.reset();
         edit_diagnostics = outcome.diagnostics;
         if (outcome.status != CommandOutcomeStatus::success)
             require(!edit_diagnostics.empty(), "Rejected numeric input needs diagnostics");
-        report(number_fields[field].name, state.selected, edit_diagnostics, number_fields[field].range);
+        report(number_fields[field].name, selected, edit_diagnostics, number_fields[field].range);
         return outcome;
     }
     // The numeric field whose editor holds focus, if any.
@@ -3298,16 +3274,15 @@ public:
         return std::nullopt;
     }
     bool resizing() const {
-        return std::any_of(splitters.begin(), splitters.end(),
-                           [](const auto& entry) { return entry.second.dragging(); });
+        const auto captured = runtime.captured();
+        return captured && captured->starts_with(split_id(""));
     }
     // Whether a split along `axis` is dragged or its enabled handle is under the point.
     bool split_cursor(Point point, DockAxis axis) const {
         const auto hit = take(hit_test(view.hit(), point)).target;
         for (const auto* split : dock_splits(state.dock)) {
             if (split->axis != axis) continue;
-            if (const auto found = splitters.find(split->key); found != splitters.end() && found->second.dragging())
-                return true;
+            if (runtime.captured() == split_id(split->key)) return true;
             const auto geometry = take(split_pane_geometry(view.hit(), split_id(split->key)));
             if (geometry && geometry->enabled && hit == geometry->handle) return true;
         }
@@ -3323,10 +3298,8 @@ public:
     bool docking() const { return dock_drag.dragging(); }
     bool reordering() const { return hierarchy_drag.dragging(); }
     bool dragging_color() const { return color_drag.dragging(); }
-    // The text I-beam over the name and notes editors and while a text selection drag holds the pointer.
-    bool text_cursor(Point point) const {
-        return text_pointer.pressed() || take(text_pointer_target(view.hit(), point)).has_value();
-    }
+    // The text I-beam over the text editors.
+    bool text_cursor(Point point) const { return take(text_pointer_target(view.hit(), point)).has_value(); }
     // The focused Hierarchy row's item, Scene included.
     std::optional<std::string> focused_row(std::optional<NodeHandle> focused) const {
         if (!focused) return {};
@@ -3338,9 +3311,8 @@ public:
     void select_row(std::string_view key, SelectionGesture gesture, CommandSource source) {
         ++gesture_serial;
         selection_request = gesture;
-        const auto request = take(request_semantic_action(
-            view.semantic(), *view.tree->find("hierarchy-item-" + std::string(key)), "activate"));
-        const auto outcome = operate(request, source);
+        const auto outcome =
+            outcome_of(call([&] { return runtime.activate("hierarchy-item-" + std::string(key), source); }));
         selection_request.reset();
         checked(outcome);
     }
@@ -3354,8 +3326,7 @@ public:
         const auto mods = key.modifiers;
         if (key.key == Key::a && mods == Modifiers{.control = true}) {
             ++gesture_serial;
-            checked(run(take(
-                view.commands.resolve({view.commands.generation(), "hierarchy.select_all", {}, source, ++sequence}))));
+            checked(outcome_of(call([&] { return runtime.invoke("hierarchy.select_all", {}, source); })));
             return true;
         }
         if (key.key == Key::space && (mods == Modifiers{.control = true} || mods == Modifiers{.shift = true})) {
@@ -3369,8 +3340,8 @@ public:
             moved.data = Navigate{key.key == Key::up ? Direction::up : Direction::down, key.repeat};
         else if (key.key != Key::home && key.key != Key::end)
             return false;
-        (void)take(focus.dispatch(view.hit(), moved));
-        const auto target = focused_row(take(focus.refresh(view.hit())).focused);
+        checked(outcome_of(call([&] { return runtime.dispatch(moved, source); })));
+        const auto target = focused_row(view.focused);
         if (target && target != row)
             select_row(*target, SelectionGesture::extend, source);
         else
@@ -3384,366 +3355,221 @@ public:
             if (focused == view.tree->find("hierarchy-item-" + state.items[i].id)) return state.items[i].id;
         return {};
     }
-    bool composing() const {
-        return std::any_of(all_text_fields.begin(), all_text_fields.end(),
-                           [&](TextField field) { return text_field(state, field).composition.has_value(); });
-    }
-    // Platform sessions address only the focused, eligible text editor that started them.
+    bool composing() const { return runtime.composing().has_value(); }
+    // Platform sessions compose in the focused text editor that started them, through the runtime.
     void ime(ImeStep step, CommandSource source = CommandSource::keyboard) {
-        using Kind = ImeStep::Kind;
-        if (step.kind == Kind::start) {
-            cancel_composition(source); // A restarted platform session replaces any open preedit.
-            const auto field = focused_text(take(focus.refresh(view.hit())).focused);
-            ime_ignored = !field || !eligible_text(*field);
-            if (ime_ignored) {
-                edit_diagnostics = {{"ime_target", Severity::error, "/composition",
-                                     "Composition needs a focused, eligible text editor."}};
-                report("Composition", state.selected, edit_diagnostics);
-                return;
-            }
-            ime_item = state.selected;
-            ime_field = *field;
-        } else if (ime_ignored) {
-            return;
-        }
-        if (step.kind == Kind::cancel) return cancel_composition(source);
-        const auto edited = text_field(state, ime_field);
-        const auto id = edited.composition ? edited.composition->id : 0;
-        std::optional<decltype(TextEditRequest::operation)> operation;
-        if (state.selected != ime_item || !eligible_text(ime_field)) {
-            edit_diagnostics = {{"stale_composition", Severity::error, "/composition",
-                                 "Composition target changed during the platform session."}};
-        } else {
-            if (step.kind == Kind::start)
-                operation = TextCompositionStart{};
-            else if (step.kind == Kind::update)
-                operation = TextCompositionUpdate{id, std::move(step.text), step.caret};
-            else
-                operation = TextCompositionCommit{id, std::move(step.text)};
-            typing = true; // A committed composition joins the surrounding typing.
-            edit_diagnostics =
-                try_text(ime_field, {edited.owner, edited.revision, std::move(*operation)}, source).diagnostics;
-            typing = false;
-        }
-        // A rejected commit still ends the platform session: drop preedit, keep committed bytes.
-        if (step.kind == Kind::commit && !edit_diagnostics.empty()) {
-            auto rejected = std::move(edit_diagnostics);
-            cancel_composition(source);
-            edit_diagnostics = std::move(rejected);
-        }
-        report("Composition", state.selected, edit_diagnostics);
+        const auto selected = state.selected;
+        typing = true; // A committed composition joins the surrounding typing.
+        const auto result = call([&] { return runtime.ime(std::move(step), source); });
+        typing = false;
+        edit_diagnostics = problems(result);
+        report("Composition", selected, edit_diagnostics);
     }
     // Logical caret rectangle in the composing, else the focused, text editor's presented text,
     // for platform candidate placement. Multiple-line notes place it on the caret's visual row.
-    std::optional<Rect> caret_rect() {
-        std::optional<TextField> field;
-        for (const auto composing : all_text_fields)
-            if (text_field(state, composing).composition) field = composing;
-        if (!field) field = focused_text(take(focus.refresh(view.hit())).focused);
-        if (!field) return {};
-        const auto shown = take(display_text_edit(text_field(state, *field)));
-        const auto layout = caret_layout(*field, shown.text);
-        if (!layout) return {};
-        auto caret = layout->first.caret(shown.caret);
-        caret.origin = {layout->second.x + caret.origin.x, layout->second.y + caret.origin.y};
-        return caret;
-    }
+    std::optional<Rect> caret_rect() const { return runtime.caret(); }
 
 private:
-    UiDrawList presented; // The last eased frame returned by present().
-    bool presence_initialized = false;
-    bool notices_presented = false; // The last paint had live notices or fades to retire.
-    bool eligible_text(TextField field) {
-        // The Material field keeps editing while its own list is open.
-        const bool open = field == TextField::material && state.menu == OpenMenu::material;
-        return (state.menu == OpenMenu::none || open) && focused_on(info(field).id) &&
-               static_cast<bool>(
-                   request_semantic_action(view.semantic(), *view.tree->find(info(field).id), "activate"));
-    }
-    void cancel_composition(CommandSource source) {
-        for (const auto field : all_text_fields) {
-            const auto edited = text_field(state, field);
-            if (!edited.composition) continue;
-            const auto outcome =
-                try_text(field, {edited.owner, edited.revision, TextCompositionCancel{edited.composition->id}}, source);
-            if (outcome.status != CommandOutcomeStatus::success) {
-                // Presentation failed; drop preedit anyway so no stale session survives,
-                // and replace the view once a presentation succeeds.
-                auto& retained = text_field(state, field);
-                retained.composition.reset();
-                ++retained.revision;
-                auto next = state;
-                auto candidate_focus = focus;
-                if (auto candidate = stage(next, viewport, offsets, candidate_focus, false)) {
-                    state = std::move(next);
-                    focus = std::move(candidate_focus);
-                    accept(std::move(*candidate.value));
-                }
-            }
-        }
-    }
-    // Pointer scrubbing over Scale and the Position components. Each changed step count runs the
-    // field's own command from the value the scrub started at; Escape requests the start value
-    // again. Returns true when the event was consumed.
-    bool scrub(const NumberDragDispatchResult& result, CommandSource source) {
-        std::optional<std::size_t> field;
-        if (result.input) field = number_command(view.tree->get(*result.input)->events.at("activate"));
-        if (result.started && field) {
-            // The scrub starts from the parsed draft, like a step; an invalid draft cannot scrub.
-            auto origin = ui::parse_number(number_fields[*field].range, number_draft(state.item(), *field).text);
-            if (!origin) {
-                number_drag.reset();
-                edit_diagnostics = std::move(origin.diagnostics);
-                report(number_fields[*field].name, state.selected, edit_diagnostics, number_fields[*field].range);
-                observe();
-                return true;
-            }
-            scrub_origin = {*field, *origin.value};
-        }
-        if (result.steps && field && scrub_origin && scrub_origin->first == *field) {
-            const auto& item = state.item();
-            const auto origin = scrub_origin->second;
-            // Clamped steps can repeat the accepted value; only a change runs the command.
-            if (take(ui::step_number(number_fields[*field].range, origin, *result.steps)) !=
-                    number_value(item, *field) ||
-                pending(item, *field)) {
-                if (try_number(*field, NumberScrub{origin, *result.steps}, source).status !=
-                    CommandOutcomeStatus::success)
-                    number_drag.reset();
-            }
-        }
-        if (result.ended || !number_drag.pressed()) scrub_origin.reset();
-        if (result.focus) {
-            (void)take(focus.focus(view.hit(), *result.focus));
-            refresh(true);
-            return true;
-        }
-        if (result.consumed) observe();
-        return result.consumed;
-    }
-    // Pointer caret placement and drag selection in the name and notes editors. A press focuses the
-    // editor and places the caret at the nearest stop of its presented rows, or extends with Shift;
-    // moves and the release extend from that anchor. Each changed selection runs the field's own
-    // command. Returns true when the event was consumed.
-    bool select_text(const TextPointerDispatchResult& result, CommandSource source) {
-        if (result.focus) (void)take(focus.focus(view.hit(), *result.focus));
-        std::optional<TextField> field;
-        if (result.input) field = text_command(view.tree->get(*result.input)->events.at("activate"));
-        if (field && result.point && !composing()) {
-            const auto& current = text_field(state, *field);
-            if (const auto layout = caret_layout(*field, current.text)) {
-                const auto& [carets, origin] = *layout;
-                const auto offset = carets.offset_at({result.point->x - origin.x, result.point->y - origin.y});
-                const auto anchor = result.extend ? current.anchor : offset;
-                if (anchor != current.anchor || offset != current.caret) {
-                    const auto outcome =
-                        try_text(*field, {current.owner, current.revision, TextEditSelection{anchor, offset}}, source);
-                    if (outcome.status != CommandOutcomeStatus::success) {
-                        text_pointer.reset();
-                        edit_diagnostics = outcome.diagnostics;
-                        report(std::string(info(*field).subject) + " edit", state.selected, edit_diagnostics);
-                    }
-                    vertical_goal.reset();
-                }
-            }
-        }
-        if (result.focus) {
-            refresh(true);
-            return true;
-        }
-        if (result.consumed) observe();
-        return result.consumed;
-    }
-    // Hierarchy reordering by pointer. The press stays an ordinary row press until the drag
-    // starts; a drop requests item.move. Returns true when the event was consumed.
-    bool drag(const CollectionDragDispatchResult& result, CommandSource source) {
-        if (result.started && (result.source == state.items.front().id || searching(state))) {
-            // The Scene root cannot move, and a filtered Hierarchy hides neighbors: leave the press to
-            // ordinary click routing.
-            hierarchy_drag.reset();
-            return false;
-        }
-        if (result.started) {
-            pointer.reset();
-            slider_pointer.reset();
-        }
-        if (result.drop && result.source) {
-            const auto item = *result.source;
-            const auto target = *result.drop;
-            state.drag_source.reset();
-            state.row_drag.reset();
-            state.drop_target.reset();
-            if (move_index(state, item, target))
-                checked(move(item, target, source));
-            else
-                refresh();
-        } else {
-            present_drag(result.ended ? CollectionDragDispatchResult{} : result);
-        }
-        if (result.consumed) observe();
-        return result.consumed;
-    }
-    // The Display color swatch is a copy source while its panel is closed. Every other Hierarchy row whose
-    // color differs accepts its color, so the dispatcher's accepting targets are the rows a drop changes.
-    DragDropScope color_scope() const {
-        DragDropScope scope;
-        if (state.section == "display" && state.menu == OpenMenu::none)
-            scope.sources.push_back({"display-color", std::string(color_payload), {.copy = true}});
-        const auto& shown = state.item();
-        for (const auto& item : state.items)
-            if (item.id != shown.id && item.color != shown.color)
-                scope.targets.push_back({"hierarchy-item-" + item.id, {std::string(color_payload)}, {.copy = true}});
-        return scope;
-    }
-    // Display color dragging by pointer. The press stays an ordinary trigger press until the drag
-    // starts; a drop on another item requests item.color. Returns true when the event was consumed.
-    bool drag_color(const DragDropDispatchResult& result, CommandSource source) {
-        if (result.started) {
-            pointer.reset();
-            slider_pointer.reset();
-        }
-        if (result.drop) {
-            const auto target = color_drop(state, state.selected, result.drop);
-            state.color_drag.reset();
-            state.color_targets.clear();
-            state.color_drop.reset();
-            if (target)
-                checked(copy_color(*target, state.selected, source));
-            else
-                refresh();
-        } else {
-            present_color(result);
-        }
-        if (result.consumed) observe();
-        return result.consumed;
-    }
-    // Panel tab dragging by pointer. The press stays an ordinary tab press until the drag starts; a
-    // drop requests dock.move. Returns true when the event was consumed.
-    bool dock_tab_drag(const DockDragDispatchResult& result, CommandSource source) {
-        if (result.started) {
-            pointer.reset();
-            slider_pointer.reset();
-        }
-        if (result.drop && result.panel) {
-            const auto panel = *result.panel;
-            const auto drop = *result.drop;
-            state.dock_panel.reset();
-            state.dock_drag.reset();
-            state.dock_drop.reset();
-            checked(dock(panel, drop.stack, drop.placement, source));
-        } else {
-            present_dock(result.ended ? DockDragDispatchResult{} : result);
-        }
-        if (result.consumed) observe();
-        return result.consumed;
-    }
-    // Restages the view when the dragged panel's preview moves or the drop target changes.
-    bool present_dock(const DockDragDispatchResult& result) {
-        const bool active = dock_drag.dragging() && result.panel && result.position;
-        auto panel = active ? result.panel : std::nullopt;
-        auto position = active ? result.position : std::nullopt;
-        auto target = active ? result.target : std::nullopt;
-        if (state.dock_panel == panel && state.dock_drag == position && state.dock_drop == target) return false;
-        state.dock_panel = std::move(panel);
-        state.dock_drag = position;
-        state.dock_drop = std::move(target);
-        refresh();
-        return true;
-    }
-    // Restages the view when the preview moves or the droppable or recolored rows change.
-    bool present_color(const DragDropDispatchResult& result) {
-        const bool active = result.source && !result.ended;
-        const auto position = active ? result.position : std::nullopt;
-        const auto target = active ? color_drop(state, state.selected, result.target) : std::nullopt;
-        std::vector<std::string> targets;
-        if (active)
-            for (const auto& over : result.targets)
-                if (auto key = color_drop(state, state.selected, over)) targets.push_back(std::move(*key));
-        if (state.color_drag == position && state.color_targets == targets && state.color_drop == target) return false;
-        state.color_drag = position;
-        state.color_targets = std::move(targets);
-        state.color_drop = target;
-        refresh();
-        return true;
-    }
-    // Restages the view when the drag presentation changes; only valid moves show an insertion point.
-    bool present_drag(const CollectionDragDispatchResult& result) {
-        auto source = result.position ? result.source : std::nullopt;
-        auto position = source ? result.position : std::nullopt;
-        auto target = source ? result.target : std::nullopt;
-        if (target && !move_index(state, *source, *target)) target.reset();
-        if (state.drag_source == source && state.row_drag == position && state.drop_target == target) return false;
-        state.drag_source = std::move(source);
-        state.row_drag = position;
-        state.drop_target = std::move(target);
-        refresh();
-        return true;
-    }
-    bool clipboard_key(const KeyDown& key, CommandSource source) {
-        if ((key.key != Key::c && key.key != Key::v && key.key != Key::x) ||
-            key.modifiers != Modifiers{.control = true} || key.repeat || state.menu != OpenMenu::none)
-            return false;
-        const auto field = focused_text(take(focus.refresh(view.hit())).focused);
-        if (!field) return false;
-        clipboard_diagnostics.clear();
-        const auto eligible = [&] { return eligible_text(*field); };
-        if (!eligible()) return true;
-        const auto selected = state.selected;
-        const auto edited = text_field(state, *field);
-        const auto target_unchanged = [&] {
-            return state.selected == selected && text_field(state, *field) == edited && eligible();
-        };
-        if (key.key == Key::c || key.key == Key::x) {
-            const auto begin = std::min(edited.anchor, edited.caret), end = std::max(edited.anchor, edited.caret);
-            if (begin == end) return true;
-            if (clipboard_write)
-                clipboard_diagnostics = clipboard_write(std::string_view(edited.text).substr(begin, end - begin));
-            else
-                clipboard_error("clipboard_unavailable", "No clipboard write service is connected.");
-            if (key.key == Key::x && clipboard_diagnostics.empty()) {
-                if (!target_unchanged()) {
-                    clipboard_error("stale_clipboard_target", "Clipboard target changed during the host request.");
-                } else {
-                    const auto outcome =
-                        try_text(*field, {edited.owner, edited.revision, TextEditErase{TextErase::forward}}, source);
-                    clipboard_diagnostics = outcome.diagnostics;
-                }
-            }
-        } else {
-            if (!clipboard_read) {
-                clipboard_error("clipboard_unavailable", "No clipboard read service is connected.");
-            } else {
-                auto text = clipboard_read();
-                if (!text) {
-                    clipboard_diagnostics = std::move(text.diagnostics);
-                } else if (!target_unchanged()) {
-                    clipboard_error("stale_clipboard_target", "Clipboard target changed during the host request.");
-                } else if (text.value->find('\0') != std::string::npos) {
-                    clipboard_error("clipboard_nul", "Clipboard text contains an embedded NUL.");
-                } else if (!text.value->empty()) {
-                    // Notes accept LF only: platform CRLF and lone CR line breaks become LF.
-                    if (edited.lines == TextLines::multiple) *text.value = line_feeds(std::move(*text.value));
-                    const auto outcome = try_text(
-                        *field, {edited.owner, edited.revision, TextEditInsert{std::move(*text.value)}}, source);
-                    clipboard_diagnostics = outcome.diagnostics;
-                }
-            }
-        }
-        report(key.key == Key::c ? "Copy" : key.key == Key::x ? "Cut" : "Paste", selected, clipboard_diagnostics);
-        return true;
-    }
-    static std::string line_feeds(std::string text) {
-        std::string result;
-        result.reserve(text.size());
-        for (std::size_t i = 0; i < text.size(); ++i) {
-            if (text[i] != '\r') {
-                result += text[i];
-                continue;
-            }
-            result += '\n';
-            if (i + 1 < text.size() && text[i + 1] == '\n') ++i;
+    // The last eased paint present() built, while it differs from the accepted paint.
+    UiDrawList presented;
+    bool presence_initialized = false, notices_presented = false;
+    MenuDispatcher menu{"actions-menu"}, context_menu{"item-menu"};
+    MenuBarDispatcher menu_bar{"menubar"};
+    ModalDispatcher palette_modal{"palette"};
+    ColorPickerDispatcher display_color{"display-color"};
+    SearchableComboBoxDispatcher material{"material"};
+    NumberDragDispatcher number_drag;
+    std::optional<std::pair<std::size_t, double>> scrub_origin; // Field and value the active scrub started at.
+    std::optional<std::string> scrubbed;                        // The input the presentation marks as scrubbed.
+    CollectionDragDispatcher hierarchy_drag{"hierarchy"};
+    DragDropDispatcher color_drag;
+    DockDragDispatcher dock_drag{std::string(dock_id), {.handle_size = pane_limits.handle_size}};
+    // Host requests a command reads while it runs, set only around the runtime call that runs it.
+    std::optional<TextEditRequest> edit;
+    std::optional<std::pair<std::size_t, NumberRequest>> number_request;
+    std::optional<int> amount;
+    std::optional<HsvColor> picked_color;              // The dispatcher's request for one color.area/color.hue command.
+    std::optional<SelectionGesture> selection_request; // How the next select.<key> combines with the selection.
+    // The notes column where Up/Down began, valid while the notes keep the revision it produced.
+    struct VerticalGoal {
+        std::uint64_t owner = 0, revision = 0;
+        float x = 0;
+    };
+    std::optional<VerticalGoal> vertical_goal;
+    // History merging: the input gesture an edit belongs to, pressed pointers and typed text edits.
+    std::uint64_t gesture_serial = 0;
+    std::set<std::uint32_t> pressed_pointers;
+    bool typing = false;
+    // The latest input time, which host-made pointer cancellations take.
+    std::chrono::microseconds time{0};
+    bool settling = false;
+    std::optional<std::string> then; // The control a command focuses once its presentation settles.
+
+    // Runs one runtime call, then observes its presentation and lets the host dispatchers follow it.
+    template<class Work> Result<ui::RuntimeUpdate> call(Work&& work) {
+        auto result = work();
+        sync();
+        if (settling) return result;
+        settle();
+        // A command's focus applies once the popups it closed have returned focus; an absent control takes none.
+        while (then) {
+            const auto target = std::exchange(then, std::nullopt);
+            if (view.tree->find(*target)) focus_id(*target);
         }
         return result;
+    }
+    // Copies the runtime's accepted presentation into the view and paints the focused text editor over it.
+    void sync() {
+        const auto shown_view = runtime.presentation();
+        view.commands = shown_view.commands;
+        view.tree = &shown_view.tree;
+        view.styles.assign(shown_view.styles.begin(), shown_view.styles.end());
+        view.layout = shown_view.layout;
+        view.inspection = runtime.inspection();
+        view.focused = shown_view.focused;
+        view.motion.reset();
+        view.editing = editing_paint(view, view.layout, view.styles, state, view.focused, text);
+        if (view.editing.empty())
+            view.paint = runtime.frame();
+        else
+            view.paint = take(build_paint_list({view.tree, view.styles, &view.layout, &text, 0, view.editing}));
+    }
+    // The host dispatchers follow each accepted presentation: a Modal or menu that opened takes focus, one that
+    // closed returns it, a popup whose trigger left closes, and drags present their targets again, until nothing
+    // changes.
+    void settle() {
+        settling = true;
+        struct Done {
+            bool& flag;
+            ~Done() { flag = false; }
+        } done{settling};
+        for (int round = 0; round < 8 && follow(); ++round) {
+        }
+    }
+    // One round of settle(); returns whether it changed the presentation.
+    bool follow() {
+        std::optional<std::string> target;
+        const auto aim = [&](std::optional<NodeHandle> node) {
+            if (node) target = id_of(*node);
+        };
+        // Refreshed on closed views too, so it remembers the opener; opening focuses the palette's search box and
+        // closing returns focus to the opener.
+        const auto layer = take(palette_modal.refresh(view.hit(), view.focused));
+        aim(layer.focus);
+        bool dismissed = false;
+        for (const auto& transition : {take(menu.refresh(view.hit())), take(context_menu.refresh(view.hit()))}) {
+            aim(transition.focus);
+            dismissed = dismissed || transition.dismiss;
+        }
+        // Opening a menu bar menu focuses its first command; closing returns focus to where it was.
+        const auto bar = take(menu_bar.refresh(view.hit()));
+        aim(bar.focus);
+        const auto picker = take(display_color.refresh(view.hit()));
+        aim(picker.focus);
+        const auto searched = take(material.refresh(view.hit()));
+        aim(searched.focus);
+        dismissed = dismissed || bar.dismiss || picker.dismiss || searched.dismiss;
+        if (take(number_drag.refresh(view.hit())).ended) scrub_origin.reset();
+        if (layer.reset_pointer || dismissed) cancel_pointers();
+        if (dismissed) {
+            state.menu = OpenMenu::none;
+            update_focus(target);
+            return true;
+        }
+        if (target) {
+            update_focus(target);
+            return true;
+        }
+        // The layout clamps each split to its panes' limits; the state takes the size it presents.
+        std::vector<std::pair<std::string, float>> resolved;
+        for (const auto* split : dock_splits(state.dock))
+            if (const auto size = runtime.split(split_id(split->key)); size && *size != split->size)
+                resolved.emplace_back(split->key, *size);
+        if (!resolved.empty()) {
+            for (const auto& [key, size] : resolved) state.dock = take(resize_split(state.dock, key, size));
+            refresh();
+            return true;
+        }
+        // Scrolling or replacement can move the insertion point under a stationary pointer.
+        if (present_drag(take(hierarchy_drag.refresh(view.hit())))) return true;
+        if (present_color(take(color_drag.refresh(view.hit(), color_scope())))) return true;
+        const auto docked = take(dock_drag.refresh(view.hit(), state.dock));
+        if (present_dock(docked.ended ? DockDragDispatchResult{} : docked)) return true;
+        // A scrub that started or ended marks its input again.
+        if (number_drag.captured() != scrubbed) {
+            scrubbed = number_drag.captured();
+            refresh();
+            return true;
+        }
+        return false;
+    }
+    // Presents the accepted state again with focus on `target`, when it names a control.
+    void update_focus(const std::optional<std::string>& target) {
+        auto result = call([&] {
+            return runtime.update([&](ui::Change& change) {
+                change.set(shown, std::make_shared<const State>(state));
+                if (target) change.focus(*target);
+            });
+        });
+        if (!result && target) refresh();
+    }
+    std::string id_of(NodeHandle node) const {
+        const auto& id = view.tree->get(node)->id;
+        require(id.has_value(), "Inspector dispatchers need author IDs");
+        return *id;
+    }
+    // Focuses a node a host dispatcher named in the current presentation.
+    void focus_node(NodeHandle node) { focus_id(id_of(node)); }
+    // Focuses `id` when it can take focus; an ineligible control leaves focus where it is.
+    void try_focus(std::string_view id) {
+        (void)call([&] { return runtime.update([&](ui::Change& change) { change.focus(std::string(id)); }); });
+    }
+    void close_menu() {
+        state.menu = OpenMenu::none;
+        cancel_pointers();
+        refresh();
+    }
+    // Ends every press the runtime holds, so a release activates nothing, as a popup closing under it does.
+    void cancel_pointers() {
+        for (const auto pointer : pressed_pointers)
+            (void)call(
+                [&] { return runtime.dispatch({time, PointerCancel{PointerId{pointer}}}, CommandSource::pointer); });
+    }
+    // An input a host dispatcher consumed; marks follow when a scrub starts or ends.
+    void hover(const InputEvent&, CommandSource) {
+        if (number_drag.captured() != scrubbed) {
+            scrubbed = number_drag.captured();
+            refresh();
+        }
+    }
+    // Input the runtime routes; a command it runs must succeed.
+    void forward(const InputEvent& event, CommandSource source) {
+        const auto result = take(call([&] { return runtime.dispatch(event, source); }));
+        for (const auto& execution : result.executions) checked(execution.outcome);
+    }
+    // Pointer and wheel input for the runtime. A click's modifiers choose how it changes the Hierarchy selection;
+    // a press on the Scene toggle focuses its row, a press on a property caption focuses the control it labels,
+    // and a press that moves focus reveals the focused control.
+    void point(const InputEvent& event, CommandSource source) {
+        const auto before = runtime.focused();
+        std::optional<std::string> redirect;
+        const auto* down = std::get_if<PointerDown>(&event.data);
+        if (down && down->button == PointerButton::primary)
+            if (const auto target = take(hit_test(view.hit(), down->position)).target) {
+                if (const auto pressed = runtime.press_target(down->position);
+                    pressed && pressed->starts_with("hierarchy-toggle-"))
+                    redirect = "hierarchy-item-" + pressed->substr(17);
+                else if (const auto labelled = take(label_target(*view.tree, *target)))
+                    redirect = id_of(*labelled);
+            }
+        if (const auto* up = std::get_if<PointerUp>(&event.data)) selection_request = selection_gesture(up->modifiers);
+        auto result = call([&] { return runtime.dispatch(event, source); });
+        selection_request.reset();
+        for (const auto& execution : take(std::move(result)).executions) checked(execution.outcome);
+        if (redirect)
+            try_focus(*redirect);
+        else if (down && runtime.focused() != before && runtime.focused())
+            focus_id(*runtime.focused());
     }
     // `range` names the bounds of a rejected numeric field.
     void report(std::string_view operation, std::string_view item, const std::vector<Diagnostic>& diagnostics,
@@ -3775,71 +3601,178 @@ private:
             std::cerr << operation << " for " << item << ": " << diagnostic.code << " at " << diagnostic.path << ": "
                       << diagnostic.message << '\n';
     }
-    // Shows the feedback as the error notice, or removes that notice once the feedback is clear. Presenting
-    // it publishes the accepted state again with the notice; when even that cannot be presented, such as while
-    // text measurement fails, the view stays as it was and the notice appears with the next view. The native
-    // host then shows the feedback in the window title instead.
+    // Shows the feedback as the error notice, or removes that notice once the feedback is clear. Presenting it
+    // publishes the accepted state again with the notice; when even that cannot be presented, such as while text
+    // measurement fails, the view stays as it was and the notice appears with the next view. The native host then
+    // shows the feedback in the window title instead.
     void show_feedback() {
         state.notify("feedback", feedback.empty()
                                      ? std::nullopt
                                      : std::optional(Notice{"feedback", ui::ToastSeverity::error, feedback}));
-        auto next = state;
-        auto candidate_focus = focus;
-        auto candidate = stage(next, viewport, offsets, candidate_focus, false);
-        if (candidate && prepare_paint)
-            if (auto diagnostics = prepare_paint(candidate.value->paint); !diagnostics.empty())
-                candidate = {std::nullopt, std::move(diagnostics)};
-        if (!candidate) return;
-        state = std::move(next);
-        focus = std::move(candidate_focus);
-        accept(std::move(*candidate.value));
+        (void)call([&] {
+            return runtime.update([&](ui::Change& change) { change.set(shown, std::make_shared<const State>(state)); });
+        });
     }
-    void clipboard_error(std::string code, std::string message) {
-        clipboard_diagnostics = {{std::move(code), Severity::error, "/clipboard", std::move(message)}};
+    // Pointer scrubbing over Scale and the Position components. Each changed step count runs the field's own
+    // command from the value the scrub started at; Escape requests the start value again. Returns true when the
+    // event was consumed.
+    bool scrub(const NumberDragDispatchResult& result, CommandSource source) {
+        std::optional<std::size_t> field;
+        if (result.input) field = number_command(view.tree->get(*result.input)->events.at("activate"));
+        if (result.started && field) {
+            // The scrub starts from the parsed draft, like a step; an invalid draft cannot scrub.
+            auto origin = ui::parse_number(number_fields[*field].range, number_draft(state.item(), *field).text);
+            if (!origin) {
+                number_drag.reset();
+                edit_diagnostics = std::move(origin.diagnostics);
+                report(number_fields[*field].name, state.selected, edit_diagnostics, number_fields[*field].range);
+                return true;
+            }
+            scrub_origin = {*field, *origin.value};
+        }
+        const auto focus = result.focus ? std::optional(id_of(*result.focus)) : std::nullopt;
+        if (result.steps && field && scrub_origin && scrub_origin->first == *field) {
+            const auto& item = state.item();
+            const auto origin = scrub_origin->second;
+            // Clamped steps can repeat the accepted value; only a change runs the command.
+            if (take(ui::step_number(number_fields[*field].range, origin, *result.steps)) !=
+                    number_value(item, *field) ||
+                pending(item, *field)) {
+                if (try_number(*field, NumberScrub{origin, *result.steps}, source).status !=
+                    CommandOutcomeStatus::success)
+                    number_drag.reset();
+            }
+        }
+        if (result.ended || !number_drag.pressed()) scrub_origin.reset();
+        if (focus) {
+            focus_id(*focus);
+            return true;
+        }
+        if (result.consumed) hover({}, source);
+        return result.consumed;
     }
-    ui::Session session;
-    CommandExecutor executor;
-    PointerDispatcher pointer{PointerSnapshotPolicy::compatible_author_ids};
-    // One dispatcher per split of the docked layout, by split key; accept() follows the layout.
-    std::map<std::string, SplitPaneDispatcher, std::less<>> splitters;
-    DockDragDispatcher dock_drag{std::string(dock_id), {.handle_size = pane_limits.handle_size}};
-    MenuDispatcher menu{"actions-menu"}, context_menu{"item-menu"};
-    MenuBarDispatcher menu_bar{"menubar"};
-    ModalDispatcher palette_modal{"palette"};
-    ComboBoxDispatcher purpose{"purpose"};
-    ColorPickerDispatcher display_color{"display-color"};
-    SearchableComboBoxDispatcher material{"material"};
-    NumberDragDispatcher number_drag;
-    TextPointerDispatcher text_pointer;
-    std::optional<std::pair<std::size_t, double>> scrub_origin; // Field and value the active scrub started at.
-    CollectionDragDispatcher hierarchy_drag{"hierarchy"};
-    DragDropDispatcher color_drag;
-    Offsets offsets;
-    std::optional<TextEditRequest> edit;
-    std::optional<std::pair<std::size_t, NumberRequest>> number_request;
-    std::string ime_item;
-    TextField ime_field = TextField::name;
-    bool ime_ignored = false;
-    // The notes column where Up/Down began, valid while the notes keep the revision it produced.
-    struct VerticalGoal {
-        std::uint64_t owner = 0, revision = 0;
-        float x = 0;
-    };
-    std::optional<VerticalGoal> vertical_goal;
-    std::optional<int> amount;
-    std::optional<std::pair<std::string, float>> split; // The resized split and its requested first-pane size.
-    std::optional<HsvColor> picked_color;              // The dispatcher's request for one color.area/color.hue command.
-    std::optional<SelectionGesture> selection_request; // How the next select.<key> combines with the selection.
-    std::optional<PointerId> slider_pointer;
-    // History merging: the input gesture an edit belongs to, pressed pointers and typed text edits.
-    std::uint64_t gesture_serial = 0;
-    std::set<std::uint32_t> pressed_pointers;
-    bool typing = false;
-    std::optional<State> pending_state;
-    std::optional<FocusDispatcher> pending_focus;
-    std::optional<View> pending_view;
-    std::uint64_t generation = 1, sequence = 0;
-
+    // Hierarchy reordering by pointer. The press stays an ordinary row press until the drag starts; a drop
+    // requests item.move. Returns true when the event was consumed.
+    bool drag(const CollectionDragDispatchResult& result, CommandSource source) {
+        if (result.started && (result.source == state.items.front().id || searching(state))) {
+            // The Scene root cannot move, and a filtered Hierarchy hides neighbors: leave the press to ordinary
+            // click routing.
+            hierarchy_drag.reset();
+            return false;
+        }
+        if (result.started) cancel_pointers();
+        if (result.drop && result.source) {
+            const auto item = *result.source;
+            const auto target = *result.drop;
+            state.drag_source.reset();
+            state.row_drag.reset();
+            state.drop_target.reset();
+            if (move_index(state, item, target))
+                checked(move(item, target, source));
+            else
+                refresh();
+        } else {
+            present_drag(result.ended ? CollectionDragDispatchResult{} : result);
+        }
+        return result.consumed;
+    }
+    // The Display color swatch is a copy source while its panel is closed. Every other Hierarchy row whose color
+    // differs accepts its color, so the dispatcher's accepting targets are the rows a drop changes.
+    DragDropScope color_scope() const {
+        DragDropScope scope;
+        if (state.section == "display" && state.menu == OpenMenu::none)
+            scope.sources.push_back({"display-color", std::string(color_payload), {.copy = true}});
+        const auto& item = state.item();
+        for (const auto& other : state.items)
+            if (other.id != item.id && other.color != item.color)
+                scope.targets.push_back({"hierarchy-item-" + other.id, {std::string(color_payload)}, {.copy = true}});
+        return scope;
+    }
+    // Display color dragging by pointer. The press stays an ordinary trigger press until the drag starts; a drop
+    // on another item requests item.color. Returns true when the event was consumed.
+    bool drag_color(const DragDropDispatchResult& result, CommandSource source) {
+        if (result.started) cancel_pointers();
+        if (result.drop) {
+            const auto target = color_drop(state, state.selected, result.drop);
+            state.color_drag.reset();
+            state.color_targets.clear();
+            state.color_drop.reset();
+            if (target)
+                checked(copy_color(*target, state.selected, source));
+            else
+                refresh();
+        } else {
+            present_color(result);
+        }
+        return result.consumed;
+    }
+    // Panel tab dragging by pointer. The press stays an ordinary tab press until the drag starts; a drop requests
+    // dock.move. Returns true when the event was consumed.
+    bool dock_tab_drag(const DockDragDispatchResult& result, CommandSource source) {
+        if (result.started) cancel_pointers();
+        if (result.drop && result.panel) {
+            const auto panel = *result.panel;
+            const auto drop = *result.drop;
+            state.dock_panel.reset();
+            state.dock_drag.reset();
+            state.dock_drop.reset();
+            checked(dock(panel, drop.stack, drop.placement, source));
+        } else {
+            present_dock(result.ended ? DockDragDispatchResult{} : result);
+        }
+        return result.consumed;
+    }
+    // Presents the state again when the dragged panel's preview moves or the drop target changes.
+    bool present_dock(const DockDragDispatchResult& result) {
+        const bool active = dock_drag.dragging() && result.panel && result.position;
+        auto panel = active ? result.panel : std::nullopt;
+        auto position = active ? result.position : std::nullopt;
+        auto target = active ? result.target : std::nullopt;
+        if (state.dock_panel == panel && state.dock_drag == position && state.dock_drop == target) return false;
+        state.dock_panel = std::move(panel);
+        state.dock_drag = position;
+        state.dock_drop = std::move(target);
+        refresh();
+        return true;
+    }
+    // Presents the state again when the preview moves or the droppable or recolored rows change.
+    bool present_color(const DragDropDispatchResult& result) {
+        const bool active = result.source && !result.ended;
+        const auto position = active ? result.position : std::nullopt;
+        const auto target = active ? color_drop(state, state.selected, result.target) : std::nullopt;
+        std::vector<std::string> targets;
+        if (active)
+            for (const auto& over : result.targets)
+                if (auto key = color_drop(state, state.selected, over)) targets.push_back(std::move(*key));
+        if (state.color_drag == position && state.color_targets == targets && state.color_drop == target) return false;
+        state.color_drag = position;
+        state.color_targets = std::move(targets);
+        state.color_drop = target;
+        refresh();
+        return true;
+    }
+    // Presents the state again when the drag presentation changes; only valid moves show an insertion point.
+    bool present_drag(const CollectionDragDispatchResult& result) {
+        auto source = result.position ? result.source : std::nullopt;
+        auto position = source ? result.position : std::nullopt;
+        auto target = source ? result.target : std::nullopt;
+        if (target && !move_index(state, *source, *target)) target.reset();
+        if (state.drag_source == source && state.row_drag == position && state.drop_target == target) return false;
+        state.drag_source = std::move(source);
+        state.row_drag = position;
+        state.drop_target = std::move(target);
+        refresh();
+        return true;
+    }
+    // The host's marks on each presentation the runtime styles: a Display color drag marks the rows a drop could
+    // recolor and the one under the pointer, and a scrubbed input is active.
+    void mark(const UiTree& tree, InteractionState& marks) const {
+        for (const auto& key : state.color_targets)
+            if (const auto row = tree.find("hierarchy-item-" + key)) marks.drop_targets.push_back(*row);
+        if (state.color_drop) marks.drop_over = tree.find("hierarchy-item-" + *state.color_drop);
+        if (const auto scrubbing = number_drag.captured())
+            if (const auto node = tree.find(*scrubbing)) marks.active.push_back(*node);
+    }
     // Typed text joins per field and item; other edits join only within one input gesture.
     std::string merge_key(std::string_view command) const {
         return std::string(command) + '/' + state.selected + '/' +
@@ -3850,188 +3783,10 @@ private:
         require(!outcome.diagnostics.empty(), "Inspector command failed without diagnostics");
         (void)take(Result<int>{std::nullopt, outcome.diagnostics});
     }
-    static void store_offsets(Offsets& offsets, const View& view, const std::vector<ScrollUpdate>& updates) {
-        for (const auto& update : updates) {
-            const auto& id = view.tree->get(update.container)->id;
-            require(id.has_value(), "Inspector scroll owners need stable author IDs");
-            offsets[*id] = update.offset;
-        }
-    }
-    Result<View> prepare(const State& state, Size viewport, const Offsets& offsets, const CommandSnapshot& commands) {
-        auto authored = session.lower(Form(state, viewport, commands), context);
-        if (!authored) return {std::nullopt, std::move(authored.diagnostics)};
-        auto document = commands.apply_eligibility(authored.value->document, context);
-        if (!document) return {std::nullopt, std::move(document.diagnostics)};
-        auto tree = UiTree::create(*document.value, context);
-        if (!tree) return {std::nullopt, std::move(tree.diagnostics)};
-        auto sheet = appearance(state);
-        auto styles = resolve_styles({tree.value->get(), &sheet, {}, authored.value->styles});
-        if (!styles) return {std::nullopt, std::move(styles.diagnostics)};
-        std::vector<Point> requested((*tree.value)->size());
-        for (const auto& [id, offset] : offsets)
-            if (const auto node = (*tree.value)->find(id)) requested[node->index] = offset;
-        auto layout = compute_layout({tree.value->get(), *styles.value, viewport, &text, requested});
-        if (!layout) return {std::nullopt, std::move(layout.diagnostics)};
-        auto paint = build_paint_list({tree.value->get(), *styles.value, &*layout.value, &text});
-        if (!paint) return {std::nullopt, std::move(paint.diagnostics)};
-        return {View{commands,
-                     std::move(*tree.value),
-                     std::move(*styles.value),
-                     std::move(*layout.value),
-                     {},
-                     std::move(*paint.value),
-                     {},
-                     std::move(sheet),
-                     std::move(authored.value->styles)},
-                {}};
-    }
-    Result<View> stage(State& candidate, Size viewport, Offsets requested, FocusDispatcher& candidate_focus,
-                       bool reveal) {
-        present_material(candidate);
-        present_texture(candidate);
-        const auto commands = take(CommandSnapshot::publish(registry, ++generation, CommandMode::production,
-                                                            view_states(eligibility, candidate), item_ids(candidate)));
-        auto result = prepare(candidate, viewport, requested, commands);
-        if (!result) return result;
-        std::vector<std::pair<std::string, float>> resolved;
-        for (const auto* split : dock_splits(candidate.dock)) {
-            const auto geometry = take(split_pane_geometry(result.value->hit(), split_id(split->key)));
-            require(geometry.has_value(), "Inspector splitter is missing");
-            if (split->size != geometry->size) resolved.emplace_back(split->key, geometry->size);
-        }
-        if (!resolved.empty()) {
-            for (const auto& [key, size] : resolved) candidate.dock = take(resize_split(candidate.dock, key, size));
-            result = prepare(candidate, viewport, requested, commands);
-            if (!result) return result;
-        }
-        const auto focused = take(candidate_focus.refresh(result.value->hit())).focused;
-        if (reveal && focused) {
-            const auto updates = take(scroll_into_view(result.value->hit(), *focused));
-            if (!updates.empty()) {
-                store_offsets(requested, *result.value, updates);
-                result = prepare(candidate, viewport, requested, commands);
-                if (!result) return result;
-            }
-        }
-        // The palette keeps its active row in view while focus stays in its search box.
-        if (const auto active = candidate.palette ? palette_view(candidate, commands).active : std::nullopt)
-            if (const auto row = result.value->tree->find("palette-list-item-" + *active)) {
-                const auto updates = take(scroll_into_view(result.value->hit(), *row));
-                if (!updates.empty()) {
-                    store_offsets(requested, *result.value, updates);
-                    result = prepare(candidate, viewport, requested, commands);
-                    if (!result) return result;
-                }
-            }
-        // The Material list keeps its active option in view while focus stays in the field.
-        if (const auto active = candidate.material_active)
-            if (const auto row = result.value->tree->find("material-option-" + *active)) {
-                const auto updates = take(scroll_into_view(result.value->hit(), *row));
-                if (!updates.empty()) {
-                    store_offsets(requested, *result.value, updates);
-                    result = prepare(candidate, viewport, requested, commands);
-                    if (!result) return result;
-                }
-            }
-        const auto target = take(candidate_focus.refresh(result.value->hit())).focused;
-        auto candidate_pointer = pointer;
-        auto visuals = prepare_visuals(*result.value, interaction(*result.value, candidate, candidate_pointer, target),
-                                       candidate, text);
-        if (!visuals) return {std::nullopt, std::move(visuals.diagnostics)};
-        accept_visuals(*result.value, std::move(*visuals.value));
-        return result;
-    }
-    void accept(View candidate) {
-        view = std::move(candidate);
-        for (const auto& box : view.layout.boxes)
-            if (box.scroll) offsets[*view.tree->get(box.node)->id] = box.scroll->offset;
-        (void)take(pointer.refresh(view.hit()));
-        // Follow the layout's splits: drop dispatchers of removed splits and add new ones.
-        for (auto at = splitters.begin(); at != splitters.end();) {
-            const auto* node = find_dock_node(state.dock, at->first);
-            at = node && node->split() ? std::next(at) : splitters.erase(at);
-        }
-        for (const auto* split : dock_splits(state.dock))
-            if (!splitters.contains(split->key))
-                splitters.emplace(split->key, SplitPaneDispatcher{split_id(split->key)});
-        for (auto& [key, splitter] : splitters) (void)take(splitter.refresh(view.hit()));
-        if (take(number_drag.refresh(view.hit())).ended) scrub_origin.reset();
-        (void)take(text_pointer.refresh(view.hit()));
-        // Refreshed on closed views too, so it remembers the opener; opening focuses the palette's search
-        // box and closing returns focus to the opener.
-        const auto layer = take(palette_modal.refresh(view.hit(), take(focus.refresh(view.hit())).focused));
-        if (layer.focus) (void)take(focus.focus(view.hit(), *layer.focus));
-        if (layer.reset_pointer) {
-            pointer.reset();
-            slider_pointer.reset();
-        }
-        bool dismissed = false;
-        for (const auto& transition : {take(menu.refresh(view.hit())), take(context_menu.refresh(view.hit()))}) {
-            if (transition.focus) (void)take(focus.focus(view.hit(), *transition.focus));
-            dismissed = dismissed || transition.dismiss;
-        }
-        // Opening a menu bar menu focuses its first command; closing returns focus to where it was.
-        const auto bar = take(menu_bar.refresh(view.hit()));
-        if (bar.focus) (void)take(focus.focus(view.hit(), *bar.focus));
-        dismissed = dismissed || bar.dismiss;
-        const auto choice = take(purpose.refresh(view.hit()));
-        if (choice.focus) (void)take(focus.focus(view.hit(), *choice.focus));
-        const auto picker = take(display_color.refresh(view.hit()));
-        if (picker.focus) (void)take(focus.focus(view.hit(), *picker.focus));
-        const auto searched = take(material.refresh(view.hit()));
-        if (searched.focus) (void)take(focus.focus(view.hit(), *searched.focus));
-        dismissed = dismissed || choice.dismiss || picker.dismiss || searched.dismiss;
-        if (dismissed) {
-            state.menu = OpenMenu::none;
-            pointer.reset();
-            slider_pointer.reset();
-            refresh();
-            return;
-        }
-        // Scrolling or replacement can move the insertion point under a stationary pointer.
-        const auto reordered = take(hierarchy_drag.refresh(view.hit()));
-        if (present_drag(reordered)) return;
-        if (present_color(take(color_drag.refresh(view.hit(), color_scope())))) return;
-        const auto docked = take(dock_drag.refresh(view.hit(), state.dock));
-        if (present_dock(docked.ended ? DockDragDispatchResult{} : docked)) return;
-        observe();
-        session.publish();
-    }
-    InteractionState interaction(const View& candidate, const State& shown, PointerDispatcher& pointers,
-                                 std::optional<NodeHandle> focused) const {
-        InteractionState state;
-        // A Display color drag marks the rows a drop could recolor and the one under the pointer.
-        for (const auto& key : shown.color_targets)
-            if (const auto row = candidate.tree->find("hierarchy-item-" + key)) state.drop_targets.push_back(*row);
-        if (shown.color_drop) state.drop_over = candidate.tree->find("hierarchy-item-" + *shown.color_drop);
-        for (const auto& pointer : take(pointers.refresh(candidate.hit())).pointers) {
-            if (pointer.hovered) state.hovered.push_back(*pointer.hovered);
-            if (pointer.active) state.active.push_back(*pointer.active);
-        }
-        state.focused = focused;
-        if (slider_pointer) state.active.push_back(*candidate.tree->find("amount"));
-        for (const auto& [key, splitter] : splitters)
-            if (const auto handle = candidate.tree->find(split_id(key) + "-handle"); splitter.dragging() && handle)
-                state.active.push_back(*handle);
-        if (const auto scrubbed = number_drag.captured())
-            if (const auto node = candidate.tree->find(*scrubbed)) state.active.push_back(*node);
-        return state;
-    }
-    void observe() {
-        accept_visuals(
-            view, take(prepare_visuals(view, interaction(view, state, pointer, take(focus.refresh(view.hit())).focused),
-                                       state, text)));
-    }
-    int amount_at(Point point) const {
-        const auto& track = view.box("amount-track").border_box;
-        require(track.size.width > 8, "Inspector Slider has no travel");
-        return take(ui::slider_value_at(amount_range, (point.x - track.origin.x - 4) / (track.size.width - 8)));
-    }
     void set_amount(int value, CommandSource source) {
         if (value == state.item().amount) return;
         amount = value;
-        const auto outcome =
-            operate(take(request_semantic_action(view.semantic(), *view.tree->find("amount"), "activate")), source);
+        const auto outcome = outcome_of(call([&] { return runtime.invoke("item.amount", {}, source); }));
         amount.reset();
         checked(outcome);
     }
@@ -4444,9 +4199,7 @@ void breadcrumb_smoke() {
     auto input = [&](auto event, CommandSource source = CommandSource::keyboard) {
         app.input({++time, event}, source);
     };
-    const auto focused = [&](std::string_view id) {
-        return take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find(id);
-    };
+    const auto focused = [&](std::string_view id) { return app.view.focused == app.view.tree->find(id); };
     // The roles and names of the path's entries, in order, with "*" marking a step's select action.
     const auto steps = [&] {
         const auto& nodes = app.view.inspection.semantics.nodes;
@@ -4924,7 +4677,7 @@ void composition_smoke() {
     require(app.state.item().name.text == katakana, "Commit must replace the selected committed text");
     name = app.state.item().name;
     app.ime({Kind::update, "late", 4});
-    require(app.state.item().name == name && app.edit_diagnostics.front().code == "no_composition" &&
+    require(app.state.item().name == name && app.edit_diagnostics.front().code == "runtime_ime_closed" &&
                 app.feedback.starts_with("Composition could not finish."),
             "Late platform steps for a closed composition must fail without editing");
 
@@ -4932,11 +4685,13 @@ void composition_smoke() {
     app.ime({Kind::update, "\xe3\x81\x94", 3});
     app.input({0us, KeyDown{Key::tab}});
     require(!app.state.item().name.composition && app.state.item().name.text == katakana &&
-                take(app.focus.refresh(app.view.hit())).focused != app.view.tree->find("name"),
+                app.view.focused != app.view.tree->find("name"),
             "Focus traversal must cancel preedit before moving focus");
     app.ime({Kind::start});
+    require(app.edit_diagnostics.front().code == "runtime_ime_target" && !app.composing(),
+            "A session outside the name editor must not start");
     app.ime({Kind::update, "x", 1});
-    require(app.edit_diagnostics.front().code == "ime_target" && !app.composing() &&
+    require(app.edit_diagnostics.front().code == "runtime_ime_closed" && !app.composing() &&
                 app.state.item().name.text == katakana,
             "A session outside the name editor must be ignored");
     app.focus_id("name");
@@ -5003,7 +4758,7 @@ void edit_rejection_smoke() {
     }
     // Feedback that cannot be presented keeps the accepted presentation; the native title shows it instead.
     const auto generation = app.view.commands.generation();
-    const auto* tree = app.view.tree.get();
+    const auto* tree = app.view.tree;
     app.text.reject = true;
     for (const auto& event : std::vector<InputEvent>{
              {0us, kumihimo::TextInput{"retry"}}, {0us, KeyDown{Key::backspace}}, {0us, KeyDown{Key::right}}}) {
@@ -5011,7 +4766,7 @@ void edit_rejection_smoke() {
         require(app.edit_diagnostics.front().code == "inspector_measurement" && !app.feedback.empty(),
                 "Rejected text, deletion and selection staging must preserve the original diagnostic");
         unchanged();
-        require(app.view.tree.get() == tree && app.view.commands.generation() == generation && !app.feedback_shown(),
+        require(app.view.tree == tree && app.view.commands.generation() == generation && !app.feedback_shown(),
                 "Unpresentable feedback must keep the accepted view");
     }
     app.text.reject = false;
@@ -5296,7 +5051,7 @@ void appearance_smoke() {
     const auto sphere = app.view.center("hierarchy-item-sphere");
     const auto accepted = app.state.items;
     const auto generation = app.view.commands.generation();
-    const auto* tree = app.view.tree.get();
+    const auto* tree = app.view.tree;
     const auto normal = style("hierarchy-item-sphere").background;
     require(row.size.height >= 30 && style("name").corner_radius == 6 && style("amount-track").corner_radius == 4,
             "Inspector must use comfortable hierarchy rows and rounded controls");
@@ -5306,8 +5061,8 @@ void appearance_smoke() {
     std::vector<UiDrawList> states{app.view.paint};
     app.input({0us, PointerMove{{1}, sphere}}, CommandSource::pointer);
     states.push_back(app.view.paint);
-    require(app.view.tree.get() == tree && app.view.commands.generation() == generation &&
-                app.state.items == accepted && app.state.selected == "cube" && app.executions == 0,
+    require(app.view.tree == tree && app.view.commands.generation() == generation && app.state.items == accepted &&
+                app.state.selected == "cube" && app.executions == 0,
             "Hover feedback must retain the accepted tree, commands and item values");
     const auto hovered = style("hierarchy-item-sphere").background;
     app.input({0us, PointerDown{{1}, sphere}}, CommandSource::pointer);
@@ -5620,12 +5375,12 @@ void visibility_smoke() {
             "Visibility must expose a named radio group with the accepted choice checked");
     app.focus_id("sections-tab-display");
     input(KeyDown{Key::tab});
-    require(take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find("visibility-option-inherited"),
+    require(app.view.focused == app.view.tree->find("visibility-option-inherited"),
             "Tab must enter Visibility at the checked option");
     const auto executions = app.executions;
     input(KeyDown{Key::down});
     require(app.state.item().visibility == "visible" && app.executions == executions + 1 &&
-                take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find("visibility-option-visible") &&
+                app.view.focused == app.view.tree->find("visibility-option-visible") &&
                 entry("visibility-option-visible").selected == true &&
                 entry("visibility-option-inherited").selected == false,
             "An arrow must move focus and select through one ordinary command");
@@ -5633,14 +5388,13 @@ void visibility_smoke() {
     input(KeyDown{Key::up});
     require(app.state.item().visibility == "hidden", "Arrows must wrap through the options");
     input(KeyDown{Key::tab, {.shift = true}});
-    require(take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find("sections-tab-display") &&
-                app.state.item().visibility == "hidden",
+    require(app.view.focused == app.view.tree->find("sections-tab-display") && app.state.item().visibility == "hidden",
             "Shift+Tab must leave the group without changing the choice");
     const auto point = app.view.reachable("visibility-option-visible");
     input(PointerDown{{1}, point}, CommandSource::pointer);
     input(PointerUp{{1}, point}, CommandSource::pointer);
     require(app.state.item().visibility == "visible" &&
-                take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find("visibility-option-visible"),
+                app.view.focused == app.view.tree->find("visibility-option-visible"),
             "A pointer press must focus and select an option");
     const auto label = [&](std::string_view key) {
         return app.view.styles[app.view.tree->find("visibility-label-" + std::string(key))->index].color;
@@ -5680,7 +5434,7 @@ void visibility_smoke() {
     input(PointerDown{{1}, wrapped}, CommandSource::pointer);
     input(PointerUp{{1}, wrapped}, CommandSource::pointer);
     require(app.state.item().visibility == "hidden" &&
-                take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find("visibility-option-hidden"),
+                app.view.focused == app.view.tree->find("visibility-option-hidden"),
             "A pointer press on a wrapped choice must focus and select it");
     app.focus_id("visibility-option-inherited");
     input(KeyDown{Key::down});
@@ -5702,8 +5456,7 @@ void shadows_smoke() {
     const auto on_color = app.view.styles[app.view.tree->find("shadows-track")->index].background;
     app.focus_id("visibility-option-inherited");
     input(KeyDown{Key::tab});
-    require(take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find("shadows"),
-            "Tab must reach the switch after Visibility");
+    require(app.view.focused == app.view.tree->find("shadows"), "Tab must reach the switch after Visibility");
     const auto executions = app.executions;
     input(Activate{});
     require(!app.state.item().shadows && app.executions == executions + 1 && app.observed_checked("shadows") == false,
@@ -5805,8 +5558,9 @@ void purpose_smoke() {
     press("purpose");
     executions = app.executions;
     press("hierarchy-item-sphere");
-    require(app.state.menu == OpenMenu::none && app.state.item().purpose == "guide" && app.executions == executions &&
-                app.state.selected == "cube" && app.focused_on("purpose"),
+    // Closing runs the trigger's own toggle command, and nothing under the press.
+    require(app.state.menu == OpenMenu::none && app.state.item().purpose == "guide" &&
+                app.executions == executions + 1 && app.state.selected == "cube" && app.focused_on("purpose"),
             "An outside press must close the list without clicking through");
     const auto label = [&](std::string_view key) {
         return app.view.styles[app.view.tree->find("purpose-label-" + std::string(key))->index].color;
@@ -6234,8 +5988,7 @@ void scale_smoke() {
             "Scale must expose a named number input with its accepted text");
     app.focus_id("amount");
     input(KeyDown{Key::tab});
-    require(take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find("scale"),
-            "Tab must reach Scale after Amount");
+    require(app.view.focused == app.view.tree->find("scale"), "Tab must reach Scale after Amount");
     auto executions = app.executions;
     input(KeyDown{Key::up});
     require(app.state.item().scale == 1.1 && app.state.item().scale_draft.text == "1.1" &&
@@ -6297,7 +6050,7 @@ void scale_smoke() {
         require(app.executions == executions + 1, "A step part must step once per press");
     }
     require(app.state.item().scale == 1.2 && app.observed_value("scale") == "1.2" &&
-                take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find("scale"),
+                app.view.focused == app.view.tree->find("scale"),
             "Step parts must focus Scale and step from its accepted text");
     const auto field = app.view.reachable("scale-field");
     executions = app.executions;
@@ -6330,9 +6083,7 @@ void position_smoke() {
         return std::get<std::string>(
             app.view.tree->get(*app.view.tree->find("position-caption"))->properties.at("text"));
     };
-    const auto focused = [&](std::string_view id) {
-        return take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find(id);
-    };
+    const auto focused = [&](std::string_view id) { return app.view.focused == app.view.tree->find(id); };
     const auto nodes = app.view.inspection.semantics.nodes;
     const auto group = std::find_if(nodes.begin(), nodes.end(), [](const auto& node) { return node.id == "position"; });
     require(group != nodes.end() && group->role == SemanticRole::group && group->name == "Position" &&
@@ -6427,9 +6178,7 @@ void scrub_smoke() {
     app.resize({960, 540 + status_bar_height});
     std::chrono::microseconds time{};
     auto input = [&](auto event) { app.input({++time, event}, CommandSource::pointer); };
-    const auto focused = [&](std::string_view id) {
-        return take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find(id);
-    };
+    const auto focused = [&](std::string_view id) { return app.view.focused == app.view.tree->find(id); };
     const Color pressed{.8f, .87f, .98f, 1}; // The active control background.
     const auto active = [&](std::string_view id) {
         return app.view.styles[app.view.tree->find(id)->index].background == pressed;
@@ -6960,9 +6709,7 @@ void sections_smoke() {
     auto input = [&](auto event, CommandSource source = CommandSource::keyboard) {
         app.input({++time, event}, source);
     };
-    const auto focused = [&](std::string_view id) {
-        return take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find(id);
-    };
+    const auto focused = [&](std::string_view id) { return app.view.focused == app.view.tree->find(id); };
     const auto& list = app.observed("sections-list");
     require(list.role == SemanticRole::tab_list && list.name == "Property sections",
             "Sections must expose a named tab list");
@@ -7136,9 +6883,7 @@ void toolbar_smoke() {
     auto input = [&](auto event, CommandSource source = CommandSource::keyboard) {
         app.input({++time, event}, source);
     };
-    const auto focused = [&](std::string_view id) {
-        return take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find(id);
-    };
+    const auto focused = [&](std::string_view id) { return app.view.focused == app.view.tree->find(id); };
     const auto& tools = app.observed("item-tools");
     require(tools.role == SemanticRole::toolbar && tools.name == "Item tools" && tools.actions.empty() &&
                 app.observed("tool-reset").role == SemanticRole::button &&
@@ -7440,7 +7185,7 @@ void stacking_smoke() {
             "The selected row must be raised with an elevation shadow above a 4-unit gap");
     CpuFrameCapture frames;
     const auto capture = [&](const std::vector<ResolvedStyle>& styles) {
-        auto paint = take(build_paint_list({app.view.tree.get(), styles, &app.view.layout, &app.text}));
+        auto paint = take(build_paint_list({app.view.tree, styles, &app.view.layout, &app.text}));
         std::erase_if(paint.commands,
                       [](const auto& command) { return std::holds_alternative<DrawGlyphRun>(command); });
         return take(frames.capture({0, app.viewport, 1, take(capture_extent(app.viewport, 1)), &paint}));
@@ -7719,9 +7464,7 @@ void history_smoke() {
     };
     const auto undo = [&] { input(KeyDown{Key::z, {.control = true}}); };
     const auto redo = [&] { input(KeyDown{Key::y, {.control = true}}); };
-    const auto focused = [&](std::string_view id) {
-        return take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find(id);
-    };
+    const auto focused = [&](std::string_view id) { return app.view.focused == app.view.tree->find(id); };
     const auto& history = app.state.history;
     const auto enabled = [&](const char* id) { return app.observed(id).enabled; };
     const auto shown = [&](bool can_undo, bool can_redo) {
@@ -7951,9 +7694,7 @@ void label_smoke() {
     // Leave room below the card for every General row.
     app.resize({960, 616 + status_bar_height});
     std::chrono::microseconds time{};
-    const auto focused = [&](std::string_view id) {
-        return take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find(id);
-    };
+    const auto focused = [&](std::string_view id) { return app.view.focused == app.view.tree->find(id); };
     const auto click = [&](std::string_view id) {
         const auto point = app.view.reachable(id);
         app.input({++time, PointerDown{{1}, point}}, CommandSource::pointer);
@@ -8005,9 +7746,7 @@ void help_smoke() {
     auto input = [&](auto event, CommandSource source = CommandSource::keyboard) {
         app.input({++time, event}, source);
     };
-    const auto focused = [&](std::string_view id) {
-        return take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find(id);
-    };
+    const auto focused = [&](std::string_view id) { return app.view.focused == app.view.tree->find(id); };
     const auto shown = [&](std::string_view id) { return app.view.tree->find(id).has_value(); };
     {
         const auto& items = app.observed("help-header-items");
@@ -8212,9 +7951,7 @@ void dock_smoke() {
     App app;
     std::chrono::microseconds time{};
     auto input = [&](auto event, CommandSource source = CommandSource::pointer) { app.input({++time, event}, source); };
-    const auto focused = [&](std::string_view id) {
-        return take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find(id);
-    };
+    const auto focused = [&](std::string_view id) { return app.view.focused == app.view.tree->find(id); };
     const auto shows = [&](std::string_view id) { return app.view.tree->find(id).has_value(); };
     require(app.state.dock == default_dock() && shows("dock-split-main-handle") &&
                 shows("dock-stack-left-tab-hierarchy") && shows("dock-stack-right-tab-inspector") &&
@@ -8493,8 +8230,7 @@ void workflow_smoke() {
     input(PointerUp{{1}, position, PointerButton::secondary}, CommandSource::pointer);
     require(app.state.menu == OpenMenu::context, "Context action must open at the selected item");
     click("item-menu-item-rename");
-    require(take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find("name"),
-            "Rename command must focus the retained name editor");
+    require(app.view.focused == app.view.tree->find("name"), "Rename command must focus the retained name editor");
     app.focus_id("selected");
     input(KeyDown{Key::f10, {.shift = true}});
     app.resize({520, 220 + status_bar_height});
@@ -8945,7 +8681,7 @@ int benchmark(std::span<char*> args) {
                      std::vector<Point> offsets(app.view.tree->size());
                      for (const auto& box : app.view.layout.boxes)
                          if (box.scroll) offsets[box.node.index] = box.scroll->offset;
-                     const LayoutInput input{app.view.tree.get(), app.view.styles, app.viewport, &app.text, offsets};
+                     const LayoutInput input{app.view.tree, app.view.styles, app.viewport, &app.text, offsets};
                      const auto layout = take(sample.time([&] { return compute_layout(input); }));
                      require(layout == app.view.layout, "Benchmark layout must match the accepted Inspector layout");
                      return benchmark_counts(app);
@@ -9078,8 +8814,8 @@ const CapabilityDeclaration snapshot_operations[] = {
 // The accepted view's semantics in the Inspector's command generation, with host focus.
 SemanticSnapshot accepted_semantics(App& app) {
     const auto& view = app.view;
-    const auto focused = take(app.focus.refresh(view.hit())).focused;
-    return take(capture_semantics({view.tree.get(), view.styles, &view.layout, focused}, view.commands.generation()));
+    const auto focused = app.view.focused;
+    return take(capture_semantics({view.tree, view.styles, &view.layout, focused}, view.commands.generation()));
 }
 
 void write_file(const std::string& file, const std::string& contents, std::string_view what) {
@@ -9242,16 +8978,16 @@ int native(bool smoke) {
     // Even a slow raster pass must get a final settled frame after an intermediate sample.
     window.animating = [&] { return app.working() || app.waiting() || (motion && app.animating(sampled_time)); };
     window.focused = [&]() -> std::optional<Rect> {
-        const auto focused = take(app.focus.refresh(app.view.hit())).focused;
+        const auto focused = app.view.focused;
         if (!focused || !take(scroll_into_view(app.view.hit(), *focused)).empty()) return {};
         return app.view.box(*app.view.tree->get(*focused)->id).visual_bounds();
     };
     // Text and numeric inputs take committed WM_CHAR text and Return; only the name and notes editors attach the IME.
     window.editing = [&] {
-        const auto focused = take(app.focus.refresh(app.view.hit())).focused;
+        const auto focused = app.view.focused;
         return app.focused_text(focused) || app.focused_number(focused);
     };
-    window.ime_editing = [&] { return app.focused_text(take(app.focus.refresh(app.view.hit())).focused).has_value(); };
+    window.ime_editing = [&] { return app.focused_text(app.view.focused).has_value(); };
     window.resized = [&](Size viewport) { app.resize(viewport); };
     window.resize_cursor = [&](Point point) { return app.horizontal_cursor(point); };
     window.vertical_resize_cursor = [&](Point point) { return app.vertical_cursor(point); };
@@ -9365,7 +9101,7 @@ int native(bool smoke) {
         };
         auto seek = [&](const char* id, bool backward = false) {
             for (int i = 0; i < 32; ++i) {
-                if (take(app.focus.refresh(app.view.hit())).focused == app.view.tree->find(id)) return;
+                if (app.view.focused == app.view.tree->find(id)) return;
                 if (backward) {
                     BYTE original[256]{}, modified[256]{};
                     require(GetKeyboardState(original) != FALSE, "Cannot read smoke keyboard state");
