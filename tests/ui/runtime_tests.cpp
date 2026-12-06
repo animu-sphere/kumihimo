@@ -323,14 +323,41 @@ void text_editing() {
               edits == 10 && name.read().text == "Grace " && app.inspection() == before,
           "A rejected edit must fail without running the command");
 
-    // A press on the field focuses it and runs the command without an edit.
+    // A press on the field's value focuses it and places the caret at the pressed offset through its command;
+    // moving the pressed pointer extends the selection, clamped to the text, until release.
     (void)send(FocusNext{});
     check(app.focused() == "notes", "Focus must reach the editor");
-    const auto field = center(app, "field");
-    (void)take(app.dispatch({at(), PointerDown{{1}, field}}, CommandSource::pointer));
-    check(app.focused() == "field", "A press must focus the field");
-    (void)take(app.dispatch({at(), PointerUp{{1}, field}}, CommandSource::pointer));
-    check(presses == 1 && edits == 10 && name.read().text == "Grace ", "A press must run the command without an edit");
+    const auto pointer = [&](auto data) { return take(app.dispatch({at(), data}, CommandSource::pointer)); };
+    const auto shown = box(app, "field-value");
+    const Point start{shown.origin.x + 1, shown.origin.y + shown.size.height / 2};
+    const Point past{shown.origin.x + shown.size.width + 40, start.y};
+    const auto pressed = pointer(PointerDown{{1}, start});
+    check(pressed.consumed && app.focused() == "field" && name.read().anchor == 0 && name.read().caret == 0 &&
+              edits == 11 && pressed.executions.size() == 1 &&
+              pressed.executions[0].invocation.source == CommandSource::pointer,
+          "A press must focus the field and place the caret through its command");
+    check(pointer(PointerMove{{1}, past}).consumed && name.read().anchor == 0 && name.read().caret == 6 &&
+              edits == 12 && app.captured() == std::nullopt,
+          "A drag must extend the selection to the offset under the pointer");
+    check(pointer(PointerUp{{1}, past}).consumed && edits == 12, "A release at the same offset must change nothing");
+    (void)pointer(PointerMove{{1}, start});
+    check(edits == 12 && name.read().caret == 6, "A move after release must not extend the selection");
+    // Shift extends from the anchor; a press at the text's end collapses the caret there.
+    (void)send(KeyDown{Key::home});
+    for (int i = 0; i < 3; ++i) (void)send(KeyDown{Key::right});
+    const Point third{app.caret()->origin.x, start.y}; // Where offset 3 is presented.
+    (void)pointer(PointerDown{{2}, start});
+    (void)pointer(PointerUp{{2}, start});
+    check(name.read().anchor == 0 && name.read().caret == 0, "A press must collapse the selection");
+    (void)pointer(PointerDown{{3}, third, PointerButton::primary, {.shift = true}});
+    (void)pointer(PointerUp{{3}, third});
+    check(name.read().anchor == 0 && name.read().caret == 3,
+          "Shift and a press must extend the selection from its anchor");
+    const Point end{shown.origin.x + shown.size.width - 1, start.y};
+    (void)pointer(PointerDown{{4}, end});
+    (void)pointer(PointerCancel{{4}});
+    check(name.read().anchor == 6 && name.read().caret == 6 && presses == 0 && name.read().text == "Grace ",
+          "A press at the end must collapse the caret there without an activation");
 
     // Enter inserts a line break only in a multiple-line field.
     (void)send(FocusNext{});
@@ -340,6 +367,95 @@ void text_editing() {
     check(notes.read().text == "one\ntwo" && value("notes") == "one\ntwo" && name.read().text == "Grace ",
           "A multiple-line field must take Enter as a line break");
 }
+// Control+C, X and V in a focused text field go through the host's clipboard and the field's command.
+void clipboard() {
+    PlaceholderTextShaper text;
+    std::string board;
+    int writes = 0;
+    std::optional<Diagnostic> broken;
+    RuntimeClipboard service{[&]() -> Result<std::string> {
+                                 if (broken) return {std::nullopt, {*broken}};
+                                 return {board, {}};
+                             },
+                             [&](std::string_view copied) {
+                                 ++writes;
+                                 if (broken) return std::vector<Diagnostic>{*broken};
+                                 board = copied;
+                                 return std::vector<Diagnostic>{};
+                             }};
+    Runtime app({.viewport = viewport, .text = &text, .clipboard = service});
+    const auto name = app.state("name", take(make_text_edit_state(1, "Ada\xe6\x9c\xac")));
+    const auto notes = app.state("notes", take(make_text_edit_state(2, "", TextLines::multiple)));
+    take(app.mount(
+        Column({authoring::TextInput("Name", bind(name)).id("field"), TextEditor("Notes", bind(notes)).id("notes")})
+            .id("form")));
+    std::int64_t tick = 0;
+    const auto send = [&](auto data) {
+        return take(app.dispatch({std::chrono::microseconds{++tick}, data}, CommandSource::keyboard));
+    };
+    const auto shortcut = [&](Key key) { return send(KeyDown{key, {.control = true}}); };
+    (void)send(FocusNext{});
+    check(app.focused() == "field", "Focus must reach the field");
+
+    // A collapsed selection copies nothing; a selection copies its bytes and cut erases them.
+    auto update = shortcut(Key::c);
+    check(update.consumed && update.executions.empty() && writes == 0, "Copying nothing must not write");
+    (void)send(KeyDown{Key::left, {.shift = true}});
+    update = shortcut(Key::c);
+    check(update.consumed && update.executions.empty() && writes == 1 && board == "\xe6\x9c\xac" &&
+              name.read().text == "Ada\xe6\x9c\xac",
+          "Copy must write the selected bytes and keep the text");
+    update = shortcut(Key::x);
+    check(update.consumed && update.executions.size() == 1 && writes == 2 && name.read().text == "Ada" &&
+              name.read().caret == 3,
+          "Cut must write the selection and erase it through the field's command");
+    // Paste inserts at the caret; repeats and other modifiers are not clipboard keys.
+    update = shortcut(Key::v);
+    check(update.consumed && update.executions.size() == 1 && name.read().text == "Ada\xe6\x9c\xac" &&
+              name.read().caret == 6,
+          "Paste must insert the clipboard's text through the field's command");
+    (void)send(KeyDown{Key::v, {.control = true}, true});
+    (void)send(KeyDown{Key::v, {.shift = true, .control = true}});
+    check(name.read().text == "Ada\xe6\x9c\xac", "A repeated or Shift+Control+V must not paste");
+    // A single-line field rejects a line break as a failed execution; NUL and service failures are reported.
+    board = "a\nb";
+    update = shortcut(Key::v);
+    check(update.executions.size() == 1 && update.executions[0].outcome.status == CommandOutcomeStatus::error &&
+              name.read().text == "Ada\xe6\x9c\xac",
+          "Pasting a line break into a single-line field must fail its execution");
+    board = std::string("a\0b", 3);
+    update = shortcut(Key::v);
+    check(update.consumed && update.executions.empty() && has(update.diagnostics, "clipboard_nul", ""),
+          "Text with NUL must be reported without an edit");
+    broken = Diagnostic{"platform_clipboard", Severity::error, "/clipboard", "Busy"};
+    update = shortcut(Key::v);
+    check(update.consumed && has(update.diagnostics, "platform_clipboard", "/clipboard") &&
+              name.read().text == "Ada\xe6\x9c\xac",
+          "A failed read must be reported without an edit");
+    (void)send(KeyDown{Key::a, {.control = true}});
+    update = shortcut(Key::x);
+    check(has(update.diagnostics, "platform_clipboard", "/clipboard") && update.executions.empty() &&
+              name.read().text == "Ada\xe6\x9c\xac",
+          "A failed write must not cut");
+    broken.reset();
+
+    // A multiple-line field takes CRLF and CR as LF.
+    (void)send(FocusNext{});
+    board = "one\r\ntwo\rthree";
+    (void)shortcut(Key::v);
+    check(notes.read().text == "one\ntwo\nthree", "Paste must turn CRLF and CR into LF in a multiple-line field");
+
+    // Without a clipboard the keys are taken and reported.
+    Runtime bare({.viewport = viewport, .text = &text});
+    const auto plain = bare.state("plain", take(make_text_edit_state(3, "x")));
+    take(bare.mount(authoring::TextInput("Plain", bind(plain)).id("plain")));
+    (void)take(bare.dispatch({std::chrono::microseconds{1}, FocusNext{}}, CommandSource::keyboard));
+    const auto missing = take(
+        bare.dispatch({std::chrono::microseconds{2}, KeyDown{Key::v, {.control = true}}}, CommandSource::keyboard));
+    check(missing.consumed && has(missing.diagnostics, "clipboard_unavailable", "") && plain.read().text == "x",
+          "Paste without a clipboard must be reported");
+}
+
 // A press on a Slider's track captures that pointer: moves request the stop under it, even outside the track,
 // until release or cancellation, and keys step the focused Slider through the same command.
 void slider_capture() {
@@ -1012,19 +1128,17 @@ void bindings() {
     check(take(app.invoke("state.enabled")).executions.size() == 1 && !enabled.read() && !selected("enabled"),
           "A node-free request must toggle the bound state");
 
-    // Text input sets the bound editing state to the runtime's edit; a press without an edit changes nothing.
+    // Text input sets the bound editing state to the runtime's edit; a request without an edit changes nothing.
     (void)take(app.dispatch({at(), FocusNext{}}, CommandSource::keyboard));
     update = take(app.dispatch({at(), kumihimo::TextInput{"!"}}, CommandSource::keyboard));
     check(update.executions.size() == 1 && update.executions[0].invocation.command == "state.name" &&
               name.read().text == "Ada!" && take(app.semantic("name")).value == "Ada!",
           "Text input must edit the bound state");
     const auto edited = name.read();
-    const auto field = center(app, "name");
-    (void)take(app.dispatch({at(), PointerDown{{1}, field}}, CommandSource::pointer));
-    update = take(app.dispatch({at(), PointerUp{{1}, field}}, CommandSource::pointer));
+    update = take(app.activate("name"));
     check(update.executions.size() == 1 && update.executions[0].outcome.status == CommandOutcomeStatus::success &&
               name.read() == edited,
-          "A press on a bound field must leave its state");
+          "A request without an edit must leave a bound field's state");
 
     // A control shown later registers its command then, and the command stays registered when it leaves.
     (void)take(app.activate("advanced"));
@@ -1819,6 +1933,12 @@ void replay_recording() {
     keep(app.ime({ImeStep::Kind::start}));
     keep(app.ime({ImeStep::Kind::update, "x", 1}));
     keep(app.ime({ImeStep::Kind::commit, "y"}));
+    // A press on the field's value places the caret, which playback reaches through a reload.
+    const auto shown = box(app, "name-value");
+    const Point start{shown.origin.x + 1, shown.origin.y + shown.size.height / 2};
+    keep(app.dispatch({at(), PointerDown{{2}, start}}, CommandSource::pointer));
+    keep(app.dispatch({at(), PointerUp{{2}, start}}, CommandSource::pointer));
+    check(name.read().caret == 0, "A press must place the caret while recording");
     keep(app.invoke(pick));
     keep(app.update([&](Change& change) { change.focus("item-2"); }));
     keep(app.resize({300, 200}));
@@ -1837,7 +1957,7 @@ void replay_recording() {
     });
     const auto inputs = std::count_if(recorded.steps.begin(), recorded.steps.end(),
                                       [](const ReplayStep& step) { return std::holds_alternative<InputEvent>(step); });
-    check(offsets && focuses >= 1 && inputs == 5 && frames.size() > 8,
+    check(offsets && focuses >= 1 && inputs == 7 && frames.size() > 8,
           "Reloads must carry requested offsets, focus must be stepped, and keys and text must not be recorded");
     const auto output = take(play_replay(recorded, text));
     std::size_t found = 0;
@@ -1860,6 +1980,7 @@ int main() {
         resize();
         scrolling();
         text_editing();
+        clipboard();
         slider_capture();
         split_capture();
         scrollbar_capture();
@@ -1879,7 +2000,7 @@ int main() {
         ime_routing();
         replay_recording();
         std::cout
-            << "Runtime facade command, input, rejection, resize, scrolling, text editing, capture, focus, "
+            << "Runtime facade command, input, rejection, resize, scrolling, text editing, clipboard, caret placement, capture, focus, "
                "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, IME routing and replay recording "
                "checks passed\n";
     } catch (const std::exception& error) {

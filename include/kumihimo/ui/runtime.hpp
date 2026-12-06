@@ -8,6 +8,7 @@
 #include <kumihimo/input/popup.hpp>
 #include <kumihimo/input/scrollbar.hpp>
 #include <kumihimo/input/split_pane.hpp>
+#include <kumihimo/input/text_pointer.hpp>
 #include <kumihimo/inspection/inspection.hpp>
 #include <kumihimo/layout/layout_box.hpp>
 #include <kumihimo/render/paint.hpp>
@@ -133,12 +134,20 @@ private:
 
 // Borrowed services and the first viewport. The text service outlives the runtime; the sheet and theme outlive
 // it or the accepted change that replaces them.
+// The platform clipboard's plain text, as the host supplies it in UTF-8. A read returns the text or why it could
+// not; a write returns why it could not, or nothing. Neither may call back into the runtime.
+struct RuntimeClipboard {
+    std::function<Result<std::string>()> read;
+    std::function<std::vector<Diagnostic>(std::string_view)> write;
+};
+
 struct RuntimeOptions {
     Size viewport;
     TextShaper* text = nullptr;        // Required.
     const StyleSheet* sheet = nullptr; // Optional; none is an empty sheet.
     const Theme* theme = nullptr;      // Optional.
     CommandMode mode = CommandMode::production;
+    RuntimeClipboard clipboard; // Optional; without it Control+C, X and V in a text field report clipboard_unavailable.
 };
 
 struct RuntimeUpdate {
@@ -150,6 +159,9 @@ struct RuntimeUpdate {
     // a captured drag. Route a key nothing took, such as Tab, Enter in a single-line field or a shortcut, as
     // logical or command input.
     bool consumed = false;
+    // Problems a host service reported while the input was handled, such as a clipboard that could not be read.
+    // They fail nothing: the presentation is what the input left.
+    std::vector<Diagnostic> diagnostics;
 };
 
 // One step of a platform IME session as the host normalizes it: start, a whole replacement preedit with its caret, the
@@ -258,7 +270,17 @@ public:
     // boxes under the pointer and leaves focus where it is. A command that pointer input requests keeps the
     // offsets, so a click never moves its control out from under the pointer, unless the change focuses a control. KeyDown and TextInput edit the focused text field
     // (TextInput, TextEditor, NumberInput, SearchBox): its command runs with Change::edited(), and a rejected
-    // edit is a failed execution. A primary press on a Slider track, SplitPane handle or scrollbar thumb
+    // edit is a failed execution. Control+C copies the focused text field's selection to RuntimeOptions::clipboard,
+    // Control+X copies it and erases it through the field's command, and Control+V inserts the clipboard's text
+    // through that command, with CRLF and CR turned into LF in a multiple-line field; a collapsed selection copies
+    // nothing, and a disabled field takes the keys without acting. A clipboard that is missing or fails, or text
+    // with NUL, is reported in RuntimeUpdate::diagnostics (clipboard_unavailable, the service's own diagnostics or
+    // clipboard_nul), and a rejected insertion is a failed execution. A primary press on a text field's value,
+    // anywhere but its label, a SearchBox's clear button or a SearchableComboBox's arrow, focuses it and places the
+    // caret at the pressed offset; Shift extends the selection from its anchor, and moving the pressed pointer
+    // extends it to the offset under the pointer until release or cancellation, clamped to the field's rows. The
+    // selection is requested through the field's command like a key's, without scrolling, and not while the
+    // field has an open composition. A primary press on a Slider track, SplitPane handle or scrollbar thumb
     // captures that pointer until its release or cancellation, and moves request a new value, size or offset
     // through the control's command; keys on the focused control adjust it the same way. Other keys, and keys
     // without such a focused control, change nothing. When pointer or focus input changes which interaction
@@ -381,7 +403,11 @@ private:
     Result<RuntimeUpdate> edit(const InputEvent&, CommandSource, RuntimeUpdate);
     // Requests a text field's command with this operation applied to its presented state.
     Result<RuntimeUpdate> edit(NodeHandle, const TextEditState&, decltype(TextEditRequest::operation), RuntimeUpdate,
-                               CommandSource);
+                               CommandSource, bool reveal = true);
+    // Control+C, X or V in the focused text field.
+    Result<RuntimeUpdate> clip(NodeHandle, const TextEditState&, Key, RuntimeUpdate, CommandSource);
+    // A text field's caret placement and drag selection by pointer.
+    std::optional<Result<RuntimeUpdate>> place(const InputEvent&, CommandSource);
     Result<RuntimeUpdate> route(const InputEvent&, CommandSource);
     Result<RuntimeUpdate> route_ime(ImeStep, CommandSource);
     // Brings the recording's session to the accepted presentation, adding focus and reload steps; returns the
@@ -444,6 +470,8 @@ private:
         PointerId pointer;
     };
     std::optional<SliderDrag> slider_;
+    // The text field a pointer drags a selection in, by author ID and pointer identity.
+    TextPointerDispatcher text_pointer_;
     // The text field holding an open composition: its author ID, the action its command answers and the state it
     // last presented, which a cancel edits even after the field leaves the presentation.
     struct Composing {

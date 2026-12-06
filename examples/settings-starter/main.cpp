@@ -179,7 +179,16 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     const auto sheet = application_styles();
     PlaceholderTextShaper text;
     // One runtime lifetime; these weak state and derived handles expire with it.
-    ui::Runtime app({.viewport = viewport, .text = &text, .sheet = &sheet});
+    // The application's clipboard, kept in memory; a desktop host would read and write the platform's instead.
+    std::string clipboard;
+    ui::Runtime app({.viewport = viewport,
+                     .text = &text,
+                     .sheet = &sheet,
+                     .clipboard = {[&]() -> Result<std::string> { return {clipboard, {}}; },
+                                   [&](std::string_view copied) {
+                                       clipboard = copied;
+                                       return std::vector<Diagnostic>{};
+                                   }}});
     // The draft and UI state the form is composed from. Commands stage changes to them, and the runtime
     // writes them back if the replacement presentation fails.
     const auto username = app.state("username", take(make_text_edit_state(1, "Ada")));
@@ -1302,6 +1311,41 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     seek("cancel");
     send(Activate{});
     require(density.read() == "comfortable" && draft() == applied, "Cancel did not restore the density");
+    (void)observe();
+    // A press in the username's value places the caret and moving the pressed pointer selects; Control+C copies
+    // the selection to the clipboard and Control+V pastes it at the caret, through the field's command.
+    seek("section-account");
+    send(Activate{});
+    seek("username");
+    send(KeyDown{Key::home});
+    send(KeyDown{Key::right});
+    const auto first_end = username.read().caret;   // The first character's bytes.
+    const auto first_x = app.caret()->origin.x;     // Where the caret after it is presented.
+    const auto& value = geometry("username-value"); // The presented text, inside the form's clip.
+    const auto shown = value.clip ? intersect(value.border_box, *value.clip) : value.border_box;
+    const Point start{shown.origin.x + 1, shown.origin.y + shown.size.height / 2};
+    const auto before_copy = username.read();
+    send(PointerDown{{11}, start}, CommandSource::pointer);
+    require(username.read().anchor == 0 && username.read().caret == 0 && app.focused() == "username",
+            "A press did not place the caret at the start of the username");
+    send(PointerMove{{11}, {first_x, start.y}}, CommandSource::pointer);
+    send(PointerUp{{11}, {first_x, start.y}}, CommandSource::pointer);
+    require(username.read().anchor == 0 && username.read().caret == first_end &&
+                username.read().text == before_copy.text,
+            "A drag did not select the first character");
+    (void)observe();
+    send(KeyDown{Key::c, {.control = true}});
+    require(clipboard == before_copy.text.substr(0, first_end) && username.read().text == before_copy.text,
+            "Control+C did not copy the selection");
+    send(KeyDown{Key::end});
+    send(KeyDown{Key::v, {.control = true}});
+    require(username.read().text == before_copy.text + clipboard && draft().username == username.read().text &&
+                saves == limited_saves,
+            "Control+V did not paste at the caret");
+    (void)observe();
+    seek("cancel");
+    send(Activate{});
+    require(draft() == applied && username.read().text == applied.username, "Cancel did not restore the username");
     (void)observe();
     const auto recording = take(app.recording());
     const auto replayed = take(play_replay(recording, text));
