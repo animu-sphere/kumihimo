@@ -1,17 +1,10 @@
 #pragma once
 
+#include <kumihimo/input/collection_drop_target.hpp>
 #include <kumihimo/input/pointer.hpp>
 #include <string>
 
 namespace kumihimo {
-
-// Where a dragged item would land relative to the row `key`.
-enum class DropPlacement : std::uint8_t { before, after };
-struct CollectionDropTarget {
-    std::string key;
-    DropPlacement placement = DropPlacement::before;
-    bool operator==(const CollectionDropTarget&) const = default;
-};
 
 // The insertion point in the ListView or TreeView with stable ID `id` for a root-logical position
 // inside its visible (clipped) border box: the displayed <id>-item-<key> row containing the
