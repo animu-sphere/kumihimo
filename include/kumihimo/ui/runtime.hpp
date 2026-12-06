@@ -9,12 +9,24 @@
 #include <kumihimo/inspection/inspection.hpp>
 #include <kumihimo/layout/layout_box.hpp>
 #include <kumihimo/render/paint.hpp>
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <set>
 #include <memory>
+#include <type_traits>
 
 namespace kumihimo::authoring {
+
+class Change;
+namespace detail {
+// The rules Runtime::validate and Runtime::on_accept registered for one state, under its reactive path.
+struct StateRules {
+    std::vector<std::function<void(void* value, Change&)>> validate; // Each takes a T* to the staged value.
+    std::vector<std::function<void()>> accepted;                     // Each reads the accepted state itself.
+};
+using StateRuleMap = std::map<std::string, StateRules, std::less<>>;
+} // namespace detail
 
 // What one command or host update proposes. set() stages a UI observation: the runtime writes every staged
 // value in one batch, prepares the replacement presentation and writes the earlier values back if that
@@ -34,7 +46,20 @@ public:
     // The first-pane size a SplitPane drag or key requested, within the pane minima; absent for other
     // requests. Set it on the size the SplitPane is composed from to accept it.
     std::optional<float> size() const noexcept { return size_; }
+    // A state with rules from Runtime::validate has them check the value first, in registration order: they can
+    // change it or fail the change. A set of the same state inside its own check stages without checking again.
     template<class T> void set(const Signal<T>& signal, T value) {
+        if (rules_ && !rules_->empty()) {
+            auto path = signal.path();
+            if (const auto found = rules_->find(path); found != rules_->end()) {
+                if (std::find(checking_.begin(), checking_.end(), path) == checking_.end()) {
+                    checking_.push_back(path);
+                    for (const auto& check : found->second.validate) check(&value, *this);
+                    checking_.pop_back();
+                }
+                if (std::find(staged_.begin(), staged_.end(), path) == staged_.end()) staged_.push_back(path);
+            }
+        }
         writes_.push_back({[signal, value] { (void)signal.write(value); },
                            [signal, earlier = signal.read()] { (void)signal.write(earlier); }});
     }
@@ -76,6 +101,9 @@ private:
     std::optional<int> value_;
     std::optional<float> size_;
     std::optional<Diagnostic> failure_;
+    const detail::StateRuleMap* rules_ = nullptr; // The runtime's state rules while its work runs.
+    std::vector<std::string> staged_;   // Paths of states with rules this change staged, in first-staged order.
+    std::vector<std::string> checking_; // Paths of states whose checks are running.
     friend class Runtime;
 };
 
@@ -151,6 +179,31 @@ public:
     }
     template<class Calculate> auto computed(std::string name, Calculate calculate) {
         return session_.computed(std::move(name), std::move(calculate));
+    }
+    // Checks every value a change stages for this state, whoever proposes it: a bound control's generated command,
+    // a registered command or a host update. The check can normalize the value in place, such as clamping or
+    // trimming it, or reject the whole change with Change::fail, so a bound control validates its value without a
+    // hand-written command. A rejected change writes nothing and runs no accepted work; a control's request
+    // reports it as a failed execution and update() returns its diagnostic. Several checks run in registration
+    // order. The initial value is not checked.
+    template<class T>
+    std::vector<Diagnostic> validate(const Signal<T>& state,
+                                     std::type_identity_t<std::function<void(T&, Change&)>> check) {
+        if (auto errors = own(state); !errors.empty()) return errors;
+        rules_[state.path()].validate.push_back(
+            [check = std::move(check)](void* value, Change& change) { check(*static_cast<T*>(value), change); });
+        return {};
+    }
+    // Runs host work with the accepted value once a change that staged this state is accepted, such as applying a
+    // bound volume to the host's audio output; it never runs for a rejected change. It runs after the change's own
+    // Change::on_accept work, and states run in the order the change first staged them, each state's work in
+    // registration order. Like checks, it follows every change that stages the state.
+    template<class T>
+    std::vector<Diagnostic> on_accept(const Signal<T>& state,
+                                      std::type_identity_t<std::function<void(const T&)>> work) {
+        if (auto errors = own(state); !errors.empty()) return errors;
+        rules_[state.path()].accepted.push_back([state, work = std::move(work)] { work(state.read()); });
+        return {};
     }
 
     // Registers a command before mount and returns its handle, which a Button or scrollbar requests in place of
@@ -251,6 +304,15 @@ private:
     Result<RuntimeUpdate> reveal(RuntimeUpdate);
     void accept(std::unique_ptr<View>);
     Result<RuntimeUpdate> unmounted() const;
+    // Nothing when this runtime owns the state; otherwise why it cannot take rules, such as foreign_reactive_runtime.
+    template<class T> std::vector<Diagnostic> own(const Signal<T>& state) const {
+        try {
+            (void)session_.runtime_.snapshot(state);
+            return {};
+        } catch (const ReactiveError& error) {
+            return {error.diagnostic()};
+        }
+    }
     // The registry of these commands, adding each of their actions to the context.
     static Result<CommandRegistry> registry(const std::vector<Command>&, ValidationContext&);
 
@@ -265,6 +327,7 @@ private:
     double time_ = 0;
     Session session_;
     std::vector<Command> commands_;
+    detail::StateRuleMap rules_;
     std::optional<CommandRegistry> registry_;
     ValidationContext actions_;
     // The generated actions of bound controls, whose commands commands_ holds once a presentation shows them.

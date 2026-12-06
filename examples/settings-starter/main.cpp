@@ -48,6 +48,7 @@ ui::Element Field(FieldProps props, std::vector<ui::Element> children) {
 const std::vector<std::string> sections{"account", "feature", "about"};
 constexpr ui::SliderRange volume_range{0, 100, 5};
 constexpr ui::SplitPaneLimits pane_limits{96, 240, 8};
+constexpr std::size_t username_limit = 24; // Bytes of UTF-8.
 // The form's scroll box as the runtime laid it out, and the thumb's hover and focus feedback.
 struct ScrollbarView {
     ui::ScrollBox form;
@@ -188,6 +189,21 @@ int main(int argc, char** argv) {
         // The application's own data. Only a command's accepted work changes it.
         SettingsData applied = draft();
         std::vector<SettingsData> saves;
+        // The host's audio output, which previews the volume as soon as a change to it is accepted, while Apply
+        // saves the draft.
+        int output_volume = volume.read();
+
+        // Rules on the bound states, without a hand-written command: every change that stages a username is checked
+        // against the limit, and every accepted volume, including Cancel's restore, reaches the output.
+        require(app.validate(username,
+                             [](TextEditState& value, ui::Change& change) {
+                                 if (value.text.size() > username_limit)
+                                     change.fail("settings_username",
+                                                 "Use at most " + std::to_string(username_limit) + " bytes.");
+                             })
+                        .empty() &&
+                    app.on_accept(volume, [&](const int& value) { output_volume = value; }).empty(),
+                "State rules rejected");
 
         // Each registration returns the handle the form's controls request, so no action name is spelled twice.
         const auto command = [&](std::string id, std::string label, std::function<void(ui::Change&)> run) {
@@ -279,6 +295,7 @@ int main(int argc, char** argv) {
             else
                 commands += take(app.dispatch(event, source)).executions.size();
             settle();
+            require(output_volume == volume.read(), "The output volume did not follow the accepted volume");
         };
         settle();
 
@@ -1107,6 +1124,14 @@ int main(int argc, char** argv) {
                     scroll_retained ==
                         std::tuple{username.read(), draft(), applied, saves, saved.read(), selected.read()},
                 "Settings scrollbar keyboard operation lost independent application state");
+        (void)observe();
+        // The username rule rejects an edit past the limit as a failed command, keeping the field and the draft.
+        seek("username");
+        const auto limited = std::tuple{username.read(), draft(), applied, saves};
+        const auto limit_commands = commands;
+        send(kumihimo::TextInput{std::string(username_limit, 'x')});
+        require(commands == limit_commands + 1 && limited == std::tuple{username.read(), draft(), applied, saves},
+                "The username rule did not reject a name past the limit");
         (void)observe();
         std::cout << saves.size() << " owned saves; " << commands << " host commands; " << extent.width << 'x'
                   << extent.height << " RGBA8 capture in memory (placeholder text, synthetic glyphs; no window)\n";

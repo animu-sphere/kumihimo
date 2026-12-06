@@ -640,6 +640,9 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
     accept(std::move(*view.value));
     viewport_ = viewport;
     for (const auto& work : change.accepted_) work();
+    for (const auto& path : change.staged_)
+        if (const auto rules = rules_.find(path); rules != rules_.end())
+            for (const auto& work : rules->second.accepted) work();
     update.replaced = true;
     return {std::move(update), {}};
 }
@@ -647,6 +650,7 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
 Result<RuntimeUpdate> Runtime::execute(Result<CommandInvocation> invocation, RuntimeUpdate update, Change change,
                                        bool reveal) {
     if (!invocation) return fail<RuntimeUpdate>(invocation);
+    change.rules_ = &rules_;
     Host host(commands_, change);
     const auto current = accepted_->semantic();
     auto execution = executor_.execute(accepted_->commands, *invocation.value, host, &current);
@@ -947,6 +951,7 @@ Result<RuntimeUpdate> Runtime::invoke(std::string_view command, CommandArguments
 Result<RuntimeUpdate> Runtime::update(const std::function<void(Change&)>& work) {
     if (!accepted_) return unmounted();
     Change change;
+    change.rules_ = &rules_;
     work(change);
     if (change.failure_) return fail<RuntimeUpdate>(*change.failure_);
     return stage(change, viewport_, {}, false);
