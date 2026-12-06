@@ -65,6 +65,9 @@ struct ElementData {
     std::optional<SliderControl> slider;
     std::optional<ScrollbarControl> scrollbar;
     bool split = false;
+    // A loaded document's node: its extensions and its authored source, located in the document's file.
+    JsonValue::Object extensions;
+    std::optional<NodeSource> loaded;
 };
 // A collection's controlled selection: one optional key, or a multiselectable set of keys.
 struct ChosenKeys {
@@ -158,6 +161,27 @@ struct Lowerer {
     static Element virtual_collection(std::string, ChosenKeys, std::vector<TreeItem>, VirtualCollectionProps,
                                       bool tree);
     static Element icon_box(std::string svg, std::optional<std::string> id, const std::optional<SourceLocation>&);
+    // The loaded node at preorder `index` of its document and its subtree, with their sources from `sources`.
+    static Element document(const UiNode& node, const DocumentSourceMap& sources, std::size_t& index,
+                            std::size_t depth) {
+        auto data = std::make_shared<ElementData>();
+        data->kind = node.kind;
+        data->props.id = node.id;
+        data->props.classes = node.classes;
+        data->properties = node.properties;
+        data->events = node.events;
+        data->extensions = node.extensions;
+        if (index < sources.nodes.size()) {
+            data->loaded = sources.nodes[index];
+            if (!data->loaded->file) data->loaded->file = sources.file;
+        }
+        ++index;
+        // Lowering reports the depth bound; deeper nodes are not described.
+        if (depth <= max_document_depth)
+            for (const auto& child : node.children)
+                data->children.push_back(document(child, sources, index, depth + 1));
+        return Element(std::move(data));
+    }
     Presentation result;
     std::vector<const ElementData*> elements;
     std::vector<Diagnostic> errors;
@@ -233,6 +257,7 @@ struct Lowerer {
         node.classes = data.props.classes;
         node.properties = data.properties;
         node.events = data.events;
+        node.extensions = data.extensions;
         if (data.text) {
             const auto* literal = std::get_if<std::string>(&data.text->value_);
             node.properties["text"] = literal ? *literal : std::string{};
@@ -257,20 +282,24 @@ struct Lowerer {
         // Owners without their own action, such as groups, still present the disabled state values() settles.
         if (data.disabled) node.properties.try_emplace("disabled", false);
         NodeSource source;
-        source.pointer = path;
-        source.mapped = false;
-        source.invocation = data.props.source;
-        source.style_argument = data.props.source;
-        for (const auto& [name, value] : node.properties) {
-            (void)value;
-            source.unmapped_properties.insert(name);
-            if (data.props.source) source.property_arguments[name] = *data.props.source;
-        }
-        if (data.props.source)
-            for (const auto& [event, action] : node.events) {
-                (void)action;
-                source.event_arguments[event] = *data.props.source;
+        if (data.loaded)
+            source = *data.loaded;
+        else {
+            source.mapped = false;
+            source.invocation = data.props.source;
+            source.style_argument = data.props.source;
+            for (const auto& [name, value] : node.properties) {
+                (void)value;
+                source.unmapped_properties.insert(name);
+                if (data.props.source) source.property_arguments[name] = *data.props.source;
             }
+            if (data.props.source)
+                for (const auto& [event, action] : node.events) {
+                    (void)action;
+                    source.event_arguments[event] = *data.props.source;
+                }
+        }
+        source.pointer = path;
         result.sources.nodes.push_back(std::move(source));
         const auto& style = data.presence_styles
                                 ? (*data.presence_styles)[literal_editing && presented(*literal_editing)]
@@ -372,6 +401,19 @@ Element Element::background(Color background) const { return style({.background 
 Element Element::color(Color color) const { return style({.color = color}); }
 Element Element::font_size(float size) const { return style({.text = {.size = size}}); }
 
+Element Document(SourcedDocument loaded) {
+    // A map for another document would locate diagnostics at the wrong bytes, so it is checked first.
+    auto errors =
+        loaded.sources.nodes.empty() ? std::vector<Diagnostic>{} : validate_sources(loaded.document, loaded.sources);
+    std::size_t index = 0;
+    auto element = detail::Lowerer::document(loaded.document.root,
+                                             errors.empty() ? loaded.sources : DocumentSourceMap{}, index, 1);
+    if (errors.empty()) return element;
+    auto data = std::make_shared<detail::ElementData>(*element.data_);
+    for (auto& error : errors) data->diagnostics.push_back(std::move(error));
+    return Element(std::move(data));
+}
+Element Document(UiDocument document) { return Document(SourcedDocument{std::move(document), {}}); }
 Element Text(Value<std::string> text, Props props) {
     const auto again = detail::again(props, [=](Props p) { return Text(text, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();

@@ -525,6 +525,7 @@ private:
     explicit Element(std::shared_ptr<const detail::ElementData> data) : data_(std::move(data)) {}
     std::shared_ptr<const detail::ElementData> data_;
     friend struct detail::Lowerer;
+    friend Element Document(SourcedDocument);
     friend Element Text(Value<std::string>, Props);
     friend Element Label(Value<std::string>, std::string, Props);
     friend Element Spacer(Props);
@@ -583,6 +584,14 @@ private:
     friend Element DockSpace(std::string, const DockLayout&, std::vector<DockPanel>, DockSpaceProps);
 };
 
+// A loaded UI document's root composed as it was authored: every node keeps its kind, ID, classes, properties,
+// events and extensions, so lowering presents the same nodes the document holds. Its events request the actions
+// the runtime's commands register. With the source map that load_document_with_sources returns, each node keeps
+// its authored spans, so a rejection at any later stage, such as an unknown action or a rejected layout, names the
+// document's file and byte range. The document's own extensions are not composed. The element cannot be composed
+// again: modifiers report modifier_unsupported, so style its nodes through the sheet.
+Element Document(SourcedDocument);
+Element Document(UiDocument);
 Element Text(Value<std::string>, Props = {});
 // A read-only paragraph whose text mixes styles, links and inline elements and wraps as one flow. Text breaks
 // after spaces and hyphens and between Japanese characters, never before closing punctuation or after opening
