@@ -2,6 +2,7 @@
 #include <kumihimo/render/cpu_renderer.hpp>
 #include <algorithm>
 #include <iostream>
+#include <map>
 #include <stdexcept>
 #include <string_view>
 #include <tuple>
@@ -52,13 +53,18 @@ struct ScrollbarView {
     ui::ScrollBox form;
     bool hovered = false, focused = false;
 };
+// The commands the form's Buttons and scrollbar request, as the runtime registered them.
+struct SettingsCommands {
+    ui::CommandHandle apply, cancel, scroll;
+    std::map<std::string, ui::CommandHandle> sections;
+};
 ui::Element Settings(const std::string& selected, ui::Binding<TextEditState> username, ui::Binding<bool> enabled,
                      ui::Value<std::string> summary, ui::Value<std::string> saved, ui::Binding<std::string> theme,
                      ui::Binding<bool> theme_open, ui::Binding<int> volume, ui::Binding<float> sidebar,
-                     const ScrollbarView& scrollbar) {
+                     const ScrollbarView& scrollbar, const SettingsCommands& commands) {
     std::vector<ui::Element> choices;
     for (const auto& id : sections)
-        choices.push_back(ui::Button((selected == id ? "* " : "") + id, "settings.section." + id,
+        choices.push_back(ui::Button((selected == id ? "* " : "") + id, commands.sections.at(id),
                                      {.node = {.id = "section-" + id, .classes = {"control"}}}));
     std::vector<ui::Element> rows{ui::Text("Section " + selected, {.id = "selected-section", .classes = {"status"}})};
     if (selected == "account")
@@ -74,9 +80,9 @@ ui::Element Settings(const std::string& selected, ui::Binding<TextEditState> use
     rows.push_back(ui::Text(summary, {.id = "summary", .classes = {"status"}}));
     rows.push_back(ui::Row(
         {ui::Button(
-             "Apply", "settings.apply",
+             "Apply", commands.apply,
              {.node = {.id = "apply", .classes = {"control"}, .style = {.background = Color{0.6f, 0.75f, 0.95f, 1}}}}),
-         ui::Button("Cancel", "settings.cancel", {.node = {.id = "cancel", .classes = {"control"}}})},
+         ui::Button("Cancel", commands.cancel, {.node = {.id = "cancel", .classes = {"control"}}})},
         {.style = {.gap = 12.f}}));
     rows.push_back(ui::Text(saved, {.id = "save-result", .classes = {"status"}}));
     rows.push_back(ui::Slider("Volume", volume, volume_range, {.node = {.id = "volume", .classes = {"control"}}}));
@@ -91,7 +97,7 @@ ui::Element Settings(const std::string& selected, ui::Binding<TextEditState> use
                                                                  .gap = 12.f,
                                                                  .grow = 1.f}}),
                       ui::VerticalScrollbar("Settings scroll", scrollbar.form.viewport.height, scrollbar.form.geometry,
-                                            "settings.scroll",
+                                            commands.scroll,
                                             {.node = {.id = "settings-scrollbar"},
                                              .target = "settings-form",
                                              .hovered = scrollbar.hovered,
@@ -186,11 +192,11 @@ int main(int argc, char** argv) {
         SettingsData applied = draft();
         std::vector<SettingsData> saves;
 
+        // Each registration returns the handle the form's controls request, so no action name is spelled twice.
         const auto command = [&](std::string id, std::string label, std::function<void(ui::Change&)> run) {
-            require(app.command(ui::Command(std::move(id), std::move(label)).run(std::move(run))).empty(),
-                    "Command registration failed");
+            return take(app.command(ui::Command(std::move(id), std::move(label)).run(std::move(run))));
         };
-        command("settings.apply", "Apply settings", [&](ui::Change& change) {
+        const auto apply = command("settings.apply", "Apply settings", [&](ui::Change& change) {
             const auto data = draft();
             change.set(saved, saved_caption(saves.size() + 1, data));
             // One owned copy, appended only once the presentation showing it is accepted.
@@ -199,7 +205,7 @@ int main(int argc, char** argv) {
                 applied = data;
             });
         });
-        command("settings.cancel", "Cancel pending settings", [&](ui::Change& change) {
+        const auto cancel = command("settings.cancel", "Cancel pending settings", [&](ui::Change& change) {
             // Restore through the public edit API, keeping the owner and advancing the revision.
             const auto current = username.read();
             auto selection =
@@ -214,10 +220,12 @@ int main(int argc, char** argv) {
             change.set(volume, applied.volume);
         });
         // The runtime requests the form's offset itself before this runs; accepting it needs nothing more.
-        command("settings.scroll", "Scroll settings", [](ui::Change&) {});
+        const auto scroll = command("settings.scroll", "Scroll settings", [](ui::Change&) {});
+        std::map<std::string, ui::CommandHandle> select;
         for (const std::string id : sections)
-            command("settings.section." + id, "Select " + id,
-                    [&, id](ui::Change& change) { change.set(selected, id); });
+            select.emplace(id, command("settings.section." + id, "Select " + id,
+                                       [&, id](ui::Change& change) { change.set(selected, id); }));
+        const SettingsCommands registered{apply, cancel, scroll, std::move(select)};
 
         take(app.mount([&] {
             // Bound controls request generated commands that stage each change without a hand-written command:
@@ -226,7 +234,8 @@ int main(int argc, char** argv) {
             return Settings(
                 selected.read(), ui::bind(username), ui::bind(enabled), summary, saved, ui::bind(theme),
                 ui::bind(theme_open), ui::bind(volume), ui::bind(sidebar),
-                {app.scroll("settings-form").value_or(ui::ScrollBox{}), bar_hovered.read(), bar_focused.read()});
+                {app.scroll("settings-form").value_or(ui::ScrollBox{}), bar_hovered.read(), bar_focused.read()},
+                registered);
         }));
 
         std::size_t commands = 0;     // Commands run, including failed ones.

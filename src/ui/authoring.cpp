@@ -881,6 +881,9 @@ Element detail::Lowerer::icon_box(std::string svg, std::optional<std::string> id
     return Element(std::move(data));
 }
 
+Element Button(Value<std::string> label, const CommandHandle& command, ButtonProps props) {
+    return Button(std::move(label), command.id(), std::move(props));
+}
 Element Button(Value<std::string> label, std::string action, ButtonProps props) {
     const auto again = detail::again(props, [=](ButtonProps p) { return Button(label, action, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
@@ -3793,6 +3796,15 @@ Element HorizontalScrollbar(std::string label, float viewport, ScrollGeometry sc
         props, [=](ScrollbarProps p) { return HorizontalScrollbar(label, viewport, scroll, action, std::move(p)); });
     return detail::Lowerer::attach(again, detail::Lowerer::scrollbar(true, std::move(label), viewport, scroll,
                                                                      std::move(action), std::move(props)));
+}
+
+Element VerticalScrollbar(std::string label, float viewport, ScrollGeometry scroll, const CommandHandle& command,
+                          ScrollbarProps props) {
+    return VerticalScrollbar(std::move(label), viewport, scroll, command.id(), std::move(props));
+}
+Element HorizontalScrollbar(std::string label, float viewport, ScrollGeometry scroll, const CommandHandle& command,
+                            ScrollbarProps props) {
+    return HorizontalScrollbar(std::move(label), viewport, scroll, command.id(), std::move(props));
 }
 
 Result<float> split_pane_size_at(SplitPaneLimits limits, float available, float requested) {

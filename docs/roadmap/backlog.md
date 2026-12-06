@@ -51,7 +51,7 @@ Join the [C++ authoring API](../proposals/cpp-authoring.md), [`.kumihimo` source
 
 | Unit | Scope | Done when |
 | --- | --- | --- |
-| C++ API | [Props and modifier rules](../proposals/cpp-authoring.md#proposed-props-and-modifier-rules), [typed binding](../proposals/cpp-authoring.md#proposed-typed-binding) through commands, typed command handles, IME routing | Settings is written and run without runtime internals |
+| C++ API | [Props and modifier rules](../proposals/cpp-authoring.md#proposed-props-and-modifier-rules), [typed binding](../proposals/cpp-authoring.md#proposed-typed-binding) through commands, typed command handles beyond Buttons and scrollbars, IME routing | Settings is written and run without runtime internals |
 | Reactive composition | Identity scopes, `When`, keyed `ForEach`, component context, overlay and modal | Reorder, removal and re-add keep identity and clean up correctly |
 | Reload foundation | Candidate preparation, accept/reject, last known good, state migration | State preservation and continued operation on failure pass over existing JSON/IR |
 | `.kumihimo` MVP | Parser, type checks, lowering, C++ bindings, source map | The same Settings runs with observations equal to C++ |
