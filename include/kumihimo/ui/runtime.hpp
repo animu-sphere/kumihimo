@@ -211,11 +211,12 @@ public:
     // invalid descriptors are reported by mount. A control bound with bind() needs no
     // registration: the presentation that first shows it registers its generated command state.<name> with it,
     // labelled "Toggle <name>", "Edit <name>" or "Set <name>", which stays registered afterwards; a Dropdown's
-    // options register state.<name>.<key>, labelled "Set <name> to <key>". The command toggles a Checkbox's,
-    // Switch's or Dropdown trigger's state, focusing <id>-trigger when the Dropdown closes, sets a text field's state to Change::edited() when the request
-    // carries an edit, sets a Slider's state to Change::value() or steps it up one stop without one, sets a
-    // SplitPane's state to Change::size() when the request carries one, and has a Dropdown option select its key,
-    // close the choices and focus <id>-trigger. Each accepted presentation's controls decide what the command
+    // options and a Tabs' tabs register state.<name>.<key>, labelled "Set <name> to <key>". The command toggles a
+    // Checkbox's, Switch's or Dropdown trigger's state, focusing <id>-trigger when the Dropdown closes, sets a text
+    // field's state to Change::edited() when the request carries an edit, sets a Slider's state to the stop
+    // Change::value() requests, a decimal Slider's to that stop's decimal value, or steps it up one stop without
+    // one, sets a SplitPane's state to Change::size() when the request carries one, selects a tab's key, and has
+    // a Dropdown option select its key, close the choices and focus <id>-trigger. Each accepted presentation's controls decide what the command
     // does from then on, such as a Slider's range. A registered command or action with that ID rejects the
     // presentation with runtime_binding.
     Result<CommandHandle> command(Command);
