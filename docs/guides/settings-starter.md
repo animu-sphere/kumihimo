@@ -44,9 +44,9 @@ From the copied project built above:
 
 For the repository target, use `build/Debug/kumihimo_settings_starter.exe` with the same arguments. `--native` opens an interactive window; `--native-smoke` opens it, exercises the window procedure, verifies application values and presentation, then closes it. Both require a Windows desktop session. Other platforms report that the native host requires Windows; running without arguments keeps the deterministic window-free sequence described below.
 
-- Click a category or control. A primary press focuses it; a click on Username runs its command without an edit, which changes nothing. A dotted outline marks fully visible logical focus.
+- Click a category or control. A primary press focuses it; a press on Username's text places the caret there, and dragging selects. A dotted outline marks fully visible logical focus.
 - Tab and Shift+Tab traverse all controls and reveal them inside each pane. Enter or Space activates buttons, Checkboxes and Dropdown choices. In Username, Space inserts text and Enter leaves the draft unchanged.
-- Type in Username. Control+A selects the whole field; Left/Right, Home/End, Shift-selection, Backspace and Delete, and Control with Left/Right/Backspace/Delete by word, use the revisioned editing command. Committed UTF-16 `WM_CHAR` pairs become one UTF-8 insertion. A Japanese IME composes in the field: the host attaches the IME while `app.editing()` is true, passes each normalized step to `app.ime()` and places the candidate window at `app.caret()`, so the preedit shows in Username until its result commits once. Moving focus, such as clicking a category, cancels an uncompleted preedit. The starter wires no clipboard.
+- Type in Username. Control+A selects the whole field; Left/Right, Home/End, Shift-selection, Backspace and Delete, and Control with Left/Right/Backspace/Delete by word, use the revisioned editing command. Committed UTF-16 `WM_CHAR` pairs become one UTF-8 insertion. A Japanese IME composes in the field: the host attaches the IME while `app.editing()` is true, passes each normalized step to `app.ime()` and places the candidate window at `app.caret()`, so the preedit shows in Username until its result commits once. Moving focus, such as clicking a category, cancels an uncompleted preedit. Control+C, Control+X and Control+V copy, cut and paste through the [runtime](../architecture/ui-model.md#implemented-c-runtime-facade) and the starter's in-memory clipboard; the Windows host does not connect the platform clipboard.
 - Wheel over either pane to scroll independently; horizontal wheel messages scroll horizontally. Choose Theme inline, or Escape to dismiss its choices. On Volume, arrows step and Home/End select limits; drag its track to adjust it.
 - Apply appends one in-memory settings copy. Cancel restores the most recently applied copy while retaining the selected category. Saves last only for this process.
 
@@ -91,11 +91,11 @@ The program supplies normalized input itself. Each checkpoint prints `Section <i
 | About, pointer Light, Apply | about | 日😀? / enabled | Saved 4: 日😀?; feature enabled; theme light; volume 50 |
 | Select Dark, then Cancel | about | 日😀? / enabled | Saved 4: 日😀?; feature enabled; theme light; volume 50 |
 
-The numeric sequence then focuses Volume, checks endpoints/steps and pointer dragging, Applies volume 75, edits both volume and username across categories, and Cancels back to that fifth save. Earlier saves remain unchanged. It ends with:
+The numeric sequence then focuses Volume, checks endpoints/steps and pointer dragging, Applies volume 75, edits both volume and username across categories, and Cancels back to that fifth save. Earlier saves remain unchanged. Back in Account, a press at the start of Username's text places the caret, a drag selects its first character, Control+C copies it to the starter's in-memory clipboard, Control+V pastes it at the end, and Cancel restores the applied name. It ends with:
 
 ```text
-6 owned saves; 80 host commands; 640x240 RGBA8 capture in memory (placeholder text, synthetic glyphs; no window); 519 replay steps reach 234 accepted frames
-settings.kumihimo presents the same 234 frames
+6 owned saves; 88 host commands; 640x240 RGBA8 capture in memory (placeholder text, synthetic glyphs; no window); 551 replay steps reach 251 accepted frames
+settings.kumihimo presents the same 251 frames
 ```
 
 The runtime [records](../architecture/ui-model.md#implemented-c-runtime-facade) the sequence from the first presentation on with `app.record()`. At the end the starter plays `app.recording()` back and requires every frame the sequence left accepted to appear in order, ending at the final one. `--record <file>` runs the same sequence and also saves the recording as [Replay JSON](../architecture/replay.md#implemented-replay-json-v1), which `kumihimo_snapshot capture` [turns into a snapshot bundle](../architecture/inspection.md#implemented-snapshot-bundle-tooling).

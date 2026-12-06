@@ -447,6 +447,9 @@ void Runtime::accept(std::unique_ptr<View> view) {
             const auto requested = accepted_->requested.find(*id);
             offsets_[*id] = requested == accepted_->requested.end() ? box.scroll->offset : requested->second;
         }
+    // A text selection drag ends when its field leaves, changes command or stops taking input.
+    if (text_pointer_.pressed())
+        if (auto refreshed = text_pointer_.refresh(accepted_->hit()); !refreshed) text_pointer_.reset();
     // A Slider drag ends when its Slider leaves or stops taking input.
     if (slider_) {
         const auto node = accepted_->sliders.contains(slider_->id) ? accepted_->tree->find(slider_->id) : std::nullopt;
@@ -781,7 +784,10 @@ std::optional<Result<RuntimeUpdate>> Runtime::capture(const InputEvent& event, C
     update.replaced = *grabbed.value;
     // One capture at a time: a press on a scrollbar or handle ends the other drags and a pending press, and
     // other input ends a Slider drag as it would without them.
-    if (focus) view.end_captures(handled);
+    if (focus) {
+        view.end_captures(handled);
+        text_pointer_.reset();
+    }
     if (focus || !pointer_input(event)) slider_.reset();
     if (!action) return Result<RuntimeUpdate>{std::move(update), {}};
     const auto current = view.semantic();
@@ -847,6 +853,7 @@ std::optional<Result<RuntimeUpdate>> Runtime::slide(const InputEvent& event, Com
             if (!grabbed) return fail<RuntimeUpdate>(grabbed);
             taken.replaced = *grabbed.value;
             view.end_captures();
+            text_pointer_.reset();
             slider_ = SliderDrag{id, down->pointer};
             return request_value(id, value_at(id, down->position), true);
         }
@@ -896,6 +903,7 @@ Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource sour
     if (popped.done) return std::move(*popped.done);
     if (auto captured = capture(event, source)) return std::move(*captured);
     if (auto slid = slide(event, source)) return std::move(*slid);
+    if (auto placed = place(event, source)) return std::move(*placed);
     if (const auto* wheel = std::get_if<Scroll>(&event.data)) {
         auto routed = route_scroll(accepted_->hit(), *wheel);
         if (!routed) return fail<RuntimeUpdate>(routed);
@@ -1019,6 +1027,10 @@ Result<RuntimeUpdate> Runtime::edit(const InputEvent& event, CommandSource sourc
     const auto& id = focused ? accepted_->tree->get(*focused)->id : std::nullopt;
     const auto state = id ? accepted_->edits.find(*id) : accepted_->edits.end();
     if (state == accepted_->edits.end()) return {std::move(update), {}};
+    if (const auto* key = std::get_if<KeyDown>(&event.data);
+        key && (key->key == Key::c || key->key == Key::x || key->key == Key::v) &&
+        key->modifiers == Modifiers{.control = true} && !key->repeat)
+        return clip(*focused, state->second, key->key, std::move(update), source);
     auto key = text_key(event, state->second);
     update.consumed = key.taken;
     if (!key.operation) return {std::move(update), {}};
@@ -1028,14 +1040,93 @@ Result<RuntimeUpdate> Runtime::edit(const InputEvent& event, CommandSource sourc
 // A rejected edit fails the request before the command's work runs.
 Result<RuntimeUpdate> Runtime::edit(NodeHandle field, const TextEditState& state,
                                     decltype(TextEditRequest::operation) operation, RuntimeUpdate update,
-                                    CommandSource source) {
+                                    CommandSource source, bool reveal) {
     Change change;
     auto edited = edit_text(state, {state.owner, state.revision, std::move(operation)});
     if (edited)
         change.edited_ = std::move(*edited.value);
     else
         change.failure_ = std::move(edited.diagnostics.front());
-    return request(field, std::move(update), std::move(change), source);
+    return request(field, std::move(update), std::move(change), source, reveal);
+}
+
+// Copy and cut write the selection to the host's clipboard; cut and paste edit through the field's command.
+Result<RuntimeUpdate> Runtime::clip(NodeHandle field, const TextEditState& state, Key key, RuntimeUpdate update,
+                                    CommandSource source) {
+    update.consumed = true;
+    if (!accepted_->enabled(field)) return {std::move(update), {}};
+    const auto& clipboard = options_.clipboard;
+    const auto report = [&](std::vector<Diagnostic> diagnostics) -> Result<RuntimeUpdate> {
+        for (auto& diagnostic : diagnostics) update.diagnostics.push_back(std::move(diagnostic));
+        return {std::move(update), {}};
+    };
+    const auto unavailable = [&](const char* message) { return report({error("clipboard_unavailable", message)}); };
+    if (key != Key::v) {
+        const auto begin = std::min(state.anchor, state.caret), end = std::max(state.anchor, state.caret);
+        if (begin == end) return {std::move(update), {}};
+        if (!clipboard.write) return unavailable("Supply RuntimeOptions::clipboard to copy text.");
+        if (auto written = clipboard.write(std::string_view(state.text).substr(begin, end - begin)); !written.empty())
+            return report(std::move(written));
+        if (key == Key::c) return {std::move(update), {}};
+        return edit(field, state, TextEditErase{TextErase::forward}, std::move(update), source);
+    }
+    if (!clipboard.read) return unavailable("Supply RuntimeOptions::clipboard to paste text.");
+    auto text = clipboard.read();
+    if (!text) return report(std::move(text.diagnostics));
+    if (text.value->find('\0') != std::string::npos)
+        return report({error("clipboard_nul", "Clipboard text contains an embedded NUL.")});
+    if (text.value->empty()) return {std::move(update), {}};
+    // A multiple-line field takes LF only: platform CRLF and lone CR line breaks become LF.
+    if (state.lines == TextLines::multiple) {
+        std::string lines;
+        const auto& pasted = *text.value;
+        for (std::size_t i = 0; i < pasted.size(); ++i) {
+            lines += pasted[i] == '\r' ? '\n' : pasted[i];
+            if (pasted[i] == '\r' && i + 1 < pasted.size() && pasted[i + 1] == '\n') ++i;
+        }
+        *text.value = std::move(lines);
+    }
+    return edit(field, state, TextEditInsert{std::move(*text.value)}, std::move(update), source);
+}
+
+// A primary press on a text field focuses it and places the caret; moves of that pointer extend the selection.
+std::optional<Result<RuntimeUpdate>> Runtime::place(const InputEvent& event, CommandSource source) {
+    auto& view = *accepted_;
+    auto result = text_pointer_.dispatch(view.hit(), event);
+    if (!result) return fail<RuntimeUpdate>(result);
+    const auto placed = *result.value;
+    if (!placed.consumed) return std::nullopt;
+    RuntimeUpdate update;
+    update.consumed = true;
+    if (placed.focus) {
+        auto grabbed = grab(view, placed.focus);
+        if (!grabbed) return fail<RuntimeUpdate>(grabbed);
+        update.replaced = *grabbed.value;
+        view.end_captures();
+        slider_.reset();
+    }
+    if (!placed.input || !placed.value || !placed.point) return Result<RuntimeUpdate>{std::move(update), {}};
+    const auto& id = view.tree->get(*placed.input)->id;
+    // The field's own open composition keeps its selection; another field's is cancelled when focus leaves it.
+    if (composing_ && id == composing_->id) return Result<RuntimeUpdate>{std::move(update), {}};
+    const auto state = id ? view.edits.find(*id) : view.edits.end();
+    const auto* box = view.box(*placed.value);
+    if (state == view.edits.end() || !box || !box->visible) return Result<RuntimeUpdate>{std::move(update), {}};
+    const auto content = box->content_box();
+    auto carets = layout_text_carets(*options_.text, state->second.text, view.styles[placed.value->index].text,
+                                     {content.size.width});
+    if (!carets) return fail<RuntimeUpdate>(carets);
+    const auto offset =
+        carets.value->offset_at({placed.point->x - content.origin.x, placed.point->y - content.origin.y});
+    const auto anchor = placed.extend ? state->second.anchor : offset;
+    if (anchor == state->second.anchor && offset == state->second.caret)
+        return Result<RuntimeUpdate>{std::move(update), {}};
+    auto requested =
+        edit(*placed.input, state->second, TextEditSelection{anchor, offset}, std::move(update), source, false);
+    // A rejected selection ends the drag, so later moves request nothing more.
+    if (requested && requested.value->executions.back().outcome.status != CommandOutcomeStatus::success)
+        text_pointer_.reset();
+    return requested;
 }
 
 Result<RuntimeUpdate> Runtime::ime(ImeStep step, CommandSource source) {
