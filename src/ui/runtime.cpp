@@ -122,17 +122,42 @@ InteractionState interaction(const std::vector<PointerState>& pointers, std::opt
     state.focused = focused;
     return state;
 }
-// The generated command of a bound control: a Checkbox or Switch toggles its state, and a text field sets its
-// state to the runtime's edit; a request without an edit, such as a press on the field, changes nothing.
-Command binding_command(const std::string& action, const std::variant<Signal<bool>, Signal<TextEditState>>& state) {
+// The generated command of a bound control. A Checkbox, Switch or Dropdown trigger toggles its state, and closing
+// the Dropdown focuses its trigger; a text
+// field sets its state to the runtime's edit, and a request without one, such as a press on the field, changes
+// nothing. A Slider sets the stop a drag or key requested, or steps up one stop without one; a SplitPane sets the
+// size its handle requested. A Dropdown option selects its key, closes the choices and focuses the trigger.
+Command binding_command(const std::string& action, const BoundCommand& bound) {
     const auto name = action.substr(action.find('.') + 1);
-    if (const auto* checked = std::get_if<Signal<bool>>(&state))
-        return Command(action, "Toggle " + name).run([state = *checked](Change& change) {
-            change.set(state, !state.read());
+    if (const auto* checked = std::get_if<Signal<bool>>(&bound.state))
+        return Command(action, "Toggle " + name).run([state = *checked, focus = bound.focus](Change& change) {
+            const bool on = !state.read();
+            change.set(state, on);
+            if (!on && !focus.empty()) change.focus(focus);
         });
-    return Command(action, "Edit " + name).run([state = std::get<Signal<TextEditState>>(state)](Change& change) {
-        if (const auto* edited = change.edited()) change.set(state, *edited);
-    });
+    if (const auto* text = std::get_if<Signal<TextEditState>>(&bound.state))
+        return Command(action, "Edit " + name).run([state = *text](Change& change) {
+            if (const auto* edited = change.edited()) change.set(state, *edited);
+        });
+    if (const auto* value = std::get_if<Signal<int>>(&bound.state))
+        return Command(action, "Set " + name).run([state = *value, range = bound.range](Change& change) {
+            if (const auto requested = change.value())
+                change.set(state, *requested);
+            else if (range)
+                change.set(state, static_cast<int>(std::min<std::int64_t>(
+                                      range->maximum, std::int64_t{state.read()} + range->step)));
+        });
+    if (const auto* size = std::get_if<Signal<float>>(&bound.state))
+        return Command(action, "Set " + name).run([state = *size](Change& change) {
+            if (const auto requested = change.size()) change.set(state, *requested);
+        });
+    const auto owner = name.substr(0, name.find('.'));
+    return Command(action, "Set " + owner + " to " + bound.key)
+        .run([state = std::get<Signal<std::string>>(bound.state), bound](Change& change) {
+            change.set(state, bound.key);
+            if (bound.closes) change.set(*bound.closes, false);
+            if (!bound.focus.empty()) change.focus(bound.focus);
+        });
 }
 } // namespace
 
@@ -169,8 +194,10 @@ Command& Command::run(std::function<void(Change&)> work) {
 struct Runtime::View {
     CommandSnapshot commands;
     // The generated commands of bound controls this candidate shows first, and the registry and actions that
-    // include them; the runtime takes them when it accepts the candidate.
-    std::vector<Command> bound;
+    // include them; the runtime takes them when it accepts the candidate. `rebound` are the generated commands
+    // of controls an earlier presentation showed, composed again from this one, such as a Slider whose range
+    // changed; they replace the registered work on acceptance.
+    std::vector<Command> bound, rebound;
     std::optional<CommandRegistry> registry;
     ValidationContext actions;
     std::unique_ptr<UiTree> tree;
@@ -377,6 +404,10 @@ void Runtime::accept(std::unique_ptr<View> view) {
         accepted_->bound.clear();
         accepted_->registry.reset();
     }
+    for (auto& command : accepted_->rebound)
+        for (auto& registered : commands_)
+            if (registered.descriptor_.id == command.descriptor_.id) registered.run_ = std::move(command.run_);
+    accepted_->rebound.clear();
     // Offsets of scroll boxes absent from this presentation stay, so a branch that returns keeps its own. A box
     // keeps the offset requested of it rather than the one layout clamped, so content that shrinks and grows back
     // returns to where it was.
@@ -399,9 +430,12 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     auto authored = session_.lower(compose_(), actions_);
     if (!authored) return fail<R>(authored);
     // Bound controls shown for the first time bring their generated commands, registered on acceptance.
-    std::vector<Command> bound;
+    std::vector<Command> bound, rebound;
     for (const auto& [action, state] : authored.value->bindings) {
-        if (bound_.contains(action)) continue;
+        if (bound_.contains(action)) {
+            rebound.push_back(binding_command(action, state));
+            continue;
+        }
         if (actions_.actions.contains(action))
             return fail<R>(error("runtime_binding", "Action '" + action +
                                                         "' of a bound control already requests a registered "
@@ -439,6 +473,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     const bool added = grown.has_value();
     auto view = std::make_unique<View>(View{.commands = std::move(*commands.value),
                                             .bound = std::move(bound),
+                                            .rebound = std::move(rebound),
                                             .registry = std::move(grown),
                                             .actions = added ? std::move(actions) : ValidationContext{},
                                             .tree = std::move(*tree.value),

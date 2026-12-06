@@ -53,8 +53,9 @@ struct ScrollbarView {
     bool hovered = false, focused = false;
 };
 ui::Element Settings(const std::string& selected, ui::Binding<TextEditState> username, ui::Binding<bool> enabled,
-                     ui::Value<std::string> summary, ui::Value<std::string> saved, const std::string& theme,
-                     bool theme_open, int volume, float sidebar_size, const ScrollbarView& scrollbar) {
+                     ui::Value<std::string> summary, ui::Value<std::string> saved, ui::Binding<std::string> theme,
+                     ui::Binding<bool> theme_open, ui::Binding<int> volume, ui::Binding<float> sidebar,
+                     const ScrollbarView& scrollbar) {
     std::vector<ui::Element> choices;
     for (const auto& id : sections)
         choices.push_back(ui::Button((selected == id ? "* " : "") + id, "settings.section." + id,
@@ -68,12 +69,8 @@ ui::Element Settings(const std::string& selected, ui::Binding<TextEditState> use
                                                         {.node = {.id = "toggle", .classes = {"control"}}})}));
     else
         rows.push_back(Field({"About"}, {ui::Text("Apply saves the whole draft.", {.id = "section-help"})}));
-    rows.push_back(ui::Dropdown("Theme", theme,
-                                {{"system", "System", "settings.theme.system"},
-                                 {"light", "Light", "settings.theme.light"},
-                                 {"dark", "Dark", "settings.theme.dark"}},
-                                "settings.theme.toggle",
-                                {.node = {.id = "theme", .classes = {"control"}}, .expanded = theme_open}));
+    rows.push_back(ui::Dropdown("Theme", theme, {{"system", "System"}, {"light", "Light"}, {"dark", "Dark"}},
+                                theme_open, {.node = {.id = "theme", .classes = {"control"}}}));
     rows.push_back(ui::Text(summary, {.id = "summary", .classes = {"status"}}));
     rows.push_back(ui::Row(
         {ui::Button(
@@ -82,8 +79,7 @@ ui::Element Settings(const std::string& selected, ui::Binding<TextEditState> use
          ui::Button("Cancel", "settings.cancel", {.node = {.id = "cancel", .classes = {"control"}}})},
         {.style = {.gap = 12.f}}));
     rows.push_back(ui::Text(saved, {.id = "save-result", .classes = {"status"}}));
-    rows.push_back(ui::Slider("Volume", volume, volume_range, "settings.volume",
-                              {.node = {.id = "volume", .classes = {"control"}}}));
+    rows.push_back(ui::Slider("Volume", volume, volume_range, {.node = {.id = "volume", .classes = {"control"}}}));
     return ui::Column(
         {ui::Text("Settings"),
          ui::HorizontalSplitPane(
@@ -100,7 +96,7 @@ ui::Element Settings(const std::string& selected, ui::Binding<TextEditState> use
                                              .target = "settings-form",
                                              .hovered = scrollbar.hovered,
                                              .focused = scrollbar.focused})}),
-             sidebar_size, "settings.split",
+             sidebar,
              {.node = {.id = "settings-panes", .style = {.height = Dimension::points(144)}},
               .limits = pane_limits,
               .label = "Resize sidebar"})},
@@ -176,7 +172,7 @@ int main(int argc, char** argv) {
         const auto volume = app.state("volume", 50);
         const auto saved = app.state("save-result", std::string("Not saved"));
         const auto selected = app.state("selected", std::string("account"));
-        const auto theme_open = app.state("theme-open", false);
+        const auto theme_open = app.state("theme_open", false);
         const auto sidebar = app.state("sidebar", 140.f);
         const auto bar_hovered = app.state("scrollbar-hovered", false);
         const auto bar_focused = app.state("scrollbar-focused", false);
@@ -217,39 +213,20 @@ int main(int argc, char** argv) {
             change.set(theme, applied.theme);
             change.set(volume, applied.volume);
         });
-        command("settings.volume", "Adjust volume", [&](ui::Change& change) {
-            // A drag or key requests a stop; Activate steps up.
-            change.set(volume,
-                       change.value().value_or(std::min(volume_range.maximum, volume.read() + volume_range.step)));
-        });
-        command("settings.split", "Resize sidebar", [&](ui::Change& change) {
-            if (const auto size = change.size()) change.set(sidebar, *size);
-        });
         // The runtime requests the form's offset itself before this runs; accepting it needs nothing more.
         command("settings.scroll", "Scroll settings", [](ui::Change&) {});
-        command("settings.theme.toggle", "Open or close theme choices", [&](ui::Change& change) {
-            const bool open = !theme_open.read();
-            change.set(theme_open, open);
-            if (!open) change.focus("theme-trigger");
-        });
-        for (const std::string key : {"system", "light", "dark"})
-            command("settings.theme." + key, "Use " + key + " theme", [&, key](ui::Change& change) {
-                change.set(theme, key);
-                change.set(theme_open, false);
-                // Closing the choices returns focus to their trigger.
-                change.focus("theme-trigger");
-            });
         for (const std::string id : sections)
             command("settings.section." + id, "Select " + id,
                     [&, id](ui::Change& change) { change.set(selected, id); });
 
         take(app.mount([&] {
-            // Username and the feature Checkbox are bound: they request the generated commands state.username
-            // and state.enabled, which stage each edit or toggle without a hand-written command.
-            return Settings(
-                selected.read(), ui::bind(username), ui::bind(enabled), summary, saved, theme.read(), theme_open.read(),
-                volume.read(), sidebar.read(),
-                {app.scroll("settings-form").value_or(ui::ScrollBox{}), bar_hovered.read(), bar_focused.read()});
+            // Bound controls request generated commands that stage each change without a hand-written command:
+            // state.username edits, state.enabled toggles, state.volume and state.sidebar take the Slider's stop
+            // and the handle's size, state.theme_open opens the theme choices and state.theme.<key> chooses one.
+            return Settings(selected.read(), ui::bind(username), ui::bind(enabled), summary, saved, ui::bind(theme),
+                            ui::bind(theme_open), ui::bind(volume), ui::bind(sidebar),
+                            {app.scroll("settings-form").value_or(ui::ScrollBox{}), bar_hovered.read(),
+                             bar_focused.read()});
         }));
 
         std::size_t commands = 0;     // Commands run, including failed ones.

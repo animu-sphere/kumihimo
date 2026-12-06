@@ -65,8 +65,11 @@ struct ElementData {
     std::optional<SliderControl> slider;
     std::optional<ScrollbarControl> scrollbar;
     bool split = false;
-    // A bound control's generated action and the state its command writes.
-    std::optional<std::pair<std::string, std::variant<Signal<bool>, Signal<TextEditState>>>> binding;
+    // The generated actions a bound control requests and what their commands do.
+    std::vector<std::pair<std::string, BoundCommand>> bindings;
+    // A bound control that takes its state as a plain value: lowering composes it from the state as the
+    // presentation runtime reads it and describes that element in place of this one.
+    std::function<Element(const ReactiveRuntime&)> deferred;
     // A loaded document's node: its extensions and its authored source, located in the document's file.
     JsonValue::Object extensions;
     std::optional<NodeSource> loaded;
@@ -172,8 +175,59 @@ struct Lowerer {
         if (binding.error_)
             data->diagnostics.push_back(*binding.error_);
         else
-            data->binding.emplace(binding.action_, binding.state_);
+            data->bindings.push_back({binding.action_, BoundCommand{.state = binding.state_}});
         return attach(again, Element(std::move(data)));
+    }
+    // A bound control that takes its state as a plain value. Lowering calls compose(runtime, props), which reads
+    // the state with read() and composes the controlled form; modifiers compose it again with changed props.
+    template<class P, class Compose> static Element deferred(P props, Compose compose) {
+        const auto again = detail::again(props, [=](P p) { return deferred(std::move(p), compose); });
+        auto data = std::make_shared<ElementData>();
+        data->props = props.node;
+        data->deferred = [compose, props](const ReactiveRuntime& runtime) { return compose(runtime, props); };
+        return attach(again, Element(std::move(data)));
+    }
+    // The binding's state as the presentation runtime holds it, or nullopt after adding the diagnostic that
+    // rejects the binding to `errors`.
+    template<class T>
+    static std::optional<T> read(const Binding<T>& binding, const ReactiveRuntime& runtime,
+                                 std::vector<Diagnostic>& errors) {
+        if (binding.error_) {
+            errors.push_back(*binding.error_);
+            return std::nullopt;
+        }
+        try {
+            return runtime.snapshot(binding.state_);
+        } catch (const ReactiveError& error) {
+            errors.push_back(error.diagnostic());
+            return std::nullopt;
+        }
+    }
+    template<class T> static const std::string& action(const Binding<T>& binding) { return binding.action_; }
+    template<class T> static const Signal<T>& state(const Binding<T>& binding) { return binding.state_; }
+    // The composed control with its bindings recorded.
+    static Element bound_to(const Element& element, std::vector<std::pair<std::string, BoundCommand>> bindings) {
+        auto data = std::make_shared<ElementData>(*element.data_);
+        data->bindings = std::move(bindings);
+        return Element(std::move(data));
+    }
+    // An empty Box with the control's node props, reporting why its bindings were rejected.
+    static Element rejected(std::vector<Diagnostic> errors, Props node) {
+        auto data = std::make_shared<ElementData>();
+        data->props = std::move(node);
+        data->diagnostics = std::move(errors);
+        return Element(std::move(data));
+    }
+    static bool same_binding(const BoundCommand& a, const BoundCommand& b) {
+        const auto closes = [](const BoundCommand& command) {
+            try {
+                return command.closes ? command.closes->path() : std::string{};
+            } catch (const ReactiveError&) {
+                return std::string{};
+            }
+        };
+        return a.state.index() == b.state.index() && a.range == b.range && a.key == b.key && a.focus == b.focus &&
+               a.closes.has_value() == b.closes.has_value() && closes(a) == closes(b);
     }
     // The loaded node at preorder `index` of its document and its subtree, with their sources from `sources`.
     static Element document(const UiNode& node, const DocumentSourceMap& sources, std::size_t& index,
@@ -199,6 +253,8 @@ struct Lowerer {
     Presentation result;
     std::vector<const ElementData*> elements;
     std::vector<Diagnostic> errors;
+    const ReactiveRuntime* presenting = nullptr; // The presentation runtime deferred bound controls read.
+    std::vector<Element> composed;            // Keeps the elements deferred controls composed alive.
 
     // Whether a presence part shows its [empty, not empty] style; an invalid state, which the
     // generated value Text reports, presents as empty.
@@ -254,6 +310,10 @@ struct Lowerer {
                 {"authoring_limit", Severity::error, path, "Keep the form within document depth and node bounds."});
             return false;
         }
+        if (element.data_->deferred) {
+            composed.push_back(element.data_->deferred(*presenting));
+            return describe(composed.back(), node, path, depth, checked);
+        }
         const auto& data = *element.data_;
         for (auto error : data.diagnostics) {
             error.path = path;
@@ -261,7 +321,14 @@ struct Lowerer {
             errors.push_back(std::move(error));
         }
         elements.push_back(&data);
-        if (data.binding) result.bindings.insert(*data.binding);
+        for (const auto& [action, command] : data.bindings) {
+            const auto [bound, added] = result.bindings.emplace(action, command);
+            if (!added && !same_binding(bound->second, command))
+                errors.push_back({"binding_conflict", Severity::error, path,
+                                  "Controls request '" + action +
+                                      "' for different work, such as Sliders with different ranges or Dropdowns "
+                                      "with different open states or IDs; bind them to separate state."});
+        }
         if (data.props.id) {
             if (data.slider) result.sliders[*data.props.id] = *data.slider;
             if (data.scrollbar) result.scrollbars[*data.props.id] = *data.scrollbar;
@@ -2521,6 +2588,54 @@ Element Dropdown(std::string label, std::string selected, std::vector<DropdownOp
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
+Element Dropdown(std::string label, Binding<std::string> selected, std::vector<DropdownOption> options,
+                 Binding<bool> expanded, DropdownProps props) {
+    using L = detail::Lowerer;
+    return L::deferred(std::move(props), [label, selected, options, expanded](const ReactiveRuntime& runtime,
+                                                                              DropdownProps p) {
+        std::vector<Diagnostic> errors;
+        const auto key = L::read(selected, runtime, errors);
+        const auto open = L::read(expanded, runtime, errors);
+        const auto fail = [&](const char* code, std::string message) {
+            errors.push_back({code, Severity::error, {}, std::move(message)});
+        };
+        if (p.expanded)
+            fail("binding_expanded", "Leave DropdownProps::expanded unset; the bound open state decides it.");
+        const auto node = p.node;
+        auto shown = options;
+        std::vector<std::pair<std::string, BoundCommand>> bindings;
+        if (key && open) {
+            const auto trigger = node.id ? *node.id + "-trigger" : std::string{};
+            bindings.push_back({L::action(expanded), BoundCommand{.state = L::state(expanded), .focus = trigger}});
+            for (auto& option : shown) {
+                const bool segment =
+                    !option.key.empty() && option.key.front() >= 'a' && option.key.front() <= 'z' &&
+                    std::all_of(option.key.begin(), option.key.end(), [](char c) {
+                        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+                    });
+                if (!option.action.empty())
+                    fail("binding_action", "Leave bound Dropdown option '" + option.key +
+                                               "' without an action; it requests " + L::action(selected) + "." +
+                                               option.key + ".");
+                option.action = L::action(selected) + "." + option.key;
+                if (!segment || option.action.size() > 128)
+                    fail("binding_key", "Key bound Dropdown option '" + option.key +
+                                            "' with a lower-case letter followed by lower-case letters, digits or "
+                                            "underscores, within the 128-byte command ID " +
+                                            L::action(selected) + ".<key>.");
+                bindings.push_back({option.action, BoundCommand{.state = L::state(selected),
+                                                                .key = option.key,
+                                                                .closes = L::state(expanded),
+                                                                .focus = trigger}});
+            }
+        }
+        if (!errors.empty()) return L::rejected(std::move(errors), node);
+        p.expanded = *open;
+        return L::bound_to(Dropdown(label, *key, std::move(shown), L::action(expanded), std::move(p)),
+                           std::move(bindings));
+    });
+}
+
 ComboBoxParts ComboBox(std::string label, std::string selected, std::vector<ComboBoxOption> options,
                        std::string toggle_action, ComboBoxProps props) {
     auto field = std::make_shared<detail::ElementData>();
@@ -2958,6 +3073,18 @@ Element Slider(std::string label, int value, SliderRange range, std::string acti
     data->action = std::move(action);
     data->slider = SliderControl{range, value};
     return detail::Lowerer::attach(again, Element(std::move(data)));
+}
+
+Element Slider(std::string label, Binding<int> value, SliderRange range, SliderProps props) {
+    using L = detail::Lowerer;
+    return L::deferred(std::move(props), [label, value, range](const ReactiveRuntime& runtime, SliderProps p) {
+        std::vector<Diagnostic> errors;
+        const auto current = L::read(value, runtime, errors);
+        const auto node = p.node;
+        if (!current) return L::rejected(std::move(errors), node);
+        return L::bound_to(Slider(label, *current, range, L::action(value), std::move(p)),
+                           {{L::action(value), BoundCommand{.state = L::state(value), .range = range}}});
+    });
 }
 
 Element ProgressBar(std::string label, std::optional<double> progress, ProgressBarProps props) {
@@ -3752,6 +3879,28 @@ Element HorizontalSplitPane(Element first, Element second, float size, std::stri
                                                                       std::move(action), std::move(props),
                                                                       FlexDirection::row));
 }
+namespace {
+Element bound_split(Element first, Element second, Binding<float> size, SplitPaneProps props, bool horizontal) {
+    using L = detail::Lowerer;
+    return L::deferred(std::move(props), [first, second, size, horizontal](const ReactiveRuntime& runtime,
+                                                                           SplitPaneProps p) {
+        std::vector<Diagnostic> errors;
+        const auto current = L::read(size, runtime, errors);
+        const auto node = p.node;
+        if (!current) return L::rejected(std::move(errors), node);
+        auto split = horizontal ? HorizontalSplitPane(first, second, *current, L::action(size), std::move(p))
+                                : VerticalSplitPane(first, second, *current, L::action(size), std::move(p));
+        return L::bound_to(split, {{L::action(size), BoundCommand{.state = L::state(size)}}});
+    });
+}
+} // namespace
+Element HorizontalSplitPane(Element first, Element second, Binding<float> size, SplitPaneProps props) {
+    return bound_split(std::move(first), std::move(second), std::move(size), std::move(props), true);
+}
+Element VerticalSplitPane(Element first, Element second, Binding<float> size, SplitPaneProps props) {
+    return bound_split(std::move(first), std::move(second), std::move(size), std::move(props), false);
+}
+
 Element VerticalSplitPane(Element first, Element second, float size, std::string action, SplitPaneProps props) {
     const auto again = detail::again(
         props, [=](SplitPaneProps p) { return VerticalSplitPane(first, second, size, action, std::move(p)); });
@@ -3851,6 +4000,7 @@ Element DockSpace(std::string label, const DockLayout& layout, std::vector<DockP
 
 Result<Presentation> Session::lower(const Element& element, const ValidationContext& context) {
     detail::Lowerer lowering;
+    lowering.presenting = &runtime_;
     if (!lowering.describe(element, lowering.result.document.root, "/root", 1))
         return {std::nullopt, std::move(lowering.errors)};
     auto& result = lowering.result;
@@ -3863,8 +4013,8 @@ Result<Presentation> Session::lower(const Element& element, const ValidationCont
     };
     // Bound controls request generated actions that the caller's context need not name.
     auto actions = context;
-    for (const auto& [action, state] : result.bindings) {
-        (void)state;
+    for (const auto& [action, command] : result.bindings) {
+        (void)command;
         actions.actions.insert(action);
     }
     auto document_errors = validate(result.document, actions);
