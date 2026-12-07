@@ -2,6 +2,7 @@
 #include <kumihimo/input/scroll.hpp>
 #include <kumihimo/text/text_caret.hpp>
 #include <kumihimo/ui/tree.hpp>
+#include "../detail/layout_inputs.hpp"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -304,19 +305,22 @@ template<class T, class U> Result<T> Runtime::located(const View& view, Result<U
     return {std::nullopt, locate(view.tree->document(), view.sources, std::move(result.diagnostics))};
 }
 
-// Styles resolved for another interaction state, and the tree laid out again for them.
+// Styles resolved for another interaction state, and the tree laid out again for them; absent when only paint
+// fields changed and the view's layout stands.
 struct Runtime::Restyled {
     std::vector<ResolvedStyle> styles;
-    LayoutResult layout;
+    std::optional<LayoutResult> layout;
 };
 
-// Resolves the view's styles for an interaction state; absent when they are the styles it has. Changed styles
-// lay the same tree out again at the offsets its layout clamped, so feedback never scrolls.
+// Resolves the view's styles for an interaction state; absent when they are the styles it has. Styles that change
+// layout inputs lay the same tree out again at the offsets its layout clamped, so feedback never scrolls.
 Result<std::optional<Runtime::Restyled>> Runtime::restyle(const View& view, const InteractionState& state) const {
     using R = std::optional<Restyled>;
     auto styles = resolve_styles({view.tree.get(), sheet_, state, view.instance, theme_});
     if (!styles) return fail<R>(styles);
     if (*styles.value == view.styles) return {R{}, {}};
+    if (kumihimo::detail::same_layout_inputs(*styles.value, view.styles))
+        return {Restyled{std::move(*styles.value), std::nullopt}, {}};
     std::vector<Point> offsets(view.tree->size());
     for (const auto& box : view.layout.boxes)
         if (box.scroll) offsets[box.node.index] = box.scroll->offset;
@@ -348,7 +352,7 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
         restyled = std::move(*result.value);
     }
     const auto& styles = restyled ? restyled->styles : view.styles;
-    const auto& layout = restyled ? restyled->layout : view.layout;
+    const auto& layout = restyled && restyled->layout ? *restyled->layout : view.layout;
     std::optional<InspectionSnapshot> inspection;
     if (restyled || focused != view.focused) {
         // The inspection observes focus, so it is captured again when focus moves.
@@ -371,7 +375,7 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
     if (inspection) view.inspection = std::move(*inspection);
     if (!restyled) return {false, {}};
     view.styles = std::move(restyled->styles);
-    view.layout = std::move(restyled->layout);
+    if (restyled->layout) view.layout = std::move(*restyled->layout);
     view.paint = std::move(*paint);
     return {true, {}};
 }
@@ -723,7 +727,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
     if (!restyled) return located<R>(*view, restyled);
     if (*restyled.value) {
         view->styles = std::move((*restyled.value)->styles);
-        view->layout = std::move((*restyled.value)->layout);
+        if ((*restyled.value)->layout) view->layout = std::move(*(*restyled.value)->layout);
     }
     auto inspection = capture_inspection(view->inspection_input());
     if (!inspection) return located<R>(*view, inspection);

@@ -1292,12 +1292,14 @@ void run_feedback() {
     require(border("appearance") == focus_border && feed(PointerUp{{7}, point}).executions.empty(),
             "A cancelled press must not activate its control");
 
-    // Measurement and paint rejection keep the accepted presentation, pointer state and focus.
+    // Paint rejection keeps the accepted presentation, pointer state and focus. Feedback changes only border color
+    // and ink, so the press keeps the accepted layout and measures nothing; the runtime checks reject a measurement
+    // through feedback that changes geometry.
     const auto summary_text = "User Ada; feature disabled";
-    for (bool measure : {true, false}) {
+    {
         const auto before = app.inspection();
         const auto frame = app.frame();
-        text.layout = measure;
+        text.layout = false;
         text.rejected = summary_text;
         const auto rejected = send(PointerDown{{7}, point});
         text.rejected = "(none)";

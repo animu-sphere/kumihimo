@@ -538,6 +538,7 @@ Pass a workload name in place of `all` to repeat just that case. Defaults are th
 | --- | --- |
 | `launch` | Construct a fresh 17-item Inspector through publication of its first view. |
 | `name-edit`, `name-edit-128` | Commit a single text input through the normal keyboard and command path with the Cube name already focused and selected. The scenes have 17 and 128 items, respectively. |
+| `hover` | Move the pointer from the Cube row to the Sphere row of the default Inspector, which restyles both rows within the accepted tree. |
 | `narrow-resize` | Resize the default Inspector to 492 × 384 logical units and publish the resulting view. |
 | `layout` | Run full-tree layout on the initial Inspector's resolved styles and scroll offsets. |
 | `replay` | Play the existing `edit-name` recording in memory, from the launch view through the renamed, focused Sphere. |

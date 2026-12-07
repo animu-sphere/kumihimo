@@ -755,8 +755,10 @@ void interaction_styles() {
     struct Shaper final : TextShaper {
         PlaceholderTextShaper text;
         bool reject = false;
+        int measured = 0;
         Result<TextMetrics> measure(std::string_view value, const TextStyle& style,
                                     const TextConstraints& constraints) override {
+            ++measured;
             if (reject) return {std::nullopt, {{"test_measure", Severity::error, "", "Rejected measurement."}}};
             return text.measure(value, style, constraints);
         }
@@ -772,7 +774,9 @@ void interaction_styles() {
                    {StyleSelector::of_class("control", {.hover = true}), {.border_color = hover}},
                    {StyleSelector::of_class("control", {.focus = true}), {.border_color = focus}},
                    {StyleSelector::of_class("control", {.active = true}), {.border_color = active}},
-                   {StyleSelector::of_class("control", {.disabled = true}), {.border_color = disabled}}};
+                   {StyleSelector::of_class("control", {.disabled = true}), {.border_color = disabled}},
+                   // Hovering Load also changes its geometry, so the restyle lays the tree out again.
+                   {StyleSelector::of_id("load", {.hover = true}), {.padding = Edges{2, 2, 2, 2}}}};
     Runtime app({.viewport = viewport, .text = &text, .sheet = &sheet});
     const auto allowed = app.state("allowed", true);
     int runs = 0;
@@ -793,12 +797,23 @@ void interaction_styles() {
     const auto save = center(app, "save"), load = center(app, "load");
     check(border("save") == idle && border("load") == idle, "Controls start idle");
 
-    // Hovering a control's generated label restyles its owner; nothing runs and focus stays.
+    // The accepted layout is the one a full layout of the accepted styles computes.
+    const auto relaid = [&] {
+        const auto shown = app.presentation();
+        return take(compute_layout({&shown.tree, shown.styles, viewport, &text})) == shown.layout;
+    };
+
+    // Hovering a control's generated label restyles its owner; nothing runs and focus stays. A restyle that changes
+    // only paint fields keeps the accepted layout without measuring text again.
     const auto idle_frame = app.frame();
+    const auto idle_layout = app.presentation().layout;
+    const auto idle_measures = text.measured;
     const auto hovered = take(send(PointerMove{{1}, save}));
     check(hovered.replaced && hovered.executions.empty() && border("save") == hover && border("load") == idle &&
               !app.focused() && app.frame() != idle_frame,
           "Hover must restyle its control without running a command or taking focus");
+    check(text.measured == idle_measures && app.presentation().layout == idle_layout && relaid(),
+          "A paint-only restyle must keep the accepted layout");
 
     // A rejected restyle keeps the accepted presentation and the earlier pointer state.
     const auto before = app.inspection();
@@ -810,6 +825,8 @@ void interaction_styles() {
           "A rejected restyle must keep the accepted presentation and name document nodes");
     check(take(send(PointerMove{{1}, load})).replaced && border("load") == hover && border("save") == idle,
           "A rejected restyle must not keep the pointer state it was given");
+    check(text.measured > idle_measures && app.presentation().layout != idle_layout && relaid(),
+          "A restyle that changes geometry must lay the tree out again");
     (void)send(PointerMove{{1}, save});
 
     // A press focuses its control and outranks focus; it is active only while the pointer is over it.
