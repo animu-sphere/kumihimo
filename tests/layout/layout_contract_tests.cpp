@@ -1,10 +1,14 @@
 #include <kumihimo/layout/layout_box.hpp>
+#include <kumihimo/input/pointer.hpp>
+#include "../../src/detail/layout_snapshot.hpp"
 #include "../check.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 using kumihimo::test::check;
@@ -110,6 +114,58 @@ void box_geometry() {
     check(box.content_box() == kumihimo::Rect{{211, 23}, {0, 42}}, "Overconstrained content box must clamp to zero");
 }
 
+// A held snapshot skips the layout snapshot checks only while that exact snapshot is held.
+void validated_snapshots() {
+    kumihimo::UiDocument document;
+    kumihimo::UiNode child;
+    document.root.children = {child, child};
+    const auto tree = std::move(*kumihimo::UiTree::create(document).value);
+    std::vector<kumihimo::ResolvedStyle> styles(tree->size());
+    for (auto& style : styles) style.padding = {1, 1, 1, 1};
+    kumihimo::PlaceholderTextShaper text;
+    const auto layout = std::move(*kumihimo::compute_layout({tree.get(), styles, {100, 100}, &text}).value);
+    const auto stale = [&](std::span<const kumihimo::ResolvedStyle> candidate, const kumihimo::LayoutResult& boxes) {
+        return has(kumihimo::validate(kumihimo::HitTestInput{tree.get(), candidate, &boxes}), "layout_style",
+                   "/layout/boxes/1");
+    };
+    auto changed = styles;
+    changed[1].padding.left = 3; // Valid on its own, but not the padding the layout recorded.
+    check(!stale(styles, layout) && stale(changed, layout), "The fixture must have a valid and a stale snapshot");
+
+    kumihimo::detail::ValidatedLayout refused;
+    check(!refused.hold(tree.get(), changed, &layout) && stale(changed, layout),
+          "A stale snapshot must not be held and must still be reported");
+    {
+        kumihimo::detail::ValidatedLayout held;
+        check(held.hold(tree.get(), styles, &layout), "A valid snapshot must be held");
+        check(stale(changed, layout), "Other styles beside a held layout must still be checked");
+        // The holder's promise is broken here only to observe that a held snapshot is not checked again.
+        styles[1].padding.left = 3;
+        check(!stale(styles, layout), "A held snapshot must pass without its checks");
+        styles[1].padding.left = 1;
+
+        // Taking moved parts keeps them held; parts with other elements are validated again.
+        auto moved_styles = std::move(styles);
+        const auto copied_layout = std::make_unique<kumihimo::LayoutResult>(layout);
+        kumihimo::detail::ValidatedLayout taken;
+        check(taken.take(held, tree.get(), moved_styles, copied_layout.get()),
+              "Moved styles beside a copied layout must be validated and held");
+        styles = std::move(moved_styles);
+        check(taken.take(held, tree.get(), styles, &layout), "Taking unchanged moved parts must hold them");
+        check(!taken.take(held, tree.get(), changed, &layout), "Taking other parts must validate them");
+
+        // A copy holds nothing, so releasing the original lets the same addresses be checked again.
+        const auto copy = held;
+        held.release();
+        styles[1].padding.left = 3;
+        check(stale(styles, layout), "A released snapshot must be checked again");
+        styles[1].padding.left = 1;
+        check(held.hold(tree.get(), styles, &layout), "A released holder can hold again");
+    }
+    styles[1].padding.left = 3;
+    check(stale(styles, layout), "A destroyed holder must release its snapshot");
+}
+
 } // namespace
 
 int main() {
@@ -117,6 +173,7 @@ int main() {
         resolved_style();
         layout_input();
         box_geometry();
+        validated_snapshots();
         std::cout << "Resolved-style, layout input, and LayoutBox geometry checks passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

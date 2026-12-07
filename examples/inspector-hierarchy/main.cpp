@@ -1838,19 +1838,24 @@ struct View {
         InspectionSnapshot inspection;
     };
     CommandSnapshot commands;
+    // The runtime's accepted tree, styles and layout, borrowed until the next sync. The runtime holds them validated,
+    // so the host's own dispatchers and paint do not check them again.
     const UiTree* tree = nullptr;
-    std::vector<ResolvedStyle> styles;
-    LayoutResult layout;
+    std::span<const ResolvedStyle> styles;
+    const LayoutResult* layout = nullptr;
     InspectionSnapshot inspection;
     UiDrawList paint;
     std::vector<TextEditingPaint> editing; // Painted with `paint`; presentation repaints it with eased styles.
     std::optional<NodeHandle> focused;
     std::optional<MotionFrame> motion;
-    const LayoutResult& presented_layout() const { return motion ? motion->layout : layout; }
+    const LayoutResult& presented_layout() const { return motion ? motion->layout : *layout; }
+    std::span<const ResolvedStyle> presented_styles() const {
+        return motion ? std::span<const ResolvedStyle>(motion->styles) : styles;
+    }
     const InspectionSnapshot& presented_inspection() const { return motion ? motion->inspection : inspection; }
     // Hit testing and semantics follow the presented frame, eased geometry included.
-    HitTestInput hit() const { return {tree, motion ? motion->styles : styles, &presented_layout()}; }
-    SemanticInput semantic() const { return {tree, motion ? motion->styles : styles, &presented_layout(), focused}; }
+    HitTestInput hit() const { return {tree, presented_styles(), &presented_layout()}; }
+    SemanticInput semantic() const { return {tree, presented_styles(), &presented_layout(), focused}; }
     const LayoutBox& box(std::string_view id) const {
         const auto node = tree->find(id);
         const auto& boxes = presented_layout().boxes;
@@ -2614,7 +2619,8 @@ public:
         const bool geometry = transitions.geometry_running(now);
         const bool styling = transitions.running(now);
         if (!styling && presence_initialized && !notices_presented && state.notices.empty()) return view.paint;
-        auto shown_styles = styling ? transitions.present(now) : view.styles;
+        auto shown_styles =
+            styling ? transitions.present(now) : std::vector<ResolvedStyle>(view.styles.begin(), view.styles.end());
         const auto paint_frame = [&](const LayoutResult& layout, std::span<const TextEditingPaint> editing) {
             auto paint = build_paint_list({view.tree, shown_styles, &layout, &text, now, editing}, presence);
             if (paint) {
@@ -2625,7 +2631,7 @@ public:
         };
         if (geometry) {
             std::vector<Point> requested(view.tree->size());
-            for (const auto& box : view.layout.boxes)
+            for (const auto& box : view.layout->boxes)
                 if (box.scroll) requested[box.node.index] = box.scroll->offset;
             auto layout = compute_layout({view.tree, shown_styles, viewport, &text, requested});
             if (!layout) return view.paint;
@@ -2639,7 +2645,7 @@ public:
             presented = std::move(*paint.value);
             return presented;
         }
-        auto paint = paint_frame(view.layout, view.editing);
+        auto paint = paint_frame(*view.layout, view.editing);
         if (!paint || (!styling && !presence.running(now))) return view.paint;
         presented = std::move(*paint.value);
         return presented;
@@ -3200,7 +3206,7 @@ public:
     }
     std::optional<bool> observed_checked(std::string id) const { return observed(std::move(id)).selected; }
     std::string observed_value(std::string id) const { return observed(std::move(id)).value.value_or(""); }
-    ReplayReload recorded_view() const { return {view.tree->document(), view.styles}; }
+    ReplayReload recorded_view() const { return {view.tree->document(), {view.styles.begin(), view.styles.end()}}; }
     CommandOutcome try_edit(TextEditRequest request, CommandSource source = CommandSource::keyboard) {
         return try_text(TextField::name, std::move(request), source);
     }
@@ -3222,9 +3228,9 @@ public:
     std::optional<std::pair<TextCaretLayout, Point>> caret_layout(TextField field, std::string_view shown_text) {
         const auto value = view.tree->find(std::string(info(field).id) + "-value");
         if (!value) return std::nullopt;
-        const auto found = std::find_if(view.layout.boxes.begin(), view.layout.boxes.end(),
+        const auto found = std::find_if(view.layout->boxes.begin(), view.layout->boxes.end(),
                                         [&](const LayoutBox& box) { return box.node == *value; });
-        if (found == view.layout.boxes.end() || !found->visible) return std::nullopt;
+        if (found == view.layout->boxes.end() || !found->visible) return std::nullopt;
         const auto content = found->content_box();
         auto carets = layout_text_carets(text, shown_text, view.styles[value->index].text, {content.size.width});
         if (!carets) return std::nullopt;
@@ -3430,21 +3436,21 @@ private:
         }
         return result;
     }
-    // Copies the runtime's accepted presentation into the view and paints the focused text editor over it.
+    // Borrows the runtime's accepted presentation in the view and paints the focused text editor over it.
     void sync() {
         const auto shown_view = runtime.presentation();
         view.commands = shown_view.commands;
         view.tree = &shown_view.tree;
-        view.styles.assign(shown_view.styles.begin(), shown_view.styles.end());
-        view.layout = shown_view.layout;
+        view.styles = shown_view.styles;
+        view.layout = &shown_view.layout;
         view.inspection = runtime.inspection();
         view.focused = shown_view.focused;
         view.motion.reset();
-        view.editing = editing_paint(view, view.layout, view.styles, state, view.focused, text);
+        view.editing = editing_paint(view, *view.layout, view.styles, state, view.focused, text);
         if (view.editing.empty())
             view.paint = runtime.frame();
         else
-            view.paint = take(build_paint_list({view.tree, view.styles, &view.layout, &text, 0, view.editing}));
+            view.paint = take(build_paint_list({view.tree, view.styles, view.layout, &text, 0, view.editing}));
     }
     // The host dispatchers follow each accepted presentation: a Modal or menu that opened takes focus, one that
     // closed returns it, a popup whose trigger left closes, and drags present their targets again, until nothing
@@ -4588,9 +4594,9 @@ void composition_smoke() {
     };
     const auto value_box = [&] {
         const auto parts = app.view.tree->children(*app.view.tree->find("name"));
-        const auto found = std::find_if(app.view.layout.boxes.begin(), app.view.layout.boxes.end(),
+        const auto found = std::find_if(app.view.layout->boxes.begin(), app.view.layout->boxes.end(),
                                         [&](const LayoutBox& box) { return box.node == parts[1]; });
-        require(found != app.view.layout.boxes.end(), "Name value has no layout");
+        require(found != app.view.layout->boxes.end(), "Name value has no layout");
         return std::pair{found->content_box(), app.view.styles[parts[1].index].text.size * .5f};
     };
     app.focus_id("name");
@@ -5453,7 +5459,7 @@ void purpose_smoke() {
                 trigger.actions == std::vector<SemanticAction>{{"activate", "purpose.toggle"}},
             "Purpose must expose a named combobox with the accepted value");
     const auto list_node = app.view.tree->find("purpose-list");
-    require(list_node && std::none_of(app.view.layout.boxes.begin(), app.view.layout.boxes.end(),
+    require(list_node && std::none_of(app.view.layout->boxes.begin(), app.view.layout->boxes.end(),
                                       [&](const LayoutBox& box) { return box.node == *list_node; }),
             "A closed Purpose list must not be shown");
     app.focus_id("shadows");
@@ -5541,7 +5547,7 @@ void material_smoke() {
     };
     const auto shown = [&](std::string_view id) {
         const auto node = app.view.tree->find(id);
-        return node && std::any_of(app.view.layout.boxes.begin(), app.view.layout.boxes.end(),
+        return node && std::any_of(app.view.layout->boxes.begin(), app.view.layout->boxes.end(),
                                    [&](const LayoutBox& box) { return box.node == *node && box.visible; });
     };
     using Keys = std::vector<std::string>;
@@ -5839,7 +5845,7 @@ void color_smoke() {
                 trigger.actions == std::vector<SemanticAction>{{"activate", "color.toggle"}},
             "Display color must expose a named color picker with the accepted hex value");
     const auto panel_node = app.view.tree->find("display-color-panel");
-    require(panel_node && std::none_of(app.view.layout.boxes.begin(), app.view.layout.boxes.end(),
+    require(panel_node && std::none_of(app.view.layout->boxes.begin(), app.view.layout->boxes.end(),
                                        [&](const LayoutBox& box) { return box.node == *panel_node; }),
             "A closed Display color panel must not be shown");
     app.focus_id("purpose");
@@ -7141,14 +7147,14 @@ void stacking_smoke() {
                 sphere.origin.y - (cube.origin.y + cube.size.height) == 4,
             "The selected row must be raised with an elevation shadow above a 4-unit gap");
     CpuFrameCapture frames;
-    const auto capture = [&](const std::vector<ResolvedStyle>& styles) {
-        auto paint = take(build_paint_list({app.view.tree, styles, &app.view.layout, &app.text}));
+    const auto capture = [&](std::span<const ResolvedStyle> styles) {
+        auto paint = take(build_paint_list({app.view.tree, styles, app.view.layout, &app.text}));
         std::erase_if(paint.commands,
                       [](const auto& command) { return std::holds_alternative<DrawGlyphRun>(command); });
         return take(frames.capture({0, app.viewport, 1, take(capture_extent(app.viewport, 1)), &paint}));
     };
     const auto flat = [&] {
-        auto styles = app.view.styles;
+        std::vector<ResolvedStyle> styles(app.view.styles.begin(), app.view.styles.end());
         for (auto& entry : styles) entry.z_index = 0;
         return styles;
     };
@@ -7167,9 +7173,9 @@ void stacking_smoke() {
     const Rect overlap{{sphere.origin.x + 8, sphere.origin.y}, {sphere.size.width - 16, 4}};
     const Rect body{{sphere.origin.x + 8, sphere.origin.y + 6}, {sphere.size.width - 16, sphere.size.height - 12}};
     const Point covered{sphere.origin.x + sphere.size.width / 2, sphere.origin.y + 1};
-    const auto hovered_layout = app.view.layout;
+    const auto hovered_layout = *app.view.layout;
     app.input({0us, PointerMove{{1}, covered}}, CommandSource::pointer);
-    require(app.view.layout == hovered_layout && style("hierarchy-item-sphere").background == Color{.9f, .94f, 1, 1} &&
+    require(*app.view.layout == hovered_layout && style("hierarchy-item-sphere").background == Color{.9f, .94f, 1, 1} &&
                 take(hit_test(app.view.hit(), covered)).target == app.view.tree->find("hierarchy-item-sphere"),
             "Raising a row must not move rows or steal hits from the hovered row beneath its shadow");
     auto raised = capture(app.view.styles);
@@ -7181,7 +7187,7 @@ void stacking_smoke() {
     require(style("hierarchy-item-sphere").z_index == 2 && style("hierarchy-item-cube").z_index == 1,
             "The focused row must stack above the raised selection");
     raised = capture(app.view.styles);
-    auto partial = app.view.styles;
+    std::vector<ResolvedStyle> partial(app.view.styles.begin(), app.view.styles.end());
     partial[app.view.tree->find("hierarchy-item-sphere")->index].z_index = 0;
     lowered = capture(partial);
     const Rect ring{{sphere.origin.x + 8, sphere.origin.y - 3}, {sphere.size.width - 16, 3}};
@@ -7766,14 +7772,14 @@ void help_smoke() {
 // follow each accepted view immediately; an interrupted fade reverses from the presented color.
 void transition_smoke() {
     App app;
-    const auto style = [&](const std::vector<ResolvedStyle>& styles, std::string_view id) -> const ResolvedStyle& {
+    const auto style = [&](std::span<const ResolvedStyle> styles, std::string_view id) -> const ResolvedStyle& {
         return styles[app.view.tree->find(id)->index];
     };
     double now = 100;
     require(&app.present(now) == &app.view.paint && !app.animating(now),
             "A settled Inspector presents its accepted frame");
     const auto rest = style(app.view.styles, "hierarchy-item-sphere").background;
-    const auto layout = app.view.layout;
+    const auto layout = *app.view.layout;
     const auto semantic = take(capture_semantics(app.view.semantic(), 1));
     // Pixels near the row's trailing edge, away from its label.
     CpuFrameCapture frames;
@@ -7799,7 +7805,7 @@ void transition_smoke() {
     const auto halfway = style(app.transitions.present(now + .08), "hierarchy-item-sphere").background;
     require(halfway.a > .5f && halfway.a < 1 && halfway.b == 1,
             "Ease-out passes halfway early and fades in the hover hue, not black");
-    require(app.view.layout == layout && take(capture_semantics(app.view.semantic(), 1)) == semantic &&
+    require(*app.view.layout == layout && take(capture_semantics(app.view.semantic(), 1)) == semantic &&
                 take(hit_test(app.view.hit(), app.view.center("hierarchy-item-sphere"))).target ==
                     app.view.tree->find("hierarchy-item-sphere"),
             "Easing paint leaves geometry, semantics and hit testing on the accepted view");
@@ -8084,7 +8090,7 @@ void workflow_smoke() {
     recording.context = app.context;
     recording.viewport = app.viewport;
     recording.document = app.view.tree->document();
-    recording.styles = app.view.styles;
+    recording.styles.assign(app.view.styles.begin(), app.view.styles.end());
     auto replay = take(ReplaySession::open(recording, app.text));
     auto record = [&] { (void)take(replay.apply(app.recorded_view())); };
     const auto cube_point = app.view.center("hierarchy-item-cube");
@@ -8340,7 +8346,7 @@ private:
         recording.viewport = app.viewport;
         recording.environment.animation = animation;
         recording.document = app.view.tree->document();
-        recording.styles = app.view.styles;
+        recording.styles.assign(app.view.styles.begin(), app.view.styles.end());
         return recording;
     }
     App& app_;
@@ -8578,7 +8584,7 @@ const SnapshotScenario* find_scenario(std::string_view name) {
 inspector_benchmark::Counters benchmark_counts(const App& app) {
     return {{"scene_items", app.state.items.size()},
             {"document_nodes", app.view.tree->size()},
-            {"layout_boxes", app.view.layout.boxes.size()},
+            {"layout_boxes", app.view.layout->boxes.size()},
             {"semantic_entries", app.view.inspection.semantics.nodes.size()},
             {"draw_commands", app.view.paint.commands.size()},
             {"viewport_width", static_cast<std::size_t>(app.viewport.width)},
@@ -8653,7 +8659,7 @@ int benchmark(std::span<char*> args) {
                  [](Sample& sample) {
                      App app;
                      std::vector<Point> offsets(app.view.tree->size());
-                     for (const auto& box : app.view.layout.boxes)
+                     for (const auto& box : app.view.layout->boxes)
                          if (box.scroll) offsets[box.node.index] = box.scroll->offset;
                      // Counts the measurements one pass asks of the Inspector's text service.
                      struct Counting final : TextShaper {
@@ -8672,7 +8678,7 @@ int benchmark(std::span<char*> args) {
                      } counting(app.text);
                      const LayoutInput input{app.view.tree, app.view.styles, app.viewport, &counting, offsets};
                      const auto layout = take(sample.time([&] { return compute_layout(input); }));
-                     require(layout == app.view.layout, "Benchmark layout must match the accepted Inspector layout");
+                     require(layout == *app.view.layout, "Benchmark layout must match the accepted Inspector layout");
                      auto counts = benchmark_counts(app);
                      counts.emplace("text_measurements", counting.measured);
                      return counts;
@@ -8806,7 +8812,7 @@ const CapabilityDeclaration snapshot_operations[] = {
 SemanticSnapshot accepted_semantics(App& app) {
     const auto& view = app.view;
     const auto focused = app.view.focused;
-    return take(capture_semantics({view.tree, view.styles, &view.layout, focused}, view.commands.generation()));
+    return take(capture_semantics({view.tree, view.styles, view.layout, focused}, view.commands.generation()));
 }
 
 void write_file(const std::string& file, const std::string& contents, std::string_view what) {

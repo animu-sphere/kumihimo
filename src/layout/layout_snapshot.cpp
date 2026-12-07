@@ -3,14 +3,85 @@
 #include "../detail/modal.hpp"
 #include "../detail/popup.hpp"
 #include "../detail/style_checks.hpp"
+#include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace kumihimo::detail {
+namespace {
+
+using SnapshotKey = ValidatedLayout::Key;
+
+SnapshotKey key_of(const UiTree* tree, std::span<const ResolvedStyle> styles, const LayoutResult* layout) {
+    return {tree,
+            styles.data(),
+            styles.size(),
+            layout,
+            layout ? layout->boxes.data() : nullptr,
+            layout ? layout->boxes.size() : 0};
+}
+
+// The snapshots every ValidatedLayout holds, by holder.
+struct Held {
+    std::mutex mutex;
+    std::vector<std::pair<const ValidatedLayout*, SnapshotKey>> entries;
+};
+Held& held() {
+    static Held instance;
+    return instance;
+}
+
+bool is_held(const SnapshotKey& key) {
+    auto& registry = held();
+    std::lock_guard lock(registry.mutex);
+    return std::any_of(registry.entries.begin(), registry.entries.end(),
+                       [&](const auto& entry) { return entry.second == key; });
+}
+
+} // namespace
+
+bool ValidatedLayout::hold(const UiTree* tree, std::span<const ResolvedStyle> styles, const LayoutResult* layout) {
+    release();
+    if (!tree || !layout || !validate_layout_snapshot(tree, styles, layout).empty()) return false;
+    enter(key_of(tree, styles, layout));
+    return true;
+}
+
+bool ValidatedLayout::take(const ValidatedLayout& from, const UiTree* tree, std::span<const ResolvedStyle> styles,
+                           const LayoutResult* layout) {
+    const auto key = key_of(tree, styles, layout);
+    if (&from == this || !from.held_ || key.tree != from.key_.tree || key.styles != from.key_.styles ||
+        key.style_count != from.key_.style_count || key.boxes != from.key_.boxes ||
+        key.box_count != from.key_.box_count)
+        return hold(tree, styles, layout);
+    release();
+    enter(key);
+    return true;
+}
+
+void ValidatedLayout::enter(const SnapshotKey& key) {
+    auto& registry = held();
+    std::lock_guard lock(registry.mutex);
+    registry.entries.emplace_back(this, key);
+    held_ = true;
+    key_ = key;
+}
+
+void ValidatedLayout::release() noexcept {
+    if (!held_) return;
+    auto& registry = held();
+    std::lock_guard lock(registry.mutex);
+    std::erase_if(registry.entries, [&](const auto& entry) { return entry.first == this; });
+    held_ = false;
+}
 
 std::vector<Diagnostic> validate_layout_snapshot(const UiTree* tree, std::span<const ResolvedStyle> styles,
                                                  const LayoutResult* layout) {
     std::vector<Diagnostic> errors;
+    if (tree && layout && is_held(key_of(tree, styles, layout))) return errors;
     Checker check(errors);
     if (!tree) check.error("missing_input", "/tree", "Provide the UiTree used for layout.");
     if (!layout) check.error("missing_input", "/layout", "Provide the LayoutResult for this tree and styles.");
