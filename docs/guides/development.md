@@ -540,7 +540,7 @@ Pass a workload name in place of `all` to repeat just that case. Defaults are th
 | `name-edit`, `name-edit-128` | Commit a single text input through the normal keyboard and command path with the Cube name already focused and selected. The scenes have 17 and 128 items, respectively. |
 | `hover` | Move the pointer from the Cube row to the Sphere row of the default Inspector, which restyles both rows within the accepted tree. |
 | `narrow-resize` | Resize the default Inspector to 492 × 384 logical units and publish the resulting view. |
-| `layout` | Run full-tree layout on the initial Inspector's resolved styles and scroll offsets. |
+| `layout` | Run full-tree layout on the initial Inspector's resolved styles and scroll offsets. `text_measurements` counts the measurements the pass asks of the text service. |
 | `replay` | Play the existing `edit-name` recording in memory, from the launch view through the renamed, focused Sphere. |
 | `cpu-render` | Capture the initial paint list with the scalar CPU renderer at scale 1, using synthetic glyph rasterization and a fresh glyph cache. The timed capture includes glyph atlas preparation and target allocation. |
 

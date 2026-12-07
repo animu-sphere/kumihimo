@@ -45,7 +45,7 @@ class Engine {
 public:
     explicit Engine(const LayoutInput& input)
         : tree_(*input.tree), styles_(input.styles), offsets_(input.scroll_offsets), text_(*input.text),
-          basis_(tree_.size()), reference_(tree_.size(), indefinite) {}
+          basis_(tree_.size()), reference_(tree_.size(), indefinite), measured_(tree_.size()) {}
 
     Result<LayoutResult> run(Size viewport) {
         const auto& style = styles_[0];
@@ -549,11 +549,19 @@ private:
         return sizes;
     }
 
+    // A Text node's metrics at one width constraint. Successful measurements are kept for the pass, so measuring,
+    // aligning and placing a node at a width it was already measured at asks the shaper once.
     TextMetrics metrics(std::uint32_t index, const UiNode& node, std::optional<float> width = std::nullopt) {
+        auto& kept = measured_[index];
+        for (const auto& [at, metrics] : kept)
+            if (at == width) return metrics;
         const auto found = node.properties.find(property_names::text);
         const auto* text = found == node.properties.end() ? nullptr : std::get_if<std::string>(&found->second);
         auto measured = text_.measure(text ? *text : std::string(), styles_[index].text, {width});
-        if (measured) return *measured.value;
+        if (measured) {
+            kept.emplace_back(width, *measured.value);
+            return *measured.value;
+        }
         for (auto& diagnostic : measured.diagnostics) {
             diagnostic.path = node_path(index) + diagnostic.path;
             errors_.push_back(std::move(diagnostic));
@@ -891,6 +899,8 @@ private:
     static constexpr float unknown = std::numeric_limits<float>::quiet_NaN();
     static constexpr Size indefinite{unknown, unknown};
     std::vector<Size> reference_;
+    // Per Text node, the width constraints it was measured at and their metrics.
+    std::vector<std::vector<std::pair<std::optional<float>, TextMetrics>>> measured_;
     std::vector<Diagnostic> errors_;
     LayoutResult result_;
 };

@@ -51,7 +51,7 @@ Reduce avoidable runtime work before accelerating what remains. Select independe
 
 ### Layout, text and large collections
 
-- Incremental measurement and placement, constraint-aware intrinsic measurement caches and safe propagation stopping on unchanged outputs.
+- Incremental measurement and placement, intrinsic measurement caches that last beyond one pass (a pass already measures each Text node once per width constraint) and safe propagation stopping on unchanged outputs.
 - Scroll-only fast paths and proven layout boundaries that update clipping, hit testing and semantic geometry without remeasurement.
 - Incremental text analysis, shaping and wrapping reuse keyed by font, locale, constraint and resource revision.
 - Spatial hit-test indexing for large realized trees or canvases, preserving paint order, transforms, clips and input eligibility.
