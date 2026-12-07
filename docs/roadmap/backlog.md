@@ -31,6 +31,53 @@ The [PR Core / main Integration split](../guides/development.md#ci-scopes-and-re
 - Remaining Debug cost of the Inspector smoke cases, spread over style resolution, layout, document validation and property lookup ([profile](https://github.com/animu-sphere/kumihimo/blob/fde66994902f2bdb8b98570944db60b6402bbadc/docs/reference/support-matrix.md#debug-inspector-cost-2026-11-30)), if `history`, `notes` and `material` are to leave the extended checks.
 - The PR workflow still builds with the Visual Studio generator and without the compiler cache, which it must not write from untrusted code; Ninja alone shortened [Integration](https://github.com/animu-sphere/kumihimo/blob/fde66994902f2bdb8b98570944db60b6402bbadc/docs/reference/support-matrix.md#hosted-generator-comparison-2026-11-30) builds by about 30 %.
 
+## Performance follow-ups
+
+Reduce avoidable runtime work before accelerating what remains. Select independently measurable slices from representative consumers; this list is neither a release gate nor a fixed sequence. Preserve accepted-generation consistency, backend-neutral draw contracts, completion-safe retirement and the full-tree and [scalar reference](../architecture/rendering.md#implemented-scalar-cpu-reference-backend) output. Build and CI cost stays under [validation and CI](#validation-and-ci-follow-ups).
+
+### Measurement and regression evidence
+
+- Extend the [Inspector benchmark](../guides/development.md#performance-benchmark-suite) with representative workloads (idle UI, hover and focus, local edits, scrolling, mixed Japanese text, Slang animation, large collections, resize and DPI changes, resource churn), per-stage timings and work counters, cache statistics and allocation/upload counts.
+- Bounded frame profiling, invalidation-cause observations, CPU stage timings and optional asynchronous GPU timestamps, exposed through [inspection](../architecture/inspection.md#proposed-performance-metrics) and a practical Performance Inspector; trace export when a concrete consumer needs it.
+- Performance regression comparisons with deterministic work-count checks and environment-aware timing baselines. Keep expensive or noisy measurements outside required PR checks unless evidence justifies promotion.
+
+### Reactive evaluation and presentation
+
+- Stage-based invalidation from the existing [property effects](../architecture/styling.md#property-effects), distinguishing style, measurement, placement, paint, input and semantic consumers.
+- Incremental presentation evaluation and style resolution, including inherited values, pseudo-states and theme dependencies.
+- Dirty computation scheduling instead of unnecessary full scans, keeping lazy evaluation, dependency order, equality suppression and deterministic failure behavior.
+- Keyed subtree reuse and structural sharing where ownership, immutable snapshots and measurements justify them.
+- Idle scheduling, coalesced frame requests and priority queues beyond the [visibility-aware frame requests](../architecture/rendering.md#implemented-visibility-aware-frame-requests), where host workloads show remaining redundant work.
+
+### Layout, text and large collections
+
+- Incremental measurement and placement, constraint-aware intrinsic measurement caches and safe propagation stopping on unchanged outputs.
+- Scroll-only fast paths and proven layout boundaries that update clipping, hit testing and semantic geometry without remeasurement.
+- Incremental text analysis, shaping and wrapping reuse keyed by font, locale, constraint and resource revision.
+- Spatial hit-test indexing for large realized trees or canvases, preserving paint order, transforms, clips and input eligibility.
+- Keyed item recycling with bounded retained state for [virtual collections](#collections-and-workspaces), which own variable and two-axis extents.
+
+### Render preparation and GPU resources
+
+- Persistent glyph atlas pages, incremental uploads and completion-safe eviction beyond the [frame-local atlas](../architecture/rendering.md#implemented-frame-local-glyph-atlas).
+- Reusable mapped upload storage or frame-slot/ring allocation in place of the per-submission Vulkan vertex buffer, keeping in-flight ownership and failure atomicity.
+- Retained render packets, partial buffer uploads and stable batch reuse when resolved paint changes permit them.
+- Shader parameter-only updates for [parameter animation](../architecture/rendering.md#implemented-procedural-parameter-animation) and procedural effects, without reevaluating unrelated UI stages.
+- Subtree visibility culling, descriptor/binding reuse and bounded layer raster caching where measured workloads justify them.
+- Exact coverage early-outs for analytic shapes and strokes that keep the current 4x4 coverage; antialiasing that changes pixels is the Look [advanced antialiasing](#shape-and-vector-graphics) candidate.
+- GPU-driven submission only after CPU preparation, upload and batching measurements identify a remaining bottleneck.
+
+### CPU execution and memory
+
+- SIMD coverage, blending, sampling and distance evaluation with a scalar fallback and reference parity; measure x86-64, ARM64 and later Wasm SIMD targets independently.
+- Tile binning and parallel CPU rasterization with ordered per-tile composition; damage-based repaint only after dirty-region correctness is established.
+- Host-selected CPU compatibility fallback when a GPU backend is unavailable, following measured workloads.
+- Frame arenas, scratch-buffer reuse and bounded allocation pools for measured short-lived allocations, without extending borrowed data beyond its declared lifetime.
+
+Contracts and proposals: [incremental evaluation](../proposals/incremental-evaluation.md), [virtualization](../proposals/virtualization.md), [reactive runtime](../architecture/reactive-runtime.md), [layout](../architecture/layout.md), [text](../architecture/text.md), [rendering](../architecture/rendering.md), [inspection](../architecture/inspection.md); measurement conditions: [testing](../guides/testing.md#image-regression-and-performance).
+
+Promote a slice only with a concrete consumer, a baseline, reference-equivalence checks, explicit dependency and lifetime rules, and evidence of reduced work or resource use.
+
 ## Layout follow-ups
 
 - Positioned-ancestor containing boxes; percentage sizing, aspect ratio and responsive rules.
@@ -151,17 +198,6 @@ Consumer-driven application shells. Host adapters for drag and drop beyond [move
 
 See [UI model](../architecture/ui-model.md), [layout](../architecture/layout.md) and [commands](../architecture/commands.md).
 
-## Later — Performance and Scale
-
-Select an identified bottleneck from representative application traces:
-
-- [Incremental evaluation](../proposals/incremental-evaluation.md), stage dirtiness, text caches, virtualization and paint reuse.
-- Retained display items, partial uploads, batching and allocation reduction.
-- Bounded reactive observations and update-cause traces.
-- Host-clock animation, priority queues, visibility-aware transition and preparation work beyond [shader motion frame requests](../architecture/rendering.md#implemented-visibility-aware-frame-requests), or parallel preparation where measurements justify them.
-
-Compare against full-tree/scalar references and report workload, conditions and timing noise under [testing](../guides/testing.md#image-regression-and-performance).
-
 ## Unscheduled editor extensions
 
 - [Lifecycle conveniences](../proposals/automatic-component-lifecycle.md) with deterministic mount, dispose and resource release; [contained UI fallback](../proposals/error-boundaries.md) that keeps the surrounding UI usable; [owned async resources](../proposals/async-resources.md) with cancellation and stale-result rejection; provider integration.
@@ -243,7 +279,6 @@ Starting from [offscreen layers](../architecture/rendering.md#implemented-offscr
 - Custom Slang layer effects: sample rendered subtree content through a declared shader profile with explicit output bounds.
 - Backdrop distortion: bounded sampling of prior content for refraction and displacement effects.
 - Layer bounds and budgets: author-controlled bounds where necessary, bounded intermediate surfaces and observable resource exhaustion.
-- Retained layer caching: reuse rendered content only when measured workloads justify it and invalidation is correct.
 
 ### Slang and GPU resources
 
@@ -263,10 +298,6 @@ Starting from [offscreen layers](../architecture/rendering.md#implemented-offscr
 - Evaluate bounded Lottie shape/keyframe playback only for a concrete consumer; do not require full format compatibility. Text decorations belong to [typography](#later--typography-expansion).
 
 Contracts: [rendering](../architecture/rendering.md), [animation](../proposals/animation.md). Checks: [Look verification](../guides/testing.md#look-and-effect-verification). Select and deliver useful slices independently. No candidate commits to a version, date or full graphics subsystem rewrite.
-
-## Later — Analytic primitives and CPU compatibility performance
-
-Shared analytic coverage follows the [Look direction](#unscheduled--look-and-visual-rendering). CPU tiles, damage-based repaint, workers/SIMD and host-selected compatibility fallback follow measured workloads. Compare optimized output with the [scalar reference](../architecture/rendering.md#implemented-scalar-cpu-reference-backend) before measuring performance.
 
 ## Later — Graph canvas and node editor
 
