@@ -30,6 +30,7 @@ struct StyleDeclarations {
     std::optional<FlexWrap> flex_wrap;
     std::optional<Justify> justify;
     std::optional<Align> align;
+    std::optional<AlignSelf> align_self;
     std::optional<Overflow> overflow;
     std::optional<Dimension> width;
     std::optional<Dimension> height;
@@ -124,7 +125,7 @@ using ThemeValue =
                  Justify, Align, Overflow, Visibility, std::vector<GridTrack>, std::optional<Gradient>,
                  std::optional<BoxShadow>, std::optional<Outline>, FillShape, bool, Position, FlexWrap, std::int32_t,
                  std::optional<ProceduralFill>, std::optional<Transition>, std::optional<CustomShape>, BoxTransform,
-                 std::optional<ChildPresence>>;
+                 std::optional<ChildPresence>, AlignSelf>;
 struct ThemeReference {
     std::string name;
     std::optional<ThemeValue> fallback; // Used only when this name is absent.

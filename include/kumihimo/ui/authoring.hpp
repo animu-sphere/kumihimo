@@ -634,6 +634,7 @@ public:
     Element padding(Edges) const;
     Element grow(float) const;
     Element align(Align) const;
+    Element align_self(AlignSelf) const;
     Element justify(Justify) const;
     Element background(Color) const;
     Element color(Color) const;

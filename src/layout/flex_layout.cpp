@@ -247,7 +247,7 @@ private:
                     const float child_width = stack
                                                   ? aligned_width(styles_[child].stack_horizontal, child, content_width)
                                               : row ? widths[i]
-                                                    : aligned_width(style.align, child, content_width);
+                                                    : aligned_width(cross_align(style, child), child, content_width);
                     const float extent = limits(styles_[child], false).clamp(basis(child, child_width).height) +
                                          total(styles_[child].margin, false);
                     height = row || stack ? std::max(height, extent) : height + extent;
@@ -262,6 +262,23 @@ private:
 
     float preferred(std::uint32_t index, bool horizontal) {
         return limits(styles_[index], horizontal).clamp(along(basis(index), horizontal));
+    }
+
+    // A Flex child's cross-axis alignment: its own align_self, or the parent's align when automatic.
+    Align cross_align(const ResolvedStyle& parent, std::uint32_t child) const {
+        switch (styles_[child].align_self) {
+            case AlignSelf::start:
+                return Align::start;
+            case AlignSelf::center:
+                return Align::center;
+            case AlignSelf::end:
+                return Align::end;
+            case AlignSelf::stretch:
+                return Align::stretch;
+            case AlignSelf::automatic:
+                break;
+        }
+        return parent.align;
     }
 
     float aligned_width(Align align, std::uint32_t child, float available) {
@@ -614,22 +631,22 @@ private:
         const float cross_space = along(content.size, !row);
         for (std::size_t i = 0; i < children.size(); ++i) {
             const auto& child = styles_[children[i]];
+            const auto align = cross_align(style, children[i]);
             cursor += leading(child.margin, row);
             along(boxes[i].origin, row) = cursor;
             along(boxes[i].size, row) = sizes[i];
             cursor += sizes[i] + total(child.margin, row) - leading(child.margin, row) + spacing;
 
             const float room = cross_space - total(child.margin, !row);
-            const bool stretch =
-                style.align == Align::stretch && dimension(child, !row).kind == Dimension::Kind::automatic;
+            const bool stretch = align == Align::stretch && dimension(child, !row).kind == Dimension::Kind::automatic;
             const float natural_cross =
                 row ? limits(child, false).clamp(basis(children[i], sizes[i]).height) : preferred(children[i], true);
             const float cross = stretch ? limits(child, !row).clamp(room) : natural_cross;
             const float free = std::max(0.0f, room - cross);
             float offset = 0;
-            if (style.align == Align::center)
+            if (align == Align::center)
                 offset = free / 2;
-            else if (style.align == Align::end)
+            else if (align == Align::end)
                 offset = free;
             along(boxes[i].origin, !row) = along(content.origin, !row) + leading(child.margin, !row) + offset;
             along(boxes[i].size, !row) = cross;
@@ -713,8 +730,9 @@ private:
             const auto& child_style = styles_[child];
             const auto bounds = limits(child_style, row);
             const float base =
-                along(basis(child, row ? std::nullopt
-                                       : std::optional<float>{aligned_width(style.align, child, content_width)}),
+                along(basis(child,
+                            row ? std::nullopt
+                                : std::optional<float>{aligned_width(cross_align(style, child), child, content_width)}),
                       row);
             items.push_back({base, bounds.clamp(base), base, 0, bounds, false});
             space -= total(child_style.margin, row);

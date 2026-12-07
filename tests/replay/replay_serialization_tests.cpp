@@ -300,6 +300,7 @@ void wrap_styles_round_trip() {
     row.direction = kumihimo::FlexDirection::row;
     row.flex_wrap = kumihimo::FlexWrap::wrap;
     row.gap = 4;
+    row.align_self = kumihimo::AlignSelf::center;
     source.steps.push_back(kumihimo::ReplayReload{source.document, source.styles});
     source.steps.push_back(kumihimo::ReplayResize{{60, 100}});
     source.steps.push_back(kumihimo::InputEvent{1us, kumihimo::FocusNext{}});
@@ -311,11 +312,16 @@ void wrap_styles_round_trip() {
     const auto invalid = kumihimo::load_replay(changed(json, "\"flex_wrap\":\"wrap\"", "\"flex_wrap\":\"reverse\""));
     check(!invalid && has(invalid.diagnostics, "unknown_value", "/steps/0/styles/0/flex_wrap"),
           "Unknown encoded wrap values must report their field");
+    const auto unaligned =
+        kumihimo::load_replay(changed(json, "\"align_self\":\"center\"", "\"align_self\":\"baseline\""));
+    check(!unaligned && has(unaligned.diagnostics, "unknown_value", "/steps/0/styles/0/align_self"),
+          "Unknown encoded align_self values must report their field");
     source.version = kumihimo::replay_host_version;
     check(load(save(source)) == source, "Flex wrapping must round-trip under host-state replay v2");
     const auto legacy = save(recording());
-    check(legacy.find("flex_wrap") == std::string::npos && load(legacy) == recording(),
-          "The default no_wrap must not change legacy canonical recordings");
+    check(legacy.find("flex_wrap") == std::string::npos && legacy.find("align_self") == std::string::npos &&
+              load(legacy) == recording(),
+          "The default no_wrap and automatic align_self must not change legacy canonical recordings");
 }
 
 // A reload's requested offsets round-trip sorted by author ID, an empty set stays distinct from none, and a reload

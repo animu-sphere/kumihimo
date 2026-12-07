@@ -503,6 +503,7 @@ Element Element::padding(float vertical, float horizontal) const {
 Element Element::padding(Edges padding) const { return style({.padding = padding}); }
 Element Element::grow(float grow) const { return style({.grow = grow}); }
 Element Element::align(Align align) const { return style({.align = align}); }
+Element Element::align_self(AlignSelf align) const { return style({.align_self = align}); }
 Element Element::justify(Justify justify) const { return style({.justify = justify}); }
 Element Element::background(Color background) const { return style({.background = background}); }
 Element Element::color(Color color) const { return style({.color = color}); }
@@ -556,6 +557,8 @@ constexpr std::size_t max_submenu_depth = 8; // Nested MenuBar submenu levels be
 std::shared_ptr<detail::ElementData> separator(Props props, bool vertical) {
     auto& style = props.style;
     if (auto& thickness = vertical ? style.width : style.height; !thickness) thickness = Dimension::points(1);
+    // Spans its Flex parent's cross axis whatever the parent's align, so a centered Toolbar still gets a full line.
+    if (!style.align_self) style.align_self = AlignSelf::stretch;
     if (!style.shrink) style.shrink = 0.f;
     if (!style.background) style.background = Color{.8f, .82f, .87f, 1};
     auto data = std::make_shared<detail::ElementData>();

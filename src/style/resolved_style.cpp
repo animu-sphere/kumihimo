@@ -16,6 +16,7 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
     check.enumeration(style.flex_wrap, FlexWrap::wrap, path + "/flex_wrap");
     check.enumeration(style.justify, Justify::space_between, path + "/justify");
     check.enumeration(style.align, Align::stretch, path + "/align");
+    check.enumeration(style.align_self, AlignSelf::stretch, path + "/align_self");
     check.enumeration(style.stack_horizontal, Align::stretch, path + "/stack_horizontal");
     check.enumeration(style.stack_vertical, Align::stretch, path + "/stack_vertical");
     check.enumeration(style.grid_horizontal, Align::stretch, path + "/grid_horizontal");
