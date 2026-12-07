@@ -53,7 +53,7 @@ A proposal is drafted, selected, partially implemented, and finally implemented,
 3. A contract with an implementation and owner tests moves to its architecture page or reference.
 4. The support matrix records only validated scope, and the changelog only changes users notice.
 5. The proposal drops implemented text and keeps the remaining work or a short pointer to the owner. When nothing remains, fix the links to it and delete it; keep design history only as a pinned-commit link or short decision record where it has value.
-6. Current keeps only unfinished work, as the [planning rules](roadmap/README.md#planning-rules) state.
+6. Current and backlog keep only unfinished work, as the [planning rules](roadmap/README.md#planning-rules) state.
 
 ## Architecture
 
