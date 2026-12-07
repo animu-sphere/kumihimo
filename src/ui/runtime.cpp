@@ -3,6 +3,7 @@
 #include <kumihimo/text/text_caret.hpp>
 #include <kumihimo/ui/tree.hpp>
 #include "../detail/layout_inputs.hpp"
+#include "../detail/layout_snapshot.hpp"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -263,6 +264,10 @@ struct Runtime::View {
     std::map<std::string, DockControl, std::less<>> docks;
     InspectionSnapshot inspection;
     UiDrawList paint;
+    // Holds the tree, styles and layout once they pass validation, so the dispatchers, hit testing, inspection and
+    // paint that read them do not check them again. Every replacement of the styles or layout holds them again.
+    kumihimo::detail::ValidatedLayout validated;
+    void validate_snapshot() { validated.hold(tree.get(), styles, &layout); }
     HitTestInput hit() const { return {tree.get(), styles, &layout}; }
     SemanticInput semantic() const { return {tree.get(), styles, &layout, focused}; }
     InspectionInput inspection_input() const { return {tree.get(), styles, &layout, &sources, focused}; }
@@ -353,6 +358,8 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
     }
     const auto& styles = restyled ? restyled->styles : view.styles;
     const auto& layout = restyled && restyled->layout ? *restyled->layout : view.layout;
+    kumihimo::detail::ValidatedLayout shown;
+    if (restyled) shown.hold(view.tree.get(), styles, &layout);
     std::optional<InspectionSnapshot> inspection;
     if (restyled || focused != view.focused) {
         // The inspection observes focus, so it is captured again when focus moves.
@@ -376,6 +383,7 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
     if (!restyled) return {false, {}};
     view.styles = std::move(restyled->styles);
     if (restyled->layout) view.layout = std::move(*restyled->layout);
+    view.validated.take(shown, view.tree.get(), view.styles, &view.layout);
     view.paint = std::move(*paint);
     return {true, {}};
 }
@@ -581,6 +589,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     auto layout = compute_layout({view->tree.get(), view->styles, viewport, options_.text, requested});
     if (!layout) return reject(layout);
     view->layout = std::move(*layout.value);
+    view->validate_snapshot();
     // Focus and pointer state move to the candidate only on acceptance, so they start from copies.
     if (accepted_) {
         view->focus = accepted_->focus;
@@ -624,6 +633,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
             layout = compute_layout({view->tree.get(), view->styles, viewport, options_.text, requested});
             if (!layout) return reject(layout);
             view->layout = std::move(*layout.value);
+            view->validate_snapshot();
         }
     }
     // Controls the change asks to see, after focus, each laid out again in the boxes that keep their offsets.
@@ -643,6 +653,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
         layout = compute_layout({view->tree.get(), view->styles, viewport, options_.text, requested});
         if (!layout) return reject(layout);
         view->layout = std::move(*layout.value);
+        view->validate_snapshot();
     }
     view->sources = std::move(authored.value->sources);
     view->edits = std::move(authored.value->edits);
@@ -728,6 +739,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
     if (*restyled.value) {
         view->styles = std::move((*restyled.value)->styles);
         if ((*restyled.value)->layout) view->layout = std::move(*(*restyled.value)->layout);
+        view->validate_snapshot();
     }
     auto inspection = capture_inspection(view->inspection_input());
     if (!inspection) return located<R>(*view, inspection);
