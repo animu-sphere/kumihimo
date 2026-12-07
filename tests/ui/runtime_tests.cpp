@@ -2296,6 +2296,190 @@ void row_reorder() {
         "collection_reorder");
 }
 
+// Tab drags in a DockSpace with DockSpaceProps::rearrange stage the drag on its state, whose checks refuse a panel or
+// clear a target, and a release over the target the state holds requests the typed move command once.
+void tab_rearrange() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {420, 320}, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    // a | b,c with c shown.
+    const auto layout =
+        app.state("layout", DockLayout{dock_split("main", DockAxis::horizontal, 120, dock_stack("left", {"a"}),
+                                                  dock_stack("right", {"b", "c"}, "c"))});
+    const auto drag = app.state("drag", std::optional<DockDrag>{});
+    const auto movable = app.state("movable", true);
+    const auto docked = app.state("docked", true);
+    std::vector<std::string> showed;
+    for (const auto* panel : {"a", "b", "c"})
+        (void)app.command(Command(std::string("show.") + panel, "Show")
+                              .action(std::string("show.") + panel)
+                              .run([&, panel = std::string(panel)](Change& change) {
+                                  showed.push_back(panel);
+                                  change.set(layout, take(activate_panel(layout.read(), panel)));
+                              }));
+    (void)app.command(Command("dock.resize", "Resize").action("resize").run([&](Change& change) {
+        if (change.size()) change.set(layout, take(resize_split(layout.read(), "main", *change.size())));
+    }));
+    (void)app.command(Command("dock.move", "Move")
+                          .parameter({.name = "panel", .type = CommandParameterType::string})
+                          .parameter({.name = "target", .type = CommandParameterType::string})
+                          .parameter({.name = "placement",
+                                      .type = CommandParameterType::enumeration,
+                                      .choices = {"center", "left", "right", "top", "bottom"}})
+                          .enabled(movable)
+                          .run([&](Change& change) {
+                              const auto& arguments = change.arguments();
+                              const auto placement = std::get<std::string>(arguments.at("placement"));
+                              check(placement == "bottom", "Only the bottom drop must move a panel");
+                              change.set(layout,
+                                         take(move_panel(layout.read(), {std::get<std::string>(arguments.at("panel")),
+                                                                         std::get<std::string>(arguments.at("target")),
+                                                                         DockPlacement::bottom, 100})));
+                          }));
+    // Panel b stays where it is, and a left edge shows no target.
+    check(app.validate(drag,
+                       [&](std::optional<DockDrag>& value, Change& change) {
+                           if (!value) return;
+                           if (value->panel == "b") return change.fail("fixed_panel", "Panel b stays.");
+                           if (value->target && value->target->placement == DockPlacement::left) value->target.reset();
+                       })
+              .empty(),
+          "Checking the drag state differs");
+    take(app.mount([&] {
+        std::vector<Element> content;
+        if (docked.read()) {
+            std::vector<DockPanel> panels;
+            for (const auto* panel : {"a", "b", "c"})
+                panels.push_back({panel,
+                                  std::string("Panel ") + panel,
+                                  std::string("show.") + panel,
+                                  {Text(std::string("Content ") + panel)}});
+            const auto shown = drag.read();
+            content.push_back(
+                DockSpace("Panels", layout.read(), std::move(panels),
+                          {.node = {.id = "dock", .style = {.height = Dimension::points(300)}},
+                           .resize_action = "resize",
+                           .indicator = shown && shown->target ? std::optional{shown->target->indicator} : std::nullopt,
+                           .rearrange = DockRearrange{drag, "dock.move"}}));
+        }
+        return Column(std::move(content)).id("root");
+    }));
+    const auto send = [&](auto data, CommandSource source = CommandSource::pointer) {
+        return take(app.dispatch({at(), data}, source));
+    };
+    const auto point = [&](std::string_view id, float fx, float fy) {
+        const auto rect = box(app, id);
+        return Point{rect.origin.x + rect.size.width * fx, rect.origin.y + rect.size.height * fy};
+    };
+    const auto shows = [&](std::string_view id) {
+        return resolve_target(app.inspection(), AuthorIdTarget{std::string(id)}).value.has_value();
+    };
+
+    // A press stays an ordinary press until it travels the threshold.
+    const auto a = center(app, "dock-stack-left-tab-a");
+    check(!send(PointerDown{{1}, a}).consumed && app.pressed({1}) == "dock-stack-left-tab-a",
+          "A tab press must stay ordinary");
+    check(!send(PointerMove{{1}, {a.x + 2, a.y}}).consumed && !drag.read() && !app.captured(),
+          "Travel below the threshold must not drag");
+    const auto bottom = point("dock-stack-right", .5f, .95f);
+    const auto started = send(PointerMove{{1}, bottom});
+    check(started.consumed && started.replaced && started.executions.empty() && app.captured() == "dock" &&
+              !app.pressed({1}) && drag.read() && drag.read()->panel == "a" && drag.read()->position == bottom &&
+              drag.read()->target && drag.read()->target->stack == "right" &&
+              drag.read()->target->placement == DockPlacement::bottom && shows("dock-indicator"),
+          "A drag must stage its panel, pointer and target and end the ordinary press");
+    check(send(PointerMove{{1}, point("dock-stack-right", .08f, .6f)}).consumed && drag.read() &&
+              drag.read()->panel == "a" && !drag.read()->target && !shows("dock-indicator"),
+          "A target the state's checks clear must show none");
+    check(send(PointerMove{{1}, point("dock-stack-right", .08f, .6f)}).executions.empty(),
+          "An unchanged drag must stage nothing");
+    (void)send(PointerMove{{1}, bottom});
+    const auto dropped = send(PointerUp{{1}, bottom});
+    check(dropped.consumed && dropped.executions.size() == 1 &&
+              dropped.executions.front().outcome.status == CommandOutcomeStatus::success &&
+              dock_panel_stack(layout.read(), "a") != "left" && !shows("dock-stack-left") && !drag.read() &&
+              !app.captured() && showed.empty(),
+          "A release over the target must clear the drag and request one move, showing no panel");
+    const auto moved = *dock_panel_stack(layout.read(), "a");
+    const auto tab = "dock-stack-" + moved + "-tab-a";
+
+    // A release over a cleared target, Escape and PointerCancel end the drag without a command.
+    const auto cancelled = [&](InputEvent ending, CommandSource source) {
+        (void)send(PointerDown{{2}, center(app, tab)});
+        (void)send(PointerMove{{2}, point("dock-stack-right", .5f, .6f)});
+        check(drag.read() && drag.read()->target && drag.read()->target->placement == DockPlacement::center,
+              "The second drag differs");
+        const auto ended = take(app.dispatch(ending, source));
+        check(ended.consumed && ended.executions.empty() && !drag.read() && !app.captured() &&
+                  dock_panel_stack(layout.read(), "a") == moved,
+              "Ending a drag without a drop must move no panel");
+    };
+    cancelled({at(), KeyDown{Key::escape}}, CommandSource::keyboard);
+    cancelled({at(), PointerCancel{{2}}}, CommandSource::pointer);
+    (void)send(PointerDown{{3}, center(app, tab)});
+    (void)send(PointerMove{{3}, point("dock-stack-right", .08f, .6f)});
+    check(send(PointerUp{{3}, point("dock-stack-right", .08f, .6f)}).executions.empty() && !drag.read() &&
+              dock_panel_stack(layout.read(), "a") == moved,
+          "A release over a cleared target must request nothing");
+
+    // Tab ends the drag and continues through ordinary routing.
+    (void)send(PointerDown{{4}, center(app, tab)});
+    (void)send(PointerMove{{4}, point("dock-stack-right", .5f, .6f)});
+    check(drag.read() && !send(KeyDown{Key::tab}, CommandSource::keyboard).consumed && !drag.read(),
+          "Tab must end the drag unconsumed");
+    (void)send(PointerUp{{4}, point("dock-stack-right", .5f, .6f)});
+
+    // A refused panel stays an ordinary press, so its release shows the panel.
+    const auto b = center(app, "dock-stack-right-tab-b");
+    (void)send(PointerDown{{5}, b});
+    check(!send(PointerMove{{5}, {b.x + 6, b.y}}).consumed && !drag.read() && !app.captured() &&
+              app.pressed({5}) == "dock-stack-right-tab-b",
+          "A refused drag must leave the press");
+    check(send(PointerUp{{5}, {b.x + 6, b.y}}).executions.size() == 1 && showed == std::vector<std::string>{"b"},
+          "A refused drag's release must show the panel");
+
+    // A disabled command drags nothing.
+    (void)take(app.update([&](Change& change) { change.set(movable, false); }));
+    (void)send(PointerDown{{6}, center(app, tab)});
+    check(!send(PointerMove{{6}, point("dock-stack-right", .5f, .6f)}).consumed && !drag.read(),
+          "A disabled command must drag nothing");
+    (void)send(PointerCancel{{6}});
+    (void)take(app.update([&](Change& change) { change.set(movable, true); }));
+
+    // A replacement that shows the dragged tab in another stack keeps the drag; one without the DockSpace ends it.
+    (void)send(PointerDown{{7}, center(app, tab)});
+    (void)send(PointerMove{{7}, point("dock-stack-right", .5f, .6f)});
+    check(drag.read() && drag.read()->panel == "a", "The last drag differs");
+    (void)take(app.update([&](Change& change) {
+        change.set(layout, take(move_panel(layout.read(), {"a", "right", DockPlacement::center})));
+    }));
+    check(drag.read() && drag.read()->panel == "a" && app.captured() == "dock" && shows("dock-stack-right-tab-a"),
+          "A replacement that still shows the tab must keep the drag");
+    (void)take(app.update([&](Change& change) { change.set(docked, false); }));
+    check(!drag.read() && !app.captured() && !send(PointerUp{{7}, {10, 10}}).consumed,
+          "A replacement without the DockSpace must end the drag");
+
+    // The DockSpace's command must be registered, and its state the runtime's own.
+    const auto rejected = [&](auto state_of, std::string command, std::string_view code) {
+        Runtime other({.viewport = viewport, .text = &text});
+        (void)other.command(Command("show.a", "Show").action("show.a"));
+        (void)other.command(Command("dock.resize", "Resize").action("resize"));
+        const auto state = state_of(other);
+        auto result = other.mount(DockSpace("Panels", DockLayout{dock_stack("only", {"a"})}, {{"a", "A", "show.a", {}}},
+                                            {.node = {.id = "dock"},
+                                             .resize_action = "resize",
+                                             .rearrange = DockRearrange{state, std::move(command)}}));
+        check(!result && std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
+                                     [&](const Diagnostic& diagnostic) { return diagnostic.code == code; }),
+              std::string(code) + " differs");
+    };
+    const auto own = [](Runtime& other) { return other.state("drag", std::optional<DockDrag>{}); };
+    rejected(own, "dock.move", "runtime_rearrange");
+    rejected([&](Runtime&) { return drag; }, "dock.move", "foreign_reactive_runtime");
+    rejected(own, "", "dock_space_rearrange");
+}
+
 int main() {
     try {
         commands_and_routes();
@@ -2322,12 +2506,13 @@ int main() {
         combobox_popups();
         combobox_binding();
         row_reorder();
+        tab_rearrange();
         ime_routing();
         replay_recording();
         host_integration();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, clipboard, caret placement, capture, focus, "
-               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, row reorder, IME routing, replay recording and host integration "
+               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, row reorder, tab rearrange, IME routing, replay recording and host integration "
                "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
