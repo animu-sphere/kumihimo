@@ -6,7 +6,9 @@
 #include "../detail/modal.hpp"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <string>
+#include <span>
 #include <utility>
 #include <variant>
 
@@ -43,14 +45,15 @@ class Engine {
 public:
     explicit Engine(const LayoutInput& input)
         : tree_(*input.tree), styles_(input.styles), offsets_(input.scroll_offsets), text_(*input.text),
-          basis_(tree_.size()) {}
+          basis_(tree_.size()), reference_(tree_.size(), indefinite) {}
 
     Result<LayoutResult> run(Size viewport) {
         const auto& style = styles_[0];
         if (style.display == Display::none) return {std::move(result_), {}};
         Rect box{{style.margin.left, style.margin.top}, {}};
+        reference_[0] = viewport;
         for (bool horizontal : {true, false}) {
-            const auto& fixed = dimension(style, horizontal);
+            const auto fixed = declared(0, horizontal);
             const float available = along(viewport, horizontal) - total(style.margin, horizontal);
             along(box.size, horizontal) =
                 limits(style, horizontal).clamp(fixed.kind == Dimension::Kind::points ? fixed.value : available);
@@ -107,6 +110,7 @@ private:
                 continue;
             }
             if (styles_[child.index].display == Display::none) continue;
+            reference_[child.index] = boundary.size;
             if (detail::drag_preview(node)) {
                 place_drag_preview(child.index, node, boundary);
                 continue;
@@ -189,6 +193,16 @@ private:
         if (!border_width && basis_[index]) return *basis_[index];
         const auto& style = styles_[index];
         const UiNode& node = *tree_.get(handle(index));
+        // The content size this box's own declarations make definite, for its children's percentages.
+        Size own = indefinite;
+        for (bool horizontal : {true, false}) {
+            const auto fixed =
+                horizontal && border_width ? Dimension::points(*border_width) : declared(index, horizontal);
+            if (fixed.kind == Dimension::Kind::points)
+                along(own, horizontal) =
+                    content_extent(style, limits(style, horizontal).clamp(fixed.value), horizontal);
+        }
+        refer(displayed_children(index), style.display == Display::grid ? indefinite : own);
         Size content;
         if (node.kind == NodeKind::text) {
             content = measure(index, node);
@@ -215,7 +229,7 @@ private:
         }
         Size size;
         for (bool horizontal : {true, false}) {
-            const auto& fixed = dimension(style, horizontal);
+            const auto fixed = declared(index, horizontal);
             along(size, horizontal) =
                 fixed.kind == Dimension::Kind::points
                     ? fixed.value
@@ -223,7 +237,8 @@ private:
         }
         const float width = limits(style, true).clamp(border_width.value_or(size.width));
         const float content_width = inset(inset({{}, {width, 0}}, style.border), style.padding).size.width;
-        if (style.height.kind == Dimension::Kind::automatic) {
+        if (style.display != Display::grid) refer(displayed_children(index), {content_width, own.height});
+        if (declared(index, false).kind == Dimension::Kind::automatic) {
             float height = 0;
             if (node.kind == NodeKind::text) {
                 height = measure(index, node, content_width).height;
@@ -257,7 +272,8 @@ private:
             }
             size.height = height + total(style.border, false) + total(style.padding, false);
         }
-        if (!border_width) basis_[index] = size;
+        // A percentage depends on where the box is measured, so only a box without one keeps its basis.
+        if (!border_width && !percentage(style)) basis_[index] = size;
         return size;
     }
 
@@ -301,6 +317,7 @@ private:
         if (node.kind == NodeKind::text) return content.origin.y + metrics(index, node, content.size.width).baseline;
         const auto flow = displayed_children(index);
         if (flow.empty()) return std::nullopt;
+        refer(flow, content.size);
         const auto boxes = style.display == Display::grid    ? grid_boxes(style, flow, content)
                            : style.display == Display::stack ? stack_boxes(index, flow, content)
                                                              : flex_boxes(style, flow, content);
@@ -343,9 +360,27 @@ private:
         return group;
     }
 
+    // The node's declared size on one axis, a percentage resolved against its reference, or automatic while that
+    // reference is indefinite.
+    Dimension declared(std::uint32_t index, bool horizontal) const {
+        const auto& value = dimension(styles_[index], horizontal);
+        if (value.kind != Dimension::Kind::percent) return value;
+        const float of = along(reference_[index], horizontal);
+        return std::isnan(of) ? Dimension{} : Dimension::points(value.value / 100 * of);
+    }
+    static bool percentage(const ResolvedStyle& style) {
+        return style.width.kind == Dimension::Kind::percent || style.height.kind == Dimension::Kind::percent;
+    }
+    void refer(std::span<const std::uint32_t> children, Size size) {
+        for (const auto child : children) reference_[child] = size;
+    }
+    static float content_extent(const ResolvedStyle& style, float border_size, bool horizontal) {
+        return std::max(0.f, border_size - total(style.border, horizontal) - total(style.padding, horizontal));
+    }
+
     float aligned_width(Align align, std::uint32_t child, float available) {
         const auto& style = styles_[child];
-        return align == Align::stretch && style.width.kind == Dimension::Kind::automatic
+        return align == Align::stretch && declared(child, true).kind == Dimension::Kind::automatic
                    ? limits(style, true).clamp(available - total(style.margin, true))
                    : preferred(child, true);
     }
@@ -560,6 +595,9 @@ private:
         if (tree_.get(handle(index))->kind == NodeKind::text)
             measure(index, *tree_.get(handle(index)), content.size.width);
         const auto flow = displayed_children(index);
+        refer(placed_children(index), content.size);
+        for (const auto child : placed_children(index))
+            if (absolute(child)) reference_[child] = result_.boxes[at].padding_box().size;
         const auto flow_boxes = flow.empty()                      ? std::vector<Rect>{}
                                 : style.display == Display::grid  ? grid_boxes(style, flow, content)
                                 : style.display == Display::stack ? stack_boxes(index, flow, content)
@@ -576,8 +614,10 @@ private:
         for (std::size_t i = 0; i < children.size(); ++i) place(children[i], at, boxes[i]);
     }
 
+    // Grid children size tracks with indefinite percentages, then resolve them against their own cell areas.
     std::vector<Rect> grid_boxes(const ResolvedStyle& style, const std::vector<std::uint32_t>& children,
                                  const Rect& content) {
+        refer(children, indefinite);
         const auto cells = grid_cells(style, children);
         const auto columns = grid_axis(style, children, cells, true, content.size.width);
         const auto rows = grid_axis(style, children, cells, false, content.size.height, columns);
@@ -599,10 +639,11 @@ private:
             const auto& cell = cells[i];
             const Size area{span_extent(columns, cell.column, cell.column_span, style.column_gap),
                             span_extent(rows, cell.row, cell.row_span, style.row_gap)};
+            reference_[child] = area;
             Rect box{{xs[cell.column], ys[cell.row]},
                      {aligned_width(child_style.grid_horizontal, child, area.width), 0}};
             box.size.height =
-                child_style.grid_vertical == Align::stretch && child_style.height.kind == Dimension::Kind::automatic
+                child_style.grid_vertical == Align::stretch && declared(child, false).kind == Dimension::Kind::automatic
                     ? limits(child_style, false).clamp(area.height - total(child_style.margin, false))
                     : limits(child_style, false).clamp(basis(child, box.size.width).height);
             for (bool horizontal : {true, false}) {
@@ -627,17 +668,17 @@ private:
         for (const auto child : children) {
             const auto& child_style = styles_[child];
             Rect box{{}, {aligned_width(child_style.stack_horizontal, child, content.size.width), 0}};
-            if (bounded && child_style.width.kind == Dimension::Kind::automatic)
+            if (bounded && declared(child, true).kind == Dimension::Kind::automatic)
                 box.size.width =
                     limits(child_style, true)
                         .clamp(std::min(box.size.width,
                                         std::max(0.f, content.size.width - total(child_style.margin, true))));
             const float room = content.size.height - total(child_style.margin, false);
-            box.size.height =
-                child_style.stack_vertical == Align::stretch && child_style.height.kind == Dimension::Kind::automatic
-                    ? limits(child_style, false).clamp(room)
-                    : limits(child_style, false).clamp(basis(child, box.size.width).height);
-            if (bounded && child_style.height.kind == Dimension::Kind::automatic)
+            box.size.height = child_style.stack_vertical == Align::stretch &&
+                                      declared(child, false).kind == Dimension::Kind::automatic
+                                  ? limits(child_style, false).clamp(room)
+                                  : limits(child_style, false).clamp(basis(child, box.size.width).height);
+            if (bounded && declared(child, false).kind == Dimension::Kind::automatic)
                 box.size.height = limits(child_style, false).clamp(std::min(box.size.height, std::max(0.f, room)));
             for (bool horizontal : {true, false}) {
                 const auto align = horizontal ? child_style.stack_horizontal : child_style.stack_vertical;
@@ -704,7 +745,8 @@ private:
             cursor += sizes[i] + total(child.margin, row) - leading(child.margin, row) + spacing;
 
             const float room = cross_space - total(child.margin, !row);
-            const bool stretch = align == Align::stretch && dimension(child, !row).kind == Dimension::Kind::automatic;
+            const bool stretch =
+                align == Align::stretch && declared(children[i], !row).kind == Dimension::Kind::automatic;
             const float natural_cross =
                 row ? limits(child, false).clamp(basis(children[i], sizes[i]).height) : preferred(children[i], true);
             const float cross = stretch ? limits(child, !row).clamp(room) : natural_cross;
@@ -732,7 +774,7 @@ private:
             const auto& start = horizontal ? style.left : style.top;
             const auto& end = horizontal ? style.right : style.bottom;
             const auto bounds = limits(style, horizontal);
-            const bool automatic = dimension(style, horizontal).kind == Dimension::Kind::automatic;
+            const bool automatic = declared(child, horizontal).kind == Dimension::Kind::automatic;
             const float room = along(container.size, horizontal) - start.value_or(0) - end.value_or(0) -
                                total(style.margin, horizontal);
             float size = 0;
@@ -844,6 +886,11 @@ private:
     std::span<const Point> offsets_;
     TextShaper& text_;
     std::vector<std::optional<Size>> basis_;
+    // Per node, the parent content size a percentage resolves against; NaN on an axis while it is indefinite.
+    // Whatever sizes a node's children sets theirs first.
+    static constexpr float unknown = std::numeric_limits<float>::quiet_NaN();
+    static constexpr Size indefinite{unknown, unknown};
+    std::vector<Size> reference_;
     std::vector<Diagnostic> errors_;
     LayoutResult result_;
 };

@@ -20,10 +20,12 @@
 namespace kumihimo {
 
 struct Dimension {
-    enum class Kind : std::uint8_t { automatic, points };
+    // percent: a share of the parent's content box on the same axis when that size is definite; automatic otherwise.
+    enum class Kind : std::uint8_t { automatic, points, percent };
     Kind kind = Kind::automatic;
-    float value = 0; // Logical units when kind is points; ignored otherwise.
+    float value = 0; // Logical units for points, hundredths of the parent's size for percent; ignored otherwise.
     static constexpr Dimension points(float value) noexcept { return {Kind::points, value}; }
+    static constexpr Dimension percent(float value) noexcept { return {Kind::percent, value}; }
     bool operator==(const Dimension&) const = default;
 };
 

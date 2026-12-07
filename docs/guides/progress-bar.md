@@ -27,7 +27,7 @@ The bar requires a stable nonempty ID (`progress_bar_id`) and a nonempty label (
 - `<id>-lead`: while indeterminate, the space before the segment.
 - `<id>-rest`: the space after the fill.
 
-The fill and its neighbors have zero width and grow in proportion to their shares, so the fill covers the completed share of the track at any width. Style the parts by ID, for example to change the fill color or the track height.
+The fill and its neighbors take their shares of the track as [percentage widths](../architecture/layout.md#implemented-percentage-sizing), so the fill covers the completed share of the track at any width. Style the parts by ID, for example to change the fill color or the track height.
 
 The percentage is `progress_percent_text(fraction)`: the whole percent rounded down, so a bar shows `100%` only when the work is complete. For example, 0.999 shows `99%`.
 
