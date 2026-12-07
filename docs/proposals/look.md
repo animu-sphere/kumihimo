@@ -42,7 +42,7 @@ These are extension points, not a requirement to redesign current `DrawRect` or 
 
 ### A. Visual basics
 
-Implemented: [linear](../architecture/rendering.md#implemented-linear-gradients) and [radial gradients](../architecture/rendering.md#implemented-radial-gradients), [distance-based outer and inset shadows](../architecture/rendering.md#implemented-box-shadows) and [smooth solid/dashed outlines](../architecture/rendering.md#implemented-outlines-and-dashed-strokes). Remaining: blurred shadows, additional caps and joins, broader shape coverage and text decoration where useful.
+Implemented: [linear](../architecture/rendering.md#implemented-linear-gradients) and [radial gradients](../architecture/rendering.md#implemented-radial-gradients), [distance-based outer and inset shadows](../architecture/rendering.md#implemented-box-shadows) and [smooth solid/dashed outlines](../architecture/rendering.md#implemented-outlines-and-dashed-strokes). Remaining candidates are in the [backlog](../roadmap/backlog.md#unscheduled--look-and-visual-rendering).
 
 Define stop ordering/ranges, degenerate geometry, interpolation and alpha before implementation. Preserve rounded-corner clipping, existing border widths, paint order and continuous coordinates. Check transparent stops and fractional scales. A first consumer can be one card rather than a new application.
 
@@ -52,13 +52,13 @@ Provide a CPU reference for the built-in behavior or an explicitly declared capa
 
 Implemented: [analytic rectangle and ellipse fills](../architecture/rendering.md#implemented-analytic-fills). The ellipse equation supplies inside/outside coverage, not an exact Euclidean signed distance.
 
-Extend these foundations with additional shapes, ellipse strokes and local glow when a consumer needs them. Exercise thin strokes, small dimensions, clamped radii and transformed/fractional-scale edges.
+When a consumer selects [further shapes](../roadmap/backlog.md#shape-and-vector-graphics), exercise thin strokes, small dimensions, clamped radii and transformed/fractional-scale edges.
 
 GPU analytic/SDF evaluation and a small CPU reference should express the same visual semantics, with declared tolerances rather than mandatory identical algorithms or bitwise pixels. Keep the existing layout-box hit test by default; shape-aware input is an explicit choice with its own CPU geometry contract, not implicit execution of a GPU shader during input dispatch.
 
 ### C. Slang procedural fill
 
-Implemented: [fill-v1](../architecture/rendering.md#implemented-procedural-fills) and [fill-texture-v1](../architecture/rendering.md#implemented-texture-enabled-procedural-fills) procedural fills with typed theme tokens, [shader parameter reflection](../architecture/rendering.md#implemented-shader-parameter-reflection), [named parameters](../architecture/rendering.md#implemented-named-shader-parameters), [editor metadata](../architecture/rendering.md#implemented-shader-parameter-editor-metadata), [procedural parameter animation](../architecture/rendering.md#implemented-procedural-parameter-animation) and development-only [hot reload](../architecture/rendering.md#implemented-shader-hot-reload). Remaining: multipass profiles with their own validation and resource bounds, mipmapped or integer texel sampling, other shader stages, per-parameter theme tokens and an Inspector or other CPU-hosted consumer; the guidance below still applies to them.
+Implemented: [fill-v1](../architecture/rendering.md#implemented-procedural-fills) and [fill-texture-v1](../architecture/rendering.md#implemented-texture-enabled-procedural-fills) procedural fills with typed theme tokens, [shader parameter reflection](../architecture/rendering.md#implemented-shader-parameter-reflection), [named parameters](../architecture/rendering.md#implemented-named-shader-parameters), [editor metadata](../architecture/rendering.md#implemented-shader-parameter-editor-metadata), [procedural parameter animation](../architecture/rendering.md#implemented-procedural-parameter-animation) and development-only [hot reload](../architecture/rendering.md#implemented-shader-hot-reload). The guidance below applies to the [remaining Slang candidates](../roadmap/backlog.md#slang-and-gpu-resources).
 
 Candidate resolved data carries a logical shader identity, typed parameters, bounds, clip and opacity. Source loading, compilation, reflection and pipeline caching belong to backend/asset integration; draw lists do not carry compiler services, source code or GPU objects. Declare the shader ABI's local position, element size, optional device scale, host time, uniform layout, color space and output alpha.
 
@@ -68,7 +68,7 @@ Arbitrary Slang execution on CPU is not a prerequisite. Backend capability and f
 
 ### D. Custom SDF and motion
 
-Implemented: [sdf-v1 custom shapes](../architecture/rendering.md#implemented-custom-shapes), [shaped fills](../architecture/rendering.md#implemented-shaped-fills) from build-time pair artifacts, and [SDF stroke and glow](../architecture/rendering.md#implemented-sdf-stroke-and-glow). Remaining: runtime pairing without a pair artifact, distance-based smoothing, shape textures, and shape-aware input with separately supplied CPU geometry.
+Implemented: [sdf-v1 custom shapes](../architecture/rendering.md#implemented-custom-shapes), [shaped fills](../architecture/rendering.md#implemented-shaped-fills) from build-time pair artifacts, and [SDF stroke and glow](../architecture/rendering.md#implemented-sdf-stroke-and-glow). Remaining candidates are under [Slang and GPU resources](../roadmap/backlog.md#slang-and-gpu-resources) and [shape and vector graphics](../roadmap/backlog.md#shape-and-vector-graphics).
 
 Use the [animation proposal](animation.md) for injected host time, replay evaluation and invalidation. Procedural uniforms can change with time without introducing a general animation framework first. Define easing, interruption and geometry effects for the properties actually exposed.
 
@@ -76,11 +76,11 @@ Use the [animation proposal](animation.md) for injected host time, replay evalua
 
 Implemented: [offscreen layers](../architecture/rendering.md#implemented-offscreen-layers) with group opacity and [backdrop blur](../architecture/rendering.md#implemented-backdrop-blur) on the CPU and Vulkan renderers.
 
-Remaining: masks, shape clips, blend modes, foreground filters and post effects on those surfaces, with author-defined layer bounds, a pixel budget and retained layer caching when a visual outcome needs them. Choose them when they deliver useful visuals, defining surfaces, composition order, clip/transform interaction, alpha, resource budgets and completion-safe lifetime.
+The [remaining effect and composition candidates](../roadmap/backlog.md#effects-and-composition) build on those surfaces. Choose them when they deliver useful visuals, defining surfaces, composition order, clip/transform interaction, alpha, resource budgets and completion-safe lifetime.
 
 A render graph or broader material system is available when it simplifies those needs, rather than a prerequisite.
 
-Static SVG icons are [implemented](../architecture/rendering.md#implemented-vector-paths) as `DrawPath` commands. Bounded Lottie shape/keyframe playback can be evaluated independently. Format compatibility and complete effect catalogs are not implicit release requirements.
+Static SVG icons are [implemented](../architecture/rendering.md#implemented-vector-paths) as `DrawPath` commands. Format compatibility, such as complete Lottie playback, and complete effect catalogs are not implicit release requirements.
 
 ## Shader ownership and execution policy
 
