@@ -5,7 +5,12 @@
 #include "../ui/json_detail.hpp"
 #include "theme_detail.hpp"
 #include <algorithm>
+#include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
 
 namespace kumihimo {
 namespace {
@@ -41,6 +46,46 @@ bool matches(const StyleSelector& selector, const UiNode& node, const NodeStates
            (!required.focus || states.focus) && (!required.disabled || states.disabled) &&
            (!required.drop_target || states.drop_target) && (!required.drop_over || states.drop_over);
 }
+
+// The rules a node can match, found by its kind, classes and id instead of by testing every rule. Every selector
+// names exactly one of them, so a rule outside a node's candidates cannot match it.
+class RuleIndex {
+public:
+    explicit RuleIndex(const std::vector<StyleRule>& rules) {
+        for (std::uint32_t r = 0; r < rules.size(); ++r) {
+            const auto& selector = rules[r].selector;
+            switch (selector.kind) {
+                case StyleSelector::Kind::type:
+                    by_type_[static_cast<int>(selector.type)].push_back(r);
+                    break;
+                case StyleSelector::Kind::class_name:
+                    by_class_[selector.name].push_back(r);
+                    break;
+                case StyleSelector::Kind::id:
+                    by_id_[selector.name].push_back(r);
+                    break;
+            }
+        }
+    }
+    // The indices of the rules naming the node's kind, one of its classes or its id, ascending and distinct.
+    void candidates(const UiNode& node, std::vector<std::uint32_t>& out) const {
+        out.clear();
+        const auto add = [&](const auto& rules, const auto& key) {
+            if (const auto found = rules.find(key); found != rules.end())
+                out.insert(out.end(), found->second.begin(), found->second.end());
+        };
+        add(by_type_, static_cast<int>(node.kind));
+        for (const auto& name : node.classes) add(by_class_, std::string_view(name));
+        if (node.id) add(by_id_, std::string_view(*node.id));
+        std::sort(out.begin(), out.end());
+        out.erase(std::unique(out.begin(), out.end()), out.end());
+    }
+
+private:
+    std::unordered_map<int, std::vector<std::uint32_t>> by_type_;
+    // Keys view the selectors' names, which outlive the index.
+    std::unordered_map<std::string_view, std::vector<std::uint32_t>> by_class_, by_id_;
+};
 
 // Copies each declared value into a resolved style or into other declarations, whose fields share the names.
 template<class Target> void copy_declared(const StyleDeclarations& d, Target& s) {
@@ -220,6 +265,10 @@ Result<std::vector<ResolvedStyle>> resolve_styles(const StyleInput& input) {
         if (node.disabled) node.hover = node.active = node.focus = node.drop_target = node.drop_over = false;
     }
 
+    const std::optional<RuleIndex> theme_index =
+        input.theme ? std::optional<RuleIndex>(input.theme->defaults.rules) : std::nullopt;
+    const RuleIndex sheet_index(rules);
+    std::vector<std::uint32_t> candidates;
     std::vector<ResolvedStyle> styles(tree.size());
     for (std::uint32_t i = 0; i < tree.size(); ++i) {
         const auto& node = *tree.get({tree.root().tree, i});
@@ -228,17 +277,19 @@ Result<std::vector<ResolvedStyle>> resolve_styles(const StyleInput& input) {
             style.text = styles[parents[i]].text;
             style.color = styles[parents[i]].color;
         }
-        const auto layer = [&](const auto& layer_rules, const auto& declarations) {
+        // Stateless rules apply before stateful ones, each in rule order.
+        const auto layer = [&](const auto& layer_rules, const RuleIndex& index, const auto& declarations) {
+            index.candidates(node, candidates);
             for (const bool stateful : {false, true}) {
-                for (std::size_t r = 0; r < layer_rules.size(); ++r) {
+                for (const auto r : candidates) {
                     const auto& rule = layer_rules[r];
                     if (rule.selector.states.any() == stateful && matches(rule.selector, node, states[i]))
                         apply(declarations[r], style);
                 }
             }
         };
-        if (input.theme) layer(input.theme->defaults.rules, prepared.value->theme);
-        layer(rules, prepared.value->sheet);
+        if (input.theme) layer(input.theme->defaults.rules, *theme_index, prepared.value->theme);
+        layer(rules, sheet_index, prepared.value->sheet);
         if (!input.overrides.empty()) apply(input.overrides[i], style);
         auto resolved = validate(style, index_path("/nodes", i));
         errors.insert(errors.end(), resolved.begin(), resolved.end());
