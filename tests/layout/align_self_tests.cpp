@@ -206,9 +206,9 @@ void paint_hits_and_rejection() {
     const auto image = take(frames.capture({0, {200, 40}, 1, {200, 40}, &paint}));
     const auto low = take(hit_test({f.tree.get(), f.styles, &result}, {50, 35}));
     const auto high = take(hit_test({f.tree.get(), f.styles, &result}, {50, 5}));
-    check(pixel(image, 50, 35) == std::array<std::uint8_t, 4>{0, 255, 0, 255} && low.target &&
-              low.target->index == 4 && pixel(image, 50, 5) == std::array<std::uint8_t, 4>{255, 0, 0, 255} &&
-              high.target && high.target->index == 1,
+    check(pixel(image, 50, 35) == std::array<std::uint8_t, 4>{0, 255, 0, 255} && low.target && low.target->index == 4 &&
+              pixel(image, 50, 5) == std::array<std::uint8_t, 4>{255, 0, 0, 255} && high.target &&
+              high.target->index == 1,
           "An aligned child must paint and hit at its own cross position");
 
     f.styles[4].align_self = static_cast<AlignSelf>(9);
