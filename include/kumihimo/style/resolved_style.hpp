@@ -33,9 +33,11 @@ enum class FlexDirection : std::uint8_t { column, row };
 // wrap: a row container breaks its children into lines; column containers ignore it.
 enum class FlexWrap : std::uint8_t { no_wrap, wrap };
 enum class Justify : std::uint8_t { start, center, end, space_between };
-enum class Align : std::uint8_t { start, center, end, stretch };
+// baseline: a Flex row lines up its children's first baselines; a column starts them. Only align and align_self
+// take it; Stack and Grid child placement rejects it.
+enum class Align : std::uint8_t { start, center, end, stretch, baseline };
 // A Flex child's own cross-axis alignment; automatic follows the parent's align. Other parents ignore it.
-enum class AlignSelf : std::uint8_t { automatic, start, center, end, stretch };
+enum class AlignSelf : std::uint8_t { automatic, start, center, end, stretch, baseline };
 enum class Overflow : std::uint8_t { visible, clip, scroll };
 // absolute: removed from the parent's Flex/Stack/Grid flow and placed against its padding box.
 enum class Position : std::uint8_t { flow, absolute };

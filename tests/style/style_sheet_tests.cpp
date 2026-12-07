@@ -498,7 +498,7 @@ void test_placement_declarations() {
     invalid.position = static_cast<kumihimo::Position>(5);
     invalid.bottom = std::optional<float>{std::nanf("")};
     invalid.flex_wrap = static_cast<kumihimo::FlexWrap>(4);
-    invalid.align_self = static_cast<kumihimo::AlignSelf>(5);
+    invalid.align_self = static_cast<kumihimo::AlignSelf>(9);
     const auto declared = kumihimo::validate(invalid, "/x");
     check(has(declared, "out_of_range", "/x/grid_column_span") && has(declared, "out_of_range", "/x/grid_row_span") &&
               has(declared, "unknown_value", "/x/position") && has(declared, "invalid_number", "/x/bottom") &&
