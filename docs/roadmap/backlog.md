@@ -37,13 +37,13 @@ Reduce avoidable runtime work before accelerating what remains. Select independe
 
 ### Measurement and regression evidence
 
-- Extend the [Inspector benchmark](../guides/development.md#performance-benchmark-suite) with representative workloads (idle UI, hover and focus, local edits, scrolling, mixed Japanese text, Slang animation, large collections, resize and DPI changes, resource churn), per-stage timings and work counters, cache statistics and allocation/upload counts.
+- Extend the [Inspector benchmark](../guides/development.md#performance-benchmark-suite) with representative workloads (idle UI, focus moves, local edits, scrolling, mixed Japanese text, Slang animation, large collections, resize and DPI changes, resource churn), per-stage timings and work counters, cache statistics and allocation/upload counts.
 - Bounded frame profiling, invalidation-cause observations, CPU stage timings and optional asynchronous GPU timestamps, exposed through [inspection](../architecture/inspection.md#proposed-performance-metrics) and a practical Performance Inspector; trace export when a concrete consumer needs it.
 - Performance regression comparisons with deterministic work-count checks and environment-aware timing baselines. Keep expensive or noisy measurements outside required PR checks unless evidence justifies promotion.
 
 ### Reactive evaluation and presentation
 
-- Stage-based invalidation from the existing [property effects](../architecture/styling.md#property-effects), distinguishing style, measurement, placement, paint, input and semantic consumers.
+- Stage-based invalidation from the existing [property effects](../architecture/styling.md#property-effects), distinguishing style, measurement, placement, paint, input and semantic consumers. An interaction restyle that changes only paint fields already keeps its layout; replacements still lay out, capture and paint the whole candidate.
 - Incremental presentation evaluation and style resolution, including inherited values, pseudo-states and theme dependencies.
 - Dirty computation scheduling instead of unnecessary full scans, keeping lazy evaluation, dependency order, equality suppression and deterministic failure behavior.
 - Keyed subtree reuse and structural sharing where ownership, immutable snapshots and measurements justify them.

@@ -1,0 +1,47 @@
+#pragma once
+
+#include <kumihimo/style/resolved_style.hpp>
+#include <algorithm>
+#include <span>
+
+namespace kumihimo::detail {
+
+// Resets the fields that only paint and paint-order consumers read, so that what remains is everything
+// compute_layout can observe. A field missing here counts as a layout input, which only costs a relayout.
+inline void clear_paint_fields(ResolvedStyle& style) {
+    const ResolvedStyle neutral;
+    style.opacity = neutral.opacity;
+    style.background = neutral.background;
+    style.border_color = neutral.border_color;
+    style.corner_radius = neutral.corner_radius;
+    style.color = neutral.color;
+    style.z_index = neutral.z_index;
+    style.composition = neutral.composition;
+    style.backdrop_blur = neutral.backdrop_blur;
+    style.background_gradient.reset();
+    style.box_shadow.reset();
+    style.outline.reset();
+    style.background_shape = neutral.background_shape;
+    style.background_antialias = neutral.background_antialias;
+    style.background_procedural.reset();
+    style.background_custom_shape.reset();
+    style.transition.reset();
+    style.child_presence.reset();
+}
+
+// Whether compute_layout gives the same result for both styles of one node.
+inline bool same_layout_inputs(const ResolvedStyle& a, const ResolvedStyle& b) {
+    if (a == b) return true;
+    auto left = a, right = b;
+    clear_paint_fields(left);
+    clear_paint_fields(right);
+    return left == right;
+}
+
+// Whether a layout computed from `a` is the layout of the same tree, viewport and offsets with `b`.
+inline bool same_layout_inputs(std::span<const ResolvedStyle> a, std::span<const ResolvedStyle> b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+                      [](const ResolvedStyle& x, const ResolvedStyle& y) { return same_layout_inputs(x, y); });
+}
+
+} // namespace kumihimo::detail

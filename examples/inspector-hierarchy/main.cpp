@@ -8621,6 +8621,23 @@ int benchmark(std::span<char*> args) {
                      require(counts.at("scene_items") == 128, "Benchmark scene must have 128 items");
                      return counts;
                  }},
+        Workload{"hover", "Move the pointer from the Cube row to the Sphere row of the 17-item Inspector",
+                 [](Sample& sample) {
+                     App app;
+                     const auto style = [&](std::string_view id) -> const ResolvedStyle& {
+                         return app.view.styles[app.view.tree->find(id)->index];
+                     };
+                     const auto idle = style("hierarchy-item-sphere").background;
+                     app.input({0us, PointerMove{{1}, app.view.center("hierarchy-item-cube")}}, CommandSource::pointer);
+                     const auto sphere = app.view.center("hierarchy-item-sphere");
+                     const auto* tree = app.view.tree;
+                     const auto generation = app.view.commands.generation();
+                     sample.time([&] { app.input({1us, PointerMove{{1}, sphere}}, CommandSource::pointer); });
+                     require(app.view.tree == tree && app.view.commands.generation() == generation &&
+                                 style("hierarchy-item-sphere").background != idle && app.state.selected == "cube",
+                             "Benchmark hover must restyle the Sphere row within the accepted tree");
+                     return benchmark_counts(app);
+                 }},
         Workload{"narrow-resize", "Resize the Inspector from its default viewport to 492 x 384",
                  [](Sample& sample) {
                      App app;
