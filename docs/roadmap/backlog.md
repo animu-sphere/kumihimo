@@ -80,12 +80,43 @@ Promote a slice only with a concrete consumer, a baseline, reference-equivalence
 
 ## Layout follow-ups
 
-- Positioned-ancestor containing boxes; percentage sizing, aspect ratio and responsive rules.
-- Grid explicit child cell selection, implicit tracks or advanced allocation.
-- Additional intrinsic sizing, column/reverse Flex wrapping, align-content, align-self and baseline alignment.
-- Anchor nesting beyond [MenuBar submenus](../guides/menu-bar.md#submenus), which [Menu and ContextMenu submenus](#collections-and-workspaces) need.
+Extend the existing Flex, Grid, Stack, absolute, anchored and scrolling [layout](../architecture/layout.md) so that C++ and `.kumihimo` describe the same layouts through one resolved-style model, chosen by concrete consumers rather than CSS compatibility. Keep full-tree layout as the reference, layout independent of backends and windows, and identical logical geometry for identical normalized input. The tables list remaining candidates, not a release gate or fixed order.
 
-Widget operations on these layouts, such as docking and virtual collections, are [widget candidates](#unscheduled--widgets). Contracts: [layout](../architecture/layout.md), [input](../architecture/input.md); mechanism: [overlays](../proposals/overlays-and-portals.md).
+### Sizing and alignment
+
+| Candidate | Remaining scope | Done when |
+| --- | --- | --- |
+| Percentage sizing | Sizes relative to a definite parent content box, beyond today's `automatic` and `points` units, with a defined rule for indefinite parents; `fill` stays flex distribution, not 100 % | Definite and indefinite parents give documented results without unbounded iteration; C++ and `.kumihimo` agree |
+| Intrinsic sizing | Min-content, max-content and fit-content measurement under the existing min/max limits | Wrapped text and nested Flex/Grid contents size consistently with full-tree measurement |
+| Aspect ratio | Derive one axis from the other, with precedence against explicit sizes and min/max limits | Conflicting constraints resolve by a documented order and an unkept ratio is diagnosable |
+| Align-self | Per-child cross-axis alignment overriding the parent's `align` | Overrides combine with stretch, wrapping and safe overflow as documented |
+| Baseline alignment | Baselines from measurement, with a fallback for boxes without text | Labels and inputs of different fonts and heights align in an Inspector row |
+| Flex wrapping | Column and reverse wrapping beyond [row wrapping](../architecture/layout.md#implemented-flex-wrapping); align-content for line packing | Multi-line distribution matches documented examples on both axes |
+| Advanced Grid | Explicit child cell indices, implicit tracks and placement conflict rules beyond [explicit tracks and spans](../architecture/layout.md#implemented-grid-placement) | Explicit, spanning and auto-placed children coexist deterministically |
+| Adaptive Grid | Track count chosen from the definite available width | An asset grid reflows its columns as a docked panel resizes |
+
+### Adaptive composition and positioning
+
+| Candidate | Remaining scope | Done when |
+| --- | --- | --- |
+| Responsive layout | Layout properties switched by the box's assigned size, not the window, inside SplitPane and docking; threshold ties, rule precedence, state retention and reload behavior | A docked Inspector switches layouts at its own width without a sizing cycle |
+| Container queries | Reusable conditions on named containers once responsive layout exists | One component adapts identically in two differently sized containers |
+| Positioned ancestors | Absolute placement against an explicit containing box beyond the parent [padding box](../architecture/layout.md#implemented-absolute-positioning) | Nested positioning gives the same paint, hit and semantic geometry |
+| Portal | Presentation reparenting into another layer while state, events, focus and semantics keep their logical parent, under [overlays](../proposals/overlays-and-portals.md); Popup, Tooltip and Modal move onto it rather than gaining a second overlay path | A popup inside a clipped scroll area escapes the clip and keeps focus, dismissal and semantics |
+| Anchored placement | Anchor nesting beyond [MenuBar submenus](../guides/menu-bar.md#submenus), which [Menu and ContextMenu submenus](#collections-and-workspaces) need, and anchors in a Portal layer, keeping the existing [side flip and boundary shift](../architecture/layout.md#implemented-anchored-popups) | Scroll, DPI, clip, transform, z-order, anchor loss and edge collisions have owner checks |
+| Sticky positioning | Boxes held at a scroll container edge until their containing box leaves | Sticky paint and hit testing agree while scrolling |
+| Custom layout policy | Side-effect-free measure and arrange contract with stable identifiers, recorded in Replay with version and parameters; `.kumihimo` refers to registered policies | A radial or masonry consumer lays out through the shared contract; an unavailable policy is diagnosed on playback |
+| Constraint layout | Only when a concrete layout cannot use the mechanisms above | A consumer shows the need; conflicting or unsatisfiable rules are diagnosed |
+
+### Presentation and tooling
+
+| Candidate | Remaining scope | Done when |
+| --- | --- | --- |
+| Automatic layout transitions | Keyed before/after layout rectangles animated as presentation transforms, beyond [property transitions](../architecture/styling.md#implemented-property-transitions), which snap automatic sizes; interruption, retargeting and reduced motion | Hit testing, clips, Portals and semantics agree with the presented rectangles during the transition |
+| Layout inspection | Requested, available, intrinsic and resolved sizes, placement basis, applied constraints and measure counts, opt-in and recorded in [inspection](../architecture/inspection.md) and snapshot bundles | A tool explains why a box has its size from one generation's records |
+| Layout diagnostics | Overflow, cyclic dependencies, invalid and unsatisfiable constraints on the [unified diagnostic record](#api-facade-follow-ups) | Each case reports a stable code, node and constraint, with a source location when one exists |
+
+Docking follow-ups and virtual collections are [widget candidates](#collections-and-workspaces); measurement caches and incremental layout are [performance candidates](#layout-text-and-large-collections); direction-aware layout belongs to [localization](#later--localization-and-international-layout). Contracts: [layout](../architecture/layout.md), [input](../architecture/input.md).
 
 ## Unscheduled — Widgets
 
@@ -99,7 +130,7 @@ Typed props and bindings, identity, named slots and registration APIs belong to 
 | --- | --- | --- |
 | Behavior and presentation | Reusable interaction contracts and stable named parts for a representative Slider or ComboBox; custom paint and content without exposing private node structure | Default and custom presentations produce equivalent value, focus, command and semantic results; cancellation and rejection work in both |
 | Widget styling | Public part/state customization, variants and missing state combinations; existing state rules and animation for interaction transitions | An Inspector control and a custom HUD control share behavior while their presentation differs; clocked transitions reproduce |
-| Overlay and focus | Shared Portal behavior, additional focus scopes, nested or stacked modal lifetimes and scoped popup anchoring, as one operation needs them | Nested popup/modal focus, clipping, dismissal, restoration and rejected updates have owner checks |
+| Overlay and focus | Additional focus scopes and nested or stacked modal lifetimes on the [Portal](#adaptive-composition-and-positioning) layer, as one operation needs them | Nested popup/modal focus, clipping, dismissal, restoration and rejected updates have owner checks |
 | Gesture and selection helpers | Long press, double click, pan/pinch or marquee selection where a concrete widget needs them, with explicit conflict and cancellation rules | Pointer capture, competing gestures, focus and removal produce defined results |
 | Semantic completeness | Missing roles, relations, range values and actions for compound and custom-presented controls | Semantic actions use the ordinary validated change path and expose equivalent accepted state; native adapters remain separate |
 | Custom widget consumption | A representative custom widget usable from C++ and `.kumihimo` through the existing authoring extension boundary | Equivalent identity, props, commands, diagnostics and semantic observations; no second registration or execution model |
