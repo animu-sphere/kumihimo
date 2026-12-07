@@ -95,6 +95,7 @@ constexpr std::array<std::string_view, 2> direction_names{"column", "row"};
 constexpr std::array<std::string_view, 2> wrap_names{"no_wrap", "wrap"};
 constexpr std::array<std::string_view, 4> justify_names{"start", "center", "end", "space_between"};
 constexpr std::array<std::string_view, 4> align_names{"start", "center", "end", "stretch"};
+constexpr std::array<std::string_view, 5> align_self_names{"auto", "start", "center", "end", "stretch"};
 constexpr std::array<std::string_view, 3> overflow_names{"visible", "clip", "scroll"};
 constexpr std::array<std::string_view, 2> position_names{"flow", "absolute"};
 constexpr std::array<std::string_view, 2> composition_names{"direct", "layer"};
@@ -250,6 +251,7 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
                              "border",  "padding",    "gap",          "grow",          "shrink",     "visibility",
                              "opacity", "background", "border_color", "corner_radius", "text",       "color"},
                {"flex_wrap",
+                "align_self",
                 "stack_horizontal",
                 "stack_vertical",
                 "grid_columns",
@@ -318,6 +320,8 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
         s.flex_wrap = choice<FlexWrap>(field->second, path + "/flex_wrap", wrap_names);
     s.justify = choice<Justify>(o.at("justify"), path + "/justify", justify_names);
     s.align = choice<Align>(o.at("align"), path + "/align", align_names);
+    if (const auto field = o.find("align_self"); field != o.end())
+        s.align_self = choice<AlignSelf>(field->second, path + "/align_self", align_self_names);
     if (const auto field = o.find("stack_horizontal"); field != o.end())
         s.stack_horizontal = choice<Align>(field->second, path + "/stack_horizontal", align_names);
     if (const auto field = o.find("stack_vertical"); field != o.end())
@@ -901,6 +905,7 @@ JsonValue style_json(const ResolvedStyle& s) {
                                   {"weight", number(s.text.weight)}}}},
         {"color", color_json(s.color)}};
     if (s.flex_wrap != FlexWrap::no_wrap) result["flex_wrap"] = name(s.flex_wrap, wrap_names);
+    if (s.align_self != AlignSelf::automatic) result["align_self"] = name(s.align_self, align_self_names);
     if (s.stack_horizontal != Align::stretch) result["stack_horizontal"] = name(s.stack_horizontal, align_names);
     if (s.stack_vertical != Align::stretch) result["stack_vertical"] = name(s.stack_vertical, align_names);
     if (!s.grid_columns.empty()) result["grid_columns"] = tracks_json(s.grid_columns);

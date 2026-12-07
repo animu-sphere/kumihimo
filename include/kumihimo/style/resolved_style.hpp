@@ -34,6 +34,8 @@ enum class FlexDirection : std::uint8_t { column, row };
 enum class FlexWrap : std::uint8_t { no_wrap, wrap };
 enum class Justify : std::uint8_t { start, center, end, space_between };
 enum class Align : std::uint8_t { start, center, end, stretch };
+// A Flex child's own cross-axis alignment; automatic follows the parent's align. Other parents ignore it.
+enum class AlignSelf : std::uint8_t { automatic, start, center, end, stretch };
 enum class Overflow : std::uint8_t { visible, clip, scroll };
 // absolute: removed from the parent's Flex/Stack/Grid flow and placed against its padding box.
 enum class Position : std::uint8_t { flow, absolute };
@@ -68,6 +70,7 @@ struct ResolvedStyle {
     FlexWrap flex_wrap = FlexWrap::no_wrap;
     Justify justify = Justify::start;
     Align align = Align::stretch;
+    AlignSelf align_self = AlignSelf::automatic;
     // clip: descendants paint and hit only inside the padding box. scroll: clips the same way and moves
     // descendants by the box's layout scroll offset.
     Overflow overflow = Overflow::visible;

@@ -1,5 +1,6 @@
 #include <kumihimo/ui/view_source.hpp>
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <set>
@@ -8,6 +9,14 @@ namespace kumihimo::authoring {
 namespace {
 
 constexpr std::size_t max_view_bytes = 1u << 20;
+// The bare keywords `align` and `align_self` take.
+constexpr std::array<std::pair<std::string_view, Align>, 4> align_words{
+    {{"start", Align::start}, {"center", Align::center}, {"end", Align::end}, {"stretch", Align::stretch}}};
+constexpr std::array<std::pair<std::string_view, AlignSelf>, 5> align_self_words{{{"auto", AlignSelf::automatic},
+                                                                                  {"start", AlignSelf::start},
+                                                                                  {"center", AlignSelf::center},
+                                                                                  {"end", AlignSelf::end},
+                                                                                  {"stretch", AlignSelf::stretch}}};
 
 enum class Token {
     name,
@@ -797,6 +806,19 @@ struct detail::ViewLoader {
         report("view_value", property.value.span, "Give `" + property.name + "` a whole number.");
         return std::nullopt;
     }
+    // One of the keywords `choices` names, written bare: `align: center`.
+    template<class T, std::size_t N>
+    std::optional<T> keyword(const Property& property, const std::array<std::pair<std::string_view, T>, N>& choices) {
+        const auto& written = property.value;
+        if (written.form == Written::Form::name)
+            for (const auto& [word, value] : choices)
+                if (written.text == word) return value;
+        std::string words;
+        for (std::size_t i = 0; i < N; ++i)
+            words += (i == 0 ? "" : i + 1 == N ? " or " : ", ") + std::string(choices[i].first);
+        report("view_value", written.span, "Give `" + property.name + "` one of " + words + ".");
+        return std::nullopt;
+    }
     std::optional<Color> color(const Property& property) {
         if (property.value.form == Written::Form::color) return property.value.color;
         report("view_value", property.value.span, "Give `" + property.name + "` a color.");
@@ -830,6 +852,10 @@ struct detail::ViewLoader {
             if (const auto value = number(property)) style.height = Dimension::points(*value);
         } else if (name == "grow") {
             if (const auto value = number(property)) style.grow = *value;
+        } else if (name == "align") {
+            if (const auto value = keyword(property, align_words)) style.align = *value;
+        } else if (name == "align_self") {
+            if (const auto value = keyword(property, align_self_words)) style.align_self = *value;
         } else if (name == "font_size") {
             if (const auto value = number(property)) style.text.size = *value;
         } else if (name == "background") {

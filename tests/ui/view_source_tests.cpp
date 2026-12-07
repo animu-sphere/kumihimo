@@ -337,6 +337,41 @@ bool reports(const Result<Element>& result, std::string_view code, std::string_v
     return false;
 }
 
+// A row's align and its children's align_self written in a view present what their C++ modifiers present.
+void alignment_parity() {
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {320, 160}, .text = &text}), view({.viewport = {320, 160}, .text = &text});
+    take(cpp.mount(Row({Text("Name").align_self(AlignSelf::start), Column({}).id("mark").width(20).height(10),
+                        Column({}).id("rule").width(2).align_self(AlignSelf::stretch),
+                        Column({}).id("end").width(20).height(10).align_self(AlignSelf::end)})
+                       .id("row")
+                       .height(40)
+                       .gap(4)
+                       .align(Align::center)));
+    take(view.mount(take(load(R"view(
+view Aligned {
+    Row {
+        id: row
+        height: 40
+        gap: 4
+        align: center
+        Text { text: "Name" align_self: start }
+        Column { id: mark width: 20 height: 10 }
+        Column { id: rule width: 2 align_self: stretch }
+        Column { id: end width: 20 height: 10 align_self: end }
+    }
+}
+)view"))));
+    same(cpp, view, "A view's align and align_self must present what the C++ modifiers present");
+    const auto& elements = view.inspection().elements;
+    const auto rect = [&](std::string_view id) {
+        return elements[take(resolve_target(view.inspection(), AuthorIdTarget{std::string(id)})).index]
+            .geometry->border_box;
+    };
+    check(rect("mark").origin.y == 15 && rect("rule").size.height == 40 && rect("end").origin.y == 30,
+          "Children must take the row's alignment unless they override it");
+}
+
 void diagnostics() {
     PlaceholderTextShaper text;
     Runtime app({.viewport = {320, 160}, .text = &text});
@@ -378,6 +413,9 @@ void diagnostics() {
            "An event other than activate must be rejected");
     expect("view V { Text { text: \"a\" \"b\" } }", "view_value", "\"a\" \"b\"", "A text must be one string");
     expect("view V { Column { classes: control } }", "view_value", "control", "Classes must be strings");
+    expect("view V { Row { align: middle } }", "view_value", "middle", "An unknown alignment must be rejected");
+    expect("view V { Row { Column { align_self: \"end\" } } }", "view_value", "\"end\"",
+           "An alignment must be a bare keyword");
     expect("view V { Option { key: a label: \"A\" } }", "view_kind", "Option { key: a label: \"A\" }",
            "An Option outside a Dropdown or ComboBox must be rejected");
     expect("view V { Tabs { id: t label: \"T\" selected: bind(name) Text { text: \"x\" } } }", "view_kind",
@@ -627,6 +665,7 @@ int main() {
     try {
         first_app_parity();
         settings_form_parity();
+        alignment_parity();
         diagnostics();
         runtime_names();
         composition();

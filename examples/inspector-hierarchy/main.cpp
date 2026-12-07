@@ -1658,8 +1658,8 @@ ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDr
     layers.push_back(
         ui::ContextMenu("Item actions", "selected", state.position, commands, popup("item-menu", OpenMenu::context)));
     for (auto& layer : fields.layers) layers.push_back(std::move(layer));
-    // The Spacer keeps the item tools at the trailing edge of the header. The tools stretch so the
-    // Separators between the menu trigger, the item commands and the history commands span their height.
+    // The Spacer keeps the item tools at the trailing edge of the header. The toolbar centers its tools;
+    // its Separators stretch on their own to span the tools' height.
     // Narrow windows leave out the heading, which the window title repeats, so every tool stays visible.
     std::vector<ui::Element> header;
     if (viewport.width >= heading_min_width)
@@ -1675,7 +1675,7 @@ ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDr
                      ui::VerticalSeparator({.id = "history-separator"}),
                      ui::Button("Undo", "edit.undo", {.node = control("tool-undo"), .icon = tool_icon("undo")}),
                      ui::Button("Redo", "edit.redo", {.node = control("tool-redo"), .icon = tool_icon("redo")})},
-                    {.id = "item-tools", .style = {.align = Align::stretch}}));
+                    {.id = "item-tools"}));
     // The search box filters the Hierarchy below it; hidden selected items stay selected.
     auto rows = hierarchy_items(state);
     auto shown = shown_selection(state, rows);

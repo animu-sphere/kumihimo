@@ -471,6 +471,7 @@ void test_placement_declarations() {
     placed.right = std::optional<float>{6.0f};
     placed.flex_wrap = kumihimo::FlexWrap::wrap;
     placed.z_index = std::int32_t{-2};
+    placed.align_self = kumihimo::AlignSelf::center;
     placed.composition = kumihimo::Composition::layer;
     kumihimo::ResolvedStyle style;
     style.left = 1.0f;
@@ -478,9 +479,9 @@ void test_placement_declarations() {
     check(style.grid_column_span == 2 && style.grid_row_span == 3 && style.position == kumihimo::Position::absolute &&
               style.top == -4.0f && style.right == 6.0f && style.left == 1.0f && !style.bottom &&
               style.flex_wrap == kumihimo::FlexWrap::wrap && style.z_index == -2 &&
-              style.composition == kumihimo::Composition::layer,
-          "Placement declarations must replace only the declared span, position, offsets, wrapping, z_index and "
-          "composition");
+              style.align_self == kumihimo::AlignSelf::center && style.composition == kumihimo::Composition::layer,
+          "Placement declarations must replace only the declared span, position, offsets, wrapping, z_index, "
+          "align_self and composition");
     kumihimo::ResolvedStyle unknown;
     unknown.composition = static_cast<kumihimo::Composition>(7);
     check(has(kumihimo::validate(unknown, "/s"), "unknown_value", "/s/composition"),
@@ -497,10 +498,12 @@ void test_placement_declarations() {
     invalid.position = static_cast<kumihimo::Position>(5);
     invalid.bottom = std::optional<float>{std::nanf("")};
     invalid.flex_wrap = static_cast<kumihimo::FlexWrap>(4);
+    invalid.align_self = static_cast<kumihimo::AlignSelf>(5);
     const auto declared = kumihimo::validate(invalid, "/x");
     check(has(declared, "out_of_range", "/x/grid_column_span") && has(declared, "out_of_range", "/x/grid_row_span") &&
               has(declared, "unknown_value", "/x/position") && has(declared, "invalid_number", "/x/bottom") &&
-              has(declared, "unknown_value", "/x/flex_wrap") && declared.size() == 5,
+              has(declared, "unknown_value", "/x/flex_wrap") && has(declared, "unknown_value", "/x/align_self") &&
+              declared.size() == 6,
           "Placement declarations must validate once per declared value");
 }
 

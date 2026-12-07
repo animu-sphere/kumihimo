@@ -52,6 +52,7 @@ template<class Target> void copy_declared(const StyleDeclarations& d, Target& s)
     set(d.flex_wrap, s.flex_wrap);
     set(d.justify, s.justify);
     set(d.align, s.align);
+    set(d.align_self, s.align_self);
     set(d.stack_horizontal, s.stack_horizontal);
     set(d.stack_vertical, s.stack_vertical);
     set(d.grid_columns, s.grid_columns);

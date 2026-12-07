@@ -405,6 +405,8 @@ void modifiers() {
     const auto text = Text("Plain");
     (void)text.id("changed").font_size(20);
     check(!lower(text).document.root.id && !lower(text).styles[0].text.size, "A modifier must not change its element");
+    check(lower(text.align_self(AlignSelf::end)).styles[0].align_self == AlignSelf::end,
+          "align_self must declare the child's own cross alignment");
     // Parts of a composition that cannot be composed again report modifier_unsupported.
     const auto parts = ComboBox("Pick", "a", {{"a", "A", "pick"}}, "toggle", {.node = {.id = "picker"}});
     const auto unsupported = ui.lower(Column({parts.field.id("other"), parts.list}), toggles);
@@ -419,10 +421,11 @@ void separators() {
         Column({Text("Above", {.id = "above"}), HorizontalSeparator({.id = "rule", .source = origin}),
                 Row({Button("Left", "toggle", {.node = {.id = "left"}}), VerticalSeparator({.id = "bar"}),
                      Button("Right", "toggle", {.node = {.id = "right"}})},
-                    {.id = "tools", .style = {.gap = 4.f}}),
+                    {.id = "tools", .style = {.align = Align::center, .gap = 4.f}}),
                 HorizontalSeparator(
-                    {.id = "thick", .style = {.height = Dimension::points(3), .background = Color{1, 0, 0, 1}}})},
-               {.style = {.width = Dimension::points(200), .gap = 8.f}});
+                    {.id = "thick", .style = {.height = Dimension::points(3), .background = Color{1, 0, 0, 1}}}),
+                HorizontalSeparator({.id = "short", .style = {.align_self = AlignSelf::start}})},
+               {.style = {.align = Align::center, .width = Dimension::points(200), .gap = 8.f}});
     const auto lowered = take(ui.lower(form, actions));
     const auto& rule = lowered.document.root.children[1];
     check(rule.kind == NodeKind::box && rule.children.empty() && rule.events.empty() &&
@@ -434,8 +437,10 @@ void separators() {
     check(lowered.styles[2].height == Dimension::points(1) && !lowered.styles[2].width &&
               lowered.styles[2].shrink == 0.f && lowered.styles[2].background &&
               lowered.styles[6].width == Dimension::points(1) && !lowered.styles[6].height &&
-              lowered.styles[9].height == Dimension::points(3) && lowered.styles[9].background == Color{1, 0, 0, 1},
-          "Separators must default their thickness, shrink and color unless the caller sets them");
+              lowered.styles[9].height == Dimension::points(3) && lowered.styles[9].background == Color{1, 0, 0, 1} &&
+              lowered.styles[2].align_self == AlignSelf::stretch &&
+              lowered.styles[6].align_self == AlignSelf::stretch && lowered.styles[10].align_self == AlignSelf::start,
+          "Separators must default their thickness, shrink, color and stretch unless the caller sets them");
 
     const auto tree = take(UiTree::create(lowered.document, actions));
     const StyleSheet sheet;
@@ -450,8 +455,8 @@ void separators() {
     check(box("rule").size == Size{200, 1} && box("thick").size == Size{200, 3} && box("bar").size.width == 1 &&
               box("bar").size.height == box("tools").size.height &&
               box("bar").origin.x == box("left").origin.x + box("left").size.width + 4 &&
-              box("right").origin.x == box("bar").origin.x + 1 + 4,
-          "A Separator must keep its thickness and span its parent's cross axis");
+              box("right").origin.x == box("bar").origin.x + 1 + 4 && box("short").size == Size{0, 1},
+          "A Separator must keep its thickness and span its parent's cross axis whatever the parent's align");
     const HitTestInput hit{tree.get(), styles, &layout};
     check(take(hit_test(hit, {box("rule").origin.x + 1, box("rule").origin.y})).target == tree->root() &&
               take(hit_test(hit, {box("bar").origin.x, box("bar").origin.y + 1})).target == tree->find("tools"),
