@@ -115,7 +115,7 @@ Join the [C++ authoring API](../proposals/cpp-authoring.md), [`.kumihimo` source
 | `.kumihimo` base contract | The first app's [base syntax](../proposals/kumihimo-language.md#base-syntax), types, diagnostics and formatter; typed state, command and prop interop with C++ | Grammar, types, diagnostics and C++ parity of the first app are written down; formatting is idempotent |
 | Imports and keyed UI | [Imports](../proposals/kumihimo-language.md#imports-and-name-resolution), `key` and records in [repetition](../proposals/kumihimo-language.md#conditionals-repetition-and-identity), named slots and command props on the reactive composition | A multi-file reuse example means the same in C++ and `.kumihimo`; reorder and identity have owner tests |
 | Live loading | Explicit reload of the first app's and Settings' views, then file watching and HMR adapters, dependency graph, revisions | Accepted and rejected edits keep focus and scroll; saving keeps state; a mistake shows diagnostics and recovers |
-| Slang, style and animation | [Shape, fill and animation facade](../proposals/cpp-authoring.md#proposed-shape-slang-and-animation-facade), shader parameter type checks (the editing UI is the [ShaderParameterEditor](#graphics-and-tool-widgets)), named styles and typed theme tokens on the shared cascade, time-driven animation on the host clock, shader reload, resource retirement | GPU paint continues; incompatible shaders are rejected safely and keep the last good paint; switching a standard fill to a Slang fill keeps the shape |
+| Slang, style and animation | [Shape, fill and animation facade](../proposals/cpp-authoring.md#proposed-shape-slang-and-animation-facade), shader parameter type checks (the editing UI is the [ShaderParameterEditor](#graphics-and-tool-widgets)), named styles and typed theme tokens on the shared cascade, time-driven animation on the host clock, shader reload in the authoring loop (renderer-side replacement is a [Look candidate](#slang-and-gpu-resources)), resource retirement | GPU paint continues; incompatible shaders are rejected safely and keep the last good paint; switching a standard fill to a Slang fill keeps the shape |
 | Editing and reproduction | Replay of reloads, Path-finder connection, structured editing | Accepted changes reproduce; conflicting edits are rejected |
 | Extensions | Ahead-of-time compilation, language server, typed code generation, incremental update | Real use shows the need and the measured gain |
 
@@ -209,13 +209,60 @@ See [text](../architecture/text.md), [localization](#later--localization-and-int
 
 ## Unscheduled — Look and visual rendering
 
-Improve ordinary screens and enable distinctive GPU visuals through the [Look proposal](../proposals/look.md), whose [slices](../proposals/look.md#candidate-implementation-slices) list the remaining shapes, paints, effects and composition. Candidates outside those slices:
+Improve ordinary UI quality and enable distinctive GPU-native visuals through the [Look proposal](../proposals/look.md), which owns the design rules for choosing and defining these candidates. Select independent, consumer-visible slices; the groups below are neither release gates nor a fixed implementation sequence. CPU performance, Web rendering and typography stay in their own sections.
 
+### Shape and vector graphics
+
+- Shape clipping: clip descendant content to rounded, analytic, vector or custom SDF geometry, beyond today's rectangular padding-box clips, including transformed clips where supported.
+- Analytic shape expansion: arcs, rings, polygons, stars, squircles and [ellipse](../architecture/rendering.md#implemented-analytic-fills) strokes and local glow as a consumer needs them.
+- Advanced strokes: round dash caps and custom joins for [outlines](../architecture/rendering.md#implemented-outlines-and-dashed-strokes), outlines along arbitrary paths, dashed [vector paths](../architecture/rendering.md#implemented-vector-paths) and variable-width strokes where useful.
+- Shape boolean operations: union, intersection, subtraction, XOR and smooth SDF composition with declared distance semantics.
+- Shape morphing: interpolate compatible geometry or explicit SDF parameters, with defined interruption and bounds behavior.
+- Shape-aware hit testing: opt-in CPU geometry for input; never implicitly execute a GPU shader for hit testing.
+- Advanced antialiasing: derivative-based distance coverage and improved thin or transformed edges, validated against reference coverage with declared tolerances.
+
+### Paint, images and color
+
+- Conic and mesh gradients: extend the [linear](../architecture/rendering.md#implemented-linear-gradients) and [radial](../architecture/rendering.md#implemented-radial-gradients) gradients with defined interpolation and degenerate cases.
+- Multi-layer fills: compose several paints on one shape with explicit order, opacity and blending.
+- Advanced texture sampling: mipmaps, integer texel access and explicit supported sampler controls for [texture-enabled fills](../architecture/rendering.md#implemented-texture-enabled-procedural-fills).
+- Nine-slice images: keep corners and define edge and center scaling.
+- Color interpolation and management: opt-in OKLab/OKLCH interpolation, then explicit working and output color spaces and wide-gamut assets where needed.
+- HDR output: extended-range rendering, tone mapping and host/display negotiation without changing existing SDR semantics.
+- Per-parameter theme tokens for procedural materials.
+
+### Effects and composition
+
+Starting from [offscreen layers](../architecture/rendering.md#implemented-offscreen-layers) and [backdrop blur](../architecture/rendering.md#implemented-backdrop-blur):
+
+- Alpha and luminance masks: mask a subtree with images, shapes or procedural output under explicit coverage semantics.
+- Blend modes: bounded source/destination composition beyond source-over, with explicit isolation and alpha rules.
+- Foreground filters: blur, color matrix, saturation and related operations on a rendered subtree.
+- Blurred shadows: convolution-based shadows of actual coverage, with spread and multiple shadows, distinct from the existing [distance-based shadows](../architecture/rendering.md#implemented-box-shadows) and glow.
+- Effect chains: ordered composition of bounded effects, with pass fusion where equivalent.
+- Custom Slang layer effects: sample rendered subtree content through a declared shader profile with explicit output bounds.
+- Backdrop distortion: bounded sampling of prior content for refraction and displacement effects.
+- Layer bounds and budgets: author-controlled bounds where necessary, bounded intermediate surfaces and observable resource exhaustion.
+- Retained layer caching: reuse rendered content only when measured workloads justify it and invalidation is correct.
+
+### Slang and GPU resources
+
+- Runtime shape/fill composition without a prebuilt [pair artifact](../architecture/rendering.md#implemented-shaped-fills) for every combination; cache by module revision, specialization, target and ABI.
+- [Custom shape](../architecture/rendering.md#implemented-custom-shapes) texture inputs under a separately validated profile.
+- Reusable Slang modules and material instances with independent parameter values and shared compatible compiled artifacts.
+- Multi-pass shader profiles with explicit inputs, outputs, dependencies and bounded intermediate resources.
+- Compute integration: host-scheduled, bounded GPU tasks producing resources consumed by drawing, without moving UI state evaluation into shaders.
+- GPU particle effects: a concrete consumer of bounded compute and rendering, not a general simulation engine.
+- Temporal effects: explicitly managed history resources, reset behavior, frame scheduling and replay semantics.
 - Verify that a [shader parameter manifest](../architecture/rendering.md#implemented-shader-parameter-reflection) belongs to its compiled artifact.
-- [Shader hot reload](../architecture/rendering.md#implemented-shader-hot-reload) beyond the Win32 menu host: replacing a shader while earlier frames are in flight instead of idling the device, a reusable host helper and other hosts.
-- A representative screen that grows with the features rather than a demo or snapshot catalog per effect.
+- Extend [shader hot reload](../architecture/rendering.md#implemented-shader-hot-reload) beyond the Win32 menu host: reusable host integration, asynchronous compilation where supported and completion-safe replacement without idling the device.
 
-This is a suggested progression, not fixed ordering or permanent shader/API limits. Promote useful slices without requiring the whole direction or expanding the v0.7.0 completion gate. Contracts: [rendering](../architecture/rendering.md), [animation](../proposals/animation.md); checks: [Look verification](../guides/testing.md#look-and-effect-verification).
+### Consumer and verification follow-ups
+
+- Grow one representative screen with ordinary controls, a styled card and an interactive effect preview, rather than a demo or snapshot catalog per effect; exercise resize, parameter editing, host time and explicit CPU/backend fallbacks. Include an Inspector or other CPU-hosted consumer of procedural fills where useful.
+- Evaluate bounded Lottie shape/keyframe playback only for a concrete consumer; do not require full format compatibility. Text decorations belong to [typography](#later--typography-expansion).
+
+Contracts: [rendering](../architecture/rendering.md), [animation](../proposals/animation.md). Checks: [Look verification](../guides/testing.md#look-and-effect-verification). Select and deliver useful slices independently. No candidate commits to a version, date or full graphics subsystem rewrite.
 
 ## Later — Analytic primitives and CPU compatibility performance
 
@@ -231,7 +278,7 @@ Shared analytic coverage follows the [Look direction](#unscheduled--look-and-vis
 
 ## Unscheduled extensions
 
-Collaboration/presence, [animation](../proposals/animation.md) for scroll offsets, rotation and skew, additional language bindings, other authoring frontends lowering to the [common IR](../proposals/kumihimo-language.md#shared-pipeline), richer paint composition, further [SVG](../architecture/rendering.md#implemented-vector-paths) features (dashes, gradients, `use`, clip paths) and broader editor transports remain consumer-driven candidates.
+Collaboration/presence, [animation](../proposals/animation.md) for scroll offsets, rotation and skew, additional language bindings, other authoring frontends lowering to the [common IR](../proposals/kumihimo-language.md#shared-pipeline), further [SVG](../architecture/rendering.md#implemented-vector-paths) features (gradients, `use`, clip paths) and broader editor transports remain consumer-driven candidates.
 
 ## Explicitly deferred
 
