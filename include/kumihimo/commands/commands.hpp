@@ -63,6 +63,7 @@ struct CommandInfo {
 namespace detail {
 struct CommandRegistryData;
 struct CommandSnapshotData;
+struct TrustedDocument;
 }
 
 // Immutable owned descriptors/mappings. Copies share a revision, with no callbacks or global registry.
@@ -136,6 +137,7 @@ private:
     std::shared_ptr<const detail::CommandSnapshotData> data_;
     Result<CommandArguments> normalize_results(std::string_view, const CommandArguments&) const;
     friend class CommandExecutor;
+    friend struct detail::TrustedDocument;
 };
 
 } // namespace kumihimo

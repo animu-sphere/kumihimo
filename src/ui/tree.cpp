@@ -1,4 +1,5 @@
 #include <kumihimo/ui/tree.hpp>
+#include "../detail/trusted_document.hpp"
 #include <atomic>
 #include <stdexcept>
 #include <utility>
@@ -35,6 +36,10 @@ Result<std::unique_ptr<UiTree>> UiTree::create(const UiDocument& document, const
     auto diagnostics = validate(document, context);
     if (!diagnostics.empty()) return {std::nullopt, std::move(diagnostics)};
     return {std::unique_ptr<UiTree>(new UiTree(document)), {}};
+}
+
+std::unique_ptr<UiTree> detail::TrustedDocument::tree(UiDocument document) {
+    return std::unique_ptr<UiTree>(new UiTree(std::move(document)));
 }
 
 const UiNode* UiTree::get(NodeHandle handle) const noexcept {

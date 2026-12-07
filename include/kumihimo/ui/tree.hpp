@@ -5,6 +5,9 @@
 #include <string_view>
 
 namespace kumihimo {
+namespace detail {
+struct TrustedDocument;
+}
 
 struct NodeHandle {
     std::uint64_t tree = 0;
@@ -36,6 +39,7 @@ private:
     std::vector<const UiNode*> nodes_;
     std::vector<std::vector<std::uint32_t>> children_;
     std::map<std::string, std::uint32_t, std::less<>> ids_;
+    friend struct detail::TrustedDocument;
 };
 
 } // namespace kumihimo

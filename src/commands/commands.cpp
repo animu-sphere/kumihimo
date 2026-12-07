@@ -1,6 +1,7 @@
 #include <kumihimo/commands/commands.hpp>
 #include <kumihimo/ui/property_metadata.hpp>
 #include "../detail/checks.hpp"
+#include "../detail/trusted_document.hpp"
 #include "../ui/json_detail.hpp"
 #include <algorithm>
 #include <atomic>
@@ -288,6 +289,11 @@ Result<UiDocument> CommandSnapshot::apply_eligibility(const UiDocument& authored
     auto errors = validate(authored, context);
     if (!errors.empty()) return {std::nullopt, std::move(errors)};
     auto document = authored;
+    detail::TrustedDocument::apply_eligibility(*this, document);
+    return {std::move(document), {}};
+}
+void detail::TrustedDocument::apply_eligibility(const CommandSnapshot& snapshot, UiDocument& document) {
+    const auto& data = *snapshot.data_;
     const auto lower = [&](auto&& self, UiNode& node) -> void {
         for (const auto& [event, action] : node.events) {
             if (event != "activate" && event != "expand" && event != "collapse") continue;
@@ -295,16 +301,15 @@ Result<UiDocument> CommandSnapshot::apply_eligibility(const UiDocument& authored
                 const auto* expanded = effective_property(node, property_names::expanded);
                 if (!expanded || (event == "expand") == std::get<bool>(*expanded)) continue;
             }
-            const auto binding = data_->registry->bindings.find(action);
-            if (binding != data_->registry->bindings.end()) {
-                const auto info = lookup(binding->second);
+            const auto binding = data.registry->bindings.find(action);
+            if (binding != data.registry->bindings.end()) {
+                const auto info = snapshot.lookup(binding->second);
                 if (!info || !info.value->state.enabled) node.properties["disabled"] = true;
             }
         }
         for (auto& child : node.children) self(self, child);
     };
     lower(lower, document.root);
-    return {std::move(document), {}};
 }
 Result<CommandInvocation> CommandSnapshot::resolve(const CommandRequest& request) const {
     std::vector<Diagnostic> errors;

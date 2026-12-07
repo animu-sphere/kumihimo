@@ -4,6 +4,7 @@
 #include <kumihimo/ui/tree.hpp>
 #include "../detail/layout_inputs.hpp"
 #include "../detail/layout_snapshot.hpp"
+#include "../detail/trusted_document.hpp"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -564,11 +565,12 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
         return Result<R>{std::nullopt,
                          locate(authored.value->document, authored.value->sources, std::move(result.diagnostics))};
     };
-    auto document = commands.value->apply_eligibility(authored.value->document, actions);
-    if (!document) return reject(document);
-    auto tree = UiTree::create(*document.value, actions);
-    if (!tree) return reject(tree);
-    auto styles = resolve_styles({tree.value->get(), sheet_, {}, authored.value->styles, theme_});
+    // Lowering validated the document against these actions, and eligibility only disables controls, so the tree
+    // takes one copy of it without validating it again.
+    auto eligible = authored.value->document;
+    kumihimo::detail::TrustedDocument::apply_eligibility(*commands.value, eligible);
+    auto tree = kumihimo::detail::TrustedDocument::tree(std::move(eligible));
+    auto styles = resolve_styles({tree.get(), sheet_, {}, authored.value->styles, theme_});
     if (!styles) return reject(styles);
     const bool added = grown.has_value();
     auto view = std::make_unique<View>(View{.commands = std::move(*commands.value),
@@ -576,7 +578,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
                                             .rebound = std::move(rebound),
                                             .registry = std::move(grown),
                                             .actions = added ? std::move(actions) : ValidationContext{},
-                                            .tree = std::move(*tree.value),
+                                            .tree = std::move(tree),
                                             .instance = std::move(authored.value->styles),
                                             .styles = std::move(*styles.value),
                                             .viewport = viewport});
