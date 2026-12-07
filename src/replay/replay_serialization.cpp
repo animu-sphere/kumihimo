@@ -155,7 +155,16 @@ Color color(const JsonValue& value, const std::string& path) {
     return {real(o.at("r"), path + "/r"), real(o.at("g"), path + "/g"), real(o.at("b"), path + "/b"),
             real(o.at("a"), path + "/a")};
 }
+// A number of points, "auto", or a percentage written "<number>%".
 Dimension dimension(const JsonValue& value, const std::string& path) {
+    if (const auto* text = std::get_if<std::string>(&value.value); text && text->ends_with('%')) {
+        float share = 0;
+        const auto end = text->data() + text->size() - 1;
+        const auto parsed = std::from_chars(text->data(), end, share);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(share))
+            fail("unknown_value", path, "Expected a number, \"auto\" or a percentage such as \"50%\".");
+        return Dimension::percent(share);
+    }
     if (keyword(value, path, "auto")) return {};
     return Dimension::points(real(value, path));
 }
@@ -832,6 +841,11 @@ template<class E, std::size_t N> JsonValue name(E value, const std::array<std::s
     return text(names[static_cast<std::size_t>(value)]);
 }
 JsonValue dimension_json(const Dimension& d) {
+    if (d.kind == Dimension::Kind::percent) {
+        char buffer[32];
+        const auto written = std::to_chars(buffer, buffer + sizeof(buffer), d.value);
+        return text(std::string(buffer, written.ptr) + "%");
+    }
     return d.kind == Dimension::Kind::automatic ? text("auto") : real_json(d.value);
 }
 JsonValue maximum_json(float value) { return std::isinf(value) ? text("none") : real_json(value); }

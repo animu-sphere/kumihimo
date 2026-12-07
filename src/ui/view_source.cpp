@@ -46,6 +46,7 @@ struct Lexeme {
     Token token = Token::end;
     std::string text; // A name or a string's decoded bytes.
     float number = 0;
+    bool percent = false; // A number written with `%`.
     Color color;
     SourceSpan span;
 };
@@ -66,6 +67,7 @@ struct Written {
     std::string text;                 // The first string, the name or the bound state's name.
     std::vector<std::string> strings; // Every string of a string value, such as `classes: "a" "b"`.
     std::vector<float> numbers;
+    bool percent = false; // One number written with `%`, such as `width: 50%`.
     Color color;
     std::shared_ptr<const Expr> expression;
     SourceSpan span;
@@ -384,13 +386,19 @@ private:
             case Token::number: {
                 Expr first{Expr::Op::number, {}, current_.number, {}, current_.span};
                 written.form = Written::Form::numbers;
+                written.percent = current_.percent;
                 while (current_.token == Token::number) {
+                    if (current_.percent && !written.numbers.empty())
+                        fail(current_.span, "Write a percentage as the property's only value.");
                     written.numbers.push_back(current_.number);
                     written.span.end = current_.span.end;
                     advance();
                 }
+                if (written.percent && written.numbers.size() > 1)
+                    fail(written.span, "Write a percentage as the property's only value.");
                 if (!operation()) return written;
                 if (written.numbers.size() > 1) fail(current_.span, "Compare one number at a time.");
+                if (written.percent) fail(written.span, "Compare plain numbers, not percentages.");
                 return expressed(std::move(first));
             }
             case Token::name:
@@ -515,6 +523,8 @@ private:
         const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
         if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || !std::isfinite(value))
             fail({begin, at_}, "Write a finite decimal number.");
+        current_.percent = at_ < source_.size() && source_[at_] == '%';
+        if (current_.percent) ++at_;
         current_.token = Token::number;
         current_.number = value;
         current_.span.end = at_;
@@ -795,12 +805,24 @@ struct detail::ViewLoader {
     }
     std::optional<float> number(const Property& property) {
         const auto& written = property.value;
+        if (written.percent) {
+            report("view_value", written.span, "Only `width` and `height` take a percentage.");
+            return std::nullopt;
+        }
         if (written.form == Written::Form::numbers && written.numbers.size() == 1) return written.numbers.front();
         if (written.form == Written::Form::name || written.form == Written::Form::expression) {
             if (const auto value = typed<double>(property, "a number")) return static_cast<float>(*value);
             return std::nullopt;
         }
         report("view_value", written.span, "Give `" + property.name + "` one number.");
+        return std::nullopt;
+    }
+    // Points, or a share of the parent's content box written `50%`.
+    std::optional<Dimension> size(const Property& property) {
+        const auto& written = property.value;
+        if (written.form == Written::Form::numbers && written.numbers.size() == 1 && written.percent)
+            return Dimension::percent(written.numbers.front());
+        if (const auto value = number(property)) return Dimension::points(*value);
         return std::nullopt;
     }
     std::optional<int> whole(const Property& property) {
@@ -841,7 +863,8 @@ struct detail::ViewLoader {
                 report("view_value", property.value.span, "Give `classes` one or more strings.");
         } else if (name == "padding") {
             const auto& n = property.value.numbers;
-            if (property.value.form != Written::Form::numbers || (n.size() != 1 && n.size() != 2 && n.size() != 4))
+            if (property.value.form != Written::Form::numbers || property.value.percent ||
+                (n.size() != 1 && n.size() != 2 && n.size() != 4))
                 report("view_value", property.value.span,
                        "Give `padding` one number, vertical and horizontal, or top, right, bottom and left.");
             else
@@ -851,9 +874,9 @@ struct detail::ViewLoader {
         } else if (name == "gap") {
             if (const auto value = number(property)) style.gap = *value;
         } else if (name == "width") {
-            if (const auto value = number(property)) style.width = Dimension::points(*value);
+            if (const auto value = size(property)) style.width = *value;
         } else if (name == "height") {
-            if (const auto value = number(property)) style.height = Dimension::points(*value);
+            if (const auto value = size(property)) style.height = *value;
         } else if (name == "grow") {
             if (const auto value = number(property)) style.grow = *value;
         } else if (name == "align") {

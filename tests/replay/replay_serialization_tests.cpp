@@ -302,6 +302,7 @@ void wrap_styles_round_trip() {
     row.gap = 4;
     row.align_self = kumihimo::AlignSelf::center;
     row.align = kumihimo::Align::baseline;
+    row.width = kumihimo::Dimension::percent(62.5f);
     source.steps.push_back(kumihimo::ReplayReload{source.document, source.styles});
     source.steps.push_back(kumihimo::ReplayResize{{60, 100}});
     source.steps.push_back(kumihimo::InputEvent{1us, kumihimo::FocusNext{}});
@@ -321,6 +322,10 @@ void wrap_styles_round_trip() {
     const auto cell = kumihimo::load_replay(changed(json, "\"flex_wrap\":\"wrap\"", "\"stack_vertical\":\"baseline\""));
     check(!cell && has(cell.diagnostics, "unknown_value", "/steps/0/styles/0/stack_vertical"),
           "Stack and Grid child alignment must reject an encoded baseline");
+    check(json.find("\"width\":\"62.5%\"") != std::string::npos, "A percentage must encode as \"<number>%\"");
+    const auto unsized = kumihimo::load_replay(changed(json, "\"width\":\"62.5%\"", "\"width\":\"half%\""));
+    check(!unsized && has(unsized.diagnostics, "unknown_value", "/steps/0/styles/0/width"),
+          "A malformed percentage must report its field");
     source.version = kumihimo::replay_host_version;
     check(load(save(source)) == source, "Flex wrapping must round-trip under host-state replay v2");
     const auto legacy = save(recording());

@@ -86,7 +86,6 @@ Extend the existing Flex, Grid, Stack, absolute, anchored and scrolling [layout]
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| Percentage sizing | Sizes relative to a definite parent content box, beyond today's `automatic` and `points` units, with a defined rule for indefinite parents; `fill` stays flex distribution, not 100 % | Definite and indefinite parents give documented results without unbounded iteration; C++ and `.kumihimo` agree |
 | Intrinsic sizing | Min-content, max-content and fit-content measurement under the existing min/max limits | Wrapped text and nested Flex/Grid contents size consistently with full-tree measurement |
 | Aspect ratio | Derive one axis from the other, with precedence against explicit sizes and min/max limits | Conflicting constraints resolve by a documented order and an unkept ratio is diagnosable |
 | Flex wrapping | Column and reverse wrapping beyond [row wrapping](../architecture/layout.md#implemented-flex-wrapping); align-content for line packing | Multi-line distribution matches documented examples on both axes |

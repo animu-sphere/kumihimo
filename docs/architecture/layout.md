@@ -61,6 +61,16 @@ The [baseline checks](../../tests/layout/baseline_tests.cpp) cover mixed text si
 
 The [align_self checks](../../tests/layout/align_self_tests.cpp) cover row and column overrides in both directions, margins, limits, safe overflow, column measurement, wrapped lines with shared cross space, ignored parents, CPU pixels and hits, and rejection. [Separators](ui-model.md#implemented-c-form-authoring) declare `align_self: stretch`, so the [Inspector's](../guides/inspector-hierarchy.md#item-tools) centered toolbar keeps full-height dividers.
 
+## Implemented percentage sizing
+
+`Dimension::percent(n)` sizes a border box's `width` or `height` at `n` hundredths of its reference on the same axis. `n` is finite and nonnegative and may exceed 100. `fill` stays [flex distribution](#implemented-prototype-algorithm), not 100 %.
+
+- **Reference.** A flow child of a Flex or Stack parent refers to the parent's content box, a [Grid](#implemented-grid-placement) child to its own cell area, an [absolute](#implemented-absolute-positioning) child to the parent's padding box, the root to the viewport, and a root layer to the [popup boundary](#implemented-anchored-popups).
+- **Definite and indefinite.** While a parent is measured for its own intrinsic size, its content box is definite on an axis only where the parent's own size there is fixed, assigned or itself a resolved percentage; a percentage on an indefinite axis counts as `automatic`, so it contributes its content. Grid tracks are always sized with percentages indefinite. When the parent is placed, its content box (or cell area or padding box) is definite and the percentage resolves against it. A parent sized by its content is therefore never resized by a percentage child, and no size is iterated: a child can overflow such a parent, for example at `height: 50%` beside taller siblings.
+- **Resolved size.** A resolved percentage behaves as a fixed size of that many points: it is clamped to its min/max and border/padding floor, is a Flex basis that grow and shrink still change, does not stretch, and measures text and descendants at the resolved width.
+
+The [percentage checks](../../tests/layout/percent_tests.cpp) cover definite Flex, root, Grid, Stack and absolute references, limits, shrinking, overflow, measurement at a resolved width, indefinite parents and rejection. A [ProgressBar](../guides/progress-bar.md) divides its track into percentage shares, as in the [Inspector's](../guides/inspector-hierarchy.md#check-items) item check.
+
 ## Implemented Stack placement
 
 `Display::stack` overlaps children within one parent **content box**. The public [`authoring::Stack`](../guides/stack.md) lowers to an ordinary Box with that display declaration. It does not relocate presentation ancestry, escape ancestor clipping or create a modal/focus scope; layers reorder with [`z_index`](#implemented-stacking-order).
@@ -180,11 +190,11 @@ A Box declaring paired `drag_preview_x`/`drag_preview_y` is a [drag preview](../
 
 ## Proposed rules to settle
 
-Settled by the resolved-style contract: the only units are `automatic` and logical `points`; non-finite and negative sizes, edges, and gaps are rejected; a minimum above its maximum is rejected rather than resolved by precedence; maximums may be unbounded. Sizing, flex distribution, spacing, overflow, scroll extents and limits, and display/visibility are settled by the prototype rules above; margins stay unrecorded because neither scrolling nor hit testing needs them. The prototype is flex-like, not browser flexbox conformance: row wrapping follows the [wrapping contract](#implemented-flex-wrapping), per-child and baseline alignment the [child alignment contract](#implemented-child-alignment), and there is no `align-content` choice, explicit flex basis or order property. Text line wrapping is defined separately by [text](text.md#implemented-boundary).
+Settled by the resolved-style contract: the only units are `automatic`, logical `points` and [percentages](#implemented-percentage-sizing) of a parent's size; non-finite and negative sizes, edges, and gaps are rejected; a minimum above its maximum is rejected rather than resolved by precedence; maximums may be unbounded. Sizing, flex distribution, spacing, overflow, scroll extents and limits, and display/visibility are settled by the prototype rules above; margins stay unrecorded because neither scrolling nor hit testing needs them. The prototype is flex-like, not browser flexbox conformance: row wrapping follows the [wrapping contract](#implemented-flex-wrapping), per-child and baseline alignment the [child alignment contract](#implemented-child-alignment), and there is no `align-content` choice, explicit flex basis or order property. Text line wrapping is defined separately by [text](text.md#implemented-boundary).
 
 - Decide whether grandchild overflow should extend a scroll extent, and whether a consumer needs scroll snapping or overscroll.
 
-These rules are implementation decisions to record with examples and algorithm tests. Percent sizing, advanced grid, and browser-specific formatting behavior are deferred until needed.
+These rules are implementation decisions to record with examples and algorithm tests. Percentage offsets and limits, advanced grid, and browser-specific formatting behavior are deferred until needed.
 
 Responsive application layout should consume an explicit logical viewport or containing-box size. Breakpoint/rule syntax and general constraint/flow solvers are later consumer-driven candidates, following flex, scrolling, absolute positioning, and explicit grid. They must remain backend-neutral and diagnose conflicting or unsatisfiable rules. Validate selected viewport/scale fixtures through [inspection tooling](inspection.md), without claiming browser layout compatibility.
 

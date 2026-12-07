@@ -3299,10 +3299,9 @@ Element ProgressBar(std::string label, std::optional<double> progress, ProgressB
     auto part = [&](const char* suffix, StyleDeclarations style = {}) {
         return Props{.id = prefix + suffix, .style = std::move(style), .source = props.node.source};
     };
-    // Zero-width shares grow in proportion to their weights, so they divide the track at any width.
+    // Each share takes its percentage of the track, so the shares divide the track at any width.
     auto share = [&](const char* suffix, double weight, StyleDeclarations style = {}) {
-        style.width = Dimension::points(0);
-        style.grow = static_cast<float>(weight);
+        style.width = Dimension::percent(static_cast<float>(weight * 100));
         return Column({}, part(suffix, std::move(style)));
     };
     std::vector<Element> header;

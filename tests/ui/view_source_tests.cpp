@@ -372,6 +372,30 @@ view Aligned {
           "Children must take the row's alignment unless they override it");
 }
 
+// A width or height written as a percentage presents what Dimension::percent presents.
+void percent_parity() {
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {320, 160}, .text = &text}), view({.viewport = {320, 160}, .text = &text});
+    take(cpp.mount(Column({Column({}).id("half").width(Dimension::percent(50)).height(Dimension::percent(25))})
+                       .id("frame")
+                       .width(200)
+                       .height(80)));
+    take(view.mount(take(load(R"view(
+view Sized {
+    Column {
+        id: frame
+        width: 200
+        height: 80
+        Column { id: half width: 50% height: 25% }
+    }
+}
+)view"))));
+    same(cpp, view, "A view's percentages must present what Dimension::percent presents");
+    const auto index = take(resolve_target(view.inspection(), AuthorIdTarget{"half"})).index;
+    check(view.inspection().elements[index].geometry->border_box.size == Size{100, 20},
+          "A view's percentage must resolve against its parent");
+}
+
 void diagnostics() {
     PlaceholderTextShaper text;
     Runtime app({.viewport = {320, 160}, .text = &text});
@@ -414,6 +438,8 @@ void diagnostics() {
     expect("view V { Text { text: \"a\" \"b\" } }", "view_value", "\"a\" \"b\"", "A text must be one string");
     expect("view V { Column { classes: control } }", "view_value", "control", "Classes must be strings");
     expect("view V { Row { align: middle } }", "view_value", "middle", "An unknown alignment must be rejected");
+    expect("view V { Column { gap: 50% } }", "view_value", "50%", "Only sizes must take a percentage");
+    expect("view V { Column { padding: 4 50% } }", "view_syntax", "50%", "A percentage must stand alone");
     expect("view V { Row { Column { align_self: \"end\" } } }", "view_value", "\"end\"",
            "An alignment must be a bare keyword");
     expect("view V { Option { key: a label: \"A\" } }", "view_kind", "Option { key: a label: \"A\" }",
@@ -666,6 +692,7 @@ int main() {
         first_app_parity();
         settings_form_parity();
         alignment_parity();
+        percent_parity();
         diagnostics();
         runtime_names();
         composition();
