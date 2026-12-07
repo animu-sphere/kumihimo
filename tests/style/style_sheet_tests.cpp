@@ -90,6 +90,19 @@ void test_selectors_and_order() {
     std::swap(swapped.rules[0], swapped.rules[1]);
     const auto reversed = resolve(*tree, swapped);
     check(reversed["a"].background == red && reversed["b"].background == red, "Rule order did not decide the tie");
+
+    // Rules of every selector kind interleave in rule order, however a node is matched against them.
+    const kumihimo::StyleSheet interleaved{{{S::of_type(kumihimo::NodeKind::box), background(red)},
+                                            {S::of_id("a"), background(blue)},
+                                            {S::of_class("wide"), background(green)},
+                                            {S::of_id("b"), background(blue)},
+                                            {S::of_type(kumihimo::NodeKind::box), background(red)},
+                                            {S::of_class("button"), background(green)},
+                                            {S::of_id("panel"), background(blue)}}};
+    const auto mixed = resolve(*tree, interleaved);
+    check(mixed["a"].background == green && mixed["b"].background == green && mixed["panel"].background == blue &&
+              mixed["root"].background == red && mixed["a-label"].background == kumihimo::Color{},
+          "Rules of different selector kinds did not apply in rule order");
 }
 
 void test_gradients() {
