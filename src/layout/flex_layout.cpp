@@ -252,6 +252,7 @@ private:
                                          total(styles_[child].margin, false);
                     height = row || stack ? std::max(height, extent) : height + extent;
                 }
+                if (row && !stack) height = std::max(height, baseline_group(style, children, widths).extent);
                 if (!row && !stack && !children.empty()) height += style.gap * static_cast<float>(children.size() - 1);
             }
             size.height = height + total(style.border, false) + total(style.padding, false);
@@ -264,21 +265,82 @@ private:
         return limits(styles_[index], horizontal).clamp(along(basis(index), horizontal));
     }
 
-    // A Flex child's cross-axis alignment: its own align_self, or the parent's align when automatic.
+    // A Flex child's cross-axis alignment: its own align_self, or the parent's align when automatic. Baselines
+    // line up along a row; a column starts its baseline children.
     Align cross_align(const ResolvedStyle& parent, std::uint32_t child) const {
+        auto align = parent.align;
         switch (styles_[child].align_self) {
             case AlignSelf::start:
-                return Align::start;
+                align = Align::start;
+                break;
             case AlignSelf::center:
-                return Align::center;
+                align = Align::center;
+                break;
             case AlignSelf::end:
-                return Align::end;
+                align = Align::end;
+                break;
             case AlignSelf::stretch:
-                return Align::stretch;
+                align = Align::stretch;
+                break;
+            case AlignSelf::baseline:
+                align = Align::baseline;
+                break;
             case AlignSelf::automatic:
                 break;
         }
-        return parent.align;
+        return align == Align::baseline && parent.direction == FlexDirection::column ? Align::start : align;
+    }
+
+    // The first baseline below the top of a box with this border-box size, or none when the box has no text to
+    // give one. A Text takes its first line's; another box takes its first flow child's, where a Flex row prefers
+    // its first baseline-aligned child in its first line, and a child without a baseline gives its bottom edge.
+    std::optional<float> first_baseline(std::uint32_t index, const Size& border) {
+        const auto& style = styles_[index];
+        const UiNode& node = *tree_.get(handle(index));
+        const auto content = inset(inset({{}, border}, style.border), style.padding);
+        if (node.kind == NodeKind::text) return content.origin.y + metrics(index, node, content.size.width).baseline;
+        const auto flow = displayed_children(index);
+        if (flow.empty()) return std::nullopt;
+        const auto boxes = style.display == Display::grid    ? grid_boxes(style, flow, content)
+                           : style.display == Display::stack ? stack_boxes(index, flow, content)
+                                                             : flex_boxes(style, flow, content);
+        std::size_t chosen = 0;
+        if (style.display == Display::flex && style.direction == FlexDirection::row) {
+            const auto first_line =
+                wraps(style) ? flex_lines(style, flow, content.size.width).front().size() : flow.size();
+            for (std::size_t i = 0; i < first_line; ++i)
+                if (cross_align(style, flow[i]) == Align::baseline) {
+                    chosen = i;
+                    break;
+                }
+        }
+        const auto& box = boxes[chosen];
+        return box.origin.y + first_baseline(flow[chosen], box.size).value_or(box.size.height);
+    }
+
+    // The baseline-aligned children of one row line share the largest ascent, the distance from a child's top
+    // margin edge to its baseline; `extent` is the cross size they need together. Ascents are per child, zero for
+    // the others.
+    struct BaselineGroup {
+        std::vector<float> ascents;
+        float ascent = 0;
+        float extent = 0;
+    };
+    BaselineGroup baseline_group(const ResolvedStyle& style, const std::vector<std::uint32_t>& children,
+                                 std::span<const float> widths) {
+        BaselineGroup group{std::vector<float>(children.size())};
+        float descent = 0;
+        for (std::size_t i = 0; i < children.size(); ++i) {
+            if (cross_align(style, children[i]) != Align::baseline) continue;
+            const auto& child = styles_[children[i]];
+            const float cross = limits(child, false).clamp(basis(children[i], widths[i]).height);
+            const float ascent = child.margin.top + first_baseline(children[i], {widths[i], cross}).value_or(cross);
+            group.ascents[i] = ascent;
+            group.ascent = std::max(group.ascent, ascent);
+            descent = std::max(descent, cross + total(child.margin, false) - ascent);
+        }
+        group.extent = group.ascent + descent;
+        return group;
     }
 
     float aligned_width(Align align, std::uint32_t child, float available) {
@@ -325,7 +387,7 @@ private:
                 height = std::max(height, limits(child, false).clamp(basis(line[i], widths[i]).height) +
                                               total(child.margin, false));
             }
-            heights.push_back(height);
+            heights.push_back(std::max(height, baseline_group(style, line, widths).extent));
         }
         return heights;
     }
@@ -452,16 +514,19 @@ private:
         return sizes;
     }
 
-    Size measure(std::uint32_t index, const UiNode& node, std::optional<float> width = std::nullopt) {
+    TextMetrics metrics(std::uint32_t index, const UiNode& node, std::optional<float> width = std::nullopt) {
         const auto found = node.properties.find(property_names::text);
         const auto* text = found == node.properties.end() ? nullptr : std::get_if<std::string>(&found->second);
-        auto metrics = text_.measure(text ? *text : std::string(), styles_[index].text, {width});
-        if (metrics) return metrics.value->size;
-        for (auto& diagnostic : metrics.diagnostics) {
+        auto measured = text_.measure(text ? *text : std::string(), styles_[index].text, {width});
+        if (measured) return *measured.value;
+        for (auto& diagnostic : measured.diagnostics) {
             diagnostic.path = node_path(index) + diagnostic.path;
             errors_.push_back(std::move(diagnostic));
         }
         return {};
+    }
+    Size measure(std::uint32_t index, const UiNode& node, std::optional<float> width = std::nullopt) {
+        return metrics(index, node, width).size;
     }
 
     void place(std::uint32_t index, std::uint32_t parent, const Rect& border_box) {
@@ -629,6 +694,7 @@ private:
 
         std::vector<Rect> boxes(children.size());
         const float cross_space = along(content.size, !row);
+        const auto group = row ? baseline_group(style, children, sizes) : BaselineGroup{};
         for (std::size_t i = 0; i < children.size(); ++i) {
             const auto& child = styles_[children[i]];
             const auto align = cross_align(style, children[i]);
@@ -648,6 +714,8 @@ private:
                 offset = free / 2;
             else if (align == Align::end)
                 offset = free;
+            else if (align == Align::baseline)
+                offset = group.ascent - group.ascents[i];
             along(boxes[i].origin, !row) = along(content.origin, !row) + leading(child.margin, !row) + offset;
             along(boxes[i].size, !row) = cross;
         }

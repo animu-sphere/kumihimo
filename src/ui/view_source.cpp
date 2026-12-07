@@ -10,13 +10,17 @@ namespace {
 
 constexpr std::size_t max_view_bytes = 1u << 20;
 // The bare keywords `align` and `align_self` take.
-constexpr std::array<std::pair<std::string_view, Align>, 4> align_words{
-    {{"start", Align::start}, {"center", Align::center}, {"end", Align::end}, {"stretch", Align::stretch}}};
-constexpr std::array<std::pair<std::string_view, AlignSelf>, 5> align_self_words{{{"auto", AlignSelf::automatic},
+constexpr std::array<std::pair<std::string_view, Align>, 5> align_words{{{"start", Align::start},
+                                                                         {"center", Align::center},
+                                                                         {"end", Align::end},
+                                                                         {"stretch", Align::stretch},
+                                                                         {"baseline", Align::baseline}}};
+constexpr std::array<std::pair<std::string_view, AlignSelf>, 6> align_self_words{{{"auto", AlignSelf::automatic},
                                                                                   {"start", AlignSelf::start},
                                                                                   {"center", AlignSelf::center},
                                                                                   {"end", AlignSelf::end},
-                                                                                  {"stretch", AlignSelf::stretch}}};
+                                                                                  {"stretch", AlignSelf::stretch},
+                                                                                  {"baseline", AlignSelf::baseline}}};
 
 enum class Token {
     name,

@@ -94,8 +94,10 @@ constexpr std::array<std::string_view, 3> track_names{"auto", "points", "fractio
 constexpr std::array<std::string_view, 2> direction_names{"column", "row"};
 constexpr std::array<std::string_view, 2> wrap_names{"no_wrap", "wrap"};
 constexpr std::array<std::string_view, 4> justify_names{"start", "center", "end", "space_between"};
-constexpr std::array<std::string_view, 4> align_names{"start", "center", "end", "stretch"};
-constexpr std::array<std::string_view, 5> align_self_names{"auto", "start", "center", "end", "stretch"};
+constexpr std::array<std::string_view, 5> align_names{"start", "center", "end", "stretch", "baseline"};
+// Stack and Grid child placement takes no baseline.
+constexpr std::array<std::string_view, 4> cell_align_names{"start", "center", "end", "stretch"};
+constexpr std::array<std::string_view, 6> align_self_names{"auto", "start", "center", "end", "stretch", "baseline"};
 constexpr std::array<std::string_view, 3> overflow_names{"visible", "clip", "scroll"};
 constexpr std::array<std::string_view, 2> position_names{"flow", "absolute"};
 constexpr std::array<std::string_view, 2> composition_names{"direct", "layer"};
@@ -323,9 +325,9 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
     if (const auto field = o.find("align_self"); field != o.end())
         s.align_self = choice<AlignSelf>(field->second, path + "/align_self", align_self_names);
     if (const auto field = o.find("stack_horizontal"); field != o.end())
-        s.stack_horizontal = choice<Align>(field->second, path + "/stack_horizontal", align_names);
+        s.stack_horizontal = choice<Align>(field->second, path + "/stack_horizontal", cell_align_names);
     if (const auto field = o.find("stack_vertical"); field != o.end())
-        s.stack_vertical = choice<Align>(field->second, path + "/stack_vertical", align_names);
+        s.stack_vertical = choice<Align>(field->second, path + "/stack_vertical", cell_align_names);
     if (const auto field = o.find("grid_columns"); field != o.end())
         s.grid_columns = tracks(field->second, path + "/grid_columns");
     if (const auto field = o.find("grid_rows"); field != o.end())
@@ -334,9 +336,9 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
         s.column_gap = real(field->second, path + "/column_gap");
     if (const auto field = o.find("row_gap"); field != o.end()) s.row_gap = real(field->second, path + "/row_gap");
     if (const auto field = o.find("grid_horizontal"); field != o.end())
-        s.grid_horizontal = choice<Align>(field->second, path + "/grid_horizontal", align_names);
+        s.grid_horizontal = choice<Align>(field->second, path + "/grid_horizontal", cell_align_names);
     if (const auto field = o.find("grid_vertical"); field != o.end())
-        s.grid_vertical = choice<Align>(field->second, path + "/grid_vertical", align_names);
+        s.grid_vertical = choice<Align>(field->second, path + "/grid_vertical", cell_align_names);
     for (const auto& [key, span] :
          {std::pair{"grid_column_span", &s.grid_column_span}, std::pair{"grid_row_span", &s.grid_row_span}})
         if (const auto field = o.find(key); field != o.end())
@@ -906,14 +908,14 @@ JsonValue style_json(const ResolvedStyle& s) {
         {"color", color_json(s.color)}};
     if (s.flex_wrap != FlexWrap::no_wrap) result["flex_wrap"] = name(s.flex_wrap, wrap_names);
     if (s.align_self != AlignSelf::automatic) result["align_self"] = name(s.align_self, align_self_names);
-    if (s.stack_horizontal != Align::stretch) result["stack_horizontal"] = name(s.stack_horizontal, align_names);
-    if (s.stack_vertical != Align::stretch) result["stack_vertical"] = name(s.stack_vertical, align_names);
+    if (s.stack_horizontal != Align::stretch) result["stack_horizontal"] = name(s.stack_horizontal, cell_align_names);
+    if (s.stack_vertical != Align::stretch) result["stack_vertical"] = name(s.stack_vertical, cell_align_names);
     if (!s.grid_columns.empty()) result["grid_columns"] = tracks_json(s.grid_columns);
     if (!s.grid_rows.empty()) result["grid_rows"] = tracks_json(s.grid_rows);
     if (s.column_gap != 0) result["column_gap"] = real_json(s.column_gap);
     if (s.row_gap != 0) result["row_gap"] = real_json(s.row_gap);
-    if (s.grid_horizontal != Align::stretch) result["grid_horizontal"] = name(s.grid_horizontal, align_names);
-    if (s.grid_vertical != Align::stretch) result["grid_vertical"] = name(s.grid_vertical, align_names);
+    if (s.grid_horizontal != Align::stretch) result["grid_horizontal"] = name(s.grid_horizontal, cell_align_names);
+    if (s.grid_vertical != Align::stretch) result["grid_vertical"] = name(s.grid_vertical, cell_align_names);
     if (s.grid_column_span != 1) result["grid_column_span"] = number(s.grid_column_span);
     if (s.grid_row_span != 1) result["grid_row_span"] = number(s.grid_row_span);
     if (s.position != Position::flow) result["position"] = name(s.position, position_names);

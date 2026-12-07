@@ -1788,7 +1788,8 @@ ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDr
     std::vector<ui::Element> content{
         std::move(bar.bar),
         ui::Column(
-            {ui::Row(std::move(header), {.style = {.align = Align::center, .gap = 16.f}}),
+            // The heading's larger text shares its baseline with the item tools' labels.
+            {ui::Row(std::move(header), {.style = {.align = Align::baseline, .gap = 16.f}}),
              ui::DockSpace("Panels", state.dock, std::move(panels),
                            {.node = {.id = std::string(dock_id), .style = {.height = Dimension::points(height)}},
                             .limits = pane_limits,

@@ -341,7 +341,7 @@ bool reports(const Result<Element>& result, std::string_view code, std::string_v
 void alignment_parity() {
     PlaceholderTextShaper text;
     Runtime cpp({.viewport = {320, 160}, .text = &text}), view({.viewport = {320, 160}, .text = &text});
-    take(cpp.mount(Row({Text("Name").align_self(AlignSelf::start), Column({}).id("mark").width(20).height(10),
+    take(cpp.mount(Row({Text("Name").align_self(AlignSelf::baseline), Column({}).id("mark").width(20).height(10),
                         Column({}).id("rule").width(2).align_self(AlignSelf::stretch),
                         Column({}).id("end").width(20).height(10).align_self(AlignSelf::end)})
                        .id("row")
@@ -355,7 +355,7 @@ view Aligned {
         height: 40
         gap: 4
         align: center
-        Text { text: "Name" align_self: start }
+        Text { text: "Name" align_self: baseline }
         Column { id: mark width: 20 height: 10 }
         Column { id: rule width: 2 align_self: stretch }
         Column { id: end width: 20 height: 10 align_self: end }

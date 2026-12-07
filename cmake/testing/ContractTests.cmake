@@ -13,6 +13,7 @@ kumihimo_add_contract_test(tree_table tests/ui/tree_table_tests.cpp)
 kumihimo_add_contract_test(absolute tests/layout/absolute_tests.cpp)
 kumihimo_add_contract_test(flex_wrap tests/layout/flex_wrap_tests.cpp)
 kumihimo_add_contract_test(align_self tests/layout/align_self_tests.cpp)
+kumihimo_add_contract_test(baseline tests/layout/baseline_tests.cpp)
 kumihimo_add_contract_test(z_index tests/layout/z_index_tests.cpp)
 kumihimo_add_contract_test(document tests/serialization/document_tests.cpp)
 target_compile_definitions(kumihimo_document_tests PRIVATE

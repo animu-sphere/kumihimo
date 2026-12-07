@@ -301,6 +301,7 @@ void wrap_styles_round_trip() {
     row.flex_wrap = kumihimo::FlexWrap::wrap;
     row.gap = 4;
     row.align_self = kumihimo::AlignSelf::center;
+    row.align = kumihimo::Align::baseline;
     source.steps.push_back(kumihimo::ReplayReload{source.document, source.styles});
     source.steps.push_back(kumihimo::ReplayResize{{60, 100}});
     source.steps.push_back(kumihimo::InputEvent{1us, kumihimo::FocusNext{}});
@@ -313,9 +314,13 @@ void wrap_styles_round_trip() {
     check(!invalid && has(invalid.diagnostics, "unknown_value", "/steps/0/styles/0/flex_wrap"),
           "Unknown encoded wrap values must report their field");
     const auto unaligned =
-        kumihimo::load_replay(changed(json, "\"align_self\":\"center\"", "\"align_self\":\"baseline\""));
+        kumihimo::load_replay(changed(json, "\"align_self\":\"center\"", "\"align_self\":\"middle\""));
     check(!unaligned && has(unaligned.diagnostics, "unknown_value", "/steps/0/styles/0/align_self"),
           "Unknown encoded align_self values must report their field");
+    check(json.find("\"align\":\"baseline\"") != std::string::npos, "Baseline alignment must encode by name");
+    const auto cell = kumihimo::load_replay(changed(json, "\"flex_wrap\":\"wrap\"", "\"stack_vertical\":\"baseline\""));
+    check(!cell && has(cell.diagnostics, "unknown_value", "/steps/0/styles/0/stack_vertical"),
+          "Stack and Grid child alignment must reject an encoded baseline");
     source.version = kumihimo::replay_host_version;
     check(load(save(source)) == source, "Flex wrapping must round-trip under host-state replay v2");
     const auto legacy = save(recording());
