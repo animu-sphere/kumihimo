@@ -8655,10 +8655,27 @@ int benchmark(std::span<char*> args) {
                      std::vector<Point> offsets(app.view.tree->size());
                      for (const auto& box : app.view.layout.boxes)
                          if (box.scroll) offsets[box.node.index] = box.scroll->offset;
-                     const LayoutInput input{app.view.tree, app.view.styles, app.viewport, &app.text, offsets};
+                     // Counts the measurements one pass asks of the Inspector's text service.
+                     struct Counting final : TextShaper {
+                         TextShaper& text;
+                         std::size_t measured = 0;
+                         explicit Counting(TextShaper& text) : text(text) {}
+                         Result<TextMetrics> measure(std::string_view value, const TextStyle& style,
+                                                     const TextConstraints& constraints) override {
+                             ++measured;
+                             return text.measure(value, style, constraints);
+                         }
+                         Result<GlyphRun> shape(std::string_view value, const TextStyle& style,
+                                                const TextConstraints& constraints) override {
+                             return text.shape(value, style, constraints);
+                         }
+                     } counting(app.text);
+                     const LayoutInput input{app.view.tree, app.view.styles, app.viewport, &counting, offsets};
                      const auto layout = take(sample.time([&] { return compute_layout(input); }));
                      require(layout == app.view.layout, "Benchmark layout must match the accepted Inspector layout");
-                     return benchmark_counts(app);
+                     auto counts = benchmark_counts(app);
+                     counts.emplace("text_measurements", counting.measured);
+                     return counts;
                  }},
         Workload{"replay", "Play the Inspector edit-name snapshot recording in memory",
                  [](Sample& sample) {

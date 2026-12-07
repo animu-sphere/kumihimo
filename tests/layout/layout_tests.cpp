@@ -1,8 +1,10 @@
 #include <kumihimo/layout/layout_box.hpp>
 #include "../check.hpp"
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -398,6 +400,37 @@ void text_wrapping() {
     check(at(limited.layout({100, 200}), 1).size.height == 10, "Fixed heights must retain their basis");
 }
 
+// A pass measures each Text node once per width constraint, however often flexing, alignment and placement ask.
+void measurement_reuse() {
+    struct Counting final : kumihimo::TextShaper {
+        kumihimo::PlaceholderTextShaper placeholder;
+        std::vector<std::pair<std::string, std::optional<float>>> calls;
+        kumihimo::Result<kumihimo::TextMetrics> measure(std::string_view text, const kumihimo::TextStyle& style,
+                                                        const kumihimo::TextConstraints& constraints) override {
+            calls.emplace_back(std::string(text), constraints.max_width);
+            return placeholder.measure(text, style, constraints);
+        }
+        kumihimo::Result<kumihimo::GlyphRun> shape(std::string_view text, const kumihimo::TextStyle& style,
+                                                   const kumihimo::TextConstraints& constraints) override {
+            return placeholder.shape(text, style, constraints);
+        }
+    };
+    Fixture row(box({box({text("ABCDEF")}), box({text("GHIJ"), text("KL")})}));
+    row.styles[0].direction = kumihimo::FlexDirection::row;
+    row.styles[0].align = kumihimo::Align::baseline;
+    row.styles[1].shrink = row.styles[3].shrink = 1;
+    row.styles[3].grow = 1;
+    const auto reference = row.layout({60, 200});
+    Counting counting;
+    row.shaper = &counting;
+    const auto measured = row.run({60, 200});
+    check(measured && *measured.value == reference, "Reused measurements must give the same layout");
+    auto calls = counting.calls;
+    std::sort(calls.begin(), calls.end());
+    check(!calls.empty() && std::adjacent_find(calls.begin(), calls.end()) == calls.end(),
+          "A pass must measure each Text node at most once per width constraint");
+}
+
 } // namespace
 
 int main() {
@@ -414,6 +447,7 @@ int main() {
         display_and_visibility();
         failures();
         text_wrapping();
+        measurement_reuse();
         std::cout << "Fixed, stack, flex, constraint, overflow, visibility, and failure layout checks passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
