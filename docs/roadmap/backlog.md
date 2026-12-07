@@ -1,6 +1,13 @@
 # Backlog
 
-Inactive, unfinished candidates; [current](current.md) owns selected work and [support](../reference/support-matrix.md) owns implementation/validation status. Remove implemented operations from these lists; retain only the unfinished scope of partially delivered candidates. Delivery history belongs in the [changelog](../../CHANGELOG.md). Expansion for v0.8.0 and beyond follows consumer needs, without fixed version ordering or committed dates.
+Inactive, unfinished candidates; [current](current.md) owns selected work and [support](../reference/support-matrix.md) owns implementation/validation status. Expansion for v0.8.0 and beyond follows consumer needs, without fixed version ordering or committed dates.
+
+The backlog holds only work that is not done, under the [planning rules](README.md#planning-rules):
+
+- The pull request that implements a candidate deletes it, or the delivered part of a partially delivered one, from this page. Do not mark items done, in progress or partial.
+- Selecting a candidate moves it to current; only its unselected remainder stays here.
+- Before adding or rewording a candidate, check the public headers, owner tests and support matrix, and write only the remaining scope.
+- Delivery history belongs in the [changelog](../../CHANGELOG.md), contracts on their architecture pages and validated scope in the support matrix.
 
 Use the selected Inspector / Hierarchy application to identify the next user-visible blocker. Other concrete consumers and useful visual outcomes can also motivate independent slices; the candidates below are not a prerequisite checklist.
 
@@ -36,7 +43,7 @@ Contracts: [layout](../architecture/layout.md), [input](../architecture/input.md
 
 ## Application UI follow-ups
 
-- Broader composition support.
+- Composition and identity: see the [reactive composition unit](#unscheduled--authoring-and-tooling) and [API facade follow-ups](#api-facade-follow-ups).
 - [TextEditor](../guides/text-editor.md) follow-ups: double-click word selection, scrolling inside the editor and while drag-selecting, caret blinking and editing presentation in Replay and snapshot bundles.
 - Richer menu items, a submenu hover delay and pointer path, [MenuBar](../guides/menu-bar.md) access keys and shortcut text, additional dialogs/Inspector controls, multiple selection beyond ListView/TreeView (such as editing shared Inspector properties with mixed values or dragging several rows) and extra focus scopes.
 - [ColorPicker](../guides/color-picker.md) follow-ups: hex or numeric channel entry, alpha, revert on Escape and numeric range semantics for its area and strip.
@@ -51,13 +58,13 @@ Join the [C++ authoring API](../proposals/cpp-authoring.md), [`.kumihimo` source
 
 | Unit | Scope | Done when |
 | --- | --- | --- |
-| C++ API | [Props and modifier rules](../proposals/cpp-authoring.md#proposed-props-and-modifier-rules), [typed binding](../proposals/cpp-authoring.md#proposed-typed-binding) through commands, typed command handles beyond Buttons and scrollbars, IME routing | Settings is written and run without runtime internals |
-| Reactive composition | Identity scopes, `When`, keyed `ForEach`, component context, overlay and modal | Reorder, removal and re-add keep identity and clean up correctly |
+| C++ API | [Props and modifier rules](../proposals/cpp-authoring.md#proposed-props-and-modifier-rules) with tested equivalence, replacement, order and defaults; [bindings](../proposals/cpp-authoring.md#proposed-typed-binding) for SearchableComboBox, RadioGroup and collections; command handles beyond Buttons and scrollbars; facade routing for the Settings fixture's first Checkbox scenario and the Inspector's palette, menus, SearchableComboBox, ColorPicker, scrubbing and color drag | Settings and the Inspector are written and run without runtime internals or dispatchers of their own; equivalent props and modifiers normalize alike |
+| Reactive composition | C++ identity scopes, `When` / `Match`, keyed `ForEach`, scoped context such as theme and locale, command scopes, overlay and modal | Reorder, removal and re-add keep identity and clean up correctly; several instances of one component never collide in IDs or commands; a toggled branch has defined lifetime and focus movement; context resolves, updates and disposes per scope |
 | Reload foundation | Candidate preparation, accept/reject, last known good, state migration | State preservation and continued operation on failure pass over existing JSON/IR |
-| `.kumihimo` base contract | The first app's [base syntax](../proposals/kumihimo-language.md#base-syntax), types, diagnostics and formatter | Grammar, types, diagnostics and C++ parity of the first app are written down; formatting is idempotent |
-| Imports and keyed UI | [Imports](../proposals/kumihimo-language.md#imports-and-name-resolution), `key` and records in [repetition](../proposals/kumihimo-language.md#conditionals-repetition-and-identity), named slots and command props on the reactive composition | A multi-file reuse example; reorder and identity have owner tests |
+| `.kumihimo` base contract | The first app's [base syntax](../proposals/kumihimo-language.md#base-syntax), types, diagnostics and formatter; typed state, command and prop interop with C++ | Grammar, types, diagnostics and C++ parity of the first app are written down; formatting is idempotent |
+| Imports and keyed UI | [Imports](../proposals/kumihimo-language.md#imports-and-name-resolution), `key` and records in [repetition](../proposals/kumihimo-language.md#conditionals-repetition-and-identity), named slots and command props on the reactive composition | A multi-file reuse example means the same in C++ and `.kumihimo`; reorder and identity have owner tests |
 | Live loading | Explicit reload of the first app's and Settings' views, then file watching and HMR adapters, dependency graph, revisions | Accepted and rejected edits keep focus and scroll; saving keeps state; a mistake shows diagnostics and recovers |
-| Slang, style and animation | [Shape, fill and animation facade](../proposals/cpp-authoring.md#proposed-shape-slang-and-animation-facade), shader parameter type checks and editing, named styles on the shared cascade, time-driven animation, shader reload, resource retirement | GPU paint continues; incompatible shaders are rejected safely and keep the last good paint |
+| Slang, style and animation | [Shape, fill and animation facade](../proposals/cpp-authoring.md#proposed-shape-slang-and-animation-facade), shader parameter type checks and editing, named styles and typed theme tokens on the shared cascade, time-driven animation on the host clock, shader reload, resource retirement | GPU paint continues; incompatible shaders are rejected safely and keep the last good paint; switching a standard fill to a Slang fill keeps the shape |
 | Editing and reproduction | Replay of reloads, Path-finder connection, structured editing | Accepted changes reproduce; conflicting edits are rejected |
 | Extensions | Ahead-of-time compilation, language server, typed code generation, incremental update | Real use shows the need and the measured gain |
 
@@ -65,9 +72,23 @@ The units follow dependency order, not a strict sequence. The reload foundation 
 
 The first reference is the existing [Settings](../integrations/settings-app.md) and [first app](../guides/first-app.md), built in both C++ and `.kumihimo`, extended later to the [Hierarchy / Inspector](../guides/inspector-hierarchy.md) and a Slang HUD. Path-finder operations come from the same loop: source-aware hierarchy/property/style editing, source navigation, actionable reload diagnostics, capture/comparison and a component browser where useful. Preserve accepted state on invalid edits and reproduce observations through ordinary [inspection](../architecture/inspection.md), reload and [replay](../architecture/replay.md).
 
+### API facade follow-ups
+
+Select API slices by concrete authoring friction in Settings, Inspector / Hierarchy, Path-finder or another representative consumer. Extend the existing facade and shared UI model rather than adding a parallel state, event or execution model. The units above own composition, reload, language and paint; host adapters stay under their own sections.
+
+| Candidate | Remaining scope | Done when |
+| --- | --- | --- |
+| Projected bindings | Typed member and keyed-item projections of host structs through the existing change path | The Inspector edits a structured model without shadow state; rejected edits keep the earlier value and stale projections are diagnosed |
+| Typed command arguments | C++-typed arguments on command handles, so many controls request one registered command with their own argument; replayable argument contracts on the existing typed parameters | Multiple rows share one command; native and semantic invocation produce equivalent results |
+| Collection authoring | Observable and derived (filtered, sorted, mapped) keyed collections, with host-owned data and selection semantics | Insert, remove, reorder and filter preserve valid identity and selection without redundant state |
+| Unified diagnostics | Stage, node identity and revision on the shared `Diagnostic` record for construction, change, reload and shader preparation failures | A C++ consumer or tool attributes a failure to its stage and node from the record alone |
+| Facade simplification | Remove unnecessary wrappers and inconsistent entry points; keep public headers lean | A representative app uses the ordinary facade without internal headers; existing contracts and compile-cost checks pass |
+
+Keep candidates independent where possible; the binding and change contract underlies projections, typed arguments and undo integration. Prefer extending existing APIs, explicit ownership and deterministic observations. These candidates are not a release gate.
+
 ## Unscheduled — Language Bindings and Stable Host Boundary
 
-Follow the application/host work with an independent scripting/tooling consumer when one needs bindings. Evaluate Python, then Rust/Go as needed; define handles, ownership and errors, with a C ABI facade only where useful. Bind the high-level authoring/host model rather than mirroring internals.
+Follow the application/host work with an independent scripting/tooling consumer when one needs bindings. Evaluate Python, then Rust/Go as needed; define handles, ownership, handle invalidation and errors, with a C ABI facade only where useful. Bind the high-level authoring/host model rather than mirroring internals.
 
 Use the common [UI model](../architecture/ui-model.md); compatibility commitments follow downstream evidence.
 
@@ -92,10 +113,10 @@ Compare against full-tree/scalar references and report workload, conditions and 
 
 ## Unscheduled editor extensions
 
-- [Lifecycle conveniences](../proposals/automatic-component-lifecycle.md), [contained UI fallback](../proposals/error-boundaries.md), [owned async resources](../proposals/async-resources.md) and provider integration.
+- [Lifecycle conveniences](../proposals/automatic-component-lifecycle.md) with deterministic mount, dispose and resource release; [contained UI fallback](../proposals/error-boundaries.md) that keeps the surrounding UI usable; [owned async resources](../proposals/async-resources.md) with cancellation and stale-result rejection; provider integration.
 - Broader reload migration, property reflection and declaration/default origins.
 - Portal/palette operations; variable-height, measured or follow-end [virtual lists](../proposals/virtualization.md) beyond the fixed-extent [VirtualListView/VirtualTreeView](../guides/virtual-list.md).
-- Control+Z/Control+Shift+Z for ordinary label-history commands, preserving editing-first routing.
+- Control+Z/Control+Shift+Z for ordinary label-history commands, preserving editing-first routing; one host-owned history entry per accepted change, and none for a rejected one.
 - Multiple-line fields, clipboard/composition and host shortcut adapters for the editor fixture.
 - [Snapshot bundle](../proposals/snapshot-bundles.md) members beyond capture and comparison: invariant declarations, source maps, inspection property records and font-profile or GPU capture through the CLI. Also [agent discovery](../proposals/agent-capability-manifest.md) and edit-to-verification measurements.
 
@@ -103,7 +124,7 @@ Use concrete friction in the [editor fixture](../integrations/path-finder.md) to
 
 ## Unscheduled accessibility, automation, and runtime adapters
 
-Native accessibility, external semantic invocation, recording tools, resource/device-loss diagnostics and install/export packaging. [Generation history](../proposals/generation-history.md), bounded JSON-RPC, subscriptions or MCP follow a concrete automation consumer.
+Native accessibility, external semantic invocation through the same validation path as input, recording tools, resource/device-loss diagnostics and install/export packaging. [Generation history](../proposals/generation-history.md), bounded JSON-RPC, semantic queries by stable ID, role and state, bounded subscriptions with revisions and unsubscription, or MCP follow a concrete automation consumer.
 
 Adapters share ordinary [semantics](../architecture/semantics.md), [commands](../architecture/commands.md) and [inspection](../architecture/inspection.md); validate their own platform/lifetime boundary.
 
@@ -115,7 +136,7 @@ Evaluate Web hosting, WebGPU rendering and browser text/input separately on the 
 | --- | --- |
 | WASM core spike | The first app runs headless in WASM with semantic, layout and paint parity, and its size is measured |
 | Minimal browser WebGPU host | The same first app displays, resizes, takes pointer and keyboard input, toggles its Checkbox and reports semantics |
-| TypeScript facade and Web lifecycle | Typed state and commands, disposal, asynchronous results and batched boundaries are verified |
+| TypeScript facade and Web lifecycle | Typed state and commands, disposal, asynchronous results and batched boundaries are verified with native parity |
 | Web editing and accessibility | Japanese IME, focus round trips, clipboard and a screen reader are checked on real browsers |
 | Web shaders, reload and replay | WGSL artifacts, HMR and accepted revisions replay with native/Web comparison |
 | Playground and Path-finder | Editing UI and Slang, preview, diagnostics and snapshots work as one operation |
