@@ -36,21 +36,72 @@ The [PR Core / main Integration split](../guides/development.md#ci-scopes-and-re
 - Positioned-ancestor containing boxes; percentage sizing, aspect ratio and responsive rules.
 - Grid explicit child cell selection, implicit tracks or advanced allocation.
 - Additional intrinsic sizing, column/reverse Flex wrapping, align-content, align-self and baseline alignment.
-- Anchor nesting beyond [MenuBar submenus](../guides/menu-bar.md#submenus), such as submenus in a Menu or ContextMenu.
-- Virtualized layouts for larger workspaces; [docking](../guides/docking.md) follow-ups: floating windows, closing and reopening panels, keyboard docking and saved layouts.
+- Anchor nesting beyond [MenuBar submenus](../guides/menu-bar.md#submenus), which [Menu and ContextMenu submenus](#collections-and-workspaces) need.
 
-Contracts: [layout](../architecture/layout.md), [input](../architecture/input.md); mechanisms: [overlays](../proposals/overlays-and-portals.md), [virtualization](../proposals/virtualization.md).
+Widget operations on these layouts, such as docking and virtual collections, are [widget candidates](#unscheduled--widgets). Contracts: [layout](../architecture/layout.md), [input](../architecture/input.md); mechanism: [overlays](../proposals/overlays-and-portals.md).
 
-## Application UI follow-ups
+## Unscheduled — Widgets
 
-- Composition and identity: see the [reactive composition unit](#unscheduled--authoring-and-tooling) and [API facade follow-ups](#api-facade-follow-ups).
-- [TextEditor](../guides/text-editor.md) follow-ups: double-click word selection, scrolling inside the editor and while drag-selecting, caret blinking and editing presentation in Replay and snapshot bundles.
-- Richer menu items, a submenu hover delay and pointer path, [MenuBar](../guides/menu-bar.md) access keys and shortcut text, additional dialogs/Inspector controls, multiple selection beyond ListView/TreeView (such as editing shared Inspector properties with mixed values or dragging several rows) and extra focus scopes.
-- [ColorPicker](../guides/color-picker.md) follow-ups: hex or numeric channel entry, alpha, revert on Escape and numeric range semantics for its area and strip.
-- Shared Portal behavior or nested/stacked modal lifetimes when an overlay operation needs them.
-- A practical DevTools/inspection UI.
+Improve existing controls and enable custom and graphics-oriented widgets on the shared UI model. Select small, independent slices from [Settings](../integrations/settings-app.md), [Inspector / Hierarchy](../guides/inspector-hierarchy.md), [Path-finder](../integrations/path-finder.md), a shader tool or another concrete consumer. Reuse the existing authoring, input, styling, animation, overlay and semantic contracts; do not introduce a separate widget runtime. Keep host-owned state and validated command paths. The tables list remaining candidates, not a release gate.
 
-Consumers: [Settings](../integrations/settings-app.md), [Path-finder](../integrations/path-finder.md).
+Typed props and bindings, identity, named slots and registration APIs belong to [Authoring and Tooling](#unscheduled--authoring-and-tooling); rendering, style and text foundations to [Look](#unscheduled--look-and-visual-rendering) and [Typography](#later--typography-expansion). This section names the widget outcomes that use them.
+
+### Shared widget mechanisms
+
+| Candidate | Remaining scope | Done when |
+| --- | --- | --- |
+| Behavior and presentation | Reusable interaction contracts and stable named parts for a representative Slider or ComboBox; custom paint and content without exposing private node structure | Default and custom presentations produce equivalent value, focus, command and semantic results; cancellation and rejection work in both |
+| Widget styling | Public part/state customization, variants and missing state combinations; existing state rules and animation for interaction transitions | An Inspector control and a custom HUD control share behavior while their presentation differs; clocked transitions reproduce |
+| Overlay and focus | Shared Portal behavior, additional focus scopes, nested or stacked modal lifetimes and scoped popup anchoring, as one operation needs them | Nested popup/modal focus, clipping, dismissal, restoration and rejected updates have owner checks |
+| Gesture and selection helpers | Long press, double click, pan/pinch or marquee selection where a concrete widget needs them, with explicit conflict and cancellation rules | Pointer capture, competing gestures, focus and removal produce defined results |
+| Semantic completeness | Missing roles, relations, range values and actions for compound and custom-presented controls | Semantic actions use the ordinary validated change path and expose equivalent accepted state; native adapters remain separate |
+| Custom widget consumption | A representative custom widget usable from C++ and `.kumihimo` through the existing authoring extension boundary | Equivalent identity, props, commands, diagnostics and semantic observations; no second registration or execution model |
+
+### Editing and form controls
+
+| Candidate | Remaining scope | Done when |
+| --- | --- | --- |
+| [TextEditor](../guides/text-editor.md) | Double-click word selection, scrolling inside the editor and while drag-selecting, caret blinking, editing presentation in Replay and snapshot bundles, editing undo/redo and grapheme/BiDi caret movement as text contracts permit | Inspector Notes survives long documents, selection across viewport edges, cancellation and replay; editing-first undo routing is tested |
+| [NumberInput](../guides/text-number-input.md) / [VectorInput](../guides/vector-input.md) | Caret painting and pointer placement, numeric range semantics, increment/decrement actions, unit/step handling, modifier-scaled or vertical scrubbing; linked vector fields where useful | Inspector transform editing supports precise and coarse changes with one accepted history operation per gesture |
+| Mixed-value property editing | Shared Inspector properties across a selection, with distinct mixed and unset states and an explicit multi-target change policy | Mixed values display correctly; a rejected group edit keeps the earlier accepted values under the chosen transaction contract |
+| [ColorPicker](../guides/color-picker.md) | Hex or numeric channel entry, alpha, revert on Escape, numeric range semantics for its area and strip; further color spaces or HDR when rendering contracts permit | Numeric and pointer edits agree; cancel restores the original value; color-space conversion is tested |
+| GradientEditor | Stable keyed stops, adding, removing and moving them, color and alpha editing, interpolation and preview | A material or theme consumer edits a gradient through the existing paint contract; reordering and cancellation keep identity |
+| CurveEditor | Control points, interpolation, tangent handles, pan/zoom and snapping, with further modes when needed | An animation or parameter-mapping consumer edits and samples a curve consistently; undo and replay are verified |
+| Choice and validation controls | Multiple selection, type-ahead and option groups for ComboBox, autocomplete, TagInput and field validation feedback; asynchronous suggestions through existing resource ownership | Keyboard and semantic selection, stale-suggestion rejection and invalid values work without shadow state |
+| Range and specialized inputs | RangeSlider, KeyBindingInput, DatePicker/TimePicker, AssetPicker and [FilePathInput](../guides/file-path-input.md) follow-ups where a consumer needs them | Range constraints, conflicts, host resources and cancellation are explicit for the selected control |
+
+### Text and content views
+
+| Candidate | Remaining scope | Done when |
+| --- | --- | --- |
+| CodeEditor | Line numbers, token highlighting, diagnostics, search/replace and indentation on TextEditor; completion and folding as needed | A `.kumihimo` or Slang source is edited and its diagnostics located without a separate text engine |
+| [RichText](../guides/rich-text.md) / MarkdownView | Selection, copying and inline content within existing typography contracts; structured Markdown rendering | A document or conversational message displays and copies predictably; links and content boundaries are safe |
+| LogViewer / DiffViewer | Search, filtering, follow-end, large content and structured change display | A tool displays a representative large log or diff without realizing the whole document |
+| ImageViewer / TerminalView | Image pan/zoom and pixel inspection; ANSI/cell presentation for a concrete terminal consumer | Coordinate mapping or terminal cell updates are correct; process lifetime stays host-owned |
+
+### Collections and workspaces
+
+| Candidate | Remaining scope | Done when |
+| --- | --- | --- |
+| [Virtual collections](../guides/virtual-list.md) | Measured, estimated or variable row extents, follow-end, VirtualGrid and horizontal/table virtualization; lazy loading where needed | A large variable-height log or asset collection keeps scroll anchors across insertion, measurement and resize; realization stays bounded |
+| [DataGrid](../guides/table.md) / [TreeTable](../guides/tree-table.md) | An application composing a DataGrid directly, interactive column resizing and sorting, pinned columns and richer cell editing; virtual TreeTable for large stages | A large Inspector table supports keyboard navigation and stable selection through edits and sorting; virtual and fully realized references agree |
+| Collection interaction | Multi-item and cross-collection drags, drag scrolling, keyboard and semantic drags, reorderable presentation | Accepted, rejected and cancelled moves keep stable keys, selection and history; external OS drags stay with [host adapters](#later--broader-application-model) |
+| ScrollView / ZoomView | Nested scroll routing, inertia or snapping as needed; reusable pan/zoom coordinate mapping | An editor navigates a canvas or large nested view with bounded scrolling and correct hit testing |
+| Menus and [command palette](../proposals/command-palette.md) | [Menu/ContextMenu](../guides/menu-context.md) submenus, hover delay and pointer path, check/radio items, separators, shortcut text and [MenuBar](../guides/menu-bar.md) access keys; palette argument prompts, history and filtered reuse | An Inspector or editor workflow is operable by pointer and keyboard and restores focus after dismissal |
+| [Docking](../guides/docking.md) / tabs | Floating windows, closing and reopening panels, keyboard docking, saved layouts; tab closing, reordering and overflow as needed | A workspace saves and restores its supported layout; panel identity and focus survive moves; host window lifetime is explicit |
+| Additional containers | Drawer, collapsible panel, stepper, Breadcrumb overflow, notification history and masonry presentation for concrete consumers | The selected container has defined layout, focus, visibility and lifetime behavior |
+
+### Graphics and tool widgets
+
+| Candidate | Remaining scope | Done when |
+| --- | --- | --- |
+| Graph canvas primitives | Pan/zoom, spatial hit testing, grid/snapping, selection and connection presentation reusable by domain editors | A graph fixture selects and moves objects and navigates a larger canvas; graph domain operations stay in the [graph editor](#later--graph-canvas-and-node-editor) |
+| Timeline / KeyframeEditor | Time-axis navigation, tracks, key selection and movement, interpolation and scrubbing | An animation consumer edits keys and seeks through the host clock with consistent preview and history |
+| Plot / ProfilerView | Line, area and scatter plots, histograms, waveforms and profiling tracks; bounded live samples | A representative live workload displays and inspects data with measured update/render costs and deterministic sample input |
+| ShaderParameterEditor / ShaderPreview | Controls resolved from existing [parameter manifests](../architecture/rendering.md#implemented-shader-parameter-reflection) and [editor metadata](../architecture/rendering.md#implemented-shader-parameter-editor-metadata); validated named parameter edits and preview | A shader tool edits supported fields, reports unsupported ones and keeps the last accepted values and paint on rejection |
+| Viewport and HUD composition | Overlays on an [external texture](../guides/external-texture.md) viewport, gizmos, minimap, radial menu, gauges and virtual joystick where needed | A concrete graphics host composes overlays with correct coordinates, focus and input; resource import stays a rendering/host contract |
+
+Contracts: [UI model](../architecture/ui-model.md), [input](../architecture/input.md), [commands](../architecture/commands.md), [semantics](../architecture/semantics.md), [layout](../architecture/layout.md), [styling](../architecture/styling.md), [rendering](../architecture/rendering.md), [replay](../architecture/replay.md). Reuse [overlays](../proposals/overlays-and-portals.md), [virtualization](../proposals/virtualization.md), [animation](../proposals/animation.md) and the authoring proposals rather than duplicating their contracts. Write a proposal only when a contract spanning several widgets needs one during implementation.
 
 ## Unscheduled — Authoring and Tooling
 
@@ -64,13 +115,13 @@ Join the [C++ authoring API](../proposals/cpp-authoring.md), [`.kumihimo` source
 | `.kumihimo` base contract | The first app's [base syntax](../proposals/kumihimo-language.md#base-syntax), types, diagnostics and formatter; typed state, command and prop interop with C++ | Grammar, types, diagnostics and C++ parity of the first app are written down; formatting is idempotent |
 | Imports and keyed UI | [Imports](../proposals/kumihimo-language.md#imports-and-name-resolution), `key` and records in [repetition](../proposals/kumihimo-language.md#conditionals-repetition-and-identity), named slots and command props on the reactive composition | A multi-file reuse example means the same in C++ and `.kumihimo`; reorder and identity have owner tests |
 | Live loading | Explicit reload of the first app's and Settings' views, then file watching and HMR adapters, dependency graph, revisions | Accepted and rejected edits keep focus and scroll; saving keeps state; a mistake shows diagnostics and recovers |
-| Slang, style and animation | [Shape, fill and animation facade](../proposals/cpp-authoring.md#proposed-shape-slang-and-animation-facade), shader parameter type checks and editing, named styles and typed theme tokens on the shared cascade, time-driven animation on the host clock, shader reload, resource retirement | GPU paint continues; incompatible shaders are rejected safely and keep the last good paint; switching a standard fill to a Slang fill keeps the shape |
+| Slang, style and animation | [Shape, fill and animation facade](../proposals/cpp-authoring.md#proposed-shape-slang-and-animation-facade), shader parameter type checks (the editing UI is the [ShaderParameterEditor](#graphics-and-tool-widgets)), named styles and typed theme tokens on the shared cascade, time-driven animation on the host clock, shader reload, resource retirement | GPU paint continues; incompatible shaders are rejected safely and keep the last good paint; switching a standard fill to a Slang fill keeps the shape |
 | Editing and reproduction | Replay of reloads, Path-finder connection, structured editing | Accepted changes reproduce; conflicting edits are rejected |
 | Extensions | Ahead-of-time compilation, language server, typed code generation, incremental update | Real use shows the need and the measured gain |
 
 The units follow dependency order, not a strict sequence. The reload foundation can start on the existing IR before the C++ API or reactive composition are done, the [WASM core spike](#later--webgpu-wasm-and-world-space-ui) can run alongside the language, and Slang integration can proceed alongside the language and live loading once the reload contract exists. Replay events and source maps are designed in from the start. The [authoring priorities](../proposals/cpp-authoring.md#priorities) put the props, binding and identity rules first because every other unit builds on them.
 
-The first reference is the existing [Settings](../integrations/settings-app.md) and [first app](../guides/first-app.md), built in both C++ and `.kumihimo`, extended later to the [Hierarchy / Inspector](../guides/inspector-hierarchy.md) and a Slang HUD. Path-finder operations come from the same loop: source-aware hierarchy/property/style editing, source navigation, actionable reload diagnostics, capture/comparison and a component browser where useful. Preserve accepted state on invalid edits and reproduce observations through ordinary [inspection](../architecture/inspection.md), reload and [replay](../architecture/replay.md).
+The first reference is the existing [Settings](../integrations/settings-app.md) and [first app](../guides/first-app.md), built in both C++ and `.kumihimo`, extended later to the [Hierarchy / Inspector](../guides/inspector-hierarchy.md) and a Slang HUD. Path-finder operations come from the same loop: source-aware hierarchy/property/style editing, source navigation, actionable reload diagnostics, capture/comparison, a component browser and a practical DevTools/inspection UI where useful. Preserve accepted state on invalid edits and reproduce observations through ordinary [inspection](../architecture/inspection.md), reload and [replay](../architecture/replay.md).
 
 ### API facade follow-ups
 
@@ -96,7 +147,7 @@ Use the common [UI model](../architecture/ui-model.md); compatibility commitment
 
 ## Later — Broader Application Model
 
-Consumer-driven application shells, [command palette](../proposals/command-palette.md) argument prompts, history and filtered reuse, a virtual [TreeTable](../guides/tree-table.md) for large stages, and interactive column resizing and sorting for [Table and DataGrid](../guides/table.md) and TreeTable. Larger collections and drag and drop beyond [moves within one collection](../architecture/input.md#implemented-collection-item-dragging) and [typed pointer drags between nodes](../architecture/input.md#implemented-typed-drag-and-drop) include keyboard and semantic drags, external OS drags, clipboard types and drag scrolling. Add resources, async patterns, context, localization, accessibility or extension boundaries as the application needs them.
+Consumer-driven application shells. Host adapters for drag and drop beyond [moves within one collection](../architecture/input.md#implemented-collection-item-dragging) and [typed pointer drags between nodes](../architecture/input.md#implemented-typed-drag-and-drop): external OS drags and clipboard types; drags and tables inside the UI are [widget candidates](#collections-and-workspaces). Add resources, async patterns, context, localization, accessibility or extension boundaries as the application needs them.
 
 See [UI model](../architecture/ui-model.md), [layout](../architecture/layout.md) and [commands](../architecture/commands.md).
 
@@ -115,7 +166,6 @@ Compare against full-tree/scalar references and report workload, conditions and 
 
 - [Lifecycle conveniences](../proposals/automatic-component-lifecycle.md) with deterministic mount, dispose and resource release; [contained UI fallback](../proposals/error-boundaries.md) that keeps the surrounding UI usable; [owned async resources](../proposals/async-resources.md) with cancellation and stale-result rejection; provider integration.
 - Broader reload migration, property reflection and declaration/default origins.
-- Portal/palette operations; variable-height, measured or follow-end [virtual lists](../proposals/virtualization.md) beyond the fixed-extent [VirtualListView/VirtualTreeView](../guides/virtual-list.md).
 - Control+Z/Control+Shift+Z for ordinary label-history commands, preserving editing-first routing; one host-owned history entry per accepted change, and none for a rejected one.
 - Multiple-line fields, clipboard/composition and host shortcut adapters for the editor fixture.
 - [Snapshot bundle](../proposals/snapshot-bundles.md) members beyond capture and comparison: invariant declarations, source maps, inspection property records and font-profile or GPU capture through the CLI. Also [agent discovery](../proposals/agent-capability-manifest.md) and edit-to-verification measurements.
@@ -153,7 +203,7 @@ See [localization](../architecture/localization.md), [dependency choices](../ref
 
 ## Later — Typography expansion
 
-Real-font caret/selection geometry and authored font aliases; [RichText](../guides/rich-text.md) follow-ups: selection and copy, baseline alignment, italic and decorations, wrapping inside long words and links; MSDF/variable fonts; Unicode line breaking, script segmentation/BiDi, emoji and advanced OpenType; font metadata/licensing hooks.
+Real-font caret/selection geometry and authored font aliases; [RichText](../guides/rich-text.md) text follow-ups: baseline alignment, italic and decorations, wrapping inside long words and links; MSDF/variable fonts; Unicode line breaking, script segmentation/BiDi, emoji and advanced OpenType; font metadata/licensing hooks.
 
 See [text](../architecture/text.md), [localization](#later--localization-and-international-layout) and [font licensing](../reference/dependencies.md#font-licensing).
 
@@ -173,15 +223,15 @@ Shared analytic coverage follows the [Look direction](#unscheduled--look-and-vis
 
 ## Later — Graph canvas and node editor
 
-[Graph-editor](../integrations/graph-editor.md) candidates: pan/zoom canvas; nodes/ports/connections and hit testing; selection/drag/history/clipboard; spatial indexing, culling/LOD; subgraphs, layout providers, profiling and deterministic agent operations. Promote stages from a domain application's requirements.
+[Graph-editor](../integrations/graph-editor.md) candidates on the [graph canvas primitives](#graphics-and-tool-widgets): nodes, ports and connections; graph drag/history/clipboard; spatial indexing, culling/LOD; subgraphs, layout providers, profiling and deterministic agent operations. Promote stages from a domain application's requirements.
 
 ## Later — Conversational and agent workspace
 
-[Conversational workspace](../integrations/conversational-ui.md) candidates: message/composer/streaming foundation; Markdown/code/attachments/tool results; branching/persistence; approvals, terminal/files/artifacts and docking; interactive blocks and collaboration. Select representative long/streaming/tool-heavy workloads for validation.
+[Conversational workspace](../integrations/conversational-ui.md) candidates: message/composer/streaming foundation; Markdown and code blocks on the [content views](#text-and-content-views), attachments and tool results; branching/persistence; approvals, terminal/files/artifacts and docking; interactive blocks and collaboration. Select representative long/streaming/tool-heavy workloads for validation.
 
 ## Unscheduled extensions
 
-Timeline/plotting, collaboration/presence, [animation](../proposals/animation.md) for scroll offsets, rotation and skew, additional language bindings, other authoring frontends lowering to the [common IR](../proposals/kumihimo-language.md#shared-pipeline), richer paint composition, further [SVG](../architecture/rendering.md#implemented-vector-paths) features (dashes, gradients, `use`, clip paths) and broader editor transports remain consumer-driven candidates.
+Collaboration/presence, [animation](../proposals/animation.md) for scroll offsets, rotation and skew, additional language bindings, other authoring frontends lowering to the [common IR](../proposals/kumihimo-language.md#shared-pipeline), richer paint composition, further [SVG](../architecture/rendering.md#implemented-vector-paths) features (dashes, gradients, `use`, clip paths) and broader editor transports remain consumer-driven candidates.
 
 ## Explicitly deferred
 
