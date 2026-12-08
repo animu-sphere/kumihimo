@@ -4,6 +4,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <deque>
 #include <set>
 
 namespace kumihimo::authoring {
@@ -39,11 +40,14 @@ bool builtin(std::string_view kind) {
 
 } // namespace
 
-// A parsed view: its name, file, element tree and the components it may use.
+// A parsed view: its name and element tree, the files it loaded and the components each file's elements may use.
 struct detail::ViewTree {
-    std::string name, file;
+    std::string name;
     Node root;
-    std::map<std::string, Component, std::less<>> components;
+    std::vector<std::string> files; // The view's file, then each file it imports, in the order they were loaded.
+    std::deque<Component> components;
+    // For each file, by name: its own components and those of the files it imports.
+    std::vector<std::map<std::string, const Component*, std::less<>>> visible;
 };
 
 // Composes parsed elements with the C++ form functions, reporting every problem it finds. A name resolves to a
@@ -54,8 +58,9 @@ struct detail::ViewLoader {
     const ViewScope& fallback;
     const ViewTree& tree;
     std::vector<Diagnostic> errors;
-    std::vector<Element> lists;           // ComboBox lists, composed last under the root.
-    std::optional<SourceSpan> list_owner; // The first ComboBox, which a root that holds no children names.
+    std::vector<Element> lists; // ComboBox lists, composed last under the root.
+    // The first ComboBox and its file, which a root that holds no children names.
+    std::optional<std::pair<std::size_t, SourceSpan>> list_owner;
     // The props of the component being composed and the items of enclosing loops, innermost last.
     std::vector<std::pair<std::string, Scalar>> locals;
     // The content each component invocation passes to its Slot, innermost last, and whether a Slot placed it.
@@ -64,11 +69,13 @@ struct detail::ViewLoader {
         bool placed = false;
     };
     std::vector<Slotted> slots;
-    std::vector<std::string> active; // Components being composed, to reject one that uses itself.
-    std::size_t expanded = 0;        // Elements composed, bounded by max_document_nodes.
+    std::vector<const Component*> active; // Components being composed, to reject one that uses itself.
+    std::vector<std::size_t> modules{0};  // The file whose elements are being composed, innermost last.
+    std::size_t expanded = 0;             // Elements composed, bounded by max_document_nodes.
 
+    const std::string& file() const { return tree.files[modules.back()]; }
     void report(const char* code, SourceSpan span, std::string message) {
-        errors.push_back(view_error(code, tree.file, span, std::move(message)));
+        errors.push_back(view_error(code, file(), span, std::move(message)));
     }
     // The scope that answers for this name.
     const ViewScope& scope(std::string_view name) const { return bound.contains(name) ? bound : fallback; }
@@ -105,7 +112,7 @@ struct detail::ViewLoader {
         } catch (const ReactiveError& error) {
             auto diagnostic = error.diagnostic();
             diagnostic.byte_offset = span.begin;
-            diagnostic.source = DiagnosticSource{{tree.file, span}, DiagnosticOrigin::value};
+            diagnostic.source = DiagnosticSource{{file(), span}, DiagnosticOrigin::value};
             errors.push_back(std::move(diagnostic));
             return std::nullopt;
         }
@@ -402,7 +409,7 @@ struct detail::ViewLoader {
     // A component invocation: its props evaluated where it stands, its children composed there for its Slot, and
     // its element composed with only its props as local names.
     std::optional<Element> invoke(const Node& node, const Component& component) {
-        if (std::find(active.begin(), active.end(), component.name) != active.end()) {
+        if (std::find(active.begin(), active.end(), &component) != active.end()) {
             report("view_kind", node.span, "Component '" + component.name + "' uses itself.");
             return std::nullopt;
         }
@@ -449,15 +456,17 @@ struct detail::ViewLoader {
                 valid = false;
                 continue;
             }
-            // A default reads no prop or item.
+            // A default reads no prop or item and is located in the component's file.
             auto outer = std::exchange(locals, {});
+            modules.push_back(component.module);
             auto value = scalar(Property{prop.name, false, *prop.fallback, prop.span});
-            locals = std::move(outer);
             if (value && !matches(*value, prop.type)) {
                 report("view_value", prop.fallback->span,
                        "Give `" + prop.name + "` " + type_name(prop.type) + ", not " + type_of(*value) + ".");
                 value.reset();
             }
+            modules.pop_back();
+            locals = std::move(outer);
             if (!value) {
                 valid = false;
                 continue;
@@ -469,8 +478,10 @@ struct detail::ViewLoader {
         if (!valid) return std::nullopt;
         auto outer = std::exchange(locals, std::move(props));
         slots.push_back({&content});
-        active.push_back(component.name);
+        active.push_back(&component);
+        modules.push_back(component.module);
         auto made = element(component.root);
+        modules.pop_back();
         active.pop_back();
         const bool placed = slots.back().placed;
         slots.pop_back();
@@ -550,8 +561,8 @@ struct detail::ViewLoader {
             return std::nullopt;
         }
         if (!builtin(node.kind)) {
-            if (const auto found = tree.components.find(node.kind); found != tree.components.end())
-                return invoke(node, found->second);
+            const auto& visible = tree.visible[modules.back()];
+            if (const auto found = visible.find(node.kind); found != visible.end()) return invoke(node, *found->second);
             std::string message;
             if (node.kind == "Option")
                 message = "Write an Option inside a Dropdown or ComboBox.";
@@ -570,7 +581,7 @@ struct detail::ViewLoader {
             return std::nullopt;
         }
         Props props;
-        props.source = SourceLocation{tree.file, node.span};
+        props.source = SourceLocation{file(), node.span};
         std::map<std::string, const Property*, std::less<>> own; // Kind-specific properties and events.
         std::set<std::string, std::less<>> seen;
         for (const auto& property : node.properties) {
@@ -662,7 +673,7 @@ struct detail::ViewLoader {
                                           {.node = std::move(props)});
                     made = std::move(parts.field);
                     lists.push_back(std::move(parts.list));
-                    if (!list_owner) list_owner = node.span;
+                    if (!list_owner) list_owner = {{modules.back(), node.span}};
                 }
             }
         } else {
@@ -760,35 +771,137 @@ struct detail::ViewLoader {
     }
 };
 
-Result<LoadedView> LoadedView::parse(std::string_view source, std::string file) {
-    if (source.size() > max_view_bytes)
-        return {std::nullopt, {view_error("view_size", file, {0, 0}, "Keep a view source within 1 MiB.")}};
+namespace {
+
+// Loads a view's file and, through the host's sources, each file it imports, once each.
+struct ImportLoader {
+    const ViewSources& sources;
+    detail::ViewTree& tree;
+    std::vector<std::string> loading;               // Files being loaded, outermost first.
+    std::vector<std::vector<const Component*>> own; // Each loaded file's components.
+
+    [[noreturn]] static void fail(const std::string& file, SourceSpan span, std::string message,
+                                  const char* code = "view_import") {
+        throw Failure{view_error(code, file, span, std::move(message))};
+    }
+    // Makes a component usable by name in a file, unless another of that name already is.
+    void add(std::size_t module, const Component& component, const std::string& file, SourceSpan span) {
+        const auto [found, added] = tree.visible[module].emplace(component.name, &component);
+        if (!added && found->second != &component)
+            fail(file, span,
+                 "Component '" + component.name + "' is defined in both " + tree.files[found->second->module] +
+                     " and " + tree.files[component.module] + "; a file uses one component of a name.");
+    }
+    // Parses a file, loads what it imports and returns its index among the view's files.
+    std::size_t load(std::string_view source, const std::string& file, bool imported) {
+        if (source.size() > max_view_bytes) fail(file, {0, 0}, "Keep a view source within 1 MiB.", "view_size");
+        auto parsed = Parser(source, file).document(imported);
+        const auto module = tree.files.size();
+        tree.files.push_back(file);
+        tree.visible.emplace_back();
+        own.emplace_back();
+        if (imported)
+            for (const auto& declaration : parsed.declarations)
+                if (declaration.kind == Declaration::Kind::view)
+                    fail(file, declaration.span, "An imported file defines components, not a view.");
+        loading.push_back(file);
+        for (const auto& import : parsed.imports) {
+            const auto path = import_path(import.path, file);
+            if (!path)
+                fail(file, import.span,
+                     "Import a .kumihimo file by a path relative to this file, with `/` between folders, that stays "
+                     "within the root.");
+            if (std::find(loading.begin(), loading.end(), *path) != loading.end())
+                fail(file, import.span, "'" + *path + "' imports this file again: imports must not form a cycle.");
+            std::size_t found = std::find(tree.files.begin(), tree.files.end(), *path) - tree.files.begin();
+            if (found == tree.files.size()) {
+                if (tree.files.size() >= max_view_files)
+                    fail(file, import.span, "Load at most " + std::to_string(max_view_files) + " files for a view.",
+                         "view_size");
+                auto text = sources ? sources(*path) : std::nullopt;
+                if (!text)
+                    fail(file, import.span,
+                         sources ? "No source is named '" + *path + "'."
+                                 : "Supply the view's sources to import '" + *path + "'.");
+                found = load(*text, *path, true);
+            }
+            for (const auto* component : own[found]) add(module, *component, file, import.span);
+        }
+        for (auto& [name, component] : parsed.components) {
+            component.module = module;
+            const auto span = component.span;
+            const auto& stored = tree.components.emplace_back(std::move(component));
+            own[module].push_back(&stored);
+            add(module, stored, file, span);
+        }
+        loading.pop_back();
+        if (!imported) {
+            tree.name = std::move(parsed.name);
+            tree.root = std::move(parsed.root);
+        }
+        return module;
+    }
+};
+
+} // namespace
+
+std::optional<std::string> import_path(std::string_view path, std::string_view from) {
+    constexpr std::string_view extension = ".kumihimo";
+    if (path.empty() || path.front() == '/' || path.find_first_of("\\:") != std::string_view::npos ||
+        path.size() <= extension.size() || !path.ends_with(extension))
+        return std::nullopt;
+    std::vector<std::string_view> segments;
+    // The folders of the importing file, then the path's segments.
+    for (std::size_t at = 0, slash; (slash = from.find('/', at)) != std::string_view::npos; at = slash + 1)
+        segments.push_back(from.substr(at, slash - at));
+    for (std::size_t at = 0; at <= path.size();) {
+        const auto slash = std::min(path.find('/', at), path.size());
+        const auto segment = path.substr(at, slash - at);
+        at = slash + 1;
+        if (segment.empty()) return std::nullopt;
+        if (segment == ".") continue;
+        if (segment == "..") {
+            if (segments.empty()) return std::nullopt;
+            segments.pop_back();
+            continue;
+        }
+        segments.push_back(segment);
+    }
+    std::string joined;
+    for (const auto segment : segments) joined += (joined.empty() ? "" : "/") + std::string(segment);
+    return joined;
+}
+
+Result<LoadedView> LoadedView::parse(std::string_view source, std::string file, const ViewSources& sources) {
+    auto tree = std::make_shared<detail::ViewTree>();
     try {
-        auto parsed = Parser(source, file).document();
-        return {LoadedView(std::make_shared<const detail::ViewTree>(detail::ViewTree{
-                    std::move(parsed.name), std::move(file), std::move(parsed.root), std::move(parsed.components)})),
-                {}};
+        ImportLoader{sources, *tree, {}, {}}.load(source, file, false);
     } catch (const Failure& failure) {
         return {std::nullopt, {failure.diagnostic}};
     }
+    return {LoadedView(std::move(tree)), {}};
 }
 
 const std::string& LoadedView::name() const noexcept { return tree_->name; }
-const std::string& LoadedView::file() const noexcept { return tree_->file; }
+const std::string& LoadedView::file() const noexcept { return tree_->files.front(); }
+const std::vector<std::string>& LoadedView::files() const noexcept { return tree_->files; }
 
 Result<Element> LoadedView::compose(const ViewScope& fallback) const {
     detail::ViewLoader loader{scope_, fallback, *tree_};
     auto element = loader.element(tree_->root, true);
-    if (!loader.lists.empty())
+    if (!loader.lists.empty()) {
+        loader.modules = {loader.list_owner->first};
         loader.report(
-            "view_property", *loader.list_owner,
+            "view_property", loader.list_owner->second,
             "A ComboBox's list is composed under the view's root: make the root a Column, Row or ScrollView.");
+    }
     if (!loader.errors.empty()) return {std::nullopt, std::move(loader.errors)};
     return {std::move(*element), {}};
 }
 
-Result<Element> load_view(std::string_view source, std::string file, const ViewScope& scope) {
-    auto view = LoadedView::parse(source, std::move(file));
+Result<Element> load_view(std::string_view source, std::string file, const ViewScope& scope,
+                          const ViewSources& sources) {
+    auto view = LoadedView::parse(source, std::move(file), sources);
     if (!view) return {std::nullopt, std::move(view.diagnostics)};
     return view.value->compose(scope);
 }

@@ -1,0 +1,9 @@
+// Field({"Account"}, ...) in main.cpp: a caption beside a Column of controls, which settings.kumihimo imports.
+component Field {
+    prop label: string
+    Row {
+        gap: 12
+        Text { text: label }
+        Column { Slot { } }
+    }
+}

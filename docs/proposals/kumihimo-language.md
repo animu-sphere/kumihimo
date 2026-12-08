@@ -1,6 +1,6 @@
 # `.kumihimo` source language
 
-> Partly implemented: a `view` and its `component`s, of the Settings starter's widgets with style properties, bindings, commands, `if`, `for` over lists of strings and bounded expressions, whose names the host binds or a runtime resolves to its own, and that presents what the first app's and the Settings starter's C++ compositions present, with its grammar and canonical formatter, is [Implemented `.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views). The rest of this page is proposed: its extended syntax and names are candidates, not a grammar or API contract. Unscheduled work is in the [backlog](../roadmap/backlog.md#unscheduled--authoring-and-tooling), active scope in [current work](../roadmap/current.md).
+> Partly implemented: a `view` and its `component`s, of the Settings starter's widgets with style properties, bindings, commands, `if`, `for` over lists of strings and bounded expressions, with components imported from other files, whose names the host binds or a runtime resolves to its own, and that presents what the first app's and the Settings starter's C++ compositions present, with its grammar and canonical formatter, is [Implemented `.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views). The rest of this page is proposed: its extended syntax and names are candidates, not a grammar or API contract. Unscheduled work is in the [backlog](../roadmap/backlog.md#unscheduled--authoring-and-tooling), active scope in [current work](../roadmap/current.md).
 
 ## Goal
 
@@ -135,7 +135,7 @@ import "./components/settings_row.kumihimo"
 import shader "./shaders/aurora.slang" as Aurora
 ```
 
-Imports resolve from explicit asset roots through a dependency graph. Cycles, colliding names, references outside a root and unknown names are rejected. General namespaces, aliases and export rules are decided from multi-file examples. Core opens no file or network connection: a host resolver supplies the content and a normalized identity for each import.
+Importing a file's components by a path relative to the importing file, resolved within one root through a host's sources, with cycles, colliding names, paths outside the root and missing files rejected, is [implemented](../architecture/ui-model.md#implemented-kumihimo-views). Imports of shaders, aliases, selective imports and export rules are decided from multi-file examples.
 
 ### Conditionals, repetition and identity
 
@@ -249,7 +249,7 @@ Owner checks join the [testing guide](../guides/testing.md) as the contracts are
 
 ## Promotion criteria
 
-Promote the language in the slice a reference operation needs. The first app's and the Settings starter's views, with the grammar, diagnostics and formatter, are implemented. The [backlog](../roadmap/backlog.md#unscheduled--authoring-and-tooling) orders what follows: imports and keyed UI, then explicit reload of these views. Each slice defines its grammar subset, IR, diagnostics and owner tests before it moves to an architecture page.
+Promote the language in the slice a reference operation needs. The first app's and the Settings starter's views, with the grammar, diagnostics and formatter, are implemented. Component imports are implemented too. The [backlog](../roadmap/backlog.md#unscheduled--authoring-and-tooling) orders what follows: keyed UI, then explicit reload of these views. Each slice defines its grammar subset, IR, diagnostics and owner tests before it moves to an architecture page.
 
 ## Open questions and non-goals
 

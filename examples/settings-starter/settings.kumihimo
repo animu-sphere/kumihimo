@@ -2,15 +2,7 @@
 // commands by name; main.cpp binds `saved`, `sections` and the scrollbar's hover and focus, whose runtime names
 // are not identifiers.
 
-// Field({"Account"}, ...): a caption beside a Column of controls.
-component Field {
-    prop label: string
-    Row {
-        gap: 12
-        Text { text: label }
-        Column { Slot { } }
-    }
-}
+import "field.kumihimo"
 
 view Settings {
     Column {

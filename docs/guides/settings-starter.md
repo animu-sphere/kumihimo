@@ -8,7 +8,7 @@ Use the compiler and CMake prerequisites from [Getting Started](getting-started.
 
 ```powershell
 New-Item -ItemType Directory -Path build-settings-starter-source -Force | Out-Null
-Copy-Item examples/settings-starter/main.cpp, examples/settings-starter/settings.kumihimo, examples/settings-starter/CMakeLists.txt, examples/settings-starter/native_win32.hpp -Destination build-settings-starter-source
+Copy-Item examples/settings-starter/main.cpp, examples/settings-starter/settings.kumihimo, examples/settings-starter/field.kumihimo, examples/settings-starter/CMakeLists.txt, examples/settings-starter/native_win32.hpp -Destination build-settings-starter-source
 cmake -S build-settings-starter-source -B build-settings-starter -G "Visual Studio 18 2026" -A x64 `
     -DKUMIHIMO_SOURCE_DIR=C:/dev/kumihimo
 cmake --build build-settings-starter --config Debug --parallel 4 -- /nodeReuse:false
@@ -104,10 +104,11 @@ The process exits nonzero with diagnostics on failure. Running without arguments
 
 ## Write the form as a view
 
-[settings.kumihimo](../../examples/settings-starter/settings.kumihimo) writes `Settings` as a [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views). A `Field` component takes the caption as a typed prop and places the control written inside it at its `Slot`. `for section in sections` repeats the category Buttons, `if selected == section` chooses the marked one, `"settings.section." + section` names its command, and `if`/`else if`/`else` chooses the Account, Feature or About branch. The scrollbar names its target, and the runtime supplies the form's scroll box.
+[settings.kumihimo](../../examples/settings-starter/settings.kumihimo) writes `Settings` as a [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views). It imports the `Field` component from [field.kumihimo](../../examples/settings-starter/field.kumihimo), which takes the caption as a typed prop and places the control written inside it at its `Slot`; `main` reads both files from the folder of `settings.kumihimo`. `for section in sections` repeats the category Buttons, `if selected == section` chooses the marked one, `"settings.section." + section` names its command, and `if`/`else if`/`else` chooses the Account, Feature or About branch. The scrollbar names its target, and the runtime supplies the form's scroll box.
 
 ```cpp
-auto view = take(ui::Runtime::load_view(source, "settings.kumihimo"));
+// read_view returns a file of the view's folder by its path there, such as "field.kumihimo".
+auto view = take(ui::Runtime::load_view(*read_view("settings.kumihimo"), "settings.kumihimo", read_view));
 view.value("saved", saved)
     .list("sections", ui::Value<std::vector<std::string>>(sections))
     .bind("scrollbar_hovered", bar_hovered)

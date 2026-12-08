@@ -86,5 +86,6 @@ if(KUMIHIMO_BUILD_TOOLS)
     # Every .kumihimo source in the repository is formatted.
     kumihimo_add_check(view_format kumihimo_view contract core format --check
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/first-app/first-app.kumihimo
-        ${CMAKE_CURRENT_SOURCE_DIR}/examples/settings-starter/settings.kumihimo)
+        ${CMAKE_CURRENT_SOURCE_DIR}/examples/settings-starter/settings.kumihimo
+        ${CMAKE_CURRENT_SOURCE_DIR}/examples/settings-starter/field.kumihimo)
 endif()
