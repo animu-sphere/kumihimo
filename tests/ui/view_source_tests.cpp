@@ -1,5 +1,6 @@
 #include <kumihimo/ui/view_source.hpp>
 #include <kumihimo/ui/runtime.hpp>
+#include <kumihimo/replay/replay.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <fstream>
@@ -580,6 +581,93 @@ void runtime_names() {
     check(has(Runtime::load_view("view V { Column { gap 1 } }", "names.kumihimo").diagnostics, "view_syntax", ""),
           "Loading must report syntax errors before any name is bound");
 }
+// A mounted view reloaded after its source was edited: an accepted edit keeps the states, focus and requested scroll
+// offsets by author ID and is composed from then on; a rejected one keeps the accepted view and presentation.
+void reload() {
+    PlaceholderTextShaper text;
+    const std::string original = R"(view Edited {
+    ScrollView {
+        id: form
+        height: 80
+        Column {
+            Text { id: title  text: "Before"  height: 40 }
+            Checkbox { id: first  label: "First"  checked: bind(first)  height: 40 }
+            Checkbox { id: second  label: "Second"  checked: bind(second)  height: 40 }
+            Checkbox { id: third  label: "Third"  checked: bind(third)  height: 40 }
+            if first { Text { id: shown  text: "First is on" } }
+        }
+    }
+})";
+    // The original source with each `from` replaced by its `to`.
+    const auto edited = [&](std::vector<std::pair<std::string_view, std::string_view>> edits) {
+        auto source = original;
+        for (const auto& [from, to] : edits) source.replace(source.find(from), from.size(), to);
+        return take(Runtime::load_view(source, "edited.kumihimo"));
+    };
+    {
+        Runtime app({.viewport = {320, 200}, .text = &text});
+        check(
+            has(app.reload(take(Runtime::load_view(original, "edited.kumihimo"))).diagnostics, "runtime_unmounted", ""),
+            "Reloading before mount must be rejected");
+    }
+    Runtime app({.viewport = {320, 200}, .text = &text});
+    const auto first = app.state("first", false);
+    const auto third = app.state("third", false);
+    (void)app.state("second", false);
+    take(app.mount(take(Runtime::load_view(original, "edited.kumihimo"))));
+    check(app.record().empty(), "Recording must start");
+    // The host focuses the last Checkbox, which scrolls the form, and turns the first on.
+    (void)take(app.update([&](Change& change) {
+        change.focus("third");
+        change.set(first, true);
+    }));
+    const auto scrolled = app.scroll("form")->geometry.offset;
+    check(app.focused() == "third" && scrolled.y > 0 && app.semantic("shown"), "The form must scroll to its focus");
+
+    // An accepted edit: new text, a new bound control and the conditional kept.
+    const auto fourth = app.state("fourth", false);
+    const auto accepted = app.reload(
+        edited({{"\"Before\"", "\"After\""},
+                {"if first", "Checkbox { id: fourth  label: \"Fourth\"  checked: bind(fourth) }\nif first"}}));
+    check(accepted && accepted.value->replaced && take(app.semantic("title")).name == "After" &&
+              app.focused() == "third" && app.scroll("form")->geometry.offset == scrolled && first.read() &&
+              app.semantic("shown"),
+          "An accepted reload must keep the states, focus and scroll offsets by author ID");
+    (void)take(app.activate("fourth"));
+    check(fourth.read(), "A control the reloaded view shows first must bring its generated command");
+    // Later replacements compose the reloaded view.
+    (void)take(app.update([&](Change& change) { change.set(first, false); }));
+    check(!app.semantic("shown") && take(app.semantic("title")).name == "After",
+          "A replacement after a reload must compose the reloaded view");
+    const auto frame = app.frame();
+    const auto requested = app.scroll("form")->geometry.offset;
+
+    // Rejected edits: a missing name, and a control that lowering rejects. The view accepted last stays.
+    const auto missing = app.reload(edited({{"bind(second)", "bind(missing)"}}));
+    const auto named = std::any_of(missing.diagnostics.begin(), missing.diagnostics.end(), [](const auto& error) {
+        return error.code == "view_name" && error.source && error.source->location.file == "edited.kumihimo";
+    });
+    const auto unnamed = app.reload(edited({{"Checkbox { id: second  ", "Checkbox { "}}));
+    const auto located = std::any_of(unnamed.diagnostics.begin(), unnamed.diagnostics.end(), [](const auto& error) {
+        return error.source && error.source->location.file == "edited.kumihimo";
+    });
+    check(!missing && named && !unnamed && located && app.frame() == frame && app.focused() == "third" &&
+              app.scroll("form")->geometry.offset == requested && !first.read(),
+          "A rejected reload must keep the accepted presentation, focus and offsets, with located diagnostics");
+    (void)take(app.update([&](Change& change) { change.set(first, true); }));
+    (void)take(app.activate("third"));
+    check(third.read() && app.semantic("shown") && take(app.semantic("title")).name == "After" &&
+              app.semantic("fourth"),
+          "After a rejected reload the accepted view must keep composing and taking input");
+
+    // An edit that removes the focused control is accepted like any replacement without it.
+    check(app.reload(edited({{"Checkbox { id: third  label: \"Third\"  checked: bind(third)  height: 40 }", ""}})) &&
+              !app.semantic("third") && take(app.semantic("title")).name == "Before" && app.focused() != "third",
+          "A reload that removes the focused control must be accepted and move focus");
+    // Playback reaches every presentation the reloads accepted.
+    const auto played = take(play_replay(take(app.recording()), text));
+    check(played.generations.back().paint == app.frame(), "Replay must reach the reloaded presentation");
+}
 // Components with props and a Slot, `if`/`else if`/`else`, `for` over a list, and expressions, composed again for
 // every replacement once mounted.
 void composition() {
@@ -888,12 +976,13 @@ int main() {
         percent_parity();
         diagnostics();
         runtime_names();
+        reload();
         composition();
         composition_diagnostics();
         imports();
         formatting();
-        std::cout << ".kumihimo view parity, Settings widget, name binding, composition, diagnostic, location, "
-                     "import and formatting checks passed\n";
+        std::cout << ".kumihimo view parity, Settings widget, name binding, reload, composition, diagnostic, "
+                     "location, import and formatting checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

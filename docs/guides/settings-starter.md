@@ -95,7 +95,7 @@ The numeric sequence then focuses Volume, checks endpoints/steps and pointer dra
 
 ```text
 6 owned saves; 88 host commands; 640x240 RGBA8 capture in memory (placeholder text, synthetic glyphs; no window); 551 replay steps reach 251 accepted frames
-settings.kumihimo presents the same 251 frames
+settings.kumihimo presents the same 251 frames, then reloads an edit and rejects a mistake
 ```
 
 The runtime [records](../architecture/ui-model.md#implemented-c-runtime-facade) the sequence from the first presentation on with `app.record()`. At the end the starter plays `app.recording()` back and requires every frame the sequence left accepted to appear in order, ending at the final one. `--record <file>` runs the same sequence and also saves the recording as [Replay JSON](../architecture/replay.md#implemented-replay-json-v1), which `kumihimo_snapshot capture` [turns into a snapshot bundle](../architecture/inspection.md#implemented-snapshot-bundle-tooling).
@@ -109,14 +109,27 @@ The process exits nonzero with diagnostics on failure. Running without arguments
 ```cpp
 // read_view returns a file of the view's folder by its path there, such as "field.kumihimo".
 auto view = take(ui::Runtime::load_view(*read_view("settings.kumihimo"), "settings.kumihimo", read_view));
-view.value("saved", saved)
-    .list("sections", ui::Value<std::vector<std::string>>(sections))
-    .bind("scrollbar_hovered", bar_hovered)
-    .bind("scrollbar_focused", bar_focused);
-take(app.mount(view));
+const auto bound = [&](ui::LoadedView view) {
+    view.value("saved", saved)
+        .list("sections", ui::Value<std::vector<std::string>>(sections))
+        .bind("scrollbar_hovered", bar_hovered)
+        .bind("scrollbar_focused", bar_focused);
+    return view;
+};
+take(app.mount(bound(view)));
 ```
 
 The runtime binds every other name to its state, the `summary` computed value or the command of that name. `saved`, `sections` and the scrollbar flags are bound explicitly, because the runtime's names for them are not view identifiers or the list is not a runtime state. The runtime composes the view again for every replacement, as it calls the C++ composition function again. `main` runs the scripted sequence a second time on the view and requires the same accepted frames, in order, and the same printed observations as the C++ run; the Windows modes and `--record` use the C++ composition.
+
+## Reload an edited view
+
+When a file of the view changes, the host loads `settings.kumihimo` again with everything it imports, binds the same names and passes the result to `app.reload`:
+
+```cpp
+take(app.reload(bound(take(ui::Runtime::load_view(*read_view("settings.kumihimo"), "settings.kumihimo", read_view)))));
+```
+
+The [runtime](../architecture/ui-model.md#implemented-kumihimo-views) prepares the reloaded view like any other replacement, so the draft, the saved copies, focus and the form's scroll offset stay. After the view run, `main` focuses Volume, which scrolls the form, and reloads an edit to `field.kumihimo` that widens the `Field` gap: the Account field's control moves, while focus, the draft and the offset do not. It then reloads an edit that misspells Apply's command; the reload is rejected with a `view_name` diagnostic at the misspelled bytes, and the accepted view, frame and offset stay, so the Right key still steps Volume through it. The starter supplies each edit in memory; a host that watches the folder would load the saved files instead.
 
 ## Compose the application and its styles
 

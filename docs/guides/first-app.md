@@ -55,6 +55,16 @@ take(app.mount(view));
 
 The view's `bind(enabled)` and `summary` name the runtime's `enabled` state and `summary` computed value, so the host passes nothing else, and its Checkbox requests the same `state.enabled`. To point a name elsewhere, bind it on the view before mounting, such as `view.value("summary", other)` or `view.command("apply", handle)` for `on activate: apply`. A name that is missing or of the wrong type, and any other problem in the source, is reported at its bytes in the file, and nothing is mounted. CMake passes the view's path to `main.cpp` as `FIRST_APP_VIEW`.
 
+## Reload an edited view
+
+A host reloads the view when its source changes, such as when the author saves it: it loads the source again, binds any names it bound before, and passes the view to `app.reload`. After its session on the view, `main` edits the source in memory so the summary reads `"Summary: " + summary` and reloads it:
+
+```cpp
+take(app.reload(take(ui::Runtime::load_view(source, "first-app.kumihimo"))));
+```
+
+The runtime prepares the reloaded view like any [replacement](../architecture/ui-model.md#implemented-kumihimo-views): `enabled` keeps its value, `toggle` keeps focus, and later replacements compose the edited view. A source that does not parse fails in `load_view` before the runtime sees it. A view that parses but cannot be presented is rejected by `reload`: `main` then misspells `bind(enabled)` as `bind(enable)`, and `reload` returns a `view_name` diagnostic whose span `text_position` turns into the misspelled line and column, while the edited view stays on screen and the next `Activate` still toggles the Checkbox. The example keeps its edits in memory; watching the file is up to the host.
+
 ## Grow the application
 
 Continue with the copyable [Settings edit/Apply starter](settings-starter.md) for a controlled username field, Checkbox, owned save copies and reusable class styles through the same runtime. Then follow the larger [Settings fixture](development.md#settings-form-fixture) for section choices, scrolling, theme styles and hover/focus/pressed feedback. Its [consumer design](../integrations/settings-app.md) separates application behavior from runtime contracts, and its replay reconstructs accepted views without re-executing the C++ command host. The [testing guide](testing.md) explains how to verify new operations. Proposed API syntax belongs in [proposals](../proposals/cpp-authoring.md); use source-backed contracts when extending this application.

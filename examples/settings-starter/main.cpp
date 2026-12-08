@@ -167,6 +167,7 @@ struct SyntheticGlyphs final : GlyphRasterizer {
 // How one run of the Settings session is driven.
 struct RunOptions {
     const ui::LoadedView* view = nullptr; // Mounted instead of the C++ composition.
+    ui::ViewSources sources;              // The view's files, which an edited view is loaded again from.
     std::ostream* out = nullptr;          // Receives the observed names and the summary.
     std::string_view native;              // "--native" or "--native-smoke" opens a window instead of the script.
     const char* record = nullptr;         // Where the scripted sequence's Replay JSON recording is saved.
@@ -269,15 +270,18 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
                                    [&, id](ui::Change& change) { change.set(selected, id); }));
     const SettingsCommands registered{apply, cancel, scroll, std::move(select)};
 
-    if (options.view) {
-        // The view's other names resolve to the runtime's states, summary and commands of the same name.
-        auto view = *options.view;
+    // The names a loaded view binds itself, the same for the view mounted and every view reloaded later. Its other
+    // names resolve to the runtime's states, summary and commands of the same name.
+    const auto bound = [&](ui::LoadedView view) {
         view.value("saved", saved)
             .list("sections", ui::Value<std::vector<std::string>>(sections))
             .bind("scrollbar_hovered", bar_hovered)
             .bind("scrollbar_focused", bar_focused);
-        take(app.mount(view));
-    } else
+        return view;
+    };
+    if (options.view)
+        take(app.mount(bound(*options.view)));
+    else
         take(app.mount([&] {
             // Bound controls request generated commands that stage each change without a hand-written command:
             // state.username edits, state.enabled toggles, state.volume, state.scale and state.sidebar take the
@@ -1364,6 +1368,49 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
         << " RGBA8 capture in memory (placeholder text, synthetic glyphs; no window); " << recording.steps.size()
         << " replay steps reach " << presented.size() << " accepted frames\n";
     accepted = std::move(presented);
+    if (!options.view) return 0;
+
+    // A host reloads the view when one of its files is edited. Each reload loads settings.kumihimo again with
+    // everything it imports, so an edit to the imported Field reaches every field. The accepted edit keeps the
+    // draft, focus and the form's scroll offset; the next one misspells a command, so it is rejected and the
+    // edited view stays.
+    seek("volume");
+    const auto form_offset = offset("settings-form");
+    const auto kept = std::tuple{username.read(), draft(), applied, saves, app.focused()};
+    require(form_offset.y > 0, "The focused Volume did not scroll the form");
+    const auto edited = [&](std::string_view file, std::string_view from, std::string_view to) {
+        return [&, file, from, to](std::string_view name) -> std::optional<std::string> {
+            auto source = options.sources(name);
+            if (!source || name != file) return source;
+            const auto at = source->find(from);
+            require(at != std::string::npos, "The edit's text is missing from the view");
+            return source->replace(at, from.size(), to);
+        };
+    };
+    const auto reload = [&](const ui::ViewSources& sources) {
+        return app.reload(
+            bound(take(ui::Runtime::load_view(*sources("settings.kumihimo"), "settings.kumihimo", sources))));
+    };
+    const auto wider = edited("field.kumihimo", "gap: 12", "gap: 20");
+    const auto before = geometry("volume").border_box;
+    const auto field = geometry("username").border_box.origin.x;
+    take(reload(wider));
+    require(geometry("username").border_box.origin.x == field + 8, "The edited Field's gap was not reloaded");
+    require(std::tuple{username.read(), draft(), applied, saves, app.focused()} == kept &&
+                offset("settings-form") == form_offset && geometry("volume").border_box == before &&
+                revealed(geometry("volume")),
+            "The reloaded view did not keep the draft, focus and scroll offset");
+    const auto frame = app.frame();
+    const auto misspelled = edited("settings.kumihimo", "on activate: settings.apply", "on activate: settings.aply");
+    const auto rejected =
+        reload([&](std::string_view name) { return name == "field.kumihimo" ? wider(name) : misspelled(name); });
+    require(!rejected && rejected.diagnostics.front().code == "view_name" && app.frame() == frame &&
+                std::tuple{username.read(), draft(), applied, saves, app.focused()} == kept &&
+                offset("settings-form") == form_offset,
+            "A misspelled command did not leave the accepted view");
+    send(KeyDown{Key::right});
+    require(volume.read() == applied.volume + 5 && output_volume == volume.read() && app.focused() == "volume",
+            "The edited view stopped taking input after a rejected reload");
     return 0;
 }
 
@@ -1420,10 +1467,11 @@ int main(int argc, char** argv) {
         const auto view = take(ui::Runtime::load_view(*source, "settings.kumihimo", read_view));
         std::vector<UiDrawList> written;
         std::ostringstream written_out;
-        (void)run({.view = &view, .out = &written_out}, written);
+        (void)run({.view = &view, .sources = read_view, .out = &written_out}, written);
         require(written == composed && written_out.str() == composed_out.str(),
                 "The view's frames differ from the C++ composition's");
-        std::cout << "settings.kumihimo presents the same " << written.size() << " frames\n";
+        std::cout << "settings.kumihimo presents the same " << written.size()
+                  << " frames, then reloads an edit and rejects a mistake\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
