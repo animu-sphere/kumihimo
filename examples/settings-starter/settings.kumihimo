@@ -4,6 +4,23 @@
 
 import "field.kumihimo"
 
+// The Apply and Cancel Buttons, which request the commands an invocation gives them.
+component Actions {
+    prop apply: command
+    prop cancel: command
+    Row {
+        gap: 12
+        Button {
+            id: "apply"
+            label: "Apply"
+            on activate: apply
+            classes: "control"
+            background: rgb(0.6, 0.75, 0.95)
+        }
+        Button { id: "cancel"  label: "Cancel"  on activate: cancel  classes: "control" }
+    }
+}
+
 view Settings {
     Column {
         id: settings
@@ -91,17 +108,7 @@ view Settings {
                         Option { key: dark  label: "Dark" }
                     }
                     Text { id: summary  text: summary  classes: "status" }
-                    Row {
-                        gap: 12
-                        Button {
-                            id: apply
-                            label: "Apply"
-                            on activate: settings.apply
-                            classes: "control"
-                            background: rgb(0.6, 0.75, 0.95)
-                        }
-                        Button { id: cancel  label: "Cancel"  on activate: settings.cancel  classes: "control" }
-                    }
+                    Actions { on apply: settings.apply  on cancel: settings.cancel }
                     Text { id: "save-result"  text: saved  classes: "status" }
                     Slider { id: volume  label: "Volume"  value: bind(volume)  min: 0  max: 100  step: 5  classes: "control" }
                     Slider { id: scale  label: "Scale"  value: bind(scale)  min: 0.75  max: 2  step: 0.25  classes: "control" }

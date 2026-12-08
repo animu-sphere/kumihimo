@@ -801,6 +801,128 @@ void record_diagnostics() {
                    scope)),
           "A key on a component invocation, and none over strings, must compose");
 }
+// A card in C++: a title with named header content beside it, the default body below, and a Button requesting the
+// command it is given.
+Element Card(std::string title, std::vector<Element> header, std::vector<Element> body, const CommandHandle& go,
+             std::string id) {
+    std::vector<Element> top{Text(std::move(title))};
+    for (auto& element : header) top.push_back(std::move(element));
+    return Column({Row(std::move(top)).gap(8), Column(std::move(body)), Button("Go", go).id(std::move(id))}).gap(4);
+}
+// A component with a named slot, a default slot and a command prop presents what the same C++ function presents,
+// and its Button requests the command the invocation names.
+void slot_parity() {
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {320, 200}, .text = &text}), view({.viewport = {320, 200}, .text = &text});
+    std::vector<std::string> ran;
+    const auto commands = [&](Runtime& app) {
+        return std::pair{
+            take(app.command(Command("app.first", "First").run([&](Change&) { ran.push_back("first"); }))),
+            take(app.command(Command("app.second", "Second").run([&](Change&) { ran.push_back("second"); })))};
+    };
+    const auto [first, second] = commands(cpp);
+    take(cpp.mount(Column({Card("First", {Text("new").id("badge")}, {Text("Body").id("body")}, first, "go-first"),
+                           Card("Second", {}, {}, second, "go-second")})));
+    const auto [view_first, view_second] = commands(view);
+    auto loaded = take(Runtime::load_view(R"view(
+component Card {
+    prop title: string
+    prop name: string
+    prop go: command
+    Column {
+        gap: 4
+        Row { gap: 8  Text { text: title }  Slot { name: header } }
+        Column { Slot { } }
+        Button { id: name  label: "Go"  on activate: go }
+    }
+}
+view Cards {
+    Column {
+        Card {
+            title: "First"
+            name: "go-first"
+            on go: app.first
+            slot header { Text { id: badge  text: "new" } }
+            Text { id: body  text: "Body" }
+        }
+        Card { title: "Second"  name: "go-second"  on go: second }
+    }
+}
+)view",
+                                          "cards.kumihimo"));
+    loaded.command("second", view_second);
+    take(view.mount(loaded));
+    same(cpp, view, "Named slots, a default slot and a command prop must present what the C++ function presents");
+    (void)take(view.activate("go-second"));
+    (void)take(view.activate("go-first"));
+    check((ran == std::vector<std::string>{"second", "first"}),
+          "A command prop must request the command its invocation names, under the view's own name or its ID");
+
+    // A component forwards its own slots and command prop to another, and a named slot it is not given stays empty.
+    Runtime forwarded({.viewport = {320, 200}, .text = &text});
+    const auto [forward_first, forward_second] = commands(forwarded);
+    take(forwarded.mount(take(Runtime::load_view(R"view(
+component Card {
+    prop go: command
+    Column { Row { Slot { name: header } } Column { Slot { } } Button { id: "go"  label: "Go"  on activate: go } }
+}
+component Panel {
+    prop title: string
+    prop act: command
+    Card { on go: act  slot header { Text { id: "title"  text: title } Slot { name: extra } } Slot { } }
+}
+view Forwarded { Column { Panel { title: "Panel"  on act: app.second  slot extra { Text { id: extra  text: "+" } } Text { id: inside  text: "in" } } } }
+)view",
+                                                 "forward.kumihimo"))));
+    (void)take(forwarded.activate("go"));
+    check(take(forwarded.semantic("title")).name == "Panel" && take(forwarded.semantic("extra")).name == "+" &&
+              take(forwarded.semantic("inside")).name == "in" && ran.back() == "second",
+          "A component must forward its named slots, default slot and command prop to another");
+}
+
+// Named slots and command props are checked where they are written.
+void slot_diagnostics() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 160}, .text = &text});
+    const auto go = take(app.command(Command("app.go", "Go")));
+    const auto scope = ViewScope().command(go);
+    const std::string card =
+        "component Card { prop label: string = \"x\"  prop go: command  "
+        "Column { Slot { name: header } Slot { } Button { id: b  label: label  on activate: go } } }\n";
+    const auto expect = [&](std::string_view view, std::string_view code, std::string_view covered,
+                            const char* message) {
+        const auto source = card + std::string(view);
+        check(reports(load(source, scope), code, source, covered), message);
+    };
+    expect("view V { Column { Card { go: app.go } } }", "view_property", "go: app.go",
+           "A command prop must be given with `on`");
+    expect("view V { Column { Card { on go: app.go  on label: app.go } } }", "view_property", "on label: app.go",
+           "A value prop must not be given with `on`");
+    expect("view V { Column { Card { } } }", "view_property", "Card { }", "A command prop must be given");
+    expect("view V { Column { Card { on go: missing } } }", "view_name", "missing",
+           "A command prop must name a command the view reaches");
+    expect("view V { Column { Card { on go: app.go  slot footer { Text { text: \"f\" } } } } }", "view_property",
+           "slot footer { Text { text: \"f\" } }", "A fill must name a slot the component declares");
+    expect("view V { Column { Card { on go: app.go  slot header { } slot header { } } } }", "view_property",
+           "slot header { }", "A slot must be filled once");
+    expect("view V { Column { slot header { } } }", "view_kind", "slot header { }",
+           "A fill must stand inside an invocation");
+    expect("view V { Column { Card { on go: app.go  slot header { slot header { } } } } }", "view_kind",
+           "slot header { }", "A fill's content must not fill the same invocation");
+    const auto own = [&](std::string_view source, std::string_view code, std::string_view covered,
+                         const char* message) { check(reports(load(source, scope), code, source, covered), message); };
+    own("component C { prop go: command  Text { text: go } } view V { Column { C { on go: app.go } } }", "view_value",
+        "go", "A command prop must not be read as a value");
+    own("component C { Column { Slot { name: \"h\" } } } view V { Column { C { } } }", "view_value", "\"h\"",
+        "A slot name must be a bare name");
+    own("component C { Column { Slot { label: h } } } view V { Column { C { } } }", "view_property", "label: h",
+        "A Slot must take only a name");
+    own("component C { Column { if false { Slot { name: h } } } } view V { Column { C { slot h { Text { text: \"t\" } } } } }",
+        "view_property", "slot h { Text { text: \"t\" } }", "A fill no Slot places must be reported");
+    check(has(load("component C { prop go: command = app.go  Column { } } view V { Column { } }", scope).diagnostics,
+              "view_syntax", ""),
+          "A command prop must take no default");
+}
 // Components with props and a Slot, `if`/`else if`/`else`, `for` over a list, and expressions, composed again for
 // every replacement once mounted.
 void composition() {
@@ -1094,6 +1216,29 @@ view V {
           "format_view must keep imports together before a definition");
 
     // A source that does not parse is reported, not formatted.
+    // Command props and named slot fills keep their form.
+    const std::string slotted =
+        "component C {  prop go:command\n  Column { Slot { name: h }  Slot { } } }\nview V {\nC "
+        "{ on go: x\nslot h {\n  Text { text: \"a\" } }\n slot  h { }\nText { text: \"b\" } } }\n";
+    const std::string slotted_canonical = R"(component C {
+    prop go: command
+    Column { Slot { name: h }  Slot { } }
+}
+
+view V {
+    C {
+        on go: x
+        slot h {
+            Text { text: "a" }
+        }
+        slot h { }
+        Text { text: "b" }
+    }
+}
+)";
+    check(take(format_view(slotted, "slots.kumihimo")) == slotted_canonical &&
+              take(format_view(slotted_canonical, "slots.kumihimo")) == slotted_canonical,
+          "format_view must write command props and slot fills canonically");
     check(has(format_view("view V { Column {", "v.kumihimo").diagnostics, "view_syntax", ""),
           "format_view must report a syntax error");
     check(has(format_view(std::string((1u << 20) + 1, ' '), "v.kumihimo").diagnostics, "view_size", ""),
@@ -1114,10 +1259,12 @@ int main() {
         composition_diagnostics();
         records();
         record_diagnostics();
+        slot_parity();
+        slot_diagnostics();
         imports();
         formatting();
         std::cout << ".kumihimo view parity, Settings widget, name binding, reload, composition, record, "
-                     "diagnostic, location, import and formatting checks passed\n";
+                     "slot, diagnostic, location, import and formatting checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

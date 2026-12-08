@@ -154,6 +154,11 @@ private:
     }
     bool comment_in(SourceSpan span) const { return next_ < comments_.size() && comments_[next_].begin < span.end; }
 
+    // What precedes the block of a `for` or a `slot`.
+    static std::string header(const Node& node) {
+        if (node.shape == Node::Shape::fill) return "slot " + node.variable + ' ';
+        return "for " + node.variable + " in " + node.collection + ' ';
+    }
     // A body on one line: `{ }`, or its members two spaces apart.
     std::string inline_body(const std::vector<Member>& members) const {
         if (members.empty()) return "{ }";
@@ -166,8 +171,8 @@ private:
     }
     std::string inline_node(const Node& node) const {
         if (node.shape == Node::Shape::element) return node.kind + ' ' + inline_body(members(node));
-        if (node.shape == Node::Shape::loop)
-            return "for " + node.variable + " in " + node.collection + ' ' + inline_body(members(node.children));
+        if (node.shape == Node::Shape::loop || node.shape == Node::Shape::fill)
+            return header(node) + inline_body(members(node.children));
         std::string text;
         for (std::size_t i = 0; i < node.arms.size(); ++i) {
             text += i == 0 ? "if " : node.conditions[i] ? " else if " : " else ";
@@ -226,8 +231,8 @@ private:
         }
         flush(node.blocks.front().begin, depth);
         begin_line(depth, node.span.begin);
-        if (node.shape == Node::Shape::loop) {
-            out_ += "for " + node.variable + " in " + node.collection + ' ';
+        if (node.shape == Node::Shape::loop || node.shape == Node::Shape::fill) {
+            out_ += header(node);
             block(members(node.children), node.blocks.front(), depth);
         } else {
             for (std::size_t i = 0; i < node.arms.size(); ++i) {
