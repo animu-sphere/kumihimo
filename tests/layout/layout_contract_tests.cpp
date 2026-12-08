@@ -166,6 +166,31 @@ void validated_snapshots() {
     check(stale(styles, layout), "A destroyed holder must release its snapshot");
 }
 
+// A value derived from a held snapshot is built once and shared until the holder releases the snapshot.
+void snapshot_memos() {
+    kumihimo::UiDocument document;
+    document.root.children = {kumihimo::UiNode{}};
+    const auto tree = std::move(*kumihimo::UiTree::create(document).value);
+    std::vector<kumihimo::ResolvedStyle> styles(tree->size());
+    kumihimo::PlaceholderTextShaper text;
+    const auto layout = std::move(*kumihimo::compute_layout({tree.get(), styles, {100, 100}, &text}).value);
+    int builds = 0;
+    const auto memo = [&] {
+        return kumihimo::detail::snapshot_memo(tree.get(), styles, &layout, kumihimo::detail::SnapshotMemo::targeting,
+                                               [&] { return std::make_shared<const int>(++builds); });
+    };
+    const auto value = [](const std::shared_ptr<const void>& p) { return *static_cast<const int*>(p.get()); };
+    check(value(memo()) == 1 && value(memo()) == 2, "A snapshot no holder holds must be derived on every call");
+    kumihimo::detail::ValidatedLayout held;
+    check(held.hold(tree.get(), styles, &layout), "A valid snapshot must be held");
+    const auto first = memo();
+    check(value(first) == 3 && memo() == first && builds == 3, "A held snapshot must share its first derived value");
+    held.release();
+    check(value(memo()) == 4, "A released snapshot must be derived again");
+    check(held.hold(tree.get(), styles, &layout) && value(memo()) == 5 && value(first) == 3,
+          "Holding again must derive anew while earlier values stay alive with their users");
+}
+
 } // namespace
 
 int main() {
@@ -174,6 +199,7 @@ int main() {
         layout_input();
         box_geometry();
         validated_snapshots();
+        snapshot_memos();
         std::cout << "Resolved-style, layout input, and LayoutBox geometry checks passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

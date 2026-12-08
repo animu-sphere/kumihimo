@@ -4,6 +4,7 @@
 #include "../detail/popup.hpp"
 #include "../detail/style_checks.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <mutex>
 #include <string>
@@ -24,10 +25,16 @@ SnapshotKey key_of(const UiTree* tree, std::span<const ResolvedStyle> styles, co
             layout ? layout->boxes.size() : 0};
 }
 
+// A snapshot one ValidatedLayout holds, and the values derived from it so far.
+struct HeldEntry {
+    const ValidatedLayout* holder;
+    SnapshotKey key;
+    std::array<std::shared_ptr<const void>, snapshot_memo_count> memos{};
+};
 // The snapshots every ValidatedLayout holds, by holder.
 struct Held {
     std::mutex mutex;
-    std::vector<std::pair<const ValidatedLayout*, SnapshotKey>> entries;
+    std::vector<HeldEntry> entries;
 };
 Held& held() {
     static Held instance;
@@ -38,7 +45,7 @@ bool is_held(const SnapshotKey& key) {
     auto& registry = held();
     std::lock_guard lock(registry.mutex);
     return std::any_of(registry.entries.begin(), registry.entries.end(),
-                       [&](const auto& entry) { return entry.second == key; });
+                       [&](const auto& entry) { return entry.key == key; });
 }
 
 } // namespace
@@ -65,7 +72,7 @@ bool ValidatedLayout::take(const ValidatedLayout& from, const UiTree* tree, std:
 void ValidatedLayout::enter(const SnapshotKey& key) {
     auto& registry = held();
     std::lock_guard lock(registry.mutex);
-    registry.entries.emplace_back(this, key);
+    registry.entries.push_back({this, key});
     held_ = true;
     key_ = key;
 }
@@ -74,8 +81,33 @@ void ValidatedLayout::release() noexcept {
     if (!held_) return;
     auto& registry = held();
     std::lock_guard lock(registry.mutex);
-    std::erase_if(registry.entries, [&](const auto& entry) { return entry.first == this; });
+    // Derived values free only their own memory, so they may be destroyed under the lock.
+    std::erase_if(registry.entries, [&](const HeldEntry& entry) { return entry.holder == this; });
     held_ = false;
+}
+
+std::shared_ptr<const void> snapshot_memo(const UiTree* tree, std::span<const ResolvedStyle> styles,
+                                          const LayoutResult* layout, SnapshotMemo slot,
+                                          const std::function<std::shared_ptr<const void>()>& build) {
+    const auto key = key_of(tree, styles, layout);
+    const auto index = static_cast<std::size_t>(slot);
+    auto& registry = held();
+    const auto find = [&] {
+        return std::find_if(registry.entries.begin(), registry.entries.end(),
+                            [&](const HeldEntry& entry) { return entry.key == key; });
+    };
+    {
+        std::lock_guard lock(registry.mutex);
+        const auto entry = find();
+        if (entry == registry.entries.end()) return build();
+        if (entry->memos[index]) return entry->memos[index];
+    }
+    auto value = build();
+    std::lock_guard lock(registry.mutex);
+    const auto entry = find();
+    if (entry == registry.entries.end()) return value;
+    if (!entry->memos[index]) entry->memos[index] = value;
+    return entry->memos[index];
 }
 
 std::vector<Diagnostic> validate_layout_snapshot(const UiTree* tree, std::span<const ResolvedStyle> styles,
