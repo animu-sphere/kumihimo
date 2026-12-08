@@ -104,14 +104,14 @@ The process exits nonzero with diagnostics on failure. Running without arguments
 
 ## Write the form as a view
 
-[settings.kumihimo](../../examples/settings-starter/settings.kumihimo) writes `Settings` as a [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views). It imports the `Field` component from [field.kumihimo](../../examples/settings-starter/field.kumihimo), which takes the caption as a typed prop and places the control written inside it at its `Slot`; `main` reads both files from the folder of `settings.kumihimo`. `for section in sections` repeats the category Buttons, `if selected == section` chooses the marked one, `"settings.section." + section` names its command, and `if`/`else if`/`else` chooses the Account, Feature or About branch. The scrollbar names its target, and the runtime supplies the form's scroll box.
+[settings.kumihimo](../../examples/settings-starter/settings.kumihimo) writes `Settings` as a [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views). It imports the `Field` component from [field.kumihimo](../../examples/settings-starter/field.kumihimo), which takes the caption as a typed prop and places the control written inside it at its `Slot`; `main` reads both files from the folder of `settings.kumihimo`. `for section in sections` repeats the category Buttons over records of an `id` and a `label`, each Button keyed by `key: section.id`; `if selected == section.id` chooses the marked one, `"settings.section." + section.id` names its command, and `if`/`else if`/`else` chooses the Account, Feature or About branch. The scrollbar names its target, and the runtime supplies the form's scroll box.
 
 ```cpp
 // read_view returns a file of the view's folder by its path there, such as "field.kumihimo".
 auto view = take(ui::Runtime::load_view(*read_view("settings.kumihimo"), "settings.kumihimo", read_view));
 const auto bound = [&](ui::LoadedView view) {
     view.value("saved", saved)
-        .list("sections", ui::Value<std::vector<std::string>>(sections))
+        .list("sections", section_records()) // {"id", "account"}, {"label", "Account"}, ...
         .bind("scrollbar_hovered", bar_hovered)
         .bind("scrollbar_focused", bar_focused);
     return view;

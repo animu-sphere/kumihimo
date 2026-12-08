@@ -17,6 +17,12 @@ struct ViewLoader;
 struct ViewTree;
 } // namespace detail
 
+// A field of a record a view repeats over: a string, a number or a bool, read as a property or expression reads one.
+using ViewField = std::variant<std::string, double, bool>;
+// One item of a list of records that `for <item> in <list>` repeats over, whose fields the view reads by name as
+// `<item>.<field>`. Name fields as the view names anything: a letter or `_`, then letters, digits and `_`.
+using ViewRecord = std::map<std::string, ViewField, std::less<>>;
+
 // The names a `.kumihimo` view refers to, which the host supplies: values a property reads, states a control binds,
 // lists a view repeats over and commands a control requests. A view reaches nothing else, so every name it uses is
 // checked, with its type, when it is composed. A later entry under a name replaces an earlier one of the same kind.
@@ -34,7 +40,13 @@ public:
     }
     // A list of distinct strings `for <item> in <name>` repeats over, such as section keys.
     ViewScope& list(std::string name, Value<std::vector<std::string>> items) {
-        lists_.insert_or_assign(std::move(name), std::move(items));
+        lists_.insert_or_assign(std::move(name), List(std::move(items)));
+        return *this;
+    }
+    // A list of records `for <item> in <name>` repeats over, such as rows of host data. Each element it repeats
+    // takes a `key` that tells the items apart.
+    ViewScope& list(std::string name, Value<std::vector<ViewRecord>> items) {
+        lists_.insert_or_assign(std::move(name), List(std::move(items)));
         return *this;
     }
     // A registered command, which `on activate: <command ID>` requests.
@@ -59,7 +71,8 @@ private:
     using State = std::variant<Signal<bool>, Signal<TextEditState>, Signal<int>, Signal<float>, Signal<std::string>>;
     std::map<std::string, Value<std::string>, std::less<>> values_;
     std::map<std::string, State, std::less<>> states_;
-    std::map<std::string, Value<std::vector<std::string>>, std::less<>> lists_;
+    using List = std::variant<Value<std::vector<std::string>>, Value<std::vector<ViewRecord>>>;
+    std::map<std::string, List, std::less<>> lists_;
     std::map<std::string, CommandHandle, std::less<>> commands_;
     std::function<std::optional<ScrollBox>(std::string_view)> scroll_boxes_;
     friend struct detail::ViewLoader;
@@ -83,8 +96,9 @@ std::optional<std::string> import_path(std::string_view path, std::string_view f
 // entries, Dropdown and ComboBox of Option entries, Horizontal and VerticalSplitPane of two panes, Vertical and
 // HorizontalScrollbar, and components, as docs/architecture/ui-model.md lists their properties; every element takes
 // `id`, `classes`, `padding`, `gap`, `width`, `height`, `grow`, `background`, `color` and `font_size`. Children can be
-// chosen with `if`/`else if`/`else` and repeated with `for <item> in <list>`; a component places the elements written
-// inside its invocation at its Slot. A property reads one or more strings, numbers, a #RRGGBB[AA], rgb(r, g, b) or
+// chosen with `if`/`else if`/`else` and repeated with `for <item> in <list>` over strings or records, whose fields
+// `<item>.<field>` reads, each repeated element taking a distinct `key`, which records need; a component places the
+// elements written inside its invocation at its Slot. A property reads one or more strings, numbers, a #RRGGBB[AA], rgb(r, g, b) or
 // rgba(r, g, b, a) color, a name, `bind(<state>)` or an expression joining strings with `+`, comparing with `==` and
 // `!=` and negating with `!`. Problems are reported with the source span: view_syntax, view_kind, view_property,
 // view_value and view_name, and view_size or view_depth past the bounds.
@@ -130,6 +144,10 @@ public:
         return *this;
     }
     LoadedView& list(std::string name, Value<std::vector<std::string>> items) {
+        scope_.list(std::move(name), std::move(items));
+        return *this;
+    }
+    LoadedView& list(std::string name, Value<std::vector<ViewRecord>> items) {
         scope_.list(std::move(name), std::move(items));
         return *this;
     }

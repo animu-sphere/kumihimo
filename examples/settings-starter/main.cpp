@@ -50,7 +50,17 @@ struct FieldProps {
 ui::Element Field(FieldProps props, std::vector<ui::Element> children) {
     return ui::Row({ui::Text(std::move(props.label)), ui::Column(std::move(children))}).gap(props.gap);
 }
-const std::vector<std::string> sections{"account", "feature", "about"};
+// The categories: an ID that names the section's Button and command, and the label it shows.
+struct Section {
+    std::string id, label;
+};
+const std::vector<Section> sections{{"account", "Account"}, {"feature", "Feature"}, {"about", "About"}};
+// The categories as the records settings.kumihimo repeats over, with the same `id` and `label` fields.
+std::vector<ui::ViewRecord> section_records() {
+    std::vector<ui::ViewRecord> records;
+    for (const auto& [id, label] : sections) records.push_back({{"id", id}, {"label", label}});
+    return records;
+}
 constexpr ui::SliderRange volume_range{0, 100, 5};
 constexpr ui::NumberRange scale_range{.75, 2, .25}; // The interface scale's decimal stops.
 constexpr ui::SplitPaneLimits pane_limits{96, 240, 8};
@@ -74,8 +84,8 @@ ui::Element Settings(const std::string& selected, ui::Binding<TextEditState> use
                      ui::Binding<float> sidebar, ui::Binding<std::string> about, ui::Binding<std::string> density,
                      ui::Binding<bool> density_open, const ScrollbarView& scrollbar, const SettingsCommands& commands) {
     std::vector<ui::Element> choices;
-    for (const auto& id : sections)
-        choices.push_back(ui::Button((selected == id ? "* " : "") + id, commands.sections.at(id))
+    for (const auto& [id, label] : sections)
+        choices.push_back(ui::Button((selected == id ? "* " : "") + label, commands.sections.at(id))
                               .id("section-" + id)
                               .classes({"control"}));
     std::vector<ui::Element> rows{ui::Text("Section " + selected).id("selected-section").classes({"status"})};
@@ -265,8 +275,8 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     // The runtime requests the form's offset itself before this runs; accepting it needs nothing more.
     const auto scroll = command("settings.scroll", "Scroll settings", [](ui::Change&) {});
     std::map<std::string, ui::CommandHandle> select;
-    for (const std::string id : sections)
-        select.emplace(id, command("settings.section." + id, "Select " + id,
+    for (const auto& [id, label] : sections)
+        select.emplace(id, command("settings.section." + id, "Select " + label,
                                    [&, id](ui::Change& change) { change.set(selected, id); }));
     const SettingsCommands registered{apply, cancel, scroll, std::move(select)};
 
@@ -274,7 +284,7 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     // names resolve to the runtime's states, summary and commands of the same name.
     const auto bound = [&](ui::LoadedView view) {
         view.value("saved", saved)
-            .list("sections", ui::Value<std::vector<std::string>>(sections))
+            .list("sections", section_records())
             .bind("scrollbar_hovered", bar_hovered)
             .bind("scrollbar_focused", bar_focused);
         return view;
@@ -476,11 +486,12 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
             native_window.message(WM_IME_STARTCOMPOSITION);
             compose(L"か", 1);
             // The first category a press reaches in the scrolled sidebar.
-            const auto category = std::find_if(sections.begin(), sections.end(), [&](const std::string& id) {
-                return app.press_target(center(geometry("section-" + id).border_box)) == "section-" + id;
+            const auto category = std::find_if(sections.begin(), sections.end(), [&](const Section& section) {
+                return app.press_target(center(geometry("section-" + section.id).border_box)) ==
+                       "section-" + section.id;
             });
             require(category != sections.end(), "No category takes a press");
-            click(("section-" + *category).c_str());
+            click(("section-" + category->id).c_str());
             require(notifications.back() == CPS_CANCEL && !app.composing() && !username.read().composition &&
                         username.read().text == "Ada 本😀日本" && !window.editing() && !native_window.ime_attached(),
                     "Moving focus did not cancel the composition and detach the IME");
@@ -656,8 +667,8 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
                     name("scale") == "Scale: " + ui::format_number(scale.read()),
                 "Slider value differs");
         require(name("selected-section") == "Section " + selected.read(), "Section name differs");
-        for (const auto& id : sections)
-            require(name("section-" + id) == (selected.read() == id ? "* " : "") + id, "Selected marker differs");
+        for (const auto& [id, label] : sections)
+            require(name("section-" + id) == (selected.read() == id ? "* " : "") + label, "Selected marker differs");
         require(present("username") == (selected.read() == "account") &&
                     present("toggle") == (selected.read() == "feature") &&
                     present("about") == (selected.read() == "about") &&

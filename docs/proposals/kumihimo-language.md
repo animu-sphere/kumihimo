@@ -153,7 +153,7 @@ Column {
 }
 ```
 
-`if`/`else if`/`else`, `for` over a list of distinct strings, and expressions joining strings with `+`, comparing with `==` and `!=` and negating with `!` are [implemented](../architecture/ui-model.md#implemented-kumihimo-views); the runtime composes a view again for each replacement rather than tracking each condition's dependencies, and `key`, field references and items other than strings are proposed. Pure, bounded expressions are admitted step by step, starting with name and field references; arbitrary functions, I/O, unbounded loops and implicit reads of time or randomness are excluded. Conditions and collections join the reactive graph as dependencies.
+`if`/`else if`/`else`, `for` over a list of distinct strings or of records whose fields `item.field` reads, `key` on the elements a `for` repeats, and expressions joining strings with `+`, comparing with `==` and `!=` and negating with `!` are [implemented](../architecture/ui-model.md#implemented-kumihimo-views); the runtime composes a view again for each replacement rather than tracking each condition's dependencies. Lists inside records and scoped IDs derived from keys are proposed. Pure, bounded expressions are admitted step by step, starting with name and field references; arbitrary functions, I/O, unbounded loops and implicit reads of time or randomness are excluded. Conditions and collections join the reactive graph as dependencies.
 
 `id` identifies an author's target for observation and operation; `key` is the continuing identity among siblings and within a repetition scope. A runtime target resolves by owner path plus key or ID. The existing author ID uniqueness contract stays: repeated IDs are not allowed, and scoped IDs, if needed, extend the common IR, inspection and replay contracts together. Repeated keys are rejected, and reordering is checked not to move state by index.
 
@@ -249,7 +249,7 @@ Owner checks join the [testing guide](../guides/testing.md) as the contracts are
 
 ## Promotion criteria
 
-Promote the language in the slice a reference operation needs. The first app's and the Settings starter's views, with the grammar, diagnostics and formatter, are implemented. Component imports and an explicit reload of a mounted view are implemented too. The [backlog](../roadmap/backlog.md#unscheduled--authoring-and-tooling) orders what follows: keyed UI and file watching. Each slice defines its grammar subset, IR, diagnostics and owner tests before it moves to an architecture page.
+Promote the language in the slice a reference operation needs. The first app's and the Settings starter's views, with the grammar, diagnostics and formatter, are implemented. Component imports, records and keys in repetition and an explicit reload of a mounted view are implemented too. The [backlog](../roadmap/backlog.md#unscheduled--authoring-and-tooling) orders what follows: named slots and command props, and file watching. Each slice defines its grammar subset, IR, diagnostics and owner tests before it moves to an architecture page.
 
 ## Open questions and non-goals
 
