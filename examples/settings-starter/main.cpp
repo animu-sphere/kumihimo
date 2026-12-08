@@ -2,6 +2,7 @@
 #include <kumihimo/render/cpu_renderer.hpp>
 #include <kumihimo/replay/replay_serialization.hpp>
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <functional>
@@ -1367,10 +1368,10 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
 }
 
 #ifndef KUMIHIMO_EXAMPLE_LIBRARY
-// The view source beside this file, whose path CMake passes in.
-std::string read_view() {
-    std::ifstream file(SETTINGS_STARTER_VIEW, std::ios::binary);
-    require(bool(file), "Cannot read " SETTINGS_STARTER_VIEW);
+// A view source in the folder of settings.kumihimo, whose path CMake passes in, by its path there.
+std::optional<std::string> read_view(std::string_view name) {
+    std::ifstream file(std::filesystem::path(SETTINGS_STARTER_VIEW).parent_path() / name, std::ios::binary);
+    if (!file) return std::nullopt;
     std::ostringstream source;
     source << file.rdbuf();
     return source.str();
@@ -1413,7 +1414,10 @@ int main(int argc, char** argv) {
         std::cout << composed_out.str();
         // The same form written in settings.kumihimo, run through the same script: every accepted frame and every
         // observed name must match the C++ composition's.
-        const auto view = take(ui::Runtime::load_view(read_view(), "settings.kumihimo"));
+        // settings.kumihimo imports field.kumihimo from the same folder.
+        const auto source = read_view("settings.kumihimo");
+        require(source.has_value(), "Cannot read " SETTINGS_STARTER_VIEW);
+        const auto view = take(ui::Runtime::load_view(*source, "settings.kumihimo", read_view));
         std::vector<UiDrawList> written;
         std::ostringstream written_out;
         (void)run({.view = &view, .out = &written_out}, written);

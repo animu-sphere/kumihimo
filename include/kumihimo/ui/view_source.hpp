@@ -9,6 +9,9 @@
 
 namespace kumihimo::authoring {
 
+// The most files one view loads: its own and those it imports.
+inline constexpr std::size_t max_view_files = 64;
+
 namespace detail {
 struct ViewLoader;
 struct ViewTree;
@@ -62,6 +65,16 @@ private:
     friend struct detail::ViewLoader;
 };
 
+// The source of a file a view imports, by its identity relative to the host's asset root, such as
+// "components/field.kumihimo", or no value when the host has none of that name. Core opens no file: the host
+// decides where sources come from, and an identity that import_path returns never leaves the root.
+using ViewSources = std::function<std::optional<std::string>(std::string_view file)>;
+
+// The identity of the file `import "<path>"` names in the file `from`: `path` joined to the folder of `from`, with
+// `.` and `..` segments resolved and `/` between folders. No value when `path` does not end in `.kumihimo`, is
+// absolute, holds `\` or `:` or an empty segment, or leaves the root that `from` is relative to.
+std::optional<std::string> import_path(std::string_view path, std::string_view from);
+
 // Parses a `.kumihimo` source holding one `view <Name> { <element> }` and any `component <Name> { prop ...; <element> }`
 // definitions, and composes its element as the C++ form functions would, each node located at its span in `file`,
 // so a later rejection such as a Checkbox without an ID names the source's byte range. The source is at most 1 MiB of
@@ -75,7 +88,10 @@ private:
 // rgba(r, g, b, a) color, a name, `bind(<state>)` or an expression joining strings with `+`, comparing with `==` and
 // `!=` and negating with `!`. Problems are reported with the source span: view_syntax, view_kind, view_property,
 // view_value and view_name, and view_size or view_depth past the bounds.
-Result<Element> load_view(std::string_view source, std::string file, const ViewScope& scope);
+// `import "<file>"` lines, before any definition, make the components of another file usable by name; `sources`
+// supplies each imported file, at most max_view_files in all, and import problems are reported as view_import.
+Result<Element> load_view(std::string_view source, std::string file, const ViewScope& scope,
+                          const ViewSources& sources = {});
 
 // Writes a `.kumihimo` source in its canonical form, which parses to the same declarations, elements and values:
 // four spaces per level and one declaration, property or child element per line, except a body the source writes
@@ -93,10 +109,18 @@ Result<std::string> format_view(std::string_view source, std::string file);
 class LoadedView final {
 public:
     // Parses the source as load_view does, reporting view_size, view_depth and view_syntax; names are not resolved.
-    static Result<LoadedView> parse(std::string_view source, std::string file);
+    // Each `import "<file>"` resolves through import_path to a file `sources` supplies, which defines components
+    // and may import others; each file is loaded once. A file's elements use its own components and those of the
+    // files it imports, not those its imports import. view_import reports a path import_path rejects, a file
+    // `sources` does not supply, an import cycle, an imported file that defines a view and two components of one
+    // name that a file would use; view_size reports more than max_view_files files. Diagnostics and node locations
+    // name the file, by identity, where they stand.
+    static Result<LoadedView> parse(std::string_view source, std::string file, const ViewSources& sources = {});
 
     const std::string& name() const noexcept; // The name after `view`.
     const std::string& file() const noexcept;
+    // The view's file, then each file it imports, directly or through another, in the order they were loaded.
+    const std::vector<std::string>& files() const noexcept;
     template<BindableState T> LoadedView& bind(std::string name, Signal<T> state) {
         scope_.state(std::move(name), std::move(state));
         return *this;

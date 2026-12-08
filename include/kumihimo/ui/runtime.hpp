@@ -298,8 +298,8 @@ public:
     std::vector<Diagnostic> objects(Value<CommandObjectIds>);
     // Parses a `.kumihimo` view, as LoadedView::parse does, for mount(const LoadedView&). The view's names are bound
     // when it is mounted, so states and commands created after loading still resolve.
-    static Result<LoadedView> load_view(std::string_view source, std::string file) {
-        return LoadedView::parse(source, std::move(file));
+    static Result<LoadedView> load_view(std::string_view source, std::string file, const ViewSources& sources = {}) {
+        return LoadedView::parse(source, std::move(file), sources);
     }
     // Composes once, or composes again for every replacement so a C++ branch can change the structure.
     // Validates the commands and accepts the first presentation; mounting twice reports runtime_mounted.

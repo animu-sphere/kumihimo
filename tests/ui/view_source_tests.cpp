@@ -1,8 +1,10 @@
 #include <kumihimo/ui/view_source.hpp>
 #include <kumihimo/ui/runtime.hpp>
 #include "../check.hpp"
+#include <algorithm>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <sstream>
 
 using namespace kumihimo;
@@ -686,6 +688,106 @@ void composition_diagnostics() {
     check(has(load(repeated, wide).diagnostics, "view_size", ""), "Repetition past the element bound must be rejected");
 }
 
+// Imported files supply components, each file using its own and those it imports, located in their own files.
+void imports() {
+    check(import_path("./a.kumihimo", "views/main.kumihimo") == "views/a.kumihimo" &&
+              import_path("../shared/b.kumihimo", "views/main.kumihimo") == "shared/b.kumihimo" &&
+              import_path("c/../d.kumihimo", "main.kumihimo") == "d.kumihimo",
+          "import_path must join a path to the importing file's folder and resolve `.` and `..`");
+    for (const auto* rejected :
+         {"../a.kumihimo", "/a.kumihimo", "a\\b.kumihimo", "c:/a.kumihimo", "a//b.kumihimo", "a.txt", ".kumihimo", ""})
+        check(!import_path(rejected, "main.kumihimo"), "import_path must reject a path that leaves the root");
+
+    std::map<std::string, std::string, std::less<>> files{
+        {"shared/label.kumihimo", "component Label {\n    prop text: string\n    Text { text: text }\n}\n"},
+        {"parts/field.kumihimo", "import \"../shared/label.kumihimo\"\n\n"
+                                 "component Field {\n    prop label: string\n"
+                                 "    Row { gap: 12  Label { text: label }  Column { Slot { } } }\n}\n"},
+    };
+    const ViewSources sources = [&](std::string_view file) -> std::optional<std::string> {
+        const auto found = files.find(file);
+        return found == files.end() ? std::nullopt : std::optional(found->second);
+    };
+    const std::string main_source = "import \"parts/field.kumihimo\"\nimport \"shared/label.kumihimo\"\n\n"
+                                    "view Main {\n    Column {\n        id: root\n"
+                                    "        Field { label: \"Name\"  Label { text: \"Ada\" } }\n    }\n}\n";
+    const std::string inline_source = "component Label {\n    prop text: string\n    Text { text: text }\n}\n"
+                                      "component Field {\n    prop label: string\n"
+                                      "    Row { gap: 12  Label { text: label }  Column { Slot { } } }\n}\n"
+                                      "view Main {\n    Column {\n        id: root\n"
+                                      "        Field { label: \"Name\"  Label { text: \"Ada\" } }\n    }\n}\n";
+
+    // The view composes what the same components written in one file compose, each file loaded once.
+    const auto view = take(Runtime::load_view(main_source, "main.kumihimo", sources));
+    check((view.files() == std::vector<std::string>{"main.kumihimo", "parts/field.kumihimo", "shared/label.kumihimo"}),
+          "A view must load each imported file once, in order");
+    PlaceholderTextShaper text_a, text_b;
+    Runtime imported({.viewport = {320, 120}, .text = &text_a}), written({.viewport = {320, 120}, .text = &text_b});
+    take(imported.mount(view));
+    take(written.mount(take(Runtime::load_view(inline_source, "inline.kumihimo"))));
+    same(imported, written, "Imported components must compose what the same components in one file compose");
+    // A node an imported component composes is located in that component's file.
+    const auto& elements = imported.inspection().elements;
+    const bool located = std::any_of(elements.begin(), elements.end(), [&](const auto& element) {
+        const auto& source = element.source;
+        if (!source || !source->invocation || source->invocation->file != "shared/label.kumihimo") return false;
+        const auto& label = files["shared/label.kumihimo"];
+        return label.substr(source->invocation->span.begin, 4) == "Text";
+    });
+    check(located, "A node composed by an imported component must be located in its file");
+
+    // Problems are reported in the file where they stand.
+    const auto expect = [&](std::string source, std::string_view code, std::string_view file, std::string_view covered,
+                            const char* message) {
+        const auto result = load_view(source, "main.kumihimo", {}, sources);
+        bool found = false;
+        for (const auto& error : result.diagnostics) {
+            if (error.code != code || !error.source || error.source->location.file != file) continue;
+            const auto& span = error.source->location.span;
+            const auto text = file == "main.kumihimo" ? source : files[std::string(file)];
+            found = found || text.substr(span.begin, span.end - span.begin) == covered;
+        }
+        check(found, message);
+    };
+    // Only a file's own components and those of the files it imports are usable.
+    expect("import \"parts/field.kumihimo\"\nview V { Column { Label { text: \"x\" } } }", "view_kind", "main.kumihimo",
+           "Label { text: \"x\" }", "A view must not use a component its import imports");
+    expect("view V { Column { } }\nimport \"parts/field.kumihimo\"", "view_syntax", "main.kumihimo", "import",
+           "An import after a definition must be a syntax error");
+    expect("import \"missing.kumihimo\"\nview V { Column { } }", "view_import", "main.kumihimo",
+           "import \"missing.kumihimo\"", "A file the sources lack must be reported at its import");
+    expect("import \"../outside.kumihimo\"\nview V { Column { } }", "view_import", "main.kumihimo",
+           "import \"../outside.kumihimo\"", "An import leaving the root must be rejected");
+    check(has(load_view("import \"parts/field.kumihimo\"\nview V { Column { } }", "main.kumihimo", {}).diagnostics,
+              "view_import", ""),
+          "An import without sources must be rejected");
+    files["cycle/a.kumihimo"] = "import \"b.kumihimo\"\ncomponent A { Column { } }";
+    files["cycle/b.kumihimo"] = "import \"a.kumihimo\"\ncomponent B { Column { } }";
+    expect("import \"cycle/a.kumihimo\"\nview V { Column { } }", "view_import", "cycle/b.kumihimo",
+           "import \"a.kumihimo\"", "An import cycle must be reported where it closes");
+    files["with-view.kumihimo"] = "view W { Column { } }";
+    expect("import \"with-view.kumihimo\"\nview V { Column { } }", "view_import", "with-view.kumihimo",
+           "view W { Column { } }", "An imported file must not define a view");
+    files["other-label.kumihimo"] = "component Label { Column { } }";
+    expect("import \"shared/label.kumihimo\"\nimport \"other-label.kumihimo\"\nview V { Column { } }", "view_import",
+           "main.kumihimo", "import \"other-label.kumihimo\"", "Two imported components of one name must collide");
+    expect("import \"shared/label.kumihimo\"\ncomponent Label { Column { } }\nview V { Column { } }", "view_import",
+           "main.kumihimo", "Label", "A component must not take an imported component's name");
+    files["broken.kumihimo"] = "component Broken { Column { gap 1 } }";
+    expect("import \"broken.kumihimo\"\nview V { Column { } }", "view_syntax", "broken.kumihimo", "1",
+           "A syntax error in an imported file must be located there");
+    files["wrong.kumihimo"] = "component Wrong { Text { text: missing } }";
+    expect("import \"wrong.kumihimo\"\nview V { Column { Wrong { } } }", "view_name", "wrong.kumihimo", "missing",
+           "A composition problem in an imported component must be located in its file");
+    // A chain past max_view_files files is rejected.
+    for (std::size_t i = 0; i < max_view_files; ++i)
+        files["chain/" + std::to_string(i) + ".kumihimo"] =
+            "import \"" + std::to_string(i + 1) + ".kumihimo\"\ncomponent C" + std::to_string(i) + " { Column { } }";
+    check(has(load_view("import \"chain/0.kumihimo\"\nview V { Column { } }", "main.kumihimo", {}, sources).diagnostics,
+              "view_size", ""),
+          "A view must load at most max_view_files files");
+}
+
 // format_view writes the canonical form, keeps every comment and changes nothing the source means.
 void formatting() {
     const std::string messy = "// header\r\n\r\n\r\n"
@@ -765,6 +867,11 @@ view V {
         (void)take(run->app.update([&](Change& change) { change.set(run->flag, true); }));
     same(before.app, after.app, "A formatted source must follow its states as the source does");
 
+    // An imported file formats without a view; imports stay together, a blank line after them.
+    check(take(format_view("import \"a.kumihimo\"\r\nimport  \"b.kumihimo\" component C{Column{}}", "c.kumihimo")) ==
+              "import \"a.kumihimo\"\nimport \"b.kumihimo\"\n\ncomponent C {\n    Column { }\n}\n",
+          "format_view must keep imports together before a definition");
+
     // A source that does not parse is reported, not formatted.
     check(has(format_view("view V { Column {", "v.kumihimo").diagnostics, "view_syntax", ""),
           "format_view must report a syntax error");
@@ -783,9 +890,10 @@ int main() {
         runtime_names();
         composition();
         composition_diagnostics();
+        imports();
         formatting();
-        std::cout << ".kumihimo view parity, Settings widget, name binding, composition, diagnostic, location and "
-                     "formatting checks passed\n";
+        std::cout << ".kumihimo view parity, Settings widget, name binding, composition, diagnostic, location, "
+                     "import and formatting checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

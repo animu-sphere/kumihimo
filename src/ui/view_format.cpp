@@ -18,21 +18,30 @@ public:
     std::string document(const SourceTree& parsed) {
         for (std::size_t i = 0; i < parsed.declarations.size(); ++i) {
             const auto& declaration = parsed.declarations[i];
+            const auto next =
+                i + 1 < parsed.declarations.size() ? parsed.declarations[i + 1].span.begin : source_.size();
+            const bool imported = declaration.kind == Declaration::Kind::import;
+            // A blank line separates declarations, but not one import from the next.
+            force_blank_ = i > 0 && !(imported && parsed.declarations[i - 1].kind == Declaration::Kind::import);
+            if (imported) {
+                flush(declaration.span.end, 0);
+                begin_line(0, declaration.span.begin);
+                out_ += tokens(declaration.span);
+                end_line(declaration.span.end, next);
+                continue;
+            }
             std::vector<Member> members;
             const Node* root = &parsed.root;
-            if (!declaration.view) {
+            if (declaration.kind == Declaration::Kind::component) {
                 const auto& component = parsed.components.find(declaration.name)->second;
                 for (const auto& prop : component.props) members.push_back({prop.span, nullptr});
                 root = &component.root;
             }
             members.push_back({root->span, root});
-            force_blank_ = i > 0;
             flush(declaration.open, 0);
             begin_line(0, declaration.span.begin);
-            out_ += (declaration.view ? "view " : "component ") + declaration.name + " {";
+            out_ += (declaration.kind == Declaration::Kind::view ? "view " : "component ") + declaration.name + " {";
             const auto close = declaration.span.end - 1;
-            const auto next =
-                i + 1 < parsed.declarations.size() ? parsed.declarations[i + 1].span.begin : source_.size();
             open_body(declaration.open + 1, members.front().span.begin);
             body(members, 1, close);
             close_line(0);
@@ -246,7 +255,7 @@ Result<std::string> format_view(std::string_view source, std::string file) {
         return {std::nullopt, {view_error("view_size", file, {0, 0}, "Keep a view source within 1 MiB.")}};
     std::vector<SourceSpan> comments;
     try {
-        const auto parsed = Parser(source, file, &comments).document();
+        const auto parsed = Parser(source, file, &comments).document(true);
         return {Printer(source, file, std::move(comments)).document(parsed), {}};
     } catch (const Failure& failure) {
         return {std::nullopt, {failure.diagnostic}};

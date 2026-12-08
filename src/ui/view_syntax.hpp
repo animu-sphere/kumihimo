@@ -104,18 +104,26 @@ struct Component {
     std::string name;
     std::vector<Prop> props;
     Node root;
+    SourceSpan span;        // Its name.
+    std::size_t module = 0; // The file that defines it, among those a view loads.
 };
-// A view or a component definition, as it stands in the source.
+// `import "<file>"`
+struct Import {
+    std::string path;
+    SourceSpan span; // From `import` to the path.
+};
+// An import, a view or a component definition, as it stands in the source.
 struct Declaration {
-    bool view = false;
-    std::string name;
-    SourceSpan span;      // From its keyword to its `}`.
+    enum class Kind { import, view, component } kind = Kind::view;
+    std::string name;     // The view's or component's name, or the imported path.
+    SourceSpan span;      // From its keyword to its `}` or path.
     std::size_t open = 0; // Its `{`.
 };
 struct SourceTree {
     std::string name;
     Node root;
     std::map<std::string, Component, std::less<>> components;
+    std::vector<Import> imports;
     std::vector<Declaration> declarations; // In source order.
 };
 
@@ -149,13 +157,24 @@ public:
     }
 
     // Components and one view, in any order.
-    SourceTree document() {
+    // Imports, then components and at most one view in any order; a view is required unless `module` is set, as for
+    // an imported file.
+    SourceTree document(bool module = false) {
         SourceTree parsed;
-        bool viewed = false;
+        bool viewed = false, defined = false;
         std::optional<SourceSpan> first;
         do {
             const auto keyword = take(Token::name, "Start with `view <Name> {` or `component <Name> {`.");
             if (!first) first = keyword.span;
+            if (keyword.text == "import") {
+                if (defined) fail(keyword.span, "Write imports before components and the view.");
+                const auto path = take(Token::string, "Name the imported file in quotes: `import \"<file>\"`.");
+                parsed.imports.push_back({path.text, {keyword.span.begin, path.span.end}});
+                parsed.declarations.push_back(
+                    {Declaration::Kind::import, path.text, {keyword.span.begin, path.span.end}, 0});
+                continue;
+            }
+            defined = true;
             if (keyword.text == "view") {
                 if (viewed) fail(keyword.span, "Write one view in a source.");
                 viewed = true;
@@ -163,12 +182,13 @@ public:
                 const auto open = take(Token::open, "Open the view with `{`.").span.begin;
                 parsed.root = element(take(Token::name, "Write an element kind, such as `Column {`."), 1);
                 const auto close = take(Token::close, "Close the view with `}` after its one element.").span.end;
-                parsed.declarations.push_back({true, parsed.name, {keyword.span.begin, close}, open});
+                parsed.declarations.push_back(
+                    {Declaration::Kind::view, parsed.name, {keyword.span.begin, close}, open});
             } else if (keyword.text == "component") {
                 const auto name = take(Token::name, "Name the component after `component`.");
                 if (parsed.components.contains(name.text))
                     fail(name.span, "Define component '" + name.text + "' once.");
-                Component component{name.text, {}, {}};
+                Component component{name.text, {}, {}, name.span};
                 const auto open = take(Token::open, "Open the component with `{`.").span.begin;
                 while (current_.token == Token::name && current_.text == "prop") {
                     auto declared = prop();
@@ -179,13 +199,14 @@ public:
                 }
                 component.root = element(take(Token::name, "Write the component's element after its props."), 1);
                 const auto close = take(Token::close, "Close the component with `}` after its one element.").span.end;
-                parsed.declarations.push_back({false, name.text, {keyword.span.begin, close}, open});
+                parsed.declarations.push_back(
+                    {Declaration::Kind::component, name.text, {keyword.span.begin, close}, open});
                 parsed.components.emplace(name.text, std::move(component));
             } else {
                 fail(keyword.span, "Start with `view <Name> {` or `component <Name> {`.");
             }
         } while (current_.token != Token::end);
-        if (!viewed) fail(*first, "Write a view: `view <Name> { <element> }`.");
+        if (!viewed && !module) fail(*first, "Write a view: `view <Name> { <element> }`.");
         return parsed;
     }
 
