@@ -1,6 +1,7 @@
 #include <kumihimo/input/split_pane.hpp>
 #include <kumihimo/semantics/semantics.hpp>
 #include <kumihimo/ui/authoring.hpp>
+#include "../detail/semantic_projection.hpp"
 #include "axis_adjustment.hpp"
 #include <algorithm>
 #include <cmath>
@@ -37,11 +38,11 @@ Result<std::optional<SplitPaneGeometry>> split_pane_geometry(const HitTestInput&
     const auto* second_box = box(*second);
     if (!parent_box || !first_box || !handle_box || !second_box || !handle_box->visible)
         return {std::optional<SplitPaneGeometry>{}, {}};
-    auto semantics = build_semantic_tree({input.tree, input.styles, input.layout});
+    auto semantics = detail::shared_semantic_tree({input.tree, input.styles, input.layout});
     if (!semantics) return {std::nullopt, std::move(semantics.diagnostics)};
-    const auto entry = std::find_if(semantics.value->nodes.begin(), semantics.value->nodes.end(),
+    const auto entry = std::find_if((*semantics.value)->nodes.begin(), (*semantics.value)->nodes.end(),
                                     [&](const auto& value) { return value.node == *handle; });
-    if (entry == semantics.value->nodes.end() || entry->role != SemanticRole::separator)
+    if (entry == (*semantics.value)->nodes.end() || entry->role != SemanticRole::separator)
         return {std::nullopt,
                 {{"split_pane_structure", Severity::error, "/id", "Keep the generated handle's separator semantics."}}};
     const auto direction = input.styles[root->index].direction;

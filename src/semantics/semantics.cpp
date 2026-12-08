@@ -2,6 +2,7 @@
 #include <kumihimo/ui/property_metadata.hpp>
 #include "../detail/checks.hpp"
 #include "../detail/layout_snapshot.hpp"
+#include "../detail/semantic_projection.hpp"
 #include "../detail/targeting.hpp"
 #include "../detail/collection.hpp"
 #include <algorithm>
@@ -200,7 +201,6 @@ public:
             entry.enabled = targeting_.eligible(i);
             // Entries are displayed and visible, so this is exactly focus dispatch eligibility.
             entry.focusable = targeting_.focusable(i);
-            entry.focused = entry.focusable && input_.focused == box.node;
             if (activate && entry.enabled) entry.actions.push_back({"activate", *activate});
             if (const auto* selected = effective_property(node, property_names::selected))
                 entry.selected = std::get<bool>(*selected);
@@ -244,16 +244,6 @@ public:
         return std::move(tree_);
     }
 
-    // An eligible focused node that has no entry, such as a focusable label or flattened Box.
-    std::optional<NodeHandle> unexposed_focus(const SemanticTree& tree) const {
-        if (!input_.focused) return {};
-        const auto box = targeting_.box(*input_.focused);
-        if (box == no_layout_parent || !targeting_.focusable(box)) return {};
-        const auto exposed =
-            std::any_of(tree.nodes.begin(), tree.nodes.end(), [](const SemanticNode& entry) { return entry.focused; });
-        return exposed ? std::nullopt : input_.focused;
-    }
-
 private:
     const SemanticInput& input_;
     HitTestInput snapshot_;
@@ -272,11 +262,28 @@ std::vector<Diagnostic> validate(const SemanticInput& input) {
     return errors;
 }
 
-Result<SemanticTree> build_semantic_tree(const SemanticInput& input) {
+Result<std::shared_ptr<const SemanticTree>> detail::shared_semantic_tree(const SemanticInput& input) {
     auto errors = validate(input);
     if (!errors.empty()) return {std::nullopt, std::move(errors)};
-    Projection projection(input);
-    auto tree = projection.build();
+    return {std::static_pointer_cast<const SemanticTree>(
+                snapshot_memo(input.tree, input.styles, input.layout, SnapshotMemo::semantics,
+                              [&] {
+                                  return std::make_shared<const SemanticTree>(
+                                      Projection({input.tree, input.styles, input.layout}).build());
+                              })),
+            {}};
+}
+
+Result<SemanticTree> build_semantic_tree(const SemanticInput& input) {
+    auto shared = detail::shared_semantic_tree(input);
+    if (!shared) return {std::nullopt, std::move(shared.diagnostics)};
+    auto tree = **shared.value;
+    bool exposed = false;
+    for (auto& entry : tree.nodes) {
+        // Entries are displayed and visible, so a focusable entry is exactly a focus dispatch target.
+        entry.focused = entry.focusable && input.focused == entry.node;
+        exposed = exposed || entry.focused;
+    }
     std::vector<Diagnostic> warnings;
     for (const auto& entry : tree.nodes) {
         // A static separator, one without an activate binding, divides content and needs no name.
@@ -309,7 +316,15 @@ Result<SemanticTree> build_semantic_tree(const SemanticInput& input) {
                                 "Give the control visible Text content or a labelled_by reference to named text.",
                                 {}});
     }
-    if (const auto focused = projection.unexposed_focus(tree))
+    // An eligible focused node that has no entry, such as a focusable label or flattened Box.
+    const auto unexposed = [&]() -> std::optional<NodeHandle> {
+        if (!input.focused || exposed) return {};
+        const detail::Targeting targeting(HitTestInput{input.tree, input.styles, input.layout});
+        const auto box = targeting.box(*input.focused);
+        if (box == no_layout_parent || !targeting.focusable(box)) return {};
+        return input.focused;
+    }();
+    if (const auto focused = unexposed)
         warnings.push_back({"focus_not_exposed",
                             Severity::warning,
                             "/nodes/" + std::to_string(focused->index),
@@ -341,7 +356,9 @@ Result<ActionRequest> request_semantic_action(const SemanticInput& input, NodeHa
                     "The target is display-none or hidden and exposes no semantic actions.");
         return {std::nullopt, std::move(errors)};
     }
-    const auto tree = Projection(input).build();
+    const auto shared = detail::shared_semantic_tree(input);
+    if (!shared) return {std::nullopt, std::move(shared.diagnostics)};
+    const auto& tree = **shared.value;
     const auto entry = std::find_if(tree.nodes.begin(), tree.nodes.end(),
                                     [&](const SemanticNode& item) { return item.node == target; });
     if (entry != tree.nodes.end() && !entry->enabled) {

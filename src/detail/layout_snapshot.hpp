@@ -57,8 +57,8 @@ private:
 };
 
 // Values derived from a snapshot's tree, styles and layout alone, each kind in its own slot.
-enum class SnapshotMemo : unsigned char { targeting };
-inline constexpr std::size_t snapshot_memo_count = 1;
+enum class SnapshotMemo : unsigned char { targeting, semantics };
+inline constexpr std::size_t snapshot_memo_count = 2;
 
 // The value `build` derives from this snapshot. While a ValidatedLayout holds the snapshot, the first call for a slot
 // builds the value and later ones share it until the holder releases the snapshot; a snapshot none holds is built

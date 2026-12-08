@@ -1,5 +1,6 @@
 #include <kumihimo/input/scrollbar.hpp>
 #include <kumihimo/semantics/semantics.hpp>
+#include "../detail/semantic_projection.hpp"
 #include "../detail/targeting.hpp"
 #include "axis_adjustment.hpp"
 #include <algorithm>
@@ -74,11 +75,11 @@ Result<std::optional<ScrollbarGeometry>> scrollbar_geometry(const HitTestInput& 
         return {std::nullopt,
                 {{"scrollbar_geometry", Severity::error, "/id",
                   "Recompose the thumb from the accepted scroll extent and offset before dispatch."}}};
-    auto semantics = build_semantic_tree({input.tree, input.styles, input.layout});
+    auto semantics = detail::shared_semantic_tree({input.tree, input.styles, input.layout});
     if (!semantics) return {std::nullopt, std::move(semantics.diagnostics)};
-    const auto entry = std::find_if(semantics.value->nodes.begin(), semantics.value->nodes.end(),
+    const auto entry = std::find_if((*semantics.value)->nodes.begin(), (*semantics.value)->nodes.end(),
                                     [&](const auto& value) { return value.node == *thumb; });
-    if (entry == semantics.value->nodes.end() || entry->role != SemanticRole::scrollbar)
+    if (entry == (*semantics.value)->nodes.end() || entry->role != SemanticRole::scrollbar)
         return {std::nullopt,
                 {{"scrollbar_structure", Severity::error, "/id", "Keep the generated thumb's scrollbar semantics."}}};
     const detail::Targeting targeting(input);
