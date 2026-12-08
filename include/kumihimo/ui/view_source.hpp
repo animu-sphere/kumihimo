@@ -98,10 +98,10 @@ std::optional<std::string> import_path(std::string_view path, std::string_view f
 // `id`, `classes`, `padding`, `gap`, `width`, `height`, `grow`, `background`, `color` and `font_size`. Children can be
 // chosen with `if`/`else if`/`else` and repeated with `for <item> in <list>` over strings or records, whose fields
 // `<item>.<field>` reads, each repeated element taking a distinct `key`, which records need; a component places the
-// elements written inside its invocation at its Slot. A property reads one or more strings, numbers, a #RRGGBB[AA], rgb(r, g, b) or
-// rgba(r, g, b, a) color, a name, `bind(<state>)` or an expression joining strings with `+`, comparing with `==` and
-// `!=` and negating with `!`. Problems are reported with the source span: view_syntax, view_kind, view_property,
-// view_value and view_name, and view_size or view_depth past the bounds.
+// elements written inside its invocation at its Slot. A property reads one or more strings, numbers, a #RRGGBB[AA],
+// rgb(r, g, b) or rgba(r, g, b, a) color, a name, `bind(<state>)` or an expression joining strings with `+`,
+// comparing with `==` and `!=` and negating with `!`. Problems are reported with the source span: view_syntax,
+// view_kind, view_property, view_value and view_name, and view_size or view_depth past the bounds.
 // `import "<file>"` lines, before any definition, make the components of another file usable by name; `sources`
 // supplies each imported file, at most max_view_files in all, and import problems are reported as view_import.
 Result<Element> load_view(std::string_view source, std::string file, const ViewScope& scope,
