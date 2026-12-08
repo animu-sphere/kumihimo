@@ -268,7 +268,35 @@ An element is a kind and a braced body of properties (`<name>: <value>`, optiona
 | HorizontalSplitPane, VerticalSplitPane | `size: bind(<float>)`; `label` (default "Resize panes"), `min_first`, `min_second` and `handle_size` | Exactly two panes |
 | VerticalScrollbar, HorizontalScrollbar | `label`, `target` (the scroll box's ID), `on activate`; `hovered` and `focused`, bools that default to false | — |
 
-`text` and a Button's, Checkbox's or TextInput's `label` read a string, a name or an expression, and a Text that names a scope value or string state follows it; the other labels and an entry's `label` are strings read when the view is composed, and `id`, `target` and an entry's `key` are a name or a string. A scrollbar reads its target's viewport and scroll geometry from the scope's scroll boxes when it is composed, and an empty box without them. A ComboBox composes its field in place and its list last under the view's root, which must then be a Column, Row or ScrollView. Every element takes `id` (a name or string), `classes` (one or more strings), `padding` (one number, vertical and horizontal, or top, right, bottom and left), `gap`, `width`, `height` (points, or a percentage of the parent such as `50%`), `grow`, `align` (a bare `start`, `center`, `end`, `stretch` or `baseline`), `align_self` (a bare `auto`, `start`, `center`, `end`, `stretch` or `baseline`), `font_size` and the colors `background` and `color`; no other number takes a percentage. A value is one or more strings with the `\"`, `\\` and `\n` escapes, one or more finite numbers, a `#RRGGBB` or `#RRGGBBAA` color, `rgb(r, g, b)` or `rgba(r, g, b, a)` with channels from 0 to 1, a name, `bind(<name>)` or an expression. Names, including dotted command IDs, are a letter or `_` followed by letters, digits and `_`.
+`text` and a Button's, Checkbox's or TextInput's `label` read a string, a name or an expression, and a Text that names a scope value or string state follows it; the other labels and an entry's `label` are strings read when the view is composed, and `id`, `target` and an entry's `key` are a name or a string. A scrollbar reads its target's viewport and scroll geometry from the scope's scroll boxes when it is composed, and an empty box without them. A ComboBox composes its field in place and its list last under the view's root, which must then be a Column, Row or ScrollView. Every element takes `id` (a name or string), `classes` (one or more strings), `padding` (one number, vertical and horizontal, or top, right, bottom and left), `gap`, `width`, `height` (points, or a percentage of the parent such as `50%`), `grow`, `align` (a bare `start`, `center`, `end`, `stretch` or `baseline`), `align_self` (a bare `auto`, `start`, `center`, `end`, `stretch` or `baseline`), `font_size` and the colors `background` and `color`; no other number takes a percentage. A value is one or more strings with the `\"`, `\\` and `\n` escapes, one or more finite numbers, a `#RRGGBB` or `#RRGGBBAA` color, `rgb(r, g, b)` or `rgba(r, g, b, a)` with channels from 0 to 1, a name, `bind(<name>)` or an expression. Names, including dotted command IDs, are a letter or `_` followed by letters, digits and `_`; `true` and `false` are bool literals.
+
+The grammar, in which `{ }` repeats, `[ ]` is optional and `|` separates choices; whitespace and `//` comments to the end of a line separate tokens and are otherwise ignored:
+
+```text
+source     = { component | view }                  one view, components in any order
+view       = "view" Name "{" element "}"
+component  = "component" Name "{" { prop } element "}"
+prop       = "prop" name ":" ( "string" | "bool" | "number" ) [ "=" value ]
+element    = Kind "{" { member } "}"
+member     = name ":" value [ ";" ] | "on" name ":" value [ ";" ] | element | if | for
+if         = "if" expression block { "else" "if" expression block } [ "else" block ]
+for        = "for" name "in" name block
+block      = "{" { element | if | for } "}"
+value      = string { string } | number { number } | color | name | "bind" "(" name ")"
+           | "rgb" "(" number "," number "," number ")"
+           | "rgba" "(" number "," number "," number "," number ")" | expression
+expression = join [ ( "==" | "!=" ) join ]
+join       = unary { "+" unary }
+unary      = "!" unary | string | number | name | "(" expression ")"
+name       = ( letter | "_" ) { letter | digit | "_" | "." ( letter | "_" ) }
+number     = [ "-" ] digit { digit | "." } [ "%" ]
+string     = '"' { a character other than '"', "\" or a line end | '\"' | "\\" | "\n" } '"'
+color      = "#" ( 6 | 8 ) hexadecimal digits
+```
+
+A value that continues with `+`, `==` or `!=` is an expression. `Kind` and `Name` are names, PascalCase by convention.
+
+`format_view(source, file)` writes a source in its canonical form: four spaces per level and one declaration, property or child element per line, except a body the source writes on one line, which stays on one line with two spaces between its members; one space between tokens except around `:`, `,` and parentheses; `} else` on one line; no `;`; at most one blank line where the source has any; LF line ends and a final newline. Comments keep their text and order, and one inside a property, a condition or a header moves to its own line before it. The result parses to the same declarations, elements and values, and formatting it again returns it unchanged. It reports `view_size` and `view_syntax` as parsing does and resolves no names. The `kumihimo_view format` tool, built with the tools, prints one formatted file, rewrites files with `--write` or lists those that are not formatted with `--check`, as its `--help` describes; the `view_format` check requires every `.kumihimo` source in the repository to be formatted.
 
 ```text
 component Field {

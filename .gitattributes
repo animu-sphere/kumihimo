@@ -2,6 +2,8 @@
 *.cpp text eol=lf
 *.hpp text eol=lf
 *.json text eol=lf
+# `.kumihimo` sources are formatted with LF line ends.
+*.kumihimo text eol=lf
 CMakeLists.txt text eol=lf
 VERSION text eol=lf
 *.cmake text eol=lf

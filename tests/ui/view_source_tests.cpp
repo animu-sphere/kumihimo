@@ -685,6 +685,92 @@ void composition_diagnostics() {
     const std::string repeated = "view V { Column { for a in many { Column { } Column { } } } }";
     check(has(load(repeated, wide).diagnostics, "view_size", ""), "Repetition past the element bound must be rejected");
 }
+
+// format_view writes the canonical form, keeps every comment and changes nothing the source means.
+void formatting() {
+    const std::string messy = "// header\r\n\r\n\r\n"
+                              "component   Field{prop label:string\r\n"
+                              " prop strong : bool=false // trailing\r\n"
+                              " Row{gap:12;Text{text:label}Column{Slot{}}}}\r\n"
+                              "view V // why\r\n"
+                              "{\r\n"
+                              " Column {  // root\r\n"
+                              "   id:app;padding : 4   8\r\n"
+                              "\r\n\r\n"
+                              "   background:rgb( 0.5,0.5 ,1 )\r\n"
+                              "   // leading\r\n"
+                              "   Text {\r\n"
+                              "      text: \"a\" + ( b ) }\r\n"
+                              "   if !flag { Text { text: \"x\" } } // between\r\n"
+                              "   else if b == \"y\" {Text{text:\"y\"}}\r\n"
+                              "   else {\r\n"
+                              "   }\r\n"
+                              "   for item in items { Field { label: item  Text { text: item } } }\r\n"
+                              "   Field { label: // inside\r\n"
+                              " \"z\"\r\n"
+                              " Text{text:\"z\"} }\r\n"
+                              " }\r\n"
+                              "}\r\n"
+                              "// end";
+    const std::string canonical = R"(// header
+
+component Field {
+    prop label: string
+    prop strong: bool = false // trailing
+    Row { gap: 12  Text { text: label }  Column { Slot { } } }
+}
+
+// why
+view V {
+    Column { // root
+        id: app
+        padding: 4 8
+
+        background: rgb(0.5, 0.5, 1)
+        // leading
+        Text {
+            text: "a" + (b)
+        }
+        if !flag { Text { text: "x" } } else if b == "y" {
+            // between
+            Text { text: "y" }
+        } else { }
+        for item in items { Field { label: item  Text { text: item } } }
+        Field {
+            // inside
+            label: "z"
+            Text { text: "z" }
+        }
+    }
+}
+// end
+)";
+    const auto formatted = take(format_view(messy, "messy.kumihimo"));
+    if (formatted != canonical) std::cerr << formatted;
+    check(formatted == canonical, "format_view must write the canonical form and keep every comment");
+    check(take(format_view(canonical, "canonical.kumihimo")) == canonical, "Formatting must be idempotent");
+
+    // Both forms compose the same view.
+    struct Run {
+        PlaceholderTextShaper text;
+        Runtime app{{.viewport = {320, 400}, .text = &text}};
+        Signal<bool> flag = app.state("flag", false);
+        Signal<std::string> b = app.state("b", std::string("y"));
+        Signal<std::vector<std::string>> items = app.state("items", std::vector<std::string>{"one", "two"});
+        explicit Run(const std::string& source) { take(app.mount(take(Runtime::load_view(source, "v.kumihimo")))); }
+    };
+    Run before(messy), after(canonical);
+    same(before.app, after.app, "A formatted source must compose what the source composes");
+    for (auto* run : {&before, &after})
+        (void)take(run->app.update([&](Change& change) { change.set(run->flag, true); }));
+    same(before.app, after.app, "A formatted source must follow its states as the source does");
+
+    // A source that does not parse is reported, not formatted.
+    check(has(format_view("view V { Column {", "v.kumihimo").diagnostics, "view_syntax", ""),
+          "format_view must report a syntax error");
+    check(has(format_view(std::string((1u << 20) + 1, ' '), "v.kumihimo").diagnostics, "view_size", ""),
+          "format_view must reject an oversized source");
+}
 } // namespace
 
 int main() {
@@ -697,8 +783,9 @@ int main() {
         runtime_names();
         composition();
         composition_diagnostics();
-        std::cout << ".kumihimo view parity, Settings widget, name binding, composition, diagnostic and location "
-                     "checks passed\n";
+        formatting();
+        std::cout << ".kumihimo view parity, Settings widget, name binding, composition, diagnostic, location and "
+                     "formatting checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

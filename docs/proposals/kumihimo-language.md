@@ -1,6 +1,6 @@
 # `.kumihimo` source language
 
-> Partly implemented: a `view` and its `component`s, of the Settings starter's widgets with style properties, bindings, commands, `if`, `for` over lists of strings and bounded expressions, whose names the host binds or a runtime resolves to its own, and that presents what the first app's and the Settings starter's C++ compositions present, is [Implemented `.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views). The rest of this page is proposed: its extended syntax and names are candidates, not a grammar or API contract. Unscheduled work is in the [backlog](../roadmap/backlog.md#unscheduled--authoring-and-tooling), active scope in [current work](../roadmap/current.md).
+> Partly implemented: a `view` and its `component`s, of the Settings starter's widgets with style properties, bindings, commands, `if`, `for` over lists of strings and bounded expressions, whose names the host binds or a runtime resolves to its own, and that presents what the first app's and the Settings starter's C++ compositions present, with its grammar and canonical formatter, is [Implemented `.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views). The rest of this page is proposed: its extended syntax and names are candidates, not a grammar or API contract. Unscheduled work is in the [backlog](../roadmap/backlog.md#unscheduled--authoring-and-tooling), active scope in [current work](../roadmap/current.md).
 
 ## Goal
 
@@ -211,7 +211,7 @@ UTF-8 source → lexer → parser / CST → AST
 - Diagnostics carry a source span, a diagnostic code, the expected type, related locations and suggested fixes, through the existing [source diagnostic boundary](../architecture/inspection.md#implemented-source-diagnostic-boundary). Unknown syntax and properties are never ignored silently.
 - Source ranges are a file identity and UTF-8 byte offsets; conversion to editor lines and columns or UTF-16 positions is explicit.
 - File size, depth, import count, expansion count and expression evaluation are bounded. Fuzz and negative tests show that untrusted sources are rejected safely.
-- A formatter comes early, checked for idempotence and for parse-format-parse equivalence. Syntax highlighting, completion and a language server use the same schema and resolver.
+- Each extension keeps the [formatter](../architecture/ui-model.md#implemented-kumihimo-views) idempotent and its output parsing to the same source. Syntax highlighting, completion and a language server use the same schema and resolver.
 - Grammar, IR and cache carry separate versions, and unknown constructs are diagnosed. Compatibility promises wait for usage evidence.
 - Two-way editing from Path-finder keeps comments and untouched ranges through a concrete syntax tree or structured patches; regenerating a whole file is never the only way to edit.
 
@@ -249,7 +249,7 @@ Owner checks join the [testing guide](../guides/testing.md) as the contracts are
 
 ## Promotion criteria
 
-Promote the language in the slice a reference operation needs. The first app's view is the first slice. The [backlog](../roadmap/backlog.md#unscheduled--authoring-and-tooling) orders what follows: fixing the base contract (grammar, types, diagnostics, formatter and C++ parity of the first app), the same Settings screen as C++ with equal observations, components, imports and keyed UI, then explicit reload of these views. Each slice defines its grammar subset, IR, diagnostics and owner tests before it moves to an architecture page.
+Promote the language in the slice a reference operation needs. The first app's and the Settings starter's views, with the grammar, diagnostics and formatter, are implemented. The [backlog](../roadmap/backlog.md#unscheduled--authoring-and-tooling) orders what follows: imports and keyed UI, then explicit reload of these views. Each slice defines its grammar subset, IR, diagnostics and owner tests before it moves to an architecture page.
 
 ## Open questions and non-goals
 
