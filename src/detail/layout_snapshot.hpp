@@ -1,6 +1,8 @@
 #pragma once
 
 #include <kumihimo/layout/layout_box.hpp>
+#include <functional>
+#include <memory>
 
 namespace kumihimo::detail {
 
@@ -53,5 +55,15 @@ private:
     bool held_ = false;
     Key key_;
 };
+
+// Values derived from a snapshot's tree, styles and layout alone, each kind in its own slot.
+enum class SnapshotMemo : unsigned char { targeting };
+inline constexpr std::size_t snapshot_memo_count = 1;
+
+// The value `build` derives from this snapshot. While a ValidatedLayout holds the snapshot, the first call for a slot
+// builds the value and later ones share it until the holder releases the snapshot; a snapshot none holds is built
+// for every call. `build` runs without the registry locked, so it may validate other snapshots.
+std::shared_ptr<const void> snapshot_memo(const UiTree*, std::span<const ResolvedStyle>, const LayoutResult*,
+                                          SnapshotMemo, const std::function<std::shared_ptr<const void>()>& build);
 
 } // namespace kumihimo::detail

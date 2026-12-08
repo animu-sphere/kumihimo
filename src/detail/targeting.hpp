@@ -4,7 +4,9 @@
 #include <kumihimo/ui/property_metadata.hpp>
 #include "modal.hpp"
 #include "collection.hpp"
+#include "layout_snapshot.hpp"
 #include "paint_order.hpp"
+#include <memory>
 #include <string_view>
 
 namespace kumihimo::detail {
@@ -16,12 +18,10 @@ inline bool inside(const Rect& rect, Point point) {
     return x >= 0 && x < rect.size.width && y >= 0 && y < rect.size.height;
 }
 
-// Input eligibility over one validated snapshot, shared by pointer and focus dispatch. Independent of
-// paint generation or renderer state.
-class Targeting {
-public:
-    explicit Targeting(const HitTestInput& input)
-        : input_(input), by_node_(input.tree->size(), no_layout_parent),
+// What Targeting derives from a snapshot: box indices by node, inherited eligibility and paint order.
+struct TargetingTable {
+    explicit TargetingTable(const HitTestInput& input)
+        : by_node_(input.tree->size(), no_layout_parent),
           paint_order_(paint_order(*input.tree, input.styles, *input.layout)) {
         const auto& boxes = input.layout->boxes;
         disabled_.assign(boxes.size(), 0);
@@ -43,6 +43,27 @@ public:
             scope_[i] = modal_ == no_layout_parent || i == modal_ ||
                         (boxes[i].parent != no_layout_parent && scope_[boxes[i].parent]);
     }
+
+    std::vector<std::uint32_t> by_node_;
+    // One byte per box rather than std::vector<bool>, whose bit proxies are slow in unoptimized builds.
+    std::vector<unsigned char> disabled_;
+    std::vector<unsigned char> pointer_events_;
+    std::vector<unsigned char> scope_;
+    std::vector<std::uint32_t> paint_order_;
+    std::uint32_t modal_ = no_layout_parent;
+};
+
+// Input eligibility over one validated snapshot, shared by pointer and focus dispatch. Independent of
+// paint generation or renderer state. Every Targeting of a snapshot a ValidatedLayout holds shares one table, built
+// the first time it is asked for; any other snapshot builds its own.
+class Targeting {
+public:
+    explicit Targeting(const HitTestInput& input)
+        : input_(input), table_(std::static_pointer_cast<const TargetingTable>(
+                             snapshot_memo(input.tree, input.styles, input.layout, SnapshotMemo::targeting,
+                                           [&] { return std::make_shared<const TargetingTable>(input); }))),
+          by_node_(table_->by_node_), disabled_(table_->disabled_), pointer_events_(table_->pointer_events_),
+          scope_(table_->scope_), paint_order_(table_->paint_order_), modal_(table_->modal_) {}
 
     std::optional<NodeHandle> hit(Point point) const {
         // Topmost first: the reverse of the z_index paint order.
@@ -99,14 +120,14 @@ public:
     }
 
 private:
-    const HitTestInput& input_;
-    std::vector<std::uint32_t> by_node_;
-    // One byte per box rather than std::vector<bool>, whose bit proxies are slow in unoptimized builds.
-    std::vector<unsigned char> disabled_;
-    std::vector<unsigned char> pointer_events_;
-    std::vector<unsigned char> scope_;
-    std::vector<std::uint32_t> paint_order_;
-    std::uint32_t modal_ = no_layout_parent;
+    HitTestInput input_;
+    std::shared_ptr<const TargetingTable> table_;
+    const std::vector<std::uint32_t>& by_node_;
+    const std::vector<unsigned char>& disabled_;
+    const std::vector<unsigned char>& pointer_events_;
+    const std::vector<unsigned char>& scope_;
+    const std::vector<std::uint32_t>& paint_order_;
+    std::uint32_t modal_;
 };
 
 } // namespace kumihimo::detail
