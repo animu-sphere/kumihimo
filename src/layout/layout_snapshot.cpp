@@ -99,9 +99,9 @@ std::shared_ptr<const void> snapshot_memo(const UiTree* tree, std::span<const Re
     {
         std::lock_guard lock(registry.mutex);
         const auto entry = find();
-        if (entry == registry.entries.end()) return build();
-        if (entry->memos[index]) return entry->memos[index];
+        if (entry != registry.entries.end() && entry->memos[index]) return entry->memos[index];
     }
+    // Built unlocked: building may derive other values, such as the eligibility a projection reads.
     auto value = build();
     std::lock_guard lock(registry.mutex);
     const auto entry = find();
