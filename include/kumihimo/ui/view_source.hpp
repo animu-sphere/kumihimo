@@ -77,6 +77,15 @@ private:
 // view_value and view_name, and view_size or view_depth past the bounds.
 Result<Element> load_view(std::string_view source, std::string file, const ViewScope& scope);
 
+// Writes a `.kumihimo` source in its canonical form, which parses to the same declarations, elements and values:
+// four spaces per level and one declaration, property or child element per line, except a body the source writes
+// on one line, which stays on one line with two spaces between its members; one space between tokens except around
+// `:`, `,` and parentheses; `} else` on one line; no `;`; at most one blank line where the source has any; LF line
+// ends and a final newline. Comments keep their text and order; one inside a property, a condition or a header
+// moves to its own line before it. Formatting the result again returns it unchanged. Reports view_size and
+// view_syntax as LoadedView::parse does; names are not resolved.
+Result<std::string> format_view(std::string_view source, std::string file);
+
 // A parsed `.kumihimo` view whose names are bound when it is composed, which Runtime::load_view returns. bind(),
 // value() and command() bind the view's names; a name bound here hides anything the fallback scope holds under it,
 // whatever its kind, so the host can bind a view to other states and commands than the runtime's own. Copies share

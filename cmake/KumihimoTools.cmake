@@ -1,4 +1,4 @@
-# Development tooling above kumihimo::core: snapshot bundles and the kumihimo_snapshot CLI.
+# Development tooling above kumihimo::core: snapshot bundles, the kumihimo_snapshot CLI and the kumihimo_view CLI.
 # Core never depends on these targets; hosts link kumihimo::snapshot explicitly.
 add_library(kumihimo_snapshot
     tools/snapshot/src/json.cpp
@@ -20,3 +20,12 @@ endif()
 add_executable(kumihimo_snapshot_cli tools/snapshot/src/main.cpp)
 set_target_properties(kumihimo_snapshot_cli PROPERTIES OUTPUT_NAME kumihimo_snapshot)
 target_link_libraries(kumihimo_snapshot_cli PRIVATE kumihimo::snapshot)
+
+add_executable(kumihimo_view tools/view/main.cpp)
+target_link_libraries(kumihimo_view PRIVATE kumihimo::core)
+set_target_properties(kumihimo_view PROPERTIES CXX_EXTENSIONS OFF)
+if(MSVC)
+    target_compile_options(kumihimo_view PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(kumihimo_view PRIVATE -Wall -Wextra -Wpedantic)
+endif()

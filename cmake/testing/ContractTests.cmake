@@ -83,4 +83,8 @@ if(KUMIHIMO_BUILD_TOOLS)
         --out ${CMAKE_CURRENT_BINARY_DIR}/snapshot-cli-semantic-diff.json)
     set_tests_properties(snapshot_cli_verify snapshot_cli_diff snapshot_cli_semantic_diff
         PROPERTIES FIXTURES_REQUIRED snapshot_cli_bundle)
+    # Every .kumihimo source in the repository is formatted.
+    kumihimo_add_check(view_format kumihimo_view contract core format --check
+        ${CMAKE_CURRENT_SOURCE_DIR}/examples/first-app/first-app.kumihimo
+        ${CMAKE_CURRENT_SOURCE_DIR}/examples/settings-starter/settings.kumihimo)
 endif()
