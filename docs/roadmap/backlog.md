@@ -43,7 +43,7 @@ Reduce avoidable runtime work before accelerating what remains. Select independe
 
 ### Reactive evaluation and presentation
 
-- Stage-based invalidation from the existing [property effects](../architecture/styling.md#property-effects), distinguishing style, measurement, placement, paint, input and semantic consumers. An interaction restyle that changes only paint fields already keeps its layout; replacements still lay out, capture and paint the whole candidate.
+- Stage-based invalidation from the existing [property effects](../architecture/styling.md#property-effects), distinguishing style, measurement, placement, paint, input and semantic consumers.
 - Incremental presentation evaluation and style resolution, including inherited values, pseudo-states and theme dependencies.
 - Dirty computation scheduling instead of unnecessary full scans, keeping lazy evaluation, dependency order, equality suppression and deterministic failure behavior.
 - Keyed subtree reuse and structural sharing where ownership, immutable snapshots and measurements justify them.
@@ -51,7 +51,7 @@ Reduce avoidable runtime work before accelerating what remains. Select independe
 
 ### Layout, text and large collections
 
-- Incremental measurement and placement, intrinsic measurement caches that last beyond one pass (a pass already measures each Text node once per width constraint) and safe propagation stopping on unchanged outputs.
+- Incremental measurement and placement, intrinsic measurement caches that last beyond one pass and safe propagation stopping on unchanged outputs.
 - Scroll-only fast paths and proven layout boundaries that update clipping, hit testing and semantic geometry without remeasurement.
 - Incremental text analysis, shaping and wrapping reuse keyed by font, locale, constraint and resource revision.
 - Spatial hit-test indexing for large realized trees or canvases, preserving paint order, transforms, clips and input eligibility.

@@ -39,7 +39,8 @@ struct Owner {
 struct Node {
     std::uint64_t owner = 0;
     std::string path;
-    std::any value;
+    // Shared and immutable, so a borrowed read keeps its value alive across a later write or recalculation.
+    std::shared_ptr<const std::any> value;
     std::function<std::any()> calculate;
     ReactiveEqual equal;
     std::uint64_t revision = 0;
@@ -152,7 +153,7 @@ struct ReactiveState {
         auto* previous = active;
         active = this;
         try {
-            const bool result = n.equal(n.value, value);
+            const bool result = n.equal(*n.value, value);
             comparing = false;
             active = previous;
             return result;
@@ -189,7 +190,7 @@ struct ReactiveState {
         auto* previous = active;
         active = this;
         try {
-            bool changed = !n.value.has_value() || n.failed;
+            bool changed = !n.value || n.failed;
             if (!changed)
                 for (const auto& [dependency, revision] : n.dependencies) {
                     if (!nodes.contains(dependency) || node(dependency).revision != revision) {
@@ -211,7 +212,7 @@ struct ReactiveState {
                 }
             if (changed) {
                 auto value = n.calculate();
-                const bool accept = !n.value.has_value() || !same(n, value);
+                const bool accept = !n.value || !same(n, value);
                 if (accept && n.revision == std::numeric_limits<std::uint64_t>::max())
                     fail("reactive_revision_exhausted", n.path, "Create a new runtime before revisions exhaust.");
                 auto dependencies = std::move(stack.back().dependencies);
@@ -225,7 +226,7 @@ struct ReactiveState {
                 }
                 n.dependencies = std::move(dependencies);
                 if (accept) {
-                    n.value = std::move(value);
+                    n.value = std::make_shared<const std::any>(std::move(value));
                     ++n.revision;
                     invalidate(id);
                 }
@@ -278,7 +279,7 @@ std::uint64_t identity(std::uint64_t& next) {
     return next++;
 }
 }
-std::any reactive_read(const ReactiveRef& ref) {
+std::shared_ptr<const std::any> reactive_share(const ReactiveRef& ref) {
     auto state = lock(ref);
     state->refresh(ref.id);
     auto& n = state->node(ref.id);
@@ -290,6 +291,7 @@ std::any reactive_read(const ReactiveRef& ref) {
     }
     return value;
 }
+std::any reactive_read(const ReactiveRef& ref) { return *reactive_share(ref); }
 std::any reactive_snapshot_read(const ReactiveRef& ref, const std::shared_ptr<ReactiveState>& expected) {
     expected->structural();
     if (expected->batches)
@@ -302,7 +304,7 @@ std::any reactive_snapshot_read(const ReactiveRef& ref, const std::shared_ptr<Re
         fail("reactive_faulted_snapshot", n.path, "Map the faulted subtree to explicit host fallback content.");
     if (n.calculate && (n.dirty || n.failed))
         fail("reactive_unsettled", n.path, "Flush successfully before capturing this presentation value.");
-    return n.value;
+    return *n.value;
 }
 std::uint64_t reactive_revision(const ReactiveRef& ref) {
     auto state = lock(ref);
@@ -317,7 +319,7 @@ bool reactive_write(const ReactiveRef& ref, std::any value) {
     if (state->same(n, value)) return false;
     if (n.revision == std::numeric_limits<std::uint64_t>::max())
         fail("reactive_revision_exhausted", n.path, "Create a new runtime before revisions exhaust.");
-    n.value = std::move(value);
+    n.value = std::make_shared<const std::any>(std::move(value));
     ++n.revision;
     state->invalidate(ref.id);
     if (state->delivering_effect) state->induced = *state->delivering_effect;
@@ -392,7 +394,7 @@ std::uint64_t insert_node(ReactiveState& state, std::uint64_t owner, std::string
     Node node;
     node.owner = owner;
     node.path = std::move(path);
-    node.value = std::move(value);
+    if (value.has_value()) node.value = std::make_shared<const std::any>(std::move(value));
     node.revision = calculate ? 0 : 1;
     node.calculate = std::move(calculate);
     node.equal = std::move(equal);
@@ -619,7 +621,7 @@ std::size_t ReactiveRuntime::publish() {
     std::vector<std::pair<detail::Effect*, std::any>> changed;
     for (auto& [id, effect] : state.effects) {
         const auto& n = state.node(id);
-        if (n.revision != effect.published && !state.held(effect.owner)) changed.emplace_back(&effect, n.value);
+        if (n.revision != effect.published && !state.held(effect.owner)) changed.emplace_back(&effect, *n.value);
     }
     for (auto& [effect, value] : changed) {
         effect->pending = std::move(value); // Replaces an older undelivered value.
