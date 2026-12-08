@@ -1,7 +1,9 @@
 #include <kumihimo/reactive/runtime.hpp>
 #include "../check.hpp"
 #include <iostream>
+#include <string>
 #include <thread>
+#include <vector>
 
 using namespace kumihimo;
 using kumihimo::test::check;
@@ -1010,9 +1012,43 @@ void effect_limits() {
     check(r.publish() == 1, "Released capacity admits a new effect");
 }
 }
+void borrowed_reads() {
+    ReactiveRuntime r;
+    auto root = r.root();
+    auto names = r.signal(root, "names", std::vector<std::string>{"a", "b"});
+    int count_calls = 0;
+    auto count = r.computed<std::size_t>(root, "count", [&] {
+        ++count_calls;
+        return names.read([](const std::vector<std::string>& v) { return v.size(); });
+    });
+    auto joined = r.computed<std::vector<std::string>>(root, "joined", [&] {
+        auto v = names.read();
+        v.push_back("z");
+        return v;
+    });
+    r.flush();
+    check(count.read() == 2 && count_calls == 1, "A borrowed read returns the visitor's result");
+    const std::vector<std::string>* first = nullptr;
+    joined.read([&](const std::vector<std::string>& v) { first = &v; });
+    joined.read([&](const std::vector<std::string>& v) {
+        check(&v == first, "Borrowed reads of an unchanged value share it instead of copying it");
+    });
+    names.write({"a", "b", "c"});
+    r.flush();
+    check(count.read() == 3 && count_calls == 2, "A borrowed read inside a calculation is a tracked dependency");
+    // A write during the visit replaces the stored value; the borrowed one stays alive until the visit returns.
+    names.read([&](const std::vector<std::string>& v) {
+        check(names.write({"x"}), "A write during a borrowed read is accepted");
+        check(v.size() == 3 && v[2] == "c", "A borrowed value outlives its replacement during the visit");
+    });
+    r.flush();
+    check(count.read() == 1 && names.read() == std::vector<std::string>{"x"}, "The write still reaches consumers");
+}
+
 int main() {
     try {
         diamond_and_equality();
+        borrowed_reads();
         branches_and_batches();
         failures_and_recovery();
         ownership_and_boundaries();

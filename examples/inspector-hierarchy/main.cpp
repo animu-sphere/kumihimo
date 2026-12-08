@@ -2212,14 +2212,16 @@ private:
                 const auto suffix = std::to_string(index++);
                 // A command the states leave out is enabled.
                 command.enabled(runtime.computed("enabled_" + suffix, [states, id] {
-                    const auto current = states.read();
-                    const auto found = current.find(id);
-                    return found == current.end() || found->second.enabled;
+                    return states.read([&](const CommandStates& current) {
+                        const auto found = current.find(id);
+                        return found == current.end() || found->second.enabled;
+                    });
                 }));
                 command.reason(runtime.computed("reason_" + suffix, [states, id] {
-                    const auto current = states.read();
-                    const auto found = current.find(id);
-                    return found == current.end() ? std::string() : found->second.disabled_reason;
+                    return states.read([&](const CommandStates& current) {
+                        const auto found = current.find(id);
+                        return found == current.end() ? std::string() : found->second.disabled_reason;
+                    });
                 }));
             }
             command.run([this, id](ui::Change& change) { execute(id, change); });

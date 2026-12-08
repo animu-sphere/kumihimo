@@ -40,6 +40,12 @@ struct ReactiveRef {
 using ReactiveEqual = std::function<bool(const std::any&, const std::any&)>;
 using ReactiveApply = std::function<std::function<void()>(const std::any&)>;
 std::any reactive_read(const ReactiveRef&);
+// Reads like reactive_read and shares the stored value instead of copying it.
+std::shared_ptr<const std::any> reactive_share(const ReactiveRef&);
+template<class T, class Visit> decltype(auto) reactive_visit(const ReactiveRef& ref, Visit&& visit) {
+    const auto value = reactive_share(ref); // Keeps the value alive while visit runs.
+    return std::invoke(std::forward<Visit>(visit), std::any_cast<const T&>(*value));
+}
 std::any reactive_snapshot_read(const ReactiveRef&, const std::shared_ptr<ReactiveState>&);
 std::uint64_t reactive_revision(const ReactiveRef&);
 std::string reactive_path(const ReactiveRef&);
@@ -67,6 +73,10 @@ template<class T> class Signal final {
 public:
     Signal() = default;
     T read() const { return std::any_cast<T>(detail::reactive_read(ref_)); }
+    // Reads like read() and passes the value to visit by const reference instead of copying it.
+    template<class Visit> decltype(auto) read(Visit&& visit) const {
+        return detail::reactive_visit<T>(ref_, std::forward<Visit>(visit));
+    }
     bool write(T value) const { return detail::reactive_write(ref_, std::any(std::move(value))); }
     std::uint64_t revision() const { return detail::reactive_revision(ref_); }
     // The diagnostic path that names this value, such as /reactive/root/values/<escaped-name>.
@@ -81,6 +91,10 @@ template<class T> class Computed final {
 public:
     Computed() = default;
     T read() const { return std::any_cast<T>(detail::reactive_read(ref_)); }
+    // Reads like read() and passes the value to visit by const reference instead of copying it.
+    template<class Visit> decltype(auto) read(Visit&& visit) const {
+        return detail::reactive_visit<T>(ref_, std::forward<Visit>(visit));
+    }
     // Refreshes the value without adding a dependency.
     std::uint64_t revision() const { return detail::reactive_revision(ref_); }
 
