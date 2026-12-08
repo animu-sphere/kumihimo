@@ -105,6 +105,9 @@ public:
     // While it is, a frame timer repaints about every 16 ms; it stops when the application settles or the window
     // is minimized, and the next ordinary paint presents the frame for the time it runs.
     std::function<bool()> animating;
+    // Optional: called about every 100 ms while the window is open, such as to reload files the host watches; true
+    // repaints the window.
+    std::function<bool()> poll;
     // Optional IME composition boundary. Without `composition`, Windows keeps its
     // default composition window and committed text arrives as WM_CHAR. With it,
     // the IME is attached only while editing(); the host hides the default
@@ -149,6 +152,7 @@ public:
                                  type.hInstance, this);
         check(handle != nullptr, "Cannot create Settings window");
         sync_ime();
+        if (poll) SetTimer(handle, poll_timer, 100, nullptr);
         ShowWindow(handle, smoke ? SW_SHOWNOACTIVATE : SW_SHOW);
         UpdateWindow(handle);
         if (smoke && !failure) {
@@ -442,6 +446,7 @@ private:
         return true;
     }
     static constexpr UINT_PTR frame_timer = 1;
+    static constexpr UINT_PTR poll_timer = 2;
     bool changing() const { return animating && animating() && !IsIconic(handle); }
     void schedule_frame() {
         if (changing())
@@ -618,6 +623,10 @@ private:
                 return 0;
             }
             case WM_TIMER:
+                if (w == poll_timer) {
+                    if (poll && poll()) InvalidateRect(handle, nullptr, FALSE);
+                    return 0;
+                }
                 if (w != frame_timer) break;
                 if (changing())
                     InvalidateRect(handle, nullptr, FALSE);

@@ -34,7 +34,7 @@ Invalid parse, validation, lowering, or presentation candidates leave the previo
 
 ## Reload control
 
-- An explicit reload of a mounted [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views), used by the first app and the Settings starter, accepts or rejects a whole edited view and keeps state, focus and scroll. File watching and bundler hot module replacement, such as Vite's on the [Web host](web-host.md), follow.
+- An explicit reload of a mounted [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views), used by the first app and the Settings starter, accepts or rejects a whole edited view and keeps state, focus and scroll. The Settings starter's [view watch](../guides/settings-starter.md#reload-an-edited-view) polls the view's files and their imports in its host and reloads once a save settles. A shared watching adapter and bundler hot module replacement, such as Vite's on the [Web host](web-host.md), follow.
 - The file watcher and HMR live in host adapters or an optional module, never in core. A watcher debounces temporary files, renames and bursts of events on save.
 - Content hashes and a dependency graph identify what changed; a change to an import or a shader include propagates to its dependents.
 - Each asynchronous candidate carries a revision and the generation it was based on. A stale compile result is discarded and, when needed, prepared again from the latest state.

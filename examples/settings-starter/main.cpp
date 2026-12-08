@@ -13,6 +13,7 @@
 #include <tuple>
 #include <type_traits>
 #include <variant>
+#include "view_watch.hpp"
 #ifdef _WIN32
 #include "native_win32.hpp"
 #endif
@@ -177,11 +178,12 @@ struct SyntheticGlyphs final : GlyphRasterizer {
 // How one run of the Settings session is driven.
 struct RunOptions {
     const ui::LoadedView* view = nullptr; // Mounted instead of the C++ composition.
-    ui::ViewSources sources;              // The view's files, which an edited view is loaded again from.
+    ui::ViewSources sources;              // The view's files, which the reload check saves and watches.
     std::ostream* out = nullptr;          // Receives the observed names and the summary.
     std::string_view native;              // "--native" or "--native-smoke" opens a window instead of the script.
     const char* record = nullptr;         // Where the scripted sequence's Replay JSON recording is saved.
     std::function<void(std::string_view, Size, const UiDrawList&)> frame_observer = [](auto, auto, const auto&) {};
+    settings_watch::ViewWatch* watch = nullptr; // With a window: reloads the view when one of its files is saved.
 };
 // Runs the Settings session on one runtime, from the C++ composition or from a loaded view, and returns the native
 // window's exit status, or 0 with the frames the scripted sequence left accepted.
@@ -637,6 +639,26 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
                 << native_window.presentations << " presentations\n";
         };
         if (options.native == "--native-smoke") return window.run(smoke);
+        // With --watch, a save to settings.kumihimo or a file it imports reloads the view in the open window; a
+        // rejected save prints where it went wrong and the window keeps the view it shows.
+        std::size_t revision = 0;
+        if (options.watch)
+            window.poll = [&] {
+                auto loaded = options.watch->poll(settings_watch::ViewWatch::Clock::now());
+                if (!loaded) return false;
+                if (!*loaded) {
+                    out << options.watch->describe(loaded->diagnostics) << std::flush;
+                    return false;
+                }
+                const auto reloaded = app.reload(bound(std::move(*loaded->value)));
+                if (!reloaded) {
+                    out << options.watch->describe(reloaded.diagnostics) << std::flush;
+                    return false;
+                }
+                settle();
+                out << "Reloaded settings.kumihimo: revision " << ++revision << std::endl;
+                return true;
+            };
         return window.run();
     }
 #endif
@@ -1381,47 +1403,83 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     accepted = std::move(presented);
     if (!options.view) return 0;
 
-    // A host reloads the view when one of its files is edited. Each reload loads settings.kumihimo again with
-    // everything it imports, so an edit to the imported Field reaches every field. The accepted edit keeps the
-    // draft, focus and the form's scroll offset; the next one misspells a command, so it is rejected and the
-    // edited view stays.
+    // A host that watches the view's files reloads it when one is saved: the watch loads settings.kumihimo again
+    // with everything it imports, so an edit to the imported Field reaches every field. This check saves the view's
+    // files in a folder of its own and drives the watch with a clock of its own. The accepted edit keeps the draft,
+    // focus and the form's scroll offset; the next save misspells a command and the one after breaks the syntax of
+    // field.kumihimo, so both are rejected and the edited view stays until both are fixed.
     seek("volume");
     const auto form_offset = offset("settings-form");
     const auto kept = std::tuple{username.read(), draft(), applied, saves, app.focused()};
     require(form_offset.y > 0, "The focused Volume did not scroll the form");
-    const auto edited = [&](std::string_view file, std::string_view from, std::string_view to) {
-        return [&, file, from, to](std::string_view name) -> std::optional<std::string> {
-            auto source = options.sources(name);
-            if (!source || name != file) return source;
-            const auto at = source->find(from);
-            require(at != std::string::npos, "The edit's text is missing from the view");
-            return source->replace(at, from.size(), to);
-        };
+    struct Folder {
+        std::filesystem::path path =
+            std::filesystem::temp_directory_path() /
+            ("kumihimo-settings-watch-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        ~Folder() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+    } folder;
+    std::filesystem::create_directories(folder.path);
+    const auto write = [&](const std::string& file, const std::string& source) {
+        std::ofstream stream(folder.path / file, std::ios::binary | std::ios::trunc);
+        stream << source;
+        require(static_cast<bool>(stream), "The watched view could not be written");
     };
-    const auto reload = [&](const ui::ViewSources& sources) {
-        return app.reload(
-            bound(take(ui::Runtime::load_view(*sources("settings.kumihimo"), "settings.kumihimo", sources))));
+    for (const auto& file : options.view->files()) write(file, *options.sources(file));
+    settings_watch::ViewWatch watch(folder.path, "settings.kumihimo");
+    (void)take(watch.load());
+    require(watch.watched() == std::set<std::string, std::less<>>{"field.kumihimo", "settings.kumihimo"},
+            "The watch does not follow the view's import");
+    auto now = settings_watch::ViewWatch::Clock::time_point{};
+    const auto save = [&](const std::string& file, std::string_view from, std::string_view to) {
+        auto source = *watch.read(file);
+        const auto at = source.find(from);
+        require(at != std::string::npos, "The edit's text is missing from the view");
+        write(file, source.replace(at, from.size(), to));
     };
-    const auto wider = edited("field.kumihimo", "gap: 12", "gap: 20");
+    // The saved view once the save has settled: a poll right after it and one before the interval offer nothing.
+    const auto settled = [&] {
+        require(!watch.poll(now) && !watch.poll(now += std::chrono::milliseconds(200)),
+                "An unsettled save was offered");
+        auto loaded = watch.poll(now += std::chrono::milliseconds(300));
+        require(loaded.has_value() && !watch.poll(now += std::chrono::milliseconds(300)),
+                "A settled save was not offered once");
+        return std::move(*loaded);
+    };
     const auto before = geometry("volume").border_box;
     const auto field = geometry("username").border_box.origin.x;
-    take(reload(wider));
-    require(geometry("username").border_box.origin.x == field + 8, "The edited Field's gap was not reloaded");
+    save("field.kumihimo", "gap: 12", "gap: 20");
+    take(app.reload(bound(take(settled()))));
+    require(geometry("username").border_box.origin.x == field + 8, "The saved Field's gap was not reloaded");
     require(std::tuple{username.read(), draft(), applied, saves, app.focused()} == kept &&
                 offset("settings-form") == form_offset && geometry("volume").border_box == before &&
                 revealed(geometry("volume")),
             "The reloaded view did not keep the draft, focus and scroll offset");
     const auto frame = app.frame();
-    const auto misspelled = edited("settings.kumihimo", "on apply: settings.apply", "on apply: settings.aply");
-    const auto rejected =
-        reload([&](std::string_view name) { return name == "field.kumihimo" ? wider(name) : misspelled(name); });
-    require(!rejected && rejected.diagnostics.front().code == "view_name" && app.frame() == frame &&
-                std::tuple{username.read(), draft(), applied, saves, app.focused()} == kept &&
-                offset("settings-form") == form_offset,
+    const auto unchanged = [&] {
+        return app.frame() == frame && std::tuple{username.read(), draft(), applied, saves, app.focused()} == kept &&
+               offset("settings-form") == form_offset;
+    };
+    save("settings.kumihimo", "on apply: settings.apply", "on apply: settings.aply");
+    const auto rejected = app.reload(bound(take(settled())));
+    require(!rejected && rejected.diagnostics.front().code == "view_name" &&
+                watch.describe(rejected.diagnostics).starts_with("settings.kumihimo(") && unchanged(),
             "A misspelled command did not leave the accepted view");
+    save("field.kumihimo", "gap: 20", "gap 20");
+    const auto broken = settled();
+    require(!broken && broken.diagnostics.front().code == "view_syntax" &&
+                watch.describe(broken.diagnostics).starts_with("field.kumihimo(") && unchanged(),
+            "A syntax error in an imported file was not reported where it stands");
+    save("field.kumihimo", "gap 20", "gap: 20");
+    require(!app.reload(bound(take(settled()))) && unchanged(), "A view still misspelling a command was accepted");
+    save("settings.kumihimo", "settings.aply", "settings.apply");
+    take(app.reload(bound(take(settled()))));
+    require(unchanged(), "Fixing both files did not reload the edited view as it was");
     send(KeyDown{Key::right});
     require(volume.read() == applied.volume + 5 && output_volume == volume.read() && app.focused() == "volume",
-            "The edited view stopped taking input after a rejected reload");
+            "The edited view stopped taking input after rejected reloads");
     return 0;
 }
 
@@ -1458,14 +1516,25 @@ int main(int argc, char** argv) {
     try {
         const bool native =
             argc == 2 && (std::string_view(argv[1]) == "--native" || std::string_view(argv[1]) == "--native-smoke");
+        // --watch opens the window on settings.kumihimo and reloads it whenever it or a file it imports is saved.
+        const bool watching = argc == 2 && std::string_view(argv[1]) == "--watch";
         // --record <file> saves the scripted sequence as a Replay JSON recording.
         const bool record = argc == 3 && std::string_view(argv[1]) == "--record";
-        require(argc == 1 || native || record, "Usage: settings_starter [--native | --native-smoke | --record <file>]");
+        require(argc == 1 || native || watching || record,
+                "Usage: settings_starter [--native | --native-smoke | --watch | --record <file>]");
 #ifndef _WIN32
-        require(!native, "The Settings native host currently requires Windows");
+        require(!native && !watching, "The Settings native host currently requires Windows");
 #endif
         std::vector<UiDrawList> composed;
         if (native) return run({.out = &std::cout, .native = argv[1]}, composed);
+        if (watching) {
+            settings_watch::ViewWatch watch(std::filesystem::path(SETTINGS_STARTER_VIEW).parent_path(),
+                                            "settings.kumihimo");
+            const auto view = take(watch.load());
+            return run(
+                {.view = &view, .sources = watch.sources(), .out = &std::cout, .native = "--native", .watch = &watch},
+                composed);
+        }
         std::ostringstream composed_out;
         if (const int status = run({.out = &composed_out, .record = record ? argv[2] : nullptr}, composed))
             return status;

@@ -1,6 +1,6 @@
 # Select, scroll, edit, Apply and Cancel Settings
 
-Extend [your first app](first-app.md) with the [Settings starter](../../examples/settings-starter/main.cpp), its [view](../../examples/settings-starter/settings.kumihimo), [CMake project](../../examples/settings-starter/CMakeLists.txt) and [Windows host](../../examples/settings-starter/native_win32.hpp). `Field` and `Settings` compose the application; `run` creates a `ui::Runtime`, registers the commands, mounts the form and drives it with scripted input or the Windows host, and `main` runs the scripted sequence on the C++ composition and then on the [same form written as a view](#write-the-form-as-a-view). The [form API](../architecture/ui-model.md#implemented-c-form-authoring), [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) and [Settings consumer](../integrations/settings-app.md#implemented-copyable-editapply-starter-boundary) own their contracts.
+Extend [your first app](first-app.md) with the [Settings starter](../../examples/settings-starter/main.cpp), its [view](../../examples/settings-starter/settings.kumihimo), [CMake project](../../examples/settings-starter/CMakeLists.txt), [Windows host](../../examples/settings-starter/native_win32.hpp) and [view watch](../../examples/settings-starter/view_watch.hpp). `Field` and `Settings` compose the application; `run` creates a `ui::Runtime`, registers the commands, mounts the form and drives it with scripted input or the Windows host, and `main` runs the scripted sequence on the C++ composition and then on the [same form written as a view](#write-the-form-as-a-view). The [form API](../architecture/ui-model.md#implemented-c-form-authoring), [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) and [Settings consumer](../integrations/settings-app.md#implemented-copyable-editapply-starter-boundary) own their contracts.
 
 ## Copy, build and run
 
@@ -8,7 +8,7 @@ Use the compiler and CMake prerequisites from [Getting Started](getting-started.
 
 ```powershell
 New-Item -ItemType Directory -Path build-settings-starter-source -Force | Out-Null
-Copy-Item examples/settings-starter/main.cpp, examples/settings-starter/settings.kumihimo, examples/settings-starter/field.kumihimo, examples/settings-starter/CMakeLists.txt, examples/settings-starter/native_win32.hpp -Destination build-settings-starter-source
+Copy-Item examples/settings-starter/main.cpp, examples/settings-starter/settings.kumihimo, examples/settings-starter/field.kumihimo, examples/settings-starter/CMakeLists.txt, examples/settings-starter/native_win32.hpp, examples/settings-starter/view_watch.hpp -Destination build-settings-starter-source
 cmake -S build-settings-starter-source -B build-settings-starter -G "Visual Studio 18 2026" -A x64 `
     -DKUMIHIMO_SOURCE_DIR=C:/dev/kumihimo
 cmake --build build-settings-starter --config Debug --parallel 4 -- /nodeReuse:false
@@ -18,7 +18,7 @@ cmake --build build-settings-starter --config Release --parallel 4 -- /nodeReuse
 ctest --test-dir build-settings-starter -C Release --output-on-failure --no-tests=error
 ```
 
-Replace `C:/dev/kumihimo` with the absolute checkout path. The four copied files are self-contained application sources; they may live outside the checkout. The project consumes only the public `kumihimo::core` target, inherits C++20 and public includes, and disables optional fonts/Vulkan. On Windows the application also links the Windows SDK's `user32` and `gdi32`. Embedded Kumihimo defaults exclude its tests/examples; the copied project's own default CTest runs the window-free `settings_starter` sequence.
+Replace `C:/dev/kumihimo` with the absolute checkout path. The copied files are self-contained application sources; they may live outside the checkout. The project consumes only the public `kumihimo::core` target, inherits C++20 and public includes, and disables optional fonts/Vulkan. On Windows the application also links the Windows SDK's `user32` and `gdi32`. Embedded Kumihimo defaults exclude its tests/examples; the copied project's own default CTest runs the window-free `settings_starter` sequence.
 
 For local-source FetchContent, configure a separate directory with the same source:
 
@@ -40,9 +40,10 @@ From the copied project built above:
 ```powershell
 & .\build-settings-starter\Debug\settings_starter.exe --native
 & .\build-settings-starter\Debug\settings_starter.exe --native-smoke
+& .\build-settings-starter\Debug\settings_starter.exe --watch
 ```
 
-For the repository target, use `build/Debug/kumihimo_settings_starter.exe` with the same arguments. `--native` opens an interactive window; `--native-smoke` opens it, exercises the window procedure, verifies application values and presentation, then closes it. Both require a Windows desktop session. Other platforms report that the native host requires Windows; running without arguments keeps the deterministic window-free sequence described below.
+For the repository target, use `build/Debug/kumihimo_settings_starter.exe` with the same arguments. `--native` opens an interactive window; `--native-smoke` opens it, exercises the window procedure, verifies application values and presentation, then closes it. `--watch` opens the window on the [view](#write-the-form-as-a-view) and [reloads it](#reload-an-edited-view) whenever `settings.kumihimo` or a file it imports is saved. Both require a Windows desktop session. Other platforms report that the native host requires Windows; running without arguments keeps the deterministic window-free sequence described below.
 
 - Click a category or control. A primary press focuses it; a press on Username's text places the caret there, and dragging selects. A dotted outline marks fully visible logical focus.
 - Tab and Shift+Tab traverse all controls and reveal them inside each pane. Enter or Space activates buttons, Checkboxes and Dropdown choices. In Username, Space inserts text and Enter leaves the draft unchanged.
@@ -123,13 +124,20 @@ The runtime binds every other name to its state, the `summary` computed value or
 
 ## Reload an edited view
 
-When a file of the view changes, the host loads `settings.kumihimo` again with everything it imports, binds the same names and passes the result to `app.reload`:
+When a file of the view is saved, the host loads `settings.kumihimo` again with everything it imports, binds the same names and passes the result to `app.reload`. Core opens no file, so [view_watch.hpp](../../examples/settings-starter/view_watch.hpp) does the watching for the starter. A `ViewWatch` reads the view's folder, loads the view and then watches every file it reads, the view's own and those `LoadedView::files()` lists as imported, so adding an import starts watching that file. `poll(now)` offers the view loaded again once the watched files have changed and then stayed the same for 300 ms, so a save written in several steps is read once; bytes already offered, accepted or not, are not offered again. A file that stops the load, such as an imported file with a syntax error, is watched until it is fixed. `describe` prints each diagnostic as compilers do, `file(line,column): code: message`, located in the file where it stands:
 
 ```cpp
-take(app.reload(bound(take(ui::Runtime::load_view(*read_view("settings.kumihimo"), "settings.kumihimo", read_view)))));
+if (auto loaded = watch.poll(settings_watch::ViewWatch::Clock::now())) {
+    if (!*loaded)
+        std::cout << watch.describe(loaded->diagnostics);
+    else if (auto reloaded = app.reload(bound(std::move(*loaded->value))); !reloaded)
+        std::cout << watch.describe(reloaded.diagnostics);
+}
 ```
 
-The [runtime](../architecture/ui-model.md#implemented-kumihimo-views) prepares the reloaded view like any other replacement, so the draft, the saved copies, focus and the form's scroll offset stay. After the view run, `main` focuses Volume, which scrolls the form, and reloads an edit to `field.kumihimo` that widens the `Field` gap: the Account field's control moves, while focus, the draft and the offset do not. It then reloads an edit that misspells Apply's command; the reload is rejected with a `view_name` diagnostic at the misspelled bytes, and the accepted view, frame and offset stay, so the Right key still steps Volume through it. The starter supplies each edit in memory; a host that watches the folder would load the saved files instead.
+The [runtime](../architecture/ui-model.md#implemented-kumihimo-views) prepares the reloaded view like any other replacement, so the draft, the saved copies, focus and the form's scroll offset stay. `--watch` polls about every 100 ms in the window, prints `Reloaded settings.kumihimo: revision <n>` for each accepted save and the diagnostics for each rejected one, and keeps showing the last accepted view. The window's polling has no automated check.
+
+After the view run, `main` checks the same loop without a window: it writes the view's files to a folder of its own, focuses Volume, which scrolls the form, and drives the watch with a clock of its own, so each save is offered only after it settles and only once. A save to `field.kumihimo` that widens the `Field` gap reloads: the Account field's control moves, while focus, the draft and the offset do not. A save that misspells Apply's command is rejected with a `view_name` diagnostic located in `settings.kumihimo`, and one that breaks the syntax of `field.kumihimo` is reported there before the runtime sees it; the accepted view, frame and offset stay through both. Once both files are fixed the view reloads as it was, and the Right key still steps Volume through it.
 
 ## Compose the application and its styles
 
