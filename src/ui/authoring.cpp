@@ -1,6 +1,7 @@
 #include <kumihimo/ui/authoring.hpp>
 #include <kumihimo/ui/property_metadata.hpp>
 #include <kumihimo/semantics/semantics.hpp>
+#include "json_detail.hpp"
 #include <array>
 #include <charconv>
 #include <set>
@@ -428,6 +429,17 @@ struct Lowerer {
         return true;
     }
 
+    // Document validation before binding saw every bound property with a placeholder of its type, and binding writes
+    // only those properties. A bound string's text is all that validation reads of the bound values, so it is
+    // checked here as validation checks it instead of validating the document again.
+    void check_bound_text(const UiNode& node, const std::string& name, const std::string& pointer) {
+        const auto found = node.properties.find(name);
+        const auto* text = found == node.properties.end() ? nullptr : std::get_if<std::string>(&found->second);
+        if (text && !kumihimo::detail::valid_utf8(*text))
+            errors.push_back(
+                {"invalid_utf8", Severity::error, pointer + "/properties/" + name, "Use valid UTF-8 text.", {}});
+    }
+
     bool values(const ReactiveRuntime& runtime, UiNode& node, std::size_t& index, std::optional<bool> checked = {}) {
         const auto current = index++;
         const auto& data = *elements[current];
@@ -436,6 +448,7 @@ struct Lowerer {
             if (data.text) {
                 property = "text";
                 node.properties["text"] = data.text->snapshot(runtime);
+                check_bound_text(node, "text", result.sources.nodes[current].pointer);
             }
             if (data.checked) {
                 property = "selected";
@@ -455,6 +468,7 @@ struct Lowerer {
                 property = "text";
                 if (!editing_value(data, data.editing->snapshot(runtime), node, result.sources.nodes[current].pointer))
                     return false;
+                check_bound_text(node, "text", result.sources.nodes[current].pointer);
             }
         } catch (const ReactiveError& failure) {
             auto error = failure.diagnostic();
@@ -469,6 +483,7 @@ struct Lowerer {
         if (data.editing && data.edit_part == ElementData::EditPart::owner) {
             auto state = data.editing->snapshot(runtime);
             (void)editing_value(data, state, node, result.sources.nodes[current].pointer);
+            check_bound_text(node, "edit_value", result.sources.nodes[current].pointer);
             if (data.props.id) result.edits[*data.props.id] = std::move(state);
         }
         return true;
@@ -4234,7 +4249,7 @@ Result<Presentation> Session::lower(const Element& element, const ValidationCont
     } catch (const ReactiveError& error) {
         return {std::nullopt, {error.diagnostic()}};
     }
-    lowering.errors = validate(result.document, actions);
+    // Binding checked the bound text; the document was validated with every other property it now has.
     if (!lowering.errors.empty()) return finish_errors();
     return {std::move(result), {}};
 }

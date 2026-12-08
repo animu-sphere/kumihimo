@@ -124,6 +124,17 @@ void rejection_and_preflight() {
           "Invalid literal props must fail before graph evaluation");
     (void)take(pending.lower(Text(value)));
     check(reads == 1, "Preflight rejection must permit repair");
+
+    // Bound text is checked after binding, as validation checks literal text, and located at its property.
+    Session bound;
+    auto caption = bound.state("caption", std::string("\xff"));
+    auto bad = bound.lower(Column({Text("ok"), Text(caption, {.source = origin})}));
+    check(!bad && bad.diagnostics.size() == 1 &&
+              has(bad.diagnostics, "invalid_utf8", "/root/children/1/properties/text") && bad.diagnostics[0].source &&
+              bad.diagnostics[0].source->location == origin,
+          "Invalid bound text needs a located property diagnostic");
+    bound.update([&] { caption.write("Fixed"); });
+    check(static_cast<bool>(bound.lower(Column({Text("ok"), Text(caption)}))), "Repaired bound text must lower");
 }
 
 void scroll_view_contract() {
