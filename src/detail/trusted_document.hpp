@@ -1,0 +1,23 @@
+#pragma once
+
+#include <kumihimo/ui/document.hpp>
+#include <memory>
+
+namespace kumihimo {
+class CommandSnapshot;
+class UiTree;
+} // namespace kumihimo
+
+namespace kumihimo::detail {
+
+// The stages after lowering, for a document that already passed validation against the same context, such as the
+// runtime's lowered composition. The public entry points validate and copy their input first; these take a valid
+// document and repeat neither.
+struct TrustedDocument {
+    // CommandSnapshot::apply_eligibility, in place.
+    static void apply_eligibility(const CommandSnapshot&, UiDocument&);
+    // UiTree::create, taking the document.
+    static std::unique_ptr<UiTree> tree(UiDocument);
+};
+
+} // namespace kumihimo::detail
