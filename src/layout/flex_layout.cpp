@@ -45,7 +45,10 @@ class Engine {
 public:
     explicit Engine(const LayoutInput& input)
         : tree_(*input.tree), styles_(input.styles), offsets_(input.scroll_offsets), text_(*input.text),
-          basis_(tree_.size()), reference_(tree_.size(), indefinite), measured_(tree_.size()) {}
+          basis_(tree_.size()), reference_(tree_.size(), indefinite), measured_(tree_.size()), placed_(tree_.size()),
+          displayed_(tree_.size()) {
+        list_children();
+    }
 
     Result<LayoutResult> run(Size viewport) {
         const auto& style = styles_[0];
@@ -86,19 +89,18 @@ private:
     NodeHandle handle(std::uint32_t index) const { return {tree_.root().tree, index}; }
 
     // Displayed children that the parent places itself: flow children and absolute children, in tree order.
-    std::vector<std::uint32_t> placed_children(std::uint32_t index) const {
-        std::vector<std::uint32_t> result;
-        for (const auto child : tree_.children(handle(index)))
-            if (styles_[child.index].display != Display::none && !detail::root_layer(*tree_.get(child)))
-                result.push_back(child.index);
-        return result;
-    }
+    const std::vector<std::uint32_t>& placed_children(std::uint32_t index) const { return placed_[index]; }
     bool absolute(std::uint32_t index) const { return styles_[index].position == Position::absolute; }
     // Children taking part in Flex/Stack/Grid flow, intrinsic sizes and Grid cells.
-    std::vector<std::uint32_t> displayed_children(std::uint32_t index) const {
-        auto result = placed_children(index);
-        std::erase_if(result, [&](std::uint32_t child) { return absolute(child); });
-        return result;
+    const std::vector<std::uint32_t>& displayed_children(std::uint32_t index) const { return displayed_[index]; }
+    // Both child lists of every node, which the tree and styles fix for the pass.
+    void list_children() {
+        for (std::uint32_t index = 0; index < tree_.size(); ++index)
+            for (const auto child : tree_.children(handle(index))) {
+                if (styles_[child.index].display == Display::none || detail::root_layer(*tree_.get(child))) continue;
+                placed_[index].push_back(child.index);
+                if (!absolute(child.index)) displayed_[index].push_back(child.index);
+            }
     }
 
     void place_popups(Size viewport) {
@@ -207,7 +209,7 @@ private:
         if (node.kind == NodeKind::text) {
             content = measure(index, node);
         } else if (style.display == Display::grid) {
-            const auto children = displayed_children(index);
+            const auto& children = displayed_children(index);
             const auto cells = grid_cells(style, children);
             const auto columns = grid_axis(style, children, cells, true, std::nullopt);
             content.width = track_extent(columns, style.column_gap);
@@ -215,7 +217,7 @@ private:
                 track_extent(grid_axis(style, children, cells, false, std::nullopt, columns), style.row_gap);
         } else {
             const bool row = style.direction == FlexDirection::row;
-            const auto children = displayed_children(index);
+            const auto& children = displayed_children(index);
             for (const auto child : children) {
                 const auto& child_style = styles_[child];
                 const float extent = preferred(child, row) + total(child_style.margin, row);
@@ -243,7 +245,7 @@ private:
             if (node.kind == NodeKind::text) {
                 height = measure(index, node, content_width).height;
             } else if (style.display == Display::grid) {
-                const auto children = displayed_children(index);
+                const auto& children = displayed_children(index);
                 const auto cells = grid_cells(style, children);
                 const auto columns = grid_axis(style, children, cells, true, content_width);
                 height = track_extent(grid_axis(style, children, cells, false, std::nullopt, columns), style.row_gap);
@@ -252,7 +254,7 @@ private:
                     line_heights(style, flex_lines(style, displayed_children(index), content_width), content_width);
                 height = track_extent(heights, style.gap);
             } else {
-                const auto children = displayed_children(index);
+                const auto& children = displayed_children(index);
                 const bool stack = style.display == Display::stack;
                 const bool row = style.direction == FlexDirection::row;
                 const auto widths =
@@ -315,7 +317,7 @@ private:
         const UiNode& node = *tree_.get(handle(index));
         const auto content = inset(inset({{}, border}, style.border), style.padding);
         if (node.kind == NodeKind::text) return content.origin.y + metrics(index, node, content.size.width).baseline;
-        const auto flow = displayed_children(index);
+        const auto& flow = displayed_children(index);
         if (flow.empty()) return std::nullopt;
         refer(flow, content.size);
         const auto boxes = style.display == Display::grid    ? grid_boxes(style, flow, content)
@@ -602,7 +604,7 @@ private:
         const auto content = result_.boxes[at].content_box();
         if (tree_.get(handle(index))->kind == NodeKind::text)
             measure(index, *tree_.get(handle(index)), content.size.width);
-        const auto flow = displayed_children(index);
+        const auto& flow = displayed_children(index);
         refer(placed_children(index), content.size);
         for (const auto child : placed_children(index))
             if (absolute(child)) reference_[child] = result_.boxes[at].padding_box().size;
@@ -612,7 +614,7 @@ private:
                                                                   : flex_boxes(style, flow, content);
         // Absolute children keep their tree position among the flow children they do not affect.
         const auto padding = result_.boxes[at].padding_box();
-        const auto children = placed_children(index);
+        const auto& children = placed_children(index);
         std::vector<Rect> boxes;
         boxes.reserve(children.size());
         std::size_t next = 0;
@@ -901,6 +903,7 @@ private:
     std::vector<Size> reference_;
     // Per Text node, the width constraints it was measured at and their metrics.
     std::vector<std::vector<std::pair<std::optional<float>, TextMetrics>>> measured_;
+    std::vector<std::vector<std::uint32_t>> placed_, displayed_;
     std::vector<Diagnostic> errors_;
     LayoutResult result_;
 };
