@@ -191,14 +191,11 @@ void snapshot_memos() {
           "Holding again must derive anew while earlier values stay alive with their users");
     // A build may enter the registry again, as validating a snapshot or deriving another value does.
     const auto reentrant = [&] {
-        return kumihimo::detail::snapshot_memo(tree.get(), styles, &layout, kumihimo::detail::SnapshotMemo::targeting,
-                                               [&] {
-                                                   const bool valid =
-                                                       kumihimo::validate(kumihimo::HitTestInput{tree.get(), styles,
-                                                                                                 &layout})
-                                                           .empty();
-                                                   return std::make_shared<const int>(valid ? 7 : 0);
-                                               });
+        return kumihimo::detail::snapshot_memo(
+            tree.get(), styles, &layout, kumihimo::detail::SnapshotMemo::targeting, [&] {
+                const bool valid = kumihimo::validate(kumihimo::HitTestInput{tree.get(), styles, &layout}).empty();
+                return std::make_shared<const int>(valid ? 7 : 0);
+            });
     };
     held.release();
     check(value(reentrant()) == 7, "An unheld snapshot's build may enter the registry");
