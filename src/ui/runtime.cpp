@@ -9,6 +9,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <utility>
 
 namespace kumihimo::authoring {
 namespace {
@@ -28,6 +29,15 @@ Result<RuntimeUpdate> after(RuntimeUpdate earlier, Result<RuntimeUpdate> later) 
     earlier.replaced = earlier.replaced || update.replaced;
     earlier.consumed = earlier.consumed || update.consumed;
     return {std::move(earlier), {}};
+}
+// Composes a loaded view against the runtime's names for every replacement; a composition that fails rejects the
+// replacement with the view's diagnostics.
+std::function<Element()> view_composition(LoadedView view, const ViewScope& names) {
+    return [view = std::move(view), &names] {
+        auto element = view.compose(names);
+        if (!element) return detail::rejected_element(std::move(element.diagnostics));
+        return std::move(*element.value);
+    };
 }
 
 using TextEditOperation = decltype(TextEditRequest::operation);
@@ -457,11 +467,29 @@ Result<RuntimeUpdate> Runtime::mount(Element element) {
 Result<RuntimeUpdate> Runtime::mount(const LoadedView& view) {
     if (registry_) return fail<RuntimeUpdate>(error("runtime_mounted", "Mount the runtime once."));
     if (auto element = view.compose(names_); !element) return fail<RuntimeUpdate>(element);
-    return mount([this, view] {
-        auto element = view.compose(names_);
-        if (!element) return detail::rejected_element(std::move(element.diagnostics));
-        return std::move(*element.value);
-    });
+    return mount(view_composition(view, names_));
+}
+
+Result<RuntimeUpdate> Runtime::reload(const LoadedView& view) {
+    if (!accepted_) return unmounted();
+    if (auto element = view.compose(names_); !element) return fail<RuntimeUpdate>(element);
+    // Focus in view stays in view, as after a resize; focus the user scrolled away from stays where it is.
+    auto offsets = accepted_->reveal();
+    if (!offsets) return fail<RuntimeUpdate>(offsets);
+    // The candidate composes the reloaded view; the accepted composition returns unless it is accepted, even when
+    // a stage throws.
+    struct Composing {
+        std::function<Element()>& compose;
+        std::function<Element()> accepted;
+        bool kept = false;
+        ~Composing() {
+            if (!kept) compose = std::move(accepted);
+        }
+    } composing{compose_, std::exchange(compose_, view_composition(view, names_))};
+    Change change;
+    auto staged = stage(change, viewport_, {}, offsets.value->empty());
+    composing.kept = static_cast<bool>(staged);
+    return recorded(settle(std::move(staged), CommandSource::agent));
 }
 
 Result<RuntimeUpdate> Runtime::mount(std::function<Element()> compose) {

@@ -1,5 +1,6 @@
 #include <kumihimo/ui/runtime.hpp>
 #include <kumihimo/render/cpu_renderer.hpp>
+#include <kumihimo/ui/document_reload.hpp>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -58,8 +59,24 @@ struct SyntheticGlyphs final : GlyphRasterizer {
     }
 };
 
+// The view source beside this file, whose path CMake passes in.
+std::string read_view() {
+    std::ifstream file(FIRST_APP_VIEW, std::ios::binary);
+    require(bool(file), "Cannot read " FIRST_APP_VIEW);
+    std::ostringstream source;
+    source << file.rdbuf();
+    return source.str();
+}
+// The source with its one `from` replaced by `to`, as an author's edit would leave it.
+std::string edit(std::string source, std::string_view from, std::string_view to) {
+    const auto at = source.find(from);
+    require(at != std::string::npos, "The edit's text is missing from the view");
+    return source.replace(at, from.size(), to);
+}
+
 // Runs the scripted session on one runtime, mounting the C++ composition or the loaded view, and returns the
-// captures it checked. Prints the presented summaries to `out` when given.
+// captures it checked. Prints the presented summaries to `out` when given. A loaded view is then reloaded after
+// edits to its source.
 std::vector<CapturedImage> run(const ui::LoadedView* view, std::ostream* out) {
     constexpr Size viewport{480, 180};
     PlaceholderTextShaper text;
@@ -111,16 +128,27 @@ std::vector<CapturedImage> run(const ui::LoadedView* view, std::ostream* out) {
     if (out)
         *out << "2 commands; " << extent.width << 'x' << extent.height
              << " RGBA8 capture in memory (placeholder text, synthetic glyphs; no window)\n";
-    return {initial, changed};
-}
+    if (!view) return {initial, changed};
 
-// The view source beside this file, whose path CMake passes in.
-std::string read_view() {
-    std::ifstream file(FIRST_APP_VIEW, std::ios::binary);
-    require(bool(file), "Cannot read " FIRST_APP_VIEW);
-    std::ostringstream source;
-    source << file.rdbuf();
-    return source.str();
+    // A host reloads the view when its source is edited, such as when the author saves it. The accepted edit keeps
+    // the state and focus; the next one misspells the state, so it is rejected and the edited view stays.
+    const auto source = edit(read_view(), "text: summary", "text: \"Summary: \" + summary");
+    take(app.reload(take(ui::Runtime::load_view(source, "first-app.kumihimo"))));
+    require(summary_name() == "Summary: Feature disabled" && !enabled.read() && app.focused() == "toggle",
+            "The reloaded view did not keep the state and focus");
+    const auto mistake = edit(source, "bind(enabled)", "bind(enable)");
+    const auto rejected = app.reload(take(ui::Runtime::load_view(mistake, "first-app.kumihimo")));
+    require(!rejected && rejected.diagnostics.front().code == "view_name" && rejected.diagnostics.front().source,
+            "A misspelled state was not rejected");
+    // The diagnostic locates the misspelled name, by line and column, in the source the author edited.
+    const auto at = text_position(mistake, rejected.diagnostics.front().source->location.span.begin);
+    const auto misspelled = text_position(mistake, mistake.find("bind(enable)"));
+    require(at && misspelled && at->line == misspelled->line && at->column == misspelled->column,
+            "The rejection did not locate the misspelled name");
+    input({4us, Activate{}}, CommandSource::keyboard);
+    require(enabled.read() && summary_name() == "Summary: Feature enabled" && app.focused() == "toggle",
+            "The edited view stopped taking input after a rejected reload");
+    return {initial, changed};
 }
 } // namespace
 
@@ -130,7 +158,7 @@ int main() {
         // The same FirstApp written in first-app.kumihimo: loading parses it, and mounting binds its names.
         const auto view = take(ui::Runtime::load_view(read_view(), "first-app.kumihimo"));
         require(run(&view, nullptr) == composed, "The view's captures differ from the C++ composition's");
-        std::cout << "first-app.kumihimo presents the same captures\n";
+        std::cout << "first-app.kumihimo presents the same captures, then reloads an edit and rejects a mistake\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

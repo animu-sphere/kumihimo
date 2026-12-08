@@ -25,10 +25,10 @@ Feature disabled
 Feature enabled
 Feature disabled
 2 commands; 480x180 RGBA8 capture in memory (placeholder text, synthetic glyphs; no window)
-first-app.kumihimo presents the same captures
+first-app.kumihimo presents the same captures, then reloads an edit and rejects a mistake
 ```
 
-It runs the session once on the C++ composition and once on the same view loaded from `first-app.kumihimo`. It supplies logical keyboard/gamepad events itself, inspects accepted semantic text, and captures CPU pixels in memory. It exits with a nonzero code and a diagnostic if an operation fails. It opens no window and writes no image file. Placeholder text metrics and synthetic glyph marks make this a deterministic host example rather than a real-font UI.
+It runs the session once on the C++ composition and once on the same view loaded from `first-app.kumihimo`, which it then reloads after an edit and after a mistake. It supplies logical keyboard/gamepad events itself, inspects accepted semantic text, and captures CPU pixels in memory. It exits with a nonzero code and a diagnostic if an operation fails. It opens no window and writes no image file. Placeholder text metrics and synthetic glyph marks make this a deterministic host example rather than a real-font UI.
 
 ## Copy into your own project
 

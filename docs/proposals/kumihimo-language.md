@@ -249,7 +249,7 @@ Owner checks join the [testing guide](../guides/testing.md) as the contracts are
 
 ## Promotion criteria
 
-Promote the language in the slice a reference operation needs. The first app's and the Settings starter's views, with the grammar, diagnostics and formatter, are implemented. Component imports are implemented too. The [backlog](../roadmap/backlog.md#unscheduled--authoring-and-tooling) orders what follows: keyed UI, then explicit reload of these views. Each slice defines its grammar subset, IR, diagnostics and owner tests before it moves to an architecture page.
+Promote the language in the slice a reference operation needs. The first app's and the Settings starter's views, with the grammar, diagnostics and formatter, are implemented. Component imports and an explicit reload of a mounted view are implemented too. The [backlog](../roadmap/backlog.md#unscheduled--authoring-and-tooling) orders what follows: keyed UI and file watching. Each slice defines its grammar subset, IR, diagnostics and owner tests before it moves to an architecture page.
 
 ## Open questions and non-goals
 

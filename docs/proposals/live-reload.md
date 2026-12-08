@@ -1,6 +1,6 @@
 # Live reload transactions
 
-> Proposed design. The [Win32 Vulkan menu](../architecture/rendering.md#implemented-ui-document-reload) implements an atomic full-document reload and a [shader hot reload](../architecture/rendering.md#implemented-shader-hot-reload) for its own host state; the general transaction below is not implemented. It covers UI sources, including the proposed [`.kumihimo` language](kumihimo-language.md), and Slang shaders. Active scope is in [current work](../roadmap/current.md).
+> Proposed design. The [Win32 Vulkan menu](../architecture/rendering.md#implemented-ui-document-reload) implements an atomic full-document reload and a [shader hot reload](../architecture/rendering.md#implemented-shader-hot-reload) for its own host state, and the runtime facade [reloads a mounted `.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views) explicitly; the general transaction below is not implemented. It covers UI sources, including the proposed [`.kumihimo` language](kumihimo-language.md), and Slang shaders. Active scope is in [current work](../roadmap/current.md).
 
 ## Live reload transaction
 
@@ -34,7 +34,7 @@ Invalid parse, validation, lowering, or presentation candidates leave the previo
 
 ## Reload control
 
-- Start with an explicit reload API over the existing JSON v1 documents and IR, then over the first app's and Settings' [`.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views): accepted and rejected changes, with focus and scroll kept. File watching and bundler hot module replacement, such as Vite's on the [Web host](web-host.md), follow.
+- An explicit reload of a mounted [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views), used by the first app and the Settings starter, accepts or rejects a whole edited view and keeps state, focus and scroll. File watching and bundler hot module replacement, such as Vite's on the [Web host](web-host.md), follow.
 - The file watcher and HMR live in host adapters or an optional module, never in core. A watcher debounces temporary files, renames and bursts of events on save.
 - Content hashes and a dependency graph identify what changed; a change to an import or a shader include propagates to its dependents.
 - Each asynchronous candidate carries a revision and the generation it was based on. A stale compile result is discarded and, when needed, prepared again from the latest state.

@@ -311,6 +311,14 @@ public:
     // geometry from scroll(). Problems composing the first presentation are reported as LoadedView::compose reports
     // them, and nothing is mounted; a later composition that fails rejects that replacement with its diagnostics.
     Result<RuntimeUpdate> mount(const LoadedView&);
+    // Replaces what the mounted runtime composes with this view, such as one the host loaded again after its source
+    // was edited, binding its names as mount does. The candidate is prepared like any replacement: states, focus,
+    // pointer presses, captures and requested scroll offsets carry over by author ID, focus that was in view stays in
+    // view, and bound controls it shows first bring their generated commands. Once it is accepted every later
+    // replacement composes this view. A view whose composition or presentation fails is rejected with its
+    // diagnostics, and the runtime keeps composing the view it accepted, with its states, focus and offsets as they
+    // were. Reports runtime_unmounted before mount.
+    Result<RuntimeUpdate> reload(const LoadedView&);
 
     // Logical focus input (FocusNext, FocusPrevious, Navigate, Activate, Cancel), pointer input (move, down,
     // up, cancel), a wheel Scroll, or key and text input against the accepted presentation. Every requested
