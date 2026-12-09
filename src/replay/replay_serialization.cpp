@@ -92,7 +92,8 @@ E choice(const JsonValue& value, const std::string& path, const std::array<std::
 constexpr std::array<std::string_view, 4> display_names{"flex", "none", "stack", "grid"};
 constexpr std::array<std::string_view, 3> track_names{"auto", "points", "fraction"};
 constexpr std::array<std::string_view, 2> direction_names{"column", "row"};
-constexpr std::array<std::string_view, 2> wrap_names{"no_wrap", "wrap"};
+constexpr std::array<std::string_view, 3> wrap_names{"no_wrap", "wrap", "wrap_reverse"};
+constexpr std::array<std::string_view, 5> align_content_names{"stretch", "start", "center", "end", "space_between"};
 constexpr std::array<std::string_view, 4> justify_names{"start", "center", "end", "space_between"};
 constexpr std::array<std::string_view, 5> align_names{"start", "center", "end", "stretch", "baseline"};
 // Stack and Grid child placement takes no baseline.
@@ -261,6 +262,7 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
                              "border",  "padding",    "gap",          "grow",          "shrink",     "visibility",
                              "opacity", "background", "border_color", "corner_radius", "text",       "color"},
                {"flex_wrap",
+                "align_content",
                 "align_self",
                 "aspect_ratio",
                 "stack_horizontal",
@@ -333,6 +335,8 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
     s.direction = choice<FlexDirection>(o.at("direction"), path + "/direction", direction_names);
     if (const auto field = o.find("flex_wrap"); field != o.end())
         s.flex_wrap = choice<FlexWrap>(field->second, path + "/flex_wrap", wrap_names);
+    if (const auto field = o.find("align_content"); field != o.end())
+        s.align_content = choice<AlignContent>(field->second, path + "/align_content", align_content_names);
     s.justify = choice<Justify>(o.at("justify"), path + "/justify", justify_names);
     s.align = choice<Align>(o.at("align"), path + "/align", align_names);
     if (const auto field = o.find("align_self"); field != o.end())
@@ -938,6 +942,7 @@ JsonValue style_json(const ResolvedStyle& s) {
                                   {"weight", number(s.text.weight)}}}},
         {"color", color_json(s.color)}};
     if (s.flex_wrap != FlexWrap::no_wrap) result["flex_wrap"] = name(s.flex_wrap, wrap_names);
+    if (s.align_content != AlignContent::stretch) result["align_content"] = name(s.align_content, align_content_names);
     if (s.align_self != AlignSelf::automatic) result["align_self"] = name(s.align_self, align_self_names);
     if (s.aspect_ratio != 0) result["aspect_ratio"] = real_json(s.aspect_ratio);
     if (s.stack_horizontal != Align::stretch) result["stack_horizontal"] = name(s.stack_horizontal, cell_align_names);

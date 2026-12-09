@@ -309,7 +309,8 @@ void wrap_styles_round_trip() {
     auto source = recording();
     auto& row = source.styles[0];
     row.direction = kumihimo::FlexDirection::row;
-    row.flex_wrap = kumihimo::FlexWrap::wrap;
+    row.flex_wrap = kumihimo::FlexWrap::wrap_reverse;
+    row.align_content = kumihimo::AlignContent::space_between;
     row.gap = 4;
     row.align_self = kumihimo::AlignSelf::center;
     row.align = kumihimo::Align::baseline;
@@ -323,7 +324,9 @@ void wrap_styles_round_trip() {
     check(load(json) == source && save(load(json)) == json, "Flex wrapping must round-trip in initial/reloaded views");
     check(kumihimo::compare_replay(play(source), play(load(json))).empty(),
           "Restored wrapping must preserve geometry, paint, semantics and actions after resizing");
-    const auto invalid = kumihimo::load_replay(changed(json, "\"flex_wrap\":\"wrap\"", "\"flex_wrap\":\"reverse\""));
+    check(json.find("\"align_content\":\"space_between\"") != std::string::npos, "Line packing must encode by name");
+    const auto invalid =
+        kumihimo::load_replay(changed(json, "\"flex_wrap\":\"wrap_reverse\"", "\"flex_wrap\":\"reverse\""));
     check(!invalid && has(invalid.diagnostics, "unknown_value", "/steps/0/styles/0/flex_wrap"),
           "Unknown encoded wrap values must report their field");
     const auto unaligned =
@@ -331,7 +334,8 @@ void wrap_styles_round_trip() {
     check(!unaligned && has(unaligned.diagnostics, "unknown_value", "/steps/0/styles/0/align_self"),
           "Unknown encoded align_self values must report their field");
     check(json.find("\"align\":\"baseline\"") != std::string::npos, "Baseline alignment must encode by name");
-    const auto cell = kumihimo::load_replay(changed(json, "\"flex_wrap\":\"wrap\"", "\"stack_vertical\":\"baseline\""));
+    const auto cell =
+        kumihimo::load_replay(changed(json, "\"flex_wrap\":\"wrap_reverse\"", "\"stack_vertical\":\"baseline\""));
     check(!cell && has(cell.diagnostics, "unknown_value", "/steps/0/styles/0/stack_vertical"),
           "Stack and Grid child alignment must reject an encoded baseline");
     check(json.find("\"width\":\"62.5%\"") != std::string::npos, "A percentage must encode as \"<number>%\"");

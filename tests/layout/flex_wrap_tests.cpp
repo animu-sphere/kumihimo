@@ -172,7 +172,7 @@ void intrinsic_scroll_and_ignored() {
     auto wrapped = f.layout({300, 300});
     f.styles[1].flex_wrap = FlexWrap::no_wrap;
     check(wrapped == f.layout({300, 300}) && wrapped.boxes[1].border_box.size.height == 57,
-          "Column containers must ignore flex_wrap");
+          "A column without a fixed height must not wrap");
     f.styles[1].direction = FlexDirection::row;
     f.styles[1].display = Display::stack;
     f.styles[1].flex_wrap = FlexWrap::wrap;
@@ -205,6 +205,64 @@ void paint_hits_and_rejection() {
     const auto rejected = f.compute({100, 40});
     check(!rejected && has(rejected.diagnostics, "unknown_value", "/styles/1/flex_wrap"),
           "Unknown wrap values need a located diagnostic");
+    f.styles[1].flex_wrap = FlexWrap::wrap;
+    f.styles[1].align_content = static_cast<AlignContent>(9);
+    const auto unpacked = f.compute({100, 40});
+    check(!unpacked && has(unpacked.diagnostics, "unknown_value", "/styles/1/align_content"),
+          "Unknown align_content values need a located diagnostic");
+}
+
+void line_packing_and_reverse() {
+    // The row's two lines are 20 and 5 tall with a 4-unit gap, leaving 31 of its 60 units.
+    auto f = chips();
+    f.styles[1].height = Dimension::points(60);
+    const auto second = [&](AlignContent packing, FlexWrap wrap = FlexWrap::wrap) {
+        f.styles[1].align_content = packing;
+        f.styles[1].flex_wrap = wrap;
+        const auto result = f.layout({300, 300});
+        return std::pair{result.boxes[2].border_box.origin.y, result.boxes[5].border_box.origin.y};
+    };
+    check(second(AlignContent::stretch) == std::pair{0.f, 39.5f}, "stretch must share the space among the lines");
+    check(second(AlignContent::start) == std::pair{0.f, 24.f}, "start must pack the lines at the top");
+    check(second(AlignContent::center) == std::pair{15.5f, 39.5f}, "center must center the lines and gaps");
+    check(second(AlignContent::end) == std::pair{31.f, 55.f}, "end must pack the lines at the bottom");
+    check(second(AlignContent::space_between) == std::pair{0.f, 55.f},
+          "space_between must put the space between the lines");
+    check(second(AlignContent::start, FlexWrap::wrap_reverse) == std::pair{40.f, 31.f},
+          "wrap_reverse must stack the lines up from the bottom");
+    f.styles[1].height = Dimension{};
+    check(second(AlignContent::center, FlexWrap::wrap_reverse) == std::pair{9.f, 0.f},
+          "An automatic height must hold the reversed lines exactly");
+}
+
+void column_wrapping() {
+    // A 30-unit-tall column breaks the boxes by height into lines 30, 30 and 50 wide.
+    auto f = chips();
+    f.styles[0].align = Align::start;
+    auto& column = f.styles[1];
+    column.width = Dimension{};
+    column.height = Dimension::points(30);
+    column.direction = FlexDirection::column;
+    auto result = f.layout({300, 300});
+    check(result.boxes[1].border_box.size == Size{118, 30}, "A wrapping column must be as wide as its lines and gaps");
+    check(result.boxes[2].border_box == rect(0, 0, 30, 10) && result.boxes[3].border_box == rect(34, 0, 30, 20) &&
+              result.boxes[4].border_box == rect(68, 0, 30, 10) && result.boxes[5].border_box == rect(68, 14, 50, 5),
+          "A column must break its children into lines by height, left to right");
+
+    column.width = Dimension::points(140);
+    column.align_content = AlignContent::start;
+    column.flex_wrap = FlexWrap::wrap_reverse;
+    result = f.layout({300, 300});
+    check(result.boxes[2].border_box.origin.x == 110 && result.boxes[3].border_box.origin.x == 76 &&
+              result.boxes[5].border_box.origin == Point{22, 14},
+          "wrap_reverse must stack a column's lines from the right");
+
+    // Automatic children stretch across their line, which shares the column's spare width.
+    column.flex_wrap = FlexWrap::wrap;
+    column.align_content = AlignContent::stretch;
+    f.styles[2].width = Dimension{};
+    result = f.layout({300, 300});
+    check(result.boxes[2].border_box.size.width == 52.f / 3, "A stretched child must fill its line's width");
 }
 } // namespace
 
@@ -214,8 +272,10 @@ int main() {
         cross_space_overflow_and_margins();
         intrinsic_scroll_and_ignored();
         paint_hits_and_rejection();
+        line_packing_and_reverse();
+        column_wrapping();
         std::cout << "Flex wrapping lines, per-line flexing/alignment, cross space, intrinsic/Grid heights, "
-                     "scrolling, CPU pixels/hits and rejection passed.\n";
+                     "scrolling, CPU pixels/hits, rejection, line packing, reverse and column wrapping passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
