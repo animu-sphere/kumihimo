@@ -482,7 +482,8 @@ void test_placement_declarations() {
     placed.position = kumihimo::Position::absolute;
     placed.top = std::optional<float>{-4.0f};
     placed.right = std::optional<float>{6.0f};
-    placed.flex_wrap = kumihimo::FlexWrap::wrap;
+    placed.flex_wrap = kumihimo::FlexWrap::wrap_reverse;
+    placed.align_content = kumihimo::AlignContent::end;
     placed.z_index = std::int32_t{-2};
     placed.align_self = kumihimo::AlignSelf::center;
     placed.aspect_ratio = 2.f;
@@ -492,15 +493,15 @@ void test_placement_declarations() {
     kumihimo::ResolvedStyle style;
     style.left = 1.0f;
     kumihimo::apply(placed, style);
-    check(style.grid_column_span == 2 && style.grid_row_span == 3 && style.position == kumihimo::Position::absolute &&
-              style.top == -4.0f && style.right == 6.0f && style.left == 1.0f && !style.bottom &&
-              style.flex_wrap == kumihimo::FlexWrap::wrap && style.z_index == -2 &&
-              style.align_self == kumihimo::AlignSelf::center && style.aspect_ratio == 2.f &&
-              style.grid_column == std::uint16_t{3} && !style.grid_row &&
-              style.grid_auto_rows == kumihimo::GridTrack::points(9) &&
-              style.composition == kumihimo::Composition::layer,
-          "Placement declarations must replace only the declared span, position, offsets, wrapping, z_index, "
-          "align_self, aspect ratio and composition");
+    check(
+        style.grid_column_span == 2 && style.grid_row_span == 3 && style.position == kumihimo::Position::absolute &&
+            style.top == -4.0f && style.right == 6.0f && style.left == 1.0f && !style.bottom &&
+            style.flex_wrap == kumihimo::FlexWrap::wrap_reverse && style.align_content == kumihimo::AlignContent::end &&
+            style.z_index == -2 && style.align_self == kumihimo::AlignSelf::center && style.aspect_ratio == 2.f &&
+            style.grid_column == std::uint16_t{3} && !style.grid_row &&
+            style.grid_auto_rows == kumihimo::GridTrack::points(9) && style.composition == kumihimo::Composition::layer,
+        "Placement declarations must replace only the declared span, position, offsets, wrapping, z_index, "
+        "align_self, aspect ratio and composition");
     kumihimo::ResolvedStyle unknown;
     unknown.composition = static_cast<kumihimo::Composition>(7);
     check(has(kumihimo::validate(unknown, "/s"), "unknown_value", "/s/composition"),

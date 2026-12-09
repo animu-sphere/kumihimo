@@ -32,8 +32,11 @@ struct Dimension {
 enum class Display : std::uint8_t { flex, none, stack, grid };
 enum class Visibility : std::uint8_t { visible, hidden };
 enum class FlexDirection : std::uint8_t { column, row };
-// wrap: a row container breaks its children into lines; column containers ignore it.
-enum class FlexWrap : std::uint8_t { no_wrap, wrap };
+// wrap: a Flex container breaks its children into lines, stacked from the cross-axis start; wrap_reverse stacks
+// them from the end. A column wraps only against a fixed height.
+enum class FlexWrap : std::uint8_t { no_wrap, wrap, wrap_reverse };
+// How a wrapping Flex container shares cross-axis space its lines leave: stretch adds an equal share to each line.
+enum class AlignContent : std::uint8_t { stretch, start, center, end, space_between };
 enum class Justify : std::uint8_t { start, center, end, space_between };
 // baseline: a Flex row lines up its children's first baselines; a column starts them. Only align and align_self
 // take it; Stack and Grid child placement rejects it.
@@ -72,6 +75,7 @@ struct ResolvedStyle {
     Display display = Display::flex;
     FlexDirection direction = FlexDirection::column;
     FlexWrap flex_wrap = FlexWrap::no_wrap;
+    AlignContent align_content = AlignContent::stretch;
     Justify justify = Justify::start;
     Align align = Align::stretch;
     AlignSelf align_self = AlignSelf::automatic;

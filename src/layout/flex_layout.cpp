@@ -219,6 +219,11 @@ private:
             content.width = track_extent(columns, style.column_gap);
             content.height =
                 track_extent(grid_axis(style, children, shape, false, std::nullopt, columns), style.row_gap);
+        } else if (wraps(index) && style.direction == FlexDirection::column) {
+            // A wrapping column has a fixed height: its lines sit side by side, each as wide as its widest child.
+            content.width = track_extent(
+                line_sizes(style, flex_lines(style, displayed_children(index), own.height), std::nullopt), style.gap);
+            content.height = own.height;
         } else {
             const bool row = style.direction == FlexDirection::row;
             const auto& children = displayed_children(index);
@@ -256,9 +261,9 @@ private:
                 const auto shape = grid_shape(style, children, content_width);
                 const auto columns = grid_axis(style, children, shape, true, content_width);
                 height = track_extent(grid_axis(style, children, shape, false, std::nullopt, columns), style.row_gap);
-            } else if (wraps(style)) {
+            } else if (wraps(index)) {
                 const auto heights =
-                    line_heights(style, flex_lines(style, displayed_children(index), content_width), content_width);
+                    line_sizes(style, flex_lines(style, displayed_children(index), content_width), content_width);
                 height = track_extent(heights, style.gap);
             } else {
                 const auto& children = displayed_children(index);
@@ -329,11 +334,11 @@ private:
         refer(flow, content.size);
         const auto boxes = style.display == Display::grid    ? grid_boxes(style, flow, content)
                            : style.display == Display::stack ? stack_boxes(index, flow, content)
-                                                             : flex_boxes(style, flow, content);
+                                                             : flex_boxes(index, flow, content);
         std::size_t chosen = 0;
         if (style.display == Display::flex && style.direction == FlexDirection::row) {
             const auto first_line =
-                wraps(style) ? flex_lines(style, flow, content.size.width).front().size() : flow.size();
+                wraps(index) ? flex_lines(style, flow, content.size.width).front().size() : flow.size();
             for (std::size_t i = 0; i < first_line; ++i)
                 if (cross_align(style, flow[i]) == Align::baseline) {
                     chosen = i;
@@ -414,19 +419,24 @@ private:
                    : preferred(child, true);
     }
 
-    static bool wraps(const ResolvedStyle& style) {
-        return style.display == Display::flex && style.direction == FlexDirection::row &&
-               style.flex_wrap == FlexWrap::wrap;
+    // Whether a Flex box breaks its children into lines: a wrapping row always, a wrapping column only against a
+    // fixed or resolved-percentage height, since its width is measured from its lines.
+    bool wraps(std::uint32_t index) const {
+        const auto& style = styles_[index];
+        if (style.display != Display::flex || style.flex_wrap == FlexWrap::no_wrap) return false;
+        return style.direction == FlexDirection::row || declared(index, false).kind == Dimension::Kind::points;
     }
 
-    // Breaks a wrapping row's children into lines in tree order. A child starts a new line when its clamped basis
-    // plus margins, after the gap, would pass the content width; every line holds at least one child.
+    // Breaks a wrapping box's children into lines in tree order. A child starts a new line when its clamped main
+    // basis plus margins, after the gap, would pass the main extent; every line holds at least one child. A column
+    // measures its children's heights at their natural widths.
     std::vector<std::vector<std::uint32_t>> flex_lines(const ResolvedStyle& style,
                                                        const std::vector<std::uint32_t>& children, float available) {
+        const bool row = style.direction == FlexDirection::row;
         std::vector<std::vector<std::uint32_t>> lines;
         float used = 0;
         for (const auto child : children) {
-            const float outer = preferred(child, true) + total(styles_[child].margin, true);
+            const float outer = preferred(child, row) + total(styles_[child].margin, row);
             if (lines.empty() || used + style.gap + outer > available) {
                 lines.emplace_back();
                 used = outer;
@@ -438,22 +448,29 @@ private:
         return lines;
     }
 
-    // Each line's cross size: its largest child margin-box height at the widths flexed within that line.
-    std::vector<float> line_heights(const ResolvedStyle& style, const std::vector<std::vector<std::uint32_t>>& lines,
-                                    float content_width) {
-        std::vector<float> heights;
-        heights.reserve(lines.size());
+    // Each line's cross size. A row line takes its largest child margin-box height at the widths flexed within
+    // the line (and its baseline group); a column line its largest natural margin-box width.
+    std::vector<float> line_sizes(const ResolvedStyle& style, const std::vector<std::vector<std::uint32_t>>& lines,
+                                  std::optional<float> content_width) {
+        std::vector<float> sizes;
+        sizes.reserve(lines.size());
         for (const auto& line : lines) {
-            const auto widths = flex(style, line, content_width, content_width);
-            float height = 0;
+            float size = 0;
+            if (style.direction == FlexDirection::column) {
+                for (const auto child : line)
+                    size = std::max(size, preferred(child, true) + total(styles_[child].margin, true));
+                sizes.push_back(size);
+                continue;
+            }
+            const auto widths = flex(style, line, *content_width, *content_width);
             for (std::size_t i = 0; i < line.size(); ++i) {
                 const auto& child = styles_[line[i]];
-                height = std::max(height, limits(child, false).clamp(basis(line[i], widths[i]).height) +
-                                              total(child.margin, false));
+                size = std::max(size, limits(child, false).clamp(basis(line[i], widths[i]).height) +
+                                          total(child.margin, false));
             }
-            heights.push_back(std::max(height, baseline_group(style, line, widths).extent));
+            sizes.push_back(std::max(size, baseline_group(style, line, widths).extent));
         }
-        return heights;
+        return sizes;
     }
 
     static float track_extent(std::span<const float> sizes, float gap) {
@@ -656,7 +673,7 @@ private:
         const auto flow_boxes = flow.empty()                      ? std::vector<Rect>{}
                                 : style.display == Display::grid  ? grid_boxes(style, flow, content)
                                 : style.display == Display::stack ? stack_boxes(index, flow, content)
-                                                                  : flex_boxes(style, flow, content);
+                                                                  : flex_boxes(index, flow, content);
         // Absolute children keep their tree position among the flow children they do not affect.
         const auto padding = result_.boxes[at].padding_box();
         const auto& children = placed_children(index);
@@ -762,22 +779,45 @@ private:
         return boxes;
     }
 
-    // A wrapping row stacks its lines from the content top, separated by the gap. Positive cross space left after
-    // the lines and gaps is shared equally among them; each line then places its children like a single-line row.
-    std::vector<Rect> flex_boxes(const ResolvedStyle& style, const std::vector<std::uint32_t>& children,
-                                 const Rect& content) {
-        if (!wraps(style)) return line_boxes(style, children, content);
-        const auto lines = flex_lines(style, children, content.size.width);
-        const auto heights = line_heights(style, lines, content.size.width);
-        const float extra =
-            std::max(0.0f, content.size.height - track_extent(heights, style.gap)) / static_cast<float>(lines.size());
+    // A wrapping box stacks its lines across its cross axis, from the start, or from the end for wrap_reverse,
+    // separated by the gap. align_content shares the positive cross space the lines and gaps leave; each line then
+    // places its children like a single-line box within its band.
+    std::vector<Rect> flex_boxes(std::uint32_t index, const std::vector<std::uint32_t>& children, const Rect& content) {
+        const auto& style = styles_[index];
+        if (!wraps(index)) return line_boxes(style, children, content);
+        const bool row = style.direction == FlexDirection::row;
+        const auto lines = flex_lines(style, children, along(content.size, row));
+        const auto sizes = line_sizes(style, lines, content.size.width);
+        const float cross = along(content.size, !row);
+        const float free = std::max(0.0f, cross - track_extent(sizes, style.gap));
+        const auto count = static_cast<float>(lines.size());
+        float offset = 0, extra = 0, between = style.gap;
+        switch (style.align_content) {
+            case AlignContent::stretch:
+                extra = free / count;
+                break;
+            case AlignContent::center:
+                offset = free / 2;
+                break;
+            case AlignContent::end:
+                offset = free;
+                break;
+            case AlignContent::space_between:
+                if (lines.size() > 1) between += free / (count - 1);
+                break;
+            case AlignContent::start:
+                break;
+        }
+        const bool reverse = style.flex_wrap == FlexWrap::wrap_reverse;
         std::vector<Rect> boxes;
         boxes.reserve(children.size());
-        float top = content.origin.y;
         for (std::size_t i = 0; i < lines.size(); ++i) {
-            const Rect band{{content.origin.x, top}, {content.size.width, heights[i] + extra}};
+            const float size = sizes[i] + extra;
+            Rect band = content;
+            along(band.origin, !row) = along(content.origin, !row) + (reverse ? cross - offset - size : offset);
+            along(band.size, !row) = size;
             for (const auto& box : line_boxes(style, lines[i], band)) boxes.push_back(box);
-            top += band.size.height + style.gap;
+            offset += size + between;
         }
         return boxes;
     }

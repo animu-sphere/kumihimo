@@ -14,7 +14,8 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
     Checker check(errors);
     check.enumeration(style.display, Display::grid, path + "/display");
     check.enumeration(style.direction, FlexDirection::row, path + "/direction");
-    check.enumeration(style.flex_wrap, FlexWrap::wrap, path + "/flex_wrap");
+    check.enumeration(style.flex_wrap, FlexWrap::wrap_reverse, path + "/flex_wrap");
+    check.enumeration(style.align_content, AlignContent::space_between, path + "/align_content");
     check.enumeration(style.justify, Justify::space_between, path + "/justify");
     check.enumeration(style.align, Align::baseline, path + "/align");
     check.enumeration(style.align_self, AlignSelf::baseline, path + "/align_self");

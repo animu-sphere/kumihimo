@@ -95,6 +95,7 @@ template<class Target> void copy_declared(const StyleDeclarations& d, Target& s)
     set(d.display, s.display);
     set(d.direction, s.direction);
     set(d.flex_wrap, s.flex_wrap);
+    set(d.align_content, s.align_content);
     set(d.justify, s.justify);
     set(d.align, s.align);
     set(d.align_self, s.align_self);
