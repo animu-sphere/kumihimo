@@ -236,21 +236,22 @@ public:
     Runtime& operator=(const Runtime&) = delete;
 
     // Named UI observations. Handles are weak and expire with the runtime. A loaded view reaches a state a control
-    // can bind, a string computed value and a list of strings, state or computed, by its name.
+    // can bind, a string computed value and a list of strings or records, state or computed, by its name.
     template<class T> Signal<T> state(std::string name, T initial) {
         auto state = session_.state(name, std::move(initial));
         if constexpr (BindableState<T>)
             names_.state(std::move(name), state);
-        else if constexpr (std::is_same_v<T, std::vector<std::string>>)
-            names_.list(std::move(name), state);
+        else if constexpr (std::is_same_v<T, std::vector<std::string>> || std::is_same_v<T, std::vector<ViewRecord>>)
+            names_.list(std::move(name), Value<T>(state));
         return state;
     }
     template<class Calculate> auto computed(std::string name, Calculate calculate) {
         auto value = session_.computed(name, std::move(calculate));
         if constexpr (std::is_same_v<decltype(value), Computed<std::string>>)
             names_.value(std::move(name), value);
-        else if constexpr (std::is_same_v<decltype(value), Computed<std::vector<std::string>>>)
-            names_.list(std::move(name), value);
+        else if constexpr (std::is_same_v<decltype(value), Computed<std::vector<std::string>>> ||
+                           std::is_same_v<decltype(value), Computed<std::vector<ViewRecord>>>)
+            names_.list(std::move(name), Value(value));
         return value;
     }
     // Checks every value a change stages for this state, whoever proposes it: a bound control's generated command,

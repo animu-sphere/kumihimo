@@ -21,20 +21,22 @@ view Settings {
                 id: categories
                 height: 64
                 gap: 12
-                // The selected section's Button is marked with "* ".
+                // Each section is a record of its `id` and `label`; the selected one's Button is marked with "* ".
                 for section in sections {
-                    if selected == section {
+                    if selected == section.id {
                         Button {
-                            id: "section-" + section
-                            label: "* " + section
-                            on activate: "settings.section." + section
+                            key: section.id
+                            id: "section-" + section.id
+                            label: "* " + section.label
+                            on activate: "settings.section." + section.id
                             classes: "control"
                         }
                     } else {
                         Button {
-                            id: "section-" + section
-                            label: section
-                            on activate: "settings.section." + section
+                            key: section.id
+                            id: "section-" + section.id
+                            label: section.label
+                            on activate: "settings.section." + section.id
                             classes: "control"
                         }
                     }

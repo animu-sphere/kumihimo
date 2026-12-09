@@ -668,6 +668,139 @@ void reload() {
     const auto played = take(play_replay(take(app.recording()), text));
     check(played.generations.back().paint == app.frame(), "Replay must reach the reloaded presentation");
 }
+// `for` over records reads each record's fields as `<item>.<field>`, and `key` tells the repeated elements apart:
+// reordering the records keeps focus and the scroll offset with the row whose author ID the key builds.
+void records() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 200}, .text = &text});
+    const auto row = [](std::string id, std::string label, bool done, double size) {
+        return ViewRecord{{"id", std::move(id)}, {"label", std::move(label)}, {"done", done}, {"size", size}};
+    };
+    const auto rows = app.state("rows", std::vector<ViewRecord>{row("a", "Alpha", false, 1), row("b", "Beta", true, 2),
+                                                                row("c", "Gamma", false, 3)});
+    const auto total = app.computed("total", [rows] { return std::to_string(rows.read().size()) + " rows"; });
+    std::vector<std::string> opened;
+    for (const std::string id : {"a", "b", "c", "d"})
+        (void)take(
+            app.command(Command("app.open." + id, "Open " + id).run([&, id](Change&) { opened.push_back(id); })));
+    const std::string source = R"(view Rows {
+    Column {
+        Text { id: total  text: total }
+        ScrollView {
+            id: list
+            height: 80
+            for row in rows {
+                Row {
+                    key: row.id
+                    id: "row-" + row.id
+                    height: 40
+                    Text { id: "label-" + row.id  text: row.label }
+                    if row.done { Text { id: "done-" + row.id  text: "done" } }
+                    Button { id: "open-" + row.id  label: "Open " + row.label  on activate: "app.open." + row.id }
+                }
+                Text { key: row.size  id: "size-" + row.id  text: "size" }
+            }
+        }
+    }
+})";
+    take(app.mount(take(Runtime::load_view(source, "rows.kumihimo"))));
+    (void)take(app.activate("open-b"));
+    check(take(app.semantic("label-a")).name == "Alpha" && take(app.semantic("open-b")).name == "Open Beta" &&
+              app.semantic("done-b") && !app.semantic("done-a") && take(app.semantic("total")).name == "3 rows" &&
+              opened == std::vector<std::string>{"b"},
+          "`for` over records must read each record's string, bool and number fields");
+
+    // Focus the last row, which scrolls the list, then reverse the records: focus and the offset stay with their
+    // author IDs, and the rows present in the new order.
+    (void)take(app.update([&](Change& change) { change.focus("open-c"); }));
+    const auto scrolled = app.scroll("list")->geometry.offset;
+    const auto y = [&](std::string_view id) {
+        const auto& elements = app.inspection().elements;
+        return elements[take(resolve_target(app.inspection(), AuthorIdTarget{std::string(id)})).index]
+            .geometry->border_box.origin.y;
+    };
+    check(scrolled.y > 0 && y("row-a") < y("row-c"), "Focusing the last row must scroll the list");
+    (void)take(app.update([&](Change& change) {
+        change.set(rows, std::vector<ViewRecord>{row("c", "Gamma", false, 3), row("b", "Beta", true, 2),
+                                                 row("a", "Alpha", false, 1)});
+    }));
+    check(app.focused() == "open-c" && y("row-c") < y("row-a") && take(app.semantic("label-c")).name == "Gamma",
+          "Reordering records must keep focus with the keyed row's author ID");
+    // A record that leaves takes its row with it, and one that comes back is a new row.
+    (void)take(app.update([&](Change& change) {
+        change.set(rows, std::vector<ViewRecord>{row("b", "Beta", true, 2), row("d", "Delta", false, 4)});
+    }));
+    check(!app.semantic("row-c") && app.focused() != "open-c" && take(app.semantic("total")).name == "2 rows" &&
+              take(app.semantic("label-d")).name == "Delta",
+          "Removing the focused record must remove its row and move focus");
+    (void)take(app.activate("open-d"));
+    check(opened == std::vector<std::string>{"b", "d"}, "A new record's row must request its own command");
+
+    // A key that repeats rejects the replacement with its located diagnostic and keeps the presentation.
+    const auto frame = app.frame();
+    const auto repeated = app.update([&](Change& change) {
+        change.set(rows, std::vector<ViewRecord>{row("b", "Beta", true, 2), row("b", "Bis", false, 5)});
+    });
+    const auto located = std::any_of(repeated.diagnostics.begin(), repeated.diagnostics.end(), [&](const auto& error) {
+        if (error.code != "view_value" || !error.source || error.source->location.file != "rows.kumihimo") return false;
+        const auto& span = error.source->location.span;
+        return source.substr(span.begin, span.end - span.begin) == "row.id";
+    });
+    check(!repeated && located && app.frame() == frame && take(app.semantic("label-d")).name == "Delta",
+          "Records whose keys repeat must be rejected at the key and keep the presentation");
+
+    // A view can bind records of its own, and keys may repeat across different `for`s.
+    auto view = take(Runtime::load_view(R"(view Own {
+    Column {
+        for item in mine { Text { key: item.name  id: "first-" + item.name  text: item.name } }
+        for item in mine { Text { key: item.name  id: "second-" + item.name  text: item.name } }
+    }
+})",
+                                        "own.kumihimo"));
+    view.list("mine", Value<std::vector<ViewRecord>>({{{"name", std::string("x")}}, {{"name", std::string("y")}}}));
+    Runtime own({.viewport = {320, 160}, .text = &text});
+    take(own.mount(view));
+    check(take(own.semantic("first-y")).name == "y" && take(own.semantic("second-x")).name == "x",
+          "A view must compose records it binds itself, and keys may repeat across `for`s");
+}
+
+// Records' fields and keys are checked where they are written.
+void record_diagnostics() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 160}, .text = &text});
+    const auto rows = app.state("rows", std::vector<ViewRecord>{{{"id", std::string("a")}, {"done", false}},
+                                                                {{"id", std::string("b")}, {"done", true}}});
+    const auto items = app.state("items", std::vector<std::string>{"a", "b"});
+    const auto scope = ViewScope().list("rows", rows).list("items", items);
+    const auto expect = [&](std::string_view source, std::string_view code, std::string_view covered,
+                            const char* message) {
+        check(reports(load(source, scope), code, source, covered), message);
+    };
+    expect("view V { Column { for r in rows { Text { text: r.id } } } }", "view_property", "Text { text: r.id }",
+           "An element repeated over records must take a key");
+    expect("view V { Column { for r in rows { Text { key: r.missing  text: r.id } } } }", "view_name", "r.missing",
+           "A missing field must be reported at its name");
+    expect("view V { Column { for r in rows { Text { key: r.id  text: r } } } }", "view_value", "r",
+           "A record must not be read as a value");
+    expect("view V { Column { for r in rows { Text { key: r.done  text: r.id } } } }", "view_value", "r.done",
+           "A key must be a string or a number");
+    expect("view V { Column { for r in rows { Text { key: \"same\"  text: r.id } } } }", "view_value", "\"same\"",
+           "Keys must not repeat within one `for`");
+    expect("view V { Column { for r in rows { Text { key: r.id  text: r.id } Text { key: r.id  text: r.id } } } }",
+           "view_value", "r.id", "Keys of the elements one item repeats must differ too");
+    expect("view V { Column { key: 1 Text { text: \"a\" } } }", "view_property", "key: 1",
+           "Only a repeated element must take a key");
+    expect("view V { Column { for r in rows { Column { key: r.id Text { key: r.id  text: r.id } } } } }",
+           "view_property", "key: r.id", "A child of a repeated element must not take the `for`'s key");
+    expect("component C { Column { key: 1 } } view V { Column { for r in rows { C { key: r.id } } } }", "view_property",
+           "key: 1", "A component's body must not take its invocation's key");
+    check(static_cast<bool>(
+              load("component C { prop label: string  Text { text: label } }\n"
+                   "view V { Column { for r in rows { if r.done { C { key: r.id  label: r.id } } "
+                   "else { C { key: r.id  label: \"open \" + r.id } } } for i in items { Text { text: i } } } }",
+                   scope)),
+          "A key on a component invocation, and none over strings, must compose");
+}
 // Components with props and a Slot, `if`/`else if`/`else`, `for` over a list, and expressions, composed again for
 // every replacement once mounted.
 void composition() {
@@ -979,10 +1112,12 @@ int main() {
         reload();
         composition();
         composition_diagnostics();
+        records();
+        record_diagnostics();
         imports();
         formatting();
-        std::cout << ".kumihimo view parity, Settings widget, name binding, reload, composition, diagnostic, "
-                     "location, import and formatting checks passed\n";
+        std::cout << ".kumihimo view parity, Settings widget, name binding, reload, composition, record, "
+                     "diagnostic, location, import and formatting checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

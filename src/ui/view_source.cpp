@@ -12,8 +12,8 @@ namespace {
 
 using namespace view_syntax;
 
-// A value an expression reads: a string, a number or a bool.
-using Scalar = std::variant<std::string, double, bool>;
+// A value an expression reads: a string, a number or a bool, as a record's field holds one.
+using Scalar = ViewField;
 std::string type_of(const Scalar& value) {
     static const char* const names[] = {"a string", "a number", "a bool"};
     return names[value.index()];
@@ -61,8 +61,19 @@ struct detail::ViewLoader {
     std::vector<Element> lists; // ComboBox lists, composed last under the root.
     // The first ComboBox and its file, which a root that holds no children names.
     std::optional<std::pair<std::size_t, SourceSpan>> list_owner;
-    // The props of the component being composed and the items of enclosing loops, innermost last.
-    std::vector<std::pair<std::string, Scalar>> locals;
+    // The props of the component being composed and the items of enclosing loops, innermost last. A record item is
+    // its name without a value, followed by each of its fields as `<item>.<field>`.
+    std::vector<std::pair<std::string, std::optional<Scalar>>> locals;
+    // Each `for` being composed, innermost last: the element nesting it repeats elements at, whether it repeats over
+    // records, and the keys its elements took so far.
+    struct Repetition {
+        const Node* loop;
+        std::size_t depth;
+        bool records;
+        std::vector<Scalar> keys;
+    };
+    std::vector<Repetition> repetitions;
+    std::size_t depth = 0; // Elements being composed, outermost first.
     // The content each component invocation passes to its Slot, innermost last, and whether a Slot placed it.
     struct Slotted {
         const std::vector<Element>* content;
@@ -79,17 +90,36 @@ struct detail::ViewLoader {
     }
     // The scope that answers for this name.
     const ViewScope& scope(std::string_view name) const { return bound.contains(name) ? bound : fallback; }
-    const Scalar* local(std::string_view name) const {
+    const std::optional<Scalar>* local_entry(std::string_view name) const {
         for (auto it = locals.rbegin(); it != locals.rend(); ++it)
             if (it->first == name) return &it->second;
         return nullptr;
     }
+    // The record item a dotted name reads a field of, if its first part names one.
+    std::optional<std::string_view> record_of(std::string_view name) const {
+        const auto dot = name.find('.');
+        if (dot == std::string_view::npos) return std::nullopt;
+        const auto* entry = local_entry(name.substr(0, dot));
+        if (!entry || *entry) return std::nullopt;
+        return name.substr(0, dot);
+    }
+    // Whether a name reads a prop, an item or an item's field rather than the scope.
+    bool local(std::string_view name) const { return local_entry(name) || record_of(name); }
     static bool container(std::string_view kind) { return kind == "Column" || kind == "Row" || kind == "ScrollView"; }
 
     // The value a name holds now.
     std::optional<Scalar> read(const std::string& name, SourceSpan span) {
         if (name == "true" || name == "false") return Scalar(name == "true");
-        if (const auto* found = local(name)) return *found;
+        if (const auto* found = local_entry(name)) {
+            if (*found) return **found;
+            report("view_value", span, "'" + name + "' is a record; read one of its fields as " + name + ".<field>.");
+            return std::nullopt;
+        }
+        if (const auto record = record_of(name)) {
+            report("view_name", span,
+                   "'" + std::string(*record) + "' has no field '" + name.substr(record->size() + 1) + "'.");
+            return std::nullopt;
+        }
         const auto& names = scope(name);
         try {
             if (const auto found = names.values_.find(name); found != names.values_.end())
@@ -359,11 +389,24 @@ struct detail::ViewLoader {
             } else if (node.shape == Node::Shape::loop) {
                 const auto items = list(node);
                 if (!items) continue;
-                for (const auto& item : *items) {
-                    locals.emplace_back(node.variable, Scalar(item));
-                    children(node.children, out);
-                    locals.pop_back();
-                }
+                const auto* records = std::get_if<std::vector<ViewRecord>>(&*items);
+                repetitions.push_back({&node, depth, records != nullptr, {}});
+                if (records)
+                    for (const auto& record : *records) {
+                        const auto outer = locals.size();
+                        locals.emplace_back(node.variable, std::nullopt);
+                        for (const auto& [field, value] : record)
+                            locals.emplace_back(node.variable + "." + field, value);
+                        children(node.children, out);
+                        locals.resize(outer);
+                    }
+                else
+                    for (const auto& item : std::get<std::vector<std::string>>(*items)) {
+                        locals.emplace_back(node.variable, Scalar(item));
+                        children(node.children, out);
+                        locals.pop_back();
+                    }
+                repetitions.pop_back();
             } else if (node.kind == "Slot") {
                 if (slots.empty()) {
                     report("view_kind", node.span, "Write a Slot inside a component.");
@@ -378,8 +421,9 @@ struct detail::ViewLoader {
             }
         }
     }
-    // The distinct items a `for` repeats over.
-    std::optional<std::vector<std::string>> list(const Node& node) {
+    // The items a `for` repeats over: distinct strings, or records whose elements' keys tell them apart.
+    using Items = std::variant<std::vector<std::string>, std::vector<ViewRecord>>;
+    std::optional<Items> list(const Node& node) {
         const auto& names = scope(node.collection);
         const auto found = local(node.collection) ? names.lists_.end() : names.lists_.find(node.collection);
         if (found == names.lists_.end()) {
@@ -389,21 +433,58 @@ struct detail::ViewLoader {
                        : "No list the view reaches is named '" + node.collection + "'.");
             return std::nullopt;
         }
-        std::vector<std::string> items;
+        Items items;
         try {
-            items = found->second.read();
+            std::visit([&](const auto& list) { items = list.read(); }, found->second);
         } catch (const ReactiveError& error) {
             errors.push_back(error.diagnostic());
             return std::nullopt;
         }
-        std::set<std::string, std::less<>> seen;
-        for (const auto& item : items)
-            if (!seen.insert(item).second) {
-                report("view_value", node.collection_span,
-                       "Repeat over distinct items: '" + item + "' appears in '" + node.collection + "' twice.");
-                return std::nullopt;
-            }
+        if (const auto* strings = std::get_if<std::vector<std::string>>(&items)) {
+            std::set<std::string, std::less<>> seen;
+            for (const auto& item : *strings)
+                if (!seen.insert(item).second) {
+                    report("view_value", node.collection_span,
+                           "Repeat over distinct items: '" + item + "' appears in '" + node.collection + "' twice.");
+                    return std::nullopt;
+                }
+        }
         return items;
+    }
+    // Checks an element's `key`. An element a `for` repeats may take one, a string or a number distinct among the
+    // elements that `for` repeats, and needs one when the `for` repeats over records; no other element takes one.
+    void keyed(const Node& node) {
+        const auto found = std::find_if(node.properties.begin(), node.properties.end(), [](const Property& property) {
+            return !property.event && property.name == "key";
+        });
+        auto* repetition = !repetitions.empty() && repetitions.back().depth == depth ? &repetitions.back() : nullptr;
+        const auto loop = [&] {
+            return "`for " + repetition->loop->variable + " in " + repetition->loop->collection + "`";
+        };
+        if (found == node.properties.end()) {
+            if (repetition && repetition->records)
+                report("view_property", node.span,
+                       node.kind + " needs `key`: " + loop() + " repeats over records, which keys tell apart.");
+            return;
+        }
+        if (!repetition) {
+            report("view_property", found->span, "Only an element a `for` repeats takes `key`.");
+            return;
+        }
+        const auto key = scalar(*found);
+        if (!key) return;
+        if (std::holds_alternative<bool>(*key)) {
+            report("view_value", found->value.span, "Give `key` a string or a number, not a bool.");
+            return;
+        }
+        if (std::find(repetition->keys.begin(), repetition->keys.end(), *key) != repetition->keys.end()) {
+            const auto* text = std::get_if<std::string>(&*key);
+            report("view_value", found->value.span,
+                   "Give each element " + loop() + " repeats its own key" +
+                       (text ? "; '" + *text + "' repeats." : "; this one repeats."));
+            return;
+        }
+        repetition->keys.push_back(*key);
     }
 
     // A component invocation: its props evaluated where it stands, its children composed there for its Slot, and
@@ -419,7 +500,7 @@ struct detail::ViewLoader {
         const auto type_name = [](Prop::Type type) {
             return type == Prop::Type::string ? "a string" : type == Prop::Type::number ? "a number" : "a bool";
         };
-        std::vector<std::pair<std::string, Scalar>> props;
+        std::vector<std::pair<std::string, std::optional<Scalar>>> props;
         bool valid = true;
         std::set<std::string, std::less<>> seen;
         for (const auto& property : node.properties) {
@@ -429,6 +510,7 @@ struct detail::ViewLoader {
                 valid = false;
                 continue;
             }
+            if (key == "key") continue; // The `for` that repeats the invocation reads it.
             const auto declared = std::find_if(component.props.begin(), component.props.end(), [&](const Prop& prop) {
                 return !property.event && prop.name == property.name;
             });
@@ -560,6 +642,12 @@ struct detail::ViewLoader {
                        "Keep the composed view within " + std::to_string(max_document_nodes) + " elements.");
             return std::nullopt;
         }
+        keyed(node);
+        struct Nested {
+            std::size_t& depth;
+            explicit Nested(std::size_t& depth) : depth(++depth) {}
+            ~Nested() { --depth; }
+        } nested{depth};
         if (!builtin(node.kind)) {
             const auto& visible = tree.visible[modules.back()];
             if (const auto found = visible.find(node.kind); found != visible.end()) return invoke(node, *found->second);
@@ -590,6 +678,7 @@ struct detail::ViewLoader {
                 report("view_property", property.span, "Set `" + key + "` once.");
                 continue;
             }
+            if (key == "key") continue; // keyed() checked it.
             if (!property.event && common(property, props)) continue;
             own[key] = &property;
         }
