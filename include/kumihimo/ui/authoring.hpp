@@ -636,6 +636,8 @@ public:
     Element align(Align) const;
     Element align_self(AlignSelf) const;
     Element aspect_ratio(float) const;
+    // Places the element at this column and row, from 0, of its Grid parent.
+    Element grid_cell(std::uint16_t column, std::uint16_t row) const;
     Element justify(Justify) const;
     Element background(Color) const;
     Element color(Color) const;
@@ -903,8 +905,9 @@ private:
     bool wide_ = false;
     friend Element PropertyGrid(std::vector<InspectorRow>, PropertyGridProps);
 };
-// An Inspector property list: a Grid with the caption and control columns and one content-sized row
-// per InspectorRow, in order. Generated grid_columns/grid_rows replace any in node.style; column_gap
+// An Inspector property list: a Grid with the caption and control columns and one content-sized implicit row
+// per InspectorRow, in order. Generated grid_columns, an empty grid_rows and an automatic grid_auto_rows
+// replace any in node.style; column_gap
 // and row_gap default to 8. Adds no state, semantics or wrapper nodes: captions and controls are
 // the Grid's own children. Rejects an empty row list with property_grid_rows.
 Element PropertyGrid(std::vector<InspectorRow> rows, PropertyGridProps = {});

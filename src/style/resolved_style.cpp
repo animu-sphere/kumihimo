@@ -57,30 +57,33 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
     check.non_negative(style.shrink, path + "/shrink");
     check.non_negative(style.column_gap, path + "/column_gap");
     check.non_negative(style.row_gap, path + "/row_gap");
+    const auto track_check = [&](const GridTrack& track, const Path& at) {
+        check.enumeration(track.kind, GridTrack::Kind::fraction, at + "/kind");
+        check.non_negative(track.value, at + "/value");
+        if (track.kind == GridTrack::Kind::fraction && track.value == 0)
+            check.error("out_of_range", at + "/value", "Use a positive fractional track weight.");
+        check.non_negative(track.minimum, at + "/minimum");
+        if (std::isnan(track.maximum))
+            check.error("invalid_number", at + "/maximum", "Use a number or +infinity.");
+        else if (track.maximum < 0)
+            check.error("out_of_range", at + "/maximum", "Expected a value >= 0.");
+        else if (std::isfinite(track.minimum) && track.minimum > track.maximum)
+            check.error("conflicting_constraints", at + "/minimum", "Lower the track minimum or raise its maximum.");
+    };
     const auto tracks = [&](const std::vector<GridTrack>& values, const Path& location) {
         if (values.size() > max_grid_tracks) {
             check.error("grid_track_bound", location, "Use at most 256 explicit tracks per axis.");
             return;
         }
-        for (std::size_t i = 0; i < values.size(); ++i) {
-            const auto& track = values[i];
-            const Path at = location.at("/", i);
-            check.enumeration(track.kind, GridTrack::Kind::fraction, at + "/kind");
-            check.non_negative(track.value, at + "/value");
-            if (track.kind == GridTrack::Kind::fraction && track.value == 0)
-                check.error("out_of_range", at + "/value", "Use a positive fractional track weight.");
-            check.non_negative(track.minimum, at + "/minimum");
-            if (std::isnan(track.maximum))
-                check.error("invalid_number", at + "/maximum", "Use a number or +infinity.");
-            else if (track.maximum < 0)
-                check.error("out_of_range", at + "/maximum", "Expected a value >= 0.");
-            else if (std::isfinite(track.minimum) && track.minimum > track.maximum)
-                check.error("conflicting_constraints", at + "/minimum",
-                            "Lower the track minimum or raise its maximum.");
-        }
+        for (std::size_t i = 0; i < values.size(); ++i) track_check(values[i], location.at("/", i));
     };
     tracks(style.grid_columns, path + "/grid_columns");
     tracks(style.grid_rows, path + "/grid_rows");
+    if (style.grid_auto_rows) track_check(*style.grid_auto_rows, path + "/grid_auto_rows");
+    for (const auto& [index, field] :
+         {std::pair{style.grid_column, "/grid_column"}, std::pair{style.grid_row, "/grid_row"}})
+        if (index && *index >= max_grid_tracks)
+            check.error("out_of_range", path + field, "Use a Grid track index from 0 to 255.");
     for (const auto& [span, field] :
          {std::pair{style.grid_column_span, "/grid_column_span"}, std::pair{style.grid_row_span, "/grid_row_span"}})
         if (span < 1 || span > max_grid_span)

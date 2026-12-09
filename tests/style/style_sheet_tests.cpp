@@ -486,6 +486,8 @@ void test_placement_declarations() {
     placed.z_index = std::int32_t{-2};
     placed.align_self = kumihimo::AlignSelf::center;
     placed.aspect_ratio = 2.f;
+    placed.grid_column = std::optional<std::uint16_t>{3};
+    placed.grid_auto_rows = std::optional<kumihimo::GridTrack>{kumihimo::GridTrack::points(9)};
     placed.composition = kumihimo::Composition::layer;
     kumihimo::ResolvedStyle style;
     style.left = 1.0f;
@@ -494,6 +496,8 @@ void test_placement_declarations() {
               style.top == -4.0f && style.right == 6.0f && style.left == 1.0f && !style.bottom &&
               style.flex_wrap == kumihimo::FlexWrap::wrap && style.z_index == -2 &&
               style.align_self == kumihimo::AlignSelf::center && style.aspect_ratio == 2.f &&
+              style.grid_column == std::uint16_t{3} && !style.grid_row &&
+              style.grid_auto_rows == kumihimo::GridTrack::points(9) &&
               style.composition == kumihimo::Composition::layer,
           "Placement declarations must replace only the declared span, position, offsets, wrapping, z_index, "
           "align_self, aspect ratio and composition");
@@ -515,11 +519,14 @@ void test_placement_declarations() {
     invalid.flex_wrap = static_cast<kumihimo::FlexWrap>(4);
     invalid.align_self = static_cast<kumihimo::AlignSelf>(9);
     invalid.aspect_ratio = -1.f;
+    invalid.grid_row = std::optional<std::uint16_t>{256};
+    invalid.grid_auto_rows = std::optional<kumihimo::GridTrack>{kumihimo::GridTrack::fraction(0)};
     const auto declared = kumihimo::validate(invalid, "/x");
     check(has(declared, "out_of_range", "/x/grid_column_span") && has(declared, "out_of_range", "/x/grid_row_span") &&
               has(declared, "unknown_value", "/x/position") && has(declared, "invalid_number", "/x/bottom") &&
               has(declared, "unknown_value", "/x/flex_wrap") && has(declared, "unknown_value", "/x/align_self") &&
-              has(declared, "out_of_range", "/x/aspect_ratio") && declared.size() == 7,
+              has(declared, "out_of_range", "/x/aspect_ratio") && has(declared, "out_of_range", "/x/grid_row") &&
+              has(declared, "out_of_range", "/x/grid_auto_rows/value") && declared.size() == 9,
           "Placement declarations must validate once per declared value");
 }
 

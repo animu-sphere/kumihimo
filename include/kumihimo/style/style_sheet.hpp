@@ -56,12 +56,15 @@ struct StyleDeclarations {
     std::optional<Align> stack_vertical;
     std::optional<std::vector<GridTrack>> grid_columns;
     std::optional<std::vector<GridTrack>> grid_rows;
+    std::optional<std::optional<GridTrack>> grid_auto_rows; // Set to an empty optional to remove implicit rows.
     std::optional<float> column_gap;
     std::optional<float> row_gap;
     std::optional<Align> grid_horizontal;
     std::optional<Align> grid_vertical;
     std::optional<std::uint16_t> grid_column_span;
     std::optional<std::uint16_t> grid_row_span;
+    std::optional<std::optional<std::uint16_t>> grid_column; // Set to an empty optional to place automatically.
+    std::optional<std::optional<std::uint16_t>> grid_row;
     std::optional<Position> position;
     std::optional<std::optional<float>> left; // Set to an empty optional to select automatic placement.
     std::optional<std::optional<float>> top;
@@ -126,7 +129,7 @@ using ThemeValue =
                  Justify, Align, Overflow, Visibility, std::vector<GridTrack>, std::optional<Gradient>,
                  std::optional<BoxShadow>, std::optional<Outline>, FillShape, bool, Position, FlexWrap, std::int32_t,
                  std::optional<ProceduralFill>, std::optional<Transition>, std::optional<CustomShape>, BoxTransform,
-                 std::optional<ChildPresence>, AlignSelf>;
+                 std::optional<ChildPresence>, AlignSelf, std::optional<GridTrack>, std::optional<std::uint16_t>>;
 struct ThemeReference {
     std::string name;
     std::optional<ThemeValue> fallback; // Used only when this name is absent.

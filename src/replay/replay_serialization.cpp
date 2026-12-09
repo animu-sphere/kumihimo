@@ -172,17 +172,16 @@ float maximum(const JsonValue& value, const std::string& path) {
     if (keyword(value, path, "none")) return std::numeric_limits<float>::infinity();
     return real(value, path);
 }
+GridTrack track(const JsonValue& value, const std::string& at) {
+    const auto& o = object(value, at, {"kind", "value", "minimum", "maximum"});
+    return {choice<GridTrack::Kind>(o.at("kind"), at + "/kind", track_names), real(o.at("value"), at + "/value"),
+            real(o.at("minimum"), at + "/minimum"), maximum(o.at("maximum"), at + "/maximum")};
+}
 std::vector<GridTrack> tracks(const JsonValue& value, const std::string& path) {
     const auto& values = array(value, path);
     if (values.size() > max_grid_tracks) fail("grid_track_bound", path, "Use at most 256 explicit tracks per axis.");
     std::vector<GridTrack> result;
-    for (std::size_t i = 0; i < values.size(); ++i) {
-        const auto at = path + "/" + std::to_string(i);
-        const auto& o = object(values[i], at, {"kind", "value", "minimum", "maximum"});
-        result.push_back({choice<GridTrack::Kind>(o.at("kind"), at + "/kind", track_names),
-                          real(o.at("value"), at + "/value"), real(o.at("minimum"), at + "/minimum"),
-                          maximum(o.at("maximum"), at + "/maximum")});
-    }
+    for (std::size_t i = 0; i < values.size(); ++i) result.push_back(track(values[i], path + "/" + std::to_string(i)));
     return result;
 }
 Modifiers modifiers(const JsonValue& value, const std::string& path) {
@@ -274,6 +273,9 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
                 "grid_vertical",
                 "grid_column_span",
                 "grid_row_span",
+                "grid_auto_rows",
+                "grid_column",
+                "grid_row",
                 "position",
                 "left",
                 "top",
@@ -342,6 +344,13 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
         s.grid_columns = tracks(field->second, path + "/grid_columns");
     if (const auto field = o.find("grid_rows"); field != o.end())
         s.grid_rows = tracks(field->second, path + "/grid_rows");
+    if (const auto field = o.find("grid_auto_rows"); field != o.end())
+        s.grid_auto_rows = track(field->second, path + "/grid_auto_rows");
+    for (const auto& [key, index] : {std::pair{"grid_column", &s.grid_column}, std::pair{"grid_row", &s.grid_row}})
+        if (const auto field = o.find(key); field != o.end())
+            *index = static_cast<std::uint16_t>(integer(field->second, path + "/" + key, 0,
+                                                        std::numeric_limits<std::uint16_t>::max(),
+                                                        "an unsigned 16-bit integer"));
     if (const auto field = o.find("column_gap"); field != o.end())
         s.column_gap = real(field->second, path + "/column_gap");
     if (const auto field = o.find("row_gap"); field != o.end()) s.row_gap = real(field->second, path + "/row_gap");
@@ -853,13 +862,15 @@ JsonValue dimension_json(const Dimension& d) {
 }
 JsonValue maximum_json(float value) { return std::isinf(value) ? text("none") : real_json(value); }
 
+JsonValue track_json(const GridTrack& track) {
+    return JsonValue{Object{{"kind", name(track.kind, track_names)},
+                            {"value", real_json(track.value)},
+                            {"minimum", real_json(track.minimum)},
+                            {"maximum", maximum_json(track.maximum)}}};
+}
 JsonValue tracks_json(const std::vector<GridTrack>& tracks) {
     Array result;
-    for (const auto& track : tracks)
-        result.push_back(JsonValue{Object{{"kind", name(track.kind, track_names)},
-                                          {"value", real_json(track.value)},
-                                          {"minimum", real_json(track.minimum)},
-                                          {"maximum", maximum_json(track.maximum)}}});
+    for (const auto& track : tracks) result.push_back(track_json(track));
     return JsonValue{std::move(result)};
 }
 
@@ -936,6 +947,9 @@ JsonValue style_json(const ResolvedStyle& s) {
     if (s.grid_vertical != Align::stretch) result["grid_vertical"] = name(s.grid_vertical, cell_align_names);
     if (s.grid_column_span != 1) result["grid_column_span"] = number(s.grid_column_span);
     if (s.grid_row_span != 1) result["grid_row_span"] = number(s.grid_row_span);
+    if (s.grid_auto_rows) result["grid_auto_rows"] = track_json(*s.grid_auto_rows);
+    if (s.grid_column) result["grid_column"] = number(*s.grid_column);
+    if (s.grid_row) result["grid_row"] = number(*s.grid_row);
     if (s.position != Position::flow) result["position"] = name(s.position, position_names);
     for (const auto key : inset_names)
         if (const auto& value = inset_field(s, key)) result[std::string(key)] = real_json(*value);
