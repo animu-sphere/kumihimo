@@ -56,7 +56,8 @@ struct StyleDeclarations {
     std::optional<Align> stack_vertical;
     std::optional<std::vector<GridTrack>> grid_columns;
     std::optional<std::vector<GridTrack>> grid_rows;
-    std::optional<std::optional<GridTrack>> grid_auto_rows; // Set to an empty optional to remove implicit rows.
+    std::optional<std::optional<GridTrack>> grid_auto_rows;    // Set to an empty optional to remove implicit rows.
+    std::optional<std::optional<GridTrack>> grid_fill_columns; // Set to an empty optional to use grid_columns.
     std::optional<float> column_gap;
     std::optional<float> row_gap;
     std::optional<Align> grid_horizontal;

@@ -274,6 +274,7 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
                 "grid_column_span",
                 "grid_row_span",
                 "grid_auto_rows",
+                "grid_fill_columns",
                 "grid_column",
                 "grid_row",
                 "position",
@@ -346,6 +347,8 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
         s.grid_rows = tracks(field->second, path + "/grid_rows");
     if (const auto field = o.find("grid_auto_rows"); field != o.end())
         s.grid_auto_rows = track(field->second, path + "/grid_auto_rows");
+    if (const auto field = o.find("grid_fill_columns"); field != o.end())
+        s.grid_fill_columns = track(field->second, path + "/grid_fill_columns");
     for (const auto& [key, index] : {std::pair{"grid_column", &s.grid_column}, std::pair{"grid_row", &s.grid_row}})
         if (const auto field = o.find(key); field != o.end())
             *index = static_cast<std::uint16_t>(integer(field->second, path + "/" + key, 0,
@@ -948,6 +951,7 @@ JsonValue style_json(const ResolvedStyle& s) {
     if (s.grid_column_span != 1) result["grid_column_span"] = number(s.grid_column_span);
     if (s.grid_row_span != 1) result["grid_row_span"] = number(s.grid_row_span);
     if (s.grid_auto_rows) result["grid_auto_rows"] = track_json(*s.grid_auto_rows);
+    if (s.grid_fill_columns) result["grid_fill_columns"] = track_json(*s.grid_fill_columns);
     if (s.grid_column) result["grid_column"] = number(*s.grid_column);
     if (s.grid_row) result["grid_row"] = number(*s.grid_row);
     if (s.position != Position::flow) result["position"] = name(s.position, position_names);

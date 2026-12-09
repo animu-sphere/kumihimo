@@ -58,6 +58,7 @@ Assignment assign(StyleDeclarations& d, std::string_view property, const ThemeVa
     FIELD("grid_column_span", grid_column_span)
     FIELD("grid_row_span", grid_row_span)
     FIELD("grid_auto_rows", grid_auto_rows)
+    FIELD("grid_fill_columns", grid_fill_columns)
     FIELD("grid_column", grid_column)
     FIELD("grid_row", grid_row)
     FIELD("position", position)

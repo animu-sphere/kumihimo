@@ -156,6 +156,84 @@ void rejection() {
               !has(result.diagnostics, "grid_tracks", "/styles/0/grid_rows"),
           "Out-of-range indices and invalid implicit tracks must reject at their fields");
 }
+// A Grid of `children` filling columns of `track`, with implicit content rows and 10-unit column gaps.
+Fixture filling(std::size_t children, GridTrack track) {
+    Fixture f(children);
+    f.styles[0].grid_columns.clear();
+    f.styles[0].grid_fill_columns = track;
+    f.styles[0].grid_auto_rows = GridTrack::points(20);
+    f.styles[0].column_gap = 10;
+    return f;
+}
+
+void fill_columns() {
+    auto f = filling(9, GridTrack::fraction(1, 40));
+    auto result = f.layout({200, 200});
+    check(result.boxes[4].border_box == Rect{{157.5f, 0}, {42.5f, 20}} &&
+              result.boxes[5].border_box.origin == Point{0, 20} && result.boxes[9].border_box.origin == Point{0, 40},
+          "Fractional fill columns must repeat as often as their minima and gaps fit, sharing the width");
+    result = f.layout({100, 200});
+    check(result.boxes[2].border_box == Rect{{55, 0}, {45, 20}} && result.boxes[9].border_box.origin == Point{0, 80},
+          "A narrower Grid must reflow into fewer columns and more rows");
+    result = f.layout({30, 200});
+    check(result.boxes[1].border_box.size.width == 40 && result.boxes[2].border_box.origin == Point{0, 20},
+          "A Grid narrower than one column must still have one, at its minimum");
+
+    auto points = filling(4, GridTrack::points(30));
+    points.styles[0].column_gap = 0;
+    result = points.layout({100, 200});
+    check(result.boxes[3].border_box == Rect{{60, 0}, {30, 20}} && result.boxes[4].border_box.origin == Point{0, 20},
+          "Points fill columns must keep their size and leave the rest of the width empty");
+    points.styles[2].grid_column_span = 5;
+    result = points.layout({100, 200});
+    check(result.boxes[2].border_box == Rect{{0, 20}, {90, 20}},
+          "A span longer than the fill columns must cover all of them on its own row");
+
+    // Measured for its natural width, a fill Grid has one column; at an assigned width it reflows.
+    Fixture nested(1);
+    UiDocument document;
+    document.root.children.resize(1);
+    document.root.children[0].children.resize(3);
+    nested.tree = take(UiTree::create(document));
+    nested.styles.assign(nested.tree->size(), ResolvedStyle{});
+    nested.styles[0].align = Align::start;
+    nested.styles[1].display = Display::grid;
+    nested.styles[1].grid_fill_columns = GridTrack::points(30);
+    nested.styles[1].grid_auto_rows = GridTrack::points(10);
+    result = nested.layout({100, 200});
+    check(result.boxes[1].border_box.size == Size{30, 30}, "A natural-width fill Grid must lay out one column");
+    nested.styles[0].align = Align::stretch;
+    result = nested.layout({100, 200});
+    check(result.boxes[1].border_box.size == Size{100, 10} && result.boxes[4].border_box.origin == Point{60, 0},
+          "A stretched fill Grid must measure its rows at its assigned width");
+}
+
+void fill_rejection() {
+    auto f = filling(2, GridTrack::fraction(1, 40));
+    f.styles[0].grid_columns = {GridTrack{}};
+    auto result = f.compute();
+    check(!result && has(result.diagnostics, "grid_tracks", "/styles/0/grid_columns"),
+          "Fill columns must not be declared with explicit columns");
+    f.styles[0].grid_columns.clear();
+    f.styles[0].grid_auto_rows.reset();
+    result = f.compute();
+    check(!result && has(result.diagnostics, "grid_tracks", "/styles/0/grid_auto_rows"),
+          "Fill columns must come with implicit rows");
+    f.styles[0].grid_auto_rows = GridTrack{};
+    f.styles[0].grid_fill_columns = GridTrack{};
+    result = f.compute();
+    check(!result && has(result.diagnostics, "out_of_range", "/styles/0/grid_fill_columns"),
+          "A fill column without a positive size must reject");
+    f.styles[0].grid_fill_columns = GridTrack::points(10);
+    f.styles[2].grid_row = 0;
+    result = f.compute();
+    check(!result && has(result.diagnostics, "grid_cell", "/styles/2/grid_row"),
+          "Children of a fill Grid must not name cells");
+    auto many = filling(257, GridTrack::points(1));
+    result = many.compute();
+    check(!result && has(result.diagnostics, "grid_capacity", "/styles/0"),
+          "A fill Grid must hold its children within 256 rows at one column");
+}
 } // namespace
 
 int main() {
@@ -163,8 +241,10 @@ int main() {
         explicit_and_automatic_cells();
         implicit_rows();
         rejection();
+        fill_columns();
+        fill_rejection();
         std::cout << "Grid explicit cells, row-only and column-only placement, implicit rows, overlap, bounds and "
-                     "capacity rejection passed.\n";
+                     "capacity rejection, fill columns and their rejection passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

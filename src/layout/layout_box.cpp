@@ -23,8 +23,16 @@ std::vector<Diagnostic> validate(const LayoutInput& input) {
         const auto& resolved = input.styles[i];
         if (resolved.display != Display::grid) continue;
         const auto path = "/styles/" + std::to_string(i);
-        if (resolved.grid_columns.empty())
-            check.error("grid_tracks", path + "/grid_columns", "Declare at least one explicit Grid column.");
+        // Fill columns repeat by the assigned width, so children are checked against the fewest, one column.
+        const bool fill = resolved.grid_fill_columns.has_value();
+        if (resolved.grid_columns.empty() && !fill)
+            check.error("grid_tracks", path + "/grid_columns",
+                        "Declare at least one explicit Grid column, or grid_fill_columns.");
+        if (!resolved.grid_columns.empty() && fill)
+            check.error("grid_tracks", path + "/grid_columns", "Declare grid_columns or grid_fill_columns, not both.");
+        if (fill && !resolved.grid_auto_rows)
+            check.error("grid_tracks", path + "/grid_auto_rows",
+                        "Declare grid_auto_rows, since fill columns leave the row count to the Grid's width.");
         const bool implicit = resolved.grid_auto_rows.has_value();
         if (resolved.grid_rows.empty() && !implicit)
             check.error("grid_tracks", path + "/grid_rows",
@@ -32,9 +40,10 @@ std::vector<Diagnostic> validate(const LayoutInput& input) {
         const auto bounded = [](const std::vector<GridTrack>& tracks, bool empty) {
             return (empty || !tracks.empty()) && tracks.size() <= max_grid_tracks;
         };
-        if (!input.tree || input.styles.size() != input.tree->size() || !bounded(resolved.grid_columns, false) ||
-            !bounded(resolved.grid_rows, implicit))
+        if (!input.tree || input.styles.size() != input.tree->size() || !bounded(resolved.grid_columns, fill) ||
+            !bounded(resolved.grid_rows, implicit) || (fill && (!resolved.grid_columns.empty() || !implicit)))
             continue;
+        const std::size_t columns = fill ? 1 : resolved.grid_columns.size();
         std::vector<const ResolvedStyle*> items;
         std::vector<std::uint32_t> placed;
         bool spans = true;
@@ -48,7 +57,12 @@ std::vector<Diagnostic> validate(const LayoutInput& input) {
             // Zero spans already report through style validation.
             if (item.grid_column_span < 1 || item.grid_row_span < 1) spans = false;
             const auto at = "/styles/" + std::to_string(child.index);
-            if (item.grid_column_span > resolved.grid_columns.size()) {
+            if (fill && (item.grid_column || item.grid_row)) {
+                spans = false;
+                check.error("grid_cell", at + (item.grid_column ? "/grid_column" : "/grid_row"),
+                            "Name cells only in a Grid with declared columns; fill columns move with its width.");
+            }
+            if (!fill && item.grid_column_span > resolved.grid_columns.size()) {
                 spans = false;
                 check.error("grid_span", at + "/grid_column_span",
                             "Span at most the parent Grid's explicit columns; implicit columns are unsupported.");
@@ -60,8 +74,7 @@ std::vector<Diagnostic> validate(const LayoutInput& input) {
             }
         }
         if (!spans) continue;
-        const auto placement =
-            detail::place_grid(resolved.grid_columns.size(), resolved.grid_rows.size(), implicit, items);
+        const auto placement = detail::place_grid(columns, resolved.grid_rows.size(), implicit, items, fill);
         if (!placement.failed) continue;
         const auto at = "/styles/" + std::to_string(placed[*placement.failed]);
         switch (placement.failure) {

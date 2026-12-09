@@ -89,7 +89,6 @@ Extend the existing Flex, Grid, Stack, absolute, anchored and scrolling [layout]
 | Intrinsic sizing | Min-content, max-content and fit-content measurement under the existing min/max limits | Wrapped text and nested Flex/Grid contents size consistently with full-tree measurement |
 | Flex wrapping | Column and reverse wrapping beyond [row wrapping](../architecture/layout.md#implemented-flex-wrapping); align-content for line packing | Multi-line distribution matches documented examples on both axes |
 | Advanced Grid | Implicit columns and dense (backfilling) auto-placement beyond [explicit cells and implicit rows](../architecture/layout.md#implemented-explicit-cells-and-implicit-rows) | A consumer places a child past the declared columns or fills earlier holes, and placement stays deterministic |
-| Adaptive Grid | Track count chosen from the definite available width | An asset grid reflows its columns as a docked panel resizes |
 
 ### Adaptive composition and positioning
 

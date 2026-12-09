@@ -114,6 +114,9 @@ struct ResolvedStyle {
     // Present: rows past grid_rows are added as children need them, each sized by this track, up to
     // max_grid_tracks rows in all, and grid_rows may be empty. Absent: children must fit the explicit rows.
     std::optional<GridTrack> grid_auto_rows;
+    // Present: instead of grid_columns, this column track repeats as many times as fit the definite content width
+    // (one while that width is indefinite), each repeat at least its points size or fractional minimum.
+    std::optional<GridTrack> grid_fill_columns;
     float column_gap = 0;
     float row_gap = 0;
     Align grid_horizontal = Align::stretch;

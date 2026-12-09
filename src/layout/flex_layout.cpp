@@ -214,7 +214,7 @@ private:
             content = measure(index, node);
         } else if (style.display == Display::grid) {
             const auto& children = displayed_children(index);
-            const auto shape = grid_shape(style, children);
+            const auto shape = grid_shape(style, children, std::nullopt);
             const auto columns = grid_axis(style, children, shape, true, std::nullopt);
             content.width = track_extent(columns, style.column_gap);
             content.height =
@@ -253,7 +253,7 @@ private:
                 height = measure(index, node, content_width).height;
             } else if (style.display == Display::grid) {
                 const auto& children = displayed_children(index);
-                const auto shape = grid_shape(style, children);
+                const auto shape = grid_shape(style, children, content_width);
                 const auto columns = grid_axis(style, children, shape, true, content_width);
                 height = track_extent(grid_axis(style, children, shape, false, std::nullopt, columns), style.row_gap);
             } else if (wraps(style)) {
@@ -464,20 +464,26 @@ private:
     }
 
     // Each child's cell area and the rows they lie in: the explicit rows, then implicit rows of grid_auto_rows.
+    // Fill columns repeat as many times as fit `width`, the content width, or once while it is indefinite.
     struct GridShape {
         std::vector<detail::GridCell> cells;
+        std::vector<GridTrack> columns;
         std::vector<GridTrack> rows;
     };
-    GridShape grid_shape(const ResolvedStyle& style, const std::vector<std::uint32_t>& children) {
+    GridShape grid_shape(const ResolvedStyle& style, const std::vector<std::uint32_t>& children,
+                         std::optional<float> width) {
         std::vector<const ResolvedStyle*> items;
         items.reserve(children.size());
         for (const auto child : children) items.push_back(&styles_[child]);
-        // Validation guarantees every item fits.
-        auto placement = detail::place_grid(style.grid_columns.size(), style.grid_rows.size(),
-                                            style.grid_auto_rows.has_value(), items);
+        const auto& fill = style.grid_fill_columns;
+        auto columns = fill ? std::vector<GridTrack>(detail::fill_count(*fill, style.column_gap, width), *fill)
+                            : style.grid_columns;
+        // Validation guarantees every item fits; one fill column needs the most rows.
+        auto placement = detail::place_grid(columns.size(), style.grid_rows.size(), style.grid_auto_rows.has_value(),
+                                            items, fill.has_value());
         auto rows = style.grid_rows;
         rows.resize(placement.rows, style.grid_auto_rows.value_or(GridTrack{}));
-        return {std::move(placement.cells), std::move(rows)};
+        return {std::move(placement.cells), std::move(columns), std::move(rows)};
     }
 
     static float span_extent(std::span<const float> sizes, std::size_t first, std::size_t count, float gap) {
@@ -490,7 +496,7 @@ private:
                                  const GridShape& shape, bool horizontal, std::optional<float> available,
                                  std::span<const float> columns = {}) {
         const auto& cells = shape.cells;
-        const auto& tracks = horizontal ? style.grid_columns : shape.rows;
+        const auto& tracks = horizontal ? shape.columns : shape.rows;
         if (tracks.empty()) return {};
         const float gap = horizontal ? style.column_gap : style.row_gap;
         const auto first = [&](const detail::GridCell& cell) { return horizontal ? cell.column : cell.row; };
@@ -681,7 +687,7 @@ private:
     std::vector<Rect> grid_boxes(const ResolvedStyle& style, const std::vector<std::uint32_t>& children,
                                  const Rect& content) {
         refer(children, indefinite);
-        const auto shape = grid_shape(style, children);
+        const auto shape = grid_shape(style, children, content.size.width);
         const auto& cells = shape.cells;
         const auto columns = grid_axis(style, children, shape, true, content.size.width);
         const auto rows = grid_axis(style, children, shape, false, content.size.height, columns);
