@@ -133,6 +133,9 @@ void exact_types_and_destinations() {
         {"z_index", std::int32_t{-3}},
         {"align_self", AlignSelf::end},
         {"aspect_ratio", 1.5f},
+        {"grid_auto_rows", std::optional<GridTrack>{GridTrack::points(14)}},
+        {"grid_column", std::optional<std::uint16_t>{1}},
+        {"grid_row", std::optional<std::uint16_t>{}},
         {"child_presence", std::optional<ChildPresence>{ChildPresence{{1, Easing::linear}, {2, Easing::ease_in}}}},
         {"background_gradient", std::optional<Gradient>{LinearGradient{{0, 0}, {1, 1}, red, blue}}}};
     Theme theme;
@@ -186,6 +189,8 @@ void exact_types_and_destinations() {
     expected.z_index = -3;
     expected.align_self = AlignSelf::end;
     expected.aspect_ratio = 1.5f;
+    expected.grid_auto_rows = GridTrack::points(14);
+    expected.grid_column = std::uint16_t{1};
     check(result.value->at(1) == expected, "Every token reaches the declared style destination");
     theme.variables[24].value = ThemeValue{std::optional<float>{}};
     result = resolve_styles({ui.get(), &sheet, {}, {}, &theme});

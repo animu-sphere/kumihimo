@@ -339,9 +339,9 @@ void property_grid() {
     const auto& grid_style = lowered.styles[1];
     check(grid_style.display == Display::grid &&
               grid_style.grid_columns == std::vector<GridTrack>{GridTrack{}, GridTrack::fraction(1)} &&
-              grid_style.grid_rows == std::vector<GridTrack>(5) && grid_style.column_gap == 8.f &&
-              grid_style.row_gap == 4.f,
-          "PropertyGrid must generate its columns and one row per InspectorRow");
+              grid_style.grid_rows == std::vector<GridTrack>{} && grid_style.grid_auto_rows &&
+              *grid_style.grid_auto_rows == GridTrack{} && grid_style.column_gap == 8.f && grid_style.row_gap == 4.f,
+          "PropertyGrid must generate its columns and content-sized implicit rows");
     check(lowered.styles.size() == 15 && lowered.styles[12].grid_column_span == std::uint16_t{2} &&
               lowered.styles[13].grid_column_span == std::uint16_t{1} && !lowered.styles[14].grid_column_span,
           "A wide row spans both columns unless it sets a span, without changing other occurrences");
@@ -419,6 +419,9 @@ void modifiers() {
     check(lower(text.align_self(AlignSelf::end)).styles[0].align_self == AlignSelf::end,
           "align_self must declare the child's own cross alignment");
     check(lower(text.aspect_ratio(1.5f)).styles[0].aspect_ratio == 1.5f, "aspect_ratio must declare the ratio");
+    const auto cell = lower(text.grid_cell(2, 3)).styles[0];
+    check(cell.grid_column == std::uint16_t{2} && cell.grid_row == std::uint16_t{3},
+          "grid_cell must declare the child's Grid column and row");
     // Parts of a composition that cannot be composed again report modifier_unsupported.
     const auto parts = ComboBox("Pick", "a", {{"a", "A", "pick"}}, "toggle", {.node = {.id = "picker"}});
     const auto unsupported = ui.lower(Column({parts.field.id("other"), parts.list}), toggles);

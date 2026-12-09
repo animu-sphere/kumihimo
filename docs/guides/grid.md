@@ -27,7 +27,29 @@ For content-sized tracks use `GridTrack{}`. For weighted flexible space use `Gri
 
 Each child can set `grid_horizontal` and `grid_vertical` to `start`, `center`, `end` or `stretch` (default). Fixed child dimensions remain fixed; automatic stretch respects margins, min/max limits and border/padding floors. The parent Grid's Flex direction/alignment/gap controls do not place cells; use `column_gap` and `row_gap`.
 
-Declare both axes, at most 256 tracks each. Children occupy cells in declared order, skipping `display: none` and [absolute](../architecture/layout.md#implemented-absolute-positioning) children; hidden children retain their cells. Extra children fail with `grid_capacity` instead of creating tracks. There is no explicit child cell index, implicit placement, subgrid or cell clipping; ordinary ancestor clipping, scroll offsets, paint/hit order and focus traversal apply.
+Declare both axes, at most 256 tracks each, or only the columns with `grid_auto_rows`, described below. Children occupy cells in declared order, skipping `display: none` and [absolute](../architecture/layout.md#implemented-absolute-positioning) children; hidden children retain their cells. Without implicit rows, extra children fail with `grid_capacity` instead of creating tracks. There is no subgrid, implicit column or cell clipping; ordinary ancestor clipping, scroll offsets, paint/hit order and focus traversal apply.
+
+## Add rows as children need them
+
+Declare `grid_auto_rows` with the track each added row uses, and leave out `grid_rows` or declare only the first rows. A list of any length then gets one row per two children:
+
+```cpp
+ui::Grid(cards, {.style = {.grid_columns = std::vector<GridTrack>{GridTrack::fraction(), GridTrack::fraction()},
+                           .grid_auto_rows = std::optional<GridTrack>{GridTrack{}},
+                           .column_gap = 8.f, .row_gap = 8.f}});
+```
+
+Rows stop at 256 in all. [PropertyGrid](#compose-property-rows) lays out its records this way.
+
+## Place a child in a named cell
+
+`grid_cell(column, row)` puts a child at that column and row, counted from 0, and its spans extend it. Children with only `grid_column` or `grid_row` follow the [placement order](../architecture/layout.md#implemented-explicit-cells-and-implicit-rows) the layout contract defines, and automatic children flow around every placed area:
+
+```cpp
+ui::Text("Preview", {.id = "preview"}).grid_cell(1, 0)
+```
+
+Two named areas that share a cell fail with `grid_overlap`, and an area past the columns, or past the rows without `grid_auto_rows`, with `grid_cell`.
 
 ## Span rows and columns
 
@@ -42,7 +64,7 @@ Declare a row for it like any other child. Children still fill cells row-major i
 
 ## Compose property rows
 
-For a caption/control property list, `ui::PropertyGrid` builds this Grid from `InspectorRow` records and generates both columns, one row per record and the caption Labels:
+For a caption/control property list, `ui::PropertyGrid` builds this Grid from `InspectorRow` records and generates both columns, one implicit row per record and the caption Labels:
 
 ```cpp
 auto properties = ui::PropertyGrid({

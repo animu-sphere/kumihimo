@@ -109,6 +109,9 @@ template<class Target> void copy_declared(const StyleDeclarations& d, Target& s)
     set(d.grid_vertical, s.grid_vertical);
     set(d.grid_column_span, s.grid_column_span);
     set(d.grid_row_span, s.grid_row_span);
+    set(d.grid_auto_rows, s.grid_auto_rows);
+    set(d.grid_column, s.grid_column);
+    set(d.grid_row, s.grid_row);
     set(d.position, s.position);
     set(d.left, s.left);
     set(d.top, s.top);

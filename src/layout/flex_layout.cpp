@@ -214,11 +214,11 @@ private:
             content = measure(index, node);
         } else if (style.display == Display::grid) {
             const auto& children = displayed_children(index);
-            const auto cells = grid_cells(style, children);
-            const auto columns = grid_axis(style, children, cells, true, std::nullopt);
+            const auto shape = grid_shape(style, children);
+            const auto columns = grid_axis(style, children, shape, true, std::nullopt);
             content.width = track_extent(columns, style.column_gap);
             content.height =
-                track_extent(grid_axis(style, children, cells, false, std::nullopt, columns), style.row_gap);
+                track_extent(grid_axis(style, children, shape, false, std::nullopt, columns), style.row_gap);
         } else {
             const bool row = style.direction == FlexDirection::row;
             const auto& children = displayed_children(index);
@@ -253,9 +253,9 @@ private:
                 height = measure(index, node, content_width).height;
             } else if (style.display == Display::grid) {
                 const auto& children = displayed_children(index);
-                const auto cells = grid_cells(style, children);
-                const auto columns = grid_axis(style, children, cells, true, content_width);
-                height = track_extent(grid_axis(style, children, cells, false, std::nullopt, columns), style.row_gap);
+                const auto shape = grid_shape(style, children);
+                const auto columns = grid_axis(style, children, shape, true, content_width);
+                height = track_extent(grid_axis(style, children, shape, false, std::nullopt, columns), style.row_gap);
             } else if (wraps(style)) {
                 const auto heights =
                     line_heights(style, flex_lines(style, displayed_children(index), content_width), content_width);
@@ -463,12 +463,21 @@ private:
         return result;
     }
 
-    std::vector<detail::GridCell> grid_cells(const ResolvedStyle& style, const std::vector<std::uint32_t>& children) {
+    // Each child's cell area and the rows they lie in: the explicit rows, then implicit rows of grid_auto_rows.
+    struct GridShape {
+        std::vector<detail::GridCell> cells;
+        std::vector<GridTrack> rows;
+    };
+    GridShape grid_shape(const ResolvedStyle& style, const std::vector<std::uint32_t>& children) {
         std::vector<const ResolvedStyle*> items;
         items.reserve(children.size());
         for (const auto child : children) items.push_back(&styles_[child]);
         // Validation guarantees every item fits.
-        return detail::place_grid(style.grid_columns.size(), style.grid_rows.size(), items).cells;
+        auto placement = detail::place_grid(style.grid_columns.size(), style.grid_rows.size(),
+                                            style.grid_auto_rows.has_value(), items);
+        auto rows = style.grid_rows;
+        rows.resize(placement.rows, style.grid_auto_rows.value_or(GridTrack{}));
+        return {std::move(placement.cells), std::move(rows)};
     }
 
     static float span_extent(std::span<const float> sizes, std::size_t first, std::size_t count, float gap) {
@@ -478,9 +487,11 @@ private:
     }
 
     std::vector<float> grid_axis(const ResolvedStyle& style, const std::vector<std::uint32_t>& children,
-                                 const std::vector<detail::GridCell>& cells, bool horizontal,
-                                 std::optional<float> available, std::span<const float> columns = {}) {
-        const auto& tracks = horizontal ? style.grid_columns : style.grid_rows;
+                                 const GridShape& shape, bool horizontal, std::optional<float> available,
+                                 std::span<const float> columns = {}) {
+        const auto& cells = shape.cells;
+        const auto& tracks = horizontal ? style.grid_columns : shape.rows;
+        if (tracks.empty()) return {};
         const float gap = horizontal ? style.column_gap : style.row_gap;
         const auto first = [&](const detail::GridCell& cell) { return horizontal ? cell.column : cell.row; };
         const auto span = [&](const detail::GridCell& cell) { return horizontal ? cell.column_span : cell.row_span; };
@@ -670,9 +681,10 @@ private:
     std::vector<Rect> grid_boxes(const ResolvedStyle& style, const std::vector<std::uint32_t>& children,
                                  const Rect& content) {
         refer(children, indefinite);
-        const auto cells = grid_cells(style, children);
-        const auto columns = grid_axis(style, children, cells, true, content.size.width);
-        const auto rows = grid_axis(style, children, cells, false, content.size.height, columns);
+        const auto shape = grid_shape(style, children);
+        const auto& cells = shape.cells;
+        const auto columns = grid_axis(style, children, shape, true, content.size.width);
+        const auto rows = grid_axis(style, children, shape, false, content.size.height, columns);
         const auto starts = [](std::span<const float> sizes, float origin, float gap) {
             std::vector<float> result;
             for (const float size : sizes) {

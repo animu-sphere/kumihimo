@@ -111,6 +111,9 @@ struct ResolvedStyle {
 
     std::vector<GridTrack> grid_columns;
     std::vector<GridTrack> grid_rows;
+    // Present: rows past grid_rows are added as children need them, each sized by this track, up to
+    // max_grid_tracks rows in all, and grid_rows may be empty. Absent: children must fit the explicit rows.
+    std::optional<GridTrack> grid_auto_rows;
     float column_gap = 0;
     float row_gap = 0;
     Align grid_horizontal = Align::stretch;
@@ -118,6 +121,9 @@ struct ResolvedStyle {
     // Consecutive tracks this node occupies within a Grid parent; does not affect its own children.
     std::uint16_t grid_column_span = 1;
     std::uint16_t grid_row_span = 1;
+    // The first column and row, from 0, this node occupies within a Grid parent; empty places it automatically.
+    std::optional<std::uint16_t> grid_column;
+    std::optional<std::uint16_t> grid_row;
 
     // Absolute placement offsets from the parent's padding-box edges; empty is automatic.
     // Negative values extend past the edge. Ignored unless position is absolute.

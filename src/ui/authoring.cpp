@@ -520,6 +520,12 @@ Element Element::grow(float grow) const { return style({.grow = grow}); }
 Element Element::align(Align align) const { return style({.align = align}); }
 Element Element::align_self(AlignSelf align) const { return style({.align_self = align}); }
 Element Element::aspect_ratio(float ratio) const { return style({.aspect_ratio = ratio}); }
+Element Element::grid_cell(std::uint16_t column, std::uint16_t row) const {
+    StyleDeclarations placed;
+    placed.grid_column = std::optional<std::uint16_t>{column};
+    placed.grid_row = std::optional<std::uint16_t>{row};
+    return style(std::move(placed));
+}
 Element Element::justify(Justify justify) const { return style({.justify = justify}); }
 Element Element::background(Color background) const { return style({.background = background}); }
 Element Element::color(Color color) const { return style({.color = color}); }
@@ -2639,7 +2645,8 @@ Element PropertyGrid(std::vector<InspectorRow> rows, PropertyGridProps props) {
     auto& style = props.node.style;
     if (style.display != Display::none) style.display = Display::grid;
     style.grid_columns = std::vector<GridTrack>{props.caption_column, props.control_column};
-    style.grid_rows = std::vector<GridTrack>(rows.size());
+    style.grid_rows = std::vector<GridTrack>{};
+    style.grid_auto_rows = std::optional<GridTrack>{GridTrack{}};
     if (!style.column_gap) style.column_gap = 8.f;
     if (!style.row_gap) style.row_gap = 8.f;
     data->props = std::move(props.node);
