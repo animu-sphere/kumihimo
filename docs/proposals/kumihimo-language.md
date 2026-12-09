@@ -126,7 +126,7 @@ SettingsRow {
 }
 ```
 
-Built-in elements and user components share one invocation shape. Prop types, whether a prop is required and its default, the count and type of children, and slot scope are checked. Components with `string`, `bool` and `number` props, defaults and one default `Slot` are [implemented](../architecture/ui-model.md#implemented-kumihimo-views); the rest of this section is proposed. Writable props, read values and command props have distinct types. Slot content resolves names in the caller's scope, and no implicit two-way binding crosses a component. One default slot comes first; named slots wait for a real need.
+Built-in elements and user components share one invocation shape. Prop types, whether a prop is required and its default, the count and type of children, and slot scope are checked. Components with `string`, `bool` and `number` props, defaults, command props, one default `Slot` and named slots are [implemented](../architecture/ui-model.md#implemented-kumihimo-views); writable props and slot props that pass values back to the caller are proposed. Writable props, read values and command props have distinct types. Slot content resolves names in the caller's scope, and no implicit two-way binding crosses a component.
 
 ### Imports and name resolution
 
@@ -249,7 +249,7 @@ Owner checks join the [testing guide](../guides/testing.md) as the contracts are
 
 ## Promotion criteria
 
-Promote the language in the slice a reference operation needs. The first app's and the Settings starter's views, with the grammar, diagnostics and formatter, are implemented. Component imports, records and keys in repetition and an explicit reload of a mounted view are implemented too. The [backlog](../roadmap/backlog.md#unscheduled--authoring-and-tooling) orders what follows: named slots and command props, and file watching. Each slice defines its grammar subset, IR, diagnostics and owner tests before it moves to an architecture page.
+Promote the language in the slice a reference operation needs. The first app's and the Settings starter's views, with the grammar, diagnostics and formatter, are implemented. Component imports, records and keys in repetition, named slots, command props and an explicit reload of a mounted view are implemented too. The [backlog](../roadmap/backlog.md#unscheduled--authoring-and-tooling) orders what follows: file watching. Each slice defines its grammar subset, IR, diagnostics and owner tests before it moves to an architecture page.
 
 ## Open questions and non-goals
 

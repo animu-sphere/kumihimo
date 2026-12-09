@@ -1412,7 +1412,7 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
                 revealed(geometry("volume")),
             "The reloaded view did not keep the draft, focus and scroll offset");
     const auto frame = app.frame();
-    const auto misspelled = edited("settings.kumihimo", "on activate: settings.apply", "on activate: settings.aply");
+    const auto misspelled = edited("settings.kumihimo", "on apply: settings.apply", "on apply: settings.aply");
     const auto rejected =
         reload([&](std::string_view name) { return name == "field.kumihimo" ? wider(name) : misspelled(name); });
     require(!rejected && rejected.diagnostics.front().code == "view_name" && app.frame() == frame &&

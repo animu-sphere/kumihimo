@@ -79,23 +79,23 @@ struct Property {
     Written value;
     SourceSpan span;
 };
-// An element, an `if` with its arms or a `for` with its body.
+// An element, an `if` with its arms, a `for` with its body or a `slot <name>` with what fills that named slot.
 struct Node {
-    enum class Shape { element, branch, loop } shape = Shape::element;
-    std::string kind; // An element's kind, `if` or `for`.
+    enum class Shape { element, branch, loop, fill } shape = Shape::element;
+    std::string kind; // An element's kind, `if`, `for` or `slot`.
     SourceSpan span;
     std::vector<Property> properties;
-    std::vector<Node> children;                  // An element's children or a loop's body.
+    std::vector<Node> children;                  // An element's children, a loop's body or a slot's content.
     std::vector<std::optional<Expr>> conditions; // Each arm's condition; an `else` arm has none.
     std::vector<std::vector<Node>> arms;
-    std::string variable, collection; // for <variable> in <collection>
+    std::string variable, collection; // for <variable> in <collection>, or slot <variable>
     SourceSpan collection_span;
     std::size_t open = 0;           // An element's `{`.
     std::vector<SourceSpan> blocks; // From `{` to `}` of each arm, or of a loop's body.
 };
-// `prop <name>: <string | bool | number> [= <value>]`
+// `prop <name>: <string | bool | number> [= <value>]` or `prop <name>: command`
 struct Prop {
-    enum class Type { string, boolean, number } type = Type::string;
+    enum class Type { string, boolean, number, command } type = Type::string;
     std::string name;
     std::optional<Written> fallback;
     SourceSpan span;
@@ -226,17 +226,22 @@ private:
         Prop made;
         made.name = take(Token::name, "Name the prop after `prop`.").text;
         take(Token::colon, "Write `:` and the prop's type after its name.");
-        const auto type = take(Token::name, "Give the prop a type: string, bool or number.");
+        const auto type = take(Token::name, "Give the prop a type: string, bool, number or command.");
         if (type.text == "string")
             made.type = Prop::Type::string;
         else if (type.text == "bool")
             made.type = Prop::Type::boolean;
         else if (type.text == "number")
             made.type = Prop::Type::number;
+        else if (type.text == "command")
+            made.type = Prop::Type::command;
         else
-            fail(type.span, "Give the prop a type: string, bool or number.");
+            fail(type.span, "Give the prop a type: string, bool, number or command.");
         made.span = {keyword.span.begin, type.span.end};
         if (current_.token == Token::assign) {
+            if (made.type == Prop::Type::command)
+                fail(current_.span, "Give a command prop no default; an invocation names its command with `on " +
+                                        made.name + ": <command>`.");
             advance();
             made.fallback = value();
             made.span.end = made.fallback->span.end;
@@ -254,7 +259,7 @@ private:
         node.open = take(Token::open, "Open the element with `{` after its kind.").span.begin;
         while (current_.token != Token::close) {
             if (current_.token != Token::name)
-                fail(current_.span, "Write a property, an event, an element, `if` or `for`.");
+                fail(current_.span, "Write a property, an event, an element, `if`, `for` or `slot`.");
             auto name = take(Token::name, "");
             if (current_.token == Token::open) {
                 node.children.push_back(element(name, depth + 1));
@@ -279,9 +284,10 @@ private:
         advance();
         return node;
     }
-    // `if` or `for` after its keyword, unless the keyword names a property.
+    // `if`, `for` or `slot` after its keyword, unless the keyword names a property.
     std::optional<Node> statement(const Lexeme& keyword, std::size_t depth) {
-        if (current_.token == Token::colon || (keyword.text != "if" && keyword.text != "for")) return std::nullopt;
+        if (current_.token == Token::colon || (keyword.text != "if" && keyword.text != "for" && keyword.text != "slot"))
+            return std::nullopt;
         if (depth > max_document_depth)
             fail(keyword.span, "Nest elements at most " + std::to_string(max_document_depth) + " deep.", "view_depth");
         Node node;
@@ -305,6 +311,12 @@ private:
             }
             return node;
         }
+        if (keyword.text == "slot") {
+            node.shape = Node::Shape::fill;
+            node.variable = take(Token::name, "Name the slot after `slot`: `slot <name> {`.").text;
+            node.children = block(depth, node);
+            return node;
+        }
         node.shape = Node::Shape::loop;
         node.variable = take(Token::name, "Name the item after `for`: `for <item> in <list> {`.").text;
         const auto in = take(Token::name, "Write `in` after the item: `for <item> in <list> {`.");
@@ -315,19 +327,20 @@ private:
         node.children = block(depth, node);
         return node;
     }
-    // `{`, elements, `if` and `for`, then `}`, which ends the span.
+    // `{`, elements, `if`, `for` and `slot`, then `}`, which ends the span.
     std::vector<Node> block(std::size_t depth, Node& owner) {
         const auto open = take(Token::open, "Open the block with `{`.").span.begin;
         std::vector<Node> nodes;
         while (current_.token != Token::close) {
-            if (current_.token != Token::name) fail(current_.span, "Write elements, `if` and `for` in a block.");
+            if (current_.token != Token::name)
+                fail(current_.span, "Write elements, `if`, `for` and `slot` in a block.");
             auto name = take(Token::name, "");
             if (current_.token == Token::open)
                 nodes.push_back(element(name, depth + 1));
             else if (auto control = statement(name, depth + 1))
                 nodes.push_back(std::move(*control));
             else
-                fail(name.span, "Write elements, `if` and `for` in a block, not properties.");
+                fail(name.span, "Write elements, `if`, `for` and `slot` in a block, not properties.");
         }
         owner.span.end = current_.span.end;
         owner.blocks.push_back({open, current_.span.end});
