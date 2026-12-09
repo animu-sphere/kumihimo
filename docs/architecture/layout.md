@@ -16,7 +16,7 @@ The public headers are [geometry.hpp](../../include/kumihimo/layout/geometry.hpp
 
 ## Implemented prototype algorithm
 
-`compute_layout(LayoutInput)` in [layout_box.hpp](../../include/kumihimo/layout/layout_box.hpp) recomputes the full tree. It returns the `validate` diagnostics without a value for invalid input, text measurement failures relocated under `/nodes/<index>` (the node's `NodeHandle::index`), or `non_finite_geometry` at `/nodes/<index>` when float arithmetic overflows. Every `Display::flex` node is a flex container, single-line unless a row declares [wrapping](#implemented-flex-wrapping); a Text node is a leaf whose content size is its measured `TextMetrics::size`. Within one pass the `TextShaper` measures each Text node at most once per width constraint: sizing, alignment and placement reuse a successful measurement at the same constraint, and a failed one is asked again. Nothing is kept between passes.
+`compute_layout(LayoutInput)` in [layout_box.hpp](../../include/kumihimo/layout/layout_box.hpp) recomputes the full tree. It returns the `validate` diagnostics without a value for invalid input, text measurement failures relocated under `/nodes/<index>` (the node's `NodeHandle::index`), or `non_finite_geometry` at `/nodes/<index>` when float arithmetic overflows; a successful result's diagnostics hold only [`aspect_ratio_unkept`](#implemented-aspect-ratio) warnings. Every `Display::flex` node is a flex container, single-line unless a row declares [wrapping](#implemented-flex-wrapping); a Text node is a leaf whose content size is its measured `TextMetrics::size`. Within one pass the `TextShaper` measures each Text node at most once per width constraint: sizing, alignment and placement reuse a successful measurement at the same constraint, and a failed one is asked again. Nothing is kept between passes.
 
 - **Box sizing.** `width`/`height` and min/max limits apply to the border box. A fixed dimension is clamped into its minimum/maximum range; the border box is never smaller than its border plus padding, which wins over a smaller maximum. Content boxes are derived with `inset`.
 - **Root.** The root margin box starts at the viewport origin. An automatic root dimension fills the viewport less its margins; a fixed one ignores the viewport. A non-displayed root yields no boxes.
@@ -70,6 +70,19 @@ The [align_self checks](../../tests/layout/align_self_tests.cpp) cover row and c
 - **Resolved size.** A resolved percentage behaves as a fixed size of that many points: it is clamped to its min/max and border/padding floor, is a Flex basis that grow and shrink still change, does not stretch, and measures text and descendants at the resolved width.
 
 The [percentage checks](../../tests/layout/percent_tests.cpp) cover definite Flex, root, Grid, Stack and absolute references, limits, shrinking, overflow, measurement at a resolved width, indefinite parents and rejection. A [ProgressBar](../guides/progress-bar.md) divides its track into percentage shares, as in the [Inspector's](../guides/inspector-hierarchy.md#check-items) item check.
+
+## Implemented aspect ratio
+
+`aspect_ratio` (`float`, default 0) is a border box's width divided by its height; 0 keeps the axes independent. A positive ratio settles the box's size in this order:
+
+1. **Two fixed axes.** When `width` and `height` are both fixed (points or a resolved [percentage](#implemented-percentage-sizing)), they win and the ratio only reports whether they agree.
+2. **One fixed axis.** The automatic axis is the fixed axis's size, after that axis's own min/max and border/padding floor, carried through the ratio. The derived size then behaves as a fixed size: its own limits clamp it, it does not stretch, it is a Flex basis and it measures text and descendants.
+3. **No fixed axis.** The width comes from where the box is: its content, column, Stack and Grid stretch, a row's flexed width, a pair of horizontal absolute offsets or the viewport for the root. The height follows that width through the ratio, then its own limits. A following height is not stretched by `align`, `align_self`, `stack_vertical`, `grid_vertical` or a `top` and `bottom` pair, and it replaces the content height in the box's intrinsic size, so it sizes automatic parents, Grid rows and scroll extents.
+4. **Later rules.** Limits on the derived axis, Flex grow and shrink along a column and [Modal](#implemented-modal-placement) fitting run after the ratio and may change the derived size.
+
+Whenever a placed box's border box is off its ratio by more than 1e-4 of its width, `compute_layout` still succeeds and reports an `aspect_ratio_unkept` warning at `/nodes/<index>/aspect_ratio` naming the size it received. A negative ratio reports `out_of_range` and a non-finite one `invalid_number` at `/styles/<index>/aspect_ratio`.
+
+The [aspect ratio checks](../../tests/layout/aspect_ratio_tests.cpp) cover fixed, percentage and assigned source axes, limits on either axis, Flex rows and columns, Stack, Grid and absolute placement, the root, overridden and agreeing fixed sizes, grown heights, warnings and rejection. The [Inspector's](../guides/inspector-hierarchy.md#analytic-backgrounds) Enabled status mark declares its width and a ratio of 1, so it stays a circle.
 
 ## Implemented Stack placement
 

@@ -38,6 +38,7 @@ struct StyleDeclarations {
     std::optional<float> min_height;
     std::optional<float> max_width;
     std::optional<float> max_height;
+    std::optional<float> aspect_ratio;
     std::optional<Edges> margin;
     std::optional<Edges> border;
     std::optional<Edges> padding;

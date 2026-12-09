@@ -263,6 +263,7 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
                              "opacity", "background", "border_color", "corner_radius", "text",       "color"},
                {"flex_wrap",
                 "align_self",
+                "aspect_ratio",
                 "stack_horizontal",
                 "stack_vertical",
                 "grid_columns",
@@ -379,6 +380,8 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
     s.min_height = real(o.at("min_height"), path + "/min_height");
     s.max_width = maximum(o.at("max_width"), path + "/max_width");
     s.max_height = maximum(o.at("max_height"), path + "/max_height");
+    if (const auto field = o.find("aspect_ratio"); field != o.end())
+        s.aspect_ratio = real(field->second, path + "/aspect_ratio");
     s.margin = edges(o.at("margin"), path + "/margin");
     s.border = edges(o.at("border"), path + "/border");
     s.padding = edges(o.at("padding"), path + "/padding");
@@ -922,6 +925,7 @@ JsonValue style_json(const ResolvedStyle& s) {
         {"color", color_json(s.color)}};
     if (s.flex_wrap != FlexWrap::no_wrap) result["flex_wrap"] = name(s.flex_wrap, wrap_names);
     if (s.align_self != AlignSelf::automatic) result["align_self"] = name(s.align_self, align_self_names);
+    if (s.aspect_ratio != 0) result["aspect_ratio"] = real_json(s.aspect_ratio);
     if (s.stack_horizontal != Align::stretch) result["stack_horizontal"] = name(s.stack_horizontal, cell_align_names);
     if (s.stack_vertical != Align::stretch) result["stack_vertical"] = name(s.stack_vertical, cell_align_names);
     if (!s.grid_columns.empty()) result["grid_columns"] = tracks_json(s.grid_columns);

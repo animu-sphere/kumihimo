@@ -399,6 +399,26 @@ view Sized {
           "A view's percentage must resolve against its parent");
 }
 
+// An aspect ratio written in a view presents what the C++ modifier presents.
+void aspect_ratio_parity() {
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {320, 160}, .text = &text}), view({.viewport = {320, 160}, .text = &text});
+    take(cpp.mount(Column({Column({}).id("wide").aspect_ratio(4)}).id("frame").width(200)));
+    take(view.mount(take(load(R"view(
+view Ratio {
+    Column {
+        id: frame
+        width: 200
+        Column { id: wide aspect_ratio: 4 }
+    }
+}
+)view"))));
+    same(cpp, view, "A view's aspect ratio must present what the C++ modifier presents");
+    const auto index = take(resolve_target(view.inspection(), AuthorIdTarget{"wide"})).index;
+    check(view.inspection().elements[index].geometry->border_box.size == Size{200, 50},
+          "A view's aspect ratio must give the height from the stretched width");
+}
+
 void diagnostics() {
     PlaceholderTextShaper text;
     Runtime app({.viewport = {320, 160}, .text = &text});
@@ -442,6 +462,8 @@ void diagnostics() {
     expect("view V { Column { classes: control } }", "view_value", "control", "Classes must be strings");
     expect("view V { Row { align: middle } }", "view_value", "middle", "An unknown alignment must be rejected");
     expect("view V { Column { gap: 50% } }", "view_value", "50%", "Only sizes must take a percentage");
+    expect("view V { Column { aspect_ratio: \"wide\" } }", "view_value", "\"wide\"",
+           "An aspect ratio must be a number");
     expect("view V { Column { padding: 4 50% } }", "view_syntax", "50%", "A percentage must stand alone");
     expect("view V { Row { Column { align_self: \"end\" } } }", "view_value", "\"end\"",
            "An alignment must be a bare keyword");
@@ -1252,6 +1274,7 @@ int main() {
         settings_form_parity();
         alignment_parity();
         percent_parity();
+        aspect_ratio_parity();
         diagnostics();
         runtime_names();
         reload();

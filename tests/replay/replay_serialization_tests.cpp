@@ -303,6 +303,7 @@ void wrap_styles_round_trip() {
     row.align_self = kumihimo::AlignSelf::center;
     row.align = kumihimo::Align::baseline;
     row.width = kumihimo::Dimension::percent(62.5f);
+    row.aspect_ratio = 2.5f;
     source.steps.push_back(kumihimo::ReplayReload{source.document, source.styles});
     source.steps.push_back(kumihimo::ReplayResize{{60, 100}});
     source.steps.push_back(kumihimo::InputEvent{1us, kumihimo::FocusNext{}});
@@ -323,6 +324,10 @@ void wrap_styles_round_trip() {
     check(!cell && has(cell.diagnostics, "unknown_value", "/steps/0/styles/0/stack_vertical"),
           "Stack and Grid child alignment must reject an encoded baseline");
     check(json.find("\"width\":\"62.5%\"") != std::string::npos, "A percentage must encode as \"<number>%\"");
+    check(json.find("\"aspect_ratio\":2.5") != std::string::npos, "An aspect ratio must encode as a number");
+    const auto unratioed = kumihimo::load_replay(changed(json, "\"aspect_ratio\":2.5", "\"aspect_ratio\":\"wide\""));
+    check(!unratioed && has(unratioed.diagnostics, "schema_type", "/steps/0/styles/0/aspect_ratio"),
+          "A malformed aspect ratio must report its field");
     const auto unsized = kumihimo::load_replay(changed(json, "\"width\":\"62.5%\"", "\"width\":\"half%\""));
     check(!unsized && has(unsized.diagnostics, "unknown_value", "/steps/0/styles/0/width"),
           "A malformed percentage must report its field");
@@ -330,8 +335,9 @@ void wrap_styles_round_trip() {
     check(load(save(source)) == source, "Flex wrapping must round-trip under host-state replay v2");
     const auto legacy = save(recording());
     check(legacy.find("flex_wrap") == std::string::npos && legacy.find("align_self") == std::string::npos &&
-              load(legacy) == recording(),
-          "The default no_wrap and automatic align_self must not change legacy canonical recordings");
+              legacy.find("aspect_ratio") == std::string::npos && load(legacy) == recording(),
+          "The default no_wrap, automatic align_self and absent aspect ratio must not change legacy canonical "
+          "recordings");
 }
 
 // A reload's requested offsets round-trip sorted by author ID, an empty set stays distinct from none, and a reload

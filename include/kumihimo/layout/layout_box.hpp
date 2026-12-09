@@ -75,7 +75,8 @@ struct LayoutInput {
 std::vector<Diagnostic> validate(const LayoutInput&);
 
 // Full-tree flex/stack/grid and anchored popup layout; see docs/architecture/layout.md. Fails with validate()
-// diagnostics, text measurement errors under /nodes/<index>, or non_finite_geometry.
+// diagnostics, text measurement errors under /nodes/<index>, or non_finite_geometry. A successful result's
+// diagnostics hold only aspect_ratio_unkept warnings.
 Result<LayoutResult> compute_layout(const LayoutInput&);
 
 } // namespace kumihimo

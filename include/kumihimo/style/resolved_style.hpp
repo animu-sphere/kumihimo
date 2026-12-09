@@ -84,6 +84,9 @@ struct ResolvedStyle {
     float min_height = 0;
     float max_width = std::numeric_limits<float>::infinity();
     float max_height = std::numeric_limits<float>::infinity();
+    // Border-box width divided by height; 0 keeps both axes independent. An automatic axis follows the fixed
+    // one, or the height follows the width when both are automatic (see docs/architecture/layout.md).
+    float aspect_ratio = 0;
     Edges margin;
     Edges border;
     Edges padding;

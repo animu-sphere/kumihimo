@@ -1546,7 +1546,7 @@ ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDr
         ui::Row({ui::Column(
                      {}, {.id = "enabled-indicator",
                           .style = {.width = Dimension::points(8),
-                                    .height = Dimension::points(8),
+                                    .aspect_ratio = 1.f,
                                     .background = item.enabled ? Color{.15f, .6f, .4f, 1} : Color{.55f, .6f, .68f, 1},
                                     .background_shape = FillShape::ellipse,
                                     .background_antialias = true,
