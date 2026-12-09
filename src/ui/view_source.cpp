@@ -382,6 +382,8 @@ struct detail::ViewLoader {
             if (const auto value = size(property)) style.width = *value;
         } else if (name == "height") {
             if (const auto value = size(property)) style.height = *value;
+        } else if (name == "aspect_ratio") {
+            if (const auto value = number(property)) style.aspect_ratio = *value;
         } else if (name == "grow") {
             if (const auto value = number(property)) style.grow = *value;
         } else if (name == "align") {

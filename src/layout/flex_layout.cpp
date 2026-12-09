@@ -59,7 +59,10 @@ public:
             const auto fixed = declared(0, horizontal);
             const float available = along(viewport, horizontal) - total(style.margin, horizontal);
             along(box.size, horizontal) =
-                limits(style, horizontal).clamp(fixed.kind == Dimension::Kind::points ? fixed.value : available);
+                limits(style, horizontal)
+                    .clamp(fixed.kind == Dimension::Kind::points ? fixed.value
+                           : stretchable(0, horizontal)          ? available
+                                                                 : box.size.width / style.aspect_ratio);
         }
         place(0, no_layout_parent, box);
         if (result_.boxes.empty()) return {std::nullopt, std::move(errors_)};
@@ -81,7 +84,7 @@ public:
             }
         }
         if (!errors_.empty()) return {std::nullopt, std::move(errors_)};
-        return {std::move(result_), {}};
+        return {std::move(result_), std::move(warnings_)};
     }
 
 private:
@@ -198,8 +201,9 @@ private:
         // The content size this box's own declarations make definite, for its children's percentages.
         Size own = indefinite;
         for (bool horizontal : {true, false}) {
-            const auto fixed =
-                horizontal && border_width ? Dimension::points(*border_width) : declared(index, horizontal);
+            auto fixed = horizontal && border_width ? Dimension::points(*border_width) : declared(index, horizontal);
+            if (!horizontal && border_width && follows_width(index))
+                fixed = Dimension::points(limits(style, true).clamp(*border_width) / style.aspect_ratio);
             if (fixed.kind == Dimension::Kind::points)
                 along(own, horizontal) =
                     content_extent(style, limits(style, horizontal).clamp(fixed.value), horizontal);
@@ -240,7 +244,10 @@ private:
         const float width = limits(style, true).clamp(border_width.value_or(size.width));
         const float content_width = inset(inset({{}, {width, 0}}, style.border), style.padding).size.width;
         if (style.display != Display::grid) refer(displayed_children(index), {content_width, own.height});
-        if (declared(index, false).kind == Dimension::Kind::automatic) {
+        if (follows_width(index)) {
+            // The ratio gives the height from the width the box has here, assigned or its own.
+            size.height = width / style.aspect_ratio;
+        } else if (declared(index, false).kind == Dimension::Kind::automatic) {
             float height = 0;
             if (node.kind == NodeKind::text) {
                 height = measure(index, node, content_width).height;
@@ -364,11 +371,31 @@ private:
 
     // The node's declared size on one axis, a percentage resolved against its reference, or automatic while that
     // reference is indefinite.
-    Dimension declared(std::uint32_t index, bool horizontal) const {
+    Dimension specified(std::uint32_t index, bool horizontal) const {
         const auto& value = dimension(styles_[index], horizontal);
         if (value.kind != Dimension::Kind::percent) return value;
         const float of = along(reference_[index], horizontal);
         return std::isnan(of) ? Dimension{} : Dimension::points(value.value / 100 * of);
+    }
+    // The specified size, or on an automatic axis of a box with an aspect ratio whose other axis is fixed, that
+    // axis's clamped size carried through the ratio.
+    Dimension declared(std::uint32_t index, bool horizontal) const {
+        const auto value = specified(index, horizontal);
+        const auto& style = styles_[index];
+        if (value.kind != Dimension::Kind::automatic || style.aspect_ratio == 0) return value;
+        const auto other = specified(index, !horizontal);
+        if (other.kind != Dimension::Kind::points) return value;
+        const float from = limits(style, !horizontal).clamp(other.value);
+        return Dimension::points(horizontal ? from * style.aspect_ratio : from / style.aspect_ratio);
+    }
+    // Whether a box's height comes from its width through its aspect ratio: it has one and no fixed height.
+    bool follows_width(std::uint32_t index) const {
+        return styles_[index].aspect_ratio > 0 && specified(index, false).kind != Dimension::Kind::points;
+    }
+    // Whether stretching or a pair of offsets may size this automatic axis; a height that follows the width does
+    // not stretch.
+    bool stretchable(std::uint32_t index, bool horizontal) const {
+        return declared(index, horizontal).kind == Dimension::Kind::automatic && (horizontal || !follows_width(index));
     }
     static bool percentage(const ResolvedStyle& style) {
         return style.width.kind == Dimension::Kind::percent || style.height.kind == Dimension::Kind::percent;
@@ -382,7 +409,7 @@ private:
 
     float aligned_width(Align align, std::uint32_t child, float available) {
         const auto& style = styles_[child];
-        return align == Align::stretch && declared(child, true).kind == Dimension::Kind::automatic
+        return align == Align::stretch && stretchable(child, true)
                    ? limits(style, true).clamp(available - total(style.margin, true))
                    : preferred(child, true);
     }
@@ -600,6 +627,7 @@ private:
         }
         result_.boxes.push_back({handle(index), parent, border_box, style.border, style.padding,
                                  style.visibility == Visibility::visible, std::move(clip), std::nullopt, transform});
+        check_ratio(index, border_box.size);
         if (style.overflow == Overflow::scroll) result_.boxes[at].scroll = ScrollGeometry{};
         const auto content = result_.boxes[at].content_box();
         if (tree_.get(handle(index))->kind == NodeKind::text)
@@ -622,6 +650,20 @@ private:
             boxes.push_back(absolute(child) ? absolute_box(child, padding) : flow_boxes[next++]);
         if (style.overflow == Overflow::scroll) scroll(at, children, boxes);
         for (std::size_t i = 0; i < children.size(); ++i) place(children[i], at, boxes[i]);
+    }
+
+    // Reports a box laid out off its aspect ratio, beyond float rounding.
+    void check_ratio(std::uint32_t index, Size size) {
+        const float ratio = styles_[index].aspect_ratio;
+        if (ratio == 0) return;
+        const float kept = size.height * ratio;
+        if (std::abs(size.width - kept) <= 1e-4f * std::max({1.f, size.width, kept})) return;
+        warnings_.push_back({"aspect_ratio_unkept",
+                             Severity::warning,
+                             node_path(index) + "/aspect_ratio",
+                             "The border box is " + std::to_string(size.width) + " by " + std::to_string(size.height) +
+                                 "; fixed sizes, limits, flexing or fitting won over the aspect ratio.",
+                             {}});
     }
 
     // Grid children size tracks with indefinite percentages, then resolve them against their own cell areas.
@@ -652,10 +694,9 @@ private:
             reference_[child] = area;
             Rect box{{xs[cell.column], ys[cell.row]},
                      {aligned_width(child_style.grid_horizontal, child, area.width), 0}};
-            box.size.height =
-                child_style.grid_vertical == Align::stretch && declared(child, false).kind == Dimension::Kind::automatic
-                    ? limits(child_style, false).clamp(area.height - total(child_style.margin, false))
-                    : limits(child_style, false).clamp(basis(child, box.size.width).height);
+            box.size.height = child_style.grid_vertical == Align::stretch && stretchable(child, false)
+                                  ? limits(child_style, false).clamp(area.height - total(child_style.margin, false))
+                                  : limits(child_style, false).clamp(basis(child, box.size.width).height);
             for (bool horizontal : {true, false}) {
                 const auto align = horizontal ? child_style.grid_horizontal : child_style.grid_vertical;
                 const float free = std::max(0.f, along(area, horizontal) - total(child_style.margin, horizontal) -
@@ -684,8 +725,7 @@ private:
                         .clamp(std::min(box.size.width,
                                         std::max(0.f, content.size.width - total(child_style.margin, true))));
             const float room = content.size.height - total(child_style.margin, false);
-            box.size.height = child_style.stack_vertical == Align::stretch &&
-                                      declared(child, false).kind == Dimension::Kind::automatic
+            box.size.height = child_style.stack_vertical == Align::stretch && stretchable(child, false)
                                   ? limits(child_style, false).clamp(room)
                                   : limits(child_style, false).clamp(basis(child, box.size.width).height);
             if (bounded && declared(child, false).kind == Dimension::Kind::automatic)
@@ -755,8 +795,7 @@ private:
             cursor += sizes[i] + total(child.margin, row) - leading(child.margin, row) + spacing;
 
             const float room = cross_space - total(child.margin, !row);
-            const bool stretch =
-                align == Align::stretch && declared(children[i], !row).kind == Dimension::Kind::automatic;
+            const bool stretch = align == Align::stretch && stretchable(children[i], !row);
             const float natural_cross =
                 row ? limits(child, false).clamp(basis(children[i], sizes[i]).height) : preferred(children[i], true);
             const float cross = stretch ? limits(child, !row).clamp(room) : natural_cross;
@@ -788,7 +827,7 @@ private:
             const float room = along(container.size, horizontal) - start.value_or(0) - end.value_or(0) -
                                total(style.margin, horizontal);
             float size = 0;
-            if (automatic && start && end)
+            if (stretchable(child, horizontal) && start && end)
                 size = bounds.clamp(room);
             else if (horizontal)
                 size = automatic ? bounds.clamp(std::min(preferred(child, true), std::max(0.f, room)))
@@ -905,6 +944,8 @@ private:
     std::vector<std::vector<std::pair<std::optional<float>, TextMetrics>>> measured_;
     std::vector<std::vector<std::uint32_t>> placed_, displayed_;
     std::vector<Diagnostic> errors_;
+    // Successful-pass warnings: boxes whose aspect ratio other rules overrode.
+    std::vector<Diagnostic> warnings_;
     LayoutResult result_;
 };
 

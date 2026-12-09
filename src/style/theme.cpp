@@ -70,6 +70,7 @@ Assignment assign(StyleDeclarations& d, std::string_view property, const ThemeVa
     FIELD("min_height", min_height)
     FIELD("max_width", max_width)
     FIELD("max_height", max_height)
+    FIELD("aspect_ratio", aspect_ratio)
     FIELD("margin", margin)
     FIELD("border", border)
     FIELD("padding", padding)

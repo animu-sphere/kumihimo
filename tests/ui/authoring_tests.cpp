@@ -418,6 +418,7 @@ void modifiers() {
     check(!lower(text).document.root.id && !lower(text).styles[0].text.size, "A modifier must not change its element");
     check(lower(text.align_self(AlignSelf::end)).styles[0].align_self == AlignSelf::end,
           "align_self must declare the child's own cross alignment");
+    check(lower(text.aspect_ratio(1.5f)).styles[0].aspect_ratio == 1.5f, "aspect_ratio must declare the ratio");
     // Parts of a composition that cannot be composed again report modifier_unsupported.
     const auto parts = ComboBox("Pick", "a", {{"a", "A", "pick"}}, "toggle", {.node = {.id = "picker"}});
     const auto unsupported = ui.lower(Column({parts.field.id("other"), parts.list}), toggles);

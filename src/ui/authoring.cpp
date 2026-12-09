@@ -519,6 +519,7 @@ Element Element::padding(Edges padding) const { return style({.padding = padding
 Element Element::grow(float grow) const { return style({.grow = grow}); }
 Element Element::align(Align align) const { return style({.align = align}); }
 Element Element::align_self(AlignSelf align) const { return style({.align_self = align}); }
+Element Element::aspect_ratio(float ratio) const { return style({.aspect_ratio = ratio}); }
 Element Element::justify(Justify justify) const { return style({.justify = justify}); }
 Element Element::background(Color background) const { return style({.background = background}); }
 Element Element::color(Color color) const { return style({.color = color}); }

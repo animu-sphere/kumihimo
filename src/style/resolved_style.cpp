@@ -52,6 +52,7 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
     check.edges(style.border, path + "/border");
     check.edges(style.padding, path + "/padding");
     check.non_negative(style.gap, path + "/gap");
+    check.non_negative(style.aspect_ratio, path + "/aspect_ratio");
     check.non_negative(style.grow, path + "/grow");
     check.non_negative(style.shrink, path + "/shrink");
     check.non_negative(style.column_gap, path + "/column_gap");
