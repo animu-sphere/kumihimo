@@ -41,6 +41,18 @@ ui::Grid(cards, {.style = {.grid_columns = std::vector<GridTrack>{GridTrack::fra
 
 Rows stop at 256 in all. [PropertyGrid](#compose-property-rows) lays out its records this way.
 
+## Fit columns to the width
+
+Declare `grid_fill_columns` instead of `grid_columns` to repeat one column as often as the Grid's width allows. An asset grid of cards at least 112 units wide reflows from five columns to two as its docked panel narrows:
+
+```cpp
+ui::Grid(cards, {.style = {.grid_auto_rows = std::optional<GridTrack>{GridTrack{}},
+                           .grid_fill_columns = std::optional<GridTrack>{GridTrack::fraction(1, 112)},
+                           .column_gap = 4.f, .row_gap = 4.f}});
+```
+
+A fractional repeat shares the width above its minimum; a points repeat keeps its size. Fill columns need `grid_auto_rows`, their children are placed automatically, and a longer column span covers every column. The [layout contract](../architecture/layout.md#implemented-fill-columns) owns the count.
+
 ## Place a child in a named cell
 
 `grid_cell(column, row)` puts a child at that column and row, counted from 0, and its spans extend it. Children with only `grid_column` or `grid_row` follow the [placement order](../architecture/layout.md#implemented-explicit-cells-and-implicit-rows) the layout contract defines, and automatic children flow around every placed area:

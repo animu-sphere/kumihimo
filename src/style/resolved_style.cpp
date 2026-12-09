@@ -1,6 +1,7 @@
 #include <kumihimo/style/resolved_style.hpp>
 #include "../detail/style_checks.hpp"
 #include "../detail/box_transform.hpp"
+#include "../detail/grid_placement.hpp"
 #include <cmath>
 #include <string>
 #include <utility>
@@ -80,6 +81,12 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
     tracks(style.grid_columns, path + "/grid_columns");
     tracks(style.grid_rows, path + "/grid_rows");
     if (style.grid_auto_rows) track_check(*style.grid_auto_rows, path + "/grid_auto_rows");
+    if (const auto& fill = style.grid_fill_columns) {
+        track_check(*fill, path + "/grid_fill_columns");
+        if (detail::fill_width(*fill) <= 0)
+            check.error("out_of_range", path + "/grid_fill_columns",
+                        "Give the repeated column a positive points size or fractional minimum.");
+    }
     for (const auto& [index, field] :
          {std::pair{style.grid_column, "/grid_column"}, std::pair{style.grid_row, "/grid_row"}})
         if (index && *index >= max_grid_tracks)

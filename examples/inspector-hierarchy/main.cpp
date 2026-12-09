@@ -1358,6 +1358,8 @@ StyleSheet appearance(const State& state, const std::optional<ui::CollectionDrag
         {StyleSelector::of_id("purpose-label-" + state.item().purpose), {.color = Color{.12f, .26f, .6f, 1}}});
     sheet.rules.push_back(
         {StyleSelector::of_id("material-label-" + state.item().material), {.color = Color{.12f, .26f, .6f, 1}}});
+    sheet.rules.push_back({StyleSelector::of_id("material-chip-" + state.item().material),
+                           {.background = Color{.88f, .93f, 1, 1}, .border_color = Color{.2f, .4f, .85f, 1}}});
     for (const auto* menu : {"actions-menu", "item-menu"}) {
         sheet.rules.push_back({StyleSelector::of_id(std::string(menu) + "-title"),
                                {.text = {.size = 12.f}, .color = Color{.32f, .4f, .54f, 1}}});
@@ -1420,6 +1422,21 @@ ui::Element drag_chip(std::string id, Point pointer, std::string name) {
                                                .color = Color{.16f, .22f, .34f, 1},
                                                .box_shadow = BoxShadow{{0, 4}, 10, {.12f, .22f, .46f, .3f}}}}});
 }
+// Every material as a chip that chooses it, below the Display rows. The chips repeat 112-unit-minimum columns
+// across the Inspector panel's width, so they reflow as the docked panel or the window resizes.
+ui::Element material_swatches() {
+    std::vector<ui::Element> chips;
+    for (const auto& [key, label] : material_choices)
+        chips.push_back(
+            ui::Button(label, "material." + key, {.node = {.id = "material-chip-" + key, .classes = {"control"}}}));
+    return ui::Grid(std::move(chips),
+                    {.id = "material-swatches",
+                     .style = {.grid_auto_rows = std::optional<GridTrack>{GridTrack{}},
+                               .grid_fill_columns = std::optional<GridTrack>{GridTrack::fraction(1, 112)},
+                               .column_gap = 4.f,
+                               .row_gap = 4.f}});
+}
+
 // The preview of the active drag, if any. Only one drag is active at a time.
 std::optional<ui::Element> drag_preview(const State& state, const std::optional<ui::CollectionDrag>& row,
                                         const std::optional<ui::DockDrag>& tab, const Item& shown) {
@@ -1578,6 +1595,7 @@ ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDr
                                         {"visibility",
                                          {.direction = FlexDirection::row, .flex_wrap = FlexWrap::wrap, .gap = 4.f}}},
                              .statuses = {{"texture", state.texture_status}}}));
+    if (!show_items && state.section == "display") fields.rows.emplace_back(material_swatches());
     std::vector<ui::TabOption> tabs;
     for (const auto& [key, label] : sections) tabs.push_back({key, label, "section." + key});
     tabs.push_back({"items", "Items", "section.items"});
@@ -5693,6 +5711,35 @@ void material_smoke() {
     app.action("tool-reset");
     require(app.state.item().material == "none" && app.observed_value("material") == "None",
             "Reset must restore the material");
+
+    // The swatch chips repeat as many columns as the panel's width allows and reflow as it narrows.
+    const auto columns = [&] {
+        std::set<float> lefts;
+        for (const auto& choice : material_choices)
+            lefts.insert(app.view.box("material-chip-" + choice.key).border_box.origin.x);
+        return lefts.size();
+    };
+    // As many 112-unit columns and 4-unit gaps as the Grid's width holds.
+    const auto fit = [&] {
+        return static_cast<std::size_t>((app.view.box("material-swatches").border_box.size.width + 4) / (112 + 4));
+    };
+    const auto wide = columns();
+    const auto chip = app.view.box("material-chip-none").border_box.size.width;
+    require(wide >= 3 && chip >= 112 && wide == fit(), "The chips must fill as many 112-unit columns as fit");
+    app.resize({492, default_viewport.height});
+    const auto narrow = columns();
+    require(narrow >= 1 && narrow < wide && narrow == fit() &&
+                app.view.box("material-chip-none").border_box.size.width >= 112,
+            "A narrower panel must reflow the chips into fewer columns");
+    app.resize(default_viewport);
+    require(columns() > narrow && columns() == fit(), "Widening the panel must reflow the chips into more columns");
+    executions = app.executions;
+    app.action("material-chip-brick");
+    require(app.state.item().material == "brick" && app.executions == executions + 1 &&
+                app.observed_value("material") == "Brick",
+            "A chip must choose its material through the material command");
+    app.action("tool-undo");
+    require(app.state.item().material == "none", "Undo must restore the material a chip chose");
 }
 void texture_smoke() {
     App app;
