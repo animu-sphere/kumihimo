@@ -309,9 +309,15 @@ void span_and_absolute_styles_round_trip() {
     auto held = source;
     held.styles[2].position = kumihimo::Position::sticky;
     held.styles[2].top = 0.f;
+    held.styles[0].positioned = true;
+    held.styles[3].containing = kumihimo::Containing::positioned;
     const auto sticky = save(held);
-    check(sticky.find("\"position\":\"sticky\"") != std::string::npos && load(sticky) == held,
-          "Sticky position must encode by name and round-trip");
+    check(sticky.find("\"position\":\"sticky\"") != std::string::npos &&
+              sticky.find("\"containing\":\"positioned\"") != std::string::npos &&
+              sticky.find("\"positioned\":true") != std::string::npos && load(sticky) == held,
+          "Sticky position, containing and positioned must encode and round-trip");
+    check(kumihimo::compare_replay(play(held), play(load(sticky))).empty(),
+          "Restored positioned placement must preserve geometry, paint, semantics and actions");
     const auto legacy = save(recording());
     check(legacy.find("_span") == std::string::npos && legacy.find("position") == std::string::npos &&
               load(legacy) == recording(),

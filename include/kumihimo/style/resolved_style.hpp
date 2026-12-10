@@ -51,6 +51,9 @@ enum class Overflow : std::uint8_t { visible, clip, scroll };
 // flow, then moved, with its subtree, to keep its offsets from the nearest scroll ancestor's padding box while its
 // parent's content box allows.
 enum class Position : std::uint8_t { flow, absolute, sticky };
+// Which box an absolute node's offsets refer to. parent: its parent's padding box. positioned: the padding box of its
+// nearest ancestor that is positioned, clips, scrolls or transforms, or of the root.
+enum class Containing : std::uint8_t { parent, positioned };
 // How a node's subtree reaches the surface below it. direct: each command paints straight through, its alpha
 // multiplied by the node's and its ancestors' opacity. layer: the node and its descendants paint into one isolated
 // offscreen layer that composes once with that cumulative opacity, so overlapping descendants fade as a group.
@@ -149,6 +152,10 @@ struct ResolvedStyle {
     std::optional<float> top;
     std::optional<float> right;
     std::optional<float> bottom;
+    // Which box an absolute node's declared offsets refer to; ignored unless position is absolute.
+    Containing containing = Containing::parent;
+    // Whether this box is the containing box of absolute descendants that look past their parents.
+    bool positioned = false;
 
     // Paint and hit order among siblings: a parent's displayed children paint in ascending z_index, ties in tree
     // order, each with its whole subtree. Root layers ignore it. Layout geometry, focus and semantics keep tree order.

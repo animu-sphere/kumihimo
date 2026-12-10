@@ -143,7 +143,7 @@ The [Grid cell checks](../../tests/layout/grid_cell_tests.cpp) cover fractional 
 
 ## Implemented absolute positioning
 
-A child with `position: absolute` leaves its parent's Flex, Stack or Grid flow and is placed against that parent's **padding box**; there is no positioned-ancestor lookup. It contributes nothing to the parent's intrinsic size, gaps, Flex distribution or Grid cells and capacity. `position` defaults to `flow`. The root and [root layers](#implemented-anchored-popups) ignore it.
+A child with `position: absolute` leaves its parent's Flex, Stack or Grid flow and is placed against that parent's **padding box**, unless it looks past its parent to a [positioned ancestor](#implemented-positioned-ancestors). It contributes nothing to the parent's intrinsic size, gaps, Flex distribution or Grid cells and capacity. `position` defaults to `flow`. The root and [root layers](#implemented-anchored-popups) ignore it.
 
 - **Offsets.** `left`, `top`, `right` and `bottom` are optional finite logical offsets inward from the matching padding-box edge; empty is automatic and negative values extend past the edge. Margins add to the offsets. Offsets on a flow child have no effect.
 - **Size.** On an automatic axis with both offsets, the border box fills the space between them less margins, clamped to its min/max and border/padding floor. Otherwise a fixed dimension keeps its clamped size; automatic width is the natural width bounded by the room left after declared offsets and margins, then clamped; automatic height is measured at the assigned width, including wrapped descendants.
@@ -151,7 +151,18 @@ A child with `position: absolute` leaves its parent's Flex, Stack or Grid flow a
 - **Order, clipping and scrolling.** Result boxes stay in tree preorder. Under equal [`z_index`](#implemented-stacking-order), an absolute child paints above earlier siblings and below later ones, and hit testing follows. The parent's ordinary clip, visibility, inherited disabled state and `Display::none` apply. A scroll parent's extent includes absolute children by the same direct-child margin-box rule, and they move with its offset. Focus traversal keeps declared order.
 - **Validation.** Non-finite offsets report `invalid_number` at `/styles/<index>/left` (or `top`, `right`, `bottom`); an unknown position reports `unknown_value` at `/position`. Geometry overflow rejects the candidate with `non_finite_geometry`.
 
-[Owner checks](../guides/testing.md#verification-ownership) for absolute positioning are listed in testing. The [Inspector](../guides/inspector-hierarchy.md#scale-hint-and-modified-badge) straddles its property card's top edge with a Modified badge without moving the card's content. Positioned-ancestor containing boxes, anchoring to arbitrary nodes and percentage offsets remain deferred.
+[Owner checks](../guides/testing.md#verification-ownership) for absolute positioning are listed in testing. The [Inspector](../guides/inspector-hierarchy.md#scale-hint-and-modified-badge) straddles its property card's top edge with a Modified badge without moving the card's content. Anchoring to arbitrary nodes and percentage offsets remain deferred.
+
+### Implemented positioned ancestors
+
+An absolute child can refer its offsets to an outer box instead of its parent, so content generated deep inside a composition can sit against a card or panel edge.
+
+- **Declarations.** `containing` (`Containing`: `parent`, `positioned`; default `parent`) on an absolute child chooses the box. `positioned` (`bool`, default false) on any box makes it a containing box for such descendants. Both are ignored elsewhere: `containing` unless the child is absolute, `positioned` by every rule but this lookup.
+- **Containing box.** With `positioned`, the lookup starts at the parent and walks up to the first box that is `positioned`, clips or scrolls (`overflow` other than `visible`), has a non-identity [transform](#implemented-box-transforms) or is a [root layer](#implemented-anchored-popups), else to the root. The child never escapes a clip, scroll offset or transform, so its clip, paint, hit and semantic geometry compose exactly as for its parent. A scrolling containing box other than the parent gives its padding box moved back by its offset, so the child scrolls with the content.
+- **Per axis.** An axis with `left`/`right` (or `top`/`bottom`) uses the containing box's padding box for offsets, the fill between two offsets, the room that bounds an automatic width and [percentage](#implemented-percentage-sizing) sizes. An axis without offsets keeps the parent's padding box and starts at its leading edge, so a marker can sit at a card's left edge level with the row that declares it.
+- **Unchanged.** The child still contributes nothing to any box's intrinsic size, keeps its tree position for paint order under [`z_index`](#implemented-stacking-order), and does not extend an ancestor's scroll extent. An unknown `containing` reports `unknown_value` at `/styles/<index>/containing`.
+
+The [absolute checks](../../tests/layout/absolute_tests.cpp) cover nested containing boxes, `parent` against `positioned`, axes without offsets, stretching and percentages against the containing box, clipping and root fallbacks, scrolling ancestors, CPU pixels and hits, and rejection. No application uses it yet.
 
 ## Implemented sticky positioning
 
@@ -216,7 +227,7 @@ A resolved `BoxTransform` has logical translation and positive X/Y scale about t
 | 3 | Flex-like | Distribute available space with explicit alignment rules |
 | 4 | Scrolling/clipping | Separate viewport from content extent and scroll offset |
 | 5 | Wrapping | Implemented width-constrained text and Flex row, column and reverse wrapping with line packing under the contracts above |
-| 6 | Absolute/anchored positioning | Implemented parent padding-box absolute placement, sticky boxes, sibling `z_index` stacking and anchored popups under the contracts above; positioned-ancestor containing boxes remain deferred |
+| 6 | Absolute/anchored positioning | Implemented parent and positioned-ancestor padding-box absolute placement, sticky boxes, sibling `z_index` stacking and anchored popups under the contracts above |
 | 7 | Richer intrinsic sizing | Content-driven sizing with explicit constraints |
 | 8 | Grid | Implemented explicit tracks, row/column spans, explicit cells, implicit rows and columns, width-filling columns and sparse or dense row-major auto-placement under the Grid contract above |
 | 9 | [Virtualization](../proposals/virtualization.md#proposed-virtualization-foundation) | Realized keyed items, estimated extents, stable scrolling |

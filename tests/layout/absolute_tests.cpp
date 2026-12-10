@@ -185,6 +185,91 @@ void scroll_clip_paint_and_hits() {
           "Clipped absolute overflow must neither paint nor hit");
 }
 
+// A positioned card (padding 10) holding a row (padding 5) holding a cell (padding 5) with an absolute badge.
+struct Nested : Fixture {
+    Nested() : Fixture(box({box({box({box({box()})})}), box()})) {
+        styles[1].positioned = true;
+        styles[1].padding = Edges{10, 10, 10, 10};
+        styles[2].padding = Edges{5, 5, 5, 5};
+        styles[3].padding = Edges{5, 5, 5, 5};
+        auto& badge = styles[4];
+        badge.width = badge.height = Dimension::points(10);
+        badge.background = {0, 1, 0, 1};
+        badge.containing = Containing::positioned;
+        styles[5].height = Dimension::points(20);
+        styles[5].background = {1, 0, 0, 1};
+    }
+    Rect badge() { return layout({100, 100}).boxes[4].border_box; }
+};
+
+void positioned_ancestors() {
+    Nested f;
+    absolute(f.styles[4], {}, 0.f, 0.f, {});
+    auto result = f.layout({100, 100});
+    check(result.boxes[1].border_box == Rect{{0, 0}, {100, 40}} &&
+              result.boxes[3].border_box == Rect{{15, 15}, {70, 10}},
+          "A positioned descendant must not change its ancestors' flow");
+    check(result.boxes[4].border_box == Rect{{90, 0}, {10, 10}},
+          "Declared offsets must refer to the nearest positioned ancestor's padding box");
+    f.styles[4].containing = Containing::parent;
+    check(f.badge() == Rect{{75, 15}, {10, 10}}, "Containing parent must keep the parent's padding box");
+
+    // An axis without offsets stays at the parent's leading edge; a pair of offsets fills the container.
+    f.styles[4].containing = Containing::positioned;
+    absolute(f.styles[4], 0.f, {}, {}, {});
+    check(f.badge() == Rect{{0, 15}, {10, 10}}, "An axis without offsets must start at the parent's leading edge");
+    absolute(f.styles[4], 0.f, {}, 0.f, {});
+    f.styles[4].width = {};
+    check(f.badge().size.width == 100, "Two offsets must stretch across the positioned ancestor");
+    f.styles[4].width = Dimension::percent(50);
+    check(f.badge().size.width == 50, "Percentages on an axis with offsets must refer to the containing box");
+
+    // The walk stops at a box that clips, and reaches the root without a positioned ancestor.
+    absolute(f.styles[4], {}, 0.f, 0.f, {});
+    f.styles[4].width = Dimension::points(10);
+    f.styles[2].overflow = Overflow::clip;
+    check(f.badge() == Rect{{80, 10}, {10, 10}}, "A clipping ancestor must contain its absolute descendants");
+    f.styles[2].overflow = Overflow::visible;
+    f.styles[1].positioned = false;
+    f.styles[0].border = Edges{0, 2, 0, 0};
+    check(f.badge() == Rect{{88, 0}, {10, 10}}, "Without a positioned ancestor the root must contain the badge");
+    f.styles[0].border = {};
+    f.styles[1].positioned = true;
+
+    // Paint and hit testing agree with the placed box.
+    absolute(f.styles[4], {}, {}, 0.f, 0.f);
+    result = f.layout({100, 100});
+    check(result.boxes[4].border_box == Rect{{90, 30}, {10, 10}}, "Bottom and right must use the card's edges");
+    const auto paint = take(build_paint_list({f.tree.get(), f.styles, &result, &f.text}));
+    CpuFrameCapture frames;
+    const auto image = take(frames.capture({0, {100, 100}, 1, {100, 100}, &paint}));
+    const auto hit = take(hit_test({f.tree.get(), f.styles, &result}, {95, 35}));
+    check(pixel(image, 95, 35) == std::array<std::uint8_t, 4>{0, 255, 0, 255} && hit.target && hit.target->index == 4,
+          "A badge placed against a positioned ancestor must paint and hit where it is placed");
+
+    // A scrolling ancestor contains its descendants, which move with its content.
+    Fixture scroll(box({box({box()})}));
+    scroll.styles[0].width = Dimension::points(100);
+    scroll.styles[0].height = Dimension::points(50);
+    scroll.styles[0].overflow = Overflow::scroll;
+    scroll.styles[1].height = Dimension::points(200);
+    scroll.styles[1].padding = Edges{3, 3, 3, 3};
+    scroll.styles[2].width = scroll.styles[2].height = Dimension::points(10);
+    scroll.styles[2].containing = Containing::positioned;
+    absolute(scroll.styles[2], 0.f, 120.f, {}, {});
+    scroll.offsets.assign(scroll.styles.size(), Point{});
+    scroll.offsets[0] = {0, 100};
+    result = scroll.layout({100, 50});
+    check(result.boxes[2].border_box == Rect{{0, 20}, {10, 10}},
+          "A scrolling containing ancestor must move its absolute descendants with its content");
+
+    Fixture invalid(box({box()}));
+    invalid.styles[1].containing = static_cast<Containing>(4);
+    auto rejected = invalid.compute({100, 100});
+    check(!rejected && has(rejected.diagnostics, "unknown_value", "/styles/1/containing"),
+          "An unknown containing value must reject");
+}
+
 void display_and_rejection() {
     Fixture f(box({box(), box()}));
     f.styles[1].width = Dimension::points(10);
@@ -221,8 +306,9 @@ int main() {
         natural_size_and_intrinsic_exclusion();
         scroll_clip_paint_and_hits();
         display_and_rejection();
-        std::cout
-            << "Absolute offsets, flow exclusion, natural sizing, scroll/clip, CPU pixels and rejection passed.\n";
+        positioned_ancestors();
+        std::cout << "Absolute offsets, flow exclusion, natural sizing, scroll/clip, CPU pixels, positioned ancestors "
+                     "and rejection passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

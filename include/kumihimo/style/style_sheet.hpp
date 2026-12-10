@@ -74,6 +74,8 @@ struct StyleDeclarations {
     std::optional<std::optional<float>> top;
     std::optional<std::optional<float>> right;
     std::optional<std::optional<float>> bottom;
+    std::optional<Containing> containing;
+    std::optional<bool> positioned;
     std::optional<std::int32_t> z_index;
     std::optional<Composition> composition;
     std::optional<float> backdrop_blur;
@@ -134,7 +136,7 @@ using ThemeValue =
                  std::optional<BoxShadow>, std::optional<Outline>, FillShape, bool, Position, FlexWrap, std::int32_t,
                  std::optional<ProceduralFill>, std::optional<Transition>, std::optional<CustomShape>, BoxTransform,
                  std::optional<ChildPresence>, AlignSelf, std::optional<GridTrack>, std::optional<std::uint16_t>,
-                 AlignContent, GridAutoFlow>;
+                 AlignContent, GridAutoFlow, Containing>;
 struct ThemeReference {
     std::string name;
     std::optional<ThemeValue> fallback; // Used only when this name is absent.

@@ -102,6 +102,7 @@ constexpr std::array<std::string_view, 4> cell_align_names{"start", "center", "e
 constexpr std::array<std::string_view, 6> align_self_names{"auto", "start", "center", "end", "stretch", "baseline"};
 constexpr std::array<std::string_view, 3> overflow_names{"visible", "clip", "scroll"};
 constexpr std::array<std::string_view, 3> position_names{"flow", "absolute", "sticky"};
+constexpr std::array<std::string_view, 2> containing_names{"parent", "positioned"};
 constexpr std::array<std::string_view, 2> composition_names{"direct", "layer"};
 constexpr std::array<std::string_view, 4> inset_names{"left", "top", "right", "bottom"};
 constexpr std::array<std::string_view, 5> easing_names{"linear", "ease", "ease_in", "ease_out", "ease_in_out"};
@@ -288,6 +289,8 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
                 "right",
                 "bottom",
                 "z_index",
+                "containing",
+                "positioned",
                 "composition",
                 "backdrop_blur",
                 "background_gradient",
@@ -383,6 +386,10 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
     for (const auto key : inset_names)
         if (const auto field = o.find(std::string(key)); field != o.end())
             inset_field(s, key) = real(field->second, path + "/" + std::string(key));
+    if (const auto field = o.find("containing"); field != o.end())
+        s.containing = choice<Containing>(field->second, path + "/containing", containing_names);
+    if (const auto field = o.find("positioned"); field != o.end())
+        s.positioned = boolean(field->second, path + "/positioned");
     if (const auto field = o.find("z_index"); field != o.end())
         s.z_index = static_cast<std::int32_t>(
             integer(field->second, path + "/z_index", std::numeric_limits<std::int32_t>::min(),
@@ -972,6 +979,8 @@ JsonValue style_json(const ResolvedStyle& s) {
     if (s.position != Position::flow) result["position"] = name(s.position, position_names);
     for (const auto key : inset_names)
         if (const auto& value = inset_field(s, key)) result[std::string(key)] = real_json(*value);
+    if (s.containing != Containing::parent) result["containing"] = name(s.containing, containing_names);
+    if (s.positioned) result["positioned"] = JsonValue{true};
     if (s.z_index != 0) result["z_index"] = number(s.z_index);
     if (s.composition != Composition::direct) result["composition"] = name(s.composition, composition_names);
     if (s.backdrop_blur != 0) result["backdrop_blur"] = real_json(s.backdrop_blur);
