@@ -1614,10 +1614,17 @@ ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDr
     tabs.push_back({"items", "Items", "section.items"});
     auto panel =
         show_items ? ItemsTable(state)
-                   : ui::PropertyGrid(std::move(fields.rows), {.node = {.id = "properties", .style = {.row_gap = 12.f}},
-                                                               .caption_column = GridTrack{.maximum = 72},
-                                                               .control_column = GridTrack::fraction(1, 202),
-                                                               .caption_classes = {"muted"}});
+                   // Below 360 units, as in a narrow window or a pane resized narrow, each caption sits above its
+                   // control instead of beside it.
+                   : ui::PropertyGrid(std::move(fields.rows),
+                                      {.node = {.id = "properties",
+                                                .style = {.width_layouts =
+                                                              std::vector<WidthLayout>{
+                                                                  {.below = 360, .display = Display::flex, .gap = 6.f}},
+                                                          .row_gap = 12.f}},
+                                       .caption_column = GridTrack{.maximum = 72},
+                                       .control_column = GridTrack::fraction(1, 202),
+                                       .caption_classes = {"muted"}});
     auto section_tabs = ui::Tabs("Property sections", state.section, std::move(tabs), {std::move(panel)},
                                  {.node = {.id = "sections", .style = {.gap = 12.f}}});
     std::vector<ui::Element> card{
@@ -7169,8 +7176,40 @@ void placement_smoke() {
                 when);
     };
     spans("The Scale hint must span the label and control columns in its own row");
+    // In the narrow window the grid is below 360 units wide, so each caption sits above its control.
     app.resize({492, 540 + status_bar_height});
-    spans("The spanning hint must follow the narrow Inspector columns");
+    {
+        const auto grid = app.view.box("properties").content_box();
+        const auto caption = app.view.box("name-caption").border_box;
+        const auto name = app.view.box("name").border_box;
+        const auto hint = app.view.box("position-hint").border_box;
+        require(grid.size.width < 360 && caption.origin.x == grid.origin.x && name.origin.x == grid.origin.x &&
+                    name.size.width == grid.size.width && name.origin.y == caption.origin.y + caption.size.height + 6 &&
+                    hint.origin.x == grid.origin.x && hint.size.width == grid.size.width,
+                "The narrow Inspector must stack each caption above its control across the pane");
+    }
+    // The switch follows the docked Inspector's own width, not the window's: dragging the panes' splitter right
+    // stacks the rows and dragging it back restores the columns, keeping the selection and its values.
+    app.resize({960, 540 + status_bar_height});
+    std::chrono::microseconds time{};
+    const auto drag = [&](float distance) {
+        const auto at = app.view.center("dock-split-main-handle");
+        app.input({++time, PointerDown{{1}, at}}, CommandSource::pointer);
+        app.input({++time, PointerMove{{1}, {at.x + distance, at.y}}}, CommandSource::pointer);
+        app.input({++time, PointerUp{{1}, {at.x + distance, at.y}}}, CommandSource::pointer);
+    };
+    const auto stacked = [&] {
+        const auto grid = app.view.box("properties").content_box();
+        return app.view.box("name").border_box.origin.x == grid.origin.x && grid.size.width < 360;
+    };
+    const auto item_before = app.state.item();
+    require(!stacked(), "The 960-unit window's Inspector must keep its caption column");
+    drag(480);
+    require(app.viewport.width == 960 && stacked() && app.state.item() == item_before && app.state.selected == "cube",
+            "A docked Inspector narrowed by its splitter must stack its rows at the same window width");
+    drag(-480);
+    require(!stacked() && app.view.box("properties").content_box().size.width >= 360,
+            "Widening the docked Inspector must restore the caption column");
     app.resize({960, 540 + status_bar_height});
     require(!app.view.tree->find("modified-badge"), "An item at its reset values must show no Modified badge");
     const auto card = app.view.box("item-card").border_box;
@@ -7411,16 +7450,18 @@ void notes_smoke() {
             "Notes without focus must paint no editing state");
     app.focus_id("notes");
 
-    // Long text wraps in the narrow control column; Up/Down and End follow the wrapped rows.
+    // Long text wraps in the narrow pane, where the notes sit below their caption; Up/Down and End follow the
+    // wrapped rows.
     app.resize({492, 360 + status_bar_height});
-    replace(std::string(60, 'w'));
+    constexpr std::size_t long_line = 90;
+    replace(std::string(long_line, 'w'));
     const auto [wrapped, wrapped_origin] = *app.caret_layout(TextField::notes, notes().text);
-    const auto last = wrapped.line_of(60);
+    const auto last = wrapped.line_of(long_line);
     require(wrapped.lines.size() >= 3 && !wrapped.lines[0].hard && last == wrapped.lines.size() - 1 &&
                 app.view.box("notes-value").content_box().size.height ==
                     static_cast<float>(wrapped.lines.size()) * wrapped.line_height,
-            "A long notes line must wrap into the control column");
-    const auto x = wrapped.caret(60).origin.x;
+            "A long notes line must wrap in the narrow pane");
+    const auto x = wrapped.caret(long_line).origin.x;
     input(KeyDown{Key::up});
     require(notes().caret == wrapped.offset_at(last - 1, x) && wrapped.line_of(notes().caret) == last - 1,
             "Up must move by wrapped row within one line");

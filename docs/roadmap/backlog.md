@@ -86,8 +86,7 @@ Extend the existing Flex, Grid, Stack, absolute, anchored and scrolling [layout]
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| Responsive layout | Layout properties switched by the box's assigned size, not the window, inside SplitPane and docking; threshold ties, rule precedence, state retention and reload behavior | A docked Inspector switches layouts at its own width without a sizing cycle |
-| Container queries | Reusable conditions on named containers once responsive layout exists | One component adapts identically in two differently sized containers |
+| Container queries | Reusable conditions on named containers, so descendants can follow an ancestor's width as [width layouts](../architecture/layout.md#implemented-width-layouts) follow a box's own | One component adapts identically in two differently sized containers |
 | Portal | Presentation reparenting into another layer while state, events, focus and semantics keep their logical parent, under [overlays](../proposals/overlays-and-portals.md); Popup, Tooltip and Modal move onto it rather than gaining a second overlay path | A popup inside a clipped scroll area escapes the clip and keeps focus, dismissal and semantics |
 | Anchored placement | Anchor nesting beyond [MenuBar submenus](../guides/menu-bar.md#submenus), which [Menu and ContextMenu submenus](#collections-and-workspaces) need, and anchors in a Portal layer, keeping the existing [side flip and boundary shift](../architecture/layout.md#implemented-anchored-popups) | Scroll, DPI, clip, transform, z-order, anchor loss and edge collisions have owner checks |
 | Custom layout policy | Side-effect-free measure and arrange contract with stable identifiers, recorded in Replay with version and parameters; `.kumihimo` refers to registered policies | A radial or masonry consumer lays out through the shared contract; an unavailable policy is diagnosed on playback |

@@ -81,6 +81,27 @@ struct GridTrack {
 inline constexpr std::size_t max_grid_tracks = 256;
 inline constexpr std::uint16_t max_grid_span = 256;
 
+// How a box arranges its children while its own assigned border-box width lies in [at_least, below); see
+// docs/architecture/layout.md#implemented-width-layouts. Declared fields replace the box's own; the fields that
+// can switch never change the box's own width, so choosing by it cannot cycle.
+struct WidthLayout {
+    float at_least = 0;                                   // Inclusive.
+    float below = std::numeric_limits<float>::infinity(); // Exclusive.
+    std::optional<Display> display;                       // flex, stack or grid; never none.
+    std::optional<FlexDirection> direction;
+    std::optional<FlexWrap> flex_wrap;
+    std::optional<AlignContent> align_content;
+    std::optional<Justify> justify;
+    std::optional<Align> align;
+    std::optional<float> gap;
+    std::optional<float> column_gap;
+    std::optional<float> row_gap;
+    std::optional<std::vector<GridTrack>> grid_columns;
+    std::optional<std::optional<GridTrack>> grid_fill_columns; // An empty inner value uses grid_columns.
+    bool operator==(const WidthLayout&) const = default;
+};
+inline constexpr std::size_t max_width_layouts = 16;
+
 // Typed values after defaults, inheritance, rules, and local overrides have been applied.
 // Default construction yields the primitive defaults.
 struct ResolvedStyle {
@@ -110,6 +131,9 @@ struct ResolvedStyle {
     float gap = 0;
     float grow = 0;
     float shrink = 0;
+    // The first entry whose range holds the box's assigned border-box width rearranges its children; a box
+    // measured without an assigned width keeps its own arrangement.
+    std::vector<WidthLayout> width_layouts;
 
     // Paint and interaction eligibility
     Visibility visibility = Visibility::visible;

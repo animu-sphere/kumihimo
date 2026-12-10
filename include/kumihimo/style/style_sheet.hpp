@@ -46,6 +46,7 @@ struct StyleDeclarations {
     std::optional<float> gap;
     std::optional<float> grow;
     std::optional<float> shrink;
+    std::optional<std::vector<WidthLayout>> width_layouts; // Replaces the whole list; empty clears it.
     std::optional<Visibility> visibility;
     std::optional<float> opacity;
     std::optional<Color> background;

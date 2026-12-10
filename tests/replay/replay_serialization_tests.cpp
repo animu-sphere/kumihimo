@@ -273,6 +273,30 @@ void grid_styles_round_trip() {
           "Default Grid fields must not change legacy canonical recordings");
 }
 
+void width_layouts_round_trip() {
+    auto source = recording();
+    auto& root = source.styles[0];
+    root.direction = kumihimo::FlexDirection::row;
+    root.width_layouts = {{.below = 100, .direction = kumihimo::FlexDirection::column, .gap = 4.f},
+                          {.at_least = 300, .grid_fill_columns = std::optional<kumihimo::GridTrack>{}}};
+    source.steps.push_back(kumihimo::ReplayResize{{80, 100}});
+    const auto json = save(source);
+    check(load(json) == source && save(load(json)) == json, "Width layouts must round-trip");
+    check(kumihimo::compare_replay(play(source), play(load(json))).empty(),
+          "Restored width layouts must rearrange the resized view the same way");
+    check(json.find("\"width_layouts\":[{\"at_least\":0,\"below\":100,\"direction\":\"column\",\"gap\":4},"
+                    "{\"at_least\":300,\"below\":\"none\",\"grid_fill_columns\":null}]") != std::string::npos,
+          "Width layouts must encode their range and only the fields they declare");
+    auto invalid = kumihimo::load_replay(changed(json, "\"below\":100", "\"below\":-1"));
+    check(!invalid && has(invalid.diagnostics, "out_of_range", "/styles/0/width_layouts/0/below"),
+          "An empty width range must report its end");
+    invalid = kumihimo::load_replay(changed(json, "\"gap\":4}", "\"margin\":4}"));
+    check(!invalid && has(invalid.diagnostics, "unknown_field", "/styles/0/width_layouts/0/margin"),
+          "A width layout must reject fields that could change the box's own size");
+    check(save(recording()).find("width_layouts") == std::string::npos,
+          "No width layouts must leave canonical recordings unchanged");
+}
+
 void span_and_absolute_styles_round_trip() {
     auto source = recording();
     auto& grid = source.styles[0];
@@ -1192,6 +1216,7 @@ int main() {
         loaded_recordings_replay_identically();
         stack_styles_round_trip();
         grid_styles_round_trip();
+        width_layouts_round_trip();
         span_and_absolute_styles_round_trip();
         wrap_styles_round_trip();
         reload_offsets_round_trip();
