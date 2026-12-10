@@ -18,6 +18,7 @@ kumihimo_add_contract_test(percent tests/layout/percent_tests.cpp)
 kumihimo_add_contract_test(aspect_ratio tests/layout/aspect_ratio_tests.cpp)
 kumihimo_add_contract_test(grid_cell tests/layout/grid_cell_tests.cpp)
 kumihimo_add_contract_test(z_index tests/layout/z_index_tests.cpp)
+kumihimo_add_contract_test(sticky tests/layout/sticky_tests.cpp)
 kumihimo_add_contract_test(document tests/serialization/document_tests.cpp)
 target_compile_definitions(kumihimo_document_tests PRIVATE
     KUMIHIMO_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/serialization/fixtures")

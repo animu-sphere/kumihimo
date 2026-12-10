@@ -47,8 +47,10 @@ enum class Align : std::uint8_t { start, center, end, stretch, baseline };
 // A Flex child's own cross-axis alignment; automatic follows the parent's align. Other parents ignore it.
 enum class AlignSelf : std::uint8_t { automatic, start, center, end, stretch, baseline };
 enum class Overflow : std::uint8_t { visible, clip, scroll };
-// absolute: removed from the parent's Flex/Stack/Grid flow and placed against its padding box.
-enum class Position : std::uint8_t { flow, absolute };
+// absolute: removed from the parent's Flex/Stack/Grid flow and placed against its padding box. sticky: placed in
+// flow, then moved, with its subtree, to keep its offsets from the nearest scroll ancestor's padding box while its
+// parent's content box allows.
+enum class Position : std::uint8_t { flow, absolute, sticky };
 // How a node's subtree reaches the surface below it. direct: each command paints straight through, its alpha
 // multiplied by the node's and its ancestors' opacity. layer: the node and its descendants paint into one isolated
 // offscreen layer that composes once with that cumulative opacity, so overlapping descendants fade as a group.
@@ -140,8 +142,8 @@ struct ResolvedStyle {
     std::optional<std::uint16_t> grid_column;
     std::optional<std::uint16_t> grid_row;
 
-    // Absolute placement offsets from the parent's padding-box edges; empty is automatic.
-    // Negative values extend past the edge. Ignored unless position is absolute.
+    // Absolute placement offsets from the parent's padding-box edges, or sticky distances from the nearest scroll
+    // ancestor's padding-box edges; empty is automatic. Negative values extend past the edge. Ignored in flow.
     Position position = Position::flow;
     std::optional<float> left;
     std::optional<float> top;

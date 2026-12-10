@@ -153,6 +153,18 @@ A child with `position: absolute` leaves its parent's Flex, Stack or Grid flow a
 
 [Owner checks](../guides/testing.md#verification-ownership) for absolute positioning are listed in testing. The [Inspector](../guides/inspector-hierarchy.md#scale-hint-and-modified-badge) straddles its property card's top edge with a Modified badge without moving the card's content. Positioned-ancestor containing boxes, anchoring to arbitrary nodes and percentage offsets remain deferred.
 
+## Implemented sticky positioning
+
+A child with `position: sticky` takes part in its parent's Flex, Stack or Grid flow exactly like a `flow` child, then moves, with its subtree, to stay in view while a scroll ancestor scrolls. The root and [root layers](#implemented-anchored-popups) ignore it.
+
+- **Edge.** Its `top`, `bottom`, `left` and `right` are distances inward from the matching padding-box edge of its nearest `overflow: scroll` ancestor, or of the viewport without one; empty offsets do not hold that edge, and negative ones hold past it. The scroll box's padding box is its viewport, which does not move with its offset.
+- **Move.** After the parent is placed and scrolled, a child whose border box crosses a declared edge moves just enough to keep its offset: down or right for a leading offset, up or left for a trailing one. With both offsets on an axis and too little room, the leading one wins. A child already inside the edges does not move.
+- **Limit.** The move never takes the child's margin box past its parent's content box, nor against the side its flow position lies on. For a parent that is itself the scroll box, that box is the whole scrolled content: its extent, moved by the offset, less its padding. So a section header leaves with its section, and a direct child of a scroll box holds for the whole scroll.
+- **Unchanged.** Intrinsic sizes, siblings, the scroll extent and Grid cells use the flow position. Paint, hit testing, clips and semantic bounds use the moved box, so they agree while scrolling. Sticky changes no paint order: raise a box over the content passing under it with [`z_index`](#implemented-stacking-order). Transforms apply after the move. Focus reveal does not yet treat a sticky box as covering the edge, so a revealed control can lie under it.
+- **Validation.** Offsets use the [absolute](#implemented-absolute-positioning) rules; an unknown position reports `unknown_value` at `/position`.
+
+The [sticky checks](../../tests/layout/sticky_tests.cpp) cover section headers that hold and hand over, offsets, margins, direct scroll children, bottom and horizontal edges, top precedence, unscrolled viewports, nested scroll ancestors, CPU pixels and hits, and rejection. The [Inspector's](../guides/inspector-hierarchy.md#property-sections) section tabs hold at its top edge while the property card scrolls.
+
 ## Implemented stacking order
 
 `z_index` (`int32_t`, default 0) orders a box among its displayed siblings for paint and pointer input. It applies to flow and [absolute](#implemented-absolute-positioning) children of Flex, Stack and Grid parents alike and changes no geometry.
@@ -204,7 +216,7 @@ A resolved `BoxTransform` has logical translation and positive X/Y scale about t
 | 3 | Flex-like | Distribute available space with explicit alignment rules |
 | 4 | Scrolling/clipping | Separate viewport from content extent and scroll offset |
 | 5 | Wrapping | Implemented width-constrained text and Flex row, column and reverse wrapping with line packing under the contracts above |
-| 6 | Absolute/anchored positioning | Implemented parent padding-box absolute placement, sibling `z_index` stacking and anchored popups under the contracts above; positioned-ancestor containing boxes remain deferred |
+| 6 | Absolute/anchored positioning | Implemented parent padding-box absolute placement, sticky boxes, sibling `z_index` stacking and anchored popups under the contracts above; positioned-ancestor containing boxes remain deferred |
 | 7 | Richer intrinsic sizing | Content-driven sizing with explicit constraints |
 | 8 | Grid | Implemented explicit tracks, row/column spans, explicit cells, implicit rows and columns, width-filling columns and sparse or dense row-major auto-placement under the Grid contract above |
 | 9 | [Virtualization](../proposals/virtualization.md#proposed-virtualization-foundation) | Realized keyed items, estimated extents, stable scrolling |
