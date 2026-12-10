@@ -72,6 +72,18 @@ The [align_self checks](../../tests/layout/align_self_tests.cpp) cover row and c
 
 The [percentage checks](../../tests/layout/percent_tests.cpp) cover definite Flex, root, Grid, Stack and absolute references, limits, shrinking, overflow, measurement at a resolved width, indefinite parents and rejection. A [ProgressBar](../guides/progress-bar.md) divides its track into percentage shares, as in the [Inspector's](../guides/inspector-hierarchy.md#check-items) item check.
 
+## Implemented intrinsic sizing
+
+`Dimension::min_content()`, `max_content()` and `fit_content()` size a border box's width from its content. On a height all three are automatic: the content height at the box's width.
+
+- **Max-content width.** The width the box takes unwrapped: its natural content width plus border and padding, as an automatic width that does not stretch would take.
+- **Min-content width.** The narrowest width its content wraps to without overflow. A Text's is its widest line when the shaper wraps it at zero width, so with [emergency breaks](text.md) it can be one cluster wide. A Flex row adds its children's contributions and gaps; a wrapping row, a column and a Stack take the widest contribution. A Grid sizes each column, at one [fill column](#implemented-fill-columns), to its single-track children's contributions within the track's minimum and maximum, a points column keeping its size, then grows the non-points columns a span crosses in equal shares of its excess, and adds the gaps. A child's contribution is its own width clamped to its limits plus margins: a fixed width, its max-content width for `max_content`, and its min-content width otherwise, including automatic, percentage, `min_content` and `fit_content` children. Absolute and non-displayed children contribute nothing.
+- **Fixed intrinsic widths.** `min_content` and `max_content` widths are measured before the pass places anything, with the box's own width automatic and percentages indefinite, and then behave exactly as a fixed width: the box's limits clamp them, they do not stretch, grow and shrink start from them, and text and descendants are measured at them.
+- **Fit content.** `fit_content` is an automatic width that never leaves the range from the min-content to the max-content width. Wherever the box would stretch, fill between offsets, flex or take its natural width, the result is kept in that range, and then the box's own `min_width`/`max_width` limits apply: so a fit-content box stretches only up to its content, a shrinking one stops at its min-content width, and a narrow container wraps it.
+- **Validation.** An unknown kind reports `unknown_value` at `/styles/<index>/width/kind`; the kinds carry no value.
+
+The [intrinsic checks](../../tests/layout/intrinsic_tests.cpp) cover Text widths, limits, heights, rows, wrapping rows, columns, Grids with fixed and spanning children, margins, fixed and max-content children, flexing and Stack stretch, and rejection; the [view source checks](../../tests/ui/view_source_tests.cpp) cover `.kumihimo` parity. The [Inspector's](../guides/inspector-hierarchy.md#item-path) Selected button is `fit_content`, as wide as its label rather than the card.
+
 ## Implemented aspect ratio
 
 `aspect_ratio` (`float`, default 0) is a border box's width divided by its height; 0 keeps the axes independent. A positive ratio settles the box's size in this order:
@@ -228,7 +240,7 @@ A resolved `BoxTransform` has logical translation and positive X/Y scale about t
 | 4 | Scrolling/clipping | Separate viewport from content extent and scroll offset |
 | 5 | Wrapping | Implemented width-constrained text and Flex row, column and reverse wrapping with line packing under the contracts above |
 | 6 | Absolute/anchored positioning | Implemented parent and positioned-ancestor padding-box absolute placement, sticky boxes, sibling `z_index` stacking and anchored popups under the contracts above |
-| 7 | Richer intrinsic sizing | Content-driven sizing with explicit constraints |
+| 7 | Richer intrinsic sizing | Implemented min-content, max-content and fit-content widths under the contract above |
 | 8 | Grid | Implemented explicit tracks, row/column spans, explicit cells, implicit rows and columns, width-filling columns and sparse or dense row-major auto-placement under the Grid contract above |
 | 9 | [Virtualization](../proposals/virtualization.md#proposed-virtualization-foundation) | Realized keyed items, estimated extents, stable scrolling |
 

@@ -163,7 +163,7 @@ The window-free smoke checks the role and name, the launch items, the bar across
 
 ## Item path
 
-A [Breadcrumb](breadcrumb.md) with stable ID `path`, named Item path, is the first line of the property card, above the Selected button. It shows the path from Scene to the shown item, the one the Inspector edits, by the items' current display names:
+A [Breadcrumb](breadcrumb.md) with stable ID `path`, named Item path, is the first line of the property card, above the Selected button. It shows the path from Scene to the shown item, the one the Inspector edits, by the items' current display names: The Selected button below it has a [`fit_content`](../architecture/layout.md#implemented-intrinsic-sizing) width: it is as wide as its label instead of the card, and wraps only in a pane narrower than that; the `breadcrumb` smoke checks that it starts at the card's edge and takes less than half its width.
 
 | Shown item | Steps |
 | --- | --- |

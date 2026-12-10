@@ -21,11 +21,16 @@ namespace kumihimo {
 
 struct Dimension {
     // percent: a share of the parent's content box on the same axis when that size is definite; automatic otherwise.
-    enum class Kind : std::uint8_t { automatic, points, percent };
+    // min_content and max_content: a width as narrow as the content wraps to without overflow, or as wide as it is
+    // unwrapped. fit_content: an automatic width kept between those two. On a height all three are automatic.
+    enum class Kind : std::uint8_t { automatic, points, percent, min_content, max_content, fit_content };
     Kind kind = Kind::automatic;
     float value = 0; // Logical units for points, hundredths of the parent's size for percent; ignored otherwise.
     static constexpr Dimension points(float value) noexcept { return {Kind::points, value}; }
     static constexpr Dimension percent(float value) noexcept { return {Kind::percent, value}; }
+    static constexpr Dimension min_content() noexcept { return {Kind::min_content}; }
+    static constexpr Dimension max_content() noexcept { return {Kind::max_content}; }
+    static constexpr Dimension fit_content() noexcept { return {Kind::fit_content}; }
     bool operator==(const Dimension&) const = default;
 };
 

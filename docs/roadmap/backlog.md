@@ -86,7 +86,6 @@ Extend the existing Flex, Grid, Stack, absolute, anchored and scrolling [layout]
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| Intrinsic sizing | Min-content, max-content and fit-content measurement under the existing min/max limits | Wrapped text and nested Flex/Grid contents size consistently with full-tree measurement |
 
 ### Adaptive composition and positioning
 

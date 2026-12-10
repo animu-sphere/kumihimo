@@ -1626,10 +1626,12 @@ ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDr
         ui::Breadcrumb("Item path", item_path(state),
                        {.node = {.id = "path"},
                         .item = {.style = {.border = Edges{1, 1, 1, 1}, .border_color = Color{0, 0, 0, 0}}}}),
-        // Names the shown item and how many others are selected; activating it keeps the selection.
+        // Names the shown item and how many others are selected; activating it keeps the selection. It is as wide
+        // as its label, wrapping no narrower than its min-content width in a narrow pane, instead of stretching across the card.
         ui::Button("Selected: " + item.id +
                        (state.selection.keys.size() > 1 ? " +" + std::to_string(state.selection.keys.size() - 1) : ""),
-                   "selection.show", {.node = control("selected")})};
+                   "selection.show",
+                   {.node = {.id = "selected", .classes = {"control"}, .style = {.width = Dimension::fit_content()}}})};
     if (!show_items) card.push_back(std::move(section_tabs));
     // Straddles the card's top edge without moving the card's flow content; painted last, above it.
     if (modified(item))
@@ -4226,6 +4228,8 @@ void breadcrumb_smoke() {
                 crumbs.origin.y + crumbs.size.height + 12 == selected.origin.y &&
                 app.view.box("path-cube").border_box.size.height == app.view.box("path-scene").border_box.size.height,
             "The path spans the top of the card above the Selected button, its steps one height");
+    require(selected.origin.x == card.origin.x && selected.size.width < card.size.width / 2,
+            "The fit-content Selected button must be as wide as its label, not the card");
 
     // Tab reaches the Scene step after the Inspector's panel tab and before the Selected button.
     app.focus_id("dock-stack-right-tab-inspector");

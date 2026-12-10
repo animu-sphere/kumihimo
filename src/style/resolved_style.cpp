@@ -31,8 +31,9 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
     check.range(style.backdrop_blur, path + "/backdrop_blur", 0, max_backdrop_blur_radius, "a radius in [0, 64]");
 
     auto dimension = [&](const Dimension& value, const Path& location) {
-        check.enumeration(value.kind, Dimension::Kind::percent, location + "/kind");
-        if (value.kind != Dimension::Kind::automatic) check.non_negative(value.value, location + "/value");
+        check.enumeration(value.kind, Dimension::Kind::fit_content, location + "/kind");
+        if (value.kind == Dimension::Kind::points || value.kind == Dimension::Kind::percent)
+            check.non_negative(value.value, location + "/value");
     };
     // Maximums may be +infinity (unconstrained); a fixed size is later clamped into [min, max].
     auto constraint = [&](float minimum, float maximum, const Path& min_path, const Path& max_path,

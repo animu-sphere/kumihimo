@@ -180,7 +180,7 @@ void grid_stack_and_absolute() {
 void rejection() {
     auto f = row();
     f.styles[2].width = percent(-5);
-    f.styles[3].height = Dimension{static_cast<Dimension::Kind>(3), 1};
+    f.styles[3].height = Dimension{static_cast<Dimension::Kind>(6), 1};
     const auto rejected = f.compute({400, 400});
     check(!rejected && has(rejected.diagnostics, "out_of_range", "/styles/2/width/value") &&
               has(rejected.diagnostics, "unknown_value", "/styles/3/height/kind"),
