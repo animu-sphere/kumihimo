@@ -25,6 +25,7 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
     check.enumeration(style.grid_vertical, Align::stretch, path + "/grid_vertical");
     check.enumeration(style.overflow, Overflow::scroll, path + "/overflow");
     check.enumeration(style.position, Position::sticky, path + "/position");
+    check.enumeration(style.containing, Containing::positioned, path + "/containing");
     check.enumeration(style.visibility, Visibility::hidden, path + "/visibility");
     check.enumeration(style.composition, Composition::layer, path + "/composition");
     check.range(style.backdrop_blur, path + "/backdrop_blur", 0, max_backdrop_blur_radius, "a radius in [0, 64]");

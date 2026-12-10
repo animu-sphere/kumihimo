@@ -673,20 +673,35 @@ private:
             measure(index, *tree_.get(handle(index)), content.size.width);
         const auto& flow = displayed_children(index);
         refer(placed_children(index), content.size);
-        for (const auto child : placed_children(index))
-            if (absolute(child)) reference_[child] = result_.boxes[at].padding_box().size;
+        // Each absolute child's box per axis: its containing box where it declares an offset, else this padding box.
+        const auto padding = result_.boxes[at].padding_box();
+        std::vector<std::pair<Rect, Rect>> containers;
+        for (const auto child : placed_children(index)) {
+            if (!absolute(child)) continue;
+            const auto container = containing_box(child, at);
+            const auto& child_style = styles_[child];
+            Rect horizontal = child_style.left || child_style.right ? container : padding;
+            Rect vertical = child_style.top || child_style.bottom ? container : padding;
+            reference_[child] = {horizontal.size.width, vertical.size.height};
+            containers.emplace_back(horizontal, vertical);
+        }
         const auto flow_boxes = flow.empty()                      ? std::vector<Rect>{}
                                 : style.display == Display::grid  ? grid_boxes(style, flow, content)
                                 : style.display == Display::stack ? stack_boxes(index, flow, content)
                                                                   : flex_boxes(index, flow, content);
         // Absolute children keep their tree position among the flow children they do not affect.
-        const auto padding = result_.boxes[at].padding_box();
         const auto& children = placed_children(index);
         std::vector<Rect> boxes;
         boxes.reserve(children.size());
-        std::size_t next = 0;
-        for (const auto child : children)
-            boxes.push_back(absolute(child) ? absolute_box(child, padding) : flow_boxes[next++]);
+        std::size_t next = 0, positioned = 0;
+        for (const auto child : children) {
+            if (!absolute(child)) {
+                boxes.push_back(flow_boxes[next++]);
+                continue;
+            }
+            const auto& [horizontal, vertical] = containers[positioned++];
+            boxes.push_back(absolute_box(child, horizontal, vertical));
+        }
         if (style.overflow == Overflow::scroll) scroll(at, children, boxes);
         for (std::size_t i = 0; i < children.size(); ++i) {
             if (styles_[children[i]].position == Position::sticky) stick(children[i], at, boxes[i]);
@@ -918,13 +933,39 @@ private:
         return boxes;
     }
 
-    // Places an absolute child against its parent's padding box. An automatic axis with both offsets fills the
-    // space between them; otherwise width is the natural width bounded by the remaining space, and height is
-    // measured at that width. A leading offset wins over a trailing one; neither starts at the leading edge.
-    Rect absolute_box(std::uint32_t child, const Rect& container) {
+    // The padding box an absolute child's declared offsets refer to: its parent's, or for a positioned child that of
+    // the nearest ancestor that is positioned, clips, scrolls, transforms or is a root layer, or of the root. An
+    // ancestor other than the parent that scrolls gives its padding box moved back by its offset, so the child
+    // scrolls with the content.
+    Rect containing_box(std::uint32_t child, std::uint32_t parent) const {
+        auto at = parent;
+        if (styles_[child].containing == Containing::positioned)
+            for (;;) {
+                const auto& box = result_.boxes[at];
+                const auto& style = styles_[box.node.index];
+                if (style.positioned || style.overflow != Overflow::visible || style.transform != BoxTransform{} ||
+                    box.parent == no_layout_parent || detail::root_layer(*tree_.get(box.node)))
+                    break;
+                at = box.parent;
+            }
+        const auto& box = result_.boxes[at];
+        auto rect = box.padding_box();
+        if (at != parent && box.scroll) {
+            rect.origin.x -= box.scroll->offset.x;
+            rect.origin.y -= box.scroll->offset.y;
+        }
+        return rect;
+    }
+
+    // Places an absolute child against one box per axis: its containing box on an axis with an offset, else its
+    // parent's padding box. An automatic axis with both offsets fills the space between them; otherwise width is
+    // the natural width bounded by the remaining space, and height is measured at that width. A leading offset
+    // wins over a trailing one; neither starts at the parent's leading edge.
+    Rect absolute_box(std::uint32_t child, const Rect& across, const Rect& down) {
         const auto& style = styles_[child];
         Rect box;
         for (bool horizontal : {true, false}) {
+            const auto& container = horizontal ? across : down;
             const auto& start = horizontal ? style.left : style.top;
             const auto& end = horizontal ? style.right : style.bottom;
             const auto bounds = limits(style, horizontal);
