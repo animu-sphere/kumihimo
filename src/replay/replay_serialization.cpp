@@ -101,7 +101,7 @@ constexpr std::array<std::string_view, 5> align_names{"start", "center", "end", 
 constexpr std::array<std::string_view, 4> cell_align_names{"start", "center", "end", "stretch"};
 constexpr std::array<std::string_view, 6> align_self_names{"auto", "start", "center", "end", "stretch", "baseline"};
 constexpr std::array<std::string_view, 3> overflow_names{"visible", "clip", "scroll"};
-constexpr std::array<std::string_view, 2> position_names{"flow", "absolute"};
+constexpr std::array<std::string_view, 3> position_names{"flow", "absolute", "sticky"};
 constexpr std::array<std::string_view, 2> composition_names{"direct", "layer"};
 constexpr std::array<std::string_view, 4> inset_names{"left", "top", "right", "bottom"};
 constexpr std::array<std::string_view, 5> easing_names{"linear", "ease", "ease_in", "ease_out", "ease_in_out"};

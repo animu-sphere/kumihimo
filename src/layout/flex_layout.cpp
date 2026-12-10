@@ -51,6 +51,7 @@ public:
     }
 
     Result<LayoutResult> run(Size viewport) {
+        viewport_ = viewport;
         const auto& style = styles_[0];
         if (style.display == Display::none) return {std::move(result_), {}};
         Rect box{{style.margin.left, style.margin.top}, {}};
@@ -687,7 +688,49 @@ private:
         for (const auto child : children)
             boxes.push_back(absolute(child) ? absolute_box(child, padding) : flow_boxes[next++]);
         if (style.overflow == Overflow::scroll) scroll(at, children, boxes);
-        for (std::size_t i = 0; i < children.size(); ++i) place(children[i], at, boxes[i]);
+        for (std::size_t i = 0; i < children.size(); ++i) {
+            if (styles_[children[i]].position == Position::sticky) stick(children[i], at, boxes[i]);
+            place(children[i], at, boxes[i]);
+        }
+    }
+
+    // Moves a sticky child's border box, already placed in flow and scrolled, to keep each declared offset from the
+    // matching padding-box edge of the nearest scroll ancestor (the viewport without one). A leading offset wins
+    // over a trailing one. The move never takes the child's margin box past its parent's content box, which for a
+    // scroll parent is its whole scrolled content, nor moves the child against its flow position's side.
+    void stick(std::uint32_t child, std::uint32_t parent, Rect& box) const {
+        const auto& style = styles_[child];
+        const auto& holder = result_.boxes[parent];
+        Rect containing = holder.content_box();
+        if (holder.scroll) {
+            const auto& padding = styles_[holder.node.index].padding;
+            containing = inset({{holder.padding_box().origin.x - holder.scroll->offset.x,
+                                 holder.padding_box().origin.y - holder.scroll->offset.y},
+                                holder.scroll->extent},
+                               padding);
+        }
+        Rect port{{}, viewport_};
+        for (auto at = parent; at != no_layout_parent; at = result_.boxes[at].parent)
+            if (result_.boxes[at].scroll) {
+                port = result_.boxes[at].padding_box();
+                break;
+            }
+        for (bool horizontal : {true, false}) {
+            const auto& lead = horizontal ? style.left : style.top;
+            const auto& trail = horizontal ? style.right : style.bottom;
+            const float start = along(box.origin, horizontal);
+            const float end = start + along(box.size, horizontal);
+            const float port_start = along(port.origin, horizontal);
+            float shift = 0;
+            if (trail) shift = std::min(0.f, port_start + along(port.size, horizontal) - *trail - end);
+            if (lead && start + shift < port_start + *lead) shift = port_start + *lead - start;
+            const float room_start = along(containing.origin, horizontal) + leading(style.margin, horizontal);
+            const float room_end = along(containing.origin, horizontal) + along(containing.size, horizontal) -
+                                   trailing(style.margin, horizontal);
+            if (shift > 0) shift = std::min(shift, std::max(0.f, room_end - end));
+            if (shift < 0) shift = std::max(shift, std::min(0.f, room_start - start));
+            along(box.origin, horizontal) += shift;
+        }
     }
 
     // Reports a box laid out off its aspect ratio, beyond float rounding.
@@ -1006,6 +1049,7 @@ private:
     std::vector<std::vector<std::pair<std::optional<float>, TextMetrics>>> measured_;
     std::vector<std::vector<std::uint32_t>> placed_, displayed_;
     std::vector<Diagnostic> errors_;
+    Size viewport_;
     // Successful-pass warnings: boxes whose aspect ratio other rules overrode.
     std::vector<Diagnostic> warnings_;
     LayoutResult result_;

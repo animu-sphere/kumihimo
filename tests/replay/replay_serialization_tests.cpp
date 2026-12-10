@@ -306,6 +306,12 @@ void span_and_absolute_styles_round_trip() {
           "Offsets must be numbers; automatic offsets are encoded by omission");
     source.version = kumihimo::replay_host_version;
     check(load(save(source)) == source, "Spans and absolute placement must round-trip under host-state replay v2");
+    auto held = source;
+    held.styles[2].position = kumihimo::Position::sticky;
+    held.styles[2].top = 0.f;
+    const auto sticky = save(held);
+    check(sticky.find("\"position\":\"sticky\"") != std::string::npos && load(sticky) == held,
+          "Sticky position must encode by name and round-trip");
     const auto legacy = save(recording());
     check(legacy.find("_span") == std::string::npos && legacy.find("position") == std::string::npos &&
               load(legacy) == recording(),

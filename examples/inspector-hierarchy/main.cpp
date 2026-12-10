@@ -1306,6 +1306,14 @@ StyleSheet appearance(const State& state, const std::optional<ui::CollectionDrag
     section_tab("items");
     sheet.rules.push_back(
         {StyleSelector::of_id("sections-tab-" + state.section), {.color = Color{.12f, .26f, .6f, 1}}});
+    // While the property card scrolls, the section tabs hold at the Inspector's top edge until the sections leave,
+    // on an opaque strip raised above the properties passing under it.
+    sheet.rules.push_back({StyleSelector::of_id("sections-list"),
+                           {.background = Color{.95f, .97f, 1, 1},
+                            .corner_radius = 6.f,
+                            .position = Position::sticky,
+                            .top = std::optional<float>{0.f},
+                            .z_index = std::int32_t{1}}});
     if (state.section == "items") {
         sheet.rules.push_back({StyleSelector::of_id("name-label"), {.display = Display::none}});
         for (const auto* id : {"sections", "sections-panel"})
@@ -8232,8 +8240,16 @@ void workflow_smoke() {
     app.focus_id("amount");
     input(Scroll{app.view.center("inspector"), {0, -1000}}, CommandSource::pointer);
     require(app.view.box("inspector").scroll->offset.y == 0, "Inspector must scroll back to the top");
+    // The section tabs start in flow below the item path; scrolled past them, they hold at the Inspector's top.
+    const auto tabs_below =
+        app.view.box("sections-list").border_box.origin.y - app.view.box("inspector").border_box.origin.y;
     input(Scroll{app.view.center("inspector"), {0, 80}}, CommandSource::pointer);
     require(app.view.box("inspector").scroll->offset.y > 0, "Inspector wheel input must change the accepted offset");
+    input(Scroll{app.view.center("inspector"), {0, tabs_below}}, CommandSource::pointer);
+    require(app.view.box("inspector").scroll->offset.y > tabs_below &&
+                app.view.box("sections-list").border_box.origin.y == app.view.box("inspector").border_box.origin.y,
+            "Scrolled past them, the section tabs must hold at the Inspector's top edge");
+    (void)app.view.reachable("sections-tab-general");
     input(Scroll{app.view.center("hierarchy"), {0, 1000}}, CommandSource::pointer);
     require(app.view.box("hierarchy").scroll->offset.y > 0 && app.state.selected == "cube",
             "Hierarchy scrolling must retain the selected item");
