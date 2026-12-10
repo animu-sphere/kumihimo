@@ -82,11 +82,6 @@ Promote a slice only with a concrete consumer, a baseline, reference-equivalence
 
 Extend the existing Flex, Grid, Stack, absolute, anchored and scrolling [layout](../architecture/layout.md) so that C++ and `.kumihimo` describe the same layouts through one resolved-style model, chosen by concrete consumers rather than CSS compatibility. Keep full-tree layout as the reference, layout independent of backends and windows, and identical logical geometry for identical normalized input. The tables list remaining candidates, not a release gate or fixed order.
 
-### Sizing and alignment
-
-| Candidate | Remaining scope | Done when |
-| --- | --- | --- |
-
 ### Adaptive composition and positioning
 
 | Candidate | Remaining scope | Done when |
@@ -103,7 +98,6 @@ Extend the existing Flex, Grid, Stack, absolute, anchored and scrolling [layout]
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
 | Automatic layout transitions | Keyed before/after layout rectangles animated as presentation transforms, beyond [property transitions](../architecture/styling.md#implemented-property-transitions), which snap automatic sizes; interruption, retargeting and reduced motion | Hit testing, clips, Portals and semantics agree with the presented rectangles during the transition |
-| Layout inspection | Requested, available, intrinsic and resolved sizes, placement basis, applied constraints and measure counts, opt-in and recorded in [inspection](../architecture/inspection.md) and snapshot bundles | A tool explains why a box has its size from one generation's records |
 | Layout diagnostics | Overflow, cyclic dependencies, invalid and unsatisfiable constraints on the [unified diagnostic record](#api-facade-follow-ups) | Each case reports a stable code, node and constraint, with a source location when one exists |
 
 Docking follow-ups and virtual collections are [widget candidates](#collections-and-workspaces); measurement caches and incremental layout are [performance candidates](#layout-text-and-large-collections); direction-aware layout belongs to [localization](#later--localization-and-international-layout). Contracts: [layout](../architecture/layout.md), [input](../architecture/input.md).

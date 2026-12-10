@@ -55,6 +55,17 @@ kumihimo_add_command_check(inspector_hierarchy_export_equivalence smoke inspecto
     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/compare-directories.cmake)
 set_tests_properties(inspector_hierarchy_export_equivalence
     PROPERTIES FIXTURES_REQUIRED inspector_hierarchy_edit_name_exports)
+# A snapshot with layout explanations says why the fit-content Selected chip has its width.
+set(inspector_explained ${CMAKE_CURRENT_BINARY_DIR}/inspector-explained/initial)
+kumihimo_add_check(inspector_hierarchy_snapshot_explained kumihimo_inspector_hierarchy smoke inspector
+    --snapshot initial ${inspector_explained} --explain-layout)
+set_tests_properties(inspector_hierarchy_snapshot_explained PROPERTIES FIXTURES_SETUP inspector_hierarchy_explained)
+if(TARGET kumihimo_snapshot_cli)
+    kumihimo_add_check(inspector_hierarchy_explain kumihimo_snapshot_cli smoke inspector explain
+        ${inspector_explained} selected)
+    set_tests_properties(inspector_hierarchy_explain PROPERTIES FIXTURES_REQUIRED inspector_hierarchy_explained
+        PASS_REGULAR_EXPRESSION "width 120: fit-content: the available 670 kept between 29 and 120")
+endif()
 # An agent's palette command after a scenario writes the resulting screen as a bundle.
 kumihimo_add_check(inspector_hierarchy_invoke kumihimo_inspector_hierarchy smoke inspector
     --invoke edit-name edit.undo ${CMAKE_CURRENT_BINARY_DIR}/inspector-invoke/edit-name-undo)

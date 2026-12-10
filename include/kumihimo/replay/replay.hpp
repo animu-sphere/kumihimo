@@ -151,6 +151,8 @@ struct ReplayBox {
     bool visible = true;
     std::optional<Rect> clip;
     std::optional<ScrollGeometry> scroll;
+    // Why the box has its allocation size; present exactly when the run was asked to explain layout.
+    std::optional<LayoutExplanation> explanation;
     bool operator==(const ReplayBox&) const = default;
 };
 // Full-tree layout and paint plus the owned host conditions of one update generation: initial,
@@ -197,7 +199,10 @@ struct ReplayOutput {
 // host-injected shaper. Failures are located under the
 // recording ("" for the initial snapshot, /steps/<index> for a step) and return no partial output; semantic
 // warnings are located the same way and returned with the output. Renderer-free.
-Result<ReplayOutput> play_replay(const ReplayRecording&, TextShaper&);
+struct ReplayOptions {
+    bool explain_layout = false; // Record each box's LayoutExplanation; geometry is unchanged.
+};
+Result<ReplayOutput> play_replay(const ReplayRecording&, TextShaper&, ReplayOptions = {});
 
 namespace detail {
 class ReplayPlayer;

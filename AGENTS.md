@@ -23,6 +23,7 @@ Build Release and observe a change without a window through the Inspector's name
 
 - `kumihimo_inspector_hierarchy --snapshot <scenario> <directory>` writes a snapshot bundle. Read `g<n>/tree.txt` first, then `g<n>/frame.png`.
 - `--capabilities <scenario> <file>` writes the commands and controls an agent can use; `--semantic-diff <scenario> <file>` writes what the scenario changed in meaning.
+- `--snapshot <scenario> <directory> --explain-layout` also records why each box has its size; `kumihimo_snapshot explain <directory> <id>` prints it.
 - `kumihimo_snapshot diff <before> <after>` compares bundles written before and after a change; `semantic-diff` compares two `g<n>/semantics.json` files; `capture` bundles a placeholder-text Replay JSON recording.
 
 Write bundles outside the repository or under `build/`. Scenarios and examples are in `docs/guides/inspector-hierarchy.md#snapshot-bundles`, `#capability-manifest` and `#semantic-diff`; options and exit statuses are in each tool's `--help`.

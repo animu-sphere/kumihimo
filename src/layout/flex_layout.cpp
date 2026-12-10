@@ -46,7 +46,7 @@ public:
     explicit Engine(const LayoutInput& input)
         : tree_(*input.tree), styles_(input.styles), offsets_(input.scroll_offsets), text_(*input.text),
           basis_(tree_.size()), reference_(tree_.size(), indefinite), measured_(tree_.size()), placed_(tree_.size()),
-          displayed_(tree_.size()), intrinsic_(tree_.size()) {
+          displayed_(tree_.size()), intrinsic_(tree_.size()), explain_(input.explain), measures_(tree_.size()) {
         list_children();
     }
 
@@ -86,6 +86,7 @@ public:
                                    {}});
             }
         }
+        if (explain_) explain();
         if (!errors_.empty()) return {std::nullopt, std::move(errors_)};
         return {std::move(result_), std::move(warnings_)};
     }
@@ -717,6 +718,7 @@ private:
             if (at == width) return metrics;
         const auto found = node.properties.find(property_names::text);
         const auto* text = found == node.properties.end() ? nullptr : std::get_if<std::string>(&found->second);
+        ++measures_[index];
         auto measured = text_.measure(text ? *text : std::string(), styles_[index].text, {width});
         if (measured) {
             kept.emplace_back(width, *measured.value);
@@ -758,6 +760,7 @@ private:
         }
         result_.boxes.push_back({handle(index), parent, border_box, style.border, style.padding,
                                  style.visibility == Visibility::visible, std::move(clip), std::nullopt, transform});
+        if (explain_) offered_.push_back(reference_[index]);
         check_ratio(index, border_box.size);
         if (style.overflow == Overflow::scroll) result_.boxes[at].scroll = ScrollGeometry{};
         const auto content = result_.boxes[at].content_box();
@@ -1053,6 +1056,82 @@ private:
     // parent's padding box. An automatic axis with both offsets fills the space between them; otherwise width is
     // the natural width bounded by the remaining space, and height is measured at that width. A leading offset
     // wins over a trailing one; neither starts at the parent's leading edge.
+    // Why each placed box has its size, from its declarations and the box the pass gave it. It runs after the
+    // pass, so its own measurements are not counted and the bases it takes do not affect placement.
+    void explain() {
+        const auto counts = measures_;
+        const auto boundary = intersect({{}, viewport_}, result_.boxes.front().content_box()).size;
+        const auto same = [](float a, float b) {
+            return a == b || std::fabs(a - b) <= 1e-3f * std::max({1.f, std::fabs(a), std::fabs(b)});
+        };
+        result_.explanations.reserve(result_.boxes.size());
+        for (std::size_t at = 0; at < result_.boxes.size(); ++at) {
+            const auto& box = result_.boxes[at];
+            const auto index = box.node.index;
+            const auto& style = styles_[index];
+            const bool root = box.parent == no_layout_parent;
+            const bool layer = !root && detail::root_layer(*tree_.get(handle(index)));
+            // The reference the box was placed with; taking its ancestors' bases re-referred it.
+            reference_[index] = layer ? boundary : offered_[at];
+            const auto& parent = styles_[root ? index : result_.boxes[box.parent].node.index];
+            LayoutExplanation explanation{.measures = counts[index]};
+            const float natural_width = basis(index).width;
+            for (bool horizontal : {true, false}) {
+                auto& axis = horizontal ? explanation.width : explanation.height;
+                const auto bounds = limits(style, horizontal);
+                const auto kind = dimension(style, horizontal).kind;
+                const auto fixed = declared(index, horizontal);
+                const bool ratio = !horizontal && follows_width(index);
+                axis.available = along(reference_[index], horizontal);
+                axis.size = along(box.border_box.size, horizontal);
+                axis.natural = horizontal ? natural_width : basis(index, box.border_box.size.width).height;
+                axis.min = bounds.min;
+                axis.max = bounds.max;
+                axis.requested = ratio ? box.border_box.size.width / style.aspect_ratio
+                                 : fixed.kind == Dimension::Kind::points ? fixed.value
+                                                                         : axis.natural;
+                const float hypothetical = bounds.clamp(axis.requested);
+                axis.limited = !same(hypothetical, axis.requested);
+                auto source = SizeSource::content;
+                if (ratio) {
+                    source = SizeSource::aspect_ratio;
+                } else if (fixed.kind == Dimension::Kind::points) {
+                    switch (kind) {
+                        case Dimension::Kind::points:
+                            source = SizeSource::fixed;
+                            break;
+                        case Dimension::Kind::percent:
+                            source = SizeSource::percent;
+                            break;
+                        case Dimension::Kind::min_content:
+                            source = SizeSource::min_content;
+                            break;
+                        case Dimension::Kind::max_content:
+                            source = SizeSource::max_content;
+                            break;
+                        default:
+                            source = SizeSource::aspect_ratio;
+                            break;
+                    }
+                } else if (horizontal && kind == Dimension::Kind::fit_content) {
+                    source = SizeSource::fit_content;
+                }
+                if (!same(axis.size, hypothetical) && source != SizeSource::fit_content) {
+                    const bool main =
+                        parent.display == Display::flex && horizontal == (parent.direction == FlexDirection::row);
+                    source = root                               ? SizeSource::viewport
+                             : layer                            ? SizeSource::layer
+                             : absolute(index)                  ? SizeSource::offsets
+                             : main && axis.size > hypothetical ? SizeSource::grown
+                             : main                             ? SizeSource::shrunk
+                                                                : SizeSource::stretched;
+                }
+                axis.source = source;
+            }
+            result_.explanations.push_back(explanation);
+        }
+    }
+
     Rect absolute_box(std::uint32_t child, const Rect& across, const Rect& down) {
         const auto& style = styles_[child];
         Rect box;
@@ -1183,6 +1262,10 @@ private:
     std::vector<std::vector<std::uint32_t>> placed_, displayed_;
     // Per box whose width asks for them, its min-content and max-content border-box widths.
     std::vector<std::optional<std::pair<float, float>>> intrinsic_;
+    bool explain_ = false;
+    // Per node, text shaper measurements; per box when explaining, the reference it was placed with.
+    std::vector<std::uint32_t> measures_;
+    std::vector<Size> offered_;
     std::vector<Diagnostic> errors_;
     Size viewport_;
     // Successful-pass warnings: boxes whose aspect ratio other rules overrode.

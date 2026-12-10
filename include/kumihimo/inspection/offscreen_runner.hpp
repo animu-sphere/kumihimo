@@ -21,6 +21,7 @@ struct OffscreenInput {
     TextShaper* text = nullptr;            // The service the recording's environment declares.
     std::optional<CaptureBackend> capture; // Declared completed-frame backend configuration.
     FrameCapture* frames = nullptr;        // Required exactly when capture is declared.
+    bool explain_layout = false;           // Record each box's LayoutExplanation, as ReplayOptions does.
 };
 
 // Run conditions a comparison must match before judging differences.

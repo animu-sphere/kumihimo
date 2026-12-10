@@ -41,7 +41,7 @@ Result<OffscreenRun> run_offscreen(const OffscreenInput& input) {
     auto errors = validate(input);
     if (!errors.empty()) return {std::nullopt, std::move(errors)};
     const auto& recording = *input.recording;
-    auto played = play_replay(recording, *input.text);
+    auto played = play_replay(recording, *input.text, {.explain_layout = input.explain_layout});
     std::vector<Diagnostic> warnings;
     relocate(played.value ? warnings : errors, std::move(played.diagnostics), "/recording");
     if (!played) return {std::nullopt, std::move(errors)};

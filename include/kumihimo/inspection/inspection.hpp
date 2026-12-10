@@ -33,6 +33,8 @@ struct GeometryObservation {
     bool visible = true;
     std::optional<Rect> clip;             // Recorded ancestor clip; absent when unclipped.
     std::optional<ScrollGeometry> scroll; // Present for scroll boxes.
+    // Why the box has its size; present when the layout was computed with LayoutInput::explain.
+    std::optional<LayoutExplanation> explanation;
     bool operator==(const GeometryObservation&) const = default;
 };
 

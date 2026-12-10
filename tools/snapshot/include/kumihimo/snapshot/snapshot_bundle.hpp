@@ -3,6 +3,7 @@
 // Development tooling above kumihimo::core: snapshot bundle v1 members and a PNG encoder for completed frames.
 // Not part of the core API; hosts and the kumihimo_snapshot CLI link it explicitly.
 #include <kumihimo/inspection/offscreen_runner.hpp>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -16,6 +17,10 @@ namespace kumihimo {
 // Snapshot bundle versioning is independent of UI document, replay, and semantic versions.
 inline constexpr std::uint32_t snapshot_bundle_version = 1;
 inline constexpr std::size_t max_snapshot_generations = 256;
+// layout.json spellings of SizeSource, in enumerator order.
+inline constexpr std::array<std::string_view, 13> layout_size_sources{
+    "fixed",    "percent",   "min_content", "max_content", "fit_content", "aspect_ratio", "content",
+    "viewport", "stretched", "grown",       "shrunk",      "offsets",     "layer"};
 
 // Host-declared bundle conditions. Identities are fixture names (1-256 UTF-8 bytes without ASCII controls).
 struct SnapshotOptions {
@@ -110,5 +115,13 @@ struct LoadedSnapshotBundle {
 Result<LoadedSnapshotBundle> load_snapshot_bundle(const SnapshotBundle&);
 // read_snapshot_bundle followed by load_snapshot_bundle, with the diagnostics of both.
 Result<LoadedSnapshotBundle> verify_snapshot_bundle(const std::filesystem::path& directory);
+
+// Why one node of a loaded bundle has its size, from its layout.json explanation: per axis, what decided the
+// size and the available, requested, natural and limit values, then the node's text measurements. `node` is an
+// author ID or #<preorder index>; `generation` defaults to the last listed one. An unlisted generation or
+// unknown node is not_found at /generation or /node; a display-none node or a bundle captured without
+// explanations is unexplained at /node.
+Result<std::string> explain_snapshot_layout(const LoadedSnapshotBundle&, std::string_view node,
+                                            std::optional<std::uint64_t> generation = std::nullopt);
 
 } // namespace kumihimo

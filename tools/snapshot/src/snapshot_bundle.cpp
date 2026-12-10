@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <fstream>
 #include <map>
 #include <set>
@@ -156,6 +157,15 @@ struct Generation {
     std::string directory() const { return "g" + std::to_string(index); }
 };
 
+// Indefinite availability and an absent maximum are null.
+std::string axis_json(const LayoutAxis& a) {
+    const auto finite = [](float value) { return std::isfinite(value) ? number(value) : std::string("null"); };
+    return "{\"source\": " + quote(layout_size_sources[static_cast<std::size_t>(a.source)]) +
+           ", \"available\": " + finite(a.available) + ", \"requested\": " + number(a.requested) +
+           ", \"natural\": " + number(a.natural) + ", \"min\": " + number(a.min) + ", \"max\": " + finite(a.max) +
+           ", \"limited\": " + (a.limited ? "true" : "false") + ", \"size\": " + number(a.size) + "}";
+}
+
 std::string layout_json(const Generation& g) {
     std::vector<std::string> nodes;
     for (std::uint32_t i = 0; i < g.nodes.size(); ++i) {
@@ -175,6 +185,10 @@ std::string layout_json(const Generation& g) {
             if (box->scroll)
                 out += ", \"scroll\": {\"extent\": " + pair(box->scroll->extent.width, box->scroll->extent.height) +
                        ", \"offset\": " + pair(box->scroll->offset.x, box->scroll->offset.y) + "}";
+            if (const auto& e = box->explanation)
+                out += ", \"explanation\": {\"width\": " + axis_json(e->width) +
+                       ", \"height\": " + axis_json(e->height) +
+                       ", \"measures\": " + number(std::uint64_t(e->measures)) + "}";
             out += "}";
         }
         nodes.push_back(std::move(out));

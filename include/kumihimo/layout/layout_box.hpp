@@ -54,10 +54,50 @@ struct LayoutBox {
     bool operator==(const LayoutBox&) const = default;
 };
 
+// What decided one axis of a box's border-box size; see docs/architecture/layout.md#implemented-layout-explanations.
+enum class SizeSource : std::uint8_t {
+    fixed,        // A points declaration.
+    percent,      // A percentage of the available size.
+    min_content,  // A min_content width.
+    max_content,  // A max_content width.
+    fit_content,  // A fit_content width: the available size kept between min-content and max-content.
+    aspect_ratio, // The other axis carried through the aspect ratio.
+    content,      // An automatic size: the content plus border and padding.
+    viewport,     // The root filling the viewport.
+    stretched,    // The cross axis, Stack area or Grid area the parent assigned.
+    grown,        // Flex growth along the parent's main axis.
+    shrunk,       // Flex shrinking along the parent's main axis.
+    offsets,      // An absolute box between a pair of offsets.
+    layer,        // A popup, modal or drag preview fitted to the viewport boundary or its anchor.
+};
+
+// One axis of an explained box, in border-box logical units. Indefinite values are NaN and limits without a
+// maximum are infinite.
+struct LayoutAxis {
+    SizeSource source = SizeSource::content;
+    float available = 0; // Space the parent offered along the axis, which percentages resolve against.
+    float requested = 0; // The size the declaration asks for; the natural size when automatic.
+    float natural = 0;   // Content plus border and padding; a height is measured at the box's width.
+    float min = 0;       // Effective limits, including a fit_content width's intrinsic range.
+    float max = 0;
+    bool limited = false; // A limit moved the requested size.
+    float size = 0;       // Resolved border-box extent, before transforms.
+    bool operator==(const LayoutAxis&) const = default;
+};
+
+struct LayoutExplanation {
+    LayoutAxis width;
+    LayoutAxis height;
+    std::uint32_t measures = 0; // Text shaper measurements of this node during the pass, before explaining.
+    bool operator==(const LayoutExplanation&) const = default;
+};
+
 // Boxes in tree preorder. Display::none and unavailable-anchor popup subtrees are absent.
 // Owned; handles refer to the input tree.
 struct LayoutResult {
     std::vector<LayoutBox> boxes;
+    // Empty unless LayoutInput::explain; then one per box, in the same order.
+    std::vector<LayoutExplanation> explanations;
     bool operator==(const LayoutResult&) const = default;
 };
 
@@ -70,6 +110,9 @@ struct LayoutInput {
     // Empty, or one requested scroll offset per node by NodeHandle::index. Layout clamps each scroll box's
     // offset into its limits and ignores entries for other nodes.
     std::span<const Point> scroll_offsets;
+    // Records why each box has its size in LayoutResult::explanations. Explaining measures more text after
+    // the pass; it never changes the boxes.
+    bool explain = false;
 };
 
 std::vector<Diagnostic> validate(const LayoutInput&);
