@@ -59,6 +59,8 @@ Assignment assign(StyleDeclarations& d, std::string_view property, const ThemeVa
     FIELD("grid_column_span", grid_column_span)
     FIELD("grid_row_span", grid_row_span)
     FIELD("grid_auto_rows", grid_auto_rows)
+    FIELD("grid_auto_columns", grid_auto_columns)
+    FIELD("grid_auto_flow", grid_auto_flow)
     FIELD("grid_fill_columns", grid_fill_columns)
     FIELD("grid_column", grid_column)
     FIELD("grid_row", grid_row)
@@ -108,7 +110,7 @@ Assignment assign(StyleDeclarations& d, std::string_view property, const ThemeVa
 void value_check(const ThemeValue& value, const std::string& path, std::vector<Diagnostic>& errors) {
     // Float tokens permit zero and +infinity, with the destination's stricter
     // constraints checked on binding. Other types use their ordinary rules.
-    constexpr std::array<std::string_view, 31> representative{"max_width",
+    constexpr std::array<std::string_view, 32> representative{"max_width",
                                                               "background",
                                                               "width",
                                                               "padding",
@@ -138,7 +140,8 @@ void value_check(const ThemeValue& value, const std::string& path, std::vector<D
                                                               "align_self",
                                                               "grid_auto_rows",
                                                               "grid_column",
-                                                              "align_content"};
+                                                              "align_content",
+                                                              "grid_auto_flow"};
     static_assert(representative.size() == std::variant_size_v<ThemeValue>);
     StyleDeclarations d;
     const auto field = representative[value.index()];

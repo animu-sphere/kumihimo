@@ -37,6 +37,9 @@ enum class FlexDirection : std::uint8_t { column, row };
 enum class FlexWrap : std::uint8_t { no_wrap, wrap, wrap_reverse };
 // How a wrapping Flex container shares cross-axis space its lines leave: stretch adds an equal share to each line.
 enum class AlignContent : std::uint8_t { stretch, start, center, end, space_between };
+// How a Grid auto-places children without both a column and a row: sparse keeps one cursor that never returns to
+// earlier holes; dense searches each child's area from the Grid's first row, so later children backfill holes.
+enum class GridAutoFlow : std::uint8_t { sparse, dense };
 enum class Justify : std::uint8_t { start, center, end, space_between };
 // baseline: a Flex row lines up its children's first baselines; a column starts them. Only align and align_self
 // take it; Stack and Grid child placement rejects it.
@@ -118,6 +121,11 @@ struct ResolvedStyle {
     // Present: rows past grid_rows are added as children need them, each sized by this track, up to
     // max_grid_tracks rows in all, and grid_rows may be empty. Absent: children must fit the explicit rows.
     std::optional<GridTrack> grid_auto_rows;
+    // Present: columns past grid_columns are added as children's explicit columns and column spans need them, each
+    // sized by this track, up to max_grid_tracks columns in all, and grid_columns may be empty. Absent: children
+    // must fit the explicit columns.
+    std::optional<GridTrack> grid_auto_columns;
+    GridAutoFlow grid_auto_flow = GridAutoFlow::sparse;
     // Present: instead of grid_columns, this column track repeats as many times as fit the definite content width
     // (one while that width is indefinite), each repeat at least its points size or fractional minimum.
     std::optional<GridTrack> grid_fill_columns;

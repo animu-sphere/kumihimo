@@ -20,22 +20,16 @@ struct GridCell {
 
 struct GridPlacement {
     // Why the first unplaced item failed. capacity: no free area. cell: its explicit column or row (`on_row`) puts
-    // it past the explicit columns or the row limit. overlap: its explicit area covers an earlier explicit area.
+    // it past the columns or rows the Grid may have. overlap: its explicit area covers an earlier explicit area.
     enum class Failure : std::uint8_t { capacity, cell, overlap };
     std::vector<GridCell> cells;       // One per placed item, in item order.
+    std::size_t columns = 0;           // Explicit columns plus the implicit columns the items needed.
     std::size_t rows = 0;              // Explicit rows plus the implicit rows the items needed.
     std::optional<std::size_t> failed; // First item that could not be placed; later items are not placed.
     Failure failure = Failure::capacity;
     bool on_row = false;
 };
 
-// Places items in three passes, each in item order. Items with an explicit column and row take exactly that area,
-// which must not overlap another such area. Items with only a row take the earliest free columns in that row past
-// the items this pass already put there. The rest follow one row-major cursor, sparsely: an item with only a column
-// moves the cursor to that column, to the next row when that is left of the cursor, then down to the first row
-// where it fits; an automatic item takes the first free area at or after the cursor. The cursor then advances past
-// the item, and earlier holes are never backfilled. Rows past the explicit ones exist only when `implicit`, up to
-// max_grid_tracks rows.
 // The smallest size of one repeat of a fill column: a points track's clamped size or a fractional minimum.
 inline float fill_width(const GridTrack& track) {
     if (track.kind == GridTrack::Kind::points) return std::clamp(track.value, track.minimum, track.maximum);
@@ -49,11 +43,44 @@ inline std::size_t fill_count(const GridTrack& track, float gap, std::optional<f
     return static_cast<std::size_t>(std::clamp(fit, 1.0, static_cast<double>(max_grid_tracks)));
 }
 
-// With `narrow`, a column span longer than the columns covers all of them instead of failing.
-inline GridPlacement place_grid(std::size_t columns, std::size_t rows, bool implicit,
-                                std::span<const ResolvedStyle* const> items, bool narrow = false) {
+// The Grid's declared shape and placement rules.
+struct GridFlow {
+    std::size_t columns = 0;       // Explicit (or fill) columns.
+    std::size_t rows = 0;          // Explicit rows.
+    bool implicit_columns = false; // Columns may follow the explicit ones, up to max_grid_tracks.
+    bool implicit_rows = false;    // Rows may follow the explicit ones, up to max_grid_tracks.
+    bool narrow = false;           // A column span longer than the columns covers all of them instead of failing.
+    bool dense = false;            // Automatic searches start from the Grid's first row, backfilling holes.
+};
+
+// Places items in three passes, each in item order. With implicit columns, the column count first grows to cover
+// every explicit column plus its span and the widest span. Items with an explicit column and row take exactly that
+// area, which must not overlap another such area. Items with only a row take the earliest free columns in that row
+// (sparse: past the items this pass already put there). The rest follow one row-major cursor. Sparse: an item with
+// only a column moves the cursor to that column, to the next row when that is left of the cursor, then down to the
+// first row where it fits; an automatic item takes the first free area at or after the cursor, which then advances
+// past it, so earlier holes are never backfilled. Dense: each search starts from the first row (and an automatic
+// one from its first column), so an item takes the earliest free area that fits it. Rows past the explicit ones
+// exist only with implicit rows, up to max_grid_tracks rows.
+inline GridPlacement place_grid(const GridFlow& flow, std::span<const ResolvedStyle* const> items) {
     GridPlacement result;
-    const std::size_t limit = implicit ? std::max(rows, max_grid_tracks) : rows;
+    const auto fail = [&](std::size_t i, GridPlacement::Failure failure, bool on_row = false) {
+        result.failed = i;
+        result.failure = failure;
+        result.on_row = on_row;
+        return result;
+    };
+    std::size_t columns = flow.columns;
+    if (flow.implicit_columns)
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            const auto& item = *items[i];
+            const std::size_t end = item.grid_column.value_or(0) + std::size_t{item.grid_column_span};
+            if (end > max_grid_tracks)
+                return fail(i, item.grid_column ? GridPlacement::Failure::cell : GridPlacement::Failure::capacity);
+            columns = std::max(columns, end);
+        }
+    const std::size_t rows = flow.rows;
+    const std::size_t limit = flow.implicit_rows ? std::max(rows, max_grid_tracks) : rows;
     std::vector<std::vector<bool>> taken(rows, std::vector<bool>(columns, false));
     std::vector<std::optional<GridCell>> cells(items.size());
     const auto free = [&](std::size_t row, std::size_t column, std::size_t width, std::size_t height) {
@@ -64,7 +91,7 @@ inline GridPlacement place_grid(std::size_t columns, std::size_t rows, bool impl
     };
     const auto span = [&](std::size_t i) {
         const std::size_t width = items[i]->grid_column_span;
-        return narrow ? std::min(width, columns) : width;
+        return flow.narrow ? std::min(width, columns) : width;
     };
     const auto take = [&](std::size_t i, std::size_t row, std::size_t column) {
         const std::size_t width = span(i), height = items[i]->grid_row_span;
@@ -72,12 +99,6 @@ inline GridPlacement place_grid(std::size_t columns, std::size_t rows, bool impl
         for (std::size_t r = row; r < row + height; ++r)
             for (std::size_t c = column; c < column + width; ++c) taken[r][c] = true;
         cells[i] = GridCell{column, row, width, height};
-    };
-    const auto fail = [&](std::size_t i, GridPlacement::Failure failure, bool on_row = false) {
-        result.failed = i;
-        result.failure = failure;
-        result.on_row = on_row;
-        return result;
     };
     const auto fits = [&](std::size_t i) {
         const std::size_t width = span(i), height = items[i]->grid_row_span;
@@ -101,7 +122,7 @@ inline GridPlacement place_grid(std::size_t columns, std::size_t rows, bool impl
         const std::size_t row = *item.grid_row;
         if (row + item.grid_row_span > limit) return fail(i, GridPlacement::Failure::cell, true);
         std::optional<std::size_t> found;
-        for (std::size_t c = row_cursor[row]; c + item.grid_column_span <= columns && !found; ++c)
+        for (std::size_t c = flow.dense ? 0 : row_cursor[row]; c + item.grid_column_span <= columns && !found; ++c)
             if (free(row, c, item.grid_column_span, item.grid_row_span)) found = c;
         if (!found) return fail(i, GridPlacement::Failure::capacity);
         take(i, row, *found);
@@ -112,6 +133,7 @@ inline GridPlacement place_grid(std::size_t columns, std::size_t rows, bool impl
         const auto& item = *items[i];
         if (item.grid_row) continue;
         if (!fits(i)) return fail(i, GridPlacement::Failure::capacity);
+        if (flow.dense) cursor_row = cursor_column = 0;
         const std::size_t width = span(i), height = item.grid_row_span;
         std::optional<std::pair<std::size_t, std::size_t>> found;
         if (item.grid_column) {
@@ -130,6 +152,7 @@ inline GridPlacement place_grid(std::size_t columns, std::size_t rows, bool impl
         cursor_row = found->first;
         cursor_column = found->second + width;
     }
+    result.columns = columns;
     result.rows = taken.size();
     for (auto& cell : cells) result.cells.push_back(*cell);
     return result;

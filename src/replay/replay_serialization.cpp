@@ -94,6 +94,7 @@ constexpr std::array<std::string_view, 3> track_names{"auto", "points", "fractio
 constexpr std::array<std::string_view, 2> direction_names{"column", "row"};
 constexpr std::array<std::string_view, 3> wrap_names{"no_wrap", "wrap", "wrap_reverse"};
 constexpr std::array<std::string_view, 5> align_content_names{"stretch", "start", "center", "end", "space_between"};
+constexpr std::array<std::string_view, 2> grid_auto_flow_names{"sparse", "dense"};
 constexpr std::array<std::string_view, 4> justify_names{"start", "center", "end", "space_between"};
 constexpr std::array<std::string_view, 5> align_names{"start", "center", "end", "stretch", "baseline"};
 // Stack and Grid child placement takes no baseline.
@@ -276,6 +277,8 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
                 "grid_column_span",
                 "grid_row_span",
                 "grid_auto_rows",
+                "grid_auto_columns",
+                "grid_auto_flow",
                 "grid_fill_columns",
                 "grid_column",
                 "grid_row",
@@ -351,6 +354,10 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
         s.grid_rows = tracks(field->second, path + "/grid_rows");
     if (const auto field = o.find("grid_auto_rows"); field != o.end())
         s.grid_auto_rows = track(field->second, path + "/grid_auto_rows");
+    if (const auto field = o.find("grid_auto_columns"); field != o.end())
+        s.grid_auto_columns = track(field->second, path + "/grid_auto_columns");
+    if (const auto field = o.find("grid_auto_flow"); field != o.end())
+        s.grid_auto_flow = choice<GridAutoFlow>(field->second, path + "/grid_auto_flow", grid_auto_flow_names);
     if (const auto field = o.find("grid_fill_columns"); field != o.end())
         s.grid_fill_columns = track(field->second, path + "/grid_fill_columns");
     for (const auto& [key, index] : {std::pair{"grid_column", &s.grid_column}, std::pair{"grid_row", &s.grid_row}})
@@ -956,6 +963,9 @@ JsonValue style_json(const ResolvedStyle& s) {
     if (s.grid_column_span != 1) result["grid_column_span"] = number(s.grid_column_span);
     if (s.grid_row_span != 1) result["grid_row_span"] = number(s.grid_row_span);
     if (s.grid_auto_rows) result["grid_auto_rows"] = track_json(*s.grid_auto_rows);
+    if (s.grid_auto_columns) result["grid_auto_columns"] = track_json(*s.grid_auto_columns);
+    if (s.grid_auto_flow != GridAutoFlow::sparse)
+        result["grid_auto_flow"] = name(s.grid_auto_flow, grid_auto_flow_names);
     if (s.grid_fill_columns) result["grid_fill_columns"] = track_json(*s.grid_fill_columns);
     if (s.grid_column) result["grid_column"] = number(*s.grid_column);
     if (s.grid_row) result["grid_row"] = number(*s.grid_row);

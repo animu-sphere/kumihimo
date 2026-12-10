@@ -82,6 +82,8 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
     tracks(style.grid_columns, path + "/grid_columns");
     tracks(style.grid_rows, path + "/grid_rows");
     if (style.grid_auto_rows) track_check(*style.grid_auto_rows, path + "/grid_auto_rows");
+    if (style.grid_auto_columns) track_check(*style.grid_auto_columns, path + "/grid_auto_columns");
+    check.enumeration(style.grid_auto_flow, GridAutoFlow::dense, path + "/grid_auto_flow");
     if (const auto& fill = style.grid_fill_columns) {
         track_check(*fill, path + "/grid_fill_columns");
         if (detail::fill_width(*fill) <= 0)

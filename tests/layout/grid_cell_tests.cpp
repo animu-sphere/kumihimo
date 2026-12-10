@@ -156,6 +156,121 @@ void rejection() {
               !has(result.diagnostics, "grid_tracks", "/styles/0/grid_rows"),
           "Out-of-range indices and invalid implicit tracks must reject at their fields");
 }
+void implicit_columns() {
+    // Explicit cells past the columns add columns of grid_auto_columns, and automatic children flow across them.
+    Fixture f(5);
+    f.styles[0].grid_rows.assign(2, GridTrack::points(10));
+    f.styles[0].grid_auto_columns = GridTrack::points(15);
+    f.at(1, 4, 1);
+    auto result = f.layout();
+    check(result.boxes[1].border_box == Rect{{45, 10}, {15, 10}},
+          "A column past the explicit ones must add implicit columns up to it");
+    check(result.boxes[5].border_box == Rect{{30, 0}, {15, 10}},
+          "Automatic children must flow across implicit columns");
+
+    // A span wider than the explicit columns adds content-sized columns that share its excess.
+    Fixture g(2);
+    g.styles[0].grid_columns = {GridTrack::points(10)};
+    g.styles[0].grid_auto_columns = GridTrack{};
+    g.styles[0].grid_auto_rows = GridTrack::points(10);
+    g.styles[1].grid_column_span = 3;
+    g.styles[1].width = Dimension::points(30);
+    result = g.layout();
+    check(result.boxes[1].border_box == Rect{{0, 0}, {30, 10}} && result.boxes[2].border_box == Rect{{0, 10}, {10, 10}},
+          "A wide span must add implicit columns sized by its contribution");
+
+    // Without explicit columns, the children alone decide the column count.
+    Fixture h(2);
+    h.styles[0].grid_columns.clear();
+    h.styles[0].grid_rows = {GridTrack::points(10)};
+    h.styles[0].grid_auto_columns = GridTrack::points(20);
+    h.at(1, 1, 0);
+    result = h.layout();
+    check(origin(result, 1) == Point{20, 0} && result.boxes[2].border_box == Rect{{0, 0}, {20, 10}},
+          "Implicit columns alone must cover the children's columns");
+}
+
+void dense_flow() {
+    // A span that does not fit the rest of a row leaves a hole that only dense placement backfills.
+    Fixture f(3);
+    f.styles[0].grid_auto_rows = GridTrack::points(10);
+    f.styles[2].grid_column_span = 3;
+    auto result = f.layout();
+    check(origin(result, 2) == Point{0, 10} && origin(result, 3) == Point{0, 20},
+          "Sparse placement must never backfill");
+    f.styles[0].grid_auto_flow = GridAutoFlow::dense;
+    result = f.layout();
+    check(origin(result, 2) == Point{0, 10} && origin(result, 3) == Point{10, 0},
+          "Dense placement must backfill the earliest hole that fits");
+
+    // A column-only child searches its column from the first row.
+    Fixture g(3);
+    g.styles[0].grid_auto_rows = GridTrack::points(10);
+    g.styles[1].grid_column_span = 2;
+    g.styles[2].grid_column_span = 2;
+    g.styles[3].grid_column = 2;
+    result = g.layout();
+    check(origin(result, 3) == Point{20, 10}, "A sparse column-only child must stay at or after the cursor");
+    g.styles[0].grid_auto_flow = GridAutoFlow::dense;
+    result = g.layout();
+    check(origin(result, 3) == Point{20, 0}, "A dense column-only child must take its column's first free row");
+
+    // A row-only child searches its row from the first column.
+    Fixture h(3);
+    h.styles[0].grid_columns.assign(4, GridTrack::points(10));
+    h.styles[0].grid_rows = {GridTrack::points(10)};
+    h.at(1, 1, 0);
+    h.styles[2].grid_row = 0;
+    h.styles[2].grid_column_span = 2;
+    h.styles[3].grid_row = 0;
+    auto rejected = h.compute();
+    check(!rejected && has(rejected.diagnostics, "grid_capacity", "/styles/0"),
+          "A sparse row-only child must not return to columns before the row's earlier children");
+    h.styles[0].grid_auto_flow = GridAutoFlow::dense;
+    result = h.layout();
+    check(origin(result, 2) == Point{20, 0} && origin(result, 3) == Point{0, 0},
+          "A dense row-only child must take its row's first free column");
+}
+
+void implicit_column_rejection() {
+    Fixture f(1);
+    f.styles[0].grid_rows = {GridTrack::points(10)};
+    f.styles[1].grid_column_span = 4;
+    auto result = f.compute();
+    check(!result && has(result.diagnostics, "grid_span", "/styles/1/grid_column_span"),
+          "A span past the explicit columns must reject without implicit columns");
+    f.styles[0].grid_auto_columns = GridTrack{};
+    check(bool(f.compute()), "The same span must be accepted with implicit columns");
+    f.at(1, 255, 0);
+    f.styles[1].grid_column_span = 2;
+    result = f.compute();
+    check(!result && has(result.diagnostics, "grid_cell", "/styles/1/grid_column"),
+          "Implicit columns must stop at 256 columns");
+
+    Fixture bare(1);
+    bare.styles[0].grid_columns.clear();
+    bare.styles[0].grid_rows = {GridTrack::points(10)};
+    result = bare.compute();
+    check(!result && has(result.diagnostics, "grid_tracks", "/styles/0/grid_columns"),
+          "A Grid without columns, implicit columns or fill columns must reject");
+    bare.styles[0].grid_auto_columns = GridTrack::fraction(0);
+    bare.styles[0].grid_auto_flow = static_cast<GridAutoFlow>(2);
+    result = bare.compute();
+    check(!result && has(result.diagnostics, "out_of_range", "/styles/0/grid_auto_columns/value") &&
+              has(result.diagnostics, "unknown_value", "/styles/0/grid_auto_flow") &&
+              !has(result.diagnostics, "grid_tracks", "/styles/0/grid_columns"),
+          "Invalid implicit columns and auto flow must reject at their fields");
+
+    auto fill = Fixture(1);
+    fill.styles[0].grid_columns.clear();
+    fill.styles[0].grid_fill_columns = GridTrack::points(10);
+    fill.styles[0].grid_auto_rows = GridTrack{};
+    fill.styles[0].grid_auto_columns = GridTrack{};
+    result = fill.compute();
+    check(!result && has(result.diagnostics, "grid_tracks", "/styles/0/grid_auto_columns"),
+          "Fill columns must not be declared with implicit columns");
+}
+
 // A Grid of `children` filling columns of `track`, with implicit content rows and 10-unit column gaps.
 Fixture filling(std::size_t children, GridTrack track) {
     Fixture f(children);
@@ -243,8 +358,12 @@ int main() {
         rejection();
         fill_columns();
         fill_rejection();
+        implicit_columns();
+        dense_flow();
+        implicit_column_rejection();
         std::cout << "Grid explicit cells, row-only and column-only placement, implicit rows, overlap, bounds and "
-                     "capacity rejection, fill columns and their rejection passed.\n";
+                     "capacity rejection, fill columns and their rejection, implicit columns, dense placement and "
+                     "their rejection passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

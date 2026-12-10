@@ -229,6 +229,8 @@ void grid_styles_round_trip() {
     grid.grid_columns = {kumihimo::GridTrack::points(50), kumihimo::GridTrack::fraction(2, 20, 140)};
     grid.grid_rows = {kumihimo::GridTrack{}, kumihimo::GridTrack::fraction()};
     grid.grid_auto_rows = kumihimo::GridTrack::points(12);
+    grid.grid_auto_columns = kumihimo::GridTrack::points(30);
+    grid.grid_auto_flow = kumihimo::GridAutoFlow::dense;
     grid.column_gap = 6;
     grid.row_gap = 4;
     source.styles[2].grid_fill_columns = kumihimo::GridTrack::fraction(1, 40);
@@ -250,8 +252,13 @@ void grid_styles_round_trip() {
           "Unknown Grid track kinds must locate their encoded field");
     check(json.find("\"grid_auto_rows\":{\"kind\":\"points\"") != std::string::npos &&
               json.find("\"grid_column\":1") != std::string::npos && json.find("\"grid_row\":0") != std::string::npos &&
-              json.find("\"grid_fill_columns\":{\"kind\":\"fraction\"") != std::string::npos,
-          "Implicit rows and explicit cells must encode as a track and indices");
+              json.find("\"grid_fill_columns\":{\"kind\":\"fraction\"") != std::string::npos &&
+              json.find("\"grid_auto_columns\":{\"kind\":\"points\"") != std::string::npos &&
+              json.find("\"grid_auto_flow\":\"dense\"") != std::string::npos,
+          "Implicit tracks, dense flow and explicit cells must encode as tracks, a name and indices");
+    invalid = kumihimo::load_replay(changed(json, "\"grid_auto_flow\":\"dense\"", "\"grid_auto_flow\":\"tight\""));
+    check(!invalid && has(invalid.diagnostics, "unknown_value", "/steps/0/styles/0/grid_auto_flow"),
+          "An unknown Grid auto flow must report its field");
     invalid = kumihimo::load_replay(changed(json, "\"grid_column\":1", "\"grid_column\":-1"));
     check(!invalid && has(invalid.diagnostics, "schema_type", "/steps/0/styles/1/grid_column"),
           "A negative Grid index must report its field");

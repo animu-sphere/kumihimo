@@ -1358,8 +1358,11 @@ StyleSheet appearance(const State& state, const std::optional<ui::CollectionDrag
         {StyleSelector::of_id("purpose-label-" + state.item().purpose), {.color = Color{.12f, .26f, .6f, 1}}});
     sheet.rules.push_back(
         {StyleSelector::of_id("material-label-" + state.item().material), {.color = Color{.12f, .26f, .6f, 1}}});
+    // The chosen material's chip is two columns wide; the swatch Grid's dense placement backfills any hole it leaves.
     sheet.rules.push_back({StyleSelector::of_id("material-chip-" + state.item().material),
-                           {.background = Color{.88f, .93f, 1, 1}, .border_color = Color{.2f, .4f, .85f, 1}}});
+                           {.background = Color{.88f, .93f, 1, 1},
+                            .border_color = Color{.2f, .4f, .85f, 1},
+                            .grid_column_span = std::uint16_t{2}}});
     for (const auto* menu : {"actions-menu", "item-menu"}) {
         sheet.rules.push_back({StyleSelector::of_id(std::string(menu) + "-title"),
                                {.text = {.size = 12.f}, .color = Color{.32f, .4f, .54f, 1}}});
@@ -1423,7 +1426,8 @@ ui::Element drag_chip(std::string id, Point pointer, std::string name) {
                                                .box_shadow = BoxShadow{{0, 4}, 10, {.12f, .22f, .46f, .3f}}}}});
 }
 // Every material as a chip that chooses it, below the Display rows. The chips repeat 112-unit-minimum columns
-// across the Inspector panel's width, so they reflow as the docked panel or the window resizes.
+// across the Inspector panel's width, so they reflow as the docked panel or the window resizes. The chosen chip
+// spans two columns, and dense placement moves a later chip into a row end it would leave empty.
 ui::Element material_swatches() {
     std::vector<ui::Element> chips;
     for (const auto& [key, label] : material_choices)
@@ -1432,6 +1436,7 @@ ui::Element material_swatches() {
     return ui::Grid(std::move(chips),
                     {.id = "material-swatches",
                      .style = {.grid_auto_rows = std::optional<GridTrack>{GridTrack{}},
+                               .grid_auto_flow = GridAutoFlow::dense,
                                .grid_fill_columns = std::optional<GridTrack>{GridTrack::fraction(1, 112)},
                                .column_gap = 4.f,
                                .row_gap = 4.f}});
@@ -5740,6 +5745,25 @@ void material_smoke() {
             "A chip must choose its material through the material command");
     app.action("tool-undo");
     require(app.state.item().material == "none", "Undo must restore the material a chip chose");
+
+    // The chosen chip spans two columns. Choosing one that would start at a row's last column moves it to the
+    // next row, and dense placement backfills that column with the chip after it.
+    const auto chip_box = [&](std::size_t i) {
+        return app.view.box("material-chip-" + material_choices[i].key).border_box;
+    };
+    const auto one = chip_box(1).size.width;
+    std::size_t ending = fit() - 1;
+    while (ending + 1 >= material_choices.size()) ending -= fit();
+    app.action("material-chip-" + material_choices[ending].key);
+    require(std::abs(chip_box(ending).size.width - (2 * one + 4)) < 1e-3f &&
+                chip_box(ending).origin.y > chip_box(ending - 1).origin.y &&
+                chip_box(ending).origin.x == chip_box(0).origin.x,
+            "The chosen chip must span two columns, starting the next row when it does not fit");
+    require(chip_box(ending + 1).origin.y == chip_box(ending - 1).origin.y &&
+                chip_box(ending + 1).origin.x > chip_box(ending - 1).origin.x,
+            "Dense placement must backfill the row end the chosen chip left");
+    app.action("tool-undo");
+    require(chip_box(ending).size.width == one, "Undo must return the chip to one column");
 }
 void texture_smoke() {
     App app;
