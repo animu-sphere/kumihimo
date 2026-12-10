@@ -58,6 +58,8 @@ struct StyleDeclarations {
     std::optional<std::vector<GridTrack>> grid_columns;
     std::optional<std::vector<GridTrack>> grid_rows;
     std::optional<std::optional<GridTrack>> grid_auto_rows;    // Set to an empty optional to remove implicit rows.
+    std::optional<std::optional<GridTrack>> grid_auto_columns; // Set to an empty optional to remove implicit columns.
+    std::optional<GridAutoFlow> grid_auto_flow;
     std::optional<std::optional<GridTrack>> grid_fill_columns; // Set to an empty optional to use grid_columns.
     std::optional<float> column_gap;
     std::optional<float> row_gap;
@@ -132,7 +134,7 @@ using ThemeValue =
                  std::optional<BoxShadow>, std::optional<Outline>, FillShape, bool, Position, FlexWrap, std::int32_t,
                  std::optional<ProceduralFill>, std::optional<Transition>, std::optional<CustomShape>, BoxTransform,
                  std::optional<ChildPresence>, AlignSelf, std::optional<GridTrack>, std::optional<std::uint16_t>,
-                 AlignContent>;
+                 AlignContent, GridAutoFlow>;
 struct ThemeReference {
     std::string name;
     std::optional<ThemeValue> fallback; // Used only when this name is absent.

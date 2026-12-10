@@ -25,11 +25,15 @@ std::vector<Diagnostic> validate(const LayoutInput& input) {
         const auto path = "/styles/" + std::to_string(i);
         // Fill columns repeat by the assigned width, so children are checked against the fewest, one column.
         const bool fill = resolved.grid_fill_columns.has_value();
-        if (resolved.grid_columns.empty() && !fill)
+        const bool columns_implicit = resolved.grid_auto_columns.has_value();
+        if (resolved.grid_columns.empty() && !fill && !columns_implicit)
             check.error("grid_tracks", path + "/grid_columns",
-                        "Declare at least one explicit Grid column, or grid_fill_columns.");
+                        "Declare at least one explicit Grid column, grid_auto_columns or grid_fill_columns.");
         if (!resolved.grid_columns.empty() && fill)
             check.error("grid_tracks", path + "/grid_columns", "Declare grid_columns or grid_fill_columns, not both.");
+        if (fill && columns_implicit)
+            check.error("grid_tracks", path + "/grid_auto_columns",
+                        "Declare grid_auto_columns or grid_fill_columns, not both.");
         if (fill && !resolved.grid_auto_rows)
             check.error("grid_tracks", path + "/grid_auto_rows",
                         "Declare grid_auto_rows, since fill columns leave the row count to the Grid's width.");
@@ -40,8 +44,9 @@ std::vector<Diagnostic> validate(const LayoutInput& input) {
         const auto bounded = [](const std::vector<GridTrack>& tracks, bool empty) {
             return (empty || !tracks.empty()) && tracks.size() <= max_grid_tracks;
         };
-        if (!input.tree || input.styles.size() != input.tree->size() || !bounded(resolved.grid_columns, fill) ||
-            !bounded(resolved.grid_rows, implicit) || (fill && (!resolved.grid_columns.empty() || !implicit)))
+        if (!input.tree || input.styles.size() != input.tree->size() ||
+            !bounded(resolved.grid_columns, fill || columns_implicit) || !bounded(resolved.grid_rows, implicit) ||
+            (fill && (!resolved.grid_columns.empty() || !implicit || columns_implicit)))
             continue;
         const std::size_t columns = fill ? 1 : resolved.grid_columns.size();
         std::vector<const ResolvedStyle*> items;
@@ -62,10 +67,10 @@ std::vector<Diagnostic> validate(const LayoutInput& input) {
                 check.error("grid_cell", at + (item.grid_column ? "/grid_column" : "/grid_row"),
                             "Name cells only in a Grid with declared columns; fill columns move with its width.");
             }
-            if (!fill && item.grid_column_span > resolved.grid_columns.size()) {
+            if (!fill && !columns_implicit && item.grid_column_span > resolved.grid_columns.size()) {
                 spans = false;
                 check.error("grid_span", at + "/grid_column_span",
-                            "Span at most the parent Grid's explicit columns; implicit columns are unsupported.");
+                            "Span at most the parent Grid's explicit columns, or declare grid_auto_columns.");
             }
             if (item.grid_row_span > resolved.grid_rows.size() && !implicit) {
                 spans = false;
@@ -74,7 +79,9 @@ std::vector<Diagnostic> validate(const LayoutInput& input) {
             }
         }
         if (!spans) continue;
-        const auto placement = detail::place_grid(columns, resolved.grid_rows.size(), implicit, items, fill);
+        const auto placement = detail::place_grid({columns, resolved.grid_rows.size(), columns_implicit, implicit, fill,
+                                                   resolved.grid_auto_flow == GridAutoFlow::dense},
+                                                  items);
         if (!placement.failed) continue;
         const auto at = "/styles/" + std::to_string(placed[*placement.failed]);
         switch (placement.failure) {
@@ -90,7 +97,10 @@ std::vector<Diagnostic> validate(const LayoutInput& input) {
                                 ? (implicit ? "Place the child and its row span within 256 Grid rows."
                                             : "Place the child and its row span within the parent Grid's explicit "
                                               "rows, or declare grid_auto_rows.")
-                                : "Place the child and its column span within the parent Grid's explicit columns.");
+                                : (columns_implicit
+                                       ? "Place the child and its column span within 256 Grid columns."
+                                       : "Place the child and its column span within the parent Grid's explicit "
+                                         "columns, or declare grid_auto_columns."));
                 break;
             case detail::GridPlacement::Failure::overlap:
                 check.error("grid_overlap", at,

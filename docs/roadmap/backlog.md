@@ -87,7 +87,6 @@ Extend the existing Flex, Grid, Stack, absolute, anchored and scrolling [layout]
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
 | Intrinsic sizing | Min-content, max-content and fit-content measurement under the existing min/max limits | Wrapped text and nested Flex/Grid contents size consistently with full-tree measurement |
-| Advanced Grid | Implicit columns and dense (backfilling) auto-placement beyond [explicit cells and implicit rows](../architecture/layout.md#implemented-explicit-cells-and-implicit-rows) | A consumer places a child past the declared columns or fills earlier holes, and placement stays deterministic |
 
 ### Adaptive composition and positioning
 

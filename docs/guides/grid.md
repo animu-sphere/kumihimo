@@ -27,7 +27,7 @@ For content-sized tracks use `GridTrack{}`. For weighted flexible space use `Gri
 
 Each child can set `grid_horizontal` and `grid_vertical` to `start`, `center`, `end` or `stretch` (default). Fixed child dimensions remain fixed; automatic stretch respects margins, min/max limits and border/padding floors. The parent Grid's Flex direction/alignment/gap controls do not place cells; use `column_gap` and `row_gap`.
 
-Declare both axes, at most 256 tracks each, or only the columns with `grid_auto_rows`, described below. Children occupy cells in declared order, skipping `display: none` and [absolute](../architecture/layout.md#implemented-absolute-positioning) children; hidden children retain their cells. Without implicit rows, extra children fail with `grid_capacity` instead of creating tracks. There is no subgrid, implicit column or cell clipping; ordinary ancestor clipping, scroll offsets, paint/hit order and focus traversal apply.
+Declare both axes, at most 256 tracks each, or only the columns with `grid_auto_rows`, described below. Children occupy cells in declared order, skipping `display: none` and [absolute](../architecture/layout.md#implemented-absolute-positioning) children; hidden children retain their cells. Without implicit rows, extra children fail with `grid_capacity` instead of creating tracks. Columns come from `grid_columns` unless you declare [implicit columns](#add-columns-past-the-declared-ones). There is no subgrid or cell clipping; ordinary ancestor clipping, scroll offsets, paint/hit order and focus traversal apply.
 
 ## Add rows as children need them
 
@@ -53,6 +53,21 @@ ui::Grid(cards, {.style = {.grid_auto_rows = std::optional<GridTrack>{GridTrack{
 
 A fractional repeat shares the width above its minimum; a points repeat keeps its size. Fill columns need `grid_auto_rows`, their children are placed automatically, and a longer column span covers every column. The [layout contract](../architecture/layout.md#implemented-fill-columns) owns the count.
 
+## Add columns past the declared ones
+
+Declare `grid_auto_columns` to let a child's `grid_column` or column span reach past `grid_columns`, which may then be empty. A unit label placed in a third column adds that column:
+
+```cpp
+ui::Text("px", {.id = "width-unit"}).grid_cell(2, 0)
+// on the Grid: .grid_auto_columns = std::optional<GridTrack>{GridTrack{}}
+```
+
+The column count covers every named column plus its span and the widest span, up to 256; automatic children then flow across all of them. A Grid declares `grid_auto_columns` or `grid_fill_columns`, not both.
+
+## Backfill holes
+
+A span that does not fit the rest of a row moves to the next one and leaves a hole. Set `grid_auto_flow` to `GridAutoFlow::dense` to let later children fill it: every search then starts from the first row, so each child takes the earliest free area that fits it. Children may then appear out of declared order; focus and semantics keep declared order. The [layout contract](../architecture/layout.md#implemented-implicit-columns-and-dense-placement) owns both rules.
+
 ## Place a child in a named cell
 
 `grid_cell(column, row)` puts a child at that column and row, counted from 0, and its spans extend it. Children with only `grid_column` or `grid_row` follow the [placement order](../architecture/layout.md#implemented-explicit-cells-and-implicit-rows) the layout contract defines, and automatic children flow around every placed area:
@@ -61,7 +76,7 @@ A fractional repeat shares the width above its minimum; a points repeat keeps it
 ui::Text("Preview", {.id = "preview"}).grid_cell(1, 0)
 ```
 
-Two named areas that share a cell fail with `grid_overlap`, and an area past the columns, or past the rows without `grid_auto_rows`, with `grid_cell`.
+Two named areas that share a cell fail with `grid_overlap`, and an area past the columns without `grid_auto_columns`, or past the rows without `grid_auto_rows`, with `grid_cell`.
 
 ## Span rows and columns
 
@@ -72,7 +87,7 @@ ui::Text("Enter applies, Esc reverts, Up/Down or drag step.",
          {.id = "scale-hint", .classes = {"muted"}, .style = {.grid_column_span = std::uint16_t{2}}})
 ```
 
-Declare a row for it like any other child. Children still fill cells row-major in declared order; a span that does not fit the rest of the current row moves to the next one, leaving earlier holes empty rather than backfilling them. A spanning child aligns within its spanned tracks plus the gaps between them, and spanning text wraps at that width. Its size grows only content-sized tracks it crosses, in equal shares; across a fractional column it relies on that column's share of the width. A span longer than the declared axis reports `grid_span` at the child; one that finds no free area reports `grid_capacity`.
+Declare a row for it like any other child. Children still fill cells row-major in declared order; a span that does not fit the rest of the current row moves to the next one, leaving earlier holes empty unless the Grid is [dense](#backfill-holes). A spanning child aligns within its spanned tracks plus the gaps between them, and spanning text wraps at that width. Its size grows only content-sized tracks it crosses, in equal shares; across a fractional column it relies on that column's share of the width. A span longer than the declared axis, without implicit tracks on that axis, reports `grid_span` at the child; one that finds no free area reports `grid_capacity`.
 
 ## Compose property rows
 

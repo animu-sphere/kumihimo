@@ -480,8 +480,9 @@ private:
         return result;
     }
 
-    // Each child's cell area and the rows they lie in: the explicit rows, then implicit rows of grid_auto_rows.
-    // Fill columns repeat as many times as fit `width`, the content width, or once while it is indefinite.
+    // Each child's cell area and the tracks they lie in: the explicit tracks, then implicit ones of grid_auto_columns
+    // and grid_auto_rows. Fill columns repeat as many times as fit `width`, the content width, or once while it is
+    // indefinite.
     struct GridShape {
         std::vector<detail::GridCell> cells;
         std::vector<GridTrack> columns;
@@ -496,8 +497,11 @@ private:
         auto columns = fill ? std::vector<GridTrack>(detail::fill_count(*fill, style.column_gap, width), *fill)
                             : style.grid_columns;
         // Validation guarantees every item fits; one fill column needs the most rows.
-        auto placement = detail::place_grid(columns.size(), style.grid_rows.size(), style.grid_auto_rows.has_value(),
-                                            items, fill.has_value());
+        auto placement = detail::place_grid({columns.size(), style.grid_rows.size(),
+                                             style.grid_auto_columns.has_value(), style.grid_auto_rows.has_value(),
+                                             fill.has_value(), style.grid_auto_flow == GridAutoFlow::dense},
+                                            items);
+        columns.resize(placement.columns, style.grid_auto_columns.value_or(GridTrack{}));
         auto rows = style.grid_rows;
         rows.resize(placement.rows, style.grid_auto_rows.value_or(GridTrack{}));
         return {std::move(placement.cells), std::move(columns), std::move(rows)};
