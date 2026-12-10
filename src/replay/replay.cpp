@@ -52,10 +52,11 @@ namespace detail {
 // member as it was; a failure after it closes the player.
 class ReplayPlayer {
 public:
-    ReplayPlayer(ReplayRecording recording, TextShaper& text)
-        : recording_(std::move(recording)), text_(text), state_{.viewport = recording_.viewport,
-                                                                .scale = recording_.environment.scale,
-                                                                .host = recording_.environment.host},
+    ReplayPlayer(ReplayRecording recording, TextShaper& text, ReplayOptions options = {})
+        : recording_(std::move(recording)), text_(text), options_(options),
+          state_{.viewport = recording_.viewport,
+                 .scale = recording_.environment.scale,
+                 .host = recording_.environment.host},
           input_(recording_.policy.compatible_pointer ? PointerSnapshotPolicy::compatible_author_ids
                                                       : PointerSnapshotPolicy::tree_identity) {}
 
@@ -338,7 +339,8 @@ private:
                 return std::nullopt;
             }
         }
-        auto layout = compute_layout({view.tree.get(), styles, state_.viewport, &text_, offsets});
+        auto layout =
+            compute_layout({view.tree.get(), styles, state_.viewport, &text_, offsets, options_.explain_layout});
         if (!layout) {
             relocate(errors_, std::move(layout.diagnostics), at);
             return std::nullopt;
@@ -379,9 +381,14 @@ private:
         generation.animation_time = state_.animation_time;
         generation.host = state_.host;
         generation.boxes.reserve(current_.layout.boxes.size());
-        for (const auto& box : current_.layout.boxes)
+        const auto& boxes = current_.layout.boxes;
+        const auto& explanations = current_.layout.explanations;
+        for (std::size_t i = 0; i < boxes.size(); ++i) {
+            const auto& box = boxes[i];
             generation.boxes.push_back({box.node.index, box.parent, box.visual_bounds(), box.border, box.padding,
-                                        box.visible, box.clip, box.scroll});
+                                        box.visible, box.clip, box.scroll,
+                                        i < explanations.size() ? std::optional(explanations[i]) : std::nullopt});
+        }
         return publish_observation(step, at, std::move(generation));
     }
 
@@ -563,6 +570,7 @@ private:
 
     ReplayRecording recording_; // Accepted steps only.
     TextShaper& text_;
+    ReplayOptions options_;
     // Requested inputs that can change before a step commits.
     struct StepState {
         Size viewport;
@@ -835,10 +843,10 @@ std::vector<Diagnostic> check_host_slot(const ReplayHostSlot& slot, const std::s
 
 using detail::check_recording;
 
-Result<ReplayOutput> play_replay(const ReplayRecording& recording, TextShaper& text) {
+Result<ReplayOutput> play_replay(const ReplayRecording& recording, TextShaper& text, ReplayOptions options) {
     auto errors = check_recording(recording);
     if (!errors.empty()) return {std::nullopt, std::move(errors)};
-    detail::ReplayPlayer player(recording, text);
+    detail::ReplayPlayer player(recording, text, options);
     if (!player.run()) return {std::nullopt, player.take_errors()};
     return {player.take_output(), player.take_warnings()};
 }

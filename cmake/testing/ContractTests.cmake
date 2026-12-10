@@ -20,6 +20,7 @@ kumihimo_add_contract_test(grid_cell tests/layout/grid_cell_tests.cpp)
 kumihimo_add_contract_test(z_index tests/layout/z_index_tests.cpp)
 kumihimo_add_contract_test(sticky tests/layout/sticky_tests.cpp)
 kumihimo_add_contract_test(intrinsic tests/layout/intrinsic_tests.cpp)
+kumihimo_add_contract_test(explain tests/layout/explain_tests.cpp)
 kumihimo_add_contract_test(document tests/serialization/document_tests.cpp)
 target_compile_definitions(kumihimo_document_tests PRIVATE
     KUMIHIMO_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/serialization/fixtures")
@@ -87,6 +88,15 @@ if(KUMIHIMO_BUILD_TOOLS)
         --out ${CMAKE_CURRENT_BINARY_DIR}/snapshot-cli-semantic-diff.json)
     set_tests_properties(snapshot_cli_verify snapshot_cli_diff snapshot_cli_semantic_diff
         PROPERTIES FIXTURES_REQUIRED snapshot_cli_bundle)
+    # A capture with layout explanations, then why one menu item has its size.
+    kumihimo_add_check(snapshot_cli_explain_capture kumihimo_snapshot_cli contract core capture
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fixtures/menu.replay.json
+        --out ${CMAKE_CURRENT_BINARY_DIR}/snapshot-cli-explained --core-only --explain-layout)
+    kumihimo_add_check(snapshot_cli_explain kumihimo_snapshot_cli contract core explain
+        ${CMAKE_CURRENT_BINARY_DIR}/snapshot-cli-explained quit)
+    set_tests_properties(snapshot_cli_explain_capture PROPERTIES FIXTURES_SETUP snapshot_cli_explained)
+    set_tests_properties(snapshot_cli_explain PROPERTIES FIXTURES_REQUIRED snapshot_cli_explained
+        PASS_REGULAR_EXPRESSION "width 134.3: stretched by its parent from 96")
     # Every .kumihimo source in the repository is formatted.
     kumihimo_add_check(view_format kumihimo_view contract core format --check
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/first-app/first-app.kumihimo

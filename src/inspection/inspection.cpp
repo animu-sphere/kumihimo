@@ -79,9 +79,19 @@ Result<InspectionSnapshot> capture_inspection(const InspectionInput& input) {
             if (element.source->mapped && !element.source->file) element.source->file = input.sources->file;
         }
     }
-    for (const auto& box : input.layout->boxes)
-        snapshot.elements[box.node.index].geometry = {
-            box.visual_bounds(), box.visual_padding_box(), box.visual_content_box(), box.visible, box.clip, box.scroll};
+    const auto& boxes = input.layout->boxes;
+    const auto& explanations = input.layout->explanations;
+    for (std::size_t i = 0; i < boxes.size(); ++i) {
+        const auto& box = boxes[i];
+        snapshot.elements[box.node.index].geometry = {box.visual_bounds(),
+                                                      box.visual_padding_box(),
+                                                      box.visual_content_box(),
+                                                      box.visible,
+                                                      box.clip,
+                                                      box.scroll,
+                                                      i < explanations.size() ? std::optional(explanations[i])
+                                                                              : std::nullopt};
+    }
     const auto& entries = semantics.value->nodes;
     for (std::uint32_t i = 0; i < entries.size(); ++i) snapshot.elements[entries[i].node.index].semantic = i;
     snapshot.semantics = std::move(*semantics.value);

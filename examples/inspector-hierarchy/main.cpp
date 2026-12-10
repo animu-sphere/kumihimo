@@ -8641,7 +8641,8 @@ constexpr SnapshotScenario snapshot_scenarios[] = {
 
 std::string snapshot_usage() {
     std::string usage =
-        "Usage: kumihimo_inspector_hierarchy [--native | --native-smoke | --snapshot <scenario> <directory> |\n"
+        "Usage: kumihimo_inspector_hierarchy [--native | --native-smoke |\n"
+        "                                    --snapshot <scenario> <directory> [--explain-layout] |\n"
         "                                    --capabilities <scenario> <file> | --semantic-diff <scenario> <file> |\n"
         "                                    --export <scenario> <directory> |\n"
         "                                    --invoke <scenario> <command> <directory> | --smoke <case> |\n"
@@ -8816,8 +8817,9 @@ int benchmark(std::span<char*> args) {
     return inspector_benchmark::run(args, workloads);
 }
 
-void write_bundle(App& app, const SnapshotScenario& scenario, SnapshotRecorder& recorder,
-                  const std::string& directory) {
+// With explain_layout, layout.json also records why each box has its size, for kumihimo_snapshot explain.
+void write_bundle(App& app, const SnapshotScenario& scenario, SnapshotRecorder& recorder, const std::string& directory,
+                  bool explain_layout = false) {
     recorder.record();
     const auto& recording = recorder.session().recording();
 #ifdef _WIN32
@@ -8831,7 +8833,7 @@ void write_bundle(App& app, const SnapshotScenario& scenario, SnapshotRecorder& 
 #endif
     GlyphCache cache(glyphs);
     CpuFrameCapture frames(&cache);
-    auto run = take(run_offscreen({&recording, &app.text, frames.backend(), &frames}));
+    auto run = take(run_offscreen({&recording, &app.text, frames.backend(), &frames, explain_layout}));
     SnapshotOptions options{.producer = "kumihimo_inspector_hierarchy",
                             .scenario = std::string(scenario.name),
                             .text_service = "inspector-cell-text",
@@ -8847,13 +8849,13 @@ void write_bundle(App& app, const SnapshotScenario& scenario, SnapshotRecorder& 
     for (const auto& file : bundle.files) std::cout << "  " << file.path << '\n';
 }
 
-int snapshot(std::string_view name, const std::string& directory) {
+int snapshot(std::string_view name, const std::string& directory, bool explain_layout = false) {
     const auto* scenario = find_scenario(name);
     if (!scenario) return 2;
     App app;
     SnapshotRecorder recorder(app, scenario->animation);
     scenario->run(app, recorder);
-    write_bundle(app, *scenario, recorder, directory);
+    write_bundle(app, *scenario, recorder, directory, explain_layout);
     return 0;
 }
 
@@ -9634,6 +9636,8 @@ int main(int argc, char** argv) {
         if (std::string_view(argv[1]) == "--benchmark")
             return benchmark({argv + 2, static_cast<std::size_t>(argc - 2)});
         if (argc == 4 && std::string_view(argv[1]) == "--snapshot") return snapshot(argv[2], argv[3]);
+        if (argc == 5 && std::string_view(argv[1]) == "--snapshot" && std::string_view(argv[4]) == "--explain-layout")
+            return snapshot(argv[2], argv[3], true);
         if (argc == 4 && std::string_view(argv[1]) == "--capabilities") return capabilities(argv[2], argv[3]);
         if (argc == 4 && std::string_view(argv[1]) == "--semantic-diff") return semantic_diff(argv[2], argv[3]);
         if (argc == 4 && std::string_view(argv[1]) == "--export") return export_scenario(argv[2], argv[3]);

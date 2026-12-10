@@ -223,6 +223,22 @@ struct Loader {
             c.fail(path + "/path", "Expected the canonical member path \"" + canonical + "\".");
     }
 
+    // One axis of a layout explanation: a known source, sizes, and null only for indefinite availability or an
+    // absent maximum.
+    void explained_axis(const JsonValue* value, const std::string& p) {
+        const auto* a =
+            c.object(value, p, {"source", "available", "requested", "natural", "min", "max", "limited", "size"});
+        if (!a) return;
+        if (const auto source = c.text(at(a, "source"), p + "/source");
+            source &&
+            std::find(layout_size_sources.begin(), layout_size_sources.end(), *source) == layout_size_sources.end())
+            c.fail(p + "/source", "Unknown size source \"" + *source + "\".");
+        for (const auto key : {"available", "max"})
+            if (const auto* number = at(a, key); number && !null(number)) c.real(number, p + "/" + key);
+        for (const auto key : {"requested", "natural", "min", "size"}) c.real(at(a, key), p + "/" + key);
+        c.boolean(at(a, "limited"), p + "/limited");
+    }
+
     void layout(LoadedSnapshotGeneration& g, const std::string& file, std::uint64_t node_count,
                 const std::vector<double>* viewport, std::optional<double> scale) {
         auto value = json(file, member_bytes);
@@ -246,7 +262,7 @@ struct Loader {
         for (std::size_t i = 0; nodes && i < nodes->size(); ++i) {
             const auto np = p + "/nodes/" + std::to_string(i);
             const auto* n = c.object(&(*nodes)[i], np, {"node", "parent", "kind", "id", "displayed"},
-                                     {"visible", "border_box", "border", "padding", "clip", "scroll"});
+                                     {"visible", "border_box", "border", "padding", "clip", "scroll", "explanation"});
             if (!n) continue;
             if (const auto index = c.integer(at(n, "node"), np + "/node"); index && *index != i)
                 c.fail(np + "/node", "Nodes must be listed in preorder index order.");
@@ -266,7 +282,7 @@ struct Loader {
             const auto displayed = c.boolean(at(n, "displayed"), np + "/displayed");
             if (!displayed) continue;
             if (!*displayed) {
-                for (const auto key : {"visible", "border_box", "border", "padding", "clip", "scroll"})
+                for (const auto key : {"visible", "border_box", "border", "padding", "clip", "scroll", "explanation"})
                     if (n->contains(key)) c.fail(np + "/" + key, "A display-none node has no geometry.");
                 continue;
             }
@@ -282,6 +298,10 @@ struct Loader {
             if (const auto* scroll = c.object(at(n, "scroll"), np + "/scroll", {"extent", "offset"})) {
                 c.numbers(at(scroll, "extent"), np + "/scroll/extent", 2);
                 c.numbers(at(scroll, "offset"), np + "/scroll/offset", 2);
+            }
+            if (const auto* e = c.object(at(n, "explanation"), np + "/explanation", {"width", "height", "measures"})) {
+                for (const auto name : {"width", "height"}) explained_axis(at(e, name), np + "/explanation/" + name);
+                c.integer(at(e, "measures"), np + "/explanation/measures");
             }
         }
         g.layout = std::move(*value);

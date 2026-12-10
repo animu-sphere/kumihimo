@@ -660,6 +660,24 @@ cmake --build build --config Release --target kumihimo_inspector_hierarchy kumih
 
 The exit status is 0 when nothing changed and 1 when something did. The one-line summary names the first level that changed, and the report lists the changes. Semantic changes come first, such as names, values, selection, focus and actions. Layout changes come next, as border boxes, clips and scroll geometry by author ID, followed by requested actions, paint counts and the pixel count with its bounds. Different scenarios, such as `initial` and `narrow`, usually differ in viewport, so `diff` reports `incompatible` (exit status 3) instead of judging them. `kumihimo_snapshot verify <directory>` checks a single bundle. Each scenario drives the ordinary `App`, then records its accepted host view and host focus through a `ReplaySession`. The bundle's offscreen run therefore plays the same document and styles with the application's cell text service, declared as `inspector-cell-text`. On Windows, frames use the native host's GDI fixed-cell glyphs (`win32-gdi-fixed-cell`), so text is readable but depends on the installed Consolas and MS Gothic fonts. Other platforms use synthetic marks. Scroll offsets and pointer state reach the bundle only through the recorded document and styles. A Release scenario takes under a second. CTest writes every scenario's bundle through the [shared export](#shared-export).
 
+### Layout explanations
+
+To see why a box has its size, add `--explain-layout`. The bundle's `layout.json` then also records each box's [layout explanation](../architecture/layout.md#implemented-layout-explanations), and `kumihimo_snapshot explain` prints it for one author ID, or `#` and a preorder index:
+
+```powershell
+& .\build\Release\kumihimo_inspector_hierarchy.exe --snapshot initial build\snapshots\initial --explain-layout
+& .\build\Release\kumihimo_snapshot.exe explain build\snapshots\initial selected
+```
+
+```text
+g1 node 141 "selected" (box): border box 120 x 32
+  width 120: fit-content: the available 670 kept between 29 and 120 (available 670, natural 120, min 29, max 120)
+  height 32: its content, 31.5; its minimum 32 raised 31.5 (available 502, natural 31.5, min 32, max none)
+  text measurements: 0
+```
+
+Each axis names what decided its size: the declaration, or the parent stretching, growing or shrinking it. It also says when a limit moved the request. Explanations leave every other member unchanged. A diff of two explained bundles reports changed explanations as layout changes.
+
 ## Capability manifest
 
 `--capabilities <scenario> <file>` runs the same scenario and writes a [capability manifest](../architecture/inspection.md#implemented-capability-manifest) of its final generation as `kumihimo-capabilities` JSON. Use it to find which commands the Inspector has, whether each is enabled and what arguments it takes, and which controls an agent could focus or activate, without reading `main.cpp`:

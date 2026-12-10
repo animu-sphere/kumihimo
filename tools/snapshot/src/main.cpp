@@ -22,17 +22,20 @@ using namespace kumihimo;
 
 constexpr std::string_view usage = R"(Usage:
   kumihimo_snapshot capture <recording.json> --out <directory> [--generation last|all|<g>[,<g>...]] [--core-only]
+                           [--explain-layout]
   kumihimo_snapshot verify <directory>
   kumihimo_snapshot diff <before> <after> [--geometry-tolerance <units>] [--pixel-threshold <0-255>]
                         [--pixel-count <n>] [--out <report.json>]
   kumihimo_snapshot semantic-diff <before.json> <after.json> [--scope <id>] [--kind <kind>[,<kind>...]]
                                  [--out <report.json>]
+  kumihimo_snapshot explain <directory> <id|#index> [--generation <g>]
 
 capture plays a Replay JSON v1/v2 recording offscreen and writes a snapshot bundle:
   manifest.json, recording.json, actions.json, diagnostics.json and, per generation,
   g<g>/semantics.json, layout.json, paint.json, tree.txt and frame.png.
   Frames come from the scalar CPU reference renderer with synthetic placeholder glyph marks;
   --core-only captures no frames. Only placeholder text recordings are reproducible here.
+  --explain-layout records in layout.json why each box has its size; geometry is unchanged.
 verify loads a bundle and checks every member against bundle v1.
 diff verifies two bundles, reports mismatched conditions and otherwise their semantic, layout,
   action, paint and pixel differences as kumihimo-snapshot-diff JSON on stdout (or in --out).
@@ -44,12 +47,17 @@ semantic-diff compares two Semantic JSON v1 files, such as a bundle's g<g>/seman
   added, removed and moved entries, and role, name, state, value and action changes, matched by
   author ID. --scope compares only the subtree of one author ID; --kind reports only the listed
   kinds, such as value_changed,enabled_changed.
+explain verifies a bundle captured with layout explanations and prints why one node, named by
+  author ID or #<preorder index>, has its size in the last (or the given) generation: per axis,
+  what decided it and the available, requested, natural and limit values, then its text
+  measurements.
 
 Exit status:
   capture: 0 written, 1 rejected input or capture failure, 2 usage error.
   verify:  0 valid, 1 invalid bundle, 2 usage error.
   diff:    0 equal, 1 different, 2 invalid bundle or usage error, 3 incompatible conditions.
   semantic-diff: 0 equal, 1 different, 2 invalid input or usage error.
+  explain: 0 explained, 1 unknown or unexplained node, 2 invalid bundle or usage error.
 )";
 
 // Deliberately synthetic marks for placeholder glyph IDs, not a real font.
@@ -77,6 +85,7 @@ struct Arguments {
     std::string out;
     std::string generation = "last";
     bool core_only = false;
+    bool explain_layout = false;
 };
 
 std::optional<Arguments> parse_capture(int argc, char** argv) {
@@ -89,6 +98,8 @@ std::optional<Arguments> parse_capture(int argc, char** argv) {
             result.generation = argv[++i];
         else if (arg == "--core-only")
             result.core_only = true;
+        else if (arg == "--explain-layout")
+            result.explain_layout = true;
         else if (!arg.starts_with("--") && result.recording.empty())
             result.recording = std::string(arg);
         else
@@ -152,6 +163,7 @@ int capture(const Arguments& arguments) {
     GlyphCache cache(raster);
     CpuFrameCapture frames(&cache);
     OffscreenInput input{&*recording.value, &text};
+    input.explain_layout = arguments.explain_layout;
     if (!arguments.core_only) {
         input.capture = frames.backend();
         input.frames = &frames;
@@ -199,6 +211,41 @@ int verify(int argc, char** argv) {
     std::cout << (loaded.value->generations.size() == 1 ? "" : "s");
     for (const auto& g : loaded.value->generations) std::cout << " g" << g.generation;
     std::cout << ".\n";
+    return 0;
+}
+
+int explain(int argc, char** argv) {
+    std::vector<std::string_view> operands;
+    std::optional<std::uint64_t> generation;
+    for (int i = 2; i < argc; ++i) {
+        const std::string_view arg = argv[i];
+        if (arg == "--generation" && i + 1 < argc) {
+            generation = parse_number<std::uint64_t>(argv[++i]);
+            if (!generation) {
+                std::cerr << "error: --generation takes one generation index\n";
+                return 2;
+            }
+        } else if ((!arg.starts_with("--")) && operands.size() < 2) {
+            operands.push_back(arg);
+        } else {
+            std::cerr << usage;
+            return 2;
+        }
+    }
+    if (operands.size() != 2) {
+        std::cerr << usage;
+        return 2;
+    }
+    const auto loaded = verify_snapshot_bundle(std::string(operands[0]));
+    print(loaded.diagnostics);
+    if (!loaded) {
+        std::cerr << "error: " << operands[0] << " is not a valid snapshot bundle\n";
+        return 2;
+    }
+    const auto explained = explain_snapshot_layout(*loaded.value, operands[1], generation);
+    print(explained.diagnostics);
+    if (!explained) return 1;
+    std::cout << *explained.value;
     return 0;
 }
 
@@ -391,6 +438,7 @@ int main(int argc, char** argv) {
         if (command == "verify") return verify(argc, argv);
         if (command == "diff") return diff(argc, argv);
         if (command == "semantic-diff") return semantic_diff(argc, argv);
+        if (command == "explain") return explain(argc, argv);
         const auto arguments = command == "capture" ? parse_capture(argc, argv) : std::nullopt;
         if (!arguments) {
             std::cerr << usage;

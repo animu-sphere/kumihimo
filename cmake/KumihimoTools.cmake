@@ -5,6 +5,7 @@ add_library(kumihimo_snapshot
     tools/snapshot/src/png.cpp
     tools/snapshot/src/snapshot_bundle.cpp
     tools/snapshot/src/snapshot_diff.cpp
+    tools/snapshot/src/snapshot_explain.cpp
     tools/snapshot/src/snapshot_load.cpp
 )
 add_library(kumihimo::snapshot ALIAS kumihimo_snapshot)

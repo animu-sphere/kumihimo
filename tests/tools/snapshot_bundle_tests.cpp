@@ -343,12 +343,13 @@ struct SyntheticGlyphs final : kumihimo::GlyphRasterizer {
     }
 };
 
-kumihimo::OffscreenRun run(const kumihimo::ReplayRecording& input, bool frames) {
+kumihimo::OffscreenRun run(const kumihimo::ReplayRecording& input, bool frames, bool explain = false) {
     kumihimo::PlaceholderTextShaper text;
     SyntheticGlyphs raster;
     kumihimo::GlyphCache cache(raster);
     kumihimo::CpuFrameCapture capture(&cache);
     kumihimo::OffscreenInput offscreen{&input, &text};
+    offscreen.explain_layout = explain;
     if (frames) {
         offscreen.capture = capture.backend();
         offscreen.frames = &capture;
@@ -527,6 +528,49 @@ std::vector<kumihimo::Diagnostic> problems(const kumihimo::SnapshotBundle& bundl
     const auto result = kumihimo::load_snapshot_bundle(bundle);
     check(!result.value, "A damaged bundle must not load");
     return result.diagnostics;
+}
+
+void layout_explanations() {
+    const auto input = recording();
+    const kumihimo::SnapshotOptions options{.producer = "snapshot-tests"};
+    const auto plain = *kumihimo::build_snapshot_bundle(input, run(input, false), options).value;
+    const auto explained = *kumihimo::build_snapshot_bundle(input, run(input, false, true), options).value;
+    const auto member = [](const kumihimo::SnapshotBundle& bundle, std::string_view path) {
+        const auto* file = bundle.find(path);
+        check(file != nullptr, "Bundle must hold " + std::string(path));
+        return file->bytes;
+    };
+    check(!contains(member(plain, "g3/layout.json"), "explanation"), "An unexplained run must write no explanations");
+    check(contains(member(explained, "g3/layout.json"),
+                   "\"explanation\": {\"width\": {\"source\": \"viewport\", \"available\": 150.3"),
+          "An explained run must record the root filling the viewport");
+    for (const auto path : {"g3/paint.json", "g3/semantics.json", "g3/tree.txt", "recording.json"})
+        check(member(plain, path) == member(explained, path), "Explaining must not change " + std::string(path));
+
+    const auto bundle = loaded(explained);
+    const auto quit = kumihimo::explain_snapshot_layout(bundle, "quit");
+    check(quit && contains(*quit.value, "g3 node 3 \"quit\" (box): border box 134.3 x 36\n") &&
+              contains(*quit.value, "  width 134.3: stretched by its parent from 96 (available 134.3, natural 96") &&
+              contains(*quit.value, "  height 36: its content, 36"),
+          "explain must say why a stretched box has its size");
+    const auto text = kumihimo::explain_snapshot_layout(bundle, "#2", 3);
+    check(text && contains(*text.value, "text measurements: 3\n"), "explain must report a Text's measurements");
+    check(has(kumihimo::explain_snapshot_layout(bundle, "absent").diagnostics, "not_found", "/node"),
+          "An unknown node must be not_found");
+    check(has(kumihimo::explain_snapshot_layout(bundle, "#0", 1).diagnostics, "not_found", "/generation"),
+          "An unlisted generation must be not_found");
+    check(has(kumihimo::explain_snapshot_layout(loaded(plain), "quit").diagnostics, "unexplained", "/node"),
+          "A bundle without explanations must say so");
+
+    const auto sideways = edited(explained, "g3/layout.json", "\"source\": \"viewport\"", "\"source\": \"sideways\"");
+    check(has(problems(sideways), "invalid_member", "/g3/layout.json/nodes/0/explanation/width/source"),
+          "An unknown size source must be rejected");
+    const auto negative = edited(explained, "g3/layout.json", "\"measures\": 0", "\"measures\": -1");
+    check(has(problems(negative), "invalid_member", "/g3/layout.json/nodes/0/explanation/measures"),
+          "A negative measurement count must be rejected");
+    const auto unbounded = edited(explained, "g3/layout.json", "\"limited\": false", "\"limited\": null");
+    check(has(problems(unbounded), "invalid_member", "/g3/layout.json/nodes/0/explanation/width/limited"),
+          "limited must be a boolean");
 }
 
 void bundle_loading() {
@@ -848,6 +892,7 @@ int main(int argc, char** argv) {
         bundle_members();
         writer();
         bundle_loading();
+        layout_explanations();
         layer_summaries();
         path_summaries();
         bundle_diffs();

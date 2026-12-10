@@ -207,6 +207,16 @@ The [Modal composition](ui-model.md#implemented-c-form-authoring) uses Stack pla
 
 [Owner checks](../guides/testing.md#verification-ownership) for Modal are listed in testing. [Input](input.md#implemented-modal-interaction) owns scope and dismissal; [usage](../guides/modal-dialog.md) owns composition.
 
+## Implemented layout explanations
+
+`LayoutInput::explain` asks the pass to record, in `LayoutResult::explanations`, one `LayoutExplanation` per box in box order: per axis a `LayoutAxis` and the node's text measurement count. Without it the list is empty. Explaining never changes the boxes; it runs after placement, so the bases and text measurements it takes are not counted and do not affect geometry.
+
+- **Values.** `size` is the resolved border-box extent before transforms. `available` is the space the parent offered, which percentages resolve against: the parent's content box for a flow child, the containing box on an absolute child's offset axes, the viewport for the root and the viewport boundary for a root layer; it is NaN when indefinite. `natural` is the content plus border and padding, a height measured at the box's width. `requested` is what the declaration asks for: the points or resolved percentage, the measured `min_content`/`max_content` width, the other axis through the aspect ratio, and otherwise `natural`. `min` and `max` are the effective limits, including a `fit_content` width's intrinsic range, and `limited` says that they moved `requested`.
+- **Source.** `SizeSource` names the declaration (`fixed`, `percent`, `min_content`, `max_content`, `fit_content`, `aspect_ratio` or `content`) when the size is the clamped request. Otherwise the parent decided it: `viewport` for the root, `layer` for a popup, modal or drag preview, `offsets` for an absolute box, `grown` or `shrunk` along a Flex parent's main axis, and `stretched` for a cross axis, Stack area or Grid area. A `fit_content` width keeps its source, because its range already describes how it took the space.
+- **Measurements.** `measures` counts the shaper calls for the node's text during the pass; cached widths are not counted again.
+
+[Replay](replay.md#implemented-prototype-playback) carries explanations into its boxes and [inspection](inspection.md) into geometry observations when asked. Snapshot bundles record them in `layout.json`, and `kumihimo_snapshot explain` prints them as text; see [inspector-hierarchy](../guides/inspector-hierarchy.md#layout-explanations). The [explanation checks](../../tests/layout/explain_tests.cpp) cover every declaration, the root, stretching, growth, shrinking, offsets, limits, wrapped heights and measurement counts, and that boxes are unchanged.
+
 ## Boundary
 
 ```text
