@@ -97,7 +97,6 @@ Extend the existing Flex, Grid, Stack, absolute, anchored and scrolling [layout]
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
 | Automatic layout transitions | Keyed before/after layout rectangles animated as presentation transforms, beyond [property transitions](../architecture/styling.md#implemented-property-transitions), which snap automatic sizes; interruption, retargeting and reduced motion | Hit testing, clips, Portals and semantics agree with the presented rectangles during the transition |
-| Layout diagnostics | Overflow, cyclic dependencies, invalid and unsatisfiable constraints on the [unified diagnostic record](#api-facade-follow-ups) | Each case reports a stable code, node and constraint, with a source location when one exists |
 
 Docking follow-ups and virtual collections are [widget candidates](#collections-and-workspaces); measurement caches and incremental layout are [performance candidates](#layout-text-and-large-collections); direction-aware layout belongs to [localization](#later--localization-and-international-layout). Contracts: [layout](../architecture/layout.md), [input](../architecture/input.md).
 

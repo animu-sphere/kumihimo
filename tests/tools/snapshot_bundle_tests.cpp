@@ -568,6 +568,22 @@ void layout_explanations() {
     const auto negative = edited(explained, "g3/layout.json", "\"measures\": 0", "\"measures\": -1");
     check(has(problems(negative), "invalid_member", "/g3/layout.json/nodes/0/explanation/measures"),
           "A negative measurement count must be rejected");
+    // Layout warnings ride on their box's explanation and print after its measurements.
+    auto warned_run = run(input, false, true);
+    warned_run.output.generations.back().boxes[0].explanation->issues.push_back(
+        {"layout_overflow", kumihimo::Severity::warning, "/nodes/0/width", "Too wide."});
+    const auto warned = *kumihimo::build_snapshot_bundle(input, warned_run, options).value;
+    check(contains(member(warned, "g3/layout.json"),
+                   "\"measures\": 0, \"issues\": [{\"code\": \"layout_overflow\", \"path\": \"/nodes/0/width\", "
+                   "\"message\": \"Too wide.\"}]}"),
+          "A box's layout warnings must follow its measurements");
+    const auto menu = kumihimo::explain_snapshot_layout(loaded(warned), "menu");
+    check(menu &&
+              contains(*menu.value, "text measurements: 0\n  warning layout_overflow at /nodes/0/width: Too wide.\n"),
+          "explain must list the box's layout warnings");
+    check(has(problems(edited(warned, "g3/layout.json", "\"code\": \"layout_overflow\"", "\"code\": \"\"")),
+              "invalid_member", "/g3/layout.json/nodes/0/explanation/issues/0/code"),
+          "An empty warning code must be rejected");
     const auto unbounded = edited(explained, "g3/layout.json", "\"limited\": false", "\"limited\": null");
     check(has(problems(unbounded), "invalid_member", "/g3/layout.json/nodes/0/explanation/width/limited"),
           "limited must be a boolean");

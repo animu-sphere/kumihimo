@@ -166,6 +166,16 @@ std::string axis_json(const LayoutAxis& a) {
            ", \"limited\": " + (a.limited ? "true" : "false") + ", \"size\": " + number(a.size) + "}";
 }
 
+// A box's layout warnings, written only when it has some.
+std::string issues_json(const std::vector<Diagnostic>& issues) {
+    if (issues.empty()) return {};
+    std::string out = ", \"issues\": [";
+    for (std::size_t i = 0; i < issues.size(); ++i)
+        out += (i ? ", " : "") + std::string("{\"code\": ") + quote(issues[i].code) +
+               ", \"path\": " + quote(issues[i].path) + ", \"message\": " + quote(issues[i].message) + "}";
+    return out + "]";
+}
+
 std::string layout_json(const Generation& g) {
     std::vector<std::string> nodes;
     for (std::uint32_t i = 0; i < g.nodes.size(); ++i) {
@@ -188,7 +198,7 @@ std::string layout_json(const Generation& g) {
             if (const auto& e = box->explanation)
                 out += ", \"explanation\": {\"width\": " + axis_json(e->width) +
                        ", \"height\": " + axis_json(e->height) +
-                       ", \"measures\": " + number(std::uint64_t(e->measures)) + "}";
+                       ", \"measures\": " + number(std::uint64_t(e->measures)) + issues_json(e->issues) + "}";
             out += "}";
         }
         nodes.push_back(std::move(out));

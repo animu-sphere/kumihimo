@@ -299,9 +299,19 @@ struct Loader {
                 c.numbers(at(scroll, "extent"), np + "/scroll/extent", 2);
                 c.numbers(at(scroll, "offset"), np + "/scroll/offset", 2);
             }
-            if (const auto* e = c.object(at(n, "explanation"), np + "/explanation", {"width", "height", "measures"})) {
+            if (const auto* e =
+                    c.object(at(n, "explanation"), np + "/explanation", {"width", "height", "measures"}, {"issues"})) {
                 for (const auto name : {"width", "height"}) explained_axis(at(e, name), np + "/explanation/" + name);
                 c.integer(at(e, "measures"), np + "/explanation/measures");
+                const auto ip = np + "/explanation/issues";
+                if (const auto* issues = c.array(at(e, "issues"), ip, max_document_nodes))
+                    for (std::size_t k = 0; k < issues->size(); ++k) {
+                        const auto kp = ip + "/" + std::to_string(k);
+                        if (const auto* issue = c.object(&(*issues)[k], kp, {"code", "path", "message"}))
+                            for (const auto key : {"code", "path", "message"})
+                                if (const auto text = c.text(at(issue, key), kp + "/" + key); text && text->empty())
+                                    c.fail(kp + "/" + key, "Expected a nonempty string.");
+                    }
             }
         }
         g.layout = std::move(*value);
