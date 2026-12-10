@@ -2,6 +2,8 @@
 #include "../detail/checks.hpp"
 #include "../detail/grid_placement.hpp"
 #include "../detail/modal.hpp"
+#include "../detail/width_layout.hpp"
+#include <algorithm>
 #include <string>
 
 namespace kumihimo {
@@ -17,12 +19,8 @@ std::vector<Diagnostic> validate(const LayoutInput& input) {
                     "Provide one resolved style per tree node (" + std::to_string(input.tree->size()) +
                         "), indexed by NodeHandle::index.");
     }
-    for (std::size_t i = 0; i < input.styles.size(); ++i) {
-        auto style = validate(input.styles[i], "/styles/" + std::to_string(i));
-        errors.insert(errors.end(), style.begin(), style.end());
-        const auto& resolved = input.styles[i];
-        if (resolved.display != Display::grid) continue;
-        const auto path = "/styles/" + std::to_string(i);
+    // A Grid arrangement's tracks and its children's cells; `path` locates the arrangement's own fields.
+    const auto grid = [&](std::size_t i, const ResolvedStyle& resolved, const std::string& path) {
         // Fill columns repeat by the assigned width, so children are checked against the fewest, one column.
         const bool fill = resolved.grid_fill_columns.has_value();
         const bool columns_implicit = resolved.grid_auto_columns.has_value();
@@ -47,7 +45,7 @@ std::vector<Diagnostic> validate(const LayoutInput& input) {
         if (!input.tree || input.styles.size() != input.tree->size() ||
             !bounded(resolved.grid_columns, fill || columns_implicit) || !bounded(resolved.grid_rows, implicit) ||
             (fill && (!resolved.grid_columns.empty() || !implicit || columns_implicit)))
-            continue;
+            return;
         const std::size_t columns = fill ? 1 : resolved.grid_columns.size();
         std::vector<const ResolvedStyle*> items;
         std::vector<std::uint32_t> placed;
@@ -78,11 +76,11 @@ std::vector<Diagnostic> validate(const LayoutInput& input) {
                             "Span at most the parent Grid's explicit rows, or declare grid_auto_rows.");
             }
         }
-        if (!spans) continue;
+        if (!spans) return;
         const auto placement = detail::place_grid({columns, resolved.grid_rows.size(), columns_implicit, implicit, fill,
                                                    resolved.grid_auto_flow == GridAutoFlow::dense},
                                                   items);
-        if (!placement.failed) continue;
+        if (!placement.failed) return;
         const auto at = "/styles/" + std::to_string(placed[*placement.failed]);
         switch (placement.failure) {
             case detail::GridPlacement::Failure::capacity:
@@ -106,6 +104,19 @@ std::vector<Diagnostic> validate(const LayoutInput& input) {
                 check.error("grid_overlap", at,
                             "Give the child an area no earlier child with an explicit column and row covers.");
                 break;
+        }
+    };
+    for (std::size_t i = 0; i < input.styles.size(); ++i) {
+        auto style = validate(input.styles[i], "/styles/" + std::to_string(i));
+        errors.insert(errors.end(), style.begin(), style.end());
+        const auto& resolved = input.styles[i];
+        const auto path = "/styles/" + std::to_string(i);
+        if (resolved.display == Display::grid) grid(i, resolved, path);
+        // Each width layout that arranges a Grid is checked as it would place the children.
+        for (std::size_t n = 0; n < std::min(resolved.width_layouts.size(), max_width_layouts); ++n) {
+            ResolvedStyle arranged = resolved;
+            detail::arrange(arranged, resolved, &resolved.width_layouts[n]);
+            if (arranged.display == Display::grid) grid(i, arranged, path + "/width_layouts/" + std::to_string(n));
         }
     }
     if (input.tree && !input.scroll_offsets.empty() && input.scroll_offsets.size() != input.tree->size()) {

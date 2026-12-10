@@ -2,6 +2,7 @@
 #include "../detail/style_checks.hpp"
 #include "../detail/box_transform.hpp"
 #include "../detail/grid_placement.hpp"
+#include "../detail/width_layout.hpp"
 #include <cmath>
 #include <string>
 #include <utility>
@@ -100,6 +101,27 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
          {std::pair{style.grid_column_span, "/grid_column_span"}, std::pair{style.grid_row_span, "/grid_row_span"}})
         if (span < 1 || span > max_grid_span)
             check.error("out_of_range", path + field, "Use a Grid span from 1 to 256 tracks.");
+    const Path layouts = path + "/width_layouts";
+    if (style.width_layouts.size() > max_width_layouts)
+        check.error("width_layout_bound", layouts, "Declare at most 16 width layouts.");
+    else
+        for (std::size_t i = 0; i < style.width_layouts.size(); ++i) {
+            const auto& layout = style.width_layouts[i];
+            const Path at = layouts.at("/", i);
+            check.non_negative(layout.at_least, at + "/at_least");
+            if (std::isnan(layout.below))
+                check.error("invalid_number", at + "/below", "Use a number or +infinity.");
+            else if (std::isfinite(layout.at_least) && layout.below <= layout.at_least)
+                check.error("out_of_range", at + "/below", "Use a width range whose end exceeds at_least.");
+            if (layout.display == Display::none)
+                check.error("out_of_range", at + "/display",
+                            "Arrange children as flex, stack or grid; display none changes the box's own size.");
+            // The declared fields are checked as they would resolve, by the rules above.
+            ResolvedStyle arranged;
+            arrange(arranged, arranged, &layout);
+            if (arranged.display == Display::none) arranged.display = Display::flex;
+            check_resolved_style(arranged, at, errors);
+        }
     for (const auto& [offset, field] : {std::pair{&style.left, "/left"}, std::pair{&style.top, "/top"},
                                         std::pair{&style.right, "/right"}, std::pair{&style.bottom, "/bottom"}})
         if (*offset) check.finite(**offset, path + field);

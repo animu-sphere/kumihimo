@@ -84,6 +84,17 @@ The [percentage checks](../../tests/layout/percent_tests.cpp) cover definite Fle
 
 The [intrinsic checks](../../tests/layout/intrinsic_tests.cpp) cover Text widths, limits, heights, rows, wrapping rows, columns, Grids with fixed and spanning children, margins, fixed and max-content children, flexing and Stack stretch, and rejection; the [view source checks](../../tests/ui/view_source_tests.cpp) cover `.kumihimo` parity. The [Inspector's](../guides/inspector-hierarchy.md#item-path) Selected button is `fit_content`, as wide as its label rather than the card.
 
+## Implemented width layouts
+
+`ResolvedStyle::width_layouts` lets a box rearrange its children by its own assigned width rather than the window's. Each `WidthLayout` names a half-open range `[at_least, below)` of the box's border-box width and replaces any of `display` (`flex`, `stack` or `grid`), `direction`, `flex_wrap`, `align_content`, `justify`, `align`, `gap`, `column_gap`, `row_gap`, `grid_columns` and `grid_fill_columns`. None of them changes the box's own width, so choosing by that width cannot cycle.
+
+- **Choice.** Whenever layout measures or places the box at a border-box width, assigned by its parent or fixed by its own declaration after its limits, the first entry whose range holds that width applies; otherwise the box keeps its own fields. A width equal to `below` is outside the range and one equal to `at_least` inside, so adjacent ranges split a threshold exactly. Later entries apply only where earlier ones do not.
+- **Natural widths.** A box measured without an assigned width, for its natural or intrinsic width, uses its own fields. A content-sized box therefore takes the width its own arrangement needs and is then arranged for that width: a row of two 30-unit children is 60 wide, and an entry below 100 then stacks them in that width.
+- **Validation.** At most 16 entries (`width_layout_bound` at `/width_layouts`). `at_least` must be finite and nonnegative, and `below` greater than it or +infinity (`out_of_range` at `/width_layouts/<n>/below`). `display: none` is `out_of_range`, and declared fields follow their own rules under `/width_layouts/<n>/<field>`. A Grid arrangement is checked against the children it would place: track and span errors report at the entry's fields or the child.
+- **Cascade.** `width_layouts` is an ordinary declaration: a later rule or an instance override replaces the whole list, an empty list clears it, and it does not inherit. Replay records it with the resolved style. There is no `.kumihimo` syntax yet.
+
+The [width layout checks](../../tests/layout/width_layout_tests.cpp) cover switching, range ends, first-match precedence, natural widths, Grid columns and a Grid stacked as a column, explanations of the rearranged children, rejection and the cascade. The [Inspector](../guides/inspector-hierarchy.md#property-sections) stacks each property caption above its control when its `properties` Grid is narrower than 360 units, whether the window or the docked pane is narrow.
+
 ## Implemented aspect ratio
 
 `aspect_ratio` (`float`, default 0) is a border box's width divided by its height; 0 keeps the axes independent. A positive ratio settles the box's size in this order:
@@ -286,7 +297,7 @@ Settled by the resolved-style contract: the only units are `automatic`, logical 
 
 These rules are implementation decisions to record with examples and algorithm tests. Percentage offsets and limits, advanced grid, and browser-specific formatting behavior are deferred until needed.
 
-Responsive application layout should consume an explicit logical viewport or containing-box size. Breakpoint/rule syntax and general constraint/flow solvers are later consumer-driven candidates, following flex, scrolling, absolute positioning, and explicit grid. They must remain backend-neutral and diagnose conflicting or unsatisfiable rules. Validate selected viewport/scale fixtures through [inspection tooling](inspection.md), without claiming browser layout compatibility.
+Responsive application layout consumes the box's own assigned width through [width layouts](#implemented-width-layouts) rather than the window size. Conditions on named containers and general constraint/flow solvers are later consumer-driven candidates, following flex, scrolling, absolute positioning, and explicit grid. They must remain backend-neutral and diagnose conflicting or unsatisfiable rules. Validate selected viewport/scale fixtures through [inspection tooling](inspection.md), without claiming browser layout compatibility.
 
 ## Proposed logical direction and edges
 

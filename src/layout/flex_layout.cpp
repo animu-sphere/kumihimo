@@ -4,6 +4,7 @@
 #include "../detail/grid_placement.hpp"
 #include "../detail/layout_snapshot.hpp"
 #include "../detail/modal.hpp"
+#include "../detail/width_layout.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -47,6 +48,13 @@ public:
         : tree_(*input.tree), styles_(input.styles), offsets_(input.scroll_offsets), text_(*input.text),
           basis_(tree_.size()), reference_(tree_.size(), indefinite), measured_(tree_.size()), placed_(tree_.size()),
           displayed_(tree_.size()), intrinsic_(tree_.size()), explain_(input.explain), measures_(tree_.size()) {
+        // Width layouts rearrange a copy of the styles as boxes are measured and placed at different widths.
+        if (std::any_of(styles_.begin(), styles_.end(), [](const auto& s) { return !s.width_layouts.empty(); })) {
+            base_ = styles_;
+            arranged_.assign(styles_.begin(), styles_.end());
+            chosen_.resize(arranged_.size());
+            styles_ = arranged_;
+        }
         list_children();
     }
 
@@ -196,6 +204,22 @@ private:
               {{axis(property_names::drag_preview_x, true), axis(property_names::drag_preview_y, false)}, size});
     }
 
+    // Rearranges a box with width layouts for the border-box width it is measured or placed at; a box measured
+    // without one keeps its own arrangement. Only the box's own children see the difference.
+    void arrange(std::uint32_t index, std::optional<float> width) {
+        if (arranged_.empty() || base_[index].width_layouts.empty()) return;
+        const auto* layout = width ? detail::width_layout(base_[index], *width) : nullptr;
+        if (layout == chosen_[index]) return;
+        chosen_[index] = layout;
+        detail::arrange(arranged_[index], base_[index], layout);
+    }
+    // A width the box's own declaration fixes, clamped, else none.
+    std::optional<float> fixed_width(std::uint32_t index) const {
+        const auto fixed = declared(index, true);
+        if (fixed.kind != Dimension::Kind::points) return std::nullopt;
+        return limits(styles_[index], true).clamp(fixed.value);
+    }
+
     static bool intrinsic(Dimension::Kind kind) {
         return kind == Dimension::Kind::min_content || kind == Dimension::Kind::max_content ||
                kind == Dimension::Kind::fit_content;
@@ -226,6 +250,7 @@ private:
     // Grid's columns at their children's min-content widths. Each child contributes its clamped min-content width
     // (its fixed or max-content width when it declares one) plus margins.
     float min_content(std::uint32_t index) {
+        arrange(index, std::nullopt);
         const auto& style = styles_[index];
         const UiNode& node = *tree_.get(handle(index));
         const float edges = total(style.border, true) + total(style.padding, true);
@@ -283,6 +308,8 @@ private:
     // Unclamped border-box size before flexing: a fixed dimension, else content plus border and padding.
     // Unconstrained bases are cached. Assigned widths remeasure text and descendant heights.
     Size basis(std::uint32_t index, std::optional<float> border_width = std::nullopt) {
+        arrange(index,
+                border_width ? std::optional(limits(styles_[index], true).clamp(*border_width)) : fixed_width(index));
         if (!border_width && basis_[index]) return *basis_[index];
         const auto& style = styles_[index];
         const UiNode& node = *tree_.get(handle(index));
@@ -413,6 +440,7 @@ private:
     // give one. A Text takes its first line's; another box takes its first flow child's, where a Flex row prefers
     // its first baseline-aligned child in its first line, and a child without a baseline gives its bottom edge.
     std::optional<float> first_baseline(std::uint32_t index, const Size& border) {
+        arrange(index, border.width);
         const auto& style = styles_[index];
         const UiNode& node = *tree_.get(handle(index));
         const auto content = inset(inset({{}, border}, style.border), style.padding);
@@ -735,6 +763,7 @@ private:
     }
 
     void place(std::uint32_t index, std::uint32_t parent, const Rect& border_box) {
+        arrange(index, border_box.size.width);
         const auto& style = styles_[index];
         const auto at = static_cast<std::uint32_t>(result_.boxes.size());
         auto clip =
@@ -1073,6 +1102,10 @@ private:
             const bool layer = !root && detail::root_layer(*tree_.get(handle(index)));
             // The reference the box was placed with; taking its ancestors' bases re-referred it.
             reference_[index] = layer ? boundary : offered_[at];
+            if (!root) {
+                const auto& holder = result_.boxes[box.parent];
+                arrange(holder.node.index, holder.border_box.size.width);
+            }
             const auto& parent = styles_[root ? index : result_.boxes[box.parent].node.index];
             LayoutExplanation explanation{.measures = counts[index]};
             const float natural_width = basis(index).width;
@@ -1249,6 +1282,11 @@ private:
 
     const UiTree& tree_;
     std::span<const ResolvedStyle> styles_;
+    // When any style has width layouts: the input styles, the arranged copy styles_ refers to, and each box's
+    // chosen layout.
+    std::span<const ResolvedStyle> base_;
+    std::vector<ResolvedStyle> arranged_;
+    std::vector<const WidthLayout*> chosen_;
     std::span<const Point> offsets_;
     TextShaper& text_;
     std::vector<std::optional<Size>> basis_;

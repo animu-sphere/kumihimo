@@ -195,6 +195,43 @@ std::vector<GridTrack> tracks(const JsonValue& value, const std::string& path) {
     for (std::size_t i = 0; i < values.size(); ++i) result.push_back(track(values[i], path + "/" + std::to_string(i)));
     return result;
 }
+// Arrangements a box takes in ranges of its own width; each object names its range and the fields it replaces.
+std::vector<WidthLayout> width_layouts(const JsonValue& value, const std::string& path) {
+    const auto& values = array(value, path);
+    if (values.size() > max_width_layouts) fail("width_layout_bound", path, "Declare at most 16 width layouts.");
+    std::vector<WidthLayout> result;
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        const auto at = path + "/" + std::to_string(i);
+        const auto& o = object(values[i], at, {"at_least", "below"},
+                               {"display", "direction", "flex_wrap", "align_content", "justify", "align", "gap",
+                                "column_gap", "row_gap", "grid_columns", "grid_fill_columns"});
+        WidthLayout layout{real(o.at("at_least"), at + "/at_least"), maximum(o.at("below"), at + "/below")};
+        const auto field = [&](std::string_view key) {
+            const auto found = o.find(key);
+            return found == o.end() ? nullptr : &found->second;
+        };
+        const auto key = [&](std::string_view name) { return at + "/" + std::string(name); };
+        if (const auto* v = field("display")) layout.display = choice<Display>(*v, key("display"), display_names);
+        if (const auto* v = field("direction"))
+            layout.direction = choice<FlexDirection>(*v, key("direction"), direction_names);
+        if (const auto* v = field("flex_wrap")) layout.flex_wrap = choice<FlexWrap>(*v, key("flex_wrap"), wrap_names);
+        if (const auto* v = field("align_content"))
+            layout.align_content = choice<AlignContent>(*v, key("align_content"), align_content_names);
+        if (const auto* v = field("justify")) layout.justify = choice<Justify>(*v, key("justify"), justify_names);
+        if (const auto* v = field("align")) layout.align = choice<Align>(*v, key("align"), align_names);
+        if (const auto* v = field("gap")) layout.gap = real(*v, key("gap"));
+        if (const auto* v = field("column_gap")) layout.column_gap = real(*v, key("column_gap"));
+        if (const auto* v = field("row_gap")) layout.row_gap = real(*v, key("row_gap"));
+        if (const auto* v = field("grid_columns")) layout.grid_columns = tracks(*v, key("grid_columns"));
+        if (const auto* v = field("grid_fill_columns"))
+            layout.grid_fill_columns = std::holds_alternative<std::nullptr_t>(v->value)
+                                           ? std::optional<GridTrack>{}
+                                           : std::optional(track(*v, key("grid_fill_columns")));
+        result.push_back(std::move(layout));
+    }
+    return result;
+}
+
 Modifiers modifiers(const JsonValue& value, const std::string& path) {
     const auto& o = object(value, path, {"shift", "control", "alt", "super"});
     return {boolean(o.at("shift"), path + "/shift"), boolean(o.at("control"), path + "/control"),
@@ -289,6 +326,7 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
                 "grid_auto_columns",
                 "grid_auto_flow",
                 "grid_fill_columns",
+                "width_layouts",
                 "grid_column",
                 "grid_row",
                 "position",
@@ -371,6 +409,8 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
         s.grid_auto_flow = choice<GridAutoFlow>(field->second, path + "/grid_auto_flow", grid_auto_flow_names);
     if (const auto field = o.find("grid_fill_columns"); field != o.end())
         s.grid_fill_columns = track(field->second, path + "/grid_fill_columns");
+    if (const auto field = o.find("width_layouts"); field != o.end())
+        s.width_layouts = width_layouts(field->second, path + "/width_layouts");
     for (const auto& [key, index] : {std::pair{"grid_column", &s.grid_column}, std::pair{"grid_row", &s.grid_row}})
         if (const auto field = o.find(key); field != o.end())
             *index = static_cast<std::uint16_t>(integer(field->second, path + "/" + key, 0,
@@ -984,6 +1024,27 @@ JsonValue style_json(const ResolvedStyle& s) {
     if (s.grid_auto_flow != GridAutoFlow::sparse)
         result["grid_auto_flow"] = name(s.grid_auto_flow, grid_auto_flow_names);
     if (s.grid_fill_columns) result["grid_fill_columns"] = track_json(*s.grid_fill_columns);
+    if (!s.width_layouts.empty()) {
+        Array layouts;
+        for (const auto& layout : s.width_layouts) {
+            Object o{{"at_least", real_json(layout.at_least)}, {"below", maximum_json(layout.below)}};
+            if (layout.display) o["display"] = name(*layout.display, display_names);
+            if (layout.direction) o["direction"] = name(*layout.direction, direction_names);
+            if (layout.flex_wrap) o["flex_wrap"] = name(*layout.flex_wrap, wrap_names);
+            if (layout.align_content) o["align_content"] = name(*layout.align_content, align_content_names);
+            if (layout.justify) o["justify"] = name(*layout.justify, justify_names);
+            if (layout.align) o["align"] = name(*layout.align, align_names);
+            if (layout.gap) o["gap"] = real_json(*layout.gap);
+            if (layout.column_gap) o["column_gap"] = real_json(*layout.column_gap);
+            if (layout.row_gap) o["row_gap"] = real_json(*layout.row_gap);
+            if (layout.grid_columns) o["grid_columns"] = tracks_json(*layout.grid_columns);
+            if (layout.grid_fill_columns)
+                o["grid_fill_columns"] =
+                    *layout.grid_fill_columns ? track_json(**layout.grid_fill_columns) : JsonValue{};
+            layouts.push_back(JsonValue{std::move(o)});
+        }
+        result["width_layouts"] = JsonValue{std::move(layouts)};
+    }
     if (s.grid_column) result["grid_column"] = number(*s.grid_column);
     if (s.grid_row) result["grid_row"] = number(*s.grid_row);
     if (s.position != Position::flow) result["position"] = name(s.position, position_names);
