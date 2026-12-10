@@ -399,6 +399,33 @@ view Sized {
           "A view's percentage must resolve against its parent");
 }
 
+// Intrinsic widths written in a view present what the Dimension kinds present.
+void intrinsic_parity() {
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {320, 160}, .text = &text}), view({.viewport = {320, 160}, .text = &text});
+    take(cpp.mount(Column({Text("abcd").id("most").width(Dimension::max_content()),
+                           Text("abcd").id("least").width(Dimension::min_content()),
+                           Text("abcd").id("fit").width(Dimension::fit_content())})
+                       .id("frame")));
+    take(view.mount(take(load(R"view(
+view Intrinsic {
+    Column {
+        id: frame
+        Text { id: most text: "abcd" width: max_content }
+        Text { id: least text: "abcd" width: min_content }
+        Text { id: fit text: "abcd" width: fit_content }
+    }
+}
+)view"))));
+    same(cpp, view, "A view's intrinsic widths must present what the Dimension kinds present");
+    const auto width = [&](const char* id) {
+        const auto index = take(resolve_target(view.inspection(), AuthorIdTarget{id})).index;
+        return view.inspection().elements[index].geometry->border_box.size.width;
+    };
+    check(width("most") == 32 && width("least") == 8 && width("fit") == 32,
+          "A view's intrinsic widths must size the text without stretching");
+}
+
 // An aspect ratio written in a view presents what the C++ modifier presents.
 void aspect_ratio_parity() {
     PlaceholderTextShaper text;
@@ -1274,6 +1301,7 @@ int main() {
         settings_form_parity();
         alignment_parity();
         percent_parity();
+        intrinsic_parity();
         aspect_ratio_parity();
         diagnostics();
         runtime_names();

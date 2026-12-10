@@ -322,9 +322,14 @@ struct detail::ViewLoader {
         report("view_value", written.span, "Give `" + property.name + "` one number.");
         return std::nullopt;
     }
-    // Points, or a share of the parent's content box written `50%`.
+    // Points, a share of the parent's content box written `50%`, or `min_content`, `max_content` or `fit_content`.
     std::optional<Dimension> size(const Property& property) {
         const auto& written = property.value;
+        if (written.form == Written::Form::name)
+            for (const auto& [word, value] : {std::pair{"min_content", Dimension::min_content()},
+                                              std::pair{"max_content", Dimension::max_content()},
+                                              std::pair{"fit_content", Dimension::fit_content()}})
+                if (written.text == word) return value;
         if (written.form == Written::Form::numbers && written.numbers.size() == 1 && written.percent)
             return Dimension::percent(written.numbers.front());
         if (const auto value = number(property)) return Dimension::points(*value);

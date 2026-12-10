@@ -358,6 +358,19 @@ void wrap_styles_round_trip() {
     check(!cell && has(cell.diagnostics, "unknown_value", "/steps/0/styles/0/stack_vertical"),
           "Stack and Grid child alignment must reject an encoded baseline");
     check(json.find("\"width\":\"62.5%\"") != std::string::npos, "A percentage must encode as \"<number>%\"");
+    auto sized = source;
+    sized.styles[0].width = kumihimo::Dimension::fit_content();
+    sized.styles[0].height = kumihimo::Dimension::min_content();
+    sized.styles[1].width = kumihimo::Dimension::max_content();
+    const auto intrinsic = save(sized);
+    check(intrinsic.find("\"width\":\"fit_content\"") != std::string::npos &&
+              intrinsic.find("\"height\":\"min_content\"") != std::string::npos &&
+              intrinsic.find("\"width\":\"max_content\"") != std::string::npos && load(intrinsic) == sized &&
+              kumihimo::compare_replay(play(sized), play(load(intrinsic))).empty(),
+          "Intrinsic sizes must encode by keyword and replay identically");
+    const auto unknown = kumihimo::load_replay(changed(intrinsic, "\"fit_content\"", "\"fit\""));
+    check(!unknown && has(unknown.diagnostics, "unknown_value", "/styles/0/width"),
+          "An unknown size keyword must report its field");
     check(json.find("\"aspect_ratio\":2.5") != std::string::npos, "An aspect ratio must encode as a number");
     const auto unratioed = kumihimo::load_replay(changed(json, "\"aspect_ratio\":2.5", "\"aspect_ratio\":\"wide\""));
     check(!unratioed && has(unratioed.diagnostics, "schema_type", "/steps/0/styles/0/aspect_ratio"),

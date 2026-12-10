@@ -158,14 +158,22 @@ Color color(const JsonValue& value, const std::string& path) {
     return {real(o.at("r"), path + "/r"), real(o.at("g"), path + "/g"), real(o.at("b"), path + "/b"),
             real(o.at("a"), path + "/a")};
 }
-// A number of points, "auto", or a percentage written "<number>%".
+constexpr std::array<std::pair<std::string_view, Dimension>, 3> intrinsic_sizes{
+    std::pair{"min_content", Dimension::min_content()}, std::pair{"max_content", Dimension::max_content()},
+    std::pair{"fit_content", Dimension::fit_content()}};
+// A number of points, "auto", an intrinsic keyword, or a percentage written "<number>%".
 Dimension dimension(const JsonValue& value, const std::string& path) {
+    if (const auto* text = std::get_if<std::string>(&value.value))
+        for (const auto& [word, size] : intrinsic_sizes)
+            if (*text == word) return size;
     if (const auto* text = std::get_if<std::string>(&value.value); text && text->ends_with('%')) {
         float share = 0;
         const auto end = text->data() + text->size() - 1;
         const auto parsed = std::from_chars(text->data(), end, share);
         if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(share))
-            fail("unknown_value", path, "Expected a number, \"auto\" or a percentage such as \"50%\".");
+            fail("unknown_value", path,
+                 "Expected a number, \"auto\", \"min_content\", \"max_content\", \"fit_content\" or a percentage "
+                 "such as \"50%\".");
         return Dimension::percent(share);
     }
     if (keyword(value, path, "auto")) return {};
@@ -879,6 +887,8 @@ JsonValue dimension_json(const Dimension& d) {
         const auto written = std::to_chars(buffer, buffer + sizeof(buffer), d.value);
         return text(std::string(buffer, written.ptr) + "%");
     }
+    for (const auto& [word, size] : intrinsic_sizes)
+        if (d.kind == size.kind) return text(std::string(word));
     return d.kind == Dimension::Kind::automatic ? text("auto") : real_json(d.value);
 }
 JsonValue maximum_json(float value) { return std::isinf(value) ? text("none") : real_json(value); }

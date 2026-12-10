@@ -35,7 +35,7 @@ struct Limits {
     float max = 0;
     float clamp(float value) const { return std::min(std::max(value, min), max); }
 };
-Limits limits(const ResolvedStyle& style, bool horizontal) {
+Limits style_limits(const ResolvedStyle& style, bool horizontal) {
     const float floor = total(style.border, horizontal) + total(style.padding, horizontal);
     const float min = std::max(horizontal ? style.min_width : style.min_height, floor);
     return {min, std::max(horizontal ? style.max_width : style.max_height, min)};
@@ -46,7 +46,7 @@ public:
     explicit Engine(const LayoutInput& input)
         : tree_(*input.tree), styles_(input.styles), offsets_(input.scroll_offsets), text_(*input.text),
           basis_(tree_.size()), reference_(tree_.size(), indefinite), measured_(tree_.size()), placed_(tree_.size()),
-          displayed_(tree_.size()) {
+          displayed_(tree_.size()), intrinsic_(tree_.size()) {
         list_children();
     }
 
@@ -56,6 +56,8 @@ public:
         if (style.display == Display::none) return {std::move(result_), {}};
         Rect box{{style.margin.left, style.margin.top}, {}};
         reference_[0] = viewport;
+        measure_intrinsic();
+        if (!errors_.empty()) return {std::nullopt, std::move(errors_)};
         for (bool horizontal : {true, false}) {
             const auto fixed = declared(0, horizontal);
             const float available = along(viewport, horizontal) - total(style.margin, horizontal);
@@ -191,6 +193,90 @@ private:
         };
         place(index, 0,
               {{axis(property_names::drag_preview_x, true), axis(property_names::drag_preview_y, false)}, size});
+    }
+
+    static bool intrinsic(Dimension::Kind kind) {
+        return kind == Dimension::Kind::min_content || kind == Dimension::Kind::max_content ||
+               kind == Dimension::Kind::fit_content;
+    }
+    // A box's border-box limits on one axis; a fit_content width is also kept between its min-content and
+    // max-content widths, which its own limits then clamp.
+    Limits limits(const ResolvedStyle& style, bool horizontal) const {
+        auto bounds = style_limits(style, horizontal);
+        if (!horizontal || style.width.kind != Dimension::Kind::fit_content) return bounds;
+        const auto& range = intrinsic_[static_cast<std::size_t>(&style - styles_.data())];
+        if (!range) return bounds;
+        return {bounds.clamp(range->first), bounds.clamp(range->second)};
+    }
+
+    // The min-content and max-content border-box widths of every box whose width asks for them, children before
+    // parents, measured with their own width automatic and percentages indefinite.
+    void measure_intrinsic() {
+        for (auto index = static_cast<std::uint32_t>(tree_.size()); index-- > 0;) {
+            if (!intrinsic(styles_[index].width.kind) || styles_[index].display == Display::none) continue;
+            const float least = min_content(index);
+            const float most = basis(index).width;
+            basis_[index].reset();
+            intrinsic_[index] = std::pair{least, std::max(least, most)};
+        }
+    }
+    // A box's min-content border-box width before its own limits: a Text's widest line wrapped at zero width; a
+    // Flex row's children side by side, unless it wraps; a column's, wrapping row's or Stack's widest child; a
+    // Grid's columns at their children's min-content widths. Each child contributes its clamped min-content width
+    // (its fixed or max-content width when it declares one) plus margins.
+    float min_content(std::uint32_t index) {
+        const auto& style = styles_[index];
+        const UiNode& node = *tree_.get(handle(index));
+        const float edges = total(style.border, true) + total(style.padding, true);
+        if (node.kind == NodeKind::text) return measure(index, node, 0.f).width + edges;
+        const auto& children = displayed_children(index);
+        const auto contribution = [&](std::uint32_t child) {
+            const auto& width = styles_[child].width;
+            const float own = width.kind == Dimension::Kind::points ? width.value
+                              : width.kind == Dimension::Kind::max_content && intrinsic_[child]
+                                  ? intrinsic_[child]->second
+                                  : min_content(child);
+            return limits(styles_[child], true).clamp(own) + total(styles_[child].margin, true);
+        };
+        float content = 0;
+        if (style.display == Display::grid) {
+            const auto shape = grid_shape(style, children, std::nullopt);
+            std::vector<float> sizes(shape.columns.size(), 0);
+            for (std::size_t column = 0; column < sizes.size(); ++column) {
+                const auto& track = shape.columns[column];
+                sizes[column] = track.kind == GridTrack::Kind::points ? track.value : track.minimum;
+            }
+            std::vector<std::size_t> spanning;
+            for (std::size_t i = 0; i < children.size(); ++i) {
+                const auto& cell = shape.cells[i];
+                if (cell.column_span > 1) {
+                    spanning.push_back(i);
+                } else if (shape.columns[cell.column].kind != GridTrack::Kind::points) {
+                    sizes[cell.column] = std::max(sizes[cell.column], contribution(children[i]));
+                }
+            }
+            for (std::size_t column = 0; column < sizes.size(); ++column)
+                sizes[column] = std::clamp(sizes[column], shape.columns[column].minimum, shape.columns[column].maximum);
+            // A spanning child's excess grows the non-points columns it crosses in equal shares.
+            for (const auto i : spanning) {
+                const auto& cell = shape.cells[i];
+                std::vector<std::size_t> growable;
+                for (auto column = cell.column; column < cell.column + cell.column_span; ++column)
+                    if (shape.columns[column].kind != GridTrack::Kind::points) growable.push_back(column);
+                const float excess =
+                    contribution(children[i]) - span_extent(sizes, cell.column, cell.column_span, style.column_gap);
+                if (excess <= 0 || growable.empty()) continue;
+                for (const auto column : growable) sizes[column] += excess / static_cast<float>(growable.size());
+            }
+            content = track_extent(sizes, style.column_gap);
+        } else if (style.display == Display::flex && style.direction == FlexDirection::row &&
+                   style.flex_wrap == FlexWrap::no_wrap) {
+            for (const auto child : children) content += contribution(child);
+            if (!children.empty()) content += style.gap * static_cast<float>(children.size() - 1);
+        } else {
+            for (const auto child : children) content = std::max(content, contribution(child));
+        }
+        return content + edges;
     }
 
     // Unclamped border-box size before flexing: a fixed dimension, else content plus border and padding.
@@ -379,6 +465,12 @@ private:
     // reference is indefinite.
     Dimension specified(std::uint32_t index, bool horizontal) const {
         const auto& value = dimension(styles_[index], horizontal);
+        if (intrinsic(value.kind)) {
+            // A min-content or max-content width is fixed once measured; heights and fit_content are automatic.
+            if (!horizontal || value.kind == Dimension::Kind::fit_content || !intrinsic_[index]) return {};
+            return Dimension::points(value.kind == Dimension::Kind::min_content ? intrinsic_[index]->first
+                                                                                : intrinsic_[index]->second);
+        }
         if (value.kind != Dimension::Kind::percent) return value;
         const float of = along(reference_[index], horizontal);
         return std::isnan(of) ? Dimension{} : Dimension::points(value.value / 100 * of);
@@ -1089,6 +1181,8 @@ private:
     // Per Text node, the width constraints it was measured at and their metrics.
     std::vector<std::vector<std::pair<std::optional<float>, TextMetrics>>> measured_;
     std::vector<std::vector<std::uint32_t>> placed_, displayed_;
+    // Per box whose width asks for them, its min-content and max-content border-box widths.
+    std::vector<std::optional<std::pair<float, float>>> intrinsic_;
     std::vector<Diagnostic> errors_;
     Size viewport_;
     // Successful-pass warnings: boxes whose aspect ratio other rules overrode.
