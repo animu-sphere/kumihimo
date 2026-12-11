@@ -863,6 +863,8 @@ ValidationContext action_context(const State& state) {
     context.actions.insert("hierarchy.clear_search");
     context.actions.insert("dock.reset");
     context.actions.insert("palette.search");
+    context.actions.insert("palette.close");
+    context.actions.insert("palette.active");
     for (const auto& menu : bar_menus) context.actions.insert(std::string("menubar.") + menu.key);
     for (const auto& submenu : bar_submenus) context.actions.insert(submenu.command);
     for (const auto* action : {"check.start", "check.cancel", "check.close"}) context.actions.insert(action);
@@ -920,6 +922,8 @@ const std::map<std::string, CommandText, std::less<>> command_texts{
     {"dock.show.hierarchy", {"Show Hierarchy panel", "View", "Show the Hierarchy tab of its panel group."}},
     {"dock.show.inspector", {"Show Inspector panel", "View", "Show the Inspector tab of its panel group."}},
     {"palette.search", {"Search commands", "View", "Edit the command palette's query."}},
+    {"palette.close", {"Close command palette", "View", "Close the command palette without running a command."}},
+    {"palette.active", {"Highlight palette command", "View", "Make another command the palette's active row."}},
     {"material.search", {"Search materials", "Material", "Edit the Material field's query."}},
     {"material.toggle", {"Open or close materials", "Material", "Show or hide the Material list."}},
     {"material.active", {"Highlight material", "Material", "Make another material the Material list's active one."}},
@@ -1521,7 +1525,9 @@ ui::Element Palette(const State& state, const CommandSnapshot& commands) {
                                .panel = {.style = {.background = Color{.96f, .98f, 1, .78f}, .backdrop_blur = 12.f}},
                                .search = {.classes = {"control"}},
                                .open = state.palette,
-                               .detail = std::move(detail)});
+                               .detail = std::move(detail),
+                               // The runtime routes the palette's keys through these commands.
+                               .actions = {.close = "palette.close", .active = "palette.active"}});
 }
 // The Items tab: Scene and its children as a TreeTable, sharing the Hierarchy's selection, Scene's disclosure and
 // select.<id> commands. Name cells edit in place; Enabled cells hold a checkbox.
@@ -2138,11 +2144,10 @@ std::vector<Diagnostic> problems(const Result<ui::RuntimeUpdate>& result) {
 }
 // The Inspector application on the runtime facade. The runtime composes Form from the presented state, runs the
 // Inspector's commands and routes the input it handles: focus and pointer routing, text editing with the clipboard
-// and IME, the menu bar, the Purpose ComboBox, the Display ColorPicker and color drag, the Material SearchableComboBox,
-// the item menus, the amount Slider, numeric scrubbing, the dock splitters and panel tab drags, the Hierarchy row
-// drags, wheel scrolling and caret placement. The command palette Modal, which the runtime does not route yet, goes
-// to the Inspector's own dispatcher first, which observes the accepted presentation and answers through runtime
-// updates, commands and focus requests.
+// and IME, the command palette, the menu bar, the Purpose ComboBox, the Display ColorPicker and color drag, the
+// Material SearchableComboBox, the item menus, the amount Slider, numeric scrubbing, the dock splitters and panel tab
+// drags, the Hierarchy row drags, wheel scrolling and caret placement. The host keeps its own shortcuts and the keys
+// it maps before forwarding, such as arrows to logical navigation.
 class App final {
 public:
     // The accepted state, which host work changes before it presents it with refresh(); every command starts its
@@ -2351,6 +2356,7 @@ private:
         if ((command == "color.area" || command == "color.hue") && !change.color()) return;
         if (command == "material.active" && !change.active()) return;
         if (command == "menu.context" && !change.position()) return;
+        if (command == "palette.active" && !change.active()) return;
         State candidate = state;
         const auto& arguments = change.arguments();
         if (command.starts_with("select.")) {
@@ -2602,6 +2608,14 @@ private:
             candidate.check->cancelled = true;
         } else if (command == "check.close") {
             candidate.check.reset();
+        } else if (command == "palette.close") {
+            // Closing runs no command; focus returns to the opener.
+            candidate.palette = false;
+            candidate.palette_active.reset();
+            clear_text(candidate.palette_query);
+        } else if (command == "palette.active") {
+            // Up/Down move the active row; the palette stays open.
+            candidate.palette_active = *change.active();
         } else if (command == "palette.open") {
             // Opening starts from an empty query and closes any popup; the palette takes focus.
             candidate.palette = true;
@@ -2629,7 +2643,8 @@ private:
             candidate.bar_submenu.clear();
         }
         // Every command other than its own query runs from the palette's rows, and closes it.
-        const bool from_palette = state.palette && command != "palette.search";
+        const bool from_palette =
+            state.palette && command != "palette.search" && command != "palette.active" && command != "palette.close";
         if (from_palette) {
             candidate.palette = false;
             candidate.palette_active.reset();
@@ -2901,20 +2916,15 @@ public:
     // False while it is already open or a popup is.
     bool open_palette(CommandSource source) {
         if (state.palette || state.menu != OpenMenu::none) return false;
-        // Remember the opener, so closing returns focus to it.
-        (void)take(palette_modal.refresh(view.hit(), view.focused));
+        // The runtime remembers the opener, so closing returns focus to it.
         ++gesture_serial;
         checked(outcome_of(call([&] { return runtime.invoke("palette.open", {}, source); })));
         return true;
     }
-    // Escape, Cancel and the agent entry close the palette without running a command; focus returns to
-    // the opener through the Modal dispatcher.
+    // The agent entry closes the palette without running a command, as Escape and Cancel do; focus returns to the
+    // opener.
     void close_palette() {
-        state.palette = false;
-        state.palette_active.reset();
-        clear_text(state.palette_query);
-        cancel_pointers();
-        refresh(true);
+        checked(outcome_of(call([&] { return runtime.invoke("palette.close", {}, CommandSource::agent); })));
     }
     // Runs the palette row for `command` through its own activate action, as Enter on the active row and a
     // click on the row do; an agent uses the same path. A missing or disabled row runs nothing and says why.
@@ -2947,50 +2957,15 @@ public:
         if (state.palette) close_palette();
         return outcome;
     }
-    // Ctrl+Shift+P and F1 open the palette. While it is open, Up/Down move the active row, wrapping, and
-    // Enter runs it; gamepad Navigate and Activate do the same. Returns true when consumed.
+    // Ctrl+Shift+P and F1 open the palette; while it is open they do nothing, as other shortcuts do. The runtime
+    // routes the open palette's keys. Returns true when consumed.
     bool palette_input(const InputEvent& event, CommandSource source) {
         const auto* key = std::get_if<KeyDown>(&event.data);
         const bool opener =
             key && ((key->key == Key::p && key->modifiers == Modifiers{.shift = true, .control = true}) ||
                     (key->key == Key::f1 && key->modifiers == Modifiers{}));
-        if (!state.palette) {
-            if (!opener) return false;
-            if (!key->repeat && pressed_pointers.empty()) open_palette(source);
-            return true;
-        }
-        if (opener) return true;
-        std::optional<int> step;
-        bool enter = false;
-        if (key && key->modifiers == Modifiers{}) {
-            if (key->key == Key::up) step = -1;
-            if (key->key == Key::down) step = 1;
-            enter = key->key == Key::enter;
-            if (enter && key->repeat) return true;
-        }
-        if (const auto* navigation = std::get_if<Navigate>(&event.data)) {
-            if (navigation->direction == Direction::up) step = -1;
-            if (navigation->direction == Direction::down) step = 1;
-        }
-        enter = enter || std::holds_alternative<Activate>(event.data);
-        if (!step && !enter) return false;
-        const auto shown_palette = palette_view(state, palette_commands_of(state));
-        if (!shown_palette.active) return true;
-        if (enter) {
-            // A disabled active row keeps the palette open; its detail line says why.
-            if (runnable(*shown_palette.entry(*shown_palette.active)))
-                checked(run_palette(*shown_palette.active, source));
-            return true;
-        }
-        const auto count = static_cast<std::ptrdiff_t>(shown_palette.entries.size());
-        const auto at = std::find_if(shown_palette.entries.begin(), shown_palette.entries.end(),
-                                     [&](const PaletteEntry& entry) {
-                                         return entry.command.descriptor.id == *shown_palette.active;
-                                     }) -
-                        shown_palette.entries.begin();
-        state.palette_active =
-            shown_palette.entries[static_cast<std::size_t>((at + *step + count) % count)].command.descriptor.id;
-        refresh();
+        if (!opener) return false;
+        if (!state.palette && !key->repeat && pressed_pointers.empty()) open_palette(source);
         return true;
     }
     // Control+F focuses the Hierarchy search box with its query selected, so typing replaces it. In the
@@ -3081,17 +3056,9 @@ public:
             !std::holds_alternative<PointerCancel>(event.data) && !std::holds_alternative<Scroll>(event.data) &&
             runtime.composing())
             (void)call([&] { return runtime.ime({ImeStep::Kind::cancel}, source); });
-        // The open palette is a Modal: its keys come first, Escape and Cancel dismiss it, and background
-        // controls are ineligible for the ordinary routing below.
+        // The palette's shortcuts come first. The runtime routes the open palette, a Modal whose background controls
+        // are ineligible for the ordinary routing below.
         if (palette_input(event, source)) return;
-        if (state.palette) {
-            const auto layer = take(palette_modal.dispatch(view.hit(), event, view.focused));
-            const auto focus = layer.focus ? std::optional(id_of(*layer.focus)) : std::nullopt;
-            if (layer.reset_pointer) cancel_pointers();
-            if (focus) focus_id(*focus);
-            if (layer.dismiss) return close_palette();
-            if (layer.consumed) return;
-        }
         // The runtime's open Purpose list takes a press anywhere before the host's controls; its keys follow the
         // ordinary routing below.
         if (state.menu == OpenMenu::purpose && !key_input(event)) return forward(event, source);
@@ -3512,7 +3479,6 @@ private:
     // The last eased paint present() built, while it differs from the accepted paint.
     UiDrawList presented;
     bool presence_initialized = false, notices_presented = false;
-    ModalDispatcher palette_modal{"palette"};
     // Host requests a command reads while it runs, set only around the runtime call that runs it.
     std::optional<TextEditRequest> edit;
     std::optional<std::pair<std::size_t, NumberRequest>> number_request;
@@ -3576,19 +3542,6 @@ private:
     }
     // One round of settle(); returns whether it changed the presentation.
     bool follow() {
-        std::optional<std::string> target;
-        const auto aim = [&](std::optional<NodeHandle> node) {
-            if (node) target = id_of(*node);
-        };
-        // Refreshed on closed views too, so it remembers the opener; opening focuses the palette's search box and
-        // closing returns focus to the opener.
-        const auto layer = take(palette_modal.refresh(view.hit(), view.focused));
-        aim(layer.focus);
-        if (layer.reset_pointer) cancel_pointers();
-        if (target) {
-            update_focus(target);
-            return true;
-        }
         // The layout clamps each split to its panes' limits; the state takes the size it presents.
         std::vector<std::pair<std::string, float>> resolved;
         for (const auto* split : dock_splits(state.dock))
@@ -4581,7 +4534,7 @@ void palette_smoke() {
     input(PointerUp{{1}, row}, CommandSource::pointer);
     require(app.state.palette && app.executions == before, "A disabled row must not run");
 
-    // No match shows a message; the clear part empties the query; Escape closes without a command.
+    // No match shows a message; the clear part empties the query; Escape closes through palette.close alone.
     input(KeyDown{Key::a, {.control = true}});
     input(kumihimo::TextInput{"zzz"});
     require(rows().empty() && shown("palette-empty") && !app.view.tree->find("palette-detail"),
@@ -4592,8 +4545,8 @@ void palette_smoke() {
             "The clear part must empty the query");
     const auto escaped = app.executions;
     input(KeyDown{Key::escape});
-    require(!app.state.palette && app.executions == escaped && app.focused_on("hierarchy-item-sphere"),
-            "Escape must close the palette without a command and restore focus");
+    require(!app.state.palette && app.executions == escaped + 1 && app.focused_on("hierarchy-item-sphere"),
+            "Escape must close the palette through palette.close alone and restore focus");
 
     // A pointer click runs a row; Rename then focuses the name editor on General.
     app.action("sections-tab-display");

@@ -285,6 +285,10 @@ struct Runtime::View {
     std::vector<std::string> stranded;
     // MenuBar routing by bar author ID, which keeps each bar's open menu, submenus and origin across replacements.
     std::map<std::string, MenuBarDispatcher, std::less<>> bars;
+    // CommandPalette Modal routing by author ID, which keeps the control focused when each opened, and the commands
+    // each palette requests.
+    std::map<std::string, ModalDispatcher, std::less<>> modals;
+    std::map<std::string, authoring::CommandPaletteActions, std::less<>> palettes;
     // The row dragging of each ListView and TreeView that reorders, by author ID.
     std::map<std::string, CollectionReorder, std::less<>> reorders;
     // The tab dragging of each DockSpace that rearranges, by author ID.
@@ -655,6 +659,11 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
         view->focus = accepted_->focus;
         view->pointer = accepted_->pointer;
     }
+    // The control the accepted presentation focuses, which a palette that opens returns to when it closes; focus
+    // recovery below would already have moved it into the opened palette.
+    std::optional<NodeHandle> carried;
+    if (accepted_ && accepted_->focused)
+        if (const auto& id = accepted_->tree->get(*accepted_->focused)->id) carried = view->tree->find(*id);
     auto focus = view->focus.refresh(view->hit());
     if (!focus) return reject(focus);
     // A ComboBox list that opened focuses its selected option, or its first eligible one, and a list that closed
@@ -732,6 +741,26 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
         if (!refreshed) return reject(refreshed);
         view->menus.emplace(id, std::move(menu));
         if (refreshed.value->dismiss) view->stranded.push_back(id);
+        if (!refreshed.value->focus) continue;
+        focus = view->focus.focus(view->hit(), *refreshed.value->focus);
+        if (!focus) return reject(focus);
+        reveal = true;
+    }
+    // A palette that opened focuses its search box, and one that closed the control focused when it opened; opening
+    // or closing ends ordinary presses. It comes last, so its focus wins.
+    view->palettes = std::move(authored.value->palettes);
+    for (const auto& [id, palette_commands] : view->palettes) {
+        for (const auto* command : {&palette_commands.close, &palette_commands.active})
+            if (!view->commands.lookup(*command))
+                return fail<R>(error("runtime_palette",
+                                     "Register the command '" + *command + "' that palette '" + id + "' requests."));
+        auto modal = ModalDispatcher(id);
+        if (accepted_)
+            if (const auto kept = accepted_->modals.find(id); kept != accepted_->modals.end()) modal = kept->second;
+        auto refreshed = modal.refresh(view->hit(), carried);
+        if (!refreshed) return reject(refreshed);
+        view->modals.emplace(id, std::move(modal));
+        if (refreshed.value->reset_pointer) view->pointer.reset();
         if (!refreshed.value->focus) continue;
         focus = view->focus.focus(view->hit(), *refreshed.value->focus);
         if (!focus) return reject(focus);
@@ -1154,6 +1183,8 @@ Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& event, CommandSource s
 Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource source) {
     // A MenuBar comes first, so F10 reaches it from anywhere.
     Popped barred;
+    palette(event, source, barred);
+    if (barred.done) return std::move(*barred.done);
     bar(event, source, barred);
     if (barred.done) return std::move(*barred.done);
     // An open list takes a press anywhere, even on a scrollbar or SplitPane handle, before a capture can.
@@ -1451,6 +1482,103 @@ void Runtime::search(const InputEvent& event, CommandSource source, Popped& popp
         return;
     }
     popped.update = std::move(update);
+}
+
+// An open CommandPalette sees the input first. Its Modal keeps background controls from input; its keys move and run
+// the active row and close it through the palette's own commands: the runtime owns no open state, query or active row.
+void Runtime::palette(const InputEvent& event, CommandSource source, Popped& popped) {
+    std::vector<std::pair<std::string, ModalDispatchResult>> results;
+    for (auto& [id, modal] : accepted_->modals) {
+        auto result = modal.dispatch(accepted_->hit(), event, accepted_->focused);
+        if (!result) {
+            popped.done = fail<RuntimeUpdate>(result);
+            return;
+        }
+        results.emplace_back(id, *result.value);
+    }
+    bool consumed = false;
+    auto& update = popped.update;
+    const auto* key = std::get_if<KeyDown>(&event.data);
+    const auto* navigate = std::get_if<Navigate>(&event.data);
+    const bool plain = key && key->modifiers == Modifiers{};
+    int step = 0;
+    if ((plain && key->key == Key::up) || (navigate && navigate->direction == Direction::up)) step = -1;
+    if ((plain && key->key == Key::down) || (navigate && navigate->direction == Direction::down)) step = 1;
+    const bool enter = (plain && key->key == Key::enter) || std::holds_alternative<Activate>(event.data);
+    for (auto& [id, result] : results) {
+        consumed = consumed || result.consumed;
+        if (!result.active) continue;
+        const auto& commands = accepted_->palettes.at(id);
+        if (result.reset_pointer) {
+            auto pointer = accepted_->pointer;
+            pointer.reset();
+            auto shown = show(*accepted_, accepted_->focus, accepted_->focused, std::move(pointer), {});
+            if (!shown) {
+                popped.done = fail<RuntimeUpdate>(shown);
+                return;
+            }
+            update.replaced = update.replaced || *shown.value;
+        }
+        if (result.dismiss) {
+            auto requested = request_palette(id, commands.close, std::nullopt, std::move(update), source);
+            if (!requested) {
+                popped.done = std::move(requested);
+                return;
+            }
+            update = std::move(*requested.value);
+            continue;
+        }
+        if (!step && !enter) continue;
+        consumed = true;
+        // The rows in order and the active one, which the list presents as selected.
+        const auto prefix = id + "-list-item-";
+        std::vector<std::pair<std::string, NodeHandle>> rows;
+        std::optional<std::size_t> active;
+        if (const auto list = accepted_->tree->find(id + "-list"))
+            for (const auto child : accepted_->tree->children(*list)) {
+                const auto& node = *accepted_->tree->get(child);
+                if (!node.id || !node.id->starts_with(prefix)) continue;
+                const auto selected = node.properties.find(property_names::selected);
+                if (selected != node.properties.end())
+                    if (const auto* on = std::get_if<bool>(&selected->second); on && *on) active = rows.size();
+                rows.emplace_back(node.id->substr(prefix.size()), child);
+            }
+        if (rows.empty() || (enter && key && key->repeat)) continue;
+        if (step) {
+            const auto count = static_cast<std::ptrdiff_t>(rows.size());
+            const auto from = active ? static_cast<std::ptrdiff_t>(*active) : (step > 0 ? -1 : 0);
+            const auto next = static_cast<std::size_t>((from + step + count) % count);
+            auto requested = request_palette(id, commands.active, rows[next].first, std::move(update), source);
+            if (!requested) {
+                popped.done = std::move(requested);
+                return;
+            }
+            update = std::move(*requested.value);
+            continue;
+        }
+        // A disabled active row runs nothing.
+        if (!active || !accepted_->enabled(rows[*active].second)) continue;
+        auto requested = request(rows[*active].second, std::move(update), {}, source, true);
+        if (!requested) {
+            popped.done = std::move(requested);
+            return;
+        }
+        update = std::move(*requested.value);
+    }
+    if (consumed) {
+        update.consumed = true;
+        popped.done = Result<RuntimeUpdate>{std::move(update), {}};
+    }
+}
+
+Result<RuntimeUpdate> Runtime::request_palette(const std::string& id, const std::string& command,
+                                               std::optional<std::string> active, RuntimeUpdate update,
+                                               CommandSource source) {
+    Change change;
+    change.control_ = id;
+    change.active_ = std::move(active);
+    auto invocation = accepted_->commands.resolve({accepted_->commands.generation(), command, {}, source, ++sequence_});
+    return execute(std::move(invocation), std::move(update), std::move(change), true);
 }
 
 // Every MenuBar sees the input first. A trigger or item it focuses takes focus in the accepted presentation, and a

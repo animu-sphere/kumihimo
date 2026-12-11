@@ -66,13 +66,14 @@ struct ElementData {
     std::optional<SliderControl> slider;
     std::optional<ScrollbarControl> scrollbar;
     bool split = false;
-    bool combobox = false;                    // A ComboBox trigger, recorded under its author ID.
-    std::string searchable;                   // A SearchableComboBox field's active command, under its author ID.
-    std::optional<MenuActions> menu;          // A routed Menu's or ContextMenu's commands, under its author ID.
-    bool menu_bar = false;                    // A MenuBar's bar, recorded under its author ID.
-    std::optional<HsvColor> color_picker;     // A ColorPicker trigger's presented color, under its author ID.
-    std::optional<CollectionReorder> reorder; // A ListView's or TreeView's row dragging, under its author ID.
-    std::optional<DockControl> dock;          // A DockSpace's tab dragging, under its author ID.
+    bool combobox = false;                        // A ComboBox trigger, recorded under its author ID.
+    std::string searchable;                       // A SearchableComboBox field's active command, under its author ID.
+    std::optional<MenuActions> menu;              // A routed Menu's or ContextMenu's commands, under its author ID.
+    bool menu_bar = false;                        // A MenuBar's bar, recorded under its author ID.
+    std::optional<CommandPaletteActions> palette; // A routed CommandPalette's commands, under its author ID.
+    std::optional<HsvColor> color_picker;         // A ColorPicker trigger's presented color, under its author ID.
+    std::optional<CollectionReorder> reorder;     // A ListView's or TreeView's row dragging, under its author ID.
+    std::optional<DockControl> dock;              // A DockSpace's tab dragging, under its author ID.
     // The generated actions a bound control requests and what their commands do.
     std::vector<std::pair<std::string, BoundCommand>> bindings;
     // A bound control that takes its state as a plain value: lowering composes it from the state as the
@@ -364,6 +365,7 @@ struct Lowerer {
             if (!data.searchable.empty()) result.searchable_comboboxes[*data.props.id] = data.searchable;
             if (data.menu) result.menus[*data.props.id] = *data.menu;
             if (data.menu_bar) result.menu_bars.insert(*data.props.id);
+            if (data.palette) result.palettes[*data.props.id] = *data.palette;
             if (data.color_picker) result.color_pickers[*data.props.id] = *data.color_picker;
             if (data.reorder) result.reorders.emplace(*data.props.id, *data.reorder);
             if (data.dock) result.docks.emplace(*data.props.id, *data.dock);
@@ -941,6 +943,13 @@ Element CommandPalette(Value<std::string> title, Value<TextEditState> query, std
     if (prefix.empty())
         data->diagnostics.push_back(
             {"palette_id", Severity::error, {}, "Give the CommandPalette a stable nonempty author ID."});
+    if (props.actions.close.empty() != props.actions.active.empty())
+        data->diagnostics.push_back({"palette_actions",
+                                     Severity::error,
+                                     {},
+                                     "Give the CommandPalette both a close and an active action, or neither."});
+    else if (!props.actions.close.empty())
+        data->palette = std::move(props.actions);
     data->properties["labelled_by"] = NodeReference{prefix + "-title"};
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }

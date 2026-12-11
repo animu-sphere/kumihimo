@@ -385,6 +385,11 @@ struct CommandPaletteItem {
     std::string action;
     bool disabled = false;
 };
+// Commands the runtime facade requests for a CommandPalette; it routes the palette when both are set.
+struct CommandPaletteActions {
+    std::string close;  // Closes the palette, for Escape and Cancel; the host clears its open state.
+    std::string active; // Requested with Change::active(), the row Up/Down or Navigate makes active, wrapping.
+};
 struct CommandPaletteProps {
     Props node;   // Required stable ID of the Modal layer; generated parts use it as a prefix.
     Props panel;  // Classes, styles and source for the <id>-panel Column; its ID is generated.
@@ -399,6 +404,9 @@ struct CommandPaletteProps {
     std::string detail;
     // Instance style of the active row, after its generated layout. Pass {} to style it from a sheet.
     StyleDeclarations active{.background = Color{.88f, .93f, 1, 1}};
+    // The runtime facade's commands; leave both empty when the host routes the palette itself. Setting one without
+    // the other is rejected with palette_actions.
+    CommandPaletteActions actions;
 };
 using MenuItem = ListItem;
 // One command of a MenuBar menu, or, with `items`, a submenu item that opens a nested menu beside it.
@@ -982,7 +990,8 @@ Element Dialog(Value<std::string> title, std::vector<Element> children, DialogPr
 // The list scrolls beyond list_height. The host owns the query, the items and their order (for
 // example from search_palette), the active key and the open state: it moves the active key with
 // Up/Down, requests the active row's activate action on Enter, closes on Escape through
-// ModalDispatcher and reveals the active row. Compose it directly under the root, last, like a Modal.
+// ModalDispatcher and reveals the active row; the runtime facade does this for a palette with actions.
+// Compose it directly under the root, last, like a Modal.
 // Requires a stable ID.
 Element CommandPalette(Value<std::string> title, Value<TextEditState> query, std::string query_action,
                        std::vector<CommandPaletteItem> items, std::optional<std::string> active,
@@ -1349,6 +1358,8 @@ struct Presentation {
     std::map<std::string, MenuActions, std::less<>> menus;
     // The bar author ID of each MenuBar, whose triggers and menus the runtime facade routes.
     std::set<std::string, std::less<>> menu_bars;
+    // The commands of each CommandPalette with actions, whose Modal and rows the runtime facade routes.
+    std::map<std::string, CommandPaletteActions, std::less<>> palettes;
     // The row dragging of each ListView and TreeView with CollectionProps::reorder, under its author ID.
     std::map<std::string, CollectionReorder, std::less<>> reorders;
     // The tab dragging of each DockSpace with DockSpaceProps::rearrange, under its author ID.

@@ -2700,6 +2700,120 @@ void menu_bar_routing() {
           "FocusNext must close the menu and move on past the bar");
 }
 
+// An open CommandPalette with actions is a Modal the runtime routes: it focuses its search box and returns focus to
+// the opener, Up/Down request its active command with the next row, wrapping, Enter runs the active row while it is
+// enabled, and Escape requests its close command.
+void command_palette_routing() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {360, 360}, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto open = app.state("open", false);
+    const auto query = app.state("query", take(make_text_edit_state(1, "")));
+    const auto active = app.state("active", std::string("one"));
+    std::vector<std::string> controls;
+    (void)app.command(Command("palette.search", "Search").run([&](Change& change) {
+        if (const auto* edited = change.edited()) change.set(query, *edited);
+    }));
+    (void)app.command(Command("palette.close", "Close").run([&](Change& change) {
+        controls.push_back(change.control());
+        change.set(open, false);
+    }));
+    (void)app.command(Command("palette.active", "Highlight").run([&](Change& change) {
+        if (change.active()) change.set(active, *change.active());
+    }));
+    int ran = 0, opened = 0;
+    (void)app.command(Command("cmd.one", "One").run([&](Change& change) {
+        ++ran;
+        change.set(open, false);
+    }));
+    (void)app.command(Command("cmd.two", "Two").enabled(app.state("two", false)));
+    (void)app.command(Command("cmd.three", "Three").run([&](Change& change) {
+        ++ran;
+        change.set(open, false);
+    }));
+    (void)app.command(Command("app.open", "Open").action("opener").run([&](Change&) { ++opened; }));
+    take(app.mount([&] {
+        std::vector<CommandPaletteItem> items{{"one", "One", "", "", "cmd.one"},
+                                              {"two", "Two", "", "", "cmd.two", true},
+                                              {"three", "Three", "", "", "cmd.three"}};
+        return Column({Button("Opener", "opener").id("opener"),
+                       CommandPalette("Commands", query.read(), "palette.search", std::move(items), active.read(),
+                                      {.node = {.id = "palette"},
+                                       .open = open.read(),
+                                       .actions = {.close = "palette.close", .active = "palette.active"}})})
+            .id("form");
+    }));
+    const auto send = [&](auto data, CommandSource source = CommandSource::keyboard) {
+        return take(app.dispatch({at(), data}, source));
+    };
+    const auto command = [](const RuntimeUpdate& update) {
+        return update.executions.empty() ? std::string() : update.executions.front().invocation.command;
+    };
+    const auto show = [&] {
+        (void)take(app.update([&](Change& change) {
+            change.set(open, true);
+            change.set(active, std::string("one"));
+        }));
+    };
+
+    // Opening focuses the search box; the background takes no input.
+    (void)take(app.update([&](Change& change) { change.focus("opener"); }));
+    show();
+    check(app.focused() == "palette-search", "An opened palette must focus its search box");
+    const auto opener = center(app, "opener");
+    (void)send(PointerDown{{1}, opener}, CommandSource::pointer);
+    (void)send(PointerUp{{1}, opener}, CommandSource::pointer);
+    check(opened == 0 && app.focused() == "palette-search", "The background must take no input");
+    // Up and Down request the active command with the neighboring row, wrapping, disabled rows included.
+    const auto down = send(KeyDown{Key::down});
+    check(down.consumed && command(down) == "palette.active" && active.read() == "two" && controls.empty(),
+          "Down must request the next row through the active command");
+    // Enter on a disabled row runs nothing.
+    const auto refused = send(KeyDown{Key::enter});
+    check(refused.consumed && refused.executions.empty() && open.read(), "Enter must not run a disabled row");
+    (void)send(KeyDown{Key::down});
+    (void)send(Navigate{Direction::down});
+    check(active.read() == "one", "Down must wrap to the first row");
+    (void)send(KeyDown{Key::up});
+    check(active.read() == "three", "Up must wrap to the last row");
+    // Enter runs the active row's command, which closes the palette; focus returns to the opener.
+    const auto entered = send(KeyDown{Key::enter});
+    check(command(entered) == "cmd.three" && ran == 1 && !open.read() && app.focused() == "opener",
+          "Enter must run the active row and closing must return focus to the opener");
+    // Escape requests the close command.
+    show();
+    const auto escaped = send(KeyDown{Key::escape});
+    check(escaped.consumed && command(escaped) == "palette.close" && controls.back() == "palette" && !open.read() &&
+              app.focused() == "opener",
+          "Escape must close the palette through its close command");
+    // Typing stays text input in the search box.
+    show();
+    check(command(send(kumihimo::TextInput{"t"})) == "palette.search" && query.read().text == "t",
+          "Typing must edit the query");
+
+    // Both actions are needed, and both commands must be registered.
+    PlaceholderTextShaper other_text;
+    Runtime bare({.viewport = {360, 360}, .text = &other_text});
+    const auto bare_query = bare.state("query", take(make_text_edit_state(1, "")));
+    (void)bare.command(Command("palette.search", "Search"));
+    (void)bare.command(Command("palette.close", "Close"));
+    const auto code_of = [](const auto& result, std::string_view code) {
+        return std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
+                           [&](const Diagnostic& diagnostic) { return diagnostic.code == code; });
+    };
+    const auto rooted = [&](CommandPaletteActions actions) {
+        return Column({Button("Opener", "palette.close").id("opener"),
+                       CommandPalette("Commands", bare_query.read(), "palette.search", {}, std::nullopt,
+                                      {.node = {.id = "palette"}, .actions = std::move(actions)})})
+            .id("form");
+    };
+    const auto half = bare.mount(rooted({.close = "palette.close"}));
+    check(!half && code_of(half, "palette_actions"), "A palette with one action must reject");
+    const auto unregistered = bare.mount(rooted({.close = "palette.close", .active = "palette.missing"}));
+    check(!unregistered && code_of(unregistered, "runtime_palette"), "An unregistered palette command must reject");
+}
+
 // Typed drags of a DragDropRoute stage the drag on its state, whose checks can clear a target, and a release over the
 // target the state holds requests the route's command once with the arguments the route makes.
 void typed_drag_drop() {
@@ -3246,6 +3360,7 @@ int main() {
         searchable_combobox_routing();
         menu_routing();
         menu_bar_routing();
+        command_palette_routing();
         number_scrub();
         typed_drag_drop();
         row_reorder();
@@ -3255,7 +3370,7 @@ int main() {
         host_integration();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, clipboard, caret placement, capture, focus, "
-               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, ColorPicker, SearchableComboBox, menu, menu bar, number scrub, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording and host integration "
+               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, ColorPicker, SearchableComboBox, menu, menu bar, command palette, number scrub, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording and host integration "
                "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
