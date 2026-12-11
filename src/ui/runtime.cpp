@@ -1,6 +1,7 @@
 #include <kumihimo/ui/runtime.hpp>
 #include <kumihimo/input/scroll.hpp>
 #include <kumihimo/text/text_caret.hpp>
+#include <kumihimo/ui/property_metadata.hpp>
 #include <kumihimo/ui/tree.hpp>
 #include "../detail/layout_inputs.hpp"
 #include "../detail/layout_snapshot.hpp"
@@ -282,6 +283,8 @@ struct Runtime::View {
     std::map<std::string, MenuDispatcher, std::less<>> menus;
     std::map<std::string, authoring::MenuActions, std::less<>> menu_actions;
     std::vector<std::string> stranded;
+    // MenuBar routing by bar author ID, which keeps each bar's open menu, submenus and origin across replacements.
+    std::map<std::string, MenuBarDispatcher, std::less<>> bars;
     // The row dragging of each ListView and TreeView that reorders, by author ID.
     std::map<std::string, CollectionReorder, std::less<>> reorders;
     // The tab dragging of each DockSpace that rearranges, by author ID.
@@ -697,6 +700,19 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
         auto refreshed = search.refresh(view->hit());
         if (!refreshed) return reject(refreshed);
         view->searches.emplace(id, std::move(search));
+        if (!refreshed.value->focus) continue;
+        focus = view->focus.focus(view->hit(), *refreshed.value->focus);
+        if (!focus) return reject(focus);
+        reveal = true;
+    }
+    // A MenuBar menu that opened focuses its first eligible item, and one that closed focuses the origin.
+    for (const auto& id : authored.value->menu_bars) {
+        auto bar = MenuBarDispatcher(id);
+        if (accepted_)
+            if (const auto kept = accepted_->bars.find(id); kept != accepted_->bars.end()) bar = kept->second;
+        auto refreshed = bar.refresh(view->hit());
+        if (!refreshed) return reject(refreshed);
+        view->bars.emplace(id, std::move(bar));
         if (!refreshed.value->focus) continue;
         focus = view->focus.focus(view->hit(), *refreshed.value->focus);
         if (!focus) return reject(focus);
@@ -1136,9 +1152,15 @@ Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& event, CommandSource s
 }
 
 Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource source) {
+    // A MenuBar comes first, so F10 reaches it from anywhere.
+    Popped barred;
+    bar(event, source, barred);
+    if (barred.done) return std::move(*barred.done);
     // An open list takes a press anywhere, even on a scrollbar or SplitPane handle, before a capture can.
     auto popped = pop(event, source);
-    if (popped.done) return std::move(*popped.done);
+    if (popped.done) return after(std::move(barred.update), std::move(*popped.done));
+    popped.update =
+        std::move(*after(std::move(barred.update), Result<RuntimeUpdate>{std::move(popped.update), {}}).value);
     pick(event, source, popped);
     if (popped.done) return std::move(*popped.done);
     search(event, source, popped);
@@ -1429,6 +1451,77 @@ void Runtime::search(const InputEvent& event, CommandSource source, Popped& popp
         return;
     }
     popped.update = std::move(update);
+}
+
+// Every MenuBar sees the input first. A trigger or item it focuses takes focus in the accepted presentation, and a
+// trigger or submenu item action it returns runs that command. Closing the open menu requests its trigger's command,
+// which toggles it: the runtime owns no open menu or submenu path.
+void Runtime::bar(const InputEvent& event, CommandSource source, Popped& popped) {
+    std::vector<std::pair<std::string, MenuBarDispatchResult>> results;
+    for (auto& [id, bar] : accepted_->bars) {
+        auto result = bar.dispatch(accepted_->hit(), event, accepted_->focused);
+        if (!result) {
+            popped.done = fail<RuntimeUpdate>(result);
+            return;
+        }
+        results.emplace_back(id, std::move(*result.value));
+    }
+    bool consumed = false;
+    auto& update = popped.update;
+    const bool reveal = !pointer_input(event);
+    const auto presented = accepted_->commands.generation();
+    for (auto& [id, result] : results) {
+        consumed = consumed || result.consumed;
+        if (result.focus && accepted_->commands.generation() == presented) {
+            auto focus = accepted_->focus;
+            auto moved = focus.focus(accepted_->hit(), *result.focus);
+            if (!moved) {
+                popped.done = fail<RuntimeUpdate>(moved);
+                return;
+            }
+            auto shown =
+                show(*accepted_, std::move(focus), moved.value->focused, accepted_->pointer, accepted_->pointers);
+            if (!shown) {
+                popped.done = fail<RuntimeUpdate>(shown);
+                return;
+            }
+            update.replaced = update.replaced || *shown.value;
+        }
+        if (result.dismiss) {
+            // The open trigger is the bar's child that presents its menu as expanded.
+            std::optional<NodeHandle> trigger;
+            if (const auto node = accepted_->tree->find(id))
+                for (const auto child : accepted_->tree->children(*node)) {
+                    const auto& properties = accepted_->tree->get(child)->properties;
+                    const auto expanded = properties.find(property_names::expanded);
+                    if (expanded == properties.end()) continue;
+                    if (const auto* open = std::get_if<bool>(&expanded->second); open && *open) trigger = child;
+                }
+            if (trigger && accepted_->enabled(*trigger)) {
+                auto requested = request(*trigger, std::move(update), {}, source, reveal);
+                if (!requested) {
+                    popped.done = std::move(requested);
+                    return;
+                }
+                update = std::move(*requested.value);
+            }
+        }
+        if (result.action && accepted_->commands.generation() == presented) {
+            const auto current = accepted_->semantic();
+            auto invocation = accepted_->commands.resolve_action(
+                current, *result.action, accepted_->commands.generation(), {}, source, ++sequence_);
+            auto requested = execute(std::move(invocation), std::move(update), {}, reveal);
+            if (!requested) {
+                popped.done = std::move(requested);
+                return;
+            }
+            update = std::move(*requested.value);
+        }
+    }
+    if (consumed) {
+        update.consumed = true;
+        popped.done = Result<RuntimeUpdate>{std::move(update), {}};
+    }
 }
 
 // Every Menu and ContextMenu sees the input after the SearchableComboBox lists. An item or anchor it focuses takes

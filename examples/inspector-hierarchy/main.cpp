@@ -2138,11 +2138,11 @@ std::vector<Diagnostic> problems(const Result<ui::RuntimeUpdate>& result) {
 }
 // The Inspector application on the runtime facade. The runtime composes Form from the presented state, runs the
 // Inspector's commands and routes the input it handles: focus and pointer routing, text editing with the clipboard
-// and IME, the Purpose ComboBox, the Display ColorPicker and color drag, the Material SearchableComboBox, the item
-// menus, the amount Slider, numeric scrubbing, the dock splitters and panel tab drags, the Hierarchy row drags, wheel
-// scrolling and caret placement. Input it does not route yet goes to the Inspector's own dispatchers first, which
-// observe the accepted presentation and answer through runtime updates, commands and focus requests: the command
-// palette Modal and the menu bar.
+// and IME, the menu bar, the Purpose ComboBox, the Display ColorPicker and color drag, the Material SearchableComboBox,
+// the item menus, the amount Slider, numeric scrubbing, the dock splitters and panel tab drags, the Hierarchy row
+// drags, wheel scrolling and caret placement. The command palette Modal, which the runtime does not route yet, goes
+// to the Inspector's own dispatcher first, which observes the accepted presentation and answers through runtime
+// updates, commands and focus requests.
 class App final {
 public:
     // The accepted state, which host work changes before it presents it with refresh(); every command starts its
@@ -3092,13 +3092,6 @@ public:
             if (layer.dismiss) return close_palette();
             if (layer.consumed) return;
         }
-        // The menu bar comes first: F10 and its open menu's keys, switching menus and leaving the bar.
-        const auto bar = take(menu_bar.dispatch(view.hit(), event, view.focused));
-        if (bar.focus) focus_node(*bar.focus);
-        if (bar.dismiss) close_menu();
-        // Switching runs the other trigger's command, which opens its menu in place of the open one.
-        if (bar.action) checked(operate(*bar.action, source));
-        if (bar.consumed) return;
         // The runtime's open Purpose list takes a press anywhere before the host's controls; its keys follow the
         // ordinary routing below.
         if (state.menu == OpenMenu::purpose && !key_input(event)) return forward(event, source);
@@ -3519,7 +3512,6 @@ private:
     // The last eased paint present() built, while it differs from the accepted paint.
     UiDrawList presented;
     bool presence_initialized = false, notices_presented = false;
-    MenuBarDispatcher menu_bar{"menubar"};
     ModalDispatcher palette_modal{"palette"};
     // Host requests a command reads while it runs, set only around the runtime call that runs it.
     std::optional<TextEditRequest> edit;
@@ -3592,17 +3584,7 @@ private:
         // closing returns focus to the opener.
         const auto layer = take(palette_modal.refresh(view.hit(), view.focused));
         aim(layer.focus);
-        bool dismissed = false;
-        // Opening a menu bar menu focuses its first command; closing returns focus to where it was.
-        const auto bar = take(menu_bar.refresh(view.hit()));
-        aim(bar.focus);
-        dismissed = dismissed || bar.dismiss;
-        if (layer.reset_pointer || dismissed) cancel_pointers();
-        if (dismissed) {
-            state.menu = OpenMenu::none;
-            update_focus(target);
-            return true;
-        }
+        if (layer.reset_pointer) cancel_pointers();
         if (target) {
             update_focus(target);
             return true;
@@ -7195,13 +7177,14 @@ void menu_bar_smoke() {
     const auto before = app.executions;
     click("menubar-view");
     click("menubar-view");
-    require(app.state.menu == OpenMenu::none && app.executions == before + 1, "A press on the open trigger closes it");
+    require(app.state.menu == OpenMenu::none && app.executions == before + 2,
+            "A press on the open trigger closes it through its command");
     click("menubar-view");
     const auto outside = app.view.reachable("tool-reset");
     input(PointerDown{{1}, outside}, CommandSource::pointer);
     input(PointerUp{{1}, outside}, CommandSource::pointer);
-    require(app.state.menu == OpenMenu::none && app.executions == before + 2 && focused("hierarchy-item-cube"),
-            "An outside press must close without clicking through to Reset");
+    require(app.state.menu == OpenMenu::none && app.executions == before + 4 && focused("hierarchy-item-cube"),
+            "An outside press must close through the trigger's command without clicking through to Reset");
 
     // Submenus: View > Panels opens beside its item on hover, Right or Activate, and Left or Escape closes it.
     const std::string panels = "menubar-view-menu-item-submenu.panels";
