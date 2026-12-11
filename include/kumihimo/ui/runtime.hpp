@@ -19,6 +19,7 @@
 #include <kumihimo/render/paint.hpp>
 #include <kumihimo/replay/replay.hpp>
 #include <kumihimo/style/shader_parameters.hpp>
+#include <kumihimo/style/style_transitions.hpp>
 #include <algorithm>
 #include <functional>
 #include <map>
@@ -243,6 +244,12 @@ struct RuntimeOptions {
     // and returns why it cannot; any diagnostic rejects that replacement, restyle or repaint as a failed stage would.
     // It must not call back into the runtime.
     std::function<std::vector<Diagnostic>(const UiDrawList&)> prepare;
+    // Eases the paint fields a style's `transition` names (opacity, background, border_color, color,
+    // corner_radius, box_shadow with extra_shadows, and outline) in the runtime's own paint, on the clock
+    // advance() supplies: a presentation whose target changes starts from what was painted at the last advanced
+    // time. Geometry fields, transform and layout present their targets. Styles, layout, input and presentation()
+    // keep the targets. Off by default, for hosts that ease the presented styles themselves.
+    bool transitions = false;
 };
 
 // The accepted presentation's stages, for a host that routes some input with dispatchers of its own, which the
@@ -521,6 +528,10 @@ public:
     // styles, layout, focus and pointer state stay as they are, and `replaced` says whether the frame changed. The
     // host owns the clock, its origin and pausing; the time starts at 0. If paint fails, the time stays.
     Result<RuntimeUpdate> advance(double time);
+    // Whether RuntimeOptions::transitions has a transition that the paint at time() has not finished, so the host
+    // should keep advancing; the host time at which the last one ends, if any.
+    bool transitioning() const;
+    std::optional<double> transitions_settle() const;
 
     // Records the session from the accepted presentation on as a Replay recording that plays back to every
     // presentation the runtime accepts, for example to save with save_replay and compare a later build against.
@@ -596,6 +607,9 @@ private:
     Result<std::unique_ptr<View>> lay_out(Size viewport, const Offsets&, bool reveal,
                                           const std::optional<std::string>& focus,
                                           std::span<const std::string> reveals);
+    // The paint of `styles` at `time`, eased by `transitions` when the runtime eases transitions.
+    Result<UiDrawList> paint(const UiTree&, std::span<const ResolvedStyle> styles, const LayoutResult&,
+                             const StyleTransitions* transitions, double time) const;
     // Nothing, or why RuntimeOptions::prepare cannot prepare this paint.
     Result<bool> prepared_paint(const UiDrawList&) const;
     Result<RuntimeUpdate> stage(Change&, Size viewport, RuntimeUpdate, bool reveal);

@@ -1106,6 +1106,70 @@ void shader_fills() {
 
 // Shader requests are checked against the declarations the host gives the runtime, before any renderer sees them; a
 // mismatch, including one that new declarations bring, keeps the accepted presentation and declarations.
+void eased_fills() {
+    PlaceholderTextShaper text;
+    const Color navy{.1f, .1f, .3f, 1}, cyan{0, .8f, .9f, 1};
+    const Transition fade{.properties = {.background = true, .width = true}, .duration = 1, .easing = Easing::linear};
+    const auto run = [&](bool eases, Transition fade) {
+        auto app = std::make_unique<Runtime>(RuntimeOptions{.viewport = viewport, .text = &text, .transitions = eases});
+        const auto lit = app->state("lit", false);
+        (void)app->command(
+            Command("app.toggle", "Toggle").run([lit](Change& change) { change.set(lit, !lit.read()); }));
+        take(app->mount([lit, navy, cyan, fade] {
+            const bool on = lit.read();
+            return Column({Stack({})
+                               .id("card")
+                               .width(on ? 100.f : 80.f)
+                               .height(40.f)
+                               .fill(Solid(on ? cyan : navy))
+                               .transition(fade),
+                           Button("Toggle", "app.toggle").id("toggle")})
+                .id("root");
+        }));
+        return std::pair{std::move(app), lit};
+    };
+    const auto card = [](const Runtime& app) {
+        for (const auto& command : app.frame().commands)
+            if (const auto* rect = std::get_if<DrawRect>(&command); rect && rect->rect.size.height == 40) return *rect;
+        throw std::runtime_error("The card's fill is missing from paint");
+    };
+    const auto target = [](const Runtime& app) {
+        const auto node = app.presentation().tree.find("card");
+        return app.presentation().styles[node->index];
+    };
+
+    auto [app, lit] = run(true, fade);
+    check(target(*app).transition == fade && card(*app).color == navy && !app->transitioning(),
+          "The transition modifier must declare the transition, and a first presentation paints its targets");
+    check(take(app->invoke("app.toggle")).replaced && card(*app).color == navy && card(*app).rect.size.width == 100 &&
+              target(*app).background == cyan && app->transitioning() && app->transitions_settle() == 1.0,
+          "A changed fill must start from the painted color while geometry and the presented styles take the "
+          "target");
+    check(take(app->advance(.5)).replaced, "Advancing must repaint a running transition");
+    const auto halfway = card(*app).color;
+    check(halfway != navy && halfway != cyan && std::abs(halfway.g - .45f) < .02f,
+          "Halfway through a linear transition the fill must be between its colors");
+    (void)take(app->advance(.75));
+    const auto turning = card(*app).color;
+    check(take(app->invoke("app.toggle")).replaced && card(*app).color == turning && app->transitioning() &&
+              app->transitions_settle() == 1.75,
+          "An interrupted transition must retarget from the painted color without a jump");
+    (void)take(app->advance(1.75));
+    check(card(*app).color == navy && !app->transitioning(),
+          "A transition must end at its target and stop asking for frames");
+
+    // Playback eases on its own clock, so a recording stops at the first presentation the runtime eases.
+    auto [recorded, recorded_lit] = run(true, fade);
+    check(recorded->record({.animation = ReplayAnimation::clock}).empty() &&
+              take(recorded->advance(.25)).executions.empty() && take(recorded->invoke("app.toggle")).replaced &&
+              has(recorded->recording().diagnostics, "runtime_replay", ""),
+          "Recording must stop rather than record an eased presentation playback does not reach");
+    auto [plain, plain_lit] = run(false, fade);
+    check(take(plain->invoke("app.toggle")).replaced && card(*plain).color == cyan && !plain->transitioning() &&
+              !plain->transitions_settle(),
+          "Without RuntimeOptions::transitions the paint must take the target at once");
+}
+
 void shader_checks() {
     PlaceholderTextShaper text;
     const ShaderParameters aurora{ShaderProfile::fill_v1,
@@ -3462,6 +3526,7 @@ int main() {
         frame_time();
         shader_fills();
         shader_checks();
+        eased_fills();
         documents();
         bindings();
         value_bindings();

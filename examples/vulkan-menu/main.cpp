@@ -265,6 +265,7 @@ struct Menu {
     inline static const kumihimo::ValidationContext actions{{"start-game", "quit-game", "show-credits"}};
     static constexpr kumihimo::Color screen = rgb(18, 20, 26), panel = rgb(34, 39, 52), label = rgb(255, 255, 255);
     static constexpr kumihimo::Color idle = rgb(47, 74, 128), hover = rgb(66, 104, 176), pressed = rgb(32, 50, 88);
+    static constexpr float button_fade = .12f; // Seconds for a button's color change.
     static constexpr kumihimo::Color outline = rgb(90, 120, 180), focus_ring = rgb(255, 214, 102);
     // Backdrop drawn by aurora.slang; `screen` stays the declared fallback without that shader. The
     // wave drifts at `aurora_rate` shader seconds (radians of wave phase) per host second.
@@ -391,7 +392,7 @@ struct Menu {
         }
         // The first viewport is the window's default; the first swapchain resizes it.
         runtime = std::make_unique<kumihimo::authoring::Runtime>(kumihimo::authoring::RuntimeOptions{
-            .viewport = {480, 360}, .text = text.get(), .sheet = &sheet, .theme = &theme, .shaders = &catalog});
+            .viewport = {480, 360}, .text = text.get(), .sheet = &sheet, .theme = &theme, .shaders = &catalog, .transitions = true});
         document = runtime->state("document", std::move(*loaded.value));
         for (const auto& [command, name, action] : menu_actions)
             (void)runtime->command(kumihimo::authoring::Command(command, name)
@@ -621,6 +622,10 @@ struct Menu {
             s.background = idle;
             s.text.size = 20.0f;
             s.color = label;
+            // Hover, press and focus colors ease in the runtime's paint on the animation clock.
+            s.transition = kumihimo::Transition{.properties = {.background = true, .border_color = true},
+                                                .duration = button_fade,
+                                                .easing = kumihimo::Easing::ease_out};
         });
         rule(S::of_class("button", {.hover = true}), [](auto& s) { s.background = hover; });
         rule(S::of_class("button", {.active = true}), [](auto& s) { s.background = pressed; });
@@ -1793,8 +1798,9 @@ struct App {
     // the viewport.
     bool moving() const {
         return !hidden &&
-               std::any_of(shaders.begin(), shaders.end(), [](const auto& shader) { return shader.registered; }) &&
-               kumihimo::time_dependent(menu.paint(), {{0, 0}, menu.viewport()});
+               (menu.runtime->transitioning() ||
+                (std::any_of(shaders.begin(), shaders.end(), [](const auto& shader) { return shader.registered; }) &&
+                 kumihimo::time_dependent(menu.paint(), {{0, 0}, menu.viewport()})));
     }
     // Presents a frame only for visible change: motion, new paint, a new swapchain or exposure.
     // Returns whether one was presented; otherwise the caller waits for messages.
@@ -1834,7 +1840,8 @@ struct App {
         }
         target.fence = slot.fence;
         require(vkResetFences(device, 1, &slot.fence), "reset fence");
-        const bool capture = smoke && capture_next;
+        // Captures compare pixels with the target styles, so they wait for button colors to settle.
+        const bool capture = smoke && capture_next && !menu.runtime->transitioning();
         require(vkResetCommandBuffer(slot.commands, 0), "reset commands");
         require(vkResetCommandBuffer(slot.layers, 0), "reset layer commands");
         VkCommandBufferBeginInfo begin{};
