@@ -22,6 +22,7 @@
 #include <kumihimo/render/cpu_renderer.hpp>
 #include <kumihimo/replay/replay_serialization.hpp>
 #include <kumihimo/snapshot/snapshot_bundle.hpp>
+#include <kumihimo/layout/layout_transitions.hpp>
 #include <kumihimo/style/style_transitions.hpp>
 #include <kumihimo/text/text_caret.hpp>
 #include <algorithm>
@@ -1090,13 +1091,18 @@ std::vector<ui::BreadcrumbItem> item_path(const State& state) {
 }
 // Feedback fades instead of flipping. Hover, press and focus feedback eases out quickly; rows and tabs also
 // ease their text color, selection elevation and drag fade; toggles move their fill a little more slowly.
-// Only paint-only fields move, so layout, hit testing and semantics follow each accepted view at once.
+// Rows and tabs also glide to a new place, as a presentation transform that hit testing and semantics follow.
 constexpr Transition control_motion{
     {.background = true, .border_color = true, .outline = true}, .12f, Easing::ease_out};
-constexpr Transition row_motion{
-    {.opacity = true, .background = true, .border_color = true, .color = true, .box_shadow = true, .outline = true},
-    .16f,
-    Easing::ease_out};
+constexpr Transition row_motion{{.opacity = true,
+                                 .background = true,
+                                 .border_color = true,
+                                 .color = true,
+                                 .box_shadow = true,
+                                 .outline = true,
+                                 .layout = true},
+                                .16f,
+                                Easing::ease_out};
 constexpr Transition toggle_motion{{.background = true}, .18f, Easing::ease_in_out};
 // `dragged` is the Hierarchy drag the runtime presents, which dims its source and marks its insertion point.
 StyleSheet appearance(const State& state, const std::optional<ui::CollectionDrag>& dragged) {
@@ -2158,6 +2164,7 @@ public:
     std::function<std::vector<Diagnostic>(const UiDrawList&)> prepare_paint;
     // Host-clock presentation of the fields named by each accepted style.
     StyleTransitions transitions;
+    LayoutTransitions moves; // Rows and tabs glide to their new places.
     PresenceTransitions presence;
 
 private:
@@ -2657,12 +2664,16 @@ public:
     // starts easing from the frame that first presents it.
     const UiDrawList& present(double now) {
         require(transitions.update(*view.tree, view.styles, now).empty(), "Accepted styles must be presentable");
+        require(moves.update(*view.tree, view.styles, *view.layout, now).empty(),
+                "Accepted layouts must be presentable");
         view.motion.reset();
-        const bool geometry = transitions.geometry_running(now);
-        const bool styling = transitions.running(now);
+        const bool moving = moves.running(now);
+        const bool geometry = transitions.geometry_running(now) || moving;
+        const bool styling = transitions.running(now) || moving;
         if (!styling && presence_initialized && !notices_presented && state.notices.empty()) return view.paint;
         auto shown_styles =
             styling ? transitions.present(now) : std::vector<ResolvedStyle>(view.styles.begin(), view.styles.end());
+        if (moving) shown_styles = moves.present(shown_styles, now);
         const auto paint_frame = [&](const LayoutResult& layout, std::span<const TextEditingPaint> editing) {
             auto paint = build_paint_list({view.tree, shown_styles, &layout, &text, now, editing}, presence);
             if (paint) {
@@ -2693,7 +2704,7 @@ public:
         return presented;
     }
     // Whether a frame at `now` would differ from the accepted view's paint; the host schedules frames until not.
-    bool animating(double now) const { return transitions.running(now) || presence.running(now); }
+    bool animating(double now) const { return transitions.running(now) || moves.running(now) || presence.running(now); }
     // Whether host-run work is due on later frames, so the host keeps advancing it.
     bool working() const { return state.check && state.check->running(); }
     // Whether a shown notice will expire, so the host keeps advancing until it does.
@@ -6437,7 +6448,29 @@ void reorder_smoke() {
     require(drag_source(app) == "cube" && !drop_target(app),
             "A position that would not move the item must show no insertion point");
     input(PointerMove{{1}, row("light", .8f)});
+    double now = 10;
+    app.present(now);
+    app.transitions.settle();
+    const auto dragged_from = app.view.box("hierarchy-item-cube").border_box;
     input(PointerUp{{1}, row("light", .8f)});
+    {
+        // The dropped row glides from where it was shown, and input finds it where it is presented.
+        const auto cube_node = *app.view.tree->find("hierarchy-item-cube");
+        const auto shown = [&](double at) {
+            app.present(at);
+            return app.view.presented_inspection().elements[cube_node.index].geometry->border_box;
+        };
+        const auto target = app.view.box("hierarchy-item-cube").border_box;
+        require(target.origin.y > dragged_from.origin.y && shown(now) == dragged_from,
+                "A dropped row starts at its place before the drop");
+        const auto gliding = shown(now + .06);
+        const Point middle{gliding.origin.x + gliding.size.width / 2, gliding.origin.y + 2};
+        require(gliding.origin.y > dragged_from.origin.y && gliding.origin.y < target.origin.y &&
+                    take(hit_test(app.view.hit(), middle)).target == cube_node && app.animating(now + .06),
+                "A dropped row glides toward its new place where input finds it");
+        require(shown(now + .2) == target && &app.present(now + .2) == &app.view.paint && !app.moves.running(now + .2),
+                "The row settles exactly at its new place");
+    }
     require(order() == std::vector<std::string>{"sphere", "light", "cube", "camera"} &&
                 app.executions == executions + 1 && app.state.selected == "cube" && app.state.item() == cube &&
                 !drag_source(app) && !drop_target(app) && style("cube").opacity == 1 &&

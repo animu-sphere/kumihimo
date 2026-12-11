@@ -113,7 +113,8 @@ struct ReplayText {
 //        paints its accepted target style, as recordings without the declaration always have.
 // clock: each generation paints at its animation-clock time in seconds. Fills and shapes evaluate their phase
 //        and rate at that time, and property transitions ease as a StyleTransitions host presents them: a view
-//        replacement starts a track at the current clock time from the presented value, ticks advance it, and
+//        replacement starts a track at the current clock time from the presented value, ticks advance it, boxes
+//        whose transition names `layout` move as a LayoutTransitions host presents them, and
 //        layout, input, focus, semantics and inspection keep the accepted target styles.
 enum class ReplayAnimation : std::uint8_t { fixed, clock };
 

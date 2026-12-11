@@ -22,6 +22,7 @@ kumihimo_add_contract_test(sticky tests/layout/sticky_tests.cpp)
 kumihimo_add_contract_test(intrinsic tests/layout/intrinsic_tests.cpp)
 kumihimo_add_contract_test(explain tests/layout/explain_tests.cpp)
 kumihimo_add_contract_test(width_layout tests/layout/width_layout_tests.cpp)
+kumihimo_add_contract_test(layout_transition tests/layout/layout_transition_tests.cpp)
 kumihimo_add_contract_test(document tests/serialization/document_tests.cpp)
 target_compile_definitions(kumihimo_document_tests PRIVATE
     KUMIHIMO_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/serialization/fixtures")
