@@ -295,6 +295,22 @@ void test_shadows() {
               has(diagnostics, "out_of_range", "/box_shadow/softness") &&
               has(diagnostics, "out_of_range", "/box_shadow/color/a"),
           "Shadow geometry and colors must reject with exact style locations");
+
+    auto ambient = shadow;
+    ambient.blur = 12;
+    ambient.softness = 0;
+    sheet.rules.push_back({kumihimo::StyleSelector::of_id("panel"), {.extra_shadows = std::vector{ambient, inset}}});
+    auto listed_resolved = resolve(*tree, sheet);
+    check(listed_resolved["panel"].extra_shadows == std::vector{ambient, inset} &&
+              listed_resolved["a"].extra_shadows.empty() && listed_resolved["panel"].box_shadow == shadow,
+          "Extra shadows must resolve beside box_shadow without inheriting");
+    overrides[tree->find("panel")->index] = {.extra_shadows = std::vector<kumihimo::BoxShadow>{}};
+    check(resolve(*tree, sheet, {}, overrides)["panel"].extra_shadows.empty(),
+          "A declared empty list must clear extra shadows");
+    ambient.spread = NAN;
+    const auto listed = kumihimo::validate(kumihimo::StyleDeclarations{.extra_shadows = std::vector{shadow, ambient}});
+    check(listed.size() == 1 && has(listed, "invalid_number", "/extra_shadows/1/spread"),
+          "Extra shadows must validate at their list index");
 }
 
 void test_inheritance() {

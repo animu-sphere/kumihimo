@@ -135,6 +135,8 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
     if (style.background_custom_shape)
         check.custom_shape(*style.background_custom_shape, path + "/background_custom_shape");
     if (style.box_shadow) check.shadow(*style.box_shadow, path + "/box_shadow");
+    for (std::size_t i = 0; i < style.extra_shadows.size(); ++i)
+        check.shadow(style.extra_shadows[i], path.at("/extra_shadows/", i));
     if (style.outline) check.outline(*style.outline, path + "/outline");
     check.color(style.border_color, path + "/border_color");
     check.non_negative(style.corner_radius, path + "/corner_radius");

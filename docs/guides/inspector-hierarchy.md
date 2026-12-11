@@ -204,7 +204,7 @@ These descriptors now carry these labels, categories and descriptions, so the [c
 
 Opening, typing and moving the active row are view state, so they record no [history](#undo-and-redo); a command run from the palette records its entry as usual. Opening runs the node-free `palette.open` command (Show all commands), disabled with "The command palette is open." while it is. Typing runs `palette.search`. Each row requests its own command as an ordinary action, so a disabled command disables its row in the same generation.
 
-The translucent panel applies a 12-unit [backdrop blur](../architecture/rendering.md#implemented-backdrop-blur) to the workspace visible behind it and casts a [Gaussian shadow](../architecture/rendering.md#implemented-box-shadows) 8 units down with a blur of 24 and a spread of -4, so it shows below the panel more than around it. The search field, rows and labels stay sharp. The `palette` snapshot captures the effect.
+The translucent panel applies a 12-unit [backdrop blur](../architecture/rendering.md#implemented-backdrop-blur) to the workspace visible behind it and casts a [Gaussian shadow](../architecture/rendering.md#implemented-box-shadows) 8 units down with a blur of 24 and a spread of -4, so it shows below the panel more than around it. Beneath it, an `extra_shadows` entry adds a tight contact shadow, 1 unit down with a blur of 3, that keeps the panel's edge crisp. The search field, rows and labels stay sharp. The `palette` snapshot captures the effect.
 
 An agent runs the same rows. `--invoke <scenario> <command> <directory>` runs a [snapshot scenario](#snapshot-bundles), opens the palette, requests the row for `<command>` with the agent source, closes the palette and writes the resulting screen as a bundle:
 

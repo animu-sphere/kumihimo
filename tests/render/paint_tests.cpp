@@ -426,6 +426,37 @@ void box_shadows() {
     const auto rejected = kumihimo::build_paint_list(f.input());
     check(!rejected && has(rejected.diagnostics, "geometry_overflow", "/nodes/1/commands/0/rect"),
           "Expanded shadow overflow must reject the whole paint list");
+
+    // A shadow list paints from its end: each shadow beneath the ones before it, outer before the fill and
+    // inset after it, transparent entries omitted.
+    const kumihimo::BoxShadow key{{0, 2}, 2, {1, 0, 0, .5f}},
+        ambient{.offset = {0, 8}, .color = {0, 1, 0, .5f}, .blur = 12}, rim{{1, 1}, 1, {0, 0, 1, .5f}, true},
+        glow{{-1, -1}, 2, {1, 1, 0, .5f}, true}, hidden{{3, 3}, 1, {}};
+    style.box_shadow = key;
+    style.extra_shadows = {rim, ambient, hidden, glow};
+    f.compute();
+    const auto stacked = f.paint();
+    const auto shadow_at = [&](std::size_t i) { return std::get<kumihimo::DrawShadow>(stacked.commands[i]); };
+    check(stacked.commands.size() == 8 && shadow_at(1).color == kumihimo::Color{0, 1, 0, .125f} &&
+              shadow_at(1).blur == 12 && shadow_at(2).color == kumihimo::Color{1, 0, 0, .125f} &&
+              std::holds_alternative<kumihimo::DrawRect>(stacked.commands[3]) &&
+              shadow_at(4).color == kumihimo::Color{1, 1, 0, .125f} && shadow_at(4).inset &&
+              shadow_at(5).color == kumihimo::Color{0, 0, 1, .125f} && shadow_at(5).offset == kumihimo::Point{1, 1} &&
+              std::holds_alternative<kumihimo::DrawBorder>(stacked.commands[6]),
+          "Listed shadows must paint last first, outer before the fill and inset after it");
+    style.box_shadow.reset();
+    f.compute();
+    const auto extras = f.paint();
+    check(extras.commands.size() == 7 &&
+              std::get<kumihimo::DrawShadow>(extras.commands[1]).color == kumihimo::Color{0, 1, 0, .125f} &&
+              std::holds_alternative<kumihimo::DrawRect>(extras.commands[2]),
+          "Extra shadows must paint without box_shadow");
+    style.extra_shadows = {ambient, {{0, 0}, std::numeric_limits<float>::max(), {0, 0, 0, 1}}};
+    f.compute();
+    const auto far = kumihimo::build_paint_list(f.input());
+    check(!far && has(far.diagnostics, "geometry_overflow", "/nodes/1/commands/0/rect"),
+          "An extra shadow's expanded overflow must reject the whole paint list");
+    style.extra_shadows.clear();
 }
 
 void gradient_backgrounds() {

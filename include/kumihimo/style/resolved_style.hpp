@@ -205,6 +205,9 @@ struct ResolvedStyle {
     // Replaces background when present; not inherited.
     std::optional<Gradient> background_gradient;
     std::optional<BoxShadow> box_shadow;
+    // Further shadows under box_shadow, in CSS list order: each paints beneath the one before it. Outer and
+    // inset shadows may mix; each kind keeps its place in paint order.
+    std::vector<BoxShadow> extra_shadows;
     std::optional<Outline> outline;
     FillShape background_shape = FillShape::rectangle;
     bool background_antialias = false;

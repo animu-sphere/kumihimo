@@ -83,6 +83,7 @@ struct StyleDeclarations {
     std::optional<ClipShape> clip_shape;
     std::optional<std::optional<Gradient>> background_gradient;
     std::optional<std::optional<BoxShadow>> box_shadow;
+    std::optional<std::vector<BoxShadow>> extra_shadows; // A declared empty list clears them.
     std::optional<std::optional<Outline>> outline;
     std::optional<FillShape> background_shape;
     std::optional<bool> background_antialias;
@@ -138,7 +139,7 @@ using ThemeValue =
                  std::optional<BoxShadow>, std::optional<Outline>, FillShape, bool, Position, FlexWrap, std::int32_t,
                  std::optional<ProceduralFill>, std::optional<Transition>, std::optional<CustomShape>, BoxTransform,
                  std::optional<ChildPresence>, AlignSelf, std::optional<GridTrack>, std::optional<std::uint16_t>,
-                 AlignContent, GridAutoFlow, Containing>;
+                 AlignContent, GridAutoFlow, Containing, std::vector<BoxShadow>>;
 struct ThemeReference {
     std::string name;
     std::optional<ThemeValue> fallback; // Used only when this name is absent.

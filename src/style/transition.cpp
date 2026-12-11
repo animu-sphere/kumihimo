@@ -65,6 +65,17 @@ std::optional<BoxShadow> mix(const std::optional<BoxShadow>& a, const std::optio
                      std::max(0.f, mix(from.blur, to.blur, t)),
                      mix(from.spread, to.spread, t)};
 }
+// Shadow lists blend entry by entry; an entry only one list has fades in or out. An entry that cannot blend
+// switches to the target's, and an entry fading out of a different kind disappears.
+std::vector<BoxShadow> mix(const std::vector<BoxShadow>& a, const std::vector<BoxShadow>& b, double t) {
+    std::vector<BoxShadow> result;
+    for (std::size_t i = 0; i < std::max(a.size(), b.size()); ++i) {
+        const auto from = i < a.size() ? std::optional{a[i]} : std::nullopt;
+        const auto to = i < b.size() ? std::optional{b[i]} : std::nullopt;
+        if (const auto shadow = mix(from, to, t)) result.push_back(*shadow);
+    }
+    return result;
+}
 std::optional<Outline> mix(const std::optional<Outline>& a, const std::optional<Outline>& b, double t) {
     if (!a && !b) return std::nullopt;
     auto from = a ? *a : Outline{b->width, b->offset, clear(b->color), b->dash_length, b->gap_length, b->dash_offset};
@@ -87,16 +98,17 @@ template<class F> void each_property(const TransitionProperties& p, F&& f) {
     f(4, p.corner_radius, &ResolvedStyle::corner_radius);
     f(5, p.box_shadow, &ResolvedStyle::box_shadow);
     f(6, p.outline, &ResolvedStyle::outline);
-    f(7, p.width, &ResolvedStyle::width);
-    f(8, p.height, &ResolvedStyle::height);
-    f(9, p.margin, &ResolvedStyle::margin);
-    f(10, p.padding, &ResolvedStyle::padding);
-    f(11, p.gap, &ResolvedStyle::gap);
-    f(12, p.left, &ResolvedStyle::left);
-    f(13, p.top, &ResolvedStyle::top);
-    f(14, p.right, &ResolvedStyle::right);
-    f(15, p.bottom, &ResolvedStyle::bottom);
-    f(16, p.transform, &ResolvedStyle::transform);
+    f(7, p.box_shadow, &ResolvedStyle::extra_shadows);
+    f(8, p.width, &ResolvedStyle::width);
+    f(9, p.height, &ResolvedStyle::height);
+    f(10, p.margin, &ResolvedStyle::margin);
+    f(11, p.padding, &ResolvedStyle::padding);
+    f(12, p.gap, &ResolvedStyle::gap);
+    f(13, p.left, &ResolvedStyle::left);
+    f(14, p.top, &ResolvedStyle::top);
+    f(15, p.right, &ResolvedStyle::right);
+    f(16, p.bottom, &ResolvedStyle::bottom);
+    f(17, p.transform, &ResolvedStyle::transform);
 }
 
 } // namespace

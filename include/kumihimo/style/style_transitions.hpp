@@ -49,8 +49,9 @@ public:
     void clear();
 
 private:
-    static constexpr std::size_t paint_property_count = 7;
-    static constexpr std::size_t property_count = 17;
+    // Tracks: the paint fields (box_shadow's flag also names extra_shadows, at 7), then the geometry fields.
+    static constexpr std::size_t paint_property_count = 8;
+    static constexpr std::size_t property_count = 18;
     struct Track {
         double start = 0;
         double duration = 0;

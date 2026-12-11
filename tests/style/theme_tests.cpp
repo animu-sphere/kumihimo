@@ -345,6 +345,18 @@ void shadow_tokens() {
     result = resolve_styles({ui.get(), &fallback});
     check(result && result.value->at(1).box_shadow == shadow,
           "Missing shadow variables must use the explicitly typed fallback");
+    auto ambient = shadow;
+    ambient.offset = {0, 8};
+    Theme layered{{{"shadows", ThemeValue{std::vector{shadow, ambient}}}}};
+    StyleSheet listed{{{StyleSelector::of_id("button"), {}, {binding("extra_shadows", "shadows")}}}};
+    result = resolve_styles({ui.get(), &listed, {}, {}, &layered});
+    check(result && result.value->at(1).extra_shadows == std::vector{shadow, ambient} &&
+              result.value->at(2).extra_shadows.empty(),
+          "Shadow list tokens must reach their destination without inheriting");
+    ambient.softness = -1;
+    layered.variables[0].value = ThemeValue{std::vector{shadow, ambient}};
+    check(has(validate(layered), "out_of_range", "/theme/variables/0/value/1/softness"),
+          "Invalid shadow list tokens must reject at their index");
 }
 
 void procedural_tokens() {

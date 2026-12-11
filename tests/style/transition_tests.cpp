@@ -337,6 +337,30 @@ void effects_and_paint_fields() {
     mid = transitions.present(8.5)[1];
     check(mid.box_shadow == end[1].box_shadow && validate(mid).empty(),
           "Softness and blur cannot blend and present the target");
+
+    // Shadow lists blend entry by entry under the box_shadow flag; extra entries fade in and out.
+    auto listed = end;
+    listed[1].extra_shadows = {BoxShadow{.offset = {0, 8}, .color = {0, 0, 0, .4f}, .blur = 12}};
+    auto longer = listed;
+    longer[1].extra_shadows[0].blur = 20;
+    longer[1].extra_shadows.push_back(BoxShadow{{0, 1}, 2, {0, 0, 1, .4f}});
+    check(transitions.update(*ui, listed, 9).empty() && transitions.update(*ui, longer, 10).empty(),
+          "Shadow list changes are accepted");
+    mid = transitions.present(10.5)[1];
+    check(mid.extra_shadows.size() == 2 && near(mid.extra_shadows[0].blur, 16) &&
+              near(mid.extra_shadows[1].color, {0, 0, 1, .2f}) && mid.extra_shadows[1].softness == 2 &&
+              mid.box_shadow == end[1].box_shadow && validate(mid).empty(),
+          "Shadow list entries interpolate, and a new entry fades in with its own geometry");
+    check(transitions.update(*ui, end, 11).empty(), "Removing the list is accepted");
+    mid = transitions.present(11.5)[1];
+    check(mid.extra_shadows.size() == 2 && near(mid.extra_shadows[0].color, {0, 0, 0, .2f}) &&
+              transitions.present(12)[1].extra_shadows.empty(),
+          "Removed list entries fade out and end absent");
+    auto unnamed = end;
+    unnamed[1].transition->properties.box_shadow = false;
+    check(transitions.update(*ui, longer, 13).empty() && transitions.update(*ui, unnamed, 13.5).empty() &&
+              transitions.present(13.5)[1].extra_shadows.empty(),
+          "Without the box_shadow flag a shadow list changes at once");
 }
 
 void diagnostics_and_resolution() {

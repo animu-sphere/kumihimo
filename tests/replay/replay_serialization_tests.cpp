@@ -965,6 +965,19 @@ void shadow_styles_round_trip() {
         rejected = kumihimo::load_replay(changed(blurred_json, "\"softness\":0", "\"softness\":2"));
         check(!rejected && has(rejected.diagnostics, "unsupported_combination", "/steps/0/styles/0/box_shadow/blur"),
               "Encoded shadows must reject softness combined with blur");
+        check(json.find("extra_shadows") == std::string::npos, "An empty shadow list must stay omitted");
+        auto listed = source;
+        for (auto* styles : {&listed.styles, &std::get<kumihimo::ReplayReload>(listed.steps[0]).styles})
+            (*styles)[0].extra_shadows = {kumihimo::BoxShadow{.offset = {0, 8}, .color = {0, 0, 0, .25f}, .blur = 12},
+                                          kumihimo::BoxShadow{{1, 1}, 1.5f, {1, 1, 1, .5f}, true}};
+        const auto listed_json = save(listed);
+        check(listed_json.find("\"extra_shadows\":[") != std::string::npos && load(listed_json) == listed &&
+                  save(load(listed_json)) == listed_json &&
+                  kumihimo::compare_replay(play(listed), play(load(listed_json))).empty(),
+              "Shadow lists must round-trip in order and reproduce paint in Replay v1/v2");
+        rejected = kumihimo::load_replay(changed(listed_json, "\"softness\":1.5", "\"softness\":-1"));
+        check(!rejected && has(rejected.diagnostics, "out_of_range", "/steps/0/styles/0/extra_shadows/1/softness"),
+              "Invalid listed shadows must reject at their index");
         auto inset = source;
         inset.styles[0].box_shadow->inset = true;
         auto& reload = std::get<kumihimo::ReplayReload>(inset.steps[0]);

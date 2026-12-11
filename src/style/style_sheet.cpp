@@ -146,6 +146,7 @@ template<class Target> void copy_declared(const StyleDeclarations& d, Target& s)
     set(d.background, s.background);
     set(d.background_gradient, s.background_gradient);
     set(d.box_shadow, s.box_shadow);
+    set(d.extra_shadows, s.extra_shadows);
     set(d.outline, s.outline);
     set(d.background_shape, s.background_shape);
     set(d.background_antialias, s.background_antialias);

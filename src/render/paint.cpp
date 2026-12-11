@@ -279,14 +279,27 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
     const auto paint_box = [&](const LayoutBox& box, const ResolvedStyle& style, float opacity) {
         UiDrawList commands;
         if (!box.visible) return commands;
-        if (style.box_shadow && !style.box_shadow->inset && style.box_shadow->color.a > 0) {
-            const auto& shadow = *style.box_shadow;
+        // box_shadow, then extra_shadows: the shadow list, each painting beneath the ones before it, so paint
+        // walks it from the end. Outer shadows precede the background and inset shadows follow it.
+        const auto shadow_count = std::size_t(style.box_shadow ? 1 : 0) + style.extra_shadows.size();
+        const auto shadow_at = [&](std::size_t i) -> const BoxShadow& {
+            return style.box_shadow ? (i == 0 ? *style.box_shadow : style.extra_shadows[i - 1])
+                                    : style.extra_shadows[i];
+        };
+        const auto shadow_path = [&](std::size_t i) {
+            return "/nodes/" + std::to_string(box.node.index) +
+                   (style.box_shadow && i == 0 ? std::string("/box_shadow")
+                                               : "/extra_shadows/" + std::to_string(i - (style.box_shadow ? 1 : 0)));
+        };
+        for (std::size_t i = shadow_count; i-- > 0;) {
+            const auto& shadow = shadow_at(i);
+            if (shadow.inset || shadow.color.a <= 0) continue;
             const double x = double(box.border_box.origin.x) + shadow.offset.x,
                          y = double(box.border_box.origin.y) + shadow.offset.y;
             if (std::abs(x) > std::numeric_limits<float>::max() || std::abs(y) > std::numeric_limits<float>::max()) {
                 diagnostics.push_back({"geometry_overflow",
                                        Severity::error,
-                                       "/nodes/" + std::to_string(box.node.index) + "/box_shadow/offset",
+                                       shadow_path(i) + "/offset",
                                        "Offset shadow origin must fit finite float coordinates.",
                                        {}});
             } else {
@@ -391,8 +404,9 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                                              std::make_move_iterator(vector.end()));
             }
         }
-        if (style.box_shadow && style.box_shadow->inset && style.box_shadow->color.a > 0) {
-            const auto& shadow = *style.box_shadow;
+        for (std::size_t i = shadow_count; i-- > 0;) {
+            const auto& shadow = shadow_at(i);
+            if (!shadow.inset || shadow.color.a <= 0) continue;
             commands.commands.push_back(DrawShadow{box.border_box, faded(shadow.color, opacity), style.corner_radius,
                                                    shadow.softness, true, shadow.offset, shadow.blur, shadow.spread});
         }
