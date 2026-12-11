@@ -1192,9 +1192,15 @@ struct App {
             }
         }
         if (smoke) {
+            // Each manifest records its own artifact's digest; the reflected parameters must agree.
+            const auto reflected = [](std::optional<kumihimo::ShaderParameters> declaration) {
+                if (declaration) declaration->artifact_sha256.reset();
+                return declaration;
+            };
             const auto declaration = renderer->shaped_fill_parameters(Menu::blob, Menu::aurora);
-            if (!declaration || renderer->custom_shape_parameters(Menu::blob) != declaration->shape ||
-                renderer->procedural_fill_parameters(Menu::aurora) != declaration->fill)
+            if (!declaration ||
+                reflected(renderer->custom_shape_parameters(Menu::blob)) != reflected(declaration->shape) ||
+                reflected(renderer->procedural_fill_parameters(Menu::aurora)) != reflected(declaration->fill))
                 throw std::runtime_error("The badge manifests differ from their standalone declarations");
         }
         // Requests follow the registered manifests, which the menu read from the build output at construction.
@@ -3058,8 +3064,9 @@ struct App {
                 for (const auto& [name, value] : *rect->procedural->named_parameters) names.push_back(name);
         return names;
     }
-    // Replaces the backdrop with a flat variant whose manifest declares another parameter, offers two candidates the
-    // menu must refuse while keeping the variant, then restores the original. Captures check the pixels each time.
+    // Replaces the backdrop with a flat variant whose manifest declares another parameter, offers three candidates
+    // the menu must refuse while keeping the variant, then restores the original. Captures check the pixels each
+    // time.
     void hot_reload_step() {
         static const std::vector<std::string> original{"band", "bottom", "cycles", "glow", "top"};
         switch (step) {
@@ -3092,14 +3099,21 @@ struct App {
                 if (!reloaded(1, 2)) return;
                 expect(aurora_parameters() == std::vector<std::string>{"tint"},
                        "A refused manifest changed the backdrop request");
-                write_aurora(built("procedural.aurora.spv"), built("procedural.aurora.parameters.json"));
+                // The renderer refuses the original manifest beside the variant artifact: it records another build.
+                write_aurora({}, built("procedural.aurora.parameters.json"));
                 break;
             case 6:
-                if (!reloaded(2, 2)) return;
+                if (!reloaded(1, 3)) return;
+                expect(aurora_parameters() == std::vector<std::string>{"tint"},
+                       "A manifest of another artifact changed the backdrop request");
+                write_aurora(built("procedural.aurora.spv"), {});
+                break;
+            case 7:
+                if (!reloaded(2, 3)) return;
                 expect(aurora_parameters() == original, "Restored backdrop request does not follow its manifest");
                 capture_next = true;
                 break;
-            case 7:
+            case 8:
                 expect(captures == 4, "Restored backdrop was not captured");
                 quit = true;
                 break;
@@ -3519,9 +3533,9 @@ int wmain(int argc, wchar_t** argv) {
     if (app.session_notifications && app.window) WTSUnRegisterSessionNotification(app.window);
     if (app.window) DestroyWindow(app.window);
     if (app.hot_reload_smoke) {
-        if (app.failure.empty() && app.step != 8)
+        if (app.failure.empty() && app.step != 9)
             app.fail("Hot reload smoke ended early at step " + std::to_string(app.step));
-        if (app.shader_reloads != 2 || app.shader_rejections != 2) app.fail("Unexpected hot reload counts");
+        if (app.shader_reloads != 2 || app.shader_rejections != 3) app.fail("Unexpected hot reload counts");
     } else if (app.ui_reload_smoke) {
         if (app.failure.empty() && app.step != 12)
             app.fail("UI reload smoke ended early at step " + std::to_string(app.step));

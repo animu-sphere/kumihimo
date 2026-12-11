@@ -63,8 +63,8 @@ std::vector<std::uint32_t> shader(const char* name) {
     check(bool(file), "Cannot read compiled shader");
     return code;
 }
-// The build-time parameter manifest beside an artifact, which must already be canonical.
-kumihimo::ShaderParameters parameters(const char* name) {
+// The build-time parameter manifest `name`, which must already be canonical, as written.
+kumihimo::ShaderParameters manifest_file(const std::string& name) {
     std::ifstream file(std::filesystem::path(KUMIHIMO_SHADER_DIR) / name, std::ios::binary);
     check(bool(file), "Cannot open shader parameter manifest");
     const std::string text{std::istreambuf_iterator<char>(file), {}};
@@ -73,6 +73,23 @@ kumihimo::ShaderParameters parameters(const char* name) {
     const auto saved = kumihimo::save_shader_parameters(*loaded.value);
     check(saved && *saved.value == text, "Generated shader parameter manifests are canonical");
     return std::move(*loaded.value);
+}
+// The artifact a manifest was written beside: <stem>[.shape|.fill].parameters.json -> <stem>.spv.
+std::string artifact_of(std::string name) {
+    name.erase(name.size() - std::string_view(".parameters.json").size());
+    for (const std::string_view part : {".shape", ".fill"})
+        if (name.ends_with(part) && name.starts_with("shaped.")) name.erase(name.size() - part.size());
+    return name + ".spv";
+}
+// The reflected declaration of a manifest, which records the digest of its own artifact. The digest is cleared
+// so fixtures can pair declarations with other artifacts to reach the checks they exercise.
+kumihimo::ShaderParameters parameters(const char* name) {
+    auto declaration = manifest_file(name);
+    check(declaration.artifact_sha256 &&
+              kumihimo::verify_shader_artifact(declaration, shader(artifact_of(name).c_str())).empty(),
+          "Generated shader parameter manifests record their own artifact's digest");
+    declaration.artifact_sha256.reset();
+    return declaration;
 }
 std::atomic<unsigned> validation_errors = 0;
 VKAPI_ATTR VkBool32 VKAPI_CALL debug(VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT,
@@ -1966,11 +1983,20 @@ void procedural_fixtures(Host& host) {
         check(has(gpu.register_procedural_fill({"test.solid", solid, shape_manifest}), "procedural_abi",
                   "/declaration/profile"),
               "A custom shape manifest cannot declare a procedural fill");
+        // A manifest records the digest of the artifact it was written with.
+        const auto probe_manifest = manifest_file("procedural.probe.parameters.json");
+        check(has(gpu.register_procedural_fill({"test.probe", solid, probe_manifest}), "shader_artifact_mismatch",
+                  "/declaration/artifact/sha256") &&
+                  !gpu.procedural_fill_parameters("test.probe"),
+              "A manifest written for another artifact must be rejected");
         check(has(gpu.unregister_procedural_fill("test.solid"), "unknown_shader", "/shader") &&
                   !gpu.procedural_fill_parameters("test.solid"),
               "Rejected registration must not register the fill");
         check(gpu.register_procedural_fill({"test.solid", solid, solid_kinds}).empty(), "Solid fill registration");
-        check(gpu.register_procedural_fill({"test.probe", probe, probe_kinds}).empty(), "Probe fill registration");
+        check(gpu.register_procedural_fill({"test.probe", probe, probe_manifest}).empty() &&
+                  gpu.procedural_fill_parameters("test.probe")->artifact_sha256 == probe_manifest.artifact_sha256 &&
+                  gpu.register_procedural_fill({"test.probe", probe, probe_kinds}).empty(),
+              "Probe fill registration with and without its artifact digest");
         check(gpu.procedural_fill_parameters("test.probe") == probe_kinds && !gpu.custom_shape_parameters("test.probe"),
               "Registered declarations are observable in their own identity space");
 
@@ -3217,6 +3243,13 @@ void shaped_fill_fixtures(Host& host) {
         check(has(untextured, "shaped_fill_abi", "/fragment_spirv") &&
                   untextured.front().message == "Profile fill-v1 does not permit image or sampler access.",
               "A sampling pair registered with a fill-v1 declaration must be rejected");
+        // Each manifest of a pair records the pair's artifact, not that of a standalone shape or fill.
+        const auto foreign = gpu.register_shaped_fill(pair_of("test.ellipse", "test.solid", solid_pair,
+                                                              manifest_file("shape.ellipse.parameters.json"),
+                                                              manifest_file("procedural.solid.parameters.json")));
+        check(has(foreign, "shader_artifact_mismatch", "/shape_declaration/artifact/sha256") &&
+                  has(foreign, "shader_artifact_mismatch", "/fill_declaration/artifact/sha256"),
+              "Each shaped fill manifest must belong to the pair's artifact");
         check(!gpu.shaped_fill_parameters("test.ellipse", "test.solid") &&
                   has(gpu.unregister_shaped_fill("test.ellipse", "test.solid"), "unknown_shader", "/shape"),
               "Rejected registrations register nothing");

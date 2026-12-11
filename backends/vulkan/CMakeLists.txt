@@ -72,7 +72,7 @@ function(kumihimo_add_fragment_artifact target source output entry header profil
             -fvk-use-entrypoint-name
             -o "${output}" -reflection-json "${stem}.reflection.json"
         COMMAND ${CMAKE_COMMAND} "-DREFLECTION=${stem}.reflection.json" "-DMANIFEST=${stem}.parameters.json"
-            "-DPROFILE=${profile}" "-DSOURCE=${source}" ${metadata_options} -P "${script}"
+            "-DPROFILE=${profile}" "-DSOURCE=${source}" "-DARTIFACT=${output}" ${metadata_options} -P "${script}"
         DEPENDS "${source}" "${abi}/${header}" "${abi}/parameters.slang" "${abi}/primitive_common.slang" "${script}"
             ${metadata_dependencies}
         VERBATIM)
@@ -119,10 +119,12 @@ function(kumihimo_add_shaped_fill target shape fill output)
             -fvk-use-entrypoint-name
             -o "${output}" -reflection-json "${stem}.reflection.json"
         COMMAND ${CMAKE_COMMAND} "-DREFLECTION=${stem}.reflection.json" "-DMANIFEST=${stem}.shape.parameters.json"
-            -DPROFILE=sdf-v1 "-DSOURCE=${shape}" -DDECLARATION=kumihimoShapeParameterDeclaration ${shape_options}
+            -DPROFILE=sdf-v1 "-DSOURCE=${shape}" "-DARTIFACT=${output}" -DDECLARATION=kumihimoShapeParameterDeclaration
+            ${shape_options}
             -P "${script}"
         COMMAND ${CMAKE_COMMAND} "-DREFLECTION=${stem}.reflection.json" "-DMANIFEST=${stem}.fill.parameters.json"
-            -DPROFILE=fill-v1 "-DSOURCE=${fill}" -DDECLARATION=kumihimoFillParameterDeclaration ${fill_options}
+            -DPROFILE=fill-v1 "-DSOURCE=${fill}" "-DARTIFACT=${output}" -DDECLARATION=kumihimoFillParameterDeclaration
+            ${fill_options}
             -P "${script}"
         DEPENDS "${module}" "${shape}" "${fill}" "${abi}/shaped_fill.slang" "${abi}/shape.slang"
             "${abi}/procedural.slang" "${abi}/parameters.slang" "${abi}/primitive_common.slang" "${script}"

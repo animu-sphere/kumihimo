@@ -1,5 +1,6 @@
 #include <kumihimo/style/shader_parameters.hpp>
 #include "../check.hpp"
+#include <array>
 #include <iostream>
 #include <limits>
 
@@ -75,7 +76,7 @@ void located_rejection() {
     const auto one = R"({"name":"glow","kind":"color"})";
     check(rejects(R"({"format":"other","version":1,"profile":"fill-v1","parameters":[]})", "unknown_format", "/format"),
           "Another format is rejected");
-    check(rejects(R"({"format":"kumihimo-shader-parameters","version":3,"profile":"fill-v1","parameters":[]})",
+    check(rejects(R"({"format":"kumihimo-shader-parameters","version":4,"profile":"fill-v1","parameters":[]})",
                   "unsupported_version", "/version"),
           "Another version is rejected");
     check(rejects(manifest("fill-v2", one), "unknown_value", "/profile"), "Unknown profiles are rejected");
@@ -217,6 +218,53 @@ void editor_metadata() {
               has(rejected.diagnostics, "invalid_utf8", "/parameters/2/editor/label"),
           "C++ declarations are validated before serialization");
 }
+void artifact_digest() {
+    // SPIR-V words hash in their little-endian file encoding.
+    constexpr std::array<std::uint32_t, 2> words{0x07230203, 0x00010300};
+    const std::string digest = "f55cd88a875c85964ac784865b97d838136a85e371eb841dbc5ac0f5b9f1a893";
+    check(shader_artifact_sha256(words) == digest &&
+              shader_artifact_sha256({}) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "Artifact digests are the SHA-256 of the file bytes");
+
+    const std::string canonical = R"({"artifact":{"sha256":")" + digest +
+                                  R"("},"format":"kumihimo-shader-parameters","parameters":[{"kind":"color",)"
+                                  R"("name":"top"}],"profile":"fill-v1","version":3})"
+                                  "\n";
+    const auto loaded = load_shader_parameters(canonical);
+    check(loaded && loaded.value->artifact_sha256 == digest &&
+              loaded.value->parameters == std::vector<ShaderParameter>{{"top", Kind::color}},
+          "Manifest v3 records the artifact digest");
+    const auto saved = save_shader_parameters(*loaded.value);
+    check(saved && *saved.value == canonical, "A declaration with a digest saves as canonical v3");
+    auto annotated = *loaded.value;
+    annotated.parameters[0].editor = ShaderParameterEditorMetadata{.label = "Top"};
+    const auto both = load_shader_parameters(*save_shader_parameters(annotated).value);
+    check(both && *both.value == annotated, "Manifest v3 also carries editor metadata");
+
+    check(verify_shader_artifact(*loaded.value, words).empty(), "A manifest belongs to the artifact it records");
+    check(verify_shader_artifact(ShaderParameters{}, words).empty(), "A declaration without a digest is not checked");
+    const std::array<std::uint32_t, 2> other{0x07230203, 0x00010000};
+    const auto mismatch = verify_shader_artifact(*loaded.value, other);
+    check(mismatch.size() == 1 && has(mismatch, "shader_artifact_mismatch", "/artifact/sha256"),
+          "A manifest written for another artifact is reported");
+
+    const auto rejects = [](const std::string& json, std::string_view code, std::string_view path) {
+        const auto result = load_shader_parameters(json);
+        return !result && has(result.diagnostics, code, path);
+    };
+    const auto artifact = R"(,"artifact":{"sha256":")" + digest + R"("})";
+    check(rejects(manifest("fill-v1", "", artifact), "unknown_field", "/artifact"),
+          "Artifact digests require manifest v3");
+    std::string v3 = manifest("fill-v1", "", R"(,"artifact":{"sha256":"ABC"})");
+    v3.replace(v3.find("\"version\":1"), 11, "\"version\":3");
+    check(rejects(v3, "invalid_digest", "/artifact/sha256"), "Digests are 64 lowercase hexadecimal digits");
+    v3 = manifest("fill-v1", "", R"(,"artifact":{"sha256":")" + digest + R"(","size":4})");
+    v3.replace(v3.find("\"version\":1"), 11, "\"version\":3");
+    check(rejects(v3, "unknown_field", "/artifact/size"), "Artifact records hold only the digest");
+    ShaderParameters upper{ShaderProfile::fill_v1, {}, std::string(64, 'A')};
+    check(has(validate(upper), "invalid_digest", "/artifact/sha256") && !save_shader_parameters(upper),
+          "C++ declarations validate their digest");
+}
 } // namespace
 
 int main() {
@@ -224,6 +272,7 @@ int main() {
         canonical_round_trip();
         located_rejection();
         editor_metadata();
+        artifact_digest();
         std::cout << "Shader parameter checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
