@@ -110,6 +110,38 @@ Assignment assign(StyleDeclarations& d, std::string_view property, const ThemeVa
 #undef FIELD
     return Assignment::unknown;
 }
+// Rule bindings may also name one parameter of the rule's shader request:
+// background_procedural/parameters/<name> or background_custom_shape/parameters/<name>.
+struct ParameterProperty {
+    std::string_view field;
+    std::string_view name;
+};
+std::optional<ParameterProperty> parameter_property(std::string_view property) {
+    constexpr std::string_view suffix = "/parameters/";
+    for (std::string_view field :
+         {std::string_view("background_procedural"), std::string_view("background_custom_shape")})
+        if (property.starts_with(field) && property.substr(field.size()).starts_with(suffix))
+            return ParameterProperty{field, property.substr(field.size() + suffix.size())};
+    return std::nullopt;
+}
+std::optional<ProceduralValue> parameter_value(const ThemeValue& value) {
+    if (const auto* number = std::get_if<float>(&value)) return ProceduralValue{*number};
+    if (const auto* color = std::get_if<Color>(&value)) return ProceduralValue{*color};
+    return std::nullopt;
+}
+template<class Request>
+bool set_parameter(std::optional<std::optional<Request>>& field, std::string_view name, const ProceduralValue& value) {
+    if (!field || !*field || !(**field).parameters.empty()) return false;
+    auto& named = (**field).named_parameters;
+    if (!named) named.emplace();
+    named->insert_or_assign(std::string(name), value);
+    return true;
+}
+bool assign_parameter(StyleDeclarations& d, const ParameterProperty& property, const ProceduralValue& value) {
+    return property.field == "background_procedural" ? set_parameter(d.background_procedural, property.name, value)
+                                                     : set_parameter(d.background_custom_shape, property.name, value);
+}
+
 void value_check(const ThemeValue& value, const std::string& path, std::vector<Diagnostic>& errors) {
     // Float tokens permit zero and +infinity, with the destination's stricter
     // constraints checked on binding. Other types use their ordinary rules.
@@ -229,15 +261,32 @@ std::vector<StyleDeclarations> materialize(const StyleSheet& sheet, Variables& v
         const auto& rule = sheet.rules[i];
         auto declarations = rule.declarations;
         const auto path = at(std::string(base) + "/rules", i);
-        for (std::size_t j = 0; j < rule.variables.size(); ++j) {
-            const auto& binding = rule.variables[j];
-            const auto location = at(path + "/variables", j);
-            auto value = variables.reference(binding.variable, location + "/variable");
-            if (value && assign(declarations, binding.property, &*value) == Assignment::wrong_type)
-                detail::Checker(errors).error("theme_type", location + "/variable",
-                                              "Use the exact declared style type for '" + binding.property +
-                                                  "'; values are not converted.");
-        }
+        // Whole fields bind first, so a parameter token refines the request
+        // the rule declares or binds regardless of binding order.
+        for (const bool parameters : {false, true})
+            for (std::size_t j = 0; j < rule.variables.size(); ++j) {
+                const auto& binding = rule.variables[j];
+                const auto parameter = parameter_property(binding.property);
+                if (parameter.has_value() != parameters) continue;
+                const auto location = at(path + "/variables", j);
+                auto value = variables.reference(binding.variable, location + "/variable");
+                if (!value) continue;
+                if (parameter) {
+                    const auto typed = parameter_value(*value);
+                    if (!typed)
+                        detail::Checker(errors).error("theme_type", location + "/variable",
+                                                      "Bind a number or color to shader parameter '" +
+                                                          std::string(parameter->name) + "'.");
+                    else if (!assign_parameter(declarations, *parameter, *typed))
+                        detail::Checker(errors).error(
+                            "theme_parameter_request", location + "/property",
+                            "Declare or bind a " + std::string(parameter->field) +
+                                " request with named parameters in the same rule before binding its parameters.");
+                } else if (assign(declarations, binding.property, &*value) == Assignment::wrong_type)
+                    detail::Checker(errors).error("theme_type", location + "/variable",
+                                                  "Use the exact declared style type for '" + binding.property +
+                                                      "'; values are not converted.");
+            }
         append(errors, validate(declarations, path + "/declarations"));
         result.push_back(std::move(declarations));
     }
@@ -261,6 +310,23 @@ std::vector<Diagnostic> validate_theme_bindings(const StyleSheet& sheet) {
             const auto path = at(at("/rules", i) + "/variables", j);
             const auto& binding = bindings[j];
             StyleDeclarations d;
+            if (const auto parameter = parameter_property(binding.property)) {
+                if (!detail::shader_parameter_identifier(parameter->name))
+                    check.error("invalid_identifier", path + "/property",
+                                std::string(detail::shader_parameter_identifier_hint));
+                else if (!properties.insert(binding.property).second)
+                    check.error("theme_duplicate_binding", path + "/property",
+                                "Bind each property at most once per rule.");
+                name_check(binding.variable.name, path + "/variable/name", check);
+                if (binding.variable.fallback) {
+                    if (!parameter_value(*binding.variable.fallback))
+                        check.error("theme_type", path + "/variable/fallback",
+                                    "Use a number or color for a shader parameter fallback.");
+                    else
+                        value_check(*binding.variable.fallback, path + "/variable/fallback", errors);
+                }
+                continue;
+            }
             if (assign(d, binding.property, nullptr) == Assignment::unknown)
                 check.error("theme_property", path + "/property",
                             "Use a ResolvedStyle field name; text fields use text/<field>.");

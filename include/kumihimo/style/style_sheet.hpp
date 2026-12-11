@@ -146,7 +146,9 @@ struct ThemeReference {
     bool operator==(const ThemeReference&) const = default;
 };
 struct ThemeBinding {
-    std::string property; // ResolvedStyle field; text fields use text/font, etc.
+    // ResolvedStyle field; text fields use text/font, etc. Shader parameters use
+    // background_procedural/parameters/<name> or background_custom_shape/parameters/<name>.
+    std::string property;
     ThemeReference variable;
     bool operator==(const ThemeBinding&) const = default;
 };

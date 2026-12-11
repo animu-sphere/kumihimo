@@ -135,15 +135,26 @@ const char* kind_name(kumihimo::ProceduralValueKind kind) {
     constexpr const char* names[]{"number", "point", "color", "texture"};
     return names[std::size_t(kind)];
 }
+// Whether `manifest` declares parameter `name` with `kind`.
+bool declares(const Manifests& manifests, std::string_view manifest, std::string_view name,
+              kumihimo::ProceduralValueKind kind) {
+    const auto found = manifests.find(manifest);
+    return found != manifests.end() && std::ranges::any_of(found->second.parameters, [&](const auto& parameter) {
+               return parameter.name == name && parameter.kind == kind;
+           });
+}
 // A request's values for the declaration in `manifest`: each declared parameter takes the menu's own value when the
 // kinds agree and otherwise its editor default. Values for names the manifest no longer declares are left out, so a
-// request follows the artifact the renderer holds. Throws when a parameter has neither.
+// request follows the artifact the renderer holds. Parameters named in `themed` are left to the rule's theme
+// bindings. Throws when a parameter has neither.
 kumihimo::NamedShaderParameters shader_values(const Manifests& manifests, std::string_view manifest,
-                                              const kumihimo::NamedShaderParameters& menu = {}) {
+                                              const kumihimo::NamedShaderParameters& menu = {},
+                                              const std::vector<std::string_view>& themed = {}) {
     const auto found = manifests.find(manifest);
     if (found == manifests.end()) throw std::logic_error("Menu manifest missing: " + std::string(manifest));
     kumihimo::NamedShaderParameters values;
     for (const auto& parameter : found->second.parameters) {
+        if (std::ranges::find(themed, parameter.name) != themed.end()) continue;
         if (const auto own = menu.find(parameter.name);
             own != menu.end() && kumihimo::kind_of(own->second) == parameter.kind)
             values.emplace(parameter.name, own->second);
@@ -281,6 +292,7 @@ struct Menu {
     static constexpr kumihimo::Size blob_radius{.75f, .75f};
     // Corner emblem drawn by mosaic.slang (fill-texture-v1) from `mosaic_tiles`, a host image with one sRGB texel
     // per kumihimo in concentric diamonds of the palette; its grout-colored background is the declared fallback.
+    // The theme's `grout` token supplies both that fallback and the shader's grout parameter.
     // A glint sweeps the tiles at `mosaic_rate` radians per host second.
     static constexpr const char* mosaic = "kumihimo.example.mosaic";
     static constexpr kumihimo::ImageHandle mosaic_tiles{atlas_pages_per_slot * frames_in_flight + 1};
@@ -299,7 +311,8 @@ struct Menu {
         const auto ring = (std::abs(int(2 * x) - 7) + std::abs(int(2 * y) - 7)) / 2;
         return mosaic_palette[std::size_t(ring) % mosaic_palette.size()];
     }
-    kumihimo::StyleSheet sheet;      // The accepted sheet: borrowed by the runtime until a change replaces it.
+    kumihimo::StyleSheet sheet; // The accepted sheet: borrowed by the runtime until a change replaces it.
+    const kumihimo::Theme theme{{{"grout", kumihimo::ThemeValue{grout}}}}; // Borrowed by the runtime.
     Manifests manifests;             // The declarations that `sheet`'s shader requests follow.
     kumihimo::ShaderCatalog catalog; // `manifests` by shader identity, which the runtime checks requests against.
     std::unique_ptr<kumihimo::TextShaper> text;
@@ -378,7 +391,7 @@ struct Menu {
         }
         // The first viewport is the window's default; the first swapchain resizes it.
         runtime = std::make_unique<kumihimo::authoring::Runtime>(kumihimo::authoring::RuntimeOptions{
-            .viewport = {480, 360}, .text = text.get(), .sheet = &sheet, .shaders = &catalog});
+            .viewport = {480, 360}, .text = text.get(), .sheet = &sheet, .theme = &theme, .shaders = &catalog});
         document = runtime->state("document", std::move(*loaded.value));
         for (const auto& [command, name, action] : menu_actions)
             (void)runtime->command(kumihimo::authoring::Command(command, name)
@@ -552,6 +565,12 @@ struct Menu {
             s.composition = kumihimo::Composition::layer;
         });
         // Absolute placement in the screen's bottom-right corner, outside the panel and the backdrop checks.
+        // One token for the fallback and the shader's grout, bound to the shader only while the artifact declares
+        // grout as a color.
+        const auto themed =
+            declares(declared, "procedural.mosaic.parameters.json", "grout", kumihimo::ProceduralValueKind::color)
+                ? std::vector<std::string_view>{"grout"}
+                : std::vector<std::string_view>{};
         rule(S::of_id("emblem"), [&](auto& s) {
             s.position = kumihimo::Position::absolute;
             s.right = emblem_inset;
@@ -559,15 +578,17 @@ struct Menu {
             s.width = kumihimo::Dimension::points(emblem_size);
             s.height = kumihimo::Dimension::points(emblem_size);
             s.corner_radius = 8.0f;
-            s.background = grout;
             s.background_antialias = true;
             s.background_procedural = kumihimo::ProceduralFill{
                 .shader = mosaic,
                 .time = mosaic_phase,
                 .time_rate = mosaic_rate,
                 .named_parameters = shader_values(declared, "procedural.mosaic.parameters.json",
-                                                  {{"tiles", mosaic_tiles}, {"grout", grout}, {"glint", glint}})};
+                                                  {{"tiles", mosaic_tiles}, {"glint", glint}}, themed)};
         });
+        rules.rules.back().variables = {{"background", {"grout"}}};
+        if (!themed.empty())
+            rules.rules.back().variables.push_back({"background_procedural/parameters/grout", {"grout"}});
         rule(S::of_id("glass"), [](auto& s) {
             s.position = kumihimo::Position::absolute;
             s.right = emblem_inset + glass_inset;

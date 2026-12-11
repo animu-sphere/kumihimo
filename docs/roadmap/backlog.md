@@ -275,7 +275,6 @@ Improve ordinary UI quality and enable distinctive GPU-native visuals through th
 - Nine-slice images: keep corners and define edge and center scaling.
 - Color interpolation and management: opt-in OKLab/OKLCH interpolation, then explicit working and output color spaces and wide-gamut assets where needed.
 - HDR output: extended-range rendering, tone mapping and host/display negotiation without changing existing SDR semantics.
-- Per-parameter theme tokens for procedural materials.
 
 ### Effects and composition
 
