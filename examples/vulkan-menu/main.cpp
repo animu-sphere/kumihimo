@@ -299,8 +299,9 @@ struct Menu {
         const auto ring = (std::abs(int(2 * x) - 7) + std::abs(int(2 * y) - 7)) / 2;
         return mosaic_palette[std::size_t(ring) % mosaic_palette.size()];
     }
-    kumihimo::StyleSheet sheet; // The accepted sheet: borrowed by the runtime until a change replaces it.
-    Manifests manifests;        // The declarations that `sheet`'s shader requests follow.
+    kumihimo::StyleSheet sheet;      // The accepted sheet: borrowed by the runtime until a change replaces it.
+    Manifests manifests;             // The declarations that `sheet`'s shader requests follow.
+    kumihimo::ShaderCatalog catalog; // `manifests` by shader identity, which the runtime checks requests against.
     std::unique_ptr<kumihimo::TextShaper> text;
     // The borrowed rasterizer in the cache is the real shaper; destroy the cache first.
     std::unique_ptr<kumihimo::GlyphCache> glyph_cache;
@@ -367,6 +368,7 @@ struct Menu {
         }
         manifests = load_manifests(KUMIHIMO_SHADER_DIR);
         sheet = sheet_for(manifests);
+        catalog = catalog_for(manifests);
         auto bytes = shader_reload::read(document_path);
         if (!bytes) throw std::runtime_error("Cannot read the menu document " + path_text(document_path));
         auto loaded = load(*bytes);
@@ -375,8 +377,8 @@ struct Menu {
             throw std::runtime_error("Menu document rejected");
         }
         // The first viewport is the window's default; the first swapchain resizes it.
-        runtime = std::make_unique<kumihimo::authoring::Runtime>(
-            kumihimo::authoring::RuntimeOptions{.viewport = {480, 360}, .text = text.get(), .sheet = &sheet});
+        runtime = std::make_unique<kumihimo::authoring::Runtime>(kumihimo::authoring::RuntimeOptions{
+            .viewport = {480, 360}, .text = text.get(), .sheet = &sheet, .shaders = &catalog});
         document = runtime->state("document", std::move(*loaded.value));
         for (const auto& [command, name, action] : menu_actions)
             (void)runtime->command(kumihimo::authoring::Command(command, name)
@@ -446,6 +448,23 @@ struct Menu {
         for (auto& child : node.children)
             if (auto* found = find_node(child, id)) return found;
         return nullptr;
+    }
+    // The `declared` manifests in the identity spaces the renderer registers them in.
+    static kumihimo::ShaderCatalog catalog_for(const Manifests& declared) {
+        const auto manifest = [&](const char* name) {
+            const auto found = declared.find(name);
+            if (found == declared.end()) throw std::logic_error("Menu manifest missing: " + std::string(name));
+            return found->second;
+        };
+        kumihimo::ShaderCatalog catalog;
+        catalog.fills.emplace(aurora, manifest("procedural.aurora.parameters.json"));
+        catalog.fills.emplace(mosaic, manifest("procedural.mosaic.parameters.json"));
+        catalog.shapes.emplace(blob, manifest("shape.blob.parameters.json"));
+        catalog.shaped_fills.emplace(
+            std::pair<std::string, std::string>(blob, aurora),
+            kumihimo::ShapedFillDeclaration{manifest("shaped.blob-aurora.shape.parameters.json"),
+                                            manifest("shaped.blob-aurora.fill.parameters.json")});
+        return catalog;
     }
     // The menu's style rules, with shader requests built for the `declared` manifests.
     kumihimo::StyleSheet sheet_for(const Manifests& declared) const {
@@ -592,19 +611,26 @@ struct Menu {
         }
         return rules;
     }
-    // Replaces the accepted sheet with `rules`; the runtime resolves, lays out and paints the menu with it at the
-    // current host time, or keeps the current sheet and presentation. Returns the rejection's diagnostics.
-    std::vector<kumihimo::Diagnostic> use(kumihimo::StyleSheet rules) {
-        auto replaced = runtime->update([&](kumihimo::authoring::Change& change) { change.sheet(rules); });
+    // Replaces the accepted sheet with `rules` and the shader declarations with `declared`'s; the runtime checks the
+    // rules' shader requests against them and resolves, lays out and paints the menu at the current host time, or
+    // keeps the current sheet, declarations and presentation. Returns the rejection's diagnostics.
+    std::vector<kumihimo::Diagnostic> use(kumihimo::StyleSheet rules, const Manifests& declared) {
+        auto shaders = catalog_for(declared);
+        auto replaced = runtime->update([&](kumihimo::authoring::Change& change) {
+            change.sheet(rules);
+            change.shaders(shaders);
+        });
         if (!replaced) return std::move(replaced.diagnostics);
-        sheet = std::move(rules); // The runtime keeps its own copy now, so the borrowed one may change.
+        // The runtime keeps its own copies now, so the borrowed ones may change.
+        sheet = std::move(rules);
+        catalog = std::move(shaders);
         changed = true;
         return {};
     }
     // Restyles the menu for new manifests. Throws, printing any diagnostics, when the manifests cannot supply every
     // request or the restyled menu is rejected.
     void restyle(Manifests next) {
-        const auto errors = use(sheet_for(next));
+        const auto errors = use(sheet_for(next), next);
         if (!errors.empty()) {
             print(errors);
             throw std::runtime_error("Restyled menu rejected");
@@ -1330,7 +1356,7 @@ struct App {
             return;
         }
         const auto previous = menu.sheet;
-        if (const auto errors = menu.use(std::move(sheet)); !errors.empty()) {
+        if (const auto errors = menu.use(std::move(sheet), next); !errors.empty()) {
             ++shader_rejections;
             std::cerr << "Shader reload of the " << shader.name << " rejected by the menu's styles:\n";
             print(errors);
@@ -1341,7 +1367,7 @@ struct App {
             ++shader_rejections;
             std::cerr << "Shader reload of the " << shader.name << ' ' << why << '\n';
             print(errors);
-            if (const auto restored = menu.use(previous); !restored.empty()) {
+            if (const auto restored = menu.use(previous, menu.manifests); !restored.empty()) {
                 print(restored);
                 fail("The menu could not take its previous styles back");
             }

@@ -1,4 +1,5 @@
 #include <kumihimo/style/shader_parameters.hpp>
+#include <kumihimo/style/resolved_style.hpp>
 #include "../detail/checks.hpp"
 #include "../detail/sha256.hpp"
 #include "../ui/json_detail.hpp"
@@ -333,6 +334,101 @@ std::optional<std::size_t> find_parameter(const ShaderParameters& declaration, s
     for (std::size_t i = 0; i < declaration.parameters.size(); ++i)
         if (declaration.parameters[i].name == name) return i;
     return std::nullopt;
+}
+
+namespace {
+constexpr const char* kind_names[] = {"number", "point", "color", "texture"};
+constexpr const char* profile_names[] = {"fill-v1", "sdf-v1", "fill-texture-v1"};
+Diagnostic mismatch(const char* code, std::string path, std::string message) {
+    return {code, Severity::error, std::move(path), std::move(message), {}};
+}
+template<class Request>
+void check_values(const Request& request, const ShaderParameters& declaration, const std::string& at, const char* code,
+                  std::vector<Diagnostic>& errors) {
+    const auto& declared = declaration.parameters;
+    const auto kind = [&](const ShaderParameter& parameter, const std::string& key) {
+        errors.push_back(
+            mismatch(code, at + "/" + key,
+                     "Parameter " + parameter.name + " takes a " + kind_names[std::size_t(parameter.kind)] + "."));
+    };
+    if (request.named_parameters) {
+        const auto& values = *request.named_parameters;
+        for (const auto& entry : values)
+            if (!find_parameter(declaration, entry.first))
+                errors.push_back(mismatch(code, at + "/" + entry.first,
+                                          "The shader does not declare parameter " + entry.first + "."));
+        for (const auto& parameter : declared) {
+            const auto found = values.find(parameter.name);
+            if (found == values.end())
+                errors.push_back(
+                    mismatch(code, at + "/" + parameter.name, "Supply the declared parameter " + parameter.name + "."));
+            else if (kind_of(found->second) != parameter.kind)
+                kind(parameter, parameter.name);
+        }
+        return;
+    }
+    const auto& values = request.parameters;
+    if (values.size() != declared.size()) {
+        errors.push_back(mismatch(
+            code, at, "Supply exactly the " + std::to_string(declared.size()) + " parameters the shader declares."));
+        return;
+    }
+    for (std::size_t v = 0; v < values.size(); ++v)
+        if (kind_of(values[v]) != declared[v].kind) kind(declared[v], std::to_string(v));
+}
+// Checks a request against a declaration that must have one of the request's profiles.
+template<class Request>
+void check_request(const Request& request, const ShaderParameters& declaration, const std::string& at,
+                   std::vector<Diagnostic>& errors) {
+    constexpr bool fill = std::is_same_v<Request, ProceduralFill>;
+    const char* code = fill ? "procedural_parameter_mismatch" : "shape_parameter_mismatch";
+    const bool profile =
+        fill ? declaration.profile != ShaderProfile::sdf_v1 : declaration.profile == ShaderProfile::sdf_v1;
+    if (!profile) {
+        errors.push_back(mismatch(code, at + "/shader",
+                                  "Shader " + request.shader + " is declared with profile " +
+                                      profile_names[std::size_t(declaration.profile)] + ", not as a " +
+                                      (fill ? "fill." : "shape.")));
+        return;
+    }
+    check_values(request, declaration, at + "/parameters", code, errors);
+}
+} // namespace
+
+std::vector<Diagnostic> check_shader_values(const ProceduralFill& request, const ShaderParameters& declaration,
+                                            const std::string& path) {
+    std::vector<Diagnostic> errors;
+    check_values(request, declaration, path, "procedural_parameter_mismatch", errors);
+    return errors;
+}
+std::vector<Diagnostic> check_shader_values(const CustomShape& request, const ShaderParameters& declaration,
+                                            const std::string& path) {
+    std::vector<Diagnostic> errors;
+    check_values(request, declaration, path, "shape_parameter_mismatch", errors);
+    return errors;
+}
+
+std::vector<Diagnostic> check_shaders(const ShaderCatalog& catalog, std::span<const ResolvedStyle> styles) {
+    std::vector<Diagnostic> errors;
+    for (std::size_t i = 0; i < styles.size(); ++i) {
+        const auto& fill = styles[i].background_procedural;
+        const auto& shape = styles[i].background_custom_shape;
+        const auto node = "/nodes/" + std::to_string(i);
+        if (fill && shape)
+            if (const auto pair = catalog.shaped_fills.find(std::pair(shape->shader, fill->shader));
+                pair != catalog.shaped_fills.end()) {
+                check_request(*shape, pair->second.shape, node + "/background_custom_shape", errors);
+                check_request(*fill, pair->second.fill, node + "/background_procedural", errors);
+                continue;
+            }
+        if (fill)
+            if (const auto found = catalog.fills.find(fill->shader); found != catalog.fills.end())
+                check_request(*fill, found->second, node + "/background_procedural", errors);
+        if (shape)
+            if (const auto found = catalog.shapes.find(shape->shader); found != catalog.shapes.end())
+                check_request(*shape, found->second, node + "/background_custom_shape", errors);
+    }
+    return errors;
 }
 
 } // namespace kumihimo

@@ -1055,49 +1055,20 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
     };
     // Validate against the selected artifact and give the uploader values in declaration order.
     const auto bind_parameters = [&](const auto& request, const ShaderParameters& declaration, const std::string& at,
-                                     const char* code, ShaderValues& bound) {
-        static constexpr const char* kinds[] = {"number", "point", "color", "texture"};
-        const auto& declared = declaration.parameters;
-        const auto wrong_kind = [&](const ShaderParameter& parameter, std::string_view key) {
-            errors.push_back(
-                error(code, at + "/" + std::string(key),
-                      "Parameter " + parameter.name + " takes a " + kinds[std::size_t(parameter.kind)] + "."));
+                                     ShaderValues& bound) {
+        if (auto mismatches = check_shader_values(request, declaration, at); !mismatches.empty()) {
+            errors.insert(errors.end(), std::make_move_iterator(mismatches.begin()),
+                          std::make_move_iterator(mismatches.end()));
             return false;
-        };
-        if (request.named_parameters) {
-            const auto& values = *request.named_parameters;
-            for (const auto& entry : values) {
-                if (!find_parameter(declaration, entry.first)) {
-                    errors.push_back(error(code, at + "/" + entry.first,
-                                           "The registered shader does not declare parameter " + entry.first + "."));
-                    return false;
-                }
-            }
-            auto& ordered = bound.storage.emplace();
-            for (std::size_t i = 0; i < declared.size(); ++i) {
-                const auto& parameter = declared[i];
-                const auto found = values.find(parameter.name);
-                if (found == values.end()) {
-                    errors.push_back(error(code, at + "/" + parameter.name,
-                                           "Supply the declared parameter " + parameter.name + "."));
-                    return false;
-                }
-                if (kind_of(found->second) != parameter.kind) return wrong_kind(parameter, parameter.name);
-                ordered[i] = found->second;
-            }
-            bound.ordered = std::span(ordered).first(declared.size());
+        }
+        if (!request.named_parameters) {
+            bound.ordered = request.parameters;
             return true;
         }
-        const auto& values = request.parameters;
-        if (values.size() != declared.size()) {
-            errors.push_back(error(code, at,
-                                   "Supply exactly the " + std::to_string(declared.size()) +
-                                       " parameters the registered shader declares."));
-            return false;
-        }
-        for (std::size_t v = 0; v < values.size(); ++v)
-            if (kind_of(values[v]) != declared[v].kind) return wrong_kind(declared[v], std::to_string(v));
-        bound.ordered = values;
+        const auto& declared = declaration.parameters;
+        auto& ordered = bound.storage.emplace();
+        for (std::size_t i = 0; i < declared.size(); ++i) ordered[i] = request.named_parameters->at(declared[i].name);
+        bound.ordered = std::span(ordered).first(declared.size());
         return true;
     };
     for (std::size_t i = 0; i < list.commands.size(); ++i) {
@@ -1485,11 +1456,9 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                                 p.shaped.find(shaped_key(command.custom_shape->shader, command.procedural->shader));
                             if (found != p.shaped.end()) {
                                 if (!bind_parameters(*command.custom_shape, found->second.declaration,
-                                                     path + "/custom_shape/parameters", "shape_parameter_mismatch",
-                                                     shape_values) ||
+                                                     path + "/custom_shape/parameters", shape_values) ||
                                     !bind_parameters(*command.procedural, found->second.fill_declaration,
-                                                     path + "/procedural/parameters", "procedural_parameter_mismatch",
-                                                     fill_values))
+                                                     path + "/procedural/parameters", fill_values))
                                     return;
                                 shape = shaped = &found->second;
                                 referenced_fills.push_back(shaped);
@@ -1503,8 +1472,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                                 ++custom_shape_fallbacks;
                             } else {
                                 if (!bind_parameters(*command.custom_shape, found->second.declaration,
-                                                     path + "/custom_shape/parameters", "shape_parameter_mismatch",
-                                                     shape_values))
+                                                     path + "/custom_shape/parameters", shape_values))
                                     return;
                                 shape = &found->second;
                                 referenced_fills.push_back(shape);
@@ -1634,8 +1602,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                                        !shape && found != p.fills.end()) {
                                 fill = &found->second;
                                 if (!bind_parameters(*command.procedural, fill->declaration,
-                                                     path + "/procedural/parameters", "procedural_parameter_mismatch",
-                                                     fill_values))
+                                                     path + "/procedural/parameters", fill_values))
                                     return;
                                 referenced_fills.push_back(fill);
                             }

@@ -7,6 +7,12 @@ template<class Request> void name_value(Request& request, std::string name, Proc
     if (!request.named_parameters) request.named_parameters.emplace();
     (*request.named_parameters)[std::move(name)] = std::move(value);
 }
+template<class Request> void default_values(Request& request, const ShaderParameters& declaration) {
+    for (const auto& parameter : declaration.parameters)
+        if (parameter.editor && parameter.editor->default_value &&
+            !(request.named_parameters && request.named_parameters->contains(parameter.name)))
+            name_value(request, parameter.name, *parameter.editor->default_value);
+}
 template<class Builder, class Change> Builder changed(const Builder& builder, Change change) {
     auto copy = builder;
     change(copy);
@@ -27,6 +33,9 @@ Shader Shader::param(std::string name, ProceduralValue value) const {
 }
 Shader Shader::param(std::string name, double value) const {
     return param(std::move(name), ProceduralValue{float(value)});
+}
+Shader Shader::defaults(const ShaderParameters& declaration) const {
+    return changed(*this, [&](Shader& s) { default_values(s.request_, declaration); });
 }
 Shader Shader::animate(std::string name, ShaderParameterTrack track) const {
     return changed(*this, [&](Shader& s) { s.request_.parameter_animation[std::move(name)] = std::move(track); });
@@ -66,6 +75,9 @@ Sdf Sdf::param(std::string name, ProceduralValue value) const {
     return changed(*this, [&](Sdf& s) { name_value(s.request_, std::move(name), std::move(value)); });
 }
 Sdf Sdf::param(std::string name, double value) const { return param(std::move(name), ProceduralValue{float(value)}); }
+Sdf Sdf::defaults(const ShaderParameters& declaration) const {
+    return changed(*this, [&](Sdf& s) { default_values(s.request_, declaration); });
+}
 Sdf Sdf::animate(std::string name, ShaderParameterTrack track) const {
     return changed(*this, [&](Sdf& s) { s.request_.parameter_animation[std::move(name)] = std::move(track); });
 }
