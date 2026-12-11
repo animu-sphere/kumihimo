@@ -3,6 +3,7 @@
 #include <kumihimo/style/custom_shape.hpp>
 #include <kumihimo/style/gradient.hpp>
 #include <kumihimo/style/procedural_fill.hpp>
+#include <kumihimo/style/shader_parameters.hpp>
 #include <kumihimo/style/style_sheet.hpp>
 #include <string>
 #include <variant>
@@ -21,6 +22,8 @@ public:
     explicit Shader(std::string identity);
     Shader param(std::string name, ProceduralValue value) const;
     Shader param(std::string name, double value) const; // A number, so integer and double literals convert.
+    // Gives every declared parameter that has no value yet the declaration's editor default, if it has one.
+    Shader defaults(const ShaderParameters&) const;
     // Samples the track into the named value at the host's paint time.
     Shader animate(std::string name, ShaderParameterTrack track) const;
     Shader time(float phase) const;     // The shader time at host time 0.
@@ -63,6 +66,7 @@ public:
     explicit Sdf(std::string identity);
     Sdf param(std::string name, ProceduralValue value) const;
     Sdf param(std::string name, double value) const;
+    Sdf defaults(const ShaderParameters&) const;
     Sdf animate(std::string name, ShaderParameterTrack track) const;
     Sdf time(float phase) const;
     Sdf time_rate(float rate) const;

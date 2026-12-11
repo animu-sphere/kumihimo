@@ -18,6 +18,7 @@
 #include <kumihimo/layout/layout_box.hpp>
 #include <kumihimo/render/paint.hpp>
 #include <kumihimo/replay/replay.hpp>
+#include <kumihimo/style/shader_parameters.hpp>
 #include <algorithm>
 #include <functional>
 #include <map>
@@ -142,6 +143,9 @@ public:
     // is accepted; if a stage rejects it, the runtime keeps the sheet and theme it had.
     void sheet(StyleSheet sheet) { sheet_ = std::move(sheet); }
     void theme(Theme theme) { theme_ = std::move(theme); }
+    // Checks the replacement and every later presentation against these shader declarations, for example after
+    // the host reloaded shader artifacts. As with a sheet, a rejected replacement keeps the declarations it had.
+    void shaders(ShaderCatalog shaders) { shaders_ = std::move(shaders); }
     // Rejects the whole change: nothing staged is written and no accepted work runs. A command reports an
     // error outcome with this diagnostic.
     void fail(std::string code, std::string message) {
@@ -162,6 +166,7 @@ private:
     std::string control_;
     std::optional<StyleSheet> sheet_;
     std::optional<Theme> theme_;
+    std::optional<ShaderCatalog> shaders_;
     std::optional<TextEditState> edited_;
     std::optional<int> value_;
     std::optional<float> size_;
@@ -221,6 +226,11 @@ struct RuntimeOptions {
     TextShaper* text = nullptr;        // Required.
     const StyleSheet* sheet = nullptr; // Optional; none is an empty sheet.
     const Theme* theme = nullptr;      // Optional.
+    // Optional. The declarations of the shaders the host's renderer registers. Every presentation's resolved shader
+    // requests are checked against them as a backend binds them, so an unknown name, a missing value or a value of
+    // the wrong kind rejects the presentation at the element that requests it, before the renderer sees its paint.
+    // Requests for shaders it does not declare are not checked: a backend without them paints the fallback.
+    const ShaderCatalog* shaders = nullptr;
     CommandMode mode = CommandMode::production;
     RuntimeClipboard clipboard; // Optional; without it Control+C, X and V in a text field report clipboard_unavailable.
     // Optional. Adds what the host's own input routing shows to the interaction state that styles resolve for, such
@@ -573,6 +583,8 @@ private:
     using Offsets = std::map<std::string, Point, std::less<>>;
     template<class T, class U> static Result<T> located(const View&, Result<U>&);
     Result<std::optional<Restyled>> restyle(const View&, const InteractionState&) const;
+    // Resolved styles whose shader requests the declarations accept; the mismatches otherwise.
+    Result<std::vector<ResolvedStyle>> checked(Result<std::vector<ResolvedStyle>>) const;
     // Marks the dragged Slider and SplitPane handle active, so a drag shows its feedback while it holds still.
     void hold(const View&, InteractionState&) const;
     Result<bool> show(View&, FocusDispatcher, std::optional<NodeHandle> focused, PointerDispatcher,
@@ -681,6 +693,10 @@ private:
     const Theme* theme_;
     std::unique_ptr<const StyleSheet> owned_sheet_;
     std::unique_ptr<const Theme> owned_theme_;
+    // The shader declarations styles are checked against: the borrowed ones, or the copy of the last accepted
+    // change that replaced them; none checks nothing.
+    const ShaderCatalog* shaders_;
+    std::unique_ptr<const ShaderCatalog> owned_shaders_;
     Size viewport_;
     double time_ = 0;
     Session session_;

@@ -1104,6 +1104,63 @@ void shader_fills() {
     check(time_dependent(app.frame()), "A moving shader fill must ask for frames");
 }
 
+// Shader requests are checked against the declarations the host gives the runtime, before any renderer sees them; a
+// mismatch, including one that new declarations bring, keeps the accepted presentation and declarations.
+void shader_checks() {
+    PlaceholderTextShaper text;
+    const ShaderParameters aurora{ShaderProfile::fill_v1,
+                                  {{"intensity", ProceduralValueKind::number,
+                                    ShaderParameterEditorMetadata{.default_value = ProceduralValue{.5f}}},
+                                   {"color", ProceduralValueKind::color}}};
+    ShaderCatalog catalog;
+    catalog.fills.emplace("test.aurora", aurora);
+    Runtime app({.viewport = viewport, .text = &text, .shaders = &catalog});
+    const Color cyan{0, .8f, .9f, 1};
+    const SourceLocation card_source{"fixture://card.cpp", {4, 30}};
+    const auto wrong = app.state("wrong", false);
+    (void)app.command(Command("app.break", "Break").run([&](Change& change) { change.set(wrong, true); }));
+    take(app.mount([&] {
+        auto shader = Shader("test.aurora").defaults(aurora).param("color", cyan);
+        if (wrong.read()) shader = shader.param("intensity", cyan);
+        return Column({Stack({}).id("card").width(40.f).height(40.f).fill(shader).source(card_source),
+                       Stack({}).id("other").width(40.f).height(40.f).fill(Shader("test.other").param("any", 1)),
+                       Button("Break", "app.break").id("break")})
+            .id("root");
+    }));
+    const auto intensity = [&] {
+        for (const auto& command : app.frame().commands)
+            if (const auto* rect = std::get_if<DrawRect>(&command);
+                rect && rect->procedural && rect->procedural->shader == "test.aurora")
+                return rect->procedural->named_parameters->at("intensity");
+        throw std::runtime_error("The declared fill is missing from paint");
+    };
+    check(intensity() == ProceduralValue{.5f},
+          "A request completed from editor defaults must pass, and an undeclared shader must not be checked");
+    const auto before = app.inspection();
+    const auto frame = app.frame();
+    const auto broken = app.invoke("app.break");
+    check(!broken &&
+              has(broken.diagnostics, "procedural_parameter_mismatch",
+                  "/root/children/0/background_procedural/parameters/intensity") &&
+              broken.diagnostics[0].source && broken.diagnostics[0].source->location == card_source && !wrong.read() &&
+              app.inspection() == before && app.frame() == frame,
+          "A mistyped shader value must be rejected at its element and keep the accepted paint");
+    auto renamed = catalog;
+    renamed.fills["test.aurora"].parameters[0].name = "strength";
+    const auto reload = app.update([&](Change& change) { change.shaders(renamed); });
+    check(!reload &&
+              has(reload.diagnostics, "procedural_parameter_mismatch",
+                  "/root/children/0/background_procedural/parameters/strength") &&
+              app.inspection() == before && app.frame() == frame,
+          "Declarations the presentation does not satisfy must be rejected");
+    auto described = catalog;
+    described.fills["test.aurora"].parameters[1].editor = ShaderParameterEditorMetadata{.label = "Tint"};
+    check(take(app.update([&](Change& change) { change.shaders(described); })).replaced,
+          "Compatible declarations must be accepted");
+    catalog.fills.clear(); // The runtime keeps its own copy of accepted declarations.
+    check(!app.invoke("app.break"), "Later presentations must be checked against the accepted declarations");
+}
+
 // A loaded JSON document composes as authored. Its rejections are located in its file, and a host update that
 // replaces it keeps focus, a held press and requested offsets on nodes that keep their author IDs.
 void documents() {
@@ -3404,6 +3461,7 @@ int main() {
         click_offsets();
         frame_time();
         shader_fills();
+        shader_checks();
         documents();
         bindings();
         value_bindings();

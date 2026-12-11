@@ -1,4 +1,5 @@
 #include <kumihimo/style/shader_parameters.hpp>
+#include <kumihimo/style/resolved_style.hpp>
 #include "../check.hpp"
 #include <array>
 #include <iostream>
@@ -265,6 +266,52 @@ void artifact_digest() {
     check(has(validate(upper), "invalid_digest", "/artifact/sha256") && !save_shader_parameters(upper),
           "C++ declarations validate their digest");
 }
+
+// Requests are checked against declarations as a backend binds them, and catalogs select them as backends do.
+void request_checks() {
+    const ShaderParameters fill{ShaderProfile::fill_v1, {{"top", Kind::color}, {"cycles", Kind::number}}};
+    const ShaderParameters shape{ShaderProfile::sdf_v1, {{"rim", Kind::number}}};
+    const Color red{1, 0, 0, 1};
+    ProceduralFill named{.shader = "aurora", .named_parameters = NamedShaderParameters{{"top", red}, {"cycles", 2.f}}};
+    check(check_shader_values(named, fill, "/p").empty(), "Every declared name with its kind must pass");
+    named.named_parameters = NamedShaderParameters{{"top", 1.f}, {"glow", 2.f}};
+    const auto wrong = check_shader_values(named, fill, "/p");
+    check(wrong.size() == 3 && has(wrong, "procedural_parameter_mismatch", "/p/glow") &&
+              has(wrong, "procedural_parameter_mismatch", "/p/top") &&
+              has(wrong, "procedural_parameter_mismatch", "/p/cycles") &&
+              wrong[1].message == "Parameter top takes a color." &&
+              wrong[2].message == "Supply the declared parameter cycles.",
+          "Unknown, mistyped and missing names must each be reported");
+    const ProceduralFill positional{.shader = "aurora", .parameters = {red}};
+    check(has(check_shader_values(positional, fill, "/p"), "procedural_parameter_mismatch", "/p"),
+          "A positional count must match the declaration");
+    const CustomShape blob{.shader = "blob", .parameters = {red}};
+    check(has(check_shader_values(blob, shape, "/s"), "shape_parameter_mismatch", "/s/0"),
+          "A shape reports its own mismatch code");
+
+    ShaderCatalog catalog;
+    catalog.fills.emplace("aurora", fill);
+    catalog.shapes.emplace("blob", shape);
+    std::vector<ResolvedStyle> styles(4);
+    styles[0].background_procedural = ProceduralFill{.shader = "aurora", .parameters = {red, 2.f}};
+    styles[1].background_procedural = ProceduralFill{.shader = "aurora", .parameters = {2.f}};
+    styles[2].background_procedural = ProceduralFill{.shader = "other", .parameters = {2.f}};
+    styles[3].background_custom_shape = CustomShape{.shader = "blob", .parameters = {2.f}};
+    styles[3].background_procedural = styles[1].background_procedural;
+    const auto checked = check_shaders(catalog, styles);
+    check(checked.size() == 2 &&
+              has(checked, "procedural_parameter_mismatch", "/nodes/1/background_procedural/parameters") &&
+              has(checked, "procedural_parameter_mismatch", "/nodes/3/background_procedural/parameters"),
+          "Declared requests must be checked by node and undeclared ones left to their fallback");
+    // A declared pair takes precedence over the separate declarations, as a backend selects its artifact.
+    catalog.shaped_fills[{"blob", "aurora"}] = {shape, {ShaderProfile::fill_v1, {{"cycles", Kind::number}}}};
+    check(check_shaders(catalog, std::span(styles).subspan(3)).empty(),
+          "A shaped fill must check both requests against the pair's declarations");
+    catalog.fills["aurora"].profile = ShaderProfile::sdf_v1;
+    check(has(check_shaders(catalog, std::span(styles).first(1)), "procedural_parameter_mismatch",
+              "/nodes/0/background_procedural/shader"),
+          "A declaration of another profile must be reported at the request's shader");
+}
 } // namespace
 
 int main() {
@@ -273,6 +320,7 @@ int main() {
         located_rejection();
         editor_metadata();
         artifact_digest();
+        request_checks();
         std::cout << "Shader parameter checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

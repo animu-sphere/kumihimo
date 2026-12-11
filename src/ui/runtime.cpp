@@ -343,6 +343,13 @@ template<class T, class U> Result<T> Runtime::located(const View& view, Result<U
     return {std::nullopt, locate(view.tree->document(), view.sources, std::move(result.diagnostics))};
 }
 
+Result<std::vector<ResolvedStyle>> Runtime::checked(Result<std::vector<ResolvedStyle>> styles) const {
+    if (!styles || !shaders_) return styles;
+    if (auto mismatches = check_shaders(*shaders_, *styles.value); !mismatches.empty())
+        return {std::nullopt, std::move(mismatches)};
+    return styles;
+}
+
 // Styles resolved for another interaction state, and the tree laid out again for them; absent when only paint
 // fields changed and the view's layout stands.
 struct Runtime::Restyled {
@@ -354,7 +361,7 @@ struct Runtime::Restyled {
 // layout inputs lay the same tree out again at the offsets its layout clamped, so feedback never scrolls.
 Result<std::optional<Runtime::Restyled>> Runtime::restyle(const View& view, const InteractionState& state) const {
     using R = std::optional<Restyled>;
-    auto styles = resolve_styles({view.tree.get(), sheet_, state, view.instance, theme_});
+    auto styles = checked(resolve_styles({view.tree.get(), sheet_, state, view.instance, theme_}));
     if (!styles) return fail<R>(styles);
     if (*styles.value == view.styles) return {R{}, {}};
     if (kumihimo::detail::same_layout_inputs(*styles.value, view.styles))
@@ -442,7 +449,7 @@ struct Runtime::Host final : CommandHost {
 
 Runtime::Runtime(RuntimeOptions options)
     : options_(options), sheet_(options.sheet ? options.sheet : &no_sheet), theme_(options.theme),
-      viewport_(options.viewport) {
+      shaders_(options.shaders), viewport_(options.viewport) {
     names_.scroll_boxes([this](std::string_view author_id) { return scroll(author_id); });
 }
 Runtime::~Runtime() = default;
@@ -632,7 +639,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     auto eligible = authored.value->document;
     kumihimo::detail::TrustedDocument::apply_eligibility(*commands.value, eligible);
     auto tree = kumihimo::detail::TrustedDocument::tree(std::move(eligible));
-    auto styles = resolve_styles({tree.get(), sheet_, {}, authored.value->styles, theme_});
+    auto styles = checked(resolve_styles({tree.get(), sheet_, {}, authored.value->styles, theme_}));
     if (!styles) return reject(styles);
     const bool added = grown.has_value();
     auto view = std::make_unique<View>(View{.commands = std::move(*commands.value),
@@ -922,20 +929,25 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
     // a stage throws.
     auto sheet = change.sheet_ ? std::make_unique<const StyleSheet>(std::move(*change.sheet_)) : nullptr;
     auto theme = change.theme_ ? std::make_unique<const Theme>(std::move(*change.theme_)) : nullptr;
+    auto shaders = change.shaders_ ? std::make_unique<const ShaderCatalog>(std::move(*change.shaders_)) : nullptr;
     struct Styling {
         const StyleSheet*& sheet;
         const Theme*& theme;
+        const ShaderCatalog*& shaders;
         const StyleSheet* const accepted_sheet = sheet;
         const Theme* const accepted_theme = theme;
+        const ShaderCatalog* const accepted_shaders = shaders;
         bool kept = false;
         ~Styling() {
             if (kept) return;
             sheet = accepted_sheet;
             theme = accepted_theme;
+            shaders = accepted_shaders;
         }
-    } styling{sheet_, theme_};
+    } styling{sheet_, theme_, shaders_};
     if (sheet) sheet_ = sheet.get();
     if (theme) theme_ = theme.get();
+    if (shaders) shaders_ = shaders.get();
     auto requested = offsets_;
     for (const auto& [id, offset] : change.scrolls_) requested[id] = offset;
     auto view = prepare(viewport, requested, reveal && change.scrolls_.empty(), change.focus_, change.reveal_);
@@ -953,6 +965,7 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
     styling.kept = true;
     if (sheet) owned_sheet_ = std::move(sheet);
     if (theme) owned_theme_ = std::move(theme);
+    if (shaders) owned_shaders_ = std::move(shaders);
     accept(std::move(*view.value));
     viewport_ = viewport;
     for (const auto& work : change.accepted_) work();
