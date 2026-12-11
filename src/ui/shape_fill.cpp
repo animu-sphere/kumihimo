@@ -34,6 +34,11 @@ Shader Shader::param(std::string name, ProceduralValue value) const {
 Shader Shader::param(std::string name, double value) const {
     return param(std::move(name), ProceduralValue{float(value)});
 }
+Shader Shader::params(const NamedShaderParameters& values) const {
+    return changed(*this, [&](Shader& s) {
+        for (const auto& [name, value] : values) name_value(s.request_, name, value);
+    });
+}
 Shader Shader::defaults(const ShaderParameters& declaration) const {
     return changed(*this, [&](Shader& s) { default_values(s.request_, declaration); });
 }
@@ -75,6 +80,11 @@ Sdf Sdf::param(std::string name, ProceduralValue value) const {
     return changed(*this, [&](Sdf& s) { name_value(s.request_, std::move(name), std::move(value)); });
 }
 Sdf Sdf::param(std::string name, double value) const { return param(std::move(name), ProceduralValue{float(value)}); }
+Sdf Sdf::params(const NamedShaderParameters& values) const {
+    return changed(*this, [&](Sdf& s) {
+        for (const auto& [name, value] : values) name_value(s.request_, name, value);
+    });
+}
 Sdf Sdf::defaults(const ShaderParameters& declaration) const {
     return changed(*this, [&](Sdf& s) { default_values(s.request_, declaration); });
 }

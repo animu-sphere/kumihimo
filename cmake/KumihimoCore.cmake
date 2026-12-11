@@ -10,6 +10,7 @@ add_library(kumihimo_core
     src/ui/bindings.cpp
     src/ui/authoring.cpp
     src/ui/shape_fill.cpp
+    src/ui/shader_parameter_editor.cpp
     src/ui/runtime.cpp
     src/ui/view_format.cpp
     src/ui/view_source.cpp
