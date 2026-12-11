@@ -1,6 +1,7 @@
 #include <kumihimo/replay/replay.hpp>
 #include <kumihimo/input/scroll.hpp>
 #include <kumihimo/render/paint.hpp>
+#include <kumihimo/layout/layout_transitions.hpp>
 #include <kumihimo/style/style_transitions.hpp>
 #include "replay_detail.hpp"
 #include "../detail/checks.hpp"
@@ -339,6 +340,24 @@ private:
                 return std::nullopt;
             }
         }
+        // Boxes that transition their layout move from where they were shown toward the targets' layout.
+        if (clock && std::ranges::any_of(view.targets, [](const ResolvedStyle& style) {
+                return style.transition && style.transition->properties.layout;
+            })) {
+            auto target = compute_layout({view.tree.get(), view.targets, state_.viewport, &text_, offsets});
+            if (!target) {
+                relocate(errors_, std::move(target.diagnostics), at);
+                return std::nullopt;
+            }
+            auto rejected = state_.moves.update(*view.tree, view.targets, *target.value, now);
+            if (!rejected.empty()) {
+                relocate(errors_, std::move(rejected), at);
+                return std::nullopt;
+            }
+            styles = state_.moves.present(styles, now);
+        } else if (clock) {
+            state_.moves.clear();
+        }
         auto layout =
             compute_layout({view.tree.get(), styles, state_.viewport, &text_, offsets, options_.explain_layout});
         if (!layout) {
@@ -580,6 +599,7 @@ private:
         std::vector<Point> offsets; // By node index; reset by reload.
         std::optional<std::chrono::microseconds> input_time;
         StyleTransitions transitions; // Used only under ReplayAnimation::clock.
+        LayoutTransitions moves;      // Used only under ReplayAnimation::clock.
         PresenceTransitions presence;
     } state_;
     Snapshot current_;

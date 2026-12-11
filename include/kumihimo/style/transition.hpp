@@ -23,14 +23,19 @@ struct TransitionProperties {
     bool right = false;
     bool bottom = false;
     bool transform = false;
+    // The box's allocation: a LayoutTransitions host moves and resizes it between accepted layouts as a
+    // presentation transform. StyleTransitions does not track it.
+    bool layout = false;
     constexpr bool geometry() const noexcept {
         return width || height || margin || padding || gap || left || top || right || bottom || transform;
     }
     bool any() const noexcept {
-        return opacity || background || border_color || color || corner_radius || box_shadow || outline || geometry();
+        return opacity || background || border_color || color || corner_radius || box_shadow || outline || geometry() ||
+               layout;
     }
     static constexpr TransitionProperties all() noexcept {
-        return {true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true};
+        return {true, true, true, true, true, true, true, true, true,
+                true, true, true, true, true, true, true, true, true};
     }
     bool operator==(const TransitionProperties&) const = default;
 };

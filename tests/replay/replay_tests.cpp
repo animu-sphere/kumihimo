@@ -974,6 +974,41 @@ void geometry_animation_moves_the_input_snapshot() {
           "Fixed playback presents the target at reload and routes the same click against it");
 }
 
+void layout_transition_moves_the_input_snapshot() {
+    using namespace kumihimo;
+    auto source = recording();
+    source.environment.animation = ReplayAnimation::clock;
+    source.styles[0].padding = {};
+    source.styles[0].direction = FlexDirection::row;
+    source.styles[0].gap = 0;
+    for (auto index : {1, 3}) {
+        source.styles[index].width = Dimension::points(40);
+        source.styles[index].height = Dimension::points(24);
+        source.styles[index].padding = {};
+    }
+    source.styles[3].transition = Transition{{.layout = true}, 1, Easing::linear};
+    auto targets = source.styles;
+    targets[1].width = Dimension::points(80);
+    source.steps = {ReplayReload{source.document, targets}, ReplayTick{500ms},
+                    InputEvent{1us, PointerDown{{1}, {70, 12}}}, InputEvent{2us, PointerUp{{1}, {70, 12}}},
+                    ReplayTick{1s}};
+    const auto animated = play(source);
+    check(animated.generations[1].boxes[3].border_box.origin.x == 40 &&
+              animated.generations[2].boxes[3].border_box == Rect{{60, 0}, {40, 24}} &&
+              animated.generations[3].boxes[3].border_box == Rect{{80, 0}, {40, 24}},
+          "A box that transitions its layout moves from where it was shown to its new place");
+    check(animated.generations[2].boxes[1].border_box == Rect{{0, 0}, {80, 24}},
+          "Its sibling takes its new allocation at once");
+    check(animated.actions.size() == 1 && animated.actions.front().action == "quit-game" &&
+              animated.actions.front().generation == 2 && play(source) == animated,
+          "Input finds the moving box where it is shown, and the run repeats");
+    source.environment.animation = ReplayAnimation::fixed;
+    const auto fixed = play(source);
+    check(fixed.generations[1].boxes[3].border_box.origin.x == 80 && fixed.actions.size() == 1 &&
+              fixed.actions.front().action == "start-game",
+          "Fixed playback presents the new layout at reload");
+}
+
 // The root requests a moving procedural fill; Start eases its background over 100 ms when a reload recolors it.
 // Steps: 0 tick 50 ms, 1 reload recoloring Start, 2 tick 100 ms, 3 tick 150 ms, 4 Activate on focused Start.
 kumihimo::ReplayRecording animated(kumihimo::ReplayAnimation animation) {
@@ -1082,6 +1117,7 @@ int main() {
         scale_and_time_settle_without_changing_logical_interaction();
         animation_clock_paints_recorded_time();
         geometry_animation_moves_the_input_snapshot();
+        layout_transition_moves_the_input_snapshot();
         scroll_steps_relayout_before_clicks();
         logical_commands_match_clicks_and_semantics();
         reveal_policy_scrolls_focus_into_view();

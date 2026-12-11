@@ -626,6 +626,11 @@ void transition_styles_round_trip() {
     }
     check(save(recording()).find("\"transition\"") == std::string::npos,
           "Absent transitions must preserve legacy replay encoding");
+    source.styles[0].transition->properties.layout = true;
+    const auto moving = save(source);
+    check(moving.find("\"properties\":[\"background\",\"box_shadow\",\"outline\",\"layout\"]") != std::string::npos &&
+              load(moving) == source,
+          "A layout transition encodes and loads as the last property");
 }
 
 void geometry_styles_round_trip() {
