@@ -284,7 +284,7 @@ Starting from [offscreen layers](../architecture/rendering.md#implemented-offscr
 - Alpha and luminance masks: mask a subtree with images, shapes or procedural output under explicit coverage semantics.
 - Blend modes: bounded source/destination composition beyond source-over, with explicit isolation and alpha rules.
 - Foreground filters: blur, color matrix, saturation and related operations on a rendered subtree.
-- Blurred shadows: convolution-based shadows of actual coverage, with spread and multiple shadows, distinct from the existing [distance-based shadows](../architecture/rendering.md#implemented-box-shadows) and glow.
+- Shadow composition: multiple shadows per box and shadows of actual coverage (text, paths, images), beyond the single rounded-box [Gaussian and distance-based shadows](../architecture/rendering.md#implemented-box-shadows) and glow.
 - Effect chains: ordered composition of bounded effects, with pass fusion where equivalent.
 - Custom Slang layer effects: sample rendered subtree content through a declared shader profile with explicit output bounds.
 - Backdrop distortion: bounded sampling of prior content for refraction and displacement effects.

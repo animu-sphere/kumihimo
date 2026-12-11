@@ -1407,10 +1407,13 @@ StyleSheet appearance(const State& state, const std::optional<ui::CollectionDrag
         }
     // Palette rows: the active row's fill comes from the palette itself; others show hover feedback and
     // disabled rows dim their label.
-    sheet.rules.push_back({StyleSelector::of_id("palette-panel"),
-                           {.border = Edges{1, 1, 1, 1},
-                            .border_color = Color{.65f, .72f, .83f, 1},
-                            .box_shadow = BoxShadow{{0, 6}, 12, {.12f, .16f, .3f, .3f}}}});
+    sheet.rules.push_back(
+        {StyleSelector::of_id("palette-panel"),
+         {.border = Edges{1, 1, 1, 1},
+          .border_color = Color{.65f, .72f, .83f, 1},
+          // A floating panel casts a Gaussian shadow, pulled in so it shows below rather than
+          // around the panel.
+          .box_shadow = BoxShadow{.offset = {0, 8}, .color = {.12f, .16f, .3f, .3f}, .blur = 24, .spread = -4}}});
     for (const auto& declared : palette_commands) {
         const auto id = "palette-list-item-" + declared.command;
         sheet.rules.push_back(
@@ -4503,6 +4506,13 @@ void palette_smoke() {
     {
         const auto panel = app.view.box("palette-panel").border_box;
         auto paint = app.view.paint;
+        require(std::ranges::any_of(paint.commands,
+                                    [&](const auto& command) {
+                                        const auto* shadow = std::get_if<DrawShadow>(&command);
+                                        return shadow && shadow->rect.size == panel.size && shadow->softness == 0 &&
+                                               shadow->blur == 24 && shadow->spread == -4 && !shadow->inset;
+                                    }),
+                "The palette panel must cast its Gaussian shadow");
         std::erase_if(paint.commands,
                       [](const auto& command) { return std::holds_alternative<DrawGlyphRun>(command); });
         auto unfiltered = paint;

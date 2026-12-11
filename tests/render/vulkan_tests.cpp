@@ -1549,6 +1549,27 @@ void cpu_reference_fixtures(Host& host) {
          kumihimo::DrawShadow{{{26.125f, 20.125f}, {3, 5}}, {.7f, .6f, .2f, .5f}, 0, 0, true, {1, 1}},
          kumihimo::DrawShadow{{{26.125f, 26.125f}, {3, 3}}, {.7f, .6f, .2f, .5f}, 100, 2, true, {100, -100}},
          kumihimo::DrawShadow{{{0, 0}, {0, 32}}, {1, 0, 0, 1}, 0, 4, true, {1, 1}}}};
+    // Gaussian shadows: outer and inset, with growing and shrinking spread, transformed, clipped and degenerate.
+    const auto blurred = [](kumihimo::Rect rect, kumihimo::Color color, float radius, float blur, float spread,
+                            bool inset = false, kumihimo::Point offset = {}) {
+        kumihimo::DrawShadow shadow{rect, color, radius, 0, inset, offset};
+        shadow.blur = blur;
+        shadow.spread = spread;
+        return shadow;
+    };
+    const kumihimo::UiDrawList blurred_shadows{
+        {kumihimo::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
+         blurred({{5.137f, 4.137f}, {13.71f, 8.71f}}, {.05f, .1f, .2f, .6f}, 3.3f, 3.7f, 1.3f),
+         kumihimo::DrawRect{{{5.137f, 3.137f}, {13.71f, 8.71f}}, {.8f, .85f, .95f, 1}, 3.3f},
+         blurred({{20.137f, 3.137f}, {9.71f, 9.71f}}, {.6f, .1f, .2f, .7f}, 2.1f, 2.3f, -1.7f, true, {.7f, 1.3f}),
+         kumihimo::PushClip{{{1.125f, 16.125f}, {29.75f, 14.75f}}},
+         kumihimo::PushTransform{{-1, 0, .25f, 1, 28.137f, 18.137f}},
+         blurred({{0, 0}, {11.71f, 7.71f}}, {.1f, .4f, .2f, .5f}, 100, 1.9f, -.7f), kumihimo::PopTransform{},
+         kumihimo::PopClip{}, kumihimo::PushTransform{{0, 1, -1, .25f, 12.137f, 19.137f}},
+         blurred({{0, 0}, {7.71f, 5.71f}}, {.6f, .1f, .2f, .4f}, 1.1f, .9f, .6f, true, {1, -1}),
+         kumihimo::PopTransform{}, blurred({{26.137f, 24.137f}, {3.71f, 5.71f}}, {.7f, .6f, .2f, .5f}, 0, 1.3f, -2.5f),
+         blurred({{26.137f, 18.137f}, {3.71f, 4.71f}}, {.7f, .6f, .2f, .5f}, 1, 1.3f, 2.5f, true),
+         blurred({{0, 0}, {0, 32}}, {1, 0, 0, 1}, 0, 4, 0)}};
     const kumihimo::UiDrawList strokes{
         {kumihimo::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
          kumihimo::DrawStroke{{{2.137f, 2.137f}, {27.71f, 12.71f}}, {.1f, .4f, .8f, 1}, .63f, 4.3f},
@@ -1723,7 +1744,7 @@ void cpu_reference_fixtures(Host& host) {
             compare(actual, expected.value->pixels, {extent.width, extent.height}, batched ? "batch" : "reference",
                     scale);
             gpu.retire(frame++);
-            const std::array<std::pair<const char*, const kumihimo::UiDrawList*>, 14> gradient_scenes{
+            const std::array<std::pair<const char*, const kumihimo::UiDrawList*>, 15> gradient_scenes{
                 {{"gradient", &gradients},
                  {"multi-gradient", &multi_gradients},
                  {"hard-gradient", &hard_gradients},
@@ -1733,6 +1754,7 @@ void cpu_reference_fixtures(Host& host) {
                  {"radial-transform", &radial_transform},
                  {"shadow", &shadows},
                  {"inset-shadow", &inset_shadows},
+                 {"blurred-shadow", &blurred_shadows},
                  {"stroke", &strokes},
                  {"stroke-grid", &stroke_grid},
                  {"analytic-fill", &analytic_fills},
@@ -1743,9 +1765,10 @@ void cpu_reference_fixtures(Host& host) {
                 check(bool(gradient_pixels), "CPU gradient comparison capture rejected");
                 std::vector<std::uint8_t> previous;
                 const bool retained =
-                    batched || (scene != &gradients && scene != &radial_gradients && scene != &radial_transform &&
-                                scene != &shadows && scene != &inset_shadows && scene != &strokes &&
-                                scene != &stroke_grid && scene != &analytic_fills && scene != &fill_grid);
+                    batched ||
+                    (scene != &gradients && scene != &radial_gradients && scene != &radial_transform &&
+                     scene != &shadows && scene != &inset_shadows && scene != &blurred_shadows && scene != &strokes &&
+                     scene != &stroke_grid && scene != &analytic_fills && scene != &fill_grid);
                 for (int repeat = 0; repeat < 2; ++repeat) {
                     host.begin(gpu);
                     const auto pending = gpu.pending_uploads();
@@ -1803,6 +1826,17 @@ void cpu_reference_fixtures(Host& host) {
                               "/commands/0/softness") &&
                               gpu.pending_uploads() == pending,
                           "Unrepresentable inset distances must reject before GPU recording");
+                    auto invalid_blur = blurred({{0, 0}, {8, 8}}, {}, 0, std::numeric_limits<float>::denorm_min(), 0);
+                    check(has(gpu.submit({frame, {32, 32}, scale}, {{invalid_blur}}), "geometry_overflow",
+                              "/commands/0/blur") &&
+                              gpu.pending_uploads() == pending,
+                          "A Gaussian deviation without a normal reciprocal must reject before GPU recording");
+                    invalid_blur.blur = 2;
+                    invalid_blur.softness = 2;
+                    check(has(gpu.submit({frame, {32, 32}, scale}, {{invalid_blur}}), "unsupported_combination",
+                              "/commands/0/blur") &&
+                              gpu.pending_uploads() == pending,
+                          "Softness and blur together must reject before GPU recording");
                     kumihimo::DrawStroke invalid_stroke{{{0, 0}, {8, 8}}, {}, 1, 4, 0, 2};
                     check(has(gpu.submit({frame, {32, 32}, scale}, {{invalid_stroke}}), "invalid_dash",
                               "/commands/0/dash_length") &&

@@ -50,15 +50,20 @@ Color mix(const Color& a, const Color& b, double t) {
 }
 Color clear(Color c) { return {c.r, c.g, c.b, 0}; }
 
-// An absent effect fades as the present one with a transparent color; shadows of different kinds
-// cannot blend and switch to the target.
+// An absent effect fades as the present one with a transparent color; shadows of different kinds (inset or outer,
+// or softness against blur) cannot blend and switch to the target.
 std::optional<BoxShadow> mix(const std::optional<BoxShadow>& a, const std::optional<BoxShadow>& b, double t) {
     if (!a && !b) return std::nullopt;
-    auto from = a ? *a : BoxShadow{b->offset, b->softness, clear(b->color), b->inset};
-    auto to = b ? *b : BoxShadow{a->offset, a->softness, clear(a->color), a->inset};
+    auto from = a ? *a : BoxShadow{b->offset, b->softness, clear(b->color), b->inset, b->blur, b->spread};
+    auto to = b ? *b : BoxShadow{a->offset, a->softness, clear(a->color), a->inset, a->blur, a->spread};
     if (from.inset != to.inset) return b;
-    return BoxShadow{mix(from.offset, to.offset, t), std::max(0.f, mix(from.softness, to.softness, t)),
-                     mix(from.color, to.color, t), to.inset};
+    if (std::max(from.softness, to.softness) > 0 && std::max(from.blur, to.blur) > 0) return b;
+    return BoxShadow{mix(from.offset, to.offset, t),
+                     std::max(0.f, mix(from.softness, to.softness, t)),
+                     mix(from.color, to.color, t),
+                     to.inset,
+                     std::max(0.f, mix(from.blur, to.blur, t)),
+                     mix(from.spread, to.spread, t)};
 }
 std::optional<Outline> mix(const std::optional<Outline>& a, const std::optional<Outline>& b, double t) {
     if (!a && !b) return std::nullopt;

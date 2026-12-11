@@ -293,7 +293,11 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
                 commands.commands.push_back(DrawShadow{{{float(x), float(y)}, box.border_box.size},
                                                        faded(shadow.color, opacity),
                                                        style.corner_radius,
-                                                       shadow.softness});
+                                                       shadow.softness,
+                                                       false,
+                                                       {},
+                                                       shadow.blur,
+                                                       shadow.spread});
             }
         }
         const auto background = faded(style.background, opacity);
@@ -390,7 +394,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         if (style.box_shadow && style.box_shadow->inset && style.box_shadow->color.a > 0) {
             const auto& shadow = *style.box_shadow;
             commands.commands.push_back(DrawShadow{box.border_box, faded(shadow.color, opacity), style.corner_radius,
-                                                   shadow.softness, true, shadow.offset});
+                                                   shadow.softness, true, shadow.offset, shadow.blur, shadow.spread});
         }
         const auto border = faded(style.border_color, opacity);
         if (border.a > 0 && has_border(box.border))
