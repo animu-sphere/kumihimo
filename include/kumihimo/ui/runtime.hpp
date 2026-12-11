@@ -7,6 +7,7 @@
 #include <kumihimo/input/dock_drag.hpp>
 #include <kumihimo/input/drag_drop.hpp>
 #include <kumihimo/input/focus.hpp>
+#include <kumihimo/input/modal.hpp>
 #include <kumihimo/input/number_drag.hpp>
 #include <kumihimo/input/pointer.hpp>
 #include <kumihimo/input/popup.hpp>
@@ -402,7 +403,14 @@ public:
     // does. Other keys, and keys without such a focused control, change nothing. When pointer or focus input changes which interaction
     // rules match, the accepted tree is restyled before any command runs; if that fails, the input is rejected
     // and the pointer and focus state stay as they were.
-    // Each MenuBar sees the input first, as MenuBarDispatcher routes it. F10 enters and leaves the bar; arrows,
+    // Each open CommandPalette with actions sees the input first, as ModalDispatcher routes its Modal: background
+    // controls take no input, opening focuses the search box and closing returns focus to the control focused when
+    // it opened. Escape and Cancel request its close command, node-free. Up and Down, and Navigate up and down,
+    // request its active command with Change::active(), the next or previous row, wrapping, and Enter and Activate
+    // request the active row's command while it is enabled; each goes no further. Typing stays ordinary text input in
+    // the search box, and a click on a row runs its command. A presentation whose palette commands are not registered
+    // is rejected with runtime_palette.
+    // Each MenuBar comes next, as MenuBarDispatcher routes it. F10 enters and leaves the bar; arrows,
     // Home, End and Tab move between its triggers; Left and Right switch the open menu and open or close submenus;
     // hovering or pressing another trigger switches to its menu. Opening or switching to a menu, or opening or
     // closing a submenu, requests the trigger's or submenu item's command, which must toggle that state; closing the
@@ -602,9 +610,14 @@ private:
     void open_menus(const InputEvent&, CommandSource, Popped&);
     // Each MenuBar's triggers and menus, which may focus them, open, switch or close menus and submenus.
     void bar(const InputEvent&, CommandSource, Popped&);
+    // Each open CommandPalette's Modal and rows, which may move the active row, run it or close the palette.
+    void palette(const InputEvent&, CommandSource, Popped&);
     // Requests a menu's close or open command node-free, naming the menu as the control.
     Result<RuntimeUpdate> request_menu(const std::string& id, const std::string& command, std::optional<Point>,
                                        RuntimeUpdate, CommandSource, bool reveal);
+    // Requests a palette's close or active command node-free, naming the palette as the control.
+    Result<RuntimeUpdate> request_palette(const std::string& id, const std::string& command,
+                                          std::optional<std::string> active, RuntimeUpdate, CommandSource);
     // Typed drags, tab drags in the DockSpaces or row drags in the collections that the accepted presentation routes,
     // each a NodeDrag, TabDrag or RowDrag; a drag that ends without taking the input, as Tab ends it, leaves its update in `popped`
     // for ordinary routing to continue.

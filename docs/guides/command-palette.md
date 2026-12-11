@@ -64,6 +64,18 @@ Compose it directly under the root, after every other child, like any [Modal](mo
 
 Rows take no focus, so focus stays in the search box while the active row moves. The active row is the list's selected item and takes `CommandPaletteProps::active` as its instance style, a light blue fill by default; pass `{}` to style it from a sheet through its ID instead. A disabled item's row is disabled and offers no action. The row category and shortcut Texts are presentational, so they have no semantic entry of their own: an agent reads them from `search_palette` or the command's descriptor. Lowering rejects a missing ID with `palette_id`, repeated keys with `collection_keys` and an active key that names no item with `collection_selection`.
 
+## On the runtime facade
+
+On the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) the runtime routes a palette given `CommandPaletteProps::actions`, both a close and an active command; register them, or the presentation is rejected with `runtime_palette`, and a palette with only one is rejected with `palette_actions`:
+
+```cpp
+ui::CommandPalette("Command palette", state.query, "palette.search", std::move(items), state.active,
+                   {.node = {.id = "palette"}, .open = state.open,
+                    .actions = {.close = "palette.close", .active = "palette.active"}});
+```
+
+The close command clears the open state, query and active key; the active command sets `Change::active()` as the active key. The runtime focuses the search box on opening and returns focus to the opener on closing, requests the close command for Escape and `Cancel`, the active command for Up/Down and `Navigate`, wrapping, and the active row's command for Enter and `Activate` while the row is enabled. Still open it through your own node-free command and shortcut, as in step 1 below but without a dispatcher, close it in the same candidate as a command run from it (step 5) and keep the active row visible (step 6).
+
 ## Wire the host
 
 The host owns the open flag, the query, the active key and the order of the items.
