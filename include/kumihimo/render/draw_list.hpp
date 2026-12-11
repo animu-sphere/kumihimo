@@ -118,6 +118,17 @@ struct LayerBackdropBlur {
     bool operator==(const LayerBackdropBlur&) const = default;
 };
 
+// A shape that masks a layer when it composes: rect in the mask's local coordinates, mapped by `transform` and
+// then the current draw-list transform. A rectangle rounds its corners by corner_radius (clamped to half the
+// smaller side); an ellipse fills the rect and ignores the radius.
+struct LayerClip {
+    Rect rect;
+    float corner_radius = 0;
+    FillShape shape = FillShape::rectangle;
+    BoxTransform transform;
+    bool operator==(const LayerClip&) const = default;
+};
+
 // Starts an isolated offscreen layer. Commands up to the matching PopLayer paint into a transparent surface
 // covering the current clip, under the current clip and transform; PopLayer then composes that surface over the
 // earlier drawing once, source-over in linear light with every pixel's coverage multiplied by `opacity`. Overlapping
@@ -126,9 +137,11 @@ struct LayerBackdropBlur {
 // effect at PushLayer limits the surface and its composition. Nested layers compose into their parent layer.
 // A backdrop effect filters earlier pixels of the immediate parent surface within its rounded mask. The
 // layer's foreground paints over the filtered backdrop, and opacity interpolates the whole result with the parent.
+// A clip multiplies every composed pixel by its shape's 4x4 coverage; a layer takes a clip or a backdrop blur.
 struct PushLayer {
     float opacity = 1; // In [0, 1].
     std::optional<LayerBackdropBlur> backdrop_blur;
+    std::optional<LayerClip> clip;
     bool operator==(const PushLayer&) const = default;
 };
 struct PopLayer {

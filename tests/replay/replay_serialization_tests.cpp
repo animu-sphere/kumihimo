@@ -481,6 +481,7 @@ void composition_styles_round_trip() {
     source.styles[1].composition = kumihimo::Composition::layer;
     source.styles[1].opacity = .5f;
     source.styles[1].backdrop_blur = 3.f;
+    source.styles[1].clip_shape = kumihimo::ClipShape::background;
     source.steps.push_back(kumihimo::ReplayReload{source.document, source.styles});
     std::get<kumihimo::ReplayReload>(source.steps.back()).styles[1].backdrop_blur = 7.5f;
     source.steps.push_back(kumihimo::InputEvent{1us, kumihimo::FocusNext{}});
@@ -498,11 +499,16 @@ void composition_styles_round_trip() {
     const auto invalid_blur = kumihimo::load_replay(changed(json, "\"backdrop_blur\":7.5", "\"backdrop_blur\":-1"));
     check(!invalid_blur && has(invalid_blur.diagnostics, "out_of_range", "/steps/0/styles/1/backdrop_blur"),
           "Invalid encoded blur radii must report their field");
+    check(json.find("\"clip_shape\":\"background\"") != std::string::npos, "Clip shapes are recorded by name");
+    const auto invalid_clip =
+        kumihimo::load_replay(changed(json, "\"clip_shape\":\"background\"", "\"clip_shape\":\"ellipse\""));
+    check(!invalid_clip && has(invalid_clip.diagnostics, "unknown_value", "/steps/0/styles/1/clip_shape"),
+          "Unknown encoded clip shapes must report their field");
     source.version = kumihimo::replay_host_version;
     check(load(save(source)) == source, "Composition must round-trip under host-state replay v2");
     const auto legacy = save(recording());
     check(legacy.find("composition") == std::string::npos && legacy.find("backdrop_blur") == std::string::npos &&
-              load(legacy) == recording(),
+              legacy.find("clip_shape") == std::string::npos && load(legacy) == recording(),
           "Default composition and blur must preserve legacy canonical recordings");
 }
 

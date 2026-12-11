@@ -206,6 +206,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         std::optional<Rect> base, clip;
         std::size_t end = 0; // Paint-order position after the layer node's subtree.
         std::uint32_t box = 0;
+        std::optional<LayerClip> mask; // Set for the frame of a box's descendants clipped to its background.
     };
     std::vector<Frame> frames(1);
     frames[0].end = boxes.size();
@@ -230,6 +231,15 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         auto layer = std::move(frames.back());
         frames.pop_back();
         switch_clip(layer, layer.base);
+        if (layer.mask) { // Descendants compose once, through their clipping ancestor's background shape.
+            if (layer.commands.empty()) return;
+            auto& parent = frames.back();
+            switch_clip(parent, layer.base);
+            parent.commands.push_back(PushLayer{1, std::nullopt, layer.mask});
+            for (auto& command : layer.commands) parent.commands.push_back(std::move(command));
+            parent.commands.push_back(PopLayer{});
+            return;
+        }
         const auto& box = boxes[layer.box];
         const auto& style = input.styles[box.node.index];
         std::optional<LayerBackdropBlur> blur;
@@ -484,13 +494,32 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
             for (auto& command : commands.commands) frame.commands.push_back(std::move(command));
             if (transformed) frame.commands.push_back(PopTransform{});
         }
+        // A box that clips to its background shape collects its descendants, exits included, in a masked frame.
+        if (style.overflow != Overflow::visible && style.clip_shape == ClipShape::background) {
+            if (frames.size() == max_draw_layer_depth + 1) {
+                diagnostics.push_back({"layer_limit",
+                                       Severity::error,
+                                       "/nodes/" + std::to_string(box.node.index) + "/clip_shape",
+                                       "Layer nesting exceeds the limit (8).",
+                                       {}});
+                position += subtree[index] - 1;
+                continue;
+            }
+            const auto& b = box.border;
+            const float widest = std::max({b.top, b.right, b.bottom, b.left});
+            LayerClip mask{box.padding_box(), std::max(0.f, style.corner_radius - widest), style.background_shape,
+                           box.transform};
+            const auto base = detail::descendant_clip(box, style.overflow);
+            frames.push_back({{}, base, base, position + subtree[index], index, std::move(mask)});
+        }
+        auto& current = frames.back();
         // Exits follow the parent's own paint and sit under all current children and later siblings.
         if (presence)
             for (auto exit : presence->exits(index)) {
                 const auto& item = presence->item(exit);
                 auto clip = detail::descendant_clip(box, style.overflow);
                 if (item.clip) clip = clip ? intersect(*clip, *item.clip) : item.clip;
-                emit_group(frame, *item.commands, clip, {presence->opacity(item), item.backdrop_blur}, true);
+                emit_group(current, *item.commands, clip, {presence->opacity(item), item.backdrop_blur}, true);
             }
     }
     while (frames.size() > 1) close_layer();

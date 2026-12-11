@@ -194,11 +194,29 @@ float4 backdropMain(VertexOutput input) : SV_Target {
     float4 composed = foreground + lerp(original, filtered, coverage) * (1 - foreground.a);
     return lerp(original, composed, settings.y);
 }
+// A clipped layer's composition (params.y 5): params.x addresses four fill-data slots, the device-pixel-to-mask
+// mapping (a, b, c, d), its translation and the mask size, then the corner radius and the ellipse flag.
+float layerClipCoverage(float2 center, uint base) {
+    float4 m = kumihimoFillData[base], t = kumihimoFillData[base + 1], shape = kumihimoFillData[base + 2];
+    float covered = 0;
+    for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 4; ++x) {
+            float2 p = center + (float2(x, y) + .5) / 4 - .5;
+            float2 local = float2(m.x * p.x + m.z * p.y + t.x, m.y * p.x + m.w * p.y + t.y);
+            if (all(local >= 0) && all(local < t.zw)) covered += fillContains(local, t.zw, shape.x, shape.y != 0) ? 1 : 0;
+        }
+    return covered / 16;
+}
 [shader("fragment")]
 float4 imageMain(VertexOutput input) : SV_Target {
     float2 uv = input.source.xy + input.local / input.rect.zw * input.source.zw;
     float4 color = input.color * image.Sample(imageSampler, uv);
     // Premultiplied samples blend with source factor one, so the straight tint's alpha scales RGB here.
-    if (input.params.y == 4) color.rgb *= input.color.a;
+    if (input.params.y >= 4) color.rgb *= input.color.a;
+    if (input.params.y == 5) {
+        float coverage = layerClipCoverage(input.position.xy, uint(input.params.x));
+        if (coverage == 0) discard;
+        color *= coverage;
+    }
     return color;
 }

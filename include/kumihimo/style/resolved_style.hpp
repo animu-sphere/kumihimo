@@ -63,6 +63,10 @@ enum class Containing : std::uint8_t { parent, positioned };
 // multiplied by the node's and its ancestors' opacity. layer: the node and its descendants paint into one isolated
 // offscreen layer that composes once with that cumulative opacity, so overlapping descendants fade as a group.
 enum class Composition : std::uint8_t { direct, layer };
+// The shape a clipping box (overflow clip or scroll) clips its descendants to. box: its rectangular padding box.
+// background: also the shape of its background inside the border, a rounded rectangle whose radius is
+// corner_radius less the widest border, or with background_shape ellipse the ellipse of the padding box.
+enum class ClipShape : std::uint8_t { box, background };
 inline constexpr float max_backdrop_blur_radius = 64;
 
 struct GridTrack {
@@ -194,6 +198,9 @@ struct ResolvedStyle {
     Composition composition = Composition::direct;
     // Blur radius in logical units. A positive radius gives the visible box a backdrop layer.
     float backdrop_blur = 0;
+    // With overflow clip or scroll, background also paints the descendants inside one layer masked by the
+    // background's shape. Paint only: hit testing, scrolling and semantics keep the rectangular padding box.
+    ClipShape clip_shape = ClipShape::box;
 
     // Replaces background when present; not inherited.
     std::optional<Gradient> background_gradient;

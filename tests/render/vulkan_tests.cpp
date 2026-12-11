@@ -2421,6 +2421,22 @@ void layer_fixtures(Host& host) {
         PopLayer{},
         PopClip{},
     }};
+    // Layers clipped to a rounded rectangle and, under rotation and their own transform, an ellipse.
+    LayerClip oval{{{1.33f, 2.2f}, {9.51f, 6.73f}}, 0, FillShape::ellipse, {{1.5f, .75f}, {1.5f, 1.25f}}};
+    const UiDrawList clipped{{
+        backdrop,
+        PushLayer{.8f, std::nullopt, LayerClip{{{3.137f, 2.137f}, {25.71f, 26.71f}}, 7}},
+        DrawRect{{{0, 0}, {32, 16}}, {.9f, .7f, .2f, 1}},
+        DrawRect{{{0, 16}, {32, 16}}, {.2f, .6f, .9f, .75f}},
+        DrawRect{{{14.137f, 10.137f}, {12.71f, 8.71f}}, {.1f, .4f, .8f, .75f}, 0, {}, FillShape::ellipse, true},
+        PopLayer{},
+        PushTransform{{.8f, .6f, -.6f, .8f, 16.137f, 3.137f}},
+        PushLayer{1, std::nullopt, oval},
+        DrawRect{{{0, 0}, {20, 14}}, {1, 1, 1, 1}},
+        DrawStroke{{{2.137f, 1.137f}, {12.71f, 9.71f}}, {.8f, .1f, .3f, 1}, 1.3f, 2},
+        PopLayer{},
+        PopTransform{},
+    }};
     // The same commands without the layers, opacities aside: the content's own GPU/CPU difference.
     UiDrawList flat = scene;
     std::erase_if(flat.commands, [](const DrawCommand& command) {
@@ -2483,6 +2499,11 @@ void layer_fixtures(Host& host) {
             // half-float surfaces may add at most one more.
             check(layered <= 3.0 / 255 && layered <= baseline + 1.0 / 255,
                   "GPU layers differ from the CPU scalar reference beyond their content's own difference");
+            const auto [masked, clip_layers] = compare(clipped, scale, "layer-clip-" + suffix);
+            std::cout << "Layer clip comparison path=" << path << " scale=" << scale << " max linear error=" << masked
+                      << '\n';
+            check(clip_layers == 2 && masked <= 3.0 / 255,
+                  "GPU layer clips differ from the CPU scalar reference beyond 3/255");
         }
         // A one-command layer composes like that command at the layer's opacity.
         const auto render = [&](const UiDrawList& list, const char* name) {

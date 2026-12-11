@@ -666,6 +666,80 @@ void backdrop_blur() {
           "A host can retry the frame after a blur budget rejection");
 }
 
+void layer_clips() {
+    CpuFrameCapture frames;
+    using Bytes = std::array<std::uint8_t, 4>;
+    const auto difference = [](const CapturedImage& a, const CapturedImage& b) {
+        check(a.extent == b.extent, "Compared captures differ in size");
+        int worst = 0;
+        for (std::size_t i = 0; i < a.pixels.size(); ++i)
+            worst = std::max(worst, std::abs(int(a.pixels[i]) - int(b.pixels[i])));
+        return worst;
+    };
+    const DrawRect white{{{0, 0}, {16, 16}}, {1, 1, 1, 1}};
+    const DrawRect red{{{0, 0}, {16, 16}}, {1, 0, 0, 1}}, blue{{{8, 0}, {8, 16}}, {0, 0, 1, 1}};
+    // Content clipped to a shape matches the same shape filled directly with 4x4 coverage.
+    for (const float scale : {1.f, 1.25f, 1.5f, 2.f})
+        for (const auto shape : {FillShape::rectangle, FillShape::ellipse}) {
+            // Edges off the 4x4 sample grid keep the mirrored comparison free of half-open edge ties.
+            const LayerClip clip{{{1.33f, 2.2f}, {12.51f, 10.73f}}, 4, shape};
+            auto filled = DrawRect{clip.rect, {1, 0, 0, 1}, clip.corner_radius, {}, shape, true};
+            const auto masked =
+                capture(frames, {{white, PushLayer{1, std::nullopt, clip}, red, PopLayer{}}}, {16, 16}, scale);
+            check(difference(masked, capture(frames, {{white, filled}}, {16, 16}, scale)) <= 1,
+                  "A clipped layer composes like its shape filled with 4x4 coverage");
+            // Opacity and the mask apply once, after the layer's own drawing: blue hides red inside the group.
+            const auto grouped =
+                capture(frames, {{white, PushLayer{.5f, std::nullopt, clip}, red, blue, PopLayer{}}}, {16, 16}, scale);
+            filled.color.a = .5f;
+            const auto at = [&](float x, float y) { return std::array{unsigned(x * scale), unsigned(y * scale)}; };
+            const auto left = at(4, 8), right = at(12, 8);
+            check(pixel(grouped, left[0], left[1]) ==
+                          pixel(capture(frames, {{white, filled}}, {16, 16}, scale), left[0], left[1]) &&
+                      pixel(grouped, right[0], right[1]) == Bytes{188, 188, 255, 255},
+                  "Group opacity and the clip apply once to the layer's overlapping content");
+            // The mask follows a mirroring transform and its own presentation transform.
+            const auto mirrored = capture(frames,
+                                          {{white, PushTransform{{-1, 0, 0, 1, 16, 0}},
+                                            PushLayer{1, std::nullopt, clip}, red, PopLayer{}, PopTransform{}}},
+                                          {16, 16}, scale);
+            for (unsigned y = 0; y < masked.extent.height; ++y)
+                for (unsigned x = 0; x < masked.extent.width; ++x)
+                    check(pixel(mirrored, x, y) ==
+                              pixel(capture(frames,
+                                            {{white,
+                                              PushLayer{
+                                                  1, std::nullopt,
+                                                  LayerClip{{{16 - 1.33f - 12.51f, 2.2f}, {12.51f, 10.73f}}, 4, shape}},
+                                              red, PopLayer{}}},
+                                            {16, 16}, scale),
+                                    x, y),
+                          "A clip follows a mirrored scene");
+        }
+    const LayerClip round{{{0, 0}, {16, 16}}, 6};
+    const auto clipped = capture(frames, {{PushLayer{1, std::nullopt, round}, red, PopLayer{}}}, {16, 16});
+    check(pixel(clipped, 0, 0)[3] == 0 && pixel(clipped, 8, 8) == Bytes{255, 0, 0, 255} &&
+              pixel(clipped, 0, 8) == Bytes{255, 0, 0, 255} && pixel(clipped, 1, 1)[3] > 0 &&
+              pixel(clipped, 1, 1)[3] < 255,
+          "A rounded clip removes the corners, keeps straight edges and antialiases the curve");
+    auto scaled = round;
+    scaled.transform = {{4, 4}, {.5f, .5f}};
+    const auto small = capture(frames, {{PushLayer{1, std::nullopt, scaled}, red, PopLayer{}}}, {16, 16});
+    check(pixel(small, 3, 8)[3] == 0 && pixel(small, 8, 8) == Bytes{255, 0, 0, 255} && pixel(small, 12, 8)[3] == 0,
+          "A clip's own transform maps its rectangle");
+    check(capture(frames, {{white, PushLayer{1, std::nullopt, LayerClip{{{4, 4}, {0, 8}}}}, red, PopLayer{}}},
+                  {16, 16}) == capture(frames, {{white}}, {16, 16}),
+          "An empty clip composes nothing");
+    CpuRenderer renderer;
+    std::vector<std::uint8_t> bytes(8 * 8 * 4);
+    renderer.set_target({{8, 8}, bytes});
+    LayerClip huge{{{0, 0}, {1e10f, 1e10f}}};
+    huge.transform.scale = {1e30f, 1e30f};
+    check(has(renderer.submit({1, {8, 8}, 1}, {{PushLayer{1, std::nullopt, huge}, PopLayer{}}}), "geometry_overflow",
+              "/commands/0/clip/rect"),
+          "A clip beyond safe numeric bounds is rejected before drawing");
+}
+
 void images_and_lifetime() {
     CpuFrameCapture frames;
     std::vector<std::uint8_t> texels{0, 0, 0, 255, 255, 255, 255, 255};
@@ -843,6 +917,7 @@ int main() {
     try {
         layers();
         backdrop_blur();
+        layer_clips();
         pixels_and_geometry();
         strokes();
         analytic_fills();
