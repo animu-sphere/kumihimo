@@ -104,6 +104,7 @@ constexpr std::array<std::string_view, 3> overflow_names{"visible", "clip", "scr
 constexpr std::array<std::string_view, 3> position_names{"flow", "absolute", "sticky"};
 constexpr std::array<std::string_view, 2> containing_names{"parent", "positioned"};
 constexpr std::array<std::string_view, 2> composition_names{"direct", "layer"};
+constexpr std::array<std::string_view, 2> clip_shape_names{"box", "background"};
 constexpr std::array<std::string_view, 4> inset_names{"left", "top", "right", "bottom"};
 constexpr std::array<std::string_view, 5> easing_names{"linear", "ease", "ease_in", "ease_out", "ease_in_out"};
 // TransitionProperties fields in declaration order.
@@ -339,6 +340,7 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
                 "positioned",
                 "composition",
                 "backdrop_blur",
+                "clip_shape",
                 "background_gradient",
                 "box_shadow",
                 "outline",
@@ -446,6 +448,8 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
         s.composition = choice<Composition>(field->second, path + "/composition", composition_names);
     if (const auto field = o.find("backdrop_blur"); field != o.end())
         s.backdrop_blur = real(field->second, path + "/backdrop_blur");
+    if (const auto field = o.find("clip_shape"); field != o.end())
+        s.clip_shape = choice<ClipShape>(field->second, path + "/clip_shape", clip_shape_names);
     if (const auto field = o.find("transform"); field != o.end()) {
         const auto at = path + "/transform";
         const auto& t = object(field->second, at, {"translation", "scale"});
@@ -1055,6 +1059,7 @@ JsonValue style_json(const ResolvedStyle& s) {
     if (s.z_index != 0) result["z_index"] = number(s.z_index);
     if (s.composition != Composition::direct) result["composition"] = name(s.composition, composition_names);
     if (s.backdrop_blur != 0) result["backdrop_blur"] = real_json(s.backdrop_blur);
+    if (s.clip_shape != ClipShape::box) result["clip_shape"] = name(s.clip_shape, clip_shape_names);
     if (s.transform != BoxTransform{})
         result["transform"] = JsonValue{
             Object{{"translation", point_json(s.transform.translation)}, {"scale", point_json(s.transform.scale)}}};

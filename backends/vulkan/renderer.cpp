@@ -1023,6 +1023,12 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         std::size_t source_surface = 0, filtered_surface = 0;
     };
     std::vector<Backdrop> backdrops;
+    // A clipped layer composes through its clip's 4x4 coverage, only over the pixels its samples reach.
+    struct LayerMask {
+        std::array<float, 4> mask{}, mask_offset{}; // Device pixels to mask-local coordinates; offset and size.
+        float corner_radius = 0, ellipse = 0;
+        Box output{};
+    };
     // A render pass's packets: the host's main pass, or a layer recorded into VulkanTarget::layers.
     struct Pass {
         std::vector<Packet> packets;
@@ -1032,6 +1038,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
         std::size_t surface = 0;          // Assigned Impl::surfaces entry.
         std::size_t first = 0, end = 0;   // Range in the uploaded packet order.
         std::optional<Backdrop> backdrop; // This layer's blurred backdrop.
+        std::optional<LayerMask> mask;    // This layer's clip.
         std::vector<std::size_t> hosted;  // Backdrops of child layers that this pass composes.
     };
     std::vector<Pass> open(1), passes; // open.back() receives packets; closed layers in completion order.
@@ -1168,6 +1175,52 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                             pass.backdrop = backdrop;
                         }
                     }
+                    if (const auto& clip = command.clip) {
+                        // The clip's mapping to device pixels, in double precision like the CPU reference.
+                        const auto& t = state.transform;
+                        const auto& local = clip->transform;
+                        const double scale = frame.device_scale;
+                        const double a = double(t.a) * local.scale.x, b = double(t.b) * local.scale.x;
+                        const double c = double(t.c) * local.scale.y, d = double(t.d) * local.scale.y;
+                        const double tx = double(t.a) * local.translation.x + double(t.c) * local.translation.y + t.tx;
+                        const double ty = double(t.b) * local.translation.x + double(t.d) * local.translation.y + t.ty;
+                        const double det = a * d - b * c;
+                        const auto& r = clip->rect;
+                        bool safe = representable(double(r.origin.x) + r.size.width) &&
+                                    representable(double(r.origin.y) + r.size.height) && std::isfinite(det) && det != 0;
+                        for (double v : {a, b, c, d, tx, ty, d / det, c / det, b / det, a / det})
+                            safe &= representable(v);
+                        std::array<double, 4> edges{
+                            std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
+                            -std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
+                        for (double x : {double(r.origin.x), double(r.origin.x) + r.size.width})
+                            for (double y : {double(r.origin.y), double(r.origin.y) + r.size.height}) {
+                                const double px = (a * x + c * y + tx) * scale, py = (b * x + d * y + ty) * scale;
+                                safe &= representable(px) && representable(py);
+                                edges = {std::min(edges[0], px), std::min(edges[1], py), std::max(edges[2], px),
+                                         std::max(edges[3], py)};
+                            }
+                        LayerMask mask;
+                        if (!safe) {
+                            errors.push_back(error("geometry_overflow", path + "/clip/rect",
+                                                   "Transformed layer clip exceeds representable coordinates."));
+                        } else if (r.size.width > 0 && r.size.height > 0) {
+                            // Four-by-four coverage samples lie up to 3/8 pixel from the centers of the pixels written.
+                            State masked = state;
+                            masked.left = std::max(masked.left, edges[0] - .5);
+                            masked.top = std::max(masked.top, edges[1] - .5);
+                            masked.right = std::min(masked.right, edges[2] + .5);
+                            masked.bottom = std::min(masked.bottom, edges[3] + .5);
+                            if (const auto output = scissor(masked, extent)) mask.output = box_of(*output);
+                            const double ia = d / det, ib = -b / det, ic = -c / det, id = a / det;
+                            mask.mask = {float(ia / scale), float(ib / scale), float(ic / scale), float(id / scale)};
+                            mask.mask_offset = {float(-ia * tx - ic * ty - r.origin.x),
+                                                float(-ib * tx - id * ty - r.origin.y), r.size.width, r.size.height};
+                            mask.corner_radius = clip->corner_radius;
+                            mask.ellipse = clip->shape == FillShape::ellipse ? 1.f : 0.f;
+                        }
+                        pass.mask = mask;
+                    }
                     open.push_back(std::move(pass));
                 } else if constexpr (std::is_same_v<T, PopLayer>) {
                     state = stack.back();
@@ -1182,6 +1235,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                         box = {std::min(box[0], packet.box[0]), std::min(box[1], packet.box[1]),
                                std::max(box[2], packet.box[2]), std::max(box[3], packet.box[3])};
                     }
+                    if (pass.mask) box = overlap(box, pass.mask->output); // Nothing composes outside the clip.
                     const bool foreground = !empty(box);
                     const auto index = std::int32_t(passes.size());
                     const double scale = frame.device_scale;
@@ -1245,6 +1299,19 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                         pixel_quad(composite.primitive, box);
                         composite.primitive.color = {1, 1, 1, pass.opacity};
                         composite.primitive.params[1] = 4;
+                        if (const auto& mask = pass.mask) {
+                            if (2 > fill_capacity - gradient_stops.size() ||
+                                2 * gradient_stops.size() + 4 > (std::size_t(1) << 24)) {
+                                errors.push_back(error("fill_data_limit", path,
+                                                       "Frame fill data exceeds the device storage-buffer or "
+                                                       "exact-index limit."));
+                                return;
+                            }
+                            composite.primitive.params[0] = float(2 * gradient_stops.size());
+                            composite.primitive.params[1] = 5;
+                            gradient_stops.push_back({mask->mask, mask->mask_offset});
+                            gradient_stops.push_back({{mask->corner_radius, mask->ellipse, 0, 0}, {}});
+                        }
                         open.back().packets.push_back(composite);
                     }
                     passes.push_back(std::move(pass));

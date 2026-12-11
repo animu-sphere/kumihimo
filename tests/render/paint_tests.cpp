@@ -678,6 +678,84 @@ void layers() {
           "Eight nested layers are allowed");
 }
 
+void clip_shapes() {
+    using namespace kumihimo;
+    // Preorder: 0 clipping root, 1 child, 2 grandchild.
+    Fixture f(box({box({box()})}));
+    const Color white{1, 1, 1, 1};
+    f.styles[0].overflow = Overflow::clip;
+    f.styles[0].clip_shape = ClipShape::background;
+    f.styles[0].border = {2, 1, 2, 1};
+    f.styles[0].padding = {4, 4, 4, 4};
+    f.styles[0].corner_radius = 8;
+    f.styles[0].background = white;
+    f.styles[1].background = white;
+    f.styles[1].height = Dimension::points(10);
+    f.styles[2].background = white;
+    f.styles[2].height = Dimension::points(4);
+    f.compute();
+    const auto& boxes = f.layout.boxes;
+    const LayerClip clip{boxes[0].padding_box(), 6};
+    UiDrawList expected{{DrawRect{boxes[0].border_box, white, 8}, PushClip{*boxes[1].clip},
+                         PushLayer{1, std::nullopt, clip}, DrawRect{boxes[1].border_box, white},
+                         DrawRect{boxes[2].border_box, white}, PopLayer{}, PopClip{}}};
+    check(f.paint() == expected,
+          "A box clipping to its background composes its descendants once through its inner rounded shape");
+
+    f.styles[0].background_shape = FillShape::ellipse;
+    std::get<DrawRect>(expected.commands[0]).shape = FillShape::ellipse;
+    std::get<PushLayer>(expected.commands[2]).clip->shape = FillShape::ellipse;
+    check(f.paint() == expected, "An elliptical background clips its descendants to the padding box's ellipse");
+    f.styles[0].background_shape = FillShape::rectangle;
+    std::get<DrawRect>(expected.commands[0]).shape = FillShape::rectangle;
+    std::get<PushLayer>(expected.commands[2]).clip->shape = FillShape::rectangle;
+
+    f.styles[0].corner_radius = 1;
+    std::get<DrawRect>(expected.commands[0]).corner_radius = 1;
+    std::get<PushLayer>(expected.commands[2]).clip->corner_radius = 0;
+    check(f.paint() == expected, "Borders wider than the radius leave square inner corners");
+    f.styles[0].corner_radius = 8;
+
+    f.styles[0].transform = {{3, 2}, {1.5f, 1}};
+    f.compute();
+    const auto transformed = f.paint();
+    const auto* layer = std::get_if<PushLayer>(&transformed.commands[4]);
+    check(layer && layer->clip && layer->clip->transform == f.styles[0].transform &&
+              layer->clip->rect == boxes[0].padding_box(),
+          "The clip follows the box's presentation transform");
+    f.styles[0].transform = {};
+    f.compute();
+
+    UiDrawList rectangular{{DrawRect{boxes[0].border_box, white, 8}, PushClip{*boxes[1].clip},
+                            DrawRect{boxes[1].border_box, white}, DrawRect{boxes[2].border_box, white}, PopClip{}}};
+    f.styles[0].clip_shape = ClipShape::box;
+    check(f.paint() == rectangular, "The default clip shape stays the rectangular padding box");
+    f.styles[0].clip_shape = ClipShape::background;
+    f.styles[1].background = f.styles[2].background = Color{};
+    check(f.paint() == UiDrawList{{DrawRect{boxes[0].border_box, white, 8}}},
+          "Descendants that paint nothing open no layer");
+    f.styles[0].overflow = Overflow::visible;
+    f.styles[1].background = f.styles[2].background = white;
+    f.compute();
+    for (const auto& command : f.paint().commands)
+        check(!std::holds_alternative<PushLayer>(command), "A box that does not clip ignores its clip shape");
+
+    // Nine nested clipping boxes exceed the eight-layer limit at the ninth.
+    UiNode chain = box();
+    for (int i = 0; i < 9; ++i) chain = box({std::move(chain)});
+    Fixture deep(std::move(chain));
+    for (auto& style : deep.styles) {
+        style.overflow = Overflow::clip;
+        style.clip_shape = ClipShape::background;
+        style.background = white;
+        style.padding = {1, 1, 1, 1};
+    }
+    deep.compute();
+    const auto rejected = build_paint_list(deep.input());
+    check(!rejected && has(rejected.diagnostics, "layer_limit", "/nodes/8/clip_shape"),
+          "Clip shape layers count toward the layer nesting limit");
+}
+
 void invalid_input_and_topology() {
     const auto missing = kumihimo::build_paint_list({});
     check(!missing && missing.diagnostics.size() == 3 && has(missing.diagnostics, "missing_input", "/layout"),
@@ -916,6 +994,7 @@ int main() {
         visibility_display_and_empty();
         clip_runs();
         layers();
+        clip_shapes();
         child_presence();
         invalid_input_and_topology();
         shaping_failures_and_warnings();

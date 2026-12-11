@@ -259,7 +259,7 @@ Improve ordinary UI quality and enable distinctive GPU-native visuals through th
 
 ### Shape and vector graphics
 
-- Shape clipping: clip descendant content to rounded, analytic, vector or custom SDF geometry, beyond today's rectangular padding-box clips, including transformed clips where supported.
+- Shape clipping beyond the [background shape](../architecture/rendering.md#implemented-shape-clipping): clip descendant content to vector paths or a custom SDF shape's own distance, and shape-aware clipping of input.
 - Analytic shape expansion: arcs, rings, polygons, stars, squircles and [ellipse](../architecture/rendering.md#implemented-analytic-fills) strokes and local glow as a consumer needs them.
 - Advanced strokes: round dash caps and custom joins for [outlines](../architecture/rendering.md#implemented-outlines-and-dashed-strokes), outlines along arbitrary paths, dashed [vector paths](../architecture/rendering.md#implemented-vector-paths) and variable-width strokes where useful.
 - Shape boolean operations: union, intersection, subtraction, XOR and smooth SDF composition with declared distance semantics.

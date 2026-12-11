@@ -145,12 +145,25 @@ PixelRect pixels_in(Bounds clip, CaptureExtent extent) {
     s.y1 = std::max(s.y0, s.y1);
     return s;
 }
-struct BackdropWork {
-    PixelRect output, scratch;
-    int radius;
+// A convex mask shape: a rounded rectangle or an ellipse in local logical coordinates.
+struct Mask {
     Transform to_mask; // Device pixels to mask-local logical coordinates.
     Size size;
     double corner_radius;
+    FillShape shape = FillShape::rectangle;
+};
+struct BackdropWork {
+    PixelRect output, scratch;
+    int radius;
+    Mask mask;
+};
+// A layer clip and the pixels its 4x4 samples can reach. Samples map to local coordinates with the arithmetic of
+// a DrawRect's 4x4 coverage and use its half-open edges, so a clip covers exactly what that fill would.
+struct ClipWork {
+    PixelRect output;
+    Transform t; // Logical mask coordinates to logical target coordinates.
+    double scale = 1;
+    LayerClip clip;
 };
 // An open layer holds transparent premultiplied linear RGBA until it composes into its parent.
 struct Surface {
@@ -158,48 +171,77 @@ struct Surface {
     std::vector<float> pixels;
     double opacity;
     std::optional<BackdropWork> backdrop;
+    std::optional<ClipWork> clip;
 };
 Transform mask_transform(Transform outer, BoxTransform local) {
     return compose(outer, {local.scale.x, 0, 0, local.scale.y, local.translation.x, local.translation.y});
 }
-std::optional<BackdropWork> backdrop_work(const LayerBackdropBlur& blur, Transform t, Bounds clip, PixelRect parent,
-                                          CaptureExtent extent, double scale) {
-    if (parent.empty() || blur.rect.size.width == 0 || blur.rect.size.height == 0) return {};
-    auto region = bounds(blur.rect, t, scale);
+// Device pixels a mask's coverage samples can reach: its bounds grown by half a pixel, inside `clip`.
+PixelRect mask_pixels(Rect rect, Transform t, Bounds clip, CaptureExtent extent, double scale) {
+    auto region = bounds(rect, t, scale);
     // Four-by-four coverage tests pixel centers displaced by up to 3/8 of a pixel.
     region.left -= .5;
     region.top -= .5;
     region.right += .5;
     region.bottom += .5;
-    const auto output = pixels_in(intersection(clip, region), extent);
-    if (output.empty()) return {};
-    constexpr int max_device_radius = 128;
-    const int radius = int(std::min(std::ceil(blur.radius * scale), double(max_device_radius)));
-    PixelRect scratch = output;
-    scratch.y0 -= std::min(output.y0 - parent.y0, std::uint32_t(radius));
-    scratch.y1 += std::min(parent.y1 - output.y1, std::uint32_t(radius));
+    return pixels_in(intersection(clip, region), extent);
+}
+Mask mask_of(Rect rect, double corner_radius, FillShape shape, Transform t, double scale) {
     const double det = t.a * t.d - t.b * t.c;
     const Transform inv{t.d / det, -t.b / det, -t.c / det, t.a / det};
     const Transform to_mask{inv.a / scale,
                             inv.b / scale,
                             inv.c / scale,
                             inv.d / scale,
-                            -inv.a * t.tx - inv.c * t.ty - blur.rect.origin.x,
-                            -inv.b * t.tx - inv.d * t.ty - blur.rect.origin.y};
-    return BackdropWork{output, scratch, radius, to_mask, blur.rect.size, blur.corner_radius};
+                            -inv.a * t.tx - inv.c * t.ty - rect.origin.x,
+                            -inv.b * t.tx - inv.d * t.ty - rect.origin.y};
+    return {to_mask, rect.size, corner_radius, shape};
 }
-double mask_coverage(const BackdropWork& work, double x, double y) {
-    const auto& t = work.to_mask;
-    const auto w = work.size.width, h = work.size.height;
+std::optional<ClipWork> clip_work(const LayerClip& clip, Transform t, Bounds bounds, CaptureExtent extent,
+                                  double scale) {
+    if (clip.rect.size.width == 0 || clip.rect.size.height == 0) return ClipWork{};
+    return ClipWork{mask_pixels(clip.rect, t, bounds, extent, scale), t, scale, clip};
+}
+std::optional<BackdropWork> backdrop_work(const LayerBackdropBlur& blur, Transform t, Bounds clip, PixelRect parent,
+                                          CaptureExtent extent, double scale) {
+    if (parent.empty() || blur.rect.size.width == 0 || blur.rect.size.height == 0) return {};
+    const auto output = mask_pixels(blur.rect, t, clip, extent, scale);
+    if (output.empty()) return {};
+    constexpr int max_device_radius = 128;
+    const int radius = int(std::min(std::ceil(blur.radius * scale), double(max_device_radius)));
+    PixelRect scratch = output;
+    scratch.y0 -= std::min(output.y0 - parent.y0, std::uint32_t(radius));
+    scratch.y1 += std::min(parent.y1 - output.y1, std::uint32_t(radius));
+    return BackdropWork{output, scratch, radius,
+                        mask_of(blur.rect, blur.corner_radius, FillShape::rectangle, t, scale)};
+}
+double mask_coverage(const Mask& mask, double x, double y) {
+    const auto& t = mask.to_mask;
+    const auto w = mask.size.width, h = mask.size.height;
     const auto contains = [&](double dx, double dy) {
-        return rounded(t.a * (x + dx) + t.c * (y + dy) + t.tx, t.b * (x + dx) + t.d * (y + dy) + t.ty, w, h,
-                       work.corner_radius);
+        return fill_contains(t.a * (x + dx) + t.c * (y + dy) + t.tx, t.b * (x + dx) + t.d * (y + dy) + t.ty, w, h,
+                             mask.corner_radius, mask.shape);
     };
     // The mask is convex, so coverage of the four outer samples implies coverage of all its samples.
     if (contains(-.375, -.375) && contains(.375, -.375) && contains(-.375, .375) && contains(.375, .375)) return 1;
     int covered = 0;
     for (double dy : {-.375, -.125, .125, .375})
         for (double dx : {-.375, -.125, .125, .375}) covered += contains(dx, dy);
+    return covered / 16.0;
+}
+// Coverage of the device pixel (x, y) by a layer clip.
+double clip_coverage(const ClipWork& work, std::uint32_t x, std::uint32_t y) {
+    const auto& t = work.t;
+    const auto& r = work.clip.rect;
+    const double det = t.a * t.d - t.b * t.c, w = r.size.width, h = r.size.height;
+    unsigned covered = 0;
+    for (double sy : {-.375, -.125, .125, .375})
+        for (double sx : {-.375, -.125, .125, .375}) {
+            const double px = (x + .5 + sx) / work.scale - t.tx, py = (y + .5 + sy) / work.scale - t.ty;
+            const double lx = (t.d * px - t.c * py) / det - r.origin.x, ly = (-t.b * px + t.a * py) / det - r.origin.y;
+            covered += lx >= 0 && ly >= 0 && lx < w && ly < h &&
+                       fill_contains(lx, ly, w, h, work.clip.corner_radius, work.clip.shape);
+        }
     return covered / 16.0;
 }
 // Sliding box filter along one axis. Repeat the nearest edge texel when the window leaves the surface.
@@ -251,7 +293,7 @@ template<class Channel> void compose_backdrop(const Surface& layer, Channel* par
             [&](int y, const Pixel& filtered) {
                 auto* dest = parent + parent_region.offset(x, y);
                 const auto foreground = read_pixel(layer.pixels.data() + layer.region.offset(x, y));
-                const double coverage = mask_coverage(work, x + .5, y + .5);
+                const double coverage = mask_coverage(work.mask, x + .5, y + .5);
                 if (coverage == 0 && foreground == Pixel{}) return;
                 const auto original = read_pixel(dest);
                 Pixel result{};
@@ -374,6 +416,12 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                         "Open layer surfaces and blur scratch together must fit 256 MiB.");
                         }
                     }
+                    if (const auto& clip = cmd.clip) {
+                        const auto mapping = mask_transform(state.transform, clip->transform);
+                        if (!safe(mapping) || !safe(clip->rect, mapping, frame.device_scale))
+                            check.error("geometry_overflow", path + "/clip/rect",
+                                        "Transformed layer clip exceeds safe numeric bounds.");
+                    }
                     layer_regions.push_back(region);
                     ++layers;
                 } else if constexpr (std::is_same_v<T, PopLayer>) {
@@ -459,6 +507,9 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                     if (const auto& blur = cmd.backdrop_blur; blur && blur->radius > 0 && cmd.opacity > 0)
                         layer.backdrop = backdrop_work(*blur, mask_transform(s.transform, blur->transform), s.clip,
                                                        parent, target_.extent, frame.device_scale);
+                    if (const auto& clip = cmd.clip)
+                        layer.clip = clip_work(*clip, mask_transform(s.transform, clip->transform), s.clip,
+                                               target_.extent, frame.device_scale);
                     surfaces.push_back(std::move(layer));
                 } else if constexpr (std::is_same_v<T, PopLayer>) {
                     // Compose the premultiplied surface once, scaled by the layer opacity.
@@ -480,8 +531,14 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                         for (auto x = layer.region.x0; x < layer.region.x1; ++x, source += 4) {
                             if (blurred.contains(x, y)) continue;
                             if (!source[0] && !source[1] && !source[2] && !source[3]) continue;
+                            double coverage = layer.opacity;
+                            if (layer.clip) {
+                                if (!layer.clip->output.contains(x, y)) continue;
+                                coverage *= clip_coverage(*layer.clip, x, y);
+                                if (coverage == 0) continue;
+                            }
                             Pixel color{};
-                            for (unsigned c = 0; c < 4; ++c) color[c] = source[c] * layer.opacity;
+                            for (unsigned c = 0; c < 4; ++c) color[c] = source[c] * coverage;
                             paint(x, y, color, true);
                         }
                 } else if constexpr (std::is_same_v<T, DrawPath>) {

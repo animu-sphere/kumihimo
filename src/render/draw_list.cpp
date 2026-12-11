@@ -88,6 +88,9 @@ bool time_dependent(const UiDrawList& list, Rect visible) {
                     return true;
             }
             state.transparent = state.transparent || !(layer->opacity > 0);
+            // A clipped layer shows nothing outside its clip's bounds.
+            if (const auto& mask = layer->clip)
+                state.clip = state.clip.meet(map(state.transform, mask->transform.map(mask->rect)));
         } else if (std::holds_alternative<PopClip>(command) || std::holds_alternative<PopTransform>(command) ||
                    std::holds_alternative<PopLayer>(command)) {
             const auto kind = std::holds_alternative<PopClip>(command)        ? Kind::clip
@@ -222,6 +225,20 @@ std::vector<Diagnostic> validate(const UiDrawList& list) {
                         check.non_negative(blur.corner_radius, at + "/corner_radius");
                         check.point(blur.transform.translation, at + "/transform/translation");
                         if (!detail::safe_scale(blur.transform.scale.x) || !detail::safe_scale(blur.transform.scale.y))
+                            check.error("invalid_transform_scale", at + "/transform/scale",
+                                        "Use finite positive scales with representable reciprocals.");
+                    }
+                    if (command.clip) {
+                        const auto& clip = *command.clip;
+                        const auto at = path + "/clip";
+                        if (command.backdrop_blur)
+                            check.error("unsupported_combination", at,
+                                        "Clip a layer or blur its backdrop, not both; nest a second layer.");
+                        check.rect(clip.rect, at + "/rect");
+                        check.non_negative(clip.corner_radius, at + "/corner_radius");
+                        check.enumeration(clip.shape, FillShape::ellipse, at + "/shape");
+                        check.point(clip.transform.translation, at + "/transform/translation");
+                        if (!detail::safe_scale(clip.transform.scale.x) || !detail::safe_scale(clip.transform.scale.y))
                             check.error("invalid_transform_scale", at + "/transform/scale",
                                         "Use finite positive scales with representable reciprocals.");
                     }

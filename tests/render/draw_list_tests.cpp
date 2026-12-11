@@ -201,6 +201,15 @@ void invalid_lists() {
                                           PushLayer{1, LayerBackdropBlur{{{0, 0}, {100, 20}}, 8}}, PopLayer{}}},
                               view),
               "Motion that its clip hides cannot reach a later blur");
+        // A clipped layer shows nothing outside its clip's bounds, including under a presentation transform.
+        const PushLayer masked{1, std::nullopt, LayerClip{{{0, 0}, {100, 20}}, 6}};
+        check(!time_dependent(UiDrawList{{masked, at({10, 40}), PopLayer{}}}, view) &&
+                  time_dependent(UiDrawList{{masked, at({10, 10}), PopLayer{}}}, view),
+              "Motion outside a layer clip requests no frames");
+        auto moved = masked;
+        moved.clip->transform.translation = {0, 30};
+        check(time_dependent(UiDrawList{{moved, at({10, 40}), PopLayer{}}}, view),
+              "A layer clip's own transform places its bounds");
     }
     const kumihimo::UiDrawList unbalanced{{
         kumihimo::PopClip{},
@@ -376,6 +385,21 @@ void layers() {
               has(errors, "invalid_number", "/commands/0/backdrop_blur/corner_radius") &&
               has(errors, "invalid_transform_scale", "/commands/0/backdrop_blur/transform/scale"),
           "Malformed backdrop geometry and radius must have located diagnostics");
+    const PushLayer clipped{1, std::nullopt, LayerClip{{{0, 0}, {4, 4}}, 2, FillShape::ellipse}};
+    check(validate(UiDrawList{{clipped, PopLayer{}}}).empty(), "A layer can carry a rounded or elliptical clip");
+    auto invalid_clip = clipped;
+    invalid_clip.clip->rect.size.width = -1;
+    invalid_clip.clip->corner_radius = -1;
+    invalid_clip.clip->shape = static_cast<FillShape>(2);
+    invalid_clip.clip->transform.scale.y = std::numeric_limits<float>::infinity();
+    invalid_clip.backdrop_blur = blur.backdrop_blur;
+    errors = validate(UiDrawList{{invalid_clip, PopLayer{}}});
+    check(errors.size() == 5 && has(errors, "out_of_range", "/commands/0/clip/rect/size/width") &&
+              has(errors, "out_of_range", "/commands/0/clip/corner_radius") &&
+              has(errors, "unknown_value", "/commands/0/clip/shape") &&
+              has(errors, "invalid_transform_scale", "/commands/0/clip/transform/scale") &&
+              has(errors, "unsupported_combination", "/commands/0/clip"),
+          "Malformed layer clips have located diagnostics, and a layer cannot clip and blur at once");
     errors = validate(UiDrawList{{PopLayer{}, PushLayer{}, PopClip{}, PushClip{}, PopLayer{}}});
     check(has(errors, "unbalanced_stack", "/commands/0") && has(errors, "unbalanced_stack", "/commands/2") &&
               has(errors, "unbalanced_stack", "/commands/4") && has(errors, "unbalanced_stack", "/commands"),

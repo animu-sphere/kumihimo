@@ -157,6 +157,15 @@ void test_backdrop_blur() {
               has(validate(ResolvedStyle{.backdrop_blur = std::nanf("")}, "/style"), "invalid_number",
                   "/style/backdrop_blur"),
           "Invalid style radii must report the declaration");
+    StyleSheet clipped{{{S::of_id("panel"), {.overflow = Overflow::clip, .clip_shape = ClipShape::background}},
+                        {S::of_id("panel", {.hover = true}), {.clip_shape = ClipShape::box}}}};
+    check(resolve(*tree, clipped)["panel"].clip_shape == ClipShape::background &&
+              resolve(*tree, clipped)["a"].clip_shape == ClipShape::box &&
+              resolve(*tree, clipped, {{*tree->find("panel")}})["panel"].clip_shape == ClipShape::box,
+          "Clip shape is local and replaced by later declarations");
+    check(has(validate(StyleDeclarations{.clip_shape = static_cast<ClipShape>(2)}, "/style"), "unknown_value",
+              "/style/clip_shape"),
+          "Unknown clip shapes must report the declaration");
 }
 
 void test_outlines() {

@@ -18,6 +18,7 @@ inline void clear_paint_fields(ResolvedStyle& style) {
     style.z_index = neutral.z_index;
     style.composition = neutral.composition;
     style.backdrop_blur = neutral.backdrop_blur;
+    style.clip_shape = neutral.clip_shape;
     style.background_gradient.reset();
     style.box_shadow.reset();
     style.outline.reset();

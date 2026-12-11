@@ -22,8 +22,8 @@ The bar requires a stable nonempty ID (`progress_bar_id`) and a nonempty label (
 - `<id>-header`: a Row with its children at both ends (gap 8).
 - `<id>-label`: the label Text. It wraps before it pushes the percentage out of a narrow bar.
 - `<id>-value`: the percentage Text, such as `47%`, at the header's trailing edge. It is present only while the bar is determinate and `show_value` is true.
-- `<id>-track`: a 6-unit-high Row filling the bar's width. It clips, with a light background and 3-unit corners.
-- `<id>-fill`: while determinate, the completed share of the track in blue; while indeterminate, a 40% segment in the middle of the track that fades out toward both ends.
+- `<id>-track`: a 6-unit-high Row filling the bar's width, with a light background and 3-unit corners. It [clips its shares to that rounded shape](../architecture/rendering.md#implemented-shape-clipping), so the fill's start follows the curve at any width.
+- `<id>-fill`: while determinate, the completed share of the track in blue, with a square leading edge; while indeterminate, a 40% segment in the middle of the track that fades out toward both ends.
 - `<id>-lead`: while indeterminate, the space before the segment.
 - `<id>-rest`: the space after the fill.
 

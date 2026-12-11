@@ -21,7 +21,7 @@
 | `DrawGlyphRun` | Owned [`GlyphRun`](text.md) placed at the text box top left, with color |
 | `PushClip` / `PopClip` | Intersect / restore the axis-aligned clip |
 | `PushTransform` / `PopTransform` | Compose `current * transform` / restore; `Affine2D` maps `x' = a*x + c*y + tx`, `y' = b*x + d*y + ty` |
-| `PushLayer` / `PopLayer` | Paint into an isolated [offscreen layer](#implemented-offscreen-layers) / compose it once with its opacity |
+| `PushLayer` / `PopLayer` | Paint into an isolated [offscreen layer](#implemented-offscreen-layers) / compose it once with its opacity, optionally through a [clip shape](#implemented-shape-clipping) |
 
 Colors are sRGB-encoded with straight alpha in [0, 1]; backends convert to their target format and blending convention. A node's opacity is multiplied into its command colors unless the node [composes as a layer](#implemented-offscreen-layers). `ImageHandle` is a neutral, nonzero value issued by the host/backend resource system; the draw list never contains GPU objects.
 
@@ -253,7 +253,7 @@ CPU and Vulkan reference/batch implement this contract. Vulkan stores center and
 - **CPU.** Each open layer is a float surface (16 bytes per pixel) over the pixels of its clip; open surfaces together must fit `max_cpu_pixel_bytes` (`layer_limit` at the `PushLayer`). `CpuRenderer::layers()` reports the layers of the last successful submission.
 - **Vulkan.** Lists with layers need `VulkanTarget::layers`, a command buffer recording outside any render pass, which the host executes after every upload the layers read and before `commands`; without it the submission rejects as `invalid_target` at `/target/layers`, and a device that cannot render, blend and sample `R16G16B16A16_SFLOAT` rejects as `unsupported_command`. Each layer with visible content records its own render pass there, inner before outer, into a renderer-owned half-float surface. Surfaces share the target's pixel grid from its origin to the far edges of the layer's content, because shaders reconstruct sample positions from framebuffer coordinates; the pass clears and draws only the content's conservative pixel bounds inside the clip. The parent pass composes the surface with a nearest-sampled premultiplied quad. Layer passes use their own copies of the primitive pipelines and of every registered fill and shape, because subpass dependencies take part in render-pass compatibility. A submission uses at most `max_vulkan_layers` (16) layers, and at most 16 surfaces exist; a surface referenced by an unretired frame is never reused, so a layer that finds none rejects as `layer_limit` before recording. Retired surfaces are reused when large enough and replaced otherwise; new ones round up to 64 pixels. `VulkanSubmissionStats::layers` counts layer passes.
 
-Layers are re-rendered every frame. Retained caching, general blend modes, masks, shape clips and foreground filters remain open.
+Layers are re-rendered every frame. Retained caching, general blend modes, masks and foreground filters remain open.
 
 [Owner checks](../guides/testing.md#look-and-effect-verification) are listed under offscreen layers in testing. The [Inspector](../guides/inspector-hierarchy.md#reorder-the-hierarchy) dims a dragged row as one layer, and the [Win32 Vulkan menu](#implemented-win32-vulkan-example-host) composes its Preview pill as one.
 
@@ -267,6 +267,18 @@ Layers are re-rendered every frame. Retained caching, general blend modes, masks
 - **Users.** The [Inspector command palette](../guides/inspector-hierarchy.md#command-palette) uses the CPU effect over the workspace, and the [Win32 Vulkan menu](#implemented-win32-vulkan-example-host) blurs its emblem behind a glass strip.
 
 [Owner checks](../guides/testing.md#look-and-effect-verification) are listed under backdrop blur in testing.
+
+### Implemented shape clipping
+
+A box can clip its descendants to its rounded or elliptical background instead of only its rectangular padding box.
+
+- **Style.** [`ResolvedStyle::clip_shape`](styling.md#implemented-resolved-style-contract) is `box` (default) or `background`. It is paint-only, not inherited, set by rules, overrides and declarations, and has no theme token. It acts only on a box that clips (`overflow` `clip` or `scroll`): its descendants keep the rectangular clip of the padding box and are also clipped to the background's shape inside the border. For `background_shape` `rectangle` that is the padding box with corner radius `max(0, corner_radius - widest border)`, which matches the inner edge of a uniform border; for `ellipse` it is the ellipse of the padding box. A `background_custom_shape` clips with its declared fallback shape. Hit testing, scrolling, focus, semantics and inspection keep the rectangular padding box, and the box's own background, border and outline are not clipped.
+- **Paint.** After the box's own commands, paint collects its whole painted subtree, exiting children included, in a `PushLayer` with opacity 1 and a `LayerClip` under the rectangular descendant clip. The clip holds the shape's rectangle in the box's coordinates, its corner radius and `FillShape`, and the box's presentation transform. A subtree that paints nothing opens no layer. The layer counts toward the eight-layer nesting limit; a ninth reports `layer_limit` at `/nodes/<i>/clip_shape`. [Replay v1/v2](replay.md#implemented-replay-json-v1) records `"clip_shape": "background"` only when set.
+- **Command.** `PushLayer::clip` is an optional `LayerClip{rect, corner_radius, shape, transform}`. `PopLayer` multiplies each composed pixel by the clip's coverage: the fraction of the fixed 4x4 grid of [analytic fills](#implemented-analytic-fills) inside the shape, with the same half-open `[0, size)` edges, so a clipped layer composes exactly where the same shape filled with `antialias` would paint. The clip's own transform and the current transform map the rectangle, which may therefore rotate or skew with the layer, unlike `PushClip`. An empty rectangle composes nothing. `validate` reports `unsupported_combination` at `/commands/<i>/clip` for a layer that also blurs its backdrop, located rectangle, radius, shape and transform-scale errors under `/clip`, and `time_dependent(list, visible)` ignores motion outside the clip's bounds.
+- **Renderers.** The CPU reference evaluates the coverage with the arithmetic of its 4x4 fill sampling and rejects a clip beyond safe numeric bounds as `geometry_overflow` at `/commands/<i>/clip/rect`. Vulkan composes the layer surface with `imageMain` in mode 5, reading the clip's device-to-local mapping, size, radius and shape from two records of the frame's fill data (`fill_data_limit` when they do not fit), and composes only the pixels its samples can reach; unrepresentable mappings report `geometry_overflow` at `/commands/<i>/clip/rect`. Neither renderer adds a pass beyond the layer's own.
+- **Users.** The [ProgressBar](../guides/progress-bar.md) track clips its fill to its rounded ends, as the Inspector's item check shows.
+
+[Owner checks](../guides/testing.md#look-and-effect-verification) are listed under shape clipping in testing.
 
 ### Implemented vector paths
 
