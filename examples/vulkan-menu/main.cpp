@@ -391,8 +391,13 @@ struct Menu {
             throw std::runtime_error("Menu document rejected");
         }
         // The first viewport is the window's default; the first swapchain resizes it.
-        runtime = std::make_unique<kumihimo::authoring::Runtime>(kumihimo::authoring::RuntimeOptions{
-            .viewport = {480, 360}, .text = text.get(), .sheet = &sheet, .theme = &theme, .shaders = &catalog, .transitions = true});
+        runtime =
+            std::make_unique<kumihimo::authoring::Runtime>(kumihimo::authoring::RuntimeOptions{.viewport = {480, 360},
+                                                                                               .text = text.get(),
+                                                                                               .sheet = &sheet,
+                                                                                               .theme = &theme,
+                                                                                               .shaders = &catalog,
+                                                                                               .transitions = true});
         document = runtime->state("document", std::move(*loaded.value));
         for (const auto& [command, name, action] : menu_actions)
             (void)runtime->command(kumihimo::authoring::Command(command, name)
