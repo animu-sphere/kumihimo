@@ -557,6 +557,14 @@ struct VulkanRenderer::Impl {
         require(status, "vkCreateGraphicsPipelines");
         return result;
     }
+    // A manifest that records an artifact digest must record this artifact's (shader_artifact_mismatch).
+    static void belongs(const ShaderParameters& declaration, std::span<const std::uint32_t> code, const std::string& at,
+                        std::vector<Diagnostic>& errors) {
+        for (auto& diagnostic : verify_shader_artifact(declaration, code)) {
+            diagnostic.path = at + diagnostic.path;
+            errors.push_back(std::move(diagnostic));
+        }
+    }
     // Registration shared by procedural fills and custom shapes; failures register nothing.
     std::vector<Diagnostic> register_program(Programs& programs, std::string_view identity,
                                              std::span<const std::uint32_t> code, const ShaderParameters& declaration,
@@ -574,6 +582,7 @@ struct VulkanRenderer::Impl {
         if (declared.empty() && declaration.profile != profile.profile && !samples)
             check.error(profile.abi_code, "/declaration/profile",
                         std::string("Register a ") + profile.name + " parameter manifest with this artifact.");
+        if (declared.empty()) belongs(declaration, code, "/declaration", errors);
         Fill created;
         if (code.size() < 5 || code[0] != 0x07230203)
             check.error("invalid_shader", "/fragment_spirv", "Provide compiled SPIR-V shader words.");
@@ -611,6 +620,7 @@ struct VulkanRenderer::Impl {
                 check.error(shaped_profile.abi_code, at + "/profile",
                             fill ? "Register the fill's fill-v1 or fill-texture-v1 parameter manifest here."
                                  : "Register the shape's sdf-v1 parameter manifest here.");
+            if (declared.empty()) belongs(declaration, request.fragment_spirv, at, errors);
         };
         declare(request.shape_declaration, "/shape_declaration", false);
         declare(request.fill_declaration, "/fill_declaration", true);

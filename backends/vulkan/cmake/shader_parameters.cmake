@@ -1,12 +1,14 @@
 # Writes a shader parameter manifest from slangc reflection JSON (script mode).
 #   cmake -DREFLECTION=<reflection.json> -DMANIFEST=<parameters.json> -DPROFILE=<fill-v1|sdf-v1>
-#         -DSOURCE=<module.slang> [-DDECLARATION=<uniform>]
+#         -DSOURCE=<module.slang> [-DARTIFACT=<module.spv>] [-DDECLARATION=<uniform>]
 #         [-DEDITOR_METADATA=<metadata.json> -DMANIFEST_TOOL=<executable>] -P shader_parameters.cmake
 # The ABI macro declares `kumihimoParameterDeclaration` with the module's Parameters struct; a shaped fill
 # declares one uniform per source and names it with DECLARATION. Each field
 # must be a ProceduralNumber, ProceduralPoint or ProceduralColor, or for a procedural fill a
 # ProceduralTexture; the manifest lists their names and kinds in slot order, in the canonical JSON that
 # kumihimo::load_shader_parameters reads. A fill with one to three textures is written as fill-texture-v1.
+# With ARTIFACT the manifest (version 3) records the SHA-256 of that compiled file, so registration can
+# refuse a manifest paired with an artifact from another build.
 foreach(variable IN ITEMS REFLECTION MANIFEST PROFILE SOURCE)
     if(NOT DEFINED ${variable})
         message(FATAL_ERROR "shader_parameters.cmake requires -D${variable}=...")
@@ -80,8 +82,16 @@ if(textures GREATER 3)
 elseif(textures GREATER 0)
     set(PROFILE fill-texture-v1)
 endif()
+set(artifact "")
+set(version 1)
+if(DEFINED ARTIFACT)
+    file(SHA256 "${ARTIFACT}" digest)
+    string(TOLOWER "${digest}" digest)
+    set(artifact "\"artifact\":{\"sha256\":\"${digest}\"},")
+    set(version 3)
+endif()
 set(manifest
-    "{\"format\":\"kumihimo-shader-parameters\",\"parameters\":[${entries}],\"profile\":\"${PROFILE}\",\"version\":1}")
+    "{${artifact}\"format\":\"kumihimo-shader-parameters\",\"parameters\":[${entries}],\"profile\":\"${PROFILE}\",\"version\":${version}}")
 if(DEFINED EDITOR_METADATA)
     execute_process(COMMAND "${MANIFEST_TOOL}" "${manifest}" "${EDITOR_METADATA}" "${MANIFEST}"
         RESULT_VARIABLE generated)

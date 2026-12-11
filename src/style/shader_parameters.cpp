@@ -1,5 +1,6 @@
 #include <kumihimo/style/shader_parameters.hpp>
 #include "../detail/checks.hpp"
+#include "../detail/sha256.hpp"
 #include "../ui/json_detail.hpp"
 #include <algorithm>
 #include <array>
@@ -143,22 +144,33 @@ void validate_editor(const ShaderParameterEditorMetadata& editor, ProceduralValu
 }
 
 ShaderParameters read(const JsonValue& json) {
-    const auto& root = object(json, "", {"format", "version", "profile", "parameters"});
+    const auto& root = as<Object>(json, "");
+    // Read the version first: it decides which root fields exist.
+    const auto found_version = root.find("version");
+    if (found_version == root.end()) fail("missing_field", "/version", "Supply this field.");
+    const auto version = as<double>(found_version->second, "/version");
+    if (version != 1 && version != 2 && version != 3)
+        fail("unsupported_version", "/version", "Use shader parameter manifest version 1, 2 or 3.");
+    if (version == 3)
+        object(json, "", {"format", "version", "profile", "parameters"}, {"artifact"});
+    else
+        object(json, "", {"format", "version", "profile", "parameters"});
     const auto& format = as<std::string>(root.at("format"), "/format");
     if (format != "kumihimo-shader-parameters" && format != "tessera-shader-parameters")
         fail("unknown_format", "/format", "Use format kumihimo-shader-parameters.");
-    const auto version = as<double>(root.at("version"), "/version");
-    if (version != 1 && version != 2)
-        fail("unsupported_version", "/version", "Use shader parameter manifest version 1 or 2.");
     ShaderParameters result;
     result.profile = choice<ShaderProfile>(root.at("profile"), "/profile", profiles);
+    if (const auto it = root.find("artifact"); it != root.end()) {
+        const auto& artifact = object(it->second, "/artifact", {"sha256"});
+        result.artifact_sha256 = as<std::string>(artifact.at("sha256"), "/artifact/sha256");
+    }
     const auto& parameters = as<Array>(root.at("parameters"), "/parameters");
     if (parameters.size() > max_procedural_parameters)
         fail("parameter_limit", "/parameters", "Declare at most 16 shader parameters.");
     for (std::size_t i = 0; i < parameters.size(); ++i) {
         const auto at = "/parameters/" + std::to_string(i);
-        const auto& entry = version == 1 ? object(parameters[i], at, {"name", "kind"})
-                                         : object(parameters[i], at, {"name", "kind"}, {"editor"});
+        const auto& entry = version < 2 ? object(parameters[i], at, {"name", "kind"})
+                                        : object(parameters[i], at, {"name", "kind"}, {"editor"});
         ShaderParameter parameter{as<std::string>(entry.at("name"), at + "/name"),
                                   choice<ProceduralValueKind>(entry.at("kind"), at + "/kind", kinds)};
         if (const auto it = entry.find("editor"); it != entry.end())
@@ -224,6 +236,11 @@ std::vector<Diagnostic> validate(const ShaderParameters& declaration) {
     if (declaration.profile == ShaderProfile::fill_texture_v1 && (textures == 0 || textures > max_shader_textures))
         check.error("texture_limit", "/parameters",
                     "Declare one to three texture parameters in fill-texture-v1; a fill without textures is fill-v1.");
+    if (const auto& digest = declaration.artifact_sha256;
+        digest && (digest->size() != 64 || !std::all_of(digest->begin(), digest->end(), [](char c) {
+                       return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+                   })))
+        check.error("invalid_digest", "/artifact/sha256", "Use 64 lowercase hexadecimal digits of SHA-256.");
     return errors;
 }
 
@@ -258,11 +275,33 @@ Result<std::string> save_shader_parameters(const ShaderParameters& declaration) 
         }
         parameters.push_back(JsonValue{std::move(entry)});
     }
-    const JsonValue root{Object{{"format", JsonValue{std::string("kumihimo-shader-parameters")}},
-                                {"version", JsonValue{version}},
-                                {"profile", JsonValue{std::string(profiles[std::size_t(declaration.profile)])}},
-                                {"parameters", JsonValue{std::move(parameters)}}}};
-    return {detail::write_json_value(root) + '\n', {}};
+    Object root{{"format", JsonValue{std::string("kumihimo-shader-parameters")}},
+                {"profile", JsonValue{std::string(profiles[std::size_t(declaration.profile)])}},
+                {"parameters", JsonValue{std::move(parameters)}}};
+    if (declaration.artifact_sha256) {
+        root.emplace("artifact", JsonValue{Object{{"sha256", JsonValue{*declaration.artifact_sha256}}}});
+        version = 3;
+    }
+    root.emplace("version", JsonValue{version});
+    return {detail::write_json_value(JsonValue{std::move(root)}) + '\n', {}};
+}
+
+std::string shader_artifact_sha256(std::span<const std::uint32_t> words) {
+    std::string bytes;
+    bytes.reserve(words.size() * 4);
+    for (const auto word : words)
+        for (int shift = 0; shift < 32; shift += 8) bytes.push_back(static_cast<char>((word >> shift) & 0xff));
+    return detail::sha256_hex(bytes);
+}
+
+std::vector<Diagnostic> verify_shader_artifact(const ShaderParameters& declaration,
+                                               std::span<const std::uint32_t> words) {
+    if (!declaration.artifact_sha256 || *declaration.artifact_sha256 == shader_artifact_sha256(words)) return {};
+    return {{"shader_artifact_mismatch",
+             Severity::error,
+             "/artifact/sha256",
+             "Register the parameter manifest written with this artifact; it records another build.",
+             {}}};
 }
 
 Result<ShaderParameters> apply_shader_parameter_editor_metadata(const ShaderParameters& declaration,
