@@ -31,6 +31,10 @@ foreach(contract IN ITEMS reactive/reactive ui/keyed ui/bindings ui/component ui
     kumihimo_add_contract_test(${name} tests/${contract}_tests.cpp)
 endforeach()
 set_tests_properties(async_allocation PROPERTIES TIMEOUT 30)
+# The runtime facade contract exceeds the default COFF section count in MSVC Debug builds.
+if(MSVC)
+    target_compile_options(kumihimo_runtime_tests PRIVATE /bigobj)
+endif()
 target_compile_definitions(kumihimo_view_source_tests PRIVATE
     KUMIHIMO_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples")
 kumihimo_add_contract_test(split_pane tests/input/split_pane_tests.cpp)

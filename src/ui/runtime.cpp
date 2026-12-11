@@ -269,6 +269,10 @@ struct Runtime::View {
     std::map<std::string, ScrollbarDispatcher, std::less<>> scrollbars;
     // ComboBox list routing by trigger author ID, which keeps each list's open state across replacements.
     std::map<std::string, ComboBoxDispatcher, std::less<>> comboboxes;
+    // ColorPicker panel routing by trigger author ID, which keeps each panel's open state and drag across
+    // replacements, and the color each picker presents.
+    std::map<std::string, ColorPickerDispatcher, std::less<>> pickers;
+    std::map<std::string, HsvColor, std::less<>> colors;
     // The row dragging of each ListView and TreeView that reorders, by author ID.
     std::map<std::string, CollectionReorder, std::less<>> reorders;
     // The tab dragging of each DockSpace that rearranges, by author ID.
@@ -651,6 +655,20 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
         auto refreshed = combobox.refresh(view->hit());
         if (!refreshed) return reject(refreshed);
         view->comboboxes.emplace(id, std::move(combobox));
+        if (!refreshed.value->focus) continue;
+        focus = view->focus.focus(view->hit(), *refreshed.value->focus);
+        if (!focus) return reject(focus);
+        reveal = true;
+    }
+    // A ColorPicker panel that opened focuses its area, and one that closed focuses its trigger.
+    view->colors = std::move(authored.value->color_pickers);
+    for (const auto& [id, color] : view->colors) {
+        auto picker = ColorPickerDispatcher(id);
+        if (accepted_)
+            if (const auto kept = accepted_->pickers.find(id); kept != accepted_->pickers.end()) picker = kept->second;
+        auto refreshed = picker.refresh(view->hit());
+        if (!refreshed) return reject(refreshed);
+        view->pickers.emplace(id, std::move(picker));
         if (!refreshed.value->focus) continue;
         focus = view->focus.focus(view->hit(), *refreshed.value->focus);
         if (!focus) return reject(focus);
@@ -1074,6 +1092,8 @@ Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource sour
     // An open list takes a press anywhere, even on a scrollbar or SplitPane handle, before a capture can.
     auto popped = pop(event, source);
     if (popped.done) return std::move(*popped.done);
+    pick(event, source, popped);
+    if (popped.done) return std::move(*popped.done);
     route_drag(node_drags_, event, source, popped);
     if (popped.done) return std::move(*popped.done);
     scrub(event, source, popped);
@@ -1208,6 +1228,73 @@ Runtime::Popped Runtime::pop(const InputEvent& event, CommandSource source) {
         popped.done = Result<RuntimeUpdate>{std::move(popped.update), {}};
     }
     return popped;
+}
+
+// Every ColorPicker panel sees the input after the ComboBox lists. A control it focuses takes focus in the accepted
+// presentation, a color it requests runs the area's or hue strip's command with Change::color(), and opening or
+// closing requests the trigger's command, which toggles the open state: the runtime owns no color or open state.
+void Runtime::pick(const InputEvent& event, CommandSource source, Popped& popped) {
+    std::vector<std::pair<std::string, ColorPickerDispatchResult>> results;
+    for (auto& [id, picker] : accepted_->pickers) {
+        auto result = picker.dispatch(accepted_->hit(), event, accepted_->focused, accepted_->colors.at(id));
+        if (!result) {
+            popped.done = fail<RuntimeUpdate>(result);
+            return;
+        }
+        results.emplace_back(id, *result.value);
+    }
+    bool consumed = false;
+    auto update = std::move(popped.update);
+    // The results name nodes of the presentation they were dispatched against; once a command replaces it, only the
+    // trigger's command, found again by its ID, still runs.
+    const auto presented = accepted_->commands.generation();
+    for (auto& [id, result] : results) {
+        consumed = consumed || result.consumed;
+        if (result.focus && accepted_->commands.generation() == presented) {
+            auto focus = accepted_->focus;
+            auto moved = focus.focus(accepted_->hit(), *result.focus);
+            if (!moved) {
+                popped.done = fail<RuntimeUpdate>(moved);
+                return;
+            }
+            auto shown =
+                show(*accepted_, std::move(focus), moved.value->focused, accepted_->pointer, accepted_->pointers);
+            if (!shown) {
+                popped.done = fail<RuntimeUpdate>(shown);
+                return;
+            }
+            update.replaced = update.replaced || *shown.value;
+        }
+        if (result.color && result.action && accepted_->commands.generation() == presented) {
+            Change change;
+            change.color_ = *result.color;
+            const auto current = accepted_->semantic();
+            auto invocation = accepted_->commands.resolve_action(
+                current, *result.action, accepted_->commands.generation(), {}, source, ++sequence_);
+            auto requested =
+                execute(std::move(invocation), std::move(update), std::move(change), !pointer_input(event));
+            if (!requested) {
+                popped.done = std::move(requested);
+                return;
+            }
+            update = std::move(*requested.value);
+        }
+        if (!result.open && !result.dismiss) continue;
+        const auto trigger = accepted_->tree->find(id);
+        if (!trigger || !accepted_->enabled(*trigger)) continue;
+        auto requested = request(*trigger, std::move(update), {}, source, !pointer_input(event));
+        if (!requested) {
+            popped.done = std::move(requested);
+            return;
+        }
+        update = std::move(*requested.value);
+    }
+    if (consumed) {
+        update.consumed = true;
+        popped.done = Result<RuntimeUpdate>{std::move(update), {}};
+        return;
+    }
+    popped.update = std::move(update);
 }
 
 // A primary press on a NumberInput or VectorInput component holds the pointer and focuses the component, which shows

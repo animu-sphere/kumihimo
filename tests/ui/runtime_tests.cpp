@@ -2260,6 +2260,85 @@ void number_scrub() {
           "A replacement without the scrubbed field must end the scrub");
 }
 
+// A ColorPicker's panel opens and closes through its trigger's command, focuses its area on opening and its trigger on
+// closing, and requests colors through the area's and hue strip's commands with Change::color().
+void color_picker_routing() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 320}, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto color = app.state("color", HsvColor{0, 0.5, 0.5});
+    const auto open = app.state("open", false);
+    const auto allowed = app.state("allowed", true);
+    std::vector<HsvColor> requested;
+    (void)app.command(
+        Command("tint.toggle", "Toggle tint").run([&](Change& change) { change.set(open, !open.read()); }));
+    const auto choose = [&](Change& change) {
+        if (!change.color()) return;
+        requested.push_back(*change.color());
+        if (change.color()->value > 0.95) return change.fail("app_bright", "Keep the tint below full value.");
+        change.set(color, *change.color());
+    };
+    (void)app.command(Command("tint.area", "Tint area").enabled(allowed).run(choose));
+    (void)app.command(Command("tint.hue", "Tint hue").enabled(allowed).run(choose));
+    (void)app.command(Command("app.other", "Other").action("other"));
+    take(app.mount([&] {
+        auto parts = ColorPicker("Tint", color.read(), {"tint.toggle", "tint.area", "tint.hue"},
+                                 {.node = {.id = "tint"}, .open = open.read()});
+        return Column({std::move(parts.field), Button("Other", "other").id("other"), std::move(parts.panel)})
+            .id("form")
+            .gap(8);
+    }));
+    const auto send = [&](auto data, CommandSource source = CommandSource::keyboard) {
+        return take(app.dispatch({at(), data}, source));
+    };
+    const auto press = [&](PointerId pointer, Point point) {
+        return send(PointerDown{pointer, point}, CommandSource::pointer);
+    };
+
+    // A click on the trigger opens the panel through its command and focuses the area.
+    (void)press({1}, center(app, "tint"));
+    const auto opened = send(PointerUp{{1}, center(app, "tint")}, CommandSource::pointer);
+    check(opened.executions.size() == 1 && open.read() && app.focused() == "tint-area",
+          "Opening must run the trigger's command and focus the area");
+    // Keys step the focused area; Tab moves to the hue strip.
+    const auto right = send(KeyDown{Key::right});
+    check(right.consumed && right.executions.size() == 1 && color.read() == HsvColor{0, 0.55, 0.5},
+          "Right must request more saturation through the area's command");
+    check(send(KeyDown{Key::tab}).consumed && app.focused() == "tint-hue" && open.read(),
+          "Tab must move to the hue strip and keep the panel open");
+    check(send(KeyDown{Key::end}).executions.size() == 1 && color.read().hue == 360, "End must select hue 360");
+    // A press on the area focuses it, holds the pointer and requests the color under it until release.
+    const auto area = box(app, "tint-area");
+    const Point corner{area.origin.x + 1, area.origin.y + 1};
+    const auto pressed = press({2}, corner);
+    check(pressed.consumed && pressed.executions.size() == 1 && app.focused() == "tint-area" &&
+              requested.back().value > 0.95 && pressed.executions.front().outcome.status == CommandOutcomeStatus::error,
+          "A press must focus the area and request the color under it, which the command may refuse");
+    const auto middle = center(app, "tint-area");
+    check(send(PointerMove{{2}, middle}, CommandSource::pointer).executions.size() == 1 &&
+              std::abs(color.read().value - 0.5) < 0.05,
+          "A held move must follow the pointer");
+    check(send(PointerUp{{2}, middle}, CommandSource::pointer).executions.empty() &&
+              !send(PointerMove{{2}, corner}, CommandSource::pointer).consumed,
+          "An unchanged release requests nothing, and the released pointer moves nothing");
+    // Escape closes the panel through the trigger's command and focuses the trigger.
+    const auto closed = send(KeyDown{Key::escape});
+    check(closed.consumed && closed.executions.size() == 1 && !open.read() && app.focused() == "tint",
+          "Escape must close the panel and focus the trigger");
+    // Alt+Down opens it; Shift+Tab past the area closes it and continues from the trigger.
+    check(send(KeyDown{Key::down, {.alt = true}}).executions.size() == 1 && open.read() && app.focused() == "tint-area",
+          "Alt+Down on the trigger must open the panel");
+    (void)send(FocusPrevious{});
+    check(!open.read() && app.focused() != "tint-area" && app.focused() != "tint-hue",
+          "Leaving the panel by focus must close it and move on");
+    // A press outside an open panel closes it and goes no further.
+    (void)take(app.update([&](Change& change) { change.set(open, true); }));
+    const auto outside = press({3}, center(app, "other"));
+    check(outside.consumed && !open.read() && !app.pressed({3}), "A press outside must close the panel");
+    (void)send(PointerUp{{3}, center(app, "other")}, CommandSource::pointer);
+}
+
 // Typed drags of a DragDropRoute stage the drag on its state, whose checks can clear a target, and a release over the
 // target the state holds requests the route's command once with the arguments the route makes.
 void typed_drag_drop() {
@@ -2802,6 +2881,7 @@ int main() {
         decimal_and_tab_bindings();
         combobox_popups();
         combobox_binding();
+        color_picker_routing();
         number_scrub();
         typed_drag_drop();
         row_reorder();
@@ -2811,7 +2891,7 @@ int main() {
         host_integration();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, clipboard, caret placement, capture, focus, "
-               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, number scrub, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording and host integration "
+               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, ColorPicker, number scrub, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording and host integration "
                "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

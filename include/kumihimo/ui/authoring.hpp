@@ -1189,7 +1189,7 @@ std::optional<std::string> active_option(const std::vector<ComboBoxOption>& show
 // and the <id>-hue strip (0 to 360 degrees, left to right) with its <id>-hue-thumb. Each is a button
 // named by its display-none <id>-area-label / <id>-hue-label Text stating its values. Compose
 // `field` in place and `panel` directly under the root after ordinary content. The host owns the
-// color and open state; route input through ColorPickerDispatcher. The area's white and black
+// color and open state; route input through ColorPickerDispatcher, which the runtime facade does for you. The area's white and black
 // overlays and the hue gradient interpolate in linear light, so the panel's fills approximate the
 // sRGB HSV model; the swatch, value and thumbs are exact.
 struct ColorPickerParts {
@@ -1324,6 +1324,8 @@ struct Presentation {
     std::map<std::string, ScrollbarControl, std::less<>> scrollbars;
     // The trigger author ID of each ComboBox, whose list the runtime facade routes.
     std::set<std::string, std::less<>> comboboxes;
+    // The trigger author ID of each ColorPicker, whose panel the runtime facade routes, with its presented color.
+    std::map<std::string, HsvColor, std::less<>> color_pickers;
     // The row dragging of each ListView and TreeView with CollectionProps::reorder, under its author ID.
     std::map<std::string, CollectionReorder, std::less<>> reorders;
     // The tab dragging of each DockSpace with DockSpaceProps::rearrange, under its author ID.
