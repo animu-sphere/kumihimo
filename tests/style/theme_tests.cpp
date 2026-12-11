@@ -460,6 +460,83 @@ void procedural_tokens() {
           "Unused procedural fallbacks must validate at their destination");
 }
 
+void shader_parameter_tokens() {
+    const auto ui = tree();
+    ProceduralFill wash{"kumihimo.test.wash"};
+    wash.named_parameters = NamedShaderParameters{{"cycles", 2.f}};
+    Theme theme{{{"grout", ThemeValue{red}}, {"grout-alias", ThemeReference{"grout", {}}}, {"rings", ThemeValue{3.f}}}};
+    // The parameter binding precedes the fill binding it refines; whole fields bind first.
+    StyleSheet sheet{{{StyleSelector::of_id("button"),
+                       {},
+                       {binding("background_procedural/parameters/color", "grout-alias"),
+                        binding("background", "grout"), binding("background_procedural", "wash")}}}};
+    theme.variables.push_back({"wash", ThemeValue{std::optional<ProceduralFill>{wash}}});
+    auto result = resolve_styles({ui.get(), &sheet, {}, {}, &theme});
+    auto expected = wash;
+    expected.named_parameters->insert_or_assign("color", red);
+    check(result && result.value->at(1).background_procedural == expected && result.value->at(1).background == red &&
+              !result.value->at(2).background_procedural,
+          "A parameter token must refine the rule's bound request and share a token with the fallback");
+    theme.variables[0].value = ThemeValue{green};
+    result = resolve_styles({ui.get(), &sheet, {}, {}, &theme});
+    expected.named_parameters->insert_or_assign("color", green);
+    check(result && result.value->at(1).background_procedural == expected && result.value->at(1).background == green,
+          "A theme switch must replace the parameter and the fallback together");
+
+    // A literal request in the same rule takes number tokens and keeps its other parameters.
+    StyleSheet literal{{{StyleSelector::of_id("button"),
+                         {},
+                         {binding("background_procedural/parameters/cycles", "rings"),
+                          binding("background_custom_shape/parameters/radius", "missing", ThemeValue{.25f})}}}};
+    literal.rules[0].declarations.background_procedural = wash;
+    CustomShape blob{"kumihimo.test.blob"};
+    blob.named_parameters = NamedShaderParameters{{"radius", 1.f}, {"edge", blue}};
+    literal.rules[0].declarations.background_custom_shape = blob;
+    result = resolve_styles({ui.get(), &literal, {}, {}, &theme});
+    check(result &&
+              result.value->at(1).background_procedural->named_parameters == NamedShaderParameters{{"cycles", 3.f}} &&
+              result.value->at(1).background_custom_shape->named_parameters ==
+                  NamedShaderParameters{{"radius", .25f}, {"edge", blue}} &&
+              literal.rules[0].declarations.background_procedural == wash,
+          "Parameter tokens and fallbacks must replace one named value of a literal request");
+
+    // The request must come from the same rule and use names.
+    StyleSheet orphan{
+        {{StyleSelector::of_id("button"), {}, {binding("background_procedural/parameters/color", "grout")}}}};
+    result = resolve_styles({ui.get(), &orphan, {}, {}, &theme});
+    check(!result && has(result.diagnostics, "theme_parameter_request", "/sheet/rules/0/variables/0/property"),
+          "A parameter token without a request in its rule must be rejected");
+    orphan.rules[0].declarations.background_procedural = ProceduralFill{"kumihimo.test.wash", {2.f}};
+    result = resolve_styles({ui.get(), &orphan, {}, {}, &theme});
+    check(!result && has(result.diagnostics, "theme_parameter_request", "/sheet/rules/0/variables/0/property"),
+          "A parameter token must not mix into a positional request");
+    orphan.rules[0].declarations.background_procedural = wash;
+    orphan.rules[0].variables[0].variable.name = "wash";
+    result = resolve_styles({ui.get(), &orphan, {}, {}, &theme});
+    check(!result && has(result.diagnostics, "theme_type", "/sheet/rules/0/variables/0/variable"),
+          "Only number and color tokens bind to a shader parameter");
+    theme.variables[2].value = ThemeValue{std::numeric_limits<float>::infinity()};
+    result = resolve_styles({ui.get(), &literal, {}, {}, &theme});
+    check(!result && has(result.diagnostics, "invalid_number",
+                         "/sheet/rules/0/declarations/background_procedural/parameters/cycles"),
+          "A bound parameter must satisfy the request's value rules");
+
+    StyleSheet malformed{
+        {{StyleSelector::of_id("button"),
+          {},
+          {binding("background_procedural/parameters/has space", "grout"),
+           binding("background_procedural/parameters/cycles", "rings"),
+           binding("background_procedural/parameters/cycles", "rings"),
+           binding("background_custom_shape/parameters/radius", "missing", ThemeValue{Dimension::points(4)}),
+           binding("background_procedural/parameter/cycles", "rings")}}}};
+    const auto errors = validate(malformed);
+    check(has(errors, "invalid_identifier", "/rules/0/variables/0/property") &&
+              has(errors, "theme_duplicate_binding", "/rules/0/variables/2/property") &&
+              has(errors, "theme_type", "/rules/0/variables/3/variable/fallback") &&
+              has(errors, "theme_property", "/rules/0/variables/4/property"),
+          "Parameter binding names, duplicates and fallback types must validate without a theme");
+}
+
 void custom_shape_tokens() {
     const auto ui = tree();
     const CustomShape round{"kumihimo.test.blob", {2.f, Point{.25f, .5f}}, .5f, 1.5f};
@@ -676,6 +753,7 @@ int main() {
         fill_shape_tokens();
         procedural_tokens();
         custom_shape_tokens();
+        shader_parameter_tokens();
         cascade_and_inheritance();
         exact_types_and_destinations();
         diagnostic_and_candidate_boundaries();
