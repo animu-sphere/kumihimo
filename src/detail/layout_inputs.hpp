@@ -21,6 +21,7 @@ inline void clear_paint_fields(ResolvedStyle& style) {
     style.clip_shape = neutral.clip_shape;
     style.background_gradient.reset();
     style.box_shadow.reset();
+    style.extra_shadows.clear();
     style.outline.reset();
     style.background_shape = neutral.background_shape;
     style.background_antialias = neutral.background_antialias;

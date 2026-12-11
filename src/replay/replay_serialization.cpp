@@ -343,6 +343,7 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
                 "clip_shape",
                 "background_gradient",
                 "box_shadow",
+                "extra_shadows",
                 "outline",
                 "background_shape",
                 "background_antialias",
@@ -551,18 +552,23 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
         s.background_custom_shape = std::move(parsed);
     }
     s.border_color = color(o.at("border_color"), path + "/border_color");
-    if (const auto field = o.find("box_shadow"); field != o.end()) {
-        const auto at = path + "/box_shadow";
-        const auto& shadow = object(field->second, at, {"offset", "softness", "color"}, {"inset", "blur", "spread"});
-        s.box_shadow =
-            BoxShadow{point(shadow.at("offset"), at + "/offset"), real(shadow.at("softness"), at + "/softness"),
-                      color(shadow.at("color"), at + "/color")};
+    const auto parse_shadow = [&](const JsonValue& value, const std::string& at) {
+        const auto& shadow = object(value, at, {"offset", "softness", "color"}, {"inset", "blur", "spread"});
+        BoxShadow parsed{point(shadow.at("offset"), at + "/offset"), real(shadow.at("softness"), at + "/softness"),
+                         color(shadow.at("color"), at + "/color")};
         if (const auto inset = shadow.find("inset"); inset != shadow.end())
-            s.box_shadow->inset = boolean(inset->second, at + "/inset");
-        if (const auto blur = shadow.find("blur"); blur != shadow.end())
-            s.box_shadow->blur = real(blur->second, at + "/blur");
+            parsed.inset = boolean(inset->second, at + "/inset");
+        if (const auto blur = shadow.find("blur"); blur != shadow.end()) parsed.blur = real(blur->second, at + "/blur");
         if (const auto spread = shadow.find("spread"); spread != shadow.end())
-            s.box_shadow->spread = real(spread->second, at + "/spread");
+            parsed.spread = real(spread->second, at + "/spread");
+        return parsed;
+    };
+    if (const auto field = o.find("box_shadow"); field != o.end())
+        s.box_shadow = parse_shadow(field->second, path + "/box_shadow");
+    if (const auto field = o.find("extra_shadows"); field != o.end()) {
+        const auto& values = array(field->second, path + "/extra_shadows");
+        for (std::size_t i = 0; i < values.size(); ++i)
+            s.extra_shadows.push_back(parse_shadow(values[i], path + "/extra_shadows/" + std::to_string(i)));
     }
     if (const auto field = o.find("outline"); field != o.end()) {
         const auto at = path + "/outline";
@@ -1104,15 +1110,20 @@ JsonValue style_json(const ResolvedStyle& s) {
             },
             *s.background_gradient);
     }
-    if (s.box_shadow) {
-        const auto& shadow = *s.box_shadow;
+    const auto shadow_json = [](const BoxShadow& shadow) {
         Object fields{{"offset", point_json(shadow.offset)},
                       {"softness", real_json(shadow.softness)},
                       {"color", color_json(shadow.color)}};
         if (shadow.inset) fields["inset"] = JsonValue{true};
         if (shadow.blur != 0) fields["blur"] = real_json(shadow.blur);
         if (shadow.spread != 0) fields["spread"] = real_json(shadow.spread);
-        result["box_shadow"] = JsonValue{std::move(fields)};
+        return JsonValue{std::move(fields)};
+    };
+    if (s.box_shadow) result["box_shadow"] = shadow_json(*s.box_shadow);
+    if (!s.extra_shadows.empty()) {
+        Array shadows;
+        for (const auto& shadow : s.extra_shadows) shadows.push_back(shadow_json(shadow));
+        result["extra_shadows"] = JsonValue{std::move(shadows)};
     }
     if (s.outline) {
         const auto& outline = *s.outline;

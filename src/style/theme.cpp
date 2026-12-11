@@ -91,6 +91,7 @@ Assignment assign(StyleDeclarations& d, std::string_view property, const ThemeVa
     FIELD("background", background)
     FIELD("background_gradient", background_gradient)
     FIELD("box_shadow", box_shadow)
+    FIELD("extra_shadows", extra_shadows)
     FIELD("outline", outline)
     FIELD("background_shape", background_shape)
     FIELD("background_antialias", background_antialias)
@@ -112,7 +113,7 @@ Assignment assign(StyleDeclarations& d, std::string_view property, const ThemeVa
 void value_check(const ThemeValue& value, const std::string& path, std::vector<Diagnostic>& errors) {
     // Float tokens permit zero and +infinity, with the destination's stricter
     // constraints checked on binding. Other types use their ordinary rules.
-    constexpr std::array<std::string_view, 33> representative{"max_width",
+    constexpr std::array<std::string_view, 34> representative{"max_width",
                                                               "background",
                                                               "width",
                                                               "padding",
@@ -144,7 +145,8 @@ void value_check(const ThemeValue& value, const std::string& path, std::vector<D
                                                               "grid_column",
                                                               "align_content",
                                                               "grid_auto_flow",
-                                                              "containing"};
+                                                              "containing",
+                                                              "extra_shadows"};
     static_assert(representative.size() == std::variant_size_v<ThemeValue>);
     StyleDeclarations d;
     const auto field = representative[value.index()];

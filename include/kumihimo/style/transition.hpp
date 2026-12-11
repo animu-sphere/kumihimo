@@ -11,7 +11,7 @@ struct TransitionProperties {
     bool border_color = false;
     bool color = false;
     bool corner_radius = false;
-    bool box_shadow = false;
+    bool box_shadow = false; // Also extra_shadows.
     bool outline = false;
     bool width = false;
     bool height = false;
