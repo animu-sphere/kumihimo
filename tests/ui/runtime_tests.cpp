@@ -2260,6 +2260,163 @@ void number_scrub() {
           "A replacement without the scrubbed field must end the scrub");
 }
 
+// Typed drags of a DragDropRoute stage the drag on its state, whose checks can clear a target, and a release over the
+// target the state holds requests the route's command once with the arguments the route makes.
+void typed_drag_drop() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 240}, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto drag = app.state("drag", std::optional<TypedDrag>{});
+    const auto painted = app.state("painted", std::vector<std::string>{});
+    const auto source_shown = app.state("source_shown", true);
+    const auto allowed = app.state("allowed", true);
+    std::vector<std::string> pressed;
+    (void)app.command(Command("app.press", "Press").action("press").run([&](Change& change) {
+        pressed.push_back(change.control());
+    }));
+    (void)app.command(Command("app.paint", "Paint")
+                          .parameter({.name = "target", .type = CommandParameterType::string})
+                          .enabled(allowed)
+                          .run([&](Change& change) {
+                              auto next = painted.read();
+                              next.push_back(std::get<std::string>(change.arguments().at("target")));
+                              change.set(painted, std::move(next));
+                          }));
+    constexpr std::string_view color = "application/x-color";
+    check(
+        app.drag_drop(
+               {.scope = app.computed("scope",
+                                      [&] {
+                                          DragDropScope scope;
+                                          if (source_shown.read())
+                                              scope.sources.push_back({"swatch", std::string(color), {.copy = true}});
+                                          for (const auto* row : {"a", "b", "c"})
+                                              scope.targets.push_back({row, {std::string(color)}, {.copy = true}});
+                                          return scope;
+                                      }),
+                .drag = drag,
+                .command = "app.paint",
+                .arguments = [](const TypedDrag& value) { return CommandArguments{{"target", value.target->target}}; }})
+            .empty(),
+        "Routing typed drags differs");
+    check(
+        app.drag_drop({.scope = DragDropScope{}, .drag = drag, .command = "app.paint", .arguments = {}}).front().code ==
+            "drag_drop_route",
+        "A route without arguments must be refused");
+    // Row c never takes the color.
+    check(app.validate(drag,
+                       [](std::optional<TypedDrag>& value, Change&) {
+                           if (value && value->target && value->target->target == "c") value->target.reset();
+                       })
+              .empty(),
+          "Checking the drag state differs");
+    take(app.mount([&] {
+        std::vector<Element> children;
+        if (source_shown.read()) children.push_back(Button("Swatch", "press").id("swatch"));
+        for (const auto* row : {"a", "b", "c"}) children.push_back(Button(row, "press").id(row));
+        return Column(std::move(children)).id("root").gap(4);
+    }));
+    const auto send = [&](auto data, CommandSource source = CommandSource::pointer) {
+        return take(app.dispatch({at(), data}, source));
+    };
+    const auto swatch = center(app, "swatch");
+
+    check(!send(PointerDown{{1}, swatch}).consumed && app.pressed({1}) == "swatch" && app.focused() == "swatch",
+          "A press on the source must stay ordinary");
+    check(!send(PointerMove{{1}, {swatch.x + 2, swatch.y}}).consumed && !drag.read() && !app.captured(),
+          "Travel below the threshold must not drag");
+    const auto started = send(PointerMove{{1}, center(app, "b")});
+    check(started.consumed && started.executions.empty() && app.captured() == "swatch" && !app.pressed({1}) &&
+              drag.read() && drag.read()->source.id == "swatch" && drag.read()->position == center(app, "b") &&
+              drag.read()->target == DragOver{"b", DragOperation::copy} && drag.read()->targets.size() == 3,
+          "A drag must stage its source, pointer, target and reachable targets and end the ordinary press");
+    check(send(PointerMove{{1}, center(app, "c")}).consumed && drag.read() && !drag.read()->target,
+          "A target the state's checks clear must show none");
+    check(send(PointerMove{{1}, center(app, "c")}).executions.empty(), "An unchanged drag must stage nothing");
+    (void)send(PointerMove{{1}, center(app, "a")});
+    const auto dropped = send(PointerUp{{1}, center(app, "a")});
+    check(dropped.consumed && dropped.executions.size() == 1 &&
+              dropped.executions.front().outcome.status == CommandOutcomeStatus::success &&
+              painted.read() == std::vector<std::string>{"a"} && !drag.read() && !app.captured() && pressed.empty(),
+          "A release over the target must clear the drag and request the command once, activating nothing");
+
+    // Escape, PointerCancel and a release over a cleared target end the drag without a command.
+    const auto cancelled = [&](InputEvent ending, CommandSource source) {
+        (void)send(PointerDown{{2}, swatch});
+        (void)send(PointerMove{{2}, center(app, "b")});
+        check(drag.read() && drag.read()->target, "The second drag differs");
+        const auto ended = take(app.dispatch(ending, source));
+        check(ended.consumed && ended.executions.empty() && !drag.read() && !app.captured() &&
+                  painted.read() == std::vector<std::string>{"a"},
+              "Ending a drag without a drop must change nothing");
+    };
+    cancelled({at(), KeyDown{Key::escape}}, CommandSource::keyboard);
+    cancelled({at(), PointerCancel{{2}}}, CommandSource::pointer);
+    (void)send(PointerDown{{3}, swatch});
+    (void)send(PointerMove{{3}, center(app, "c")});
+    check(send(PointerUp{{3}, center(app, "c")}).executions.empty() && !drag.read() && pressed.empty(),
+          "A release over a cleared target must request nothing");
+
+    // Tab ends the drag and continues through ordinary routing.
+    (void)send(PointerDown{{4}, swatch});
+    (void)send(PointerMove{{4}, center(app, "b")});
+    check(drag.read() && !send(FocusNext{}, CommandSource::keyboard).consumed && !drag.read() && app.focused() == "a",
+          "Logical input must end the drag and still move focus");
+    (void)send(PointerUp{{4}, center(app, "b")});
+
+    // A disabled command drags nothing, so the press stays a click.
+    (void)take(app.update([&](Change& change) { change.set(allowed, false); }));
+    (void)send(PointerDown{{5}, swatch});
+    check(!send(PointerMove{{5}, center(app, "b")}).consumed && !drag.read(), "A disabled command must drag nothing");
+    (void)send(PointerCancel{{5}});
+    (void)take(app.update([&](Change& change) { change.set(allowed, true); }));
+
+    // A replacement without the source ends the drag.
+    (void)send(PointerDown{{6}, swatch});
+    (void)send(PointerMove{{6}, center(app, "b")});
+    check(drag.read().has_value(), "The last drag differs");
+    (void)take(app.update([&](Change& change) { change.set(source_shown, false); }));
+    check(!drag.read() && !app.captured() && !send(PointerUp{{6}, center(app, "b")}).consumed &&
+              painted.read() == std::vector<std::string>{"a"},
+          "A replacement without the source must end the drag");
+
+    // The route's command must be registered, its state the runtime's own and its scope valid.
+    const auto rejected = [&](auto route, std::string_view code) {
+        Runtime other({.viewport = viewport, .text = &text});
+        (void)other.command(Command("app.press", "Press").action("press"));
+        (void)other.command(Command("app.paint", "Paint"));
+        auto errors = route(other);
+        auto result = errors.empty() ? other.mount(Button("Swatch", "press").id("swatch")) : Result<RuntimeUpdate>{};
+        if (!errors.empty()) result.diagnostics = errors;
+        check(std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
+                          [&](const Diagnostic& diagnostic) { return diagnostic.code == code; }),
+              std::string(code) + " differs");
+    };
+    const auto arguments = [](const TypedDrag&) { return CommandArguments{}; };
+    rejected(
+        [&](Runtime& other) {
+            return other.drag_drop(
+                {DragDropScope{}, other.state("drag", std::optional<TypedDrag>{}), "app.other", arguments});
+        },
+        "runtime_drag_drop");
+    rejected([&](Runtime& other) { return other.drag_drop({DragDropScope{}, drag, "app.paint", arguments}); },
+             "foreign_reactive_runtime");
+    rejected(
+        [&](Runtime& other) {
+            return other.drag_drop({DragDropScope{{{"swatch", "Not a type", {.copy = true}}}, {}},
+                                    other.state("drag", std::optional<TypedDrag>{}), "app.paint", arguments});
+        },
+        "invalid_drag_type");
+    rejected(
+        [&](Runtime& other) {
+            const auto state = other.state("drag", std::optional<TypedDrag>{});
+            (void)other.drag_drop({DragDropScope{}, state, "app.paint", arguments});
+            return other.drag_drop({DragDropScope{}, state, "app.paint", arguments});
+        },
+        "drag_drop_route");
+}
+
 // Row drags in a ListView with CollectionProps::reorder stage the drag on its state, whose checks refuse a source or
 // clear a target, and a release over the target the state holds requests the typed move command once.
 std::vector<std::string> moved_order(std::vector<std::string> order, const std::string& item,
@@ -2646,6 +2803,7 @@ int main() {
         combobox_popups();
         combobox_binding();
         number_scrub();
+        typed_drag_drop();
         row_reorder();
         tab_rearrange();
         ime_routing();
@@ -2653,7 +2811,7 @@ int main() {
         host_integration();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, clipboard, caret placement, capture, focus, "
-               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, number scrub, row reorder, tab rearrange, IME routing, replay recording and host integration "
+               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, number scrub, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording and host integration "
                "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

@@ -273,6 +273,8 @@ struct Runtime::View {
     std::map<std::string, CollectionReorder, std::less<>> reorders;
     // The tab dragging of each DockSpace that rearranges, by author ID.
     std::map<std::string, DockControl, std::less<>> docks;
+    // The typed drags of each DragDropRoute, by its command, with the scope this presentation read.
+    std::map<std::string, authoring::detail::DropRouting, std::less<>> drops;
     InspectionSnapshot inspection;
     UiDrawList paint;
     // Holds the tree, styles and layout once they pass validation, so the dispatchers, hit testing, inspection and
@@ -432,6 +434,17 @@ Result<CommandHandle> Runtime::command(Command command) {
     names_.command(handle);
     commands_.push_back(std::move(command));
     return {std::move(handle), {}};
+}
+
+std::vector<Diagnostic> Runtime::drag_drop(DragDropRoute route) {
+    if (registry_) return {error("runtime_mounted", "Route typed drags before mounting the runtime.")};
+    if (route.command.empty() || !route.arguments)
+        return {error("drag_drop_route", "Name the command a drop requests and how its arguments are made.")};
+    for (const auto& other : drop_routes_)
+        if (other->command == route.command)
+            return {error("drag_drop_route", "Another typed drag route already requests '" + route.command + "'.")};
+    drop_routes_.push_back(std::make_unique<DragDropRoute>(std::move(route)));
+    return {};
 }
 
 std::vector<Diagnostic> Runtime::objects(Value<CommandObjectIds> ids) {
@@ -704,6 +717,15 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
                                                           "' that a tab drop in '" + id + "' requests."));
     }
     view->docks = std::move(authored.value->docks);
+    for (const auto& route : drop_routes_) {
+        if (auto errors = own(route->drag); !errors.empty()) return {std::nullopt, std::move(errors)};
+        if (!view->commands.lookup(route->command))
+            return fail<R>(error("runtime_drag_drop",
+                                 "Register the command '" + route->command + "' that a typed drop requests."));
+        auto scope = route->scope.snapshot(session_.runtime_);
+        if (auto errors = kumihimo::validate(scope); !errors.empty()) return {std::nullopt, std::move(errors)};
+        view->drops.emplace(route->command, authoring::detail::DropRouting{route.get(), std::move(scope)});
+    }
     for (const auto& id : authored.value->splits) {
         const auto* kept = accepted_ && accepted_->splits.contains(id) ? &accepted_->splits.at(id) : nullptr;
         view->splits.emplace(id, kept ? *kept : SplitPaneDispatcher(id));
@@ -1052,6 +1074,8 @@ Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource sour
     // An open list takes a press anywhere, even on a scrollbar or SplitPane handle, before a capture can.
     auto popped = pop(event, source);
     if (popped.done) return std::move(*popped.done);
+    route_drag(node_drags_, event, source, popped);
+    if (popped.done) return std::move(*popped.done);
     scrub(event, source, popped);
     if (popped.done) return std::move(*popped.done);
     route_drag(tab_drags_, event, source, popped);
@@ -1250,6 +1274,9 @@ const std::map<std::string, CollectionReorder, std::less<>>& Runtime::RowDrag::r
     return view.reorders;
 }
 const std::map<std::string, DockControl, std::less<>>& Runtime::TabDrag::routes(const View& view) { return view.docks; }
+const std::map<std::string, authoring::detail::DropRouting, std::less<>>& Runtime::NodeDrag::routes(const View& view) {
+    return view.drops;
+}
 
 namespace {
 
@@ -1269,6 +1296,17 @@ Result<DockDragDispatchResult> dispatched(DockDragDispatcher& dispatcher, const 
                                           const DockControl& dock, const InputEvent& event) {
     return dispatcher.dispatch(hit, dock.layout, event);
 }
+DragDropDispatcher dispatcher_for(const std::string&, const authoring::detail::DropRouting&) {
+    return DragDropDispatcher();
+}
+Result<DragDropDispatchResult> dispatched(DragDropDispatcher& dispatcher, const HitTestInput& hit,
+                                          const authoring::detail::DropRouting& routing, const InputEvent& event) {
+    return dispatcher.dispatch(hit, routing.scope, event);
+}
+Result<DragDropDispatchResult> refreshed(DragDropDispatcher& dispatcher, const HitTestInput& hit,
+                                         const authoring::detail::DropRouting& routing) {
+    return dispatcher.refresh(hit, routing.scope);
+}
 Result<CollectionDragDispatchResult> refreshed(CollectionDragDispatcher& dispatcher, const HitTestInput& hit,
                                                const CollectionReorder&) {
     return dispatcher.refresh(hit);
@@ -1281,6 +1319,14 @@ const Signal<std::optional<CollectionDrag>>& drag_state(const CollectionReorder&
 const Signal<std::optional<DockDrag>>& drag_state(const DockControl& dock) { return dock.rearrange.drag; }
 const std::string& drop_command(const CollectionReorder& reorder) { return reorder.command; }
 const std::string& drop_command(const DockControl& dock) { return dock.rearrange.command; }
+const Signal<std::optional<TypedDrag>>& drag_state(const authoring::detail::DropRouting& routing) {
+    return routing.route->drag;
+}
+const std::string& drop_command(const authoring::detail::DropRouting& routing) { return routing.route->command; }
+std::optional<TypedDrag> shown(const DragDropDispatchResult& result) {
+    if (!result.source || !result.position) return std::nullopt;
+    return TypedDrag{*result.source, *result.position, result.target, result.targets};
+}
 std::optional<CollectionDrag> shown(const CollectionDragDispatchResult& result) {
     if (!result.source || !result.position) return std::nullopt;
     return CollectionDrag{*result.source, *result.position, result.target};
@@ -1290,22 +1336,25 @@ std::optional<DockDrag> shown(const DockDragDispatchResult& result) {
     return DockDrag{*result.panel, *result.position, result.target};
 }
 // Only a drag whose target the state's checks left reaches these.
-CommandArguments drop_arguments(const CollectionDrag& drag) {
+CommandArguments drop_arguments(const CollectionReorder&, const CollectionDrag& drag) {
     return {{"item", CommandObjectId{drag.source}},
             {"target", CommandObjectId{drag.target->key}},
             {"placement", std::string(drag.target->placement == DropPlacement::after ? "after" : "before")}};
 }
-CommandArguments drop_arguments(const DockDrag& drag) {
+CommandArguments drop_arguments(const DockControl&, const DockDrag& drag) {
     static constexpr std::array<std::string_view, 5> placements{"center", "left", "right", "top", "bottom"};
     return {{"panel", drag.panel},
             {"target", drag.target->stack},
             {"placement", std::string(placements.at(static_cast<std::size_t>(drag.target->placement)))}};
 }
+CommandArguments drop_arguments(const authoring::detail::DropRouting& routing, const TypedDrag& drag) {
+    return routing.route->arguments(drag);
+}
 
 } // namespace
 
-// Row drags in each ListView and TreeView with CollectionProps::reorder, and tab drags in each DockSpace with
-// DockSpaceProps::rearrange. A press stays an ordinary press until it travels the dispatcher's threshold. The drag
+// Row drags in each ListView and TreeView with CollectionProps::reorder, tab drags in each DockSpace with
+// DockSpaceProps::rearrange and typed drags of each DragDropRoute. A press stays an ordinary press until it travels the dispatcher's threshold. The drag
 // then starts, unless the control's command is disabled or the state's checks refuse it, which leaves the press as
 // it was, and ends the ordinary press so its release activates nothing. Each move that changes the drag stages it
 // again; a check that refuses it ends the drag.
@@ -1405,8 +1454,8 @@ Result<RuntimeUpdate> Runtime::drop(Drag& drag, bool released, RuntimeUpdate upd
         update = std::move(*cleared.value);
     }
     if (!released || !shown || !shown->target) return {std::move(update), {}};
-    auto invocation = accepted_->commands.resolve(
-        {accepted_->commands.generation(), drop_command(drag.routing), drop_arguments(*shown), source, ++sequence_});
+    auto invocation = accepted_->commands.resolve({accepted_->commands.generation(), drop_command(drag.routing),
+                                                   drop_arguments(drag.routing, *shown), source, ++sequence_});
     return execute(std::move(invocation), std::move(update), {}, false);
 }
 
@@ -1446,6 +1495,8 @@ Result<RuntimeUpdate> Runtime::follow(std::map<std::string, Drag, std::less<>>& 
 
 Result<RuntimeUpdate> Runtime::follow(Result<RuntimeUpdate> result) {
     if (!result || !accepted_) return result;
+    result = follow(node_drags_, std::move(result));
+    if (!result) return result;
     // A scrub ends when its component leaves, changes command or stops taking input; the last request stays.
     if (scrub_.pressed()) {
         auto refreshed = scrub_.refresh(accepted_->hit());
@@ -1928,6 +1979,8 @@ std::optional<std::string> Runtime::press_target(Point position) const {
 std::optional<std::string> Runtime::captured() const {
     if (slider_) return slider_->id;
     if (const auto scrubbed = scrub_.captured()) return scrubbed;
+    for (const auto& [command, drag] : node_drags_)
+        if (const auto source = drag.dispatcher.source()) return source->id;
     if (!accepted_) return std::nullopt;
     for (const auto& [id, split] : accepted_->splits)
         if (split.dragging()) return id;

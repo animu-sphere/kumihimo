@@ -5,6 +5,7 @@
 #include <kumihimo/commands/execution.hpp>
 #include <kumihimo/input/collection_drag.hpp>
 #include <kumihimo/input/dock_drag.hpp>
+#include <kumihimo/input/drag_drop.hpp>
 #include <kumihimo/input/focus.hpp>
 #include <kumihimo/input/number_drag.hpp>
 #include <kumihimo/input/pointer.hpp>
@@ -34,6 +35,26 @@ struct Scrub {
     int steps = 0;
     bool operator==(const Scrub&) const = default;
 };
+// A typed drag between nodes in progress, as the runtime stages it on DragDropRoute::drag: the dragged source, the
+// pointer for a DragPreview, the accepting target under it and every target a drop could reach, as
+// DragDropDispatcher reports them.
+struct TypedDrag {
+    DragSource source;
+    Point position;
+    std::optional<DragOver> target;
+    std::vector<DragOver> targets;
+    bool operator==(const TypedDrag&) const = default;
+};
+// Typed drag and drop between the nodes of a scope, which Runtime::drag_drop routes. The scope names the sources and
+// targets each presentation offers, read for every presentation like a command's state; the runtime stages the drag
+// in progress on `drag`, a state it made, and a drop over the target that state holds requests `command` with the
+// arguments `arguments` makes from the drag.
+struct DragDropRoute {
+    Value<DragDropScope> scope;
+    Signal<std::optional<TypedDrag>> drag;
+    std::string command;
+    std::function<CommandArguments(const TypedDrag&)> arguments;
+};
 namespace detail {
 // The rules Runtime::validate and Runtime::on_accept registered for one state, under its reactive path.
 struct StateRules {
@@ -41,6 +62,11 @@ struct StateRules {
     std::vector<std::function<void()>> accepted;                     // Each reads the accepted state itself.
 };
 using StateRuleMap = std::map<std::string, StateRules, std::less<>>;
+// A DragDropRoute with the scope one presentation read from it.
+struct DropRouting {
+    const DragDropRoute* route = nullptr;
+    DragDropScope scope;
+};
 } // namespace detail
 
 // What one command or host update proposes. set() stages a UI observation: the runtime writes every staged
@@ -307,6 +333,12 @@ public:
     // does from then on, such as a Slider's range. A registered command or action with that ID rejects the
     // presentation with runtime_binding.
     Result<CommandHandle> command(Command);
+    // Routes typed drag and drop between the nodes of the route's scope, as the next paragraph of dispatch()
+    // describes. Register before mount: later calls report runtime_mounted, and a route without a command or
+    // arguments, or with the command of another route, reports drag_drop_route. The runtime rejects a presentation
+    // whose scope fails validate(const DragDropScope&), whose command is not registered (runtime_drag_drop) or whose
+    // state another runtime made.
+    std::vector<Diagnostic> drag_drop(DragDropRoute);
     // The host object IDs that commands' object_id parameters accept, read for every presentation like a command's
     // state; none are accepted without them. Set before mount: later calls report runtime_mounted.
     std::vector<Diagnostic> objects(Value<CommandObjectIds>);
@@ -366,6 +398,14 @@ public:
     // unconsumed. Alt+Down on the focused trigger opens it, and hovering an option focuses it. Choosing an option
     // stays on the ordinary command path: the option's command closes the list. A list whose trigger takes no
     // input stays as the composition presents it.
+    // Typed drags of each DragDropRoute come next, in registration order, as DragDropDispatcher routes them. A
+    // primary press on a source stays an ordinary press until it travels the threshold; the drag then starts, ending
+    // the ordinary press, unless the route's command is disabled or a check on its state refuses it. The runtime
+    // stages the drag on the route's state after every call that changes it, including a scroll or replacement that
+    // moves the target under a still pointer, and a source that leaves the scope or the presentation ends it. A
+    // release over the target the state holds clears the state and requests the command with the route's arguments;
+    // a release over nothing that accepts, Escape, Cancel and PointerCancel clear it, consumed, and other keys clear
+    // it and are routed on.
     // Pointer scrubs over NumberInput and VectorInput components come next, as NumberDragDispatcher routes them. A
     // primary press on a component, its label or its value focuses it and holds the pointer, so the press activates
     // nothing and places no caret, and the component shows active until the scrub ends. Once the pointer has
@@ -447,8 +487,8 @@ public:
     // it with any preedit, for the host to place the platform's composition and candidate windows; absent without
     // such a field or when its value Text is not laid out.
     std::optional<Rect> caret() const;
-    // Author ID of the Slider, SplitPane, scrollbar, reordering collection or DockSpace whose drag holds a pointer, or
-    // of the NumberInput or VectorInput component a scrub holds from its press, for example to keep a resize cursor
+    // Author ID of the Slider, SplitPane, scrollbar, reordering collection or DockSpace whose drag holds a pointer, of
+    // the source of a typed drag, or of the NumberInput or VectorInput component a scrub holds from its press, for example to keep a resize cursor
     // while the pointer leaves the handle; absent when no drag is in progress.
     std::optional<std::string> captured() const;
     // Author ID of the control this pointer's press holds until its release or cancellation, whether or not the
@@ -474,6 +514,7 @@ private:
     struct Restyled;
     struct RowDrag;
     struct TabDrag;
+    struct NodeDrag;
     using Offsets = std::map<std::string, Point, std::less<>>;
     template<class T, class U> static Result<T> located(const View&, Result<U>&);
     Result<std::optional<Restyled>> restyle(const View&, const InteractionState&) const;
@@ -506,8 +547,8 @@ private:
     // A NumberInput or VectorInput component's pointer scrub; a scrub that ends without taking the input, as Tab
     // ends it, leaves its update in `popped` for ordinary routing to continue.
     void scrub(const InputEvent&, CommandSource, Popped&);
-    // Tab drags in the DockSpaces or row drags in the collections that the accepted presentation routes, each a
-    // RowDrag or TabDrag; a drag that ends without taking the input, as Tab ends it, leaves its update in `popped`
+    // Typed drags, tab drags in the DockSpaces or row drags in the collections that the accepted presentation routes,
+    // each a NodeDrag, TabDrag or RowDrag; a drag that ends without taking the input, as Tab ends it, leaves its update in `popped`
     // for ordinary routing to continue.
     template<class Drag>
     void route_drag(std::map<std::string, Drag, std::less<>>&, const InputEvent&, CommandSource, Popped&);
@@ -619,6 +660,18 @@ private:
         Routing routing;
         std::optional<Shown> staged;
     };
+    // Typed drags between nodes, by the command of their route: the route, the scope the accepted presentation read
+    // and the drag it last staged.
+    struct NodeDrag final {
+        using Shown = TypedDrag;
+        using Routing = detail::DropRouting;
+        static const std::map<std::string, Routing, std::less<>>& routes(const View&);
+        DragDropDispatcher dispatcher;
+        Routing routing;
+        std::optional<Shown> staged;
+    };
+    std::vector<std::unique_ptr<DragDropRoute>> drop_routes_;
+    std::map<std::string, NodeDrag, std::less<>> node_drags_;
     std::map<std::string, RowDrag, std::less<>> row_drags_;
     std::map<std::string, TabDrag, std::less<>> tab_drags_;
     // The text field holding an open composition: its author ID, the action its command answers and the state it
