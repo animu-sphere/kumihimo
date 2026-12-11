@@ -19,6 +19,27 @@ Diagnostic error(std::string code, std::string message) {
 }
 template<class T, class U> Result<T> fail(Result<U>& result) { return {std::nullopt, std::move(result.diagnostics)}; }
 template<class T> Result<T> fail(Diagnostic diagnostic) { return {std::nullopt, {std::move(diagnostic)}}; }
+// Starts the paint fields' transitions toward `styles` at `now` when the runtime eases them. Geometry, transform
+// and layout tracks are left out, since their targets are presented at once.
+Result<bool> ease(bool enabled, StyleTransitions& transitions, const UiTree& tree,
+                  std::span<const ResolvedStyle> styles, double now) {
+    if (!enabled) return {true, {}};
+    std::vector<ResolvedStyle> targets(styles.begin(), styles.end());
+    for (auto& style : targets)
+        if (style.transition) {
+            const auto& named = style.transition->properties;
+            style.transition->properties = {.opacity = named.opacity,
+                                            .background = named.background,
+                                            .border_color = named.border_color,
+                                            .color = named.color,
+                                            .corner_radius = named.corner_radius,
+                                            .box_shadow = named.box_shadow,
+                                            .outline = named.outline};
+        }
+    auto rejected = transitions.update(tree, targets, now);
+    if (!rejected.empty()) return {std::nullopt, std::move(rejected)};
+    return {true, {}};
+}
 // What an earlier router left that routing continued from, followed by what later routing returned.
 Result<RuntimeUpdate> after(RuntimeUpdate earlier, Result<RuntimeUpdate> later) {
     if (!later) return later;
@@ -242,6 +263,8 @@ Command& Command::run(std::function<void(Change&)> work) {
 // One complete presentation candidate, with the focus and pointer state recovered against its tree.
 struct Runtime::View {
     CommandSnapshot commands;
+    // The paint fields' transitions toward `styles`, under RuntimeOptions::transitions.
+    StyleTransitions transitions;
     // The generated commands of bound controls this candidate shows first, and the registry and actions that
     // include them; the runtime takes them when it accepts the candidate. `rebound` are the generated commands
     // of controls an earlier presentation showed, composed again from this one, such as a Slider whose range
@@ -409,8 +432,12 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
         inspection = std::move(*captured.value);
     }
     std::optional<UiDrawList> paint;
+    std::optional<StyleTransitions> transitions;
     if (restyled) {
-        auto built = build_paint_list({view.tree.get(), styles, &layout, options_.text, time_});
+        transitions = view.transitions;
+        if (auto eased = ease(options_.transitions, *transitions, *view.tree, styles, time_); !eased)
+            return located<bool>(view, eased);
+        auto built = this->paint(*view.tree, styles, layout, &*transitions, time_);
         if (!built) return located<bool>(view, built);
         if (auto prepared = prepared_paint(*built.value); !prepared) return fail<bool>(prepared);
         paint = std::move(*built.value);
@@ -422,6 +449,7 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
     view.state = std::move(state);
     if (inspection) view.inspection = std::move(*inspection);
     if (!restyled) return {false, {}};
+    view.transitions = std::move(*transitions);
     view.styles = std::move(restyled->styles);
     if (restyled->layout) view.layout = std::move(*restyled->layout);
     view.validated.take(shown, view.tree.get(), view.styles, &view.layout);
@@ -914,7 +942,10 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
     auto inspection = capture_inspection(view->inspection_input());
     if (!inspection) return located<R>(*view, inspection);
     view->inspection = std::move(*inspection.value);
-    auto paint = build_paint_list({view->tree.get(), view->styles, &view->layout, options_.text, time_});
+    if (accepted_) view->transitions = accepted_->transitions;
+    if (auto eased = ease(options_.transitions, view->transitions, *view->tree, view->styles, time_); !eased)
+        return located<R>(*view, eased);
+    auto paint = this->paint(*view->tree, view->styles, view->layout, &view->transitions, time_);
     if (!paint) return located<R>(*view, paint);
     if (auto prepared = prepared_paint(*paint.value); !prepared) return fail<R>(prepared);
     view->paint = std::move(*paint.value);
@@ -2306,7 +2337,7 @@ Result<RuntimeUpdate> Runtime::advance(double time) {
         return fail<RuntimeUpdate>(error("runtime_time", "Supply a finite host time in seconds."));
     if (time == time_) return {RuntimeUpdate{}, {}};
     // Time moves paint only: styles, layout, focus and pointer state stay as accepted.
-    auto paint = build_paint_list({accepted_->tree.get(), accepted_->styles, &accepted_->layout, options_.text, time});
+    auto paint = this->paint(*accepted_->tree, accepted_->styles, accepted_->layout, &accepted_->transitions, time);
     if (!paint) return located<RuntimeUpdate>(*accepted_, paint);
     if (*paint.value != accepted_->paint)
         if (auto prepared = prepared_paint(*paint.value); !prepared) return fail<RuntimeUpdate>(prepared);
@@ -2321,6 +2352,40 @@ Result<RuntimeUpdate> Runtime::advance(double time) {
             stop_recording(ticked.diagnostics.front());
     }
     return recorded({std::move(update), {}});
+}
+
+bool Runtime::transitioning() const {
+    return options_.transitions && accepted_ && accepted_->transitions.running(time_);
+}
+
+std::optional<double> Runtime::transitions_settle() const {
+    if (!options_.transitions || !accepted_) return std::nullopt;
+    return accepted_->transitions.settles_at();
+}
+
+Result<UiDrawList> Runtime::paint(const UiTree& tree, std::span<const ResolvedStyle> styles, const LayoutResult& layout,
+                                  const StyleTransitions* transitions, double time) const {
+    std::vector<ResolvedStyle> eased;
+    if (options_.transitions && transitions) {
+        // Only paint fields ease; the rest of each presented style is its target.
+        eased.assign(styles.begin(), styles.end());
+        const auto presented = transitions->present(time);
+        for (std::size_t i = 0; i < eased.size() && i < presented.size(); ++i) {
+            auto& shown = eased[i];
+            const auto& from = presented[i];
+            shown.opacity = from.opacity;
+            shown.composition = from.composition;
+            shown.background = from.background;
+            shown.border_color = from.border_color;
+            shown.color = from.color;
+            shown.corner_radius = from.corner_radius;
+            shown.box_shadow = from.box_shadow;
+            shown.extra_shadows = from.extra_shadows;
+            shown.outline = from.outline;
+        }
+        styles = eased;
+    }
+    return build_paint_list({&tree, styles, &layout, options_.text, time});
 }
 
 std::vector<Diagnostic> Runtime::record(ReplayEnvironment environment) {

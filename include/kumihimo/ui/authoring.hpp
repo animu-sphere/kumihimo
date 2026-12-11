@@ -667,6 +667,9 @@ public:
     // Declares the background's whole paint or geometry, replacing the earlier fill or shape of any kind.
     Element fill(const Fill&) const;
     Element shape(const Shape&) const;
+    // Eases the properties `transition` names when this element's styles change, such as a fill on hover; the
+    // runtime eases them under RuntimeOptions::transitions.
+    Element transition(const Transition&) const;
 
 private:
     explicit Element(std::shared_ptr<const detail::ElementData> data) : data_(std::move(data)) {}

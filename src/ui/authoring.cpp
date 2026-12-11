@@ -541,6 +541,11 @@ Element Element::background(Color background) const { return style({.background 
 Element Element::color(Color color) const { return style({.color = color}); }
 Element Element::font_size(float size) const { return style({.text = {.size = size}}); }
 Element Element::fill(const Fill& fill) const { return style(fill.declarations()); }
+Element Element::transition(const Transition& transition) const {
+    StyleDeclarations declarations;
+    declarations.transition = transition;
+    return style(declarations);
+}
 Element Element::shape(const Shape& shape) const { return style(shape.declarations()); }
 
 Element Document(SourcedDocument loaded) {
