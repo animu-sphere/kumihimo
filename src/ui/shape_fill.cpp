@@ -88,8 +88,7 @@ Sdf Sdf::fallback(const Shape& shape) const {
     });
 }
 
-Shape::Shape(Sdf sdf)
-    : shape_(sdf.fallback_shape_), radius_(sdf.fallback_radius_), custom_(std::move(sdf.request_)) {}
+Shape::Shape(Sdf sdf) : shape_(sdf.fallback_shape_), radius_(sdf.fallback_radius_), custom_(std::move(sdf.request_)) {}
 StyleDeclarations Shape::declarations() const {
     StyleDeclarations style;
     style.background_shape = shape_;
