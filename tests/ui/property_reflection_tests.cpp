@@ -138,12 +138,11 @@ void schema_contract() {
               schema.find("scale")->editor == PropertyEditor::number && !schema.find("Scale"),
           "A schema must keep its sections and properties and find properties by exact ID");
     const std::vector<std::string> expected{
-        "item.name",         "item.enabled",     "item.amount",    "item.scale",
-        "item.position.x",   "item.position.y",  "item.notes",     "visibility.inherited",
-        "visibility.hidden", "item.shadows",     "purpose.toggle", "purpose.default",
-        "purpose.render",    "color.toggle",     "color.area",     "color.hue",
-        "material.search",   "material.toggle",  "material.none",  "material.brick",
-        "material.brushed",  "material.painted", "texture",        "texture.browse"};
+        "item.name",       "item.enabled",     "item.amount",          "item.scale",        "item.position.x",
+        "item.position.y", "item.notes",       "visibility.inherited", "visibility.hidden", "item.shadows",
+        "purpose.toggle",  "purpose.default",  "purpose.render",       "color.toggle",      "color.area",
+        "color.hue",       "material.search",  "material.toggle",      "material.active",   "material.none",
+        "material.brick",  "material.brushed", "material.painted",     "texture",           "texture.browse"};
     check(schema.actions() == expected, "Every editor must form its actions from the base command in order");
     check(take(PropertySchema::create({}, {{.id = "a", .caption = "A", .command = "a"}})).sections().empty(),
           "A schema without sections must accept properties without one");
@@ -188,9 +187,9 @@ void schema_rejection() {
             "/properties/6/choices/1", "Duplicate choice keys must reject");
     rejects([](Properties& p, Sections&) { p[8].choices[1].key = "toggle"; }, "property_schema_choices",
             "/properties/8/choices/1", "A combo must reserve the toggle key");
-    for (const auto* reserved : {"toggle", "search"})
+    for (const auto* reserved : {"toggle", "search", "active"})
         rejects([&](Properties& p, Sections&) { p[10].choices[1].key = reserved; }, "property_schema_choices",
-                "/properties/10/choices/1", "A searchable combo must reserve the toggle and search keys");
+                "/properties/10/choices/1", "A searchable combo must reserve the toggle, search and active keys");
     rejects([](Properties& p, Sections&) { p[10].reset = std::string("wood"); }, "property_schema_reset",
             "/properties/10/reset", "A searchable combo reset outside the choices must reject");
     rejects([](Properties& p, Sections&) { p[2].choices = {{"a", "A"}}; }, "property_schema_metadata",
@@ -319,7 +318,7 @@ PropertyFieldParts handwritten(const PropertyObservations& values, std::string_v
     auto material = SearchableComboBox(
         "Material", query, "none",
         {{"brushed", "Brushed metal", "material.brushed"}, {"painted", "Painted metal", "material.painted"}},
-        {"material.search", "material.toggle"},
+        {"material.search", "material.toggle", "material.active"},
         {.node = control("material"),
          .list = {.classes = {"popup"}},
          .open = searching,

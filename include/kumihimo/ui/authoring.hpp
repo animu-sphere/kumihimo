@@ -504,6 +504,10 @@ struct ComboBoxProps {
 struct SearchableComboBoxActions {
     std::string query;  // The field's edit command: the host applies TextEditRequests to the query.
     std::string toggle; // Opens or closes the list: the field's expand/collapse action and the arrow's press.
+    // Makes another option active. The runtime facade requests it by ID, without arguments, when Up/Down or hover
+    // moves the active option, with Change::active() naming the option; set it as props.active to accept it. Empty:
+    // the runtime leaves the field's list alone, as for a list routed by SearchableComboBoxDispatcher.
+    std::string active;
 };
 struct SearchableComboBoxProps {
     Props node; // Required stable field ID; generated parts use it as a prefix.
@@ -1163,8 +1167,8 @@ ComboBoxParts ComboBox(std::string label, Binding<std::string> selected, std::ve
 // focus, so focus stays in the field: the active option is the listbox's selected option and takes the
 // active style. Compose `field` in place and `list` directly under the root after ordinary content. The host
 // owns the query, the chosen key, the shown options (for example from search_options), the active key and
-// the open state; route input through SearchableComboBoxDispatcher. A chosen key the shown options leave
-// out marks nothing.
+// the open state; route input through SearchableComboBoxDispatcher, which the runtime facade does for a field
+// with an actions.active command. A chosen key the shown options leave out marks nothing.
 struct SearchableComboBoxParts {
     Element field;
     Element list;
@@ -1324,6 +1328,9 @@ struct Presentation {
     std::map<std::string, ScrollbarControl, std::less<>> scrollbars;
     // The trigger author ID of each ComboBox, whose list the runtime facade routes.
     std::set<std::string, std::less<>> comboboxes;
+    // The field author ID of each SearchableComboBox with an active command, whose list the runtime facade routes,
+    // with that command.
+    std::map<std::string, std::string, std::less<>> searchable_comboboxes;
     // The trigger author ID of each ColorPicker, whose panel the runtime facade routes, with its presented color.
     std::map<std::string, HsvColor, std::less<>> color_pickers;
     // The row dragging of each ListView and TreeView with CollectionProps::reorder, under its author ID.

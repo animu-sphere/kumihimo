@@ -27,7 +27,7 @@ auto form = ui::Column({
 - `query`: a single-line `TextEditState`, the text the field presents. The host owns it and edits it through `actions.query`, as for a [TextInput](text-number-input.md).
 - `chosen`: the accepted option's key, marked with `*` in the list. A key that the shown options leave out marks nothing.
 - `options`: the options to show, in order, with the `{key, label, action, disabled}` description of `ListItem`. Pass the matches, not every option: `search_options(options, query, chosen)` returns every option while the query is exactly the chosen option's label, as it is before anyone types, and otherwise the options whose label [`search_matches`](search-box.md#filter-items) the query. An empty list is valid.
-- `actions.query`: the field's edit command. `actions.toggle`: the command that opens or closes the list.
+- `actions.query`: the field's edit command. `actions.toggle`: the command that opens or closes the list. `actions.active`: the command that makes another option active, which the [runtime facade](#on-the-runtime-facade) requests; leave it empty when the host routes the list itself.
 
 `SearchableComboBoxProps` holds the node props, `list` props (classes, styles and source of the popup; its ID is generated), the `open` flag, `disabled`, the `active` key, a `placeholder` shown while the query is empty, the `empty` text (`No matches`), `list_height` (200 units, after which the list scrolls), `side` and `gap`, and the `active_style` (a light blue fill; pass `{}` to style the active option from a sheet). `active_option(shown, preferred)` picks the key to make active: `preferred` while it is shown and enabled, otherwise the first enabled option.
 
@@ -54,6 +54,20 @@ An open list projects `listbox`, named by its title, without an action. Each opt
 In UI JSON v1, the Box-only `edit_role` adds `combobox`. Like the other edit roles it requires `edit_value` and an activate action, reported as `edit_value` and `edit_action`. It also requires `expanded` (`combobox_state`), and it is the only edit role that may carry `expanded` and `expand`/`collapse` bindings; elsewhere they report `collection_state` and `collection_event`. The list uses the [ComboBox](combobox.md#semantics-and-document-vocabulary) listbox and option vocabulary, with `focusable: false` options. Semantic JSON v1 accepts the `expand` or `collapse` action of a combobox's current state; the role, `value`, `expanded` and `selected` round trip there, in Replay v1/v2, snapshot bundles, capability manifests, semantic diffs and inspection/invariant targets. Older readers reject the additions; existing documents keep their encoding.
 
 ## Wire input
+
+### On the runtime facade
+
+On the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) the runtime routes the list for a field with an ID and an `actions.active` command; register that command, or the presentation is rejected with `runtime_searchable_combobox`. Make the toggle command flip the open state and make an option active, and the active command set `Change::active()` as the active key:
+
+```cpp
+runtime.command(ui::Command("material.active", "Highlight material").run([&](ui::Change& change) {
+    if (change.active()) change.set(active, *change.active());
+}));
+```
+
+The runtime opens and closes the list through the field's `expand` and `collapse` actions and chooses through the option's command, with the keys, presses and hover below; typing reaches `actions.query` as ordinary text input. A host without the runtime wires it as follows.
+
+### With your own dispatcher
 
 Include [popup.hpp](../../include/kumihimo/input/popup.hpp) and retain a `SearchableComboBoxDispatcher` constructed with the field's ID, together with the `PointerDispatcher`, `FocusDispatcher` and [`TextPointerDispatcher`](text-number-input.md#wire-input) the field's editing uses.
 
