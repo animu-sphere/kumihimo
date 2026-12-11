@@ -90,6 +90,29 @@ Two hooks change a row without leaving the schema. `captions` replaces a propert
 
 The host still owns the object, the commands that change it, editing and parsing of drafts, and which section and popup are shown. Executing a requested action is unchanged: route it to the property's command as for any hand-written editor.
 
+## Edit shader parameters
+
+[shader_parameter_editor.hpp](../../include/kumihimo/ui/shader_parameter_editor.hpp) generates the schema from a shader's [reflected manifest and editor metadata](../architecture/rendering.md#implemented-shader-parameter-editor-metadata), so a shader tool edits a [procedural fill or custom shape](../architecture/ui-model.md#implemented-c-form-authoring) request with these editors:
+
+```cpp
+auto editor = take(ui::shader_parameter_schema(aurora, {.id = "aurora", .command = "shader", .owner = 1000}));
+for (const auto& action : editor.schema.actions()) runtime.command(/* store Change::edited() as drafts[action] */);
+
+auto observed = take(ui::shader_parameter_observations(editor, values, drafts));
+ui::Element panel = take(ui::ShaderParameterEditor(editor, observed));
+ui::Element preview = ui::Stack({}).fill(ui::Shader("aurora").params(values).fallback(navy));
+
+// On Enter for a field: parse its draft and replace that number or component.
+auto next = ui::commit_shader_parameter(editor, values, action, drafts.at(action).text);
+```
+
+- **Schema.** `shader_parameter_schema(declaration, {id, command, owner})` gives each parameter a property `<id>-<name>` requesting `<command>.<name>`. A number is a `number` editor within its editor range (the step defaults to a hundredth of it) or within finite float bounds; a point is a `vector` of `x` and `y`; a color a `vector` of linear-light `r`, `g`, `b` and straight `a` in [0, 1]. The editor label is the caption, the description the hint and the default the reset value. Groups become sections keyed and labelled by the group, with ungrouped parameters in `General`; without groups there are no sections. Textures are host-selected images, so they get no editor and are listed in `unsupported`. An invalid declaration is rejected with its own diagnostics.
+- **Observations.** `shader_parameter_observations(editor, values, drafts)` observes a request's named values. `drafts` holds pending text by the action that edits it, `<command>.<name>` or `<command>.<name>.<key>`; any other number shows its value's canonical text under one of the text-edit owner IDs counted from `owner`, one per number and component in declaration order. A missing or mistyped value is `shader_parameter_value` at `/values/<name>`, and a draft for another action `shader_parameter_draft` at `/drafts/<action>`.
+- **Commit.** `commit_shader_parameter(editor, values, action, text)` parses the text with the property's range and returns the values with that number or component replaced. Unparsable or out-of-range text fails as `parse_number` does, and an action of no edited parameter as `shader_parameter_action`; the caller keeps its values.
+- **Composition.** `ShaderParameterEditor(editor, observations, props)` is a Column `<id>` with the `PropertyFields` rows in a PropertyGrid `<id>-grid`, then a `<id>-<name>-unsupported` Text for each unsupported parameter, saying the host supplies it.
+
+Give the runtime the shader's declarations with `RuntimeOptions::shaders` and the preview's request is checked against them, so values that new declarations no longer satisfy are rejected and the last accepted values and paint stay. The [owner checks](../../tests/ui/shader_parameter_editor_tests.cpp) cover the schema, observations and commits, and a shader tool that types, commits and is refused on the runtime; no application uses the editor yet.
+
 ## Limits
 
 The schema covers host object properties edited through these twelve editors. It does not describe Kumihimo's own node properties, which [property metadata](../architecture/ui-model.md#implemented-property-metadata) owns. There are no read-only or derived properties, mixed values across several selected objects, per-property reset or override indicators, member-pointer binding, inheritance or source origins of values, and no inspection or capability-manifest record of the schema; the [proposal](../proposals/property-reflection.md) keeps them. [Owner checks](../../tests/ui/property_reflection_tests.cpp) cover schema validation and actions, observation checks, pending and modified states, rejection and equality with hand-written widgets for every editor.

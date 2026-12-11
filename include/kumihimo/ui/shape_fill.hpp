@@ -22,6 +22,7 @@ public:
     explicit Shader(std::string identity);
     Shader param(std::string name, ProceduralValue value) const;
     Shader param(std::string name, double value) const; // A number, so integer and double literals convert.
+    Shader params(const NamedShaderParameters&) const;  // Each value replaces the one of its name.
     // Gives every declared parameter that has no value yet the declaration's editor default, if it has one.
     Shader defaults(const ShaderParameters&) const;
     // Samples the track into the named value at the host's paint time.
@@ -66,6 +67,7 @@ public:
     explicit Sdf(std::string identity);
     Sdf param(std::string name, ProceduralValue value) const;
     Sdf param(std::string name, double value) const;
+    Sdf params(const NamedShaderParameters&) const;
     Sdf defaults(const ShaderParameters&) const;
     Sdf animate(std::string name, ShaderParameterTrack track) const;
     Sdf time(float phase) const;
