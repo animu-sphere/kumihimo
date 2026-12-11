@@ -350,6 +350,7 @@ void Runtime::hold(const View& view, InteractionState& state) const {
         if (const auto node = view.tree->find(id)) state.active.push_back(*node);
     };
     if (slider_) active(slider_->id);
+    if (const auto scrubbed = scrub_.captured()) active(*scrubbed);
     for (const auto& [id, split] : view.splits)
         if (split.dragging()) active(id + "-handle");
 }
@@ -1051,6 +1052,8 @@ Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource sour
     // An open list takes a press anywhere, even on a scrollbar or SplitPane handle, before a capture can.
     auto popped = pop(event, source);
     if (popped.done) return std::move(*popped.done);
+    scrub(event, source, popped);
+    if (popped.done) return std::move(*popped.done);
     route_drag(tab_drags_, event, source, popped);
     if (popped.done) return std::move(*popped.done);
     route_drag(row_drags_, event, source, popped);
@@ -1181,6 +1184,66 @@ Runtime::Popped Runtime::pop(const InputEvent& event, CommandSource source) {
         popped.done = Result<RuntimeUpdate>{std::move(popped.update), {}};
     }
     return popped;
+}
+
+// A primary press on a NumberInput or VectorInput component holds the pointer and focuses the component, which shows
+// active until the scrub ends. Once the press scrubs, each changed step count requests the component's command with
+// the draft it presented when the scrub started; a rejected request ends the scrub.
+void Runtime::scrub(const InputEvent& event, CommandSource source, Popped& popped) {
+    const bool held = scrub_.pressed();
+    auto routed = scrub_.dispatch(accepted_->hit(), event);
+    if (!routed) {
+        popped.done = fail<RuntimeUpdate>(routed);
+        return;
+    }
+    const auto result = std::move(*routed.value);
+    if (!result.consumed && !result.ended) return;
+    RuntimeUpdate taken;
+    taken.consumed = result.consumed;
+    if (result.focus) {
+        // The press ends the other drags and a pending press, as a Slider's does.
+        auto grabbed = grab(*accepted_, result.focus);
+        if (!grabbed) {
+            scrub_.reset();
+            popped.done = fail<RuntimeUpdate>(grabbed);
+            return;
+        }
+        taken.replaced = *grabbed.value;
+        accepted_->end_captures();
+        text_pointer_.reset();
+        slider_.reset();
+    }
+    if (result.started && result.input) {
+        const auto& id = accepted_->tree->get(*result.input)->id;
+        const auto draft = id ? accepted_->edits.find(*id) : accepted_->edits.end();
+        scrub_origin_ = draft == accepted_->edits.end() ? std::string() : draft->second.text;
+    }
+    Result<RuntimeUpdate> done{std::move(taken), {}};
+    if (result.steps && result.action) {
+        Change change;
+        change.scrub_ = Scrub{scrub_origin_, *result.steps};
+        const auto current = accepted_->semantic();
+        auto invocation = accepted_->commands.resolve_action(current, *result.action, accepted_->commands.generation(),
+                                                             {}, source, ++sequence_);
+        // A drag leaves focus where the press put it; Escape reveals the focused control as any key does.
+        done = execute(std::move(invocation), std::move(*done.value), std::move(change), !pointer_input(event));
+        if (done && done.value->executions.back().outcome.status != CommandOutcomeStatus::success) scrub_.reset();
+    }
+    // Ending the scrub restyles the component without its active feedback.
+    if (done && (held || result.focus) && !scrub_.pressed()) {
+        auto shown = show(*accepted_, accepted_->focus, accepted_->focused, accepted_->pointer, accepted_->pointers);
+        if (!shown)
+            done = fail<RuntimeUpdate>(shown);
+        else
+            done.value->replaced = done.value->replaced || *shown.value;
+    }
+    if (done && !result.consumed) {
+        // Input such as Tab ends the scrub and continues through ordinary routing.
+        popped.update = std::move(*after(std::move(popped.update), std::move(done)).value);
+        popped.hovered.reset();
+        return;
+    }
+    popped.done = after(std::move(popped.update), std::move(done));
 }
 
 const std::map<std::string, CollectionReorder, std::less<>>& Runtime::RowDrag::routes(const View& view) {
@@ -1383,6 +1446,17 @@ Result<RuntimeUpdate> Runtime::follow(std::map<std::string, Drag, std::less<>>& 
 
 Result<RuntimeUpdate> Runtime::follow(Result<RuntimeUpdate> result) {
     if (!result || !accepted_) return result;
+    // A scrub ends when its component leaves, changes command or stops taking input; the last request stays.
+    if (scrub_.pressed()) {
+        auto refreshed = scrub_.refresh(accepted_->hit());
+        if (!refreshed) return fail<RuntimeUpdate>(refreshed);
+        if (refreshed.value->ended) {
+            auto shown =
+                show(*accepted_, accepted_->focus, accepted_->focused, accepted_->pointer, accepted_->pointers);
+            if (!shown) return fail<RuntimeUpdate>(shown);
+            result.value->replaced = result.value->replaced || *shown.value;
+        }
+    }
     result = follow(tab_drags_, std::move(result));
     if (!result) return result;
     return follow(row_drags_, std::move(result));
@@ -1853,6 +1927,7 @@ std::optional<std::string> Runtime::press_target(Point position) const {
 
 std::optional<std::string> Runtime::captured() const {
     if (slider_) return slider_->id;
+    if (const auto scrubbed = scrub_.captured()) return scrubbed;
     if (!accepted_) return std::nullopt;
     for (const auto& [id, split] : accepted_->splits)
         if (split.dragging()) return id;

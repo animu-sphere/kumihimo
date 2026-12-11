@@ -46,6 +46,8 @@ An invalid range (nonfinite bounds, minimum above maximum or a nonpositive step)
 
 ## Scrub with the pointer
 
+On the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) the runtime routes scrubbing for you. The input's command receives each request as `Change::scrub()`, the draft text when the scrub started and the whole steps from it: parse the origin, apply `step_number(range, origin, steps)`, set the value and its `format_number` text, and fail the change for an invalid origin, which ends the scrub. A host without the runtime routes it itself as below.
+
 Include [number_drag.hpp](../../include/kumihimo/input/number_drag.hpp) and retain one `NumberDragDispatcher` for all number inputs. It adds a horizontal drag to NumberInputs and [VectorInput](vector-input.md) components without changing their parts or semantics.
 
 1. Dispatch it before ordinary pointer routing and refresh it at every accepted view. A primary press on an input's label, field or own padding returns `consumed` and `focus`: focus the input, as a click would. Step parts and other controls are not targets, so their presses keep their ordinary meaning.
@@ -62,6 +64,6 @@ cmake --build build --config Debug --target kumihimo_edit_input_tests kumihimo_n
 ctest --test-dir build -C Debug -R '^(edit_input|number_drag|inspector_hierarchy\..+)$' --output-on-failure --no-tests=error
 ```
 
-The [scrubbing fixture](../../tests/input/number_drag_tests.cpp) covers targets, click versus threshold, truncated steps through each input's command, cancellation, replacement and rejection. The [owner fixture](../../tests/input/edit_input_tests.cpp) covers composition and generated IDs, NumberInput geometry, reactive draft and preedit values, semantics, disabled inputs, Tab and pointer targeting, the number grammar, canonical text and steps, UI/Semantic JSON, inspection/invariant targets, Replay v1/v2 and lowering/document/snapshot rejection.
+The [scrubbing fixture](../../tests/input/number_drag_tests.cpp) covers targets, click versus threshold, truncated steps through each input's command, cancellation, replacement and rejection; the [runtime fixture](../../tests/ui/runtime_tests.cpp) covers the same through `Change::scrub()`. The [owner fixture](../../tests/input/edit_input_tests.cpp) covers composition and generated IDs, NumberInput geometry, reactive draft and preedit values, semantics, disabled inputs, Tab and pointer targeting, the number grammar, canonical text and steps, UI/Semantic JSON, inspection/invariant targets, Replay v1/v2 and lowering/document/snapshot rejection.
 
 Multiple-line text (see [TextEditor](text-editor.md)), a generated caret for NumberInput, increment/decrement or numeric range semantics, modifier-scaled or vertical scrubbing, pointer caret placement, locale-aware number formats, native editable accessibility and physical-input validation are not included. [Support](../reference/support-matrix.md) owns validation scope.
