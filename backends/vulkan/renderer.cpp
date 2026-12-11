@@ -234,6 +234,9 @@ struct VulkanRenderer::Impl {
     using Programs = std::map<std::string, Fill, std::less<>>;
     // Separate identity spaces for procedural fills, custom shapes and shaped fills (keyed by shaped_key).
     Programs fills, shapes, shaped;
+    // Pipelines that a replacement or unregistration took out of use while an unretired frame still used them;
+    // retire destroys each once it covers that frame.
+    std::vector<Fill> retiring;
     VkPhysicalDeviceMemoryProperties memory{};
     VkPhysicalDeviceLimits limits{};
     VulkanTarget target;
@@ -382,6 +385,7 @@ struct VulkanRenderer::Impl {
         if (layer_pass) vkDestroyRenderPass(device, layer_pass, nullptr);
         for (auto* programs : {&fills, &shapes, &shaped})
             for (auto& entry : *programs) destroy(entry.second);
+        for (auto& fill : retiring) destroy(fill);
         if (batch_module) vkDestroyShaderModule(device, batch_module, nullptr);
         if (vertex_module) vkDestroyShaderModule(device, vertex_module, nullptr);
         for (auto pipeline : {layer_solid, layer_textured, layer_premultiplied, layer_batch_solid, layer_batch_textured,
@@ -641,9 +645,6 @@ struct VulkanRenderer::Impl {
                                     const Profile& profile, std::size_t limit, Fill created, const char* at,
                                     std::vector<Diagnostic> errors) {
         const auto found = programs.find(key);
-        if (found != programs.end() && found->second.last_use > completed)
-            errors.push_back(
-                error("resource_in_use", at, "Retire the last referencing frame before replacing this shader."));
         if (found == programs.end() && programs.size() == limit)
             errors.push_back(error(profile.limit_code, at, profile.limit_message));
         if (!errors.empty()) return errors;
@@ -661,7 +662,7 @@ struct VulkanRenderer::Impl {
         }
         vkDestroyShaderModule(device, module, nullptr);
         if (found != programs.end()) {
-            destroy(found->second);
+            take_out_of_use(found->second);
             found->second = std::move(created);
         } else {
             programs.emplace(std::move(key), std::move(created));
@@ -672,11 +673,24 @@ struct VulkanRenderer::Impl {
                                                const char* at = "/shader") {
         const auto found = programs.find(identity);
         if (found == programs.end()) return {error("unknown_shader", at, profile.unknown_message)};
-        if (found->second.last_use > completed)
-            return {error("resource_in_use", at, "Retire the last referencing frame before unregistering.")};
-        destroy(found->second);
+        take_out_of_use(found->second);
         programs.erase(found);
         return {};
+    }
+    // Destroys a shader's pipelines now, or once retire covers the last frame that used them.
+    void take_out_of_use(Fill& fill) {
+        if (fill.last_use > completed)
+            retiring.push_back(std::move(fill));
+        else
+            destroy(fill);
+        fill = {};
+    }
+    void release_retired() {
+        std::erase_if(retiring, [&](Fill& fill) {
+            if (fill.last_use > completed) return false;
+            destroy(fill);
+            return true;
+        });
     }
 };
 
@@ -937,7 +951,9 @@ std::optional<ShaderParameters> VulkanRenderer::custom_shape_parameters(std::str
 void VulkanRenderer::retire(std::uint64_t frame) {
     impl_->completed = std::max(impl_->completed, std::min(frame, impl_->last_frame));
     impl_->uploads.erase(impl_->uploads.begin(), impl_->uploads.upper_bound(impl_->completed));
+    impl_->release_retired();
 }
+std::size_t VulkanRenderer::retiring_shaders() const { return impl_->retiring.size(); }
 VulkanSubmissionStats VulkanRenderer::submission_stats() const { return impl_->stats; }
 std::size_t VulkanRenderer::pending_uploads() const { return impl_->uploads.size(); }
 

@@ -123,8 +123,9 @@ public:
     // unbound while its last referencing frame is in flight.
     std::vector<Diagnostic> bind_image(ImageHandle, VkImageView, VkSampler, ImageAlpha = ImageAlpha::straight);
     std::vector<Diagnostic> unbind_image(ImageHandle);
-    // Creates the fill's pipelines. Replacing or unregistering a shader used by an unretired frame
-    // fails with resource_in_use. Submissions naming an unregistered shader draw the fallback.
+    // Creates the fill's pipelines. Later submissions use a replacement at once, and those naming an unregistered
+    // shader draw the fallback. Pipelines that an unretired frame still uses stay alive until retire covers it, so
+    // a host can replace or unregister a shader while frames are in flight without idling the device.
     std::vector<Diagnostic> register_procedural_fill(const VulkanProceduralFill&);
     std::vector<Diagnostic> unregister_procedural_fill(std::string_view shader);
     // Custom shapes follow the same registration, replacement and retirement rules in their own
@@ -146,7 +147,8 @@ public:
     void retire(std::uint64_t completed_frame) override;
     // Last successful submission; rejection leaves these counters unchanged.
     VulkanSubmissionStats submission_stats() const;
-    std::size_t pending_uploads() const; // Retained until host completion/retire.
+    std::size_t pending_uploads() const;  // Retained until host completion/retire.
+    std::size_t retiring_shaders() const; // Replaced or unregistered shaders kept for unretired frames.
 
 private:
     struct Impl;

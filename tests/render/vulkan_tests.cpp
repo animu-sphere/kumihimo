@@ -2154,20 +2154,21 @@ void procedural_fixtures(Host& host) {
         wrong.procedural->shader = "bad id";
         check(has(gpu.submit({frame, {32, 32}, 1}, {{wrong}}), "invalid_identifier", "/commands/0/procedural/shader"),
               "Draw-list validation must reject malformed identities");
-        // Retirement: an in-flight fill cannot be replaced or unregistered.
+        // Retirement: an in-flight fill is replaced at once and its pipelines stay until the frame retires.
         wrong.procedural = kumihimo::ProceduralFill{"test.solid", {blue}};
         const kumihimo::UiDrawList adjacent{{wrong, wrong, wrong}};
         check(gpu.submit({frame, {32, 32}, 1}, adjacent).empty(), "Procedural submission rejected");
         check(gpu.submission_stats().draw_calls == (batched ? 1u : 3u),
               "Adjacent fills with one shader must batch like solid fills");
         host.finish("procedural-retire.ppm");
-        check(has(gpu.register_procedural_fill({"test.solid", solid, solid_kinds}), "resource_in_use", "/shader") &&
-                  has(gpu.unregister_procedural_fill("test.solid"), "resource_in_use", "/shader"),
-              "In-flight fills must not be replaced or unregistered");
+        check(gpu.register_procedural_fill({"test.solid", solid, solid_kinds}).empty() && gpu.retiring_shaders() == 1 &&
+                  gpu.procedural_fill_parameters("test.solid"),
+              "An in-flight fill must be replaced, keeping its pipelines for the frame");
+        check(gpu.unregister_procedural_fill("test.solid").empty() && gpu.retiring_shaders() == 1 &&
+                  !gpu.procedural_fill_parameters("test.solid"),
+              "An unused replacement must be destroyed when unregistered");
         gpu.retire(frame++);
-        check(gpu.register_procedural_fill({"test.solid", solid, solid_kinds}).empty() &&
-                  gpu.unregister_procedural_fill("test.solid").empty(),
-              "Retired fills may be replaced and unregistered");
+        check(gpu.retiring_shaders() == 0, "Retiring the frame must release its replaced pipelines");
         host.begin(gpu);
         check(gpu.submit({frame, {32, 32}, 1}, {{wrong}}).empty() && gpu.submission_stats().procedural_fallbacks == 1,
               "Unregistered fills fall back after removal");
@@ -3206,18 +3207,19 @@ void custom_shape_fixtures(Host& host) {
         wrong.custom_shape->shader = "bad id";
         check(has(gpu.submit({frame, {32, 32}, 1}, {{wrong}}), "invalid_identifier", "/commands/0/custom_shape/shader"),
               "Draw-list validation must reject malformed identities");
-        // Retirement: an in-flight shape cannot be replaced or unregistered.
+        // Retirement: an in-flight shape is replaced at once and its pipelines stay until the frame retires.
         wrong.custom_shape->shader = "test.rounded";
         const kumihimo::UiDrawList adjacent{{wrong, wrong, wrong}};
         check(gpu.submit({frame, {32, 32}, 1}, adjacent).empty(), "Custom shape submission rejected");
         check(gpu.submission_stats().draw_calls == (batched ? 1u : 3u),
               "Adjacent custom shapes with one shader must batch like solid fills");
         host.finish("shape-retire.ppm");
-        check(has(gpu.register_custom_shape({"test.rounded", rounded, rounded_kinds}), "resource_in_use", "/shader") &&
-                  has(gpu.unregister_custom_shape("test.rounded"), "resource_in_use", "/shader"),
-              "In-flight shapes must not be replaced or unregistered");
+        check(gpu.unregister_custom_shape("test.rounded").empty() && gpu.retiring_shaders() == 1 &&
+                  !gpu.custom_shape_parameters("test.rounded"),
+              "An in-flight shape must be unregistered, keeping its pipelines for the frame");
         gpu.retire(frame++);
-        check(gpu.register_custom_shape({"test.rounded", rounded, rounded_kinds}).empty() &&
+        check(gpu.retiring_shaders() == 0 &&
+                  gpu.register_custom_shape({"test.rounded", rounded, rounded_kinds}).empty() &&
                   gpu.unregister_custom_shape("test.rounded").empty(),
               "Retired shapes may be replaced and unregistered");
         host.begin(gpu);
@@ -3495,20 +3497,18 @@ void shaped_fill_fixtures(Host& host) {
         check(
             has(gpu.submit({frame, {32, 32}, 1}, {{unbound}}), "invalid_handle", "/commands/0/procedural/parameters/0"),
             "A shaped fill's textures must be bound");
-        // Adjacent requests of one pair batch; an in-flight pair cannot be replaced or unregistered.
+        // Adjacent requests of one pair batch; an in-flight pair is replaced at once and kept until it retires.
         wrong.procedural->parameters = {blue};
         check(gpu.submit({frame, {32, 32}, 1}, {{wrong, wrong, wrong}}).empty(), "Shaped fill batch rejected");
         check(gpu.submission_stats().draw_calls == (batched ? 1u : 3u),
               "Adjacent shaped fills of one pair must batch like other fills");
         host.finish("shaped-fill-retire.ppm");
         const auto again = pair_of("test.ellipse", "test.solid", solid_pair, ellipse_kinds, solid_kinds);
-        check(has(gpu.register_shaped_fill(again), "resource_in_use", "/shape") &&
-                  has(gpu.unregister_shaped_fill("test.ellipse", "test.solid"), "resource_in_use", "/shape"),
-              "In-flight shaped fills must not be replaced or unregistered");
+        check(gpu.register_shaped_fill(again).empty() && gpu.retiring_shaders() == 1,
+              "An in-flight shaped fill must be replaced, keeping its pipelines for the frame");
         gpu.retire(frame++);
-        check(gpu.register_shaped_fill(again).empty() &&
-                  gpu.unregister_shaped_fill("test.ellipse", "test.solid").empty(),
-              "Retired shaped fills may be replaced and unregistered");
+        check(gpu.retiring_shaders() == 0 && gpu.unregister_shaped_fill("test.ellipse", "test.solid").empty(),
+              "Retired shaped fills may be unregistered");
         host.begin(gpu);
         check(gpu.submit({frame, {32, 32}, 1}, {{wrong}}).empty() && gpu.submission_stats().shaped_fills == 0 &&
                   gpu.submission_stats().procedural_fills == 1 && gpu.submission_stats().custom_shape_fallbacks == 1,

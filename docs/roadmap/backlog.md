@@ -299,7 +299,7 @@ Starting from [offscreen layers](../architecture/rendering.md#implemented-offscr
 - Compute integration: host-scheduled, bounded GPU tasks producing resources consumed by drawing, without moving UI state evaluation into shaders.
 - GPU particle effects: a concrete consumer of bounded compute and rendering, not a general simulation engine.
 - Temporal effects: explicitly managed history resources, reset behavior, frame scheduling and replay semantics.
-- Extend [shader hot reload](../architecture/rendering.md#implemented-shader-hot-reload) beyond the Win32 menu host: reusable host integration, asynchronous compilation where supported and completion-safe replacement without idling the device.
+- Extend [shader hot reload](../architecture/rendering.md#implemented-shader-hot-reload) beyond the Win32 menu host: reusable host integration and asynchronous compilation where supported.
 
 ### Consumer and verification follow-ups
 

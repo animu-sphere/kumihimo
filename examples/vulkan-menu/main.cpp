@@ -1330,8 +1330,8 @@ struct App {
     // One reload transaction. The candidate's manifests must load and supply every shader request the menu makes, the
     // runtime must accept the menu restyled for them, and the renderer must accept the artifact; otherwise the menu
     // keeps its current shader and styles. The runtime takes the new sheet first, and takes the previous one back if
-    // the renderer then refuses the artifact; no frame is presented in between. The renderer replaces a shader only
-    // when no unretired frame uses it, so every frame in flight completes first.
+    // the renderer then refuses the artifact; no frame is presented in between. The renderer keeps the replaced
+    // pipelines for the frames in flight until they retire, so the device keeps running.
     void reload(HostShader& shader) {
         auto bytes = read_shader(shader);
         if (!bytes) {
@@ -1372,8 +1372,6 @@ struct App {
                 fail("The menu could not take its previous styles back");
             }
         };
-        require(vkDeviceWaitIdle(device), "wait for device idle before shader reload");
-        renderer->retire(last_frame);
         std::vector<kumihimo::Diagnostic> errors;
         try {
             errors = register_shader(shader, *bytes);
