@@ -273,6 +273,10 @@ struct Runtime::View {
     // replacements, and the color each picker presents.
     std::map<std::string, ColorPickerDispatcher, std::less<>> pickers;
     std::map<std::string, HsvColor, std::less<>> colors;
+    // SearchableComboBox list routing by field author ID, which keeps each list's open state across replacements,
+    // and the command that makes each list's option active.
+    std::map<std::string, SearchableComboBoxDispatcher, std::less<>> searches;
+    std::map<std::string, std::string, std::less<>> actives;
     // The row dragging of each ListView and TreeView that reorders, by author ID.
     std::map<std::string, CollectionReorder, std::less<>> reorders;
     // The tab dragging of each DockSpace that rearranges, by author ID.
@@ -669,6 +673,25 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
         auto refreshed = picker.refresh(view->hit());
         if (!refreshed) return reject(refreshed);
         view->pickers.emplace(id, std::move(picker));
+        if (!refreshed.value->focus) continue;
+        focus = view->focus.focus(view->hit(), *refreshed.value->focus);
+        if (!focus) return reject(focus);
+        reveal = true;
+    }
+    // A SearchableComboBox list keeps focus in its field: refreshing it moves focus only when the field closes it.
+    view->actives = std::move(authored.value->searchable_comboboxes);
+    for (const auto& [id, command] : view->actives) {
+        if (!view->commands.lookup(command))
+            return fail<R>(error("runtime_searchable_combobox", "Register the command '" + command +
+                                                                    "' that SearchableComboBox '" + id +
+                                                                    "' requests to make an option active."));
+        auto search = SearchableComboBoxDispatcher(id);
+        if (accepted_)
+            if (const auto kept = accepted_->searches.find(id); kept != accepted_->searches.end())
+                search = kept->second;
+        auto refreshed = search.refresh(view->hit());
+        if (!refreshed) return reject(refreshed);
+        view->searches.emplace(id, std::move(search));
         if (!refreshed.value->focus) continue;
         focus = view->focus.focus(view->hit(), *refreshed.value->focus);
         if (!focus) return reject(focus);
@@ -1094,6 +1117,8 @@ Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource sour
     if (popped.done) return std::move(*popped.done);
     pick(event, source, popped);
     if (popped.done) return std::move(*popped.done);
+    search(event, source, popped);
+    if (popped.done) return std::move(*popped.done);
     route_drag(node_drags_, event, source, popped);
     if (popped.done) return std::move(*popped.done);
     scrub(event, source, popped);
@@ -1288,6 +1313,89 @@ void Runtime::pick(const InputEvent& event, CommandSource source, Popped& popped
             return;
         }
         update = std::move(*requested.value);
+    }
+    if (consumed) {
+        update.consumed = true;
+        popped.done = Result<RuntimeUpdate>{std::move(update), {}};
+        return;
+    }
+    popped.update = std::move(update);
+}
+
+// Every SearchableComboBox list sees the input after the ColorPicker panels. Focus stays in the field, so a focus it
+// requests only returns there; an option it makes active runs the field's active command with Change::active(), the
+// active option it chooses runs that option's command, and opening or closing requests the field's expand or
+// collapse action, whose toggle command flips the open state: the runtime owns no query, active or open state.
+void Runtime::search(const InputEvent& event, CommandSource source, Popped& popped) {
+    std::vector<std::pair<std::string, SearchableComboBoxDispatchResult>> results;
+    for (auto& [id, search] : accepted_->searches) {
+        auto result = search.dispatch(accepted_->hit(), event, accepted_->focused);
+        if (!result) {
+            popped.done = fail<RuntimeUpdate>(result);
+            return;
+        }
+        results.emplace_back(id, std::move(*result.value));
+    }
+    bool consumed = false;
+    auto update = std::move(popped.update);
+    const bool reveal = !pointer_input(event);
+    const auto failed = [&](Result<RuntimeUpdate> result) {
+        if (result) {
+            update = std::move(*result.value);
+            return false;
+        }
+        popped.done = std::move(result);
+        return true;
+    };
+    // The results name nodes of the presentation they were dispatched against; once a command replaces it, only the
+    // field's commands, found again by its ID, still run.
+    const auto presented = accepted_->commands.generation();
+    for (auto& [id, result] : results) {
+        consumed = consumed || result.consumed;
+        if (result.focus && accepted_->commands.generation() == presented) {
+            auto focus = accepted_->focus;
+            auto moved = focus.focus(accepted_->hit(), *result.focus);
+            if (!moved) {
+                popped.done = fail<RuntimeUpdate>(moved);
+                return;
+            }
+            auto shown =
+                show(*accepted_, std::move(focus), moved.value->focused, accepted_->pointer, accepted_->pointers);
+            if (!shown) {
+                popped.done = fail<RuntimeUpdate>(shown);
+                return;
+            }
+            update.replaced = update.replaced || *shown.value;
+        }
+        const auto field = accepted_->tree->find(id);
+        if (!field || !accepted_->enabled(*field)) continue;
+        if (result.active) {
+            Change change;
+            change.active_ = *result.active;
+            change.control_ = id;
+            auto invocation = accepted_->commands.resolve(
+                {accepted_->commands.generation(), accepted_->actives.at(id), {}, source, ++sequence_});
+            if (failed(execute(std::move(invocation), std::move(update), std::move(change), reveal))) return;
+        }
+        if (result.action && accepted_->commands.generation() == presented) {
+            const auto current = accepted_->semantic();
+            auto invocation = accepted_->commands.resolve_action(
+                current, *result.action, accepted_->commands.generation(), {}, source, ++sequence_);
+            if (failed(execute(std::move(invocation), std::move(update), {}, reveal))) return;
+        }
+        if (!result.open && !result.dismiss) continue;
+        // A command above may have replaced the tree, so the field is found again by its ID.
+        const auto current = accepted_->semantic();
+        const auto trigger = accepted_->tree->find(id);
+        if (!trigger || !accepted_->enabled(*trigger)) continue;
+        auto action = request_semantic_action(current, *trigger, result.open ? "expand" : "collapse");
+        if (!action) {
+            popped.done = fail<RuntimeUpdate>(action);
+            return;
+        }
+        auto invocation = accepted_->commands.resolve_action(current, *action.value, accepted_->commands.generation(),
+                                                             {}, source, ++sequence_);
+        if (failed(execute(std::move(invocation), std::move(update), {}, reveal))) return;
     }
     if (consumed) {
         update.consumed = true;

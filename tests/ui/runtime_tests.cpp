@@ -2339,6 +2339,142 @@ void color_picker_routing() {
     (void)send(PointerUp{{3}, center(app, "other")}, CommandSource::pointer);
 }
 
+// A SearchableComboBox's list opens and closes through its field's toggle command, keeps focus in the field, moves its
+// active option through the active command with Change::active() and chooses through the option's command.
+void searchable_combobox_routing() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 320}, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const std::vector<ComboBoxOption> all{
+        {"brick", "Brick", "mat.brick"}, {"glass", "Glass", "mat.glass"}, {"wood", "Wood", "mat.wood"}};
+    const auto query = app.state("query", take(make_text_edit_state(1, "")));
+    const auto chosen = app.state("chosen", std::string("brick"));
+    const auto open = app.state("open", false);
+    const auto active = app.state("active", std::string());
+    const auto shown = [&] { return search_options(all, query.read().text); };
+    // The host makes the preferred option active while it is shown, else the first one.
+    const auto activate = [&](Change& change, std::string preferred) {
+        change.set(active, active_option(shown(), preferred).value_or(""));
+    };
+    (void)app.command(Command("mat.search", "Search").run([&](Change& change) {
+        if (const auto* edited = change.edited()) {
+            change.set(query, *edited);
+            change.set(open, true);
+            change.set(active, active_option(search_options(all, edited->text)).value_or(""));
+        }
+    }));
+    (void)app.command(Command("mat.toggle", "Toggle").run([&](Change& change) {
+        change.set(open, !open.read());
+        activate(change, chosen.read());
+    }));
+    (void)app.command(Command("mat.active", "Highlight").run([&](Change& change) {
+        if (change.active()) change.set(active, *change.active());
+    }));
+    for (const auto& option : all)
+        (void)app.command(Command(option.action, option.label).run([&, key = option.key](Change& change) {
+            change.set(chosen, key);
+            change.set(open, false);
+        }));
+    (void)app.command(Command("app.other", "Other").action("other"));
+    take(app.mount([&] {
+        const auto highlighted = open.read() && !active.read().empty() ? std::optional(active.read()) : std::nullopt;
+        auto parts = SearchableComboBox("Material", query.read(), chosen.read(), shown(),
+                                        {"mat.search", "mat.toggle", "mat.active"},
+                                        {.node = {.id = "mat"}, .open = open.read(), .active = highlighted});
+        // The button comes first, so the list below the field leaves it uncovered.
+        return Column({Button("Other", "other").id("other"), std::move(parts.field), std::move(parts.list)})
+            .id("form")
+            .gap(8);
+    }));
+    const auto send = [&](auto data, CommandSource source = CommandSource::keyboard) {
+        return take(app.dispatch({at(), data}, source));
+    };
+    const auto command = [](const RuntimeUpdate& update, std::size_t index = 0) {
+        return update.executions.size() > index ? update.executions[index].invocation.command : std::string();
+    };
+
+    // Down on the focused field opens the list through the expand action; focus stays in the field.
+    (void)send(FocusNext{});
+    (void)send(FocusNext{});
+    const auto opened = send(KeyDown{Key::down});
+    check(opened.consumed && command(opened) == "mat.toggle" && open.read() && active.read() == "brick" &&
+              app.focused() == "mat",
+          "Down must open the list through the toggle command and keep focus in the field");
+    // Up and Down request the active command with the option to make active, without wrapping.
+    const auto down = send(KeyDown{Key::down});
+    check(down.consumed && command(down) == "mat.active" && active.read() == "glass" && chosen.read() == "brick" &&
+              app.focused() == "mat",
+          "Down must request the next option through the active command");
+    (void)send(KeyDown{Key::down});
+    check(send(KeyDown{Key::down}).executions.empty() && active.read() == "wood", "Down must stop at the last option");
+    // Enter chooses the active option through its own command.
+    const auto chose = send(KeyDown{Key::enter});
+    check(chose.consumed && command(chose) == "mat.wood" && chosen.read() == "wood" && !open.read() &&
+              app.focused() == "mat",
+          "Enter must run the active option's command");
+    // Typing stays text editing; the host opens the list at its first match.
+    const auto typed = send(kumihimo::TextInput{"gl"});
+    check(command(typed) == "mat.search" && open.read() && active.read() == "glass" && query.read().text == "gl",
+          "Typing must edit the query through its command");
+    // Escape closes the list through the collapse action and goes no further.
+    const auto escaped = send(KeyDown{Key::escape});
+    check(escaped.consumed && command(escaped) == "mat.toggle" && !open.read() && app.focused() == "mat",
+          "Escape must close the list through the toggle command");
+    // Hover makes an option active; a click chooses it.
+    (void)take(app.update([&](Change& change) {
+        auto cleared = query.read();
+        cleared.text.clear();
+        cleared.anchor = cleared.caret = 0;
+        ++cleared.revision;
+        change.set(query, std::move(cleared));
+        change.set(open, true);
+        change.set(active, std::string("wood"));
+    }));
+    const auto glass = center(app, "mat-option-glass");
+    const auto hovered = send(PointerMove{{1}, glass}, CommandSource::pointer);
+    check(command(hovered) == "mat.active" && hovered.executions.front().invocation.source == CommandSource::pointer &&
+              active.read() == "glass",
+          "Hover must request the hovered option through the active command");
+    (void)send(PointerDown{{1}, glass}, CommandSource::pointer);
+    const auto clicked = send(PointerUp{{1}, glass}, CommandSource::pointer);
+    check(command(clicked) == "mat.glass" && chosen.read() == "glass" && !open.read(),
+          "A click on an option must choose it");
+    // A press on the arrow opens the list; a press outside closes it without reaching what it presses.
+    const auto arrow = center(app, "mat-arrow");
+    check(command(send(PointerDown{{2}, arrow}, CommandSource::pointer)) == "mat.toggle" && open.read() &&
+              app.focused() == "mat",
+          "A press on the arrow must open the list");
+    (void)send(PointerUp{{2}, arrow}, CommandSource::pointer);
+    const auto outside = send(PointerDown{{3}, center(app, "other")}, CommandSource::pointer);
+    check(outside.consumed && command(outside) == "mat.toggle" && outside.executions.size() == 1 && !open.read() &&
+              !app.pressed({3}),
+          "A press outside must close the list without pressing through");
+    (void)send(PointerUp{{3}, center(app, "other")}, CommandSource::pointer);
+    // Shift+Tab closes the list and moves on from the field.
+    (void)send(KeyDown{Key::down, {.alt = true}});
+    check(open.read(), "Alt+Down must open the list");
+    const auto left = send(FocusPrevious{});
+    check(command(left) == "mat.toggle" && !open.read() && app.focused() == "other",
+          "FocusPrevious must close the list and move focus on from the field");
+
+    // A presentation whose active command is not registered is rejected.
+    PlaceholderTextShaper other_text;
+    Runtime bare({.viewport = {320, 320}, .text = &other_text});
+    const auto bare_query = bare.state("query", take(make_text_edit_state(1, "")));
+    (void)bare.command(Command("mat.search", "Search"));
+    (void)bare.command(Command("mat.toggle", "Toggle"));
+    for (const auto& option : all) (void)bare.command(Command(option.action, option.label));
+    auto parts = SearchableComboBox("Material", bare_query.read(), std::nullopt, all,
+                                    {"mat.search", "mat.toggle", "mat.missing"}, {.node = {.id = "mat"}});
+    const auto mounted = bare.mount(Column({std::move(parts.field), std::move(parts.list)}).id("form"));
+    check(!mounted && std::any_of(mounted.diagnostics.begin(), mounted.diagnostics.end(),
+                                  [](const Diagnostic& diagnostic) {
+                                      return diagnostic.code == "runtime_searchable_combobox";
+                                  }),
+          "An unregistered active command must reject the presentation");
+}
+
 // Typed drags of a DragDropRoute stage the drag on its state, whose checks can clear a target, and a release over the
 // target the state holds requests the route's command once with the arguments the route makes.
 void typed_drag_drop() {
@@ -2882,6 +3018,7 @@ int main() {
         combobox_popups();
         combobox_binding();
         color_picker_routing();
+        searchable_combobox_routing();
         number_scrub();
         typed_drag_drop();
         row_reorder();
@@ -2891,7 +3028,7 @@ int main() {
         host_integration();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, clipboard, caret placement, capture, focus, "
-               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, ColorPicker, number scrub, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording and host integration "
+               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, ColorPicker, SearchableComboBox, number scrub, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording and host integration "
                "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

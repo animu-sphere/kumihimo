@@ -922,6 +922,7 @@ const std::map<std::string, CommandText, std::less<>> command_texts{
     {"palette.search", {"Search commands", "View", "Edit the command palette's query."}},
     {"material.search", {"Search materials", "Material", "Edit the Material field's query."}},
     {"material.toggle", {"Open or close materials", "Material", "Show or hide the Material list."}},
+    {"material.active", {"Highlight material", "Material", "Make another material the Material list's active one."}},
     {"item.texture", {"Edit texture path", "Texture", "Edit the shown item's texture path."}},
     {"item.texture.browse", {"Choose texture file", "Texture", "Open a file chooser for the shown item's texture."}},
     {"check.start",
@@ -2132,10 +2133,11 @@ std::vector<Diagnostic> problems(const Result<ui::RuntimeUpdate>& result) {
 }
 // The Inspector application on the runtime facade. The runtime composes Form from the presented state, runs the
 // Inspector's commands and routes the input it handles: focus and pointer routing, text editing with the clipboard
-// and IME, the Purpose ComboBox, the Display ColorPicker and color drag, the amount Slider, numeric scrubbing, the dock splitters and
-// panel tab drags, the Hierarchy row drags, wheel scrolling and caret placement. Input it does not route yet goes to the Inspector's own
-// dispatchers first, which observe the accepted presentation and answer through runtime updates, commands and focus
-// requests: the command palette Modal, the menu bar and item menus and the Material SearchableComboBox.
+// and IME, the Purpose ComboBox, the Display ColorPicker and color drag, the Material SearchableComboBox, the amount
+// Slider, numeric scrubbing, the dock splitters and panel tab drags, the Hierarchy row drags, wheel scrolling and caret
+// placement. Input it does not route yet goes to the Inspector's own dispatchers first, which observe the accepted
+// presentation and answer through runtime updates, commands and focus requests: the command palette Modal and the
+// menu bar and item menus.
 class App final {
 public:
     // The accepted state, which host work changes before it presents it with refresh(); every command starts its
@@ -2342,6 +2344,7 @@ private:
         }
         if (command == "dock.resize" && !change.size()) return;
         if ((command == "color.area" || command == "color.hue") && !change.color()) return;
+        if (command == "material.active" && !change.active()) return;
         State candidate = state;
         const auto& arguments = change.arguments();
         if (command.starts_with("select.")) {
@@ -2544,6 +2547,9 @@ private:
             const bool opening = candidate.menu != OpenMenu::material;
             candidate.menu = opening ? OpenMenu::material : OpenMenu::none;
             candidate.material_active = candidate.item().material;
+        } else if (command == "material.active") {
+            // Up/Down and hover move the highlighted material; the list stays open.
+            candidate.material_active = *change.active();
         } else if (command.starts_with("material.")) {
             // An accepted choice closes the list and shows the chosen material in the field.
             candidate.item().material = command.substr(9);
@@ -3094,18 +3100,6 @@ public:
         // The runtime's open Purpose list takes a press anywhere before the host's controls; its keys follow the
         // ordinary routing below.
         if (state.menu == OpenMenu::purpose && !key_input(event)) return forward(event, source);
-        const auto searched = take(material.dispatch(view.hit(), event, view.focused));
-        if (searched.focus) focus_node(*searched.focus);
-        if (searched.dismiss) close_menu();
-        if (searched.open)
-            checked(operate(take(request_semantic_action(view.semantic(), *view.tree->find("material"), "expand")),
-                            source));
-        if (searched.active) {
-            state.material_active = searched.active;
-            refresh();
-        }
-        if (searched.action) checked(operate(*searched.action, source));
-        if (searched.consumed) return;
         // The runtime routes the Display color drag and scrubs numeric fields. While either holds the pointer, Escape
         // and Cancel go to it first, cancelling the drag or restoring the value the scrub started at, and other keys
         // end it, a scrub with its last value, before they are routed.
@@ -3158,7 +3152,9 @@ public:
         bool forwarded = false; // Whether the runtime already saw the key and took nothing.
         if (key && search_key(*key, focused, source)) return;
         if (key && history_key(*key, source)) return;
-        if (const auto field = focused_text(focused)) {
+        // Text fields take no Tab: it moves focus as logical input below, which also closes an open Material list.
+        const bool tab = key && key->key == Key::tab;
+        if (const auto field = tab ? std::nullopt : focused_text(focused)) {
             if (*field == TextField::name && state.editing_table_name && key && key->key == Key::enter &&
                 key->modifiers == Modifiers{}) {
                 if (!key->repeat) checked(outcome_of(call([&] { return runtime.invoke("table.done", {}, source); })));
@@ -3524,7 +3520,6 @@ private:
     MenuDispatcher menu{"actions-menu"}, context_menu{"item-menu"};
     MenuBarDispatcher menu_bar{"menubar"};
     ModalDispatcher palette_modal{"palette"};
-    SearchableComboBoxDispatcher material{"material"};
     // Host requests a command reads while it runs, set only around the runtime call that runs it.
     std::optional<TextEditRequest> edit;
     std::optional<std::pair<std::size_t, NumberRequest>> number_request;
@@ -3604,9 +3599,7 @@ private:
         // Opening a menu bar menu focuses its first command; closing returns focus to where it was.
         const auto bar = take(menu_bar.refresh(view.hit()));
         aim(bar.focus);
-        const auto searched = take(material.refresh(view.hit()));
-        aim(searched.focus);
-        dismissed = dismissed || bar.dismiss || searched.dismiss;
+        dismissed = dismissed || bar.dismiss;
         if (layer.reset_pointer || dismissed) cancel_pointers();
         if (dismissed) {
             state.menu = OpenMenu::none;
@@ -5770,9 +5763,9 @@ void material_smoke() {
     press("material-arrow");
     executions = app.executions;
     press("hierarchy-item-sphere");
-    require(app.state.menu == OpenMenu::none && app.state.item().material == "glass" && app.executions == executions &&
-                app.state.selected == "cube",
-            "An outside press must close the list without clicking through");
+    require(app.state.menu == OpenMenu::none && app.state.item().material == "glass" &&
+                app.executions == executions + 1 && app.state.selected == "cube",
+            "An outside press must close the list through its toggle command without clicking through");
     const auto label = [&](std::string_view key) {
         return app.view.styles[app.view.tree->find("material-label-" + std::string(key))->index].color;
     };

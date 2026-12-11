@@ -67,6 +67,7 @@ struct ElementData {
     std::optional<ScrollbarControl> scrollbar;
     bool split = false;
     bool combobox = false;                    // A ComboBox trigger, recorded under its author ID.
+    std::string searchable;                   // A SearchableComboBox field's active command, under its author ID.
     std::optional<HsvColor> color_picker;     // A ColorPicker trigger's presented color, under its author ID.
     std::optional<CollectionReorder> reorder; // A ListView's or TreeView's row dragging, under its author ID.
     std::optional<DockControl> dock;          // A DockSpace's tab dragging, under its author ID.
@@ -358,6 +359,7 @@ struct Lowerer {
             if (data.scrollbar) result.scrollbars[*data.props.id] = *data.scrollbar;
             if (data.split) result.splits.insert(*data.props.id);
             if (data.combobox) result.comboboxes.insert(*data.props.id);
+            if (!data.searchable.empty()) result.searchable_comboboxes[*data.props.id] = data.searchable;
             if (data.color_picker) result.color_pickers[*data.props.id] = *data.color_picker;
             if (data.reorder) result.reorders.emplace(*data.props.id, *data.reorder);
             if (data.dock) result.docks.emplace(*data.props.id, *data.dock);
@@ -2897,6 +2899,7 @@ SearchableComboBoxParts SearchableComboBox(std::string label, Value<TextEditStat
     field->properties["expanded"] = props.open;
     field->events["expand"] = toggle;
     field->events["collapse"] = toggle;
+    field->searchable = std::move(actions.active);
     auto title = part(prefix + "-label");
     title.style.display = Display::none;
     field->children.push_back(Text(label, std::move(title)));

@@ -127,6 +127,7 @@ std::vector<std::string> property_actions(const ReflectedProperty& property) {
             std::vector<std::string> actions;
             if (property.editor == PropertyEditor::searchable_combo) actions.push_back(base + ".search");
             if (property.editor != PropertyEditor::choice) actions.push_back(base + ".toggle");
+            if (property.editor == PropertyEditor::searchable_combo) actions.push_back(base + ".active");
             for (const auto& choice : property.choices) actions.push_back(base + "." + choice.key);
             return actions;
         }
@@ -177,13 +178,15 @@ Result<PropertySchema> PropertySchema::create(std::vector<PropertySection> secti
                 check.error("property_schema_choices", path + "/choices", "Declare at least one choice.");
             for (std::size_t c = 0; c < property.choices.size(); ++c) {
                 const auto& choice = property.choices[c];
-                // A combo's trigger already requests `command.toggle`, a searchable combo's also `command.search`.
+                // A combo's trigger already requests `command.toggle`, a searchable combo's also `command.search`
+                // and `command.active`.
                 const bool reserved = (property.editor != PropertyEditor::choice && choice.key == "toggle") ||
-                                      (property.editor == PropertyEditor::searchable_combo && choice.key == "search");
+                                      (property.editor == PropertyEditor::searchable_combo &&
+                                       (choice.key == "search" || choice.key == "active"));
                 if (choice.key.empty() || choice.label.empty() || reserved || !keys.insert(choice.key).second)
                     check.error("property_schema_choices", path + "/choices/" + std::to_string(c),
                                 "Give every choice a unique nonempty key and a label; a combo reserves `toggle` "
-                                "and a searchable combo also `search`.");
+                                "and a searchable combo also `search` and `active`.");
             }
         } else if (!property.choices.empty()) {
             check.error("property_schema_metadata", path + "/choices",
@@ -440,13 +443,13 @@ Result<PropertyFieldParts> PropertyFields(const PropertySchema& schema, const Pr
                 std::vector<ComboBoxOption> options;
                 for (const auto& choice : property.choices)
                     options.push_back({choice.key, choice.label, command + "." + choice.key});
-                auto combo =
-                    SearchableComboBox(name, query, chosen, search_options(std::move(options), query.text, chosen),
-                                       {.query = command + ".search", .toggle = command + ".toggle"},
-                                       {.node = std::move(node),
-                                        .list = std::move(popup),
-                                        .open = open,
-                                        .active = open ? props.active : std::nullopt});
+                auto combo = SearchableComboBox(
+                    name, query, chosen, search_options(std::move(options), query.text, chosen),
+                    {.query = command + ".search", .toggle = command + ".toggle", .active = command + ".active"},
+                    {.node = std::move(node),
+                     .list = std::move(popup),
+                     .open = open,
+                     .active = open ? props.active : std::nullopt});
                 control = std::move(combo.field);
                 parts.layers.push_back(std::move(combo.list));
                 break;

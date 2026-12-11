@@ -90,6 +90,9 @@ public:
     // The color a ColorPicker's area or hue strip requested by pointer or key, within the picker's ranges; absent for
     // other requests, such as Activate on the area. Set it on the picker's color to accept it.
     std::optional<HsvColor> color() const noexcept { return color_; }
+    // The option key a SearchableComboBox's Up/Down or hover requested to make active, one of its shown enabled
+    // options; absent for other requests. Set it as the field's active option to accept it.
+    const std::string* active() const noexcept { return active_ ? &*active_ : nullptr; }
     // The scrub a pointer drag over a NumberInput or VectorInput component requested; absent for other requests.
     // Parse the origin with the field's range and step from it, then set the value and its text to accept it;
     // failing the change, such as for an origin that is not a number, ends the scrub.
@@ -160,6 +163,7 @@ private:
     std::optional<float> size_;
     std::optional<Scrub> scrub_;
     std::optional<HsvColor> color_;
+    std::optional<std::string> active_;
     std::optional<Diagnostic> failure_;
     const detail::StateRuleMap* rules_ = nullptr; // The runtime's state rules while its work runs.
     std::vector<std::string> staged_;   // Paths of states with rules this change staged, in first-staged order.
@@ -410,6 +414,16 @@ public:
     // the area and strip and past either end closes the panel and is routed on from the trigger; Enter, Activate,
     // Escape, Cancel, Alt+Up and a press outside close it, and Alt+Down on the focused trigger opens it. A picker
     // whose trigger takes no input stays as the composition presents it.
+    // Each SearchableComboBox with an ID and an active command comes next, as SearchableComboBoxDispatcher routes
+    // it. Opening or closing its list requests the field's expand or collapse action, so the toggle command flips
+    // the open state; focus stays in the field. While the list is closed, Down or Alt+Down on the focused field and
+    // a press on its arrow open it. While it is open, Up and Down, Navigate up and down and hovering an enabled
+    // option request the active command with Change::active(), the option to make active, and Enter and Activate
+    // request the active option's command; Escape, Cancel, Alt+Up, a press on the arrow and a press outside the field
+    // and list close it and go no further, and Tab, Shift-Tab, FocusNext and FocusPrevious close it and are routed
+    // on. Typing, a press elsewhere on the field and the field's other keys stay ordinary text input. A field that
+    // takes no input stays as the composition presents it, and a presentation whose active command is not
+    // registered is rejected with runtime_searchable_combobox.
     // Typed drags of each DragDropRoute come next, in registration order, as DragDropDispatcher routes them. A
     // primary press on a source stays an ordinary press until it travels the threshold; the drag then starts, ending
     // the ordinary press, unless the route's command is disabled or a check on its state refuses it. The runtime
@@ -561,6 +575,8 @@ private:
     void scrub(const InputEvent&, CommandSource, Popped&);
     // Each ColorPicker's panel, which may request colors, focus its controls or open and close.
     void pick(const InputEvent&, CommandSource, Popped&);
+    // Each SearchableComboBox's list, which may request the active option, choose it or open and close.
+    void search(const InputEvent&, CommandSource, Popped&);
     // Typed drags, tab drags in the DockSpaces or row drags in the collections that the accepted presentation routes,
     // each a NodeDrag, TabDrag or RowDrag; a drag that ends without taking the input, as Tab ends it, leaves its update in `popped`
     // for ordinary routing to continue.

@@ -31,7 +31,8 @@ enum class PropertyEditor : std::uint8_t {
     combo,     // ComboBox over the chosen key; the trigger requests `command.toggle`, choices `command.<key>`.
     color,     // ColorPicker over an HsvColor; requests `command.toggle`, `command.area` and `command.hue`.
     // SearchableComboBox over the chosen key, showing search_options of its query; the field requests
-    // `command.search` for query edits and `command.toggle`, choices `command.<key>`.
+    // `command.search` for query edits, `command.toggle` and, through the runtime facade, `command.active`,
+    // choices `command.<key>`.
     searchable_combo,
     // FilePathInput over a single-line TextEditState configured by `file`; the path field requests
     // `command` for edits and the browse button `command.browse`. The host opens its chooser.
