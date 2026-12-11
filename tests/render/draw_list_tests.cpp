@@ -281,6 +281,28 @@ void shadows() {
     shadow.softness = 1;
     check(has(kumihimo::validate(kumihimo::UiDrawList{{shadow}}), "out_of_range", "/commands/0/offset"),
           "Outer shadows must not silently ignore inset-only offsets");
+    shadow = {{{4, 4}, {20, 10}}, {}, 4, 0};
+    shadow.blur = 6;
+    shadow.spread = -3;
+    check(kumihimo::validate(kumihimo::UiDrawList{{shadow}}).empty(), "Gaussian shadow with spread rejected");
+    shadow.softness = 2;
+    check(has(kumihimo::validate(kumihimo::UiDrawList{{shadow}}), "unsupported_combination", "/commands/0/blur"),
+          "Softness and blur must not combine");
+    shadow.softness = 0;
+    shadow.blur = -1;
+    shadow.spread = INFINITY;
+    errors = kumihimo::validate(kumihimo::UiDrawList{{shadow}});
+    check(errors.size() == 2 && has(errors, "out_of_range", "/commands/0/blur") &&
+              has(errors, "invalid_number", "/commands/0/spread"),
+          "Blur and spread must reject with exact locations");
+    shadow.blur = std::numeric_limits<float>::max();
+    shadow.spread = 0;
+    check(has(kumihimo::validate(kumihimo::UiDrawList{{shadow}}), "geometry_overflow", "/commands/0/rect"),
+          "The Gaussian reach must stay representable");
+    shadow.inset = true;
+    shadow.offset = {1, 1};
+    shadow.spread = std::numeric_limits<float>::max();
+    check(kumihimo::validate(kumihimo::UiDrawList{{shadow}}).empty(), "Inset blur and spread must not expand bounds");
 }
 
 void strokes() {

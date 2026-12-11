@@ -927,9 +927,25 @@ void shadow_styles_round_trip() {
         auto rejected = kumihimo::load_replay(changed(json, "\"softness\":7", "\"softness\":-1"));
         check(!rejected && has(rejected.diagnostics, "out_of_range", "/steps/0/styles/0/box_shadow/softness"),
               "Invalid encoded shadows must reject before playback with located diagnostics");
-        rejected = kumihimo::load_replay(changed(json, "\"softness\":7", "\"blur\":7"));
-        check(!rejected && has(rejected.diagnostics, "unknown_field", "/steps/0/styles/0/box_shadow/blur"),
+        check(json.find("\"blur\"") == std::string::npos && json.find("\"spread\"") == std::string::npos,
+              "Distance shadows must retain their pre-blur canonical encoding");
+        rejected = kumihimo::load_replay(changed(json, "\"softness\":7", "\"softness\":7,\"radius\":7"));
+        check(!rejected && has(rejected.diagnostics, "unknown_field", "/steps/0/styles/0/box_shadow/radius"),
               "Shadow encoding must not silently accept unknown effect parameters");
+        auto blurred = source;
+        for (auto* styles : {&blurred.styles, &std::get<kumihimo::ReplayReload>(blurred.steps[0]).styles})
+            (*styles)[0].box_shadow =
+                kumihimo::BoxShadow{.offset = {-2, 4}, .color = {.2f, .3f, .4f, .5f}, .blur = 6, .spread = -1.5f};
+        const auto blurred_json = save(blurred);
+        check(load(blurred_json) == blurred && save(load(blurred_json)) == blurred_json &&
+                  kumihimo::compare_replay(play(blurred), play(load(blurred_json))).empty(),
+              "Gaussian shadows with spread must round-trip and reproduce paint in Replay v1/v2");
+        rejected = kumihimo::load_replay(changed(blurred_json, "\"blur\":6", "\"blur\":-6"));
+        check(!rejected && has(rejected.diagnostics, "out_of_range", "/steps/0/styles/0/box_shadow/blur"),
+              "Encoded blur must reject negative deviations");
+        rejected = kumihimo::load_replay(changed(blurred_json, "\"softness\":0", "\"softness\":2"));
+        check(!rejected && has(rejected.diagnostics, "unsupported_combination", "/steps/0/styles/0/box_shadow/blur"),
+              "Encoded shadows must reject softness combined with blur");
         auto inset = source;
         inset.styles[0].box_shadow->inset = true;
         auto& reload = std::get<kumihimo::ReplayReload>(inset.steps[0]);

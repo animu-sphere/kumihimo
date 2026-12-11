@@ -84,6 +84,32 @@ float pathCoverage(VertexOutput input) {
                                       : int4(w0 != 0) + int4(w1 != 0) + int4(w2 != 0) + int4(w3 != 0);
     return float(inside.x + inside.y + inside.z + inside.w) / 16;
 }
+// Abramowitz and Stegun 7.1.26, the polynomial the CPU reference uses.
+float erfApprox(float x) {
+    float a = abs(x), t = 1 / (1 + .3275911 * a);
+    float poly = t * (.254829592 + t * (-.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+    float result = 1 - poly * exp(-a * a);
+    return x < 0 ? -result : result;
+}
+// The rounded box [0, size) convolved with a Gaussian of standard deviation sigma at p: exact along x through erf,
+// the midpoint rule over 16 rows within three deviations along y, renormalized by the retained mass erf(3 / sqrt 2),
+// as on the CPU.
+float gaussianCoverage(float2 p, float2 size, float radius, float sigma) {
+    float r = min(radius, min(size.x, size.y) * 0.5);
+    float low = max(0, p.y - 3 * sigma), high = min(size.y, p.y + 3 * sigma);
+    if (!(low < high)) return 0;
+    float step = (high - low) / 16, scale = 1 / (sigma * 1.41421356);
+    float sum = 0;
+    for (int k = 0; k < 16; ++k) {
+        float row = low + (k + .5) * step;
+        float corner = row < r ? r - row : (row > size.y - r ? row - (size.y - r) : 0);
+        float inset = r - sqrt(max(0, r * r - corner * corner));
+        float span = .5 * (erfApprox((p.x - inset) * scale) - erfApprox((p.x - (size.x - inset)) * scale));
+        float d = (p.y - row) / sigma;
+        sum += exp(-.5 * d * d) * span;
+    }
+    return saturate(sum * step / (sigma * 2.50662827 * .99730020));
+}
 [shader("fragment")]
 float4 fragmentMain(VertexOutput input) : SV_Target {
     if (input.params.y == 15) {
@@ -105,12 +131,31 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
         bool inset = input.params.y == 10;
         if (inset && !roundedContains(input.local, input.rect.zw, input.params.x)) discard;
         float2 local = input.local - input.source.zw;
+        // widths: Gaussian standard deviation, spread. Spread grows the caster or shrinks the cutout.
+        float2 size = input.rect.zw;
+        float r = min(input.params.x, min(size.x, size.y) * 0.5);
+        if (input.widths.y != 0) {
+            float s = inset ? -input.widths.y : input.widths.y;
+            local += s;
+            size += 2 * s;
+            r = max(0, r + s);
+            if (any(size <= 0)) {
+                if (!inset) discard;
+                return input.color;
+            }
+        }
+        if (input.widths.x > 0) {
+            float covered = gaussianCoverage(local, size, r, input.widths.x);
+            float coverage = inset ? 1 - covered : covered;
+            if (coverage <= 0) discard;
+            return float4(input.color.rgb, input.color.a * coverage);
+        }
         if (input.source.x == 0) {
-            if (roundedContains(local, input.rect.zw, input.params.x) == inset) discard;
+            if (roundedContains(local, size, r) == inset) discard;
             return input.color;
         }
-        float r = min(input.params.x, min(input.rect.z, input.rect.w) * 0.5);
-        float2 q = abs(local - input.rect.zw * 0.5) - (input.rect.zw * 0.5 - r);
+        r = min(r, min(size.x, size.y) * 0.5);
+        float2 q = abs(local - size * 0.5) - (size * 0.5 - r);
         float2 positive = max(q, 0);
         float m = max(positive.x, positive.y);
         float distance = (m > 0 ? m * length(positive / m) : 0) + min(max(q.x, q.y), 0) - r;

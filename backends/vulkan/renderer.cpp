@@ -1588,16 +1588,26 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                         }
                     }
                     if constexpr (std::is_same_v<T, DrawShadow>) {
-                        rect = *detail::shadow_bounds(rect, command.softness, command.inset);
+                        rect =
+                            *detail::shadow_bounds(rect, command.softness, command.inset, command.blur, command.spread);
+                        // The shader divides by the Gaussian's deviation; keep it and its reciprocal normal binary32.
+                        const double sigma = double(command.blur) * .5;
+                        if (sigma > 0 && (sigma < std::numeric_limits<float>::min() || !representable(1 / sigma) ||
+                                          1 / sigma < std::numeric_limits<float>::min())) {
+                            errors.push_back(
+                                error("geometry_overflow", path + "/blur", "Shadow blur exceeds shader precision."));
+                            return;
+                        }
                         const double softness = command.softness;
+                        const double reach = softness + std::abs(double(command.spread)) + 3 * sigma;
                         const double radius =
                             std::min(double(command.corner_radius),
                                      std::min(command.rect.size.width, command.rect.size.height) * .5);
                         const double inverse = softness > 0 ? 1 / softness : 0;
                         if ((softness > 0 &&
                              (!representable(inverse) || inverse < std::numeric_limits<float>::min())) ||
-                            !representable(std::hypot(radius + softness + std::abs(double(command.offset.x)),
-                                                      radius + softness + std::abs(double(command.offset.y)))) ||
+                            !representable(std::hypot(radius + reach + std::abs(double(command.offset.x)),
+                                                      radius + reach + std::abs(double(command.offset.y)))) ||
                             (command.inset &&
                              (!representable(double(command.rect.size.width) + std::abs(double(command.offset.x))) ||
                               !representable(double(command.rect.size.height) + std::abs(double(command.offset.y)))))) {
@@ -1712,6 +1722,7 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                             data.params[1] = command.inset ? 10.f : 9.f;
                             data.source = {command.softness, command.softness > 0 ? 1 / command.softness : 0,
                                            command.offset.x, command.offset.y};
+                            data.widths = {command.blur * .5f, command.spread, 0, 0};
                         }
                         if constexpr (std::is_same_v<T, DrawStroke>) {
                             data.params[1] = 11;

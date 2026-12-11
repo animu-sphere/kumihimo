@@ -170,14 +170,17 @@ std::vector<Diagnostic> validate(const UiDrawList& list) {
                         check.stroke(command.width, command.dash_length, command.gap_length, command.dash_offset, path);
                     if constexpr (std::is_same_v<T, DrawShadow>) {
                         check.non_negative(command.softness, path + "/softness");
+                        check.shadow_blur(command.softness, command.blur, command.spread, path);
                         check.point(command.offset, path + "/offset");
                         if (!command.inset && command.offset != Point{})
                             check.error("out_of_range", path + "/offset",
                                         "Outer shadows use an already offset caster rectangle; offset must be zero.");
-                        if (std::isfinite(command.softness) && command.softness >= 0 &&
+                        if (std::isfinite(command.softness) && command.softness >= 0 && std::isfinite(command.blur) &&
+                            command.blur >= 0 && std::isfinite(command.spread) &&
                             std::isfinite(command.rect.origin.x) && std::isfinite(command.rect.origin.y) &&
                             std::isfinite(command.rect.size.width) && std::isfinite(command.rect.size.height) &&
-                            !detail::shadow_bounds(command.rect, command.softness, command.inset))
+                            !detail::shadow_bounds(command.rect, command.softness, command.inset, command.blur,
+                                                   command.spread))
                             check.error("geometry_overflow", path + "/rect",
                                         "Expanded shadow bounds must fit finite float coordinates.");
                     }

@@ -84,7 +84,9 @@ struct DrawShadow {
     float corner_radius = 0;
     float softness = 0;
     bool inset = false;
-    Point offset{}; // Inset cutout translation; must be zero for outer shadows.
+    Point offset{};   // Inset cutout translation; must be zero for outer shadows.
+    float blur = 0;   // Gaussian standard deviation blur / 2; zero, or softness zero.
+    float spread = 0; // Grows the outer caster or shrinks the inset cutout, with its corner radius.
     bool operator==(const DrawShadow&) const = default;
 };
 // Uniform inside stroke with 4x4 pixel coverage; existing DrawBorder stays hard-edged.

@@ -127,6 +127,14 @@ public:
         point(value.offset, path + "/offset");
         non_negative(value.softness, path + "/softness");
         color(value.color, path + "/color");
+        shadow_blur(value.softness, value.blur, value.spread, path);
+    }
+    // Gaussian blur and spread of a shadow; blur excludes the distance-based softness.
+    void shadow_blur(float softness, float blur, float spread, const Path& path) {
+        non_negative(blur, path + "/blur");
+        finite(spread, path + "/spread");
+        if (softness > 0 && blur > 0)
+            error("unsupported_combination", path + "/blur", "Use softness or blur for a shadow, not both.");
     }
     void stroke(float width, float dash, float gap, float offset, const Path& path) {
         non_negative(width, path + "/width");

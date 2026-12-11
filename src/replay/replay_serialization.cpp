@@ -544,12 +544,16 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
     s.border_color = color(o.at("border_color"), path + "/border_color");
     if (const auto field = o.find("box_shadow"); field != o.end()) {
         const auto at = path + "/box_shadow";
-        const auto& shadow = object(field->second, at, {"offset", "softness", "color"}, {"inset"});
+        const auto& shadow = object(field->second, at, {"offset", "softness", "color"}, {"inset", "blur", "spread"});
         s.box_shadow =
             BoxShadow{point(shadow.at("offset"), at + "/offset"), real(shadow.at("softness"), at + "/softness"),
                       color(shadow.at("color"), at + "/color")};
         if (const auto inset = shadow.find("inset"); inset != shadow.end())
             s.box_shadow->inset = boolean(inset->second, at + "/inset");
+        if (const auto blur = shadow.find("blur"); blur != shadow.end())
+            s.box_shadow->blur = real(blur->second, at + "/blur");
+        if (const auto spread = shadow.find("spread"); spread != shadow.end())
+            s.box_shadow->spread = real(spread->second, at + "/spread");
     }
     if (const auto field = o.find("outline"); field != o.end()) {
         const auto at = path + "/outline";
@@ -1092,6 +1096,8 @@ JsonValue style_json(const ResolvedStyle& s) {
                       {"softness", real_json(shadow.softness)},
                       {"color", color_json(shadow.color)}};
         if (shadow.inset) fields["inset"] = JsonValue{true};
+        if (shadow.blur != 0) fields["blur"] = real_json(shadow.blur);
+        if (shadow.spread != 0) fields["spread"] = real_json(shadow.spread);
         result["box_shadow"] = JsonValue{std::move(fields)};
     }
     if (s.outline) {

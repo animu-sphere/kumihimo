@@ -29,8 +29,11 @@ VertexOutput makeVertex(uint id, Primitive data) {
                                float2(0,1), float2(1,0), float2(1,1)};
     VertexOutput output;
     output.local = corners[id] * data.rect.zw;
-    if (data.params.y == 9)
-        output.local = corners[id] * (data.rect.zw + 2 * data.source.x) - data.source.x;
+    // An outer shadow reaches softness + spread + three Gaussian deviations (1.5 blur) past its caster.
+    if (data.params.y == 9) {
+        float reach = max(0, data.source.x + data.widths.y + 3 * data.widths.x);
+        output.local = corners[id] * (data.rect.zw + 2 * reach) - reach;
+    }
     if (data.params.y == 11)
         output.local = corners[id] * (data.rect.zw + 2 * data.source.xy) - data.source.xy;
     // Shape effects extend in local units; the pixel fringe is applied after that expansion.

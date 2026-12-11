@@ -3,9 +3,11 @@
 #include "../detail/path_geometry.hpp"
 #include "../detail/shadow.hpp"
 #include "../detail/stroke.hpp"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -69,7 +71,51 @@ bool fill_contains(double x, double y, double w, double h, double radius, FillSh
     if (shape == FillShape::rectangle) return rounded(x, y, w, h, radius);
     return std::hypot(2 * x / w - 1, 2 * y / h - 1) <= 1;
 }
-double shadow_coverage(double x, double y, double w, double h, double radius, double softness, bool inset) {
+// Abramowitz and Stegun 7.1.26, |error| <= 1.5e-7; the Vulkan shader evaluates the same polynomial.
+double erf_approx(double x) {
+    const double a = std::abs(x), t = 1 / (1 + .3275911 * a);
+    const double poly = t * (.254829592 + t * (-.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+    const double result = 1 - poly * std::exp(-a * a);
+    return x < 0 ? -result : result;
+}
+// Coverage at (x, y) of the rounded box [0, w) x [0, h) convolved with a Gaussian of standard deviation sigma:
+// exact along x through erf, integrated along y by the midpoint rule over 16 rows within three deviations. The
+// kernel is truncated there and renormalized by its retained mass erf(3 / sqrt 2), so the interior stays opaque.
+double gaussian_coverage(double x, double y, double w, double h, double radius, double sigma) {
+    const double r = std::min(radius, std::min(w, h) * .5);
+    const double low = std::max(0.0, y - 3 * sigma), high = std::min(h, y + 3 * sigma);
+    if (!(low < high)) return 0;
+    constexpr int rows = 16;
+    const double step = (high - low) / rows, scale = 1 / (sigma * std::sqrt(2.0));
+    double sum = 0;
+    for (int k = 0; k < rows; ++k) {
+        const double row = low + (k + .5) * step;
+        const double corner = row < r ? r - row : row > h - r ? row - (h - r) : 0;
+        const double inset = r - std::sqrt(std::max(0.0, r * r - corner * corner));
+        const double span = .5 * (erf_approx((x - inset) * scale) - erf_approx((x - (w - inset)) * scale));
+        const double d = (y - row) / sigma;
+        sum += std::exp(-.5 * d * d) * span;
+    }
+    constexpr double retained = .99730020393674;
+    return std::clamp(sum * step / (sigma * std::sqrt(2 * std::numbers::pi) * retained), 0.0, 1.0);
+}
+// Shadow coverage at (x, y), relative to the caster (outer) or the cutout (inset) before spread.
+double shadow_coverage(double x, double y, double w, double h, double radius, double softness, double blur,
+                       double spread, bool inset) {
+    if (spread != 0) {
+        const double s = inset ? -spread : spread;
+        const double r = std::min(radius, std::min(w, h) * .5);
+        x += s;
+        y += s;
+        w += 2 * s;
+        h += 2 * s;
+        radius = std::max(0.0, r + s);
+        if (!(w > 0 && h > 0)) return inset ? 1 : 0;
+    }
+    if (blur > 0) {
+        const double covered = gaussian_coverage(x, y, w, h, radius, blur * .5);
+        return inset ? 1 - covered : covered;
+    }
     if (softness == 0) return rounded(x, y, w, h, radius) != inset ? 1 : 0;
     const double r = std::min(radius, std::min(w, h) * .5);
     const double qx = std::abs(x - w * .5) - (w * .5 - r), qy = std::abs(y - h * .5) - (h * .5 - r);
@@ -466,7 +512,7 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                 } else {
                     auto rect = cmd.rect;
                     if constexpr (std::is_same_v<T, DrawShadow>)
-                        rect = *detail::shadow_bounds(rect, cmd.softness, cmd.inset);
+                        rect = *detail::shadow_bounds(rect, cmd.softness, cmd.inset, cmd.blur, cmd.spread);
                     if (!safe(rect, state.transform, frame.device_scale))
                         check.error("geometry_overflow", path + "/rect",
                                     "Transformed rectangle exceeds safe numeric bounds.");
@@ -565,7 +611,7 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                      std::is_same_v<T, DrawStroke>) {
                     auto rect = cmd.rect;
                     if constexpr (std::is_same_v<T, DrawShadow>)
-                        rect = *detail::shadow_bounds(rect, cmd.softness, cmd.inset);
+                        rect = *detail::shadow_bounds(rect, cmd.softness, cmd.inset, cmd.blur, cmd.spread);
                     auto physical = bounds(rect, s.transform, frame.device_scale);
                     bool smooth = std::is_same_v<T, DrawStroke>;
                     if constexpr (std::is_same_v<T, DrawRect>) smooth = cmd.antialias;
@@ -630,9 +676,10 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                         !rounded(lx, ly, cmd.rect.size.width, cmd.rect.size.height, cmd.corner_radius))
                                         continue;
                                 } else {
-                                    if (!outer_contains(lx + cmd.softness, ly + cmd.softness,
-                                                        double(cmd.rect.size.width) + 2 * cmd.softness,
-                                                        double(cmd.rect.size.height) + 2 * cmd.softness, t))
+                                    const double grow = std::max(0.0, double(cmd.spread) + cmd.softness +
+                                                                          detail::shadow_blur_reach * cmd.blur);
+                                    if (!outer_contains(lx + grow, ly + grow, double(cmd.rect.size.width) + 2 * grow,
+                                                        double(cmd.rect.size.height) + 2 * grow, t))
                                         continue;
                                 }
                             } else {
@@ -662,9 +709,9 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                 });
                             } else if constexpr (std::is_same_v<T, DrawShadow>) {
                                 color = linear(cmd.color);
-                                color[3] *=
-                                    shadow_coverage(lx - cmd.offset.x, ly - cmd.offset.y, cmd.rect.size.width,
-                                                    cmd.rect.size.height, cmd.corner_radius, cmd.softness, cmd.inset);
+                                color[3] *= shadow_coverage(lx - cmd.offset.x, ly - cmd.offset.y, cmd.rect.size.width,
+                                                            cmd.rect.size.height, cmd.corner_radius, cmd.softness,
+                                                            cmd.blur, cmd.spread, cmd.inset);
                             } else if constexpr (std::is_same_v<T, DrawImage>) {
                                 const auto& bound = images_.at(cmd.image.value);
                                 color = sample(

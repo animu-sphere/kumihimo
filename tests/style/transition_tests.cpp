@@ -320,6 +320,23 @@ void effects_and_paint_fields() {
     const auto [shown_boxes, shown_semantics, shown_paint] = observe(transitions.present(5.5));
     check(shown_boxes == target_boxes && shown_semantics == target_semantics && !(shown_paint == target_paint),
           "An intermediate presentation keeps target layout and semantics and changes only paint");
+
+    // Gaussian shadows blend blur and spread; softness against blur switches to the target.
+    auto blurred = inset;
+    blurred[1].box_shadow = BoxShadow{.offset = {0, 8}, .color = {0, 0, 0, .4f}, .blur = 12, .spread = -4};
+    auto wider = blurred;
+    wider[1].box_shadow->blur = 20;
+    wider[1].box_shadow->spread = 0;
+    check(transitions.update(*ui, blurred, 6).empty() && transitions.update(*ui, wider, 7).empty(),
+          "Gaussian shadow changes are accepted");
+    mid = transitions.present(7.5)[1];
+    check(mid.box_shadow && near(mid.box_shadow->blur, 16) && near(mid.box_shadow->spread, -2) &&
+              mid.box_shadow->softness == 0 && validate(mid).empty(),
+          "Blur and spread interpolate");
+    check(transitions.update(*ui, end, 8).empty(), "Changing to a distance shadow is accepted");
+    mid = transitions.present(8.5)[1];
+    check(mid.box_shadow == end[1].box_shadow && validate(mid).empty(),
+          "Softness and blur cannot blend and present the target");
 }
 
 void diagnostics_and_resolution() {

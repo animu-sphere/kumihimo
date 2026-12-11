@@ -537,6 +537,83 @@ void inset_shadows() {
           "Inset shadows must blend over the fill in linear light while preserving its unaffected center");
 }
 
+int difference(const CapturedImage& a, const CapturedImage& b) {
+    int worst = a.pixels.size() == b.pixels.size() ? 0 : 255;
+    for (std::size_t i = 0; i < a.pixels.size() && i < b.pixels.size(); ++i)
+        worst = std::max(worst, std::abs(int(a.pixels[i]) - int(b.pixels[i])));
+    return worst;
+}
+
+DrawShadow blurred(Rect rect, float blur, float spread = 0, bool inset = false, float radius = 0) {
+    DrawShadow shadow{rect, {0, 0, 0, .5f}, radius, 0, inset};
+    shadow.blur = blur;
+    shadow.spread = spread;
+    return shadow;
+}
+
+void blurred_shadows() {
+    CpuFrameCapture frames;
+    // A caster taller than the frame leaves only the exact erf profile across x.
+    const auto shadow = blurred({{6, -50}, {8, 120}}, 4);
+    const double sigma = 2;
+    for (float scale : {1.f, 1.25f, 1.5f, 2.f}) {
+        const auto image = capture(frames, {{shadow}}, {20, 20}, scale);
+        check(image == capture(frames, {{shadow}}, {20, 20}, scale), "Gaussian shadow captures must be deterministic");
+        const auto y = image.extent.height / 2;
+        for (unsigned x = 0; x < image.extent.width; ++x) {
+            const double lx = (x + .5) / scale;
+            // The frame lies within the caster's reach of 1.5 blur on either side.
+            const double expected =
+                .5 * (std::erf((lx - 6) / (sigma * std::sqrt(2.0))) - std::erf((lx - 14) / (sigma * std::sqrt(2.0))));
+            const int alpha = pixel(image, x, y)[3];
+            check(std::abs(alpha - .5 * expected * 255) <= 1,
+                  "Outer Gaussian shadows must follow the box convolved with a deviation of half the blur");
+        }
+        auto opaque = blurred({{-50, -50}, {120, 120}}, 4);
+        opaque.color.a = 1;
+        check(capture(frames, {{opaque}}, {20, 20}, scale) ==
+                  capture(frames, {{DrawRect{{{0, 0}, {20, 20}}, {0, 0, 0, 1}}}}, {20, 20}, scale),
+              "The truncated kernel must renormalize so a covered interior stays opaque");
+        const auto grown = capture(frames, {{blurred({{6, 6}, {8, 8}}, 3, 2, false, 1)}}, {20, 20}, scale);
+        check(difference(grown, capture(frames, {{blurred({{4, 4}, {12, 12}}, 3, 0, false, 3)}}, {20, 20}, scale)) <= 1,
+              "Outer spread must grow the caster and its radius before blurring");
+        check(capture(frames, {{blurred({{6, 6}, {8, 8}}, 3, -4)}}, {20, 20}, scale) ==
+                  capture(frames, {}, {20, 20}, scale),
+              "Spread that empties the caster must paint nothing");
+        // Inset: the cutout [2 + spread, 18 - spread) is blurred with a deviation of one and inverted inside the box.
+        for (float spread : {0.f, 3.f}) {
+            const auto inset = capture(frames, {{blurred({{2, -50}, {16, 120}}, 2, spread, true)}}, {20, 20}, scale);
+            for (unsigned x = 0; x < inset.extent.width; ++x) {
+                const double lx = (x + .5) / scale;
+                const double low = 2 + spread, high = 18 - spread;
+                const double covered =
+                    lx < low - 3 || lx >= high + 3
+                        ? 0
+                        : .5 * (std::erf((lx - low) / std::sqrt(2.0)) - std::erf((lx - high) / std::sqrt(2.0)));
+                const int alpha = pixel(inset, x, y)[3];
+                check(lx < 2 || lx >= 18 ? alpha == 0 : std::abs(alpha - .5 * (1 - covered) * 255) <= 1,
+                      "Inset Gaussian shadows must darken inward from the spread cutout and stay inside the box");
+            }
+        }
+        check(capture(frames, {{blurred({{2, 2}, {16, 16}}, 2, 9, true)}}, {20, 20}, scale) ==
+                  capture(frames, {{DrawRect{{{2, 2}, {16, 16}}, {0, 0, 0, .5f}}}}, {20, 20}, scale),
+              "Inset spread that empties the cutout must fill the box");
+    }
+    const auto offset = blurred({{5, 6}, {7, 8}}, 3, 1, false, 2);
+    const auto image = capture(frames, {{offset}}, {20, 20});
+    const auto mirrored = capture(frames, {{PushTransform{{-1, 0, 0, 1, 20, 0}}, offset, PopTransform{}}}, {20, 20});
+    for (unsigned y = 0; y < 20; ++y)
+        for (unsigned x = 0; x < 20; ++x)
+            check(pixel(image, x, y) == pixel(mirrored, 19 - x, y),
+                  "Transforms must carry the Gaussian caster and its reach together");
+    auto combined = offset;
+    combined.softness = 2;
+    const UiDrawList combined_list{{combined}};
+    const auto rejected = frames.capture({0, {20, 20}, 1, {20, 20}, &combined_list});
+    check(!rejected && has(rejected.diagnostics, "unsupported_combination", "/commands/0/blur"),
+          "Softness and blur together must reject before capture");
+}
+
 void layers() {
     CpuFrameCapture frames;
     using Bytes = std::array<std::uint8_t, 4>;
@@ -928,6 +1005,7 @@ int main() {
         radial_gradients();
         box_shadows();
         inset_shadows();
+        blurred_shadows();
         images_and_lifetime();
         rejection_is_atomic();
         glyphs_and_runner();

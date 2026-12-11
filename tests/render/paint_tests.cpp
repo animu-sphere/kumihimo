@@ -406,6 +406,21 @@ void box_shadows() {
     f.compute();
     check(f.paint().commands.empty(), "Hidden casters must not emit shadows");
     style.visibility = kumihimo::Visibility::visible;
+    for (bool inset : {false, true}) {
+        style.box_shadow = kumihimo::BoxShadow{
+            .offset = {-2, 4}, .color = {.2f, .3f, .4f, .5f}, .inset = inset, .blur = 6, .spread = -1};
+        f.compute();
+        const auto blurred = f.paint();
+        const auto shadow = std::ranges::find_if(blurred.commands, [](const auto& command) {
+            return std::holds_alternative<kumihimo::DrawShadow>(command);
+        });
+        check(shadow != blurred.commands.end() && std::get<kumihimo::DrawShadow>(*shadow).blur == 6 &&
+                  std::get<kumihimo::DrawShadow>(*shadow).spread == -1 &&
+                  std::get<kumihimo::DrawShadow>(*shadow).softness == 0 &&
+                  std::get<kumihimo::DrawShadow>(*shadow).inset == inset,
+              "Outer and inset shadows must carry their Gaussian blur and spread to the draw list");
+    }
+    style.box_shadow = kumihimo::BoxShadow{{-2, 4}, 8, {.2f, .3f, .4f, .5f}};
     style.box_shadow->softness = std::numeric_limits<float>::max();
     f.compute();
     const auto rejected = kumihimo::build_paint_list(f.input());
