@@ -402,7 +402,15 @@ public:
     // does. Other keys, and keys without such a focused control, change nothing. When pointer or focus input changes which interaction
     // rules match, the accepted tree is restyled before any command runs; if that fails, the input is rejected
     // and the pointer and focus state stay as they were.
-    // Each ComboBox with an ID sees the input first, as ComboBoxDispatcher routes it. Opening or closing its list
+    // Each MenuBar sees the input first, as MenuBarDispatcher routes it. F10 enters and leaves the bar; arrows,
+    // Home, End and Tab move between its triggers; Left and Right switch the open menu and open or close submenus;
+    // hovering or pressing another trigger switches to its menu. Opening or switching to a menu, or opening or
+    // closing a submenu, requests the trigger's or submenu item's command, which must toggle that state; closing the
+    // menu, by Escape, Cancel, F10, a press on its trigger or outside the bar and its menus, requests the open
+    // trigger's command and goes no further, and Tab, Shift-Tab, FocusNext and FocusPrevious request it and are routed
+    // on from the trigger. A menu that opens focuses its first eligible item, and one that closes focuses the control
+    // focused before the bar was entered, or the trigger after Escape. Items stay on the ordinary command path.
+    // Each ComboBox with an ID comes next, as ComboBoxDispatcher routes it. Opening or closing its list
     // requests the trigger's command, so that command toggles the open state. A list that opens focuses and reveals
     // its selected option, else the first eligible one, and a list that closes focuses the trigger. Escape, Cancel,
     // Alt+Up, a press on the open trigger and a press outside the list close it and go no further; Tab,
@@ -592,6 +600,8 @@ private:
     void search(const InputEvent&, CommandSource, Popped&);
     // Each Menu's and ContextMenu's input, which may focus its items, open it or close it.
     void open_menus(const InputEvent&, CommandSource, Popped&);
+    // Each MenuBar's triggers and menus, which may focus them, open, switch or close menus and submenus.
+    void bar(const InputEvent&, CommandSource, Popped&);
     // Requests a menu's close or open command node-free, naming the menu as the control.
     Result<RuntimeUpdate> request_menu(const std::string& id, const std::string& command, std::optional<Point>,
                                        RuntimeUpdate, CommandSource, bool reveal);

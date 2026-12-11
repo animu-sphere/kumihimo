@@ -2593,6 +2593,113 @@ void menu_routing() {
     check(!opened && code_of(opened, "menu_actions"), "A Menu with an open action must reject");
 }
 
+// A MenuBar's triggers and submenu items open, switch and close its menus through their own commands, closing requests
+// the open trigger's command, and focus follows the bar: the first item on opening, the origin or trigger on closing.
+void menu_bar_routing() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {360, 320}, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto open = app.state("open", std::string());
+    const auto submenu = app.state("submenu", std::string());
+    for (const auto* key : {"file", "edit"})
+        (void)app.command(Command(std::string("bar.") + key, key).run([&, key = std::string(key)](Change& change) {
+            change.set(open, open.read() == key ? std::string() : key);
+            change.set(submenu, std::string());
+        }));
+    (void)app.command(Command("sub.recent", "Recent").run([&](Change& change) {
+        change.set(open, std::string("file"));
+        change.set(submenu, submenu.read() == "recent" ? std::string() : std::string("recent"));
+    }));
+    int ran = 0;
+    for (const auto* id : {"item.new", "item.first", "item.undo"})
+        (void)app.command(Command(id, id).run([&](Change& change) {
+            ++ran;
+            change.set(open, std::string());
+            change.set(submenu, std::string());
+        }));
+    (void)app.command(Command("app.other", "Other").action("other"));
+    take(app.mount([&] {
+        auto bar = MenuBar("Application menu",
+                           {{"file",
+                             "File",
+                             "bar.file",
+                             {{"new", "New", "item.new"},
+                              {"recent", "Recent", "sub.recent", false, {{"first", "First", "item.first"}}}}},
+                            {"edit", "Edit", "bar.edit", {{"undo", "Undo", "item.undo"}}}},
+                           {.node = {.id = "bar"},
+                            .open = open.read().empty() ? std::nullopt : std::optional(open.read()),
+                            .submenus = submenu.read().empty() ? std::vector<std::string>{}
+                                                               : std::vector<std::string>{submenu.read()}});
+        std::vector<Element> children{std::move(bar.bar), Button("Other", "other").id("other")};
+        for (auto& menu : bar.menus) children.push_back(std::move(menu));
+        return Column(std::move(children)).id("form").gap(8);
+    }));
+    const auto send = [&](auto data, CommandSource source = CommandSource::keyboard) {
+        return take(app.dispatch({at(), data}, source));
+    };
+    const auto click = [&](std::string_view id) {
+        const auto point = center(app, id);
+        auto pressed = send(PointerDown{{1}, point}, CommandSource::pointer);
+        auto released = send(PointerUp{{1}, point}, CommandSource::pointer);
+        return std::pair{std::move(pressed), std::move(released)};
+    };
+    const auto commands = [](const RuntimeUpdate& update) {
+        std::vector<std::string> ids;
+        for (const auto& execution : update.executions) ids.push_back(execution.invocation.command);
+        return ids;
+    };
+    using Ids = std::vector<std::string>;
+
+    // F10 enters the bar from the focused control; Down opens the focused trigger's menu at its first item.
+    (void)take(app.update([&](Change& change) { change.focus("other"); }));
+    const auto entered = send(KeyDown{Key::f10});
+    check(entered.consumed && entered.executions.empty() && app.focused() == "bar-file",
+          "F10 must focus the first trigger");
+    const auto opened = send(KeyDown{Key::down});
+    check(commands(opened) == Ids{"bar.file"} && open.read() == "file" && app.focused() == "bar-file-menu-item-new",
+          "Down must open the trigger's menu through its command and focus its first item");
+    // Right on a submenu item opens its submenu through the item's command.
+    (void)send(Navigate{Direction::down});
+    check(app.focused() == "bar-file-menu-item-recent", "Down must reach the submenu item");
+    const auto nested = send(KeyDown{Key::right});
+    check(commands(nested) == Ids{"sub.recent"} && submenu.read() == "recent" &&
+              app.focused() == "bar-file-menu-item-recent-menu-item-first",
+          "Right must open the submenu through its item's command and focus its first item");
+    const auto back = send(KeyDown{Key::left});
+    check(commands(back) == Ids{"sub.recent"} && submenu.read().empty() && app.focused() == "bar-file-menu-item-recent",
+          "Left must close the submenu through its item's command");
+    // Right on an ordinary item switches to the next menu.
+    (void)send(Navigate{Direction::up});
+    const auto switched = send(KeyDown{Key::right});
+    check(commands(switched) == Ids{"bar.edit"} && open.read() == "edit" && app.focused() == "bar-edit-menu-item-undo",
+          "Right must switch to the next menu through its trigger's command");
+    // Escape closes it through the open trigger's command and focuses that trigger.
+    const auto escaped = send(KeyDown{Key::escape});
+    check(escaped.consumed && commands(escaped) == Ids{"bar.edit"} && open.read().empty() &&
+              app.focused() == "bar-edit",
+          "Escape must close the menu through its trigger's command");
+    // F10 leaves the bar for the control focused before it was entered.
+    (void)send(KeyDown{Key::f10});
+    check(app.focused() == "other", "F10 must return to the origin");
+    // A trigger click opens its menu; an item click runs its command, and focus returns to the origin.
+    (void)click("bar-file");
+    check(open.read() == "file" && app.focused() == "bar-file-menu-item-new", "A trigger click must open its menu");
+    (void)click("bar-file-menu-item-new");
+    check(ran == 1 && open.read().empty() && app.focused() == "other", "An item click must run its command");
+    // A press outside closes the menu without pressing what it lands on.
+    (void)click("bar-edit");
+    const auto outside = send(PointerDown{{2}, center(app, "other")}, CommandSource::pointer);
+    check(outside.consumed && commands(outside) == Ids{"bar.edit"} && open.read().empty() && !app.pressed({2}),
+          "A press outside must close the menu through its trigger's command and go no further");
+    (void)send(PointerUp{{2}, center(app, "other")}, CommandSource::pointer);
+    // Tab closes the menu and moves on past the bar, one Tab stop.
+    (void)click("bar-file");
+    const auto tabbed = send(FocusNext{});
+    check(commands(tabbed) == Ids{"bar.file"} && open.read().empty() && app.focused() == "other",
+          "FocusNext must close the menu and move on past the bar");
+}
+
 // Typed drags of a DragDropRoute stage the drag on its state, whose checks can clear a target, and a release over the
 // target the state holds requests the route's command once with the arguments the route makes.
 void typed_drag_drop() {
@@ -3138,6 +3245,7 @@ int main() {
         color_picker_routing();
         searchable_combobox_routing();
         menu_routing();
+        menu_bar_routing();
         number_scrub();
         typed_drag_drop();
         row_reorder();
@@ -3147,7 +3255,7 @@ int main() {
         host_integration();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, clipboard, caret placement, capture, focus, "
-               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, ColorPicker, SearchableComboBox, menu, number scrub, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording and host integration "
+               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, ColorPicker, SearchableComboBox, menu, menu bar, number scrub, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording and host integration "
                "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

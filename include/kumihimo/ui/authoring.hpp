@@ -1347,6 +1347,8 @@ struct Presentation {
     std::map<std::string, HsvColor, std::less<>> color_pickers;
     // The commands of each Menu and ContextMenu with a close command, whose input the runtime facade routes.
     std::map<std::string, MenuActions, std::less<>> menus;
+    // The bar author ID of each MenuBar, whose triggers and menus the runtime facade routes.
+    std::set<std::string, std::less<>> menu_bars;
     // The row dragging of each ListView and TreeView with CollectionProps::reorder, under its author ID.
     std::map<std::string, CollectionReorder, std::less<>> reorders;
     // The tab dragging of each DockSpace with DockSpaceProps::rearrange, under its author ID.

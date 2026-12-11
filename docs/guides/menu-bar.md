@@ -61,6 +61,10 @@ The bar projects the additive `menu_bar` role, named by its title, without an ac
 
 In UI JSON v1, Box-only `collection_role` adds `menu_bar`. Its direct children are noninteractive Text or triggers: Boxes without a collection role that have an activate action and `expanded`, reported as `menu_bar_child`. The bar itself takes no action (`collection_action`), and no collection role may appear inside it (`toolbar_child`). A `menu_item` may carry `expanded`, and a Menu may anchor to such an item of a menu popup earlier among the root's children; every other anchor into a popup is still rejected as `popup_anchor`. Semantic JSON v1 accepts `expanded` on a `menu_item`. The role is serialized like every [semantic role](../architecture/semantics.md#implemented-prototype-projection). Older readers reject it; existing documents keep their encoding.
 
+## On the runtime facade
+
+On the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) the runtime routes every MenuBar for you, before any other popup. Make each trigger's command open its menu, closing any other and every submenu, or close it while it is open, and each submenu item's command open or close its submenu, as below; the runtime closes the open menu by requesting its trigger's command. A host without the runtime wires it as follows.
+
 ## Wire input
 
 Include [popup.hpp](../../include/kumihimo/input/popup.hpp) and retain a `MenuBarDispatcher` constructed with the bar's ID, together with the ordinary `PointerDispatcher` and `FocusDispatcher`.
