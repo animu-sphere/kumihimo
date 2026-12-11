@@ -2132,11 +2132,11 @@ std::vector<Diagnostic> problems(const Result<ui::RuntimeUpdate>& result) {
 }
 // The Inspector application on the runtime facade. The runtime composes Form from the presented state, runs the
 // Inspector's commands and routes the input it handles: focus and pointer routing, text editing with the clipboard
-// and IME, the Purpose ComboBox, the amount Slider, the dock splitters and panel tab drags, the Hierarchy row drags,
-// wheel scrolling and caret placement. Input it does not route yet goes to the Inspector's own dispatchers first,
-// which observe the accepted presentation and answer through runtime updates, commands and focus requests: the
-// command palette Modal, the menu bar and item menus, the Material SearchableComboBox, the Display ColorPicker,
-// numeric scrubbing and the color drag.
+// and IME, the Purpose ComboBox, the amount Slider, numeric scrubbing, the dock splitters and panel tab drags, the
+// Hierarchy row drags, wheel scrolling and caret placement. Input it does not route yet goes to the Inspector's own
+// dispatchers first, which observe the accepted presentation and answer through runtime updates, commands and focus
+// requests: the command palette Modal, the menu bar and item menus, the Material SearchableComboBox, the Display
+// ColorPicker and the color drag.
 class App final {
 public:
     // The accepted state, which host work changes before it presents it with refresh(); every command starts its
@@ -2311,7 +2311,18 @@ private:
         };
         // A text field or numeric input activated without an edit, a resize, a color or an amount changes nothing.
         if (const auto field = text_command(command); field && !change.edited() && !edit) return;
-        if (number_command(command) && !change.edited() && !number_request) return;
+        if (number_command(command) && !change.edited() && !change.scrub() && !number_request) return;
+        // A scrub steps from the draft its field presented when it started; clamped steps can repeat the accepted
+        // value, and only a change runs the command.
+        if (const auto field = number_command(command); field && change.scrub()) {
+            const auto range = number_fields[*field].range;
+            const auto origin = ui::parse_number(range, change.scrub()->origin);
+            if (origin &&
+                take(ui::step_number(range, *origin.value, change.scrub()->steps)) ==
+                    number_value(state.item(), *field) &&
+                !pending(state.item(), *field))
+                return;
+        }
         if (command == "dock.resize" && !change.size()) return;
         if ((command == "color.area" || command == "color.hue") && !picked_color) return;
         State candidate = state;
@@ -2446,7 +2457,16 @@ private:
             // Typing edits the draft as the runtime edited it; other requests come from the host.
             if (const auto* typed = change.edited())
                 number_draft(candidate.item(), *field) = *typed;
-            else {
+            else if (const auto* scrub = change.scrub()) {
+                // An invalid draft cannot scrub.
+                auto origin = ui::parse_number(number_fields[*field].range, scrub->origin);
+                if (!origin)
+                    return fail(origin.diagnostics.front().code, origin.diagnostics.front().path,
+                                origin.diagnostics.front().message);
+                auto rejected = apply_number(candidate.item(), *field, NumberScrub{*origin.value, scrub->steps});
+                if (!rejected.empty())
+                    return fail(rejected.front().code, rejected.front().path, rejected.front().message);
+            } else {
                 require(number_request->first == *field, "Numeric input needs an owned request");
                 auto rejected = apply_number(candidate.item(), *field, number_request->second);
                 if (!rejected.empty())
@@ -3034,7 +3054,7 @@ public:
             if (layer.reset_pointer) cancel_pointers();
             if (focus) focus_id(*focus);
             if (layer.dismiss) return close_palette();
-            if (layer.consumed) return hover(event, source);
+            if (layer.consumed) return;
         }
         // The menu bar comes first: F10 and its open menu's keys, switching menus and leaving the bar.
         const auto bar = take(menu_bar.dispatch(view.hit(), event, view.focused));
@@ -3042,7 +3062,7 @@ public:
         if (bar.dismiss) close_menu();
         // Switching runs the other trigger's command, which opens its menu in place of the open one.
         if (bar.action) checked(operate(*bar.action, source));
-        if (bar.consumed) return hover(event, source);
+        if (bar.consumed) return;
         auto transition = take(context_menu.dispatch(view.hit(), event, view.focused));
         if (!transition.consumed && !transition.dismiss)
             transition = take(menu.dispatch(view.hit(), event, view.focused));
@@ -3053,7 +3073,7 @@ public:
             cancel_pointers();
             refresh();
         }
-        if (transition.consumed) return hover(event, source);
+        if (transition.consumed) return;
         // The runtime's open Purpose list takes a press anywhere before the host's controls; its keys follow the
         // ordinary routing below.
         if (state.menu == OpenMenu::purpose && !key_input(event)) return forward(event, source);
@@ -3068,7 +3088,7 @@ public:
             refresh();
         }
         if (searched.action) checked(operate(*searched.action, source));
-        if (searched.consumed) return hover(event, source);
+        if (searched.consumed) return;
         const auto picked = take(display_color.dispatch(view.hit(), event, view.focused, state.item().color));
         if (picked.focus) focus_node(*picked.focus);
         if (picked.dismiss) close_menu();
@@ -3081,9 +3101,22 @@ public:
             picked_color.reset();
             checked(outcome);
         }
-        if (picked.consumed) return hover(event, source);
+        if (picked.consumed) return;
         if (drag_color(take(color_drag.dispatch(view.hit(), color_scope(), event)), source)) return;
-        if (scrub(take(number_drag.dispatch(view.hit(), event)), source)) return;
+        // The runtime scrubs numeric fields. While it holds one, Escape and Cancel restore the value the scrub started
+        // at there, and other keys end the scrub with its last value before they are routed.
+        if (scrubbing() && !std::holds_alternative<PointerMove>(event.data) &&
+            !std::holds_alternative<PointerDown>(event.data) && !std::holds_alternative<PointerUp>(event.data) &&
+            !std::holds_alternative<PointerCancel>(event.data) && !std::holds_alternative<Scroll>(event.data) &&
+            !std::holds_alternative<KeyUp>(event.data)) {
+            const auto* key = std::get_if<KeyDown>(&event.data);
+            if (std::holds_alternative<Cancel>(event.data) ||
+                (key && key->key == Key::escape && key->modifiers == Modifiers{})) {
+                if (point(event, source)) return;
+            } else {
+                cancel_pointers();
+            }
+        }
         if (const auto* down = std::get_if<PointerDown>(&event.data); down && down->button == PointerButton::primary) {
             const auto target = take(hit_test(view.hit(), down->position)).target;
             const auto within = [&](const char* id) {
@@ -3115,7 +3148,7 @@ public:
         if (std::holds_alternative<PointerMove>(event.data) || std::holds_alternative<PointerDown>(event.data) ||
             std::holds_alternative<PointerUp>(event.data) || std::holds_alternative<PointerCancel>(event.data) ||
             std::holds_alternative<Scroll>(event.data))
-            return point(event, source);
+            return (void)point(event, source);
         const auto focused = view.focused;
         const auto* key = std::get_if<KeyDown>(&event.data);
         bool forwarded = false; // Whether the runtime already saw the key and took nothing.
@@ -3377,9 +3410,15 @@ public:
         }
         return false;
     }
+    // Whether the runtime's scrub holds a numeric field, from its press.
+    bool scrubbing() const {
+        const auto captured = runtime.captured();
+        return captured && std::any_of(number_fields.begin(), number_fields.end(),
+                                       [&](const auto& field) { return field.id == *captured; });
+    }
     // A horizontal resize cursor over left/right splitters and over scrubbable numeric fields.
     bool horizontal_cursor(Point point) const {
-        if (number_drag.pressed()) return true;
+        if (scrubbing()) return true;
         return split_cursor(point, DockAxis::horizontal) || take(number_drag_target(view.hit(), point)).has_value();
     }
     // A vertical resize cursor over top/bottom splitters.
@@ -3471,9 +3510,6 @@ private:
     ModalDispatcher palette_modal{"palette"};
     ColorPickerDispatcher display_color{"display-color"};
     SearchableComboBoxDispatcher material{"material"};
-    NumberDragDispatcher number_drag;
-    std::optional<std::pair<std::size_t, double>> scrub_origin; // Field and value the active scrub started at.
-    std::optional<std::string> scrubbed;                        // The input the presentation marks as scrubbed.
     DragDropDispatcher color_drag;
     // Host requests a command reads while it runs, set only around the runtime call that runs it.
     std::optional<TextEditRequest> edit;
@@ -3560,7 +3596,6 @@ private:
         const auto searched = take(material.refresh(view.hit()));
         aim(searched.focus);
         dismissed = dismissed || bar.dismiss || picker.dismiss || searched.dismiss;
-        if (take(number_drag.refresh(view.hit())).ended) scrub_origin.reset();
         if (layer.reset_pointer || dismissed) cancel_pointers();
         if (dismissed) {
             state.menu = OpenMenu::none;
@@ -3582,14 +3617,7 @@ private:
             return true;
         }
         // Scrolling or replacement can move the insertion point under a stationary pointer.
-        if (present_color(take(color_drag.refresh(view.hit(), color_scope())))) return true;
-        // A scrub that started or ended marks its input again.
-        if (number_drag.captured() != scrubbed) {
-            scrubbed = number_drag.captured();
-            refresh();
-            return true;
-        }
-        return false;
+        return present_color(take(color_drag.refresh(view.hit(), color_scope())));
     }
     // Presents the accepted state again with focus on `target`, when it names a control.
     void update_focus(const std::optional<std::string>& target) {
@@ -3623,13 +3651,6 @@ private:
             (void)call(
                 [&] { return runtime.dispatch({time, PointerCancel{PointerId{pointer}}}, CommandSource::pointer); });
     }
-    // An input a host dispatcher consumed; marks follow when a scrub starts or ends.
-    void hover(const InputEvent&, CommandSource) {
-        if (number_drag.captured() != scrubbed) {
-            scrubbed = number_drag.captured();
-            refresh();
-        }
-    }
     // Input the runtime routes; a command it runs must succeed.
     void forward(const InputEvent& event, CommandSource source) {
         const auto result = take(call([&] { return runtime.dispatch(event, source); }));
@@ -3637,8 +3658,9 @@ private:
     }
     // Pointer and wheel input for the runtime. A click's modifiers choose how it changes the Hierarchy selection;
     // a press on the Scene toggle focuses its row, a press on a property caption focuses the control it labels,
-    // and a press that moves focus reveals the focused control.
-    void point(const InputEvent& event, CommandSource source) {
+    // and a press that moves focus reveals the focused control. A scrub's numeric command reports its feedback.
+    // Returns whether the runtime took the input.
+    bool point(const InputEvent& event, CommandSource source) {
         const auto before = runtime.focused();
         std::optional<std::string> redirect;
         const auto* down = std::get_if<PointerDown>(&event.data);
@@ -3651,13 +3673,23 @@ private:
                     redirect = id_of(*labelled);
             }
         if (const auto* up = std::get_if<PointerUp>(&event.data)) selection_request = selection_gesture(up->modifiers);
-        auto result = call([&] { return runtime.dispatch(event, source); });
+        const auto selected = state.selected;
+        auto result = take(call([&] { return runtime.dispatch(event, source); }));
         selection_request.reset();
-        for (const auto& execution : take(std::move(result)).executions) checked(execution.outcome);
+        for (const auto& execution : result.executions) {
+            const auto field = number_command(execution.invocation.command);
+            if (!field) {
+                checked(execution.outcome);
+                continue;
+            }
+            edit_diagnostics = execution.outcome.diagnostics;
+            report(number_fields[*field].name, selected, edit_diagnostics, number_fields[*field].range);
+        }
         if (redirect)
             try_focus(*redirect);
         else if (down && runtime.focused() != before && runtime.focused())
             focus_id(*runtime.focused());
+        return result.consumed;
     }
     // `range` names the bounds of a rejected numeric field.
     void report(std::string_view operation, std::string_view item, const std::vector<Diagnostic>& diagnostics,
@@ -3700,44 +3732,6 @@ private:
         (void)call([&] {
             return runtime.update([&](ui::Change& change) { change.set(shown, std::make_shared<const State>(state)); });
         });
-    }
-    // Pointer scrubbing over Scale and the Position components. Each changed step count runs the field's own
-    // command from the value the scrub started at; Escape requests the start value again. Returns true when the
-    // event was consumed.
-    bool scrub(const NumberDragDispatchResult& result, CommandSource source) {
-        std::optional<std::size_t> field;
-        if (result.input) field = number_command(view.tree->get(*result.input)->events.at("activate"));
-        if (result.started && field) {
-            // The scrub starts from the parsed draft, like a step; an invalid draft cannot scrub.
-            auto origin = ui::parse_number(number_fields[*field].range, number_draft(state.item(), *field).text);
-            if (!origin) {
-                number_drag.reset();
-                edit_diagnostics = std::move(origin.diagnostics);
-                report(number_fields[*field].name, state.selected, edit_diagnostics, number_fields[*field].range);
-                return true;
-            }
-            scrub_origin = {*field, *origin.value};
-        }
-        const auto focus = result.focus ? std::optional(id_of(*result.focus)) : std::nullopt;
-        if (result.steps && field && scrub_origin && scrub_origin->first == *field) {
-            const auto& item = state.item();
-            const auto origin = scrub_origin->second;
-            // Clamped steps can repeat the accepted value; only a change runs the command.
-            if (take(ui::step_number(number_fields[*field].range, origin, *result.steps)) !=
-                    number_value(item, *field) ||
-                pending(item, *field)) {
-                if (try_number(*field, NumberScrub{origin, *result.steps}, source).status !=
-                    CommandOutcomeStatus::success)
-                    number_drag.reset();
-            }
-        }
-        if (result.ended || !number_drag.pressed()) scrub_origin.reset();
-        if (focus) {
-            focus_id(*focus);
-            return true;
-        }
-        if (result.consumed) hover({}, source);
-        return result.consumed;
     }
     // The Display color swatch is a copy source while its panel is closed. Every other Hierarchy row whose color
     // differs accepts its color, so the dispatcher's accepting targets are the rows a drop changes.
@@ -3786,13 +3780,11 @@ private:
         return true;
     }
     // The host's marks on each presentation the runtime styles: a Display color drag marks the rows a drop could
-    // recolor and the one under the pointer, and a scrubbed input is active.
+    // recolor and the one under the pointer.
     void mark(const UiTree& tree, InteractionState& marks) const {
         for (const auto& key : state.color_targets)
             if (const auto row = tree.find("hierarchy-item-" + key)) marks.drop_targets.push_back(*row);
         if (state.color_drop) marks.drop_over = tree.find("hierarchy-item-" + *state.color_drop);
-        if (const auto scrubbing = number_drag.captured())
-            if (const auto node = tree.find(*scrubbing)) marks.active.push_back(*node);
     }
     // Typed text joins per field and item; other edits join only within one input gesture.
     std::string merge_key(std::string_view command) const {

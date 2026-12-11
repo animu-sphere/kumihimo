@@ -2137,6 +2137,129 @@ void host_integration() {
     check(tabs.focused() == "tabs-tab-general", "Home must focus the first tab");
 }
 
+// A pointer scrub over a NumberInput or VectorInput component requests its command with the draft it presented when
+// the scrub started and the whole steps from it; the component is active while the scrub holds it.
+void number_scrub() {
+    PlaceholderTextShaper text;
+    constexpr Color idle{0.5f, 0.5f, 0.5f, 1}, active{0, 0, 0.5f, 1};
+    StyleSheet sheet;
+    sheet.rules = {{StyleSelector::of_class("number"), {.border = Edges{1, 1, 1, 1}, .border_color = idle}},
+                   {StyleSelector::of_class("number", {.active = true}), {.border_color = active}}};
+    Runtime app({.viewport = {320, 200}, .text = &text, .sheet = &sheet});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    constexpr NumberRange range{0, 10, .5};
+    const auto draft = [](std::string text, std::uint64_t owner = 1) {
+        return TextEditState{.owner = owner, .revision = 1, .text = text, .anchor = text.size(), .caret = text.size()};
+    };
+    const auto scale = app.state("scale", draft("1"));
+    const auto offset = app.state("offset", draft("0", 2));
+    const auto offset_y = app.state("offset_y", draft("0", 3));
+    const auto shown = app.state("shown", true);
+    std::vector<Scrub> scrubs;
+    // A scrub steps from its origin and accepts the canonical text; an origin that is not a number fails.
+    const auto scrubbing = [&](const Signal<TextEditState>& field) {
+        return [&, field](Change& change) {
+            if (const auto* typed = change.edited()) return change.set(field, *typed);
+            const auto* scrub = change.scrub();
+            if (!scrub) return;
+            scrubs.push_back(*scrub);
+            auto origin = parse_number(range, scrub->origin);
+            if (!origin) return change.fail(origin.diagnostics.front().code, origin.diagnostics.front().message);
+            auto next = draft(format_number(take(step_number(range, *origin.value, scrub->steps))), field.read().owner);
+            next.revision = field.read().revision + 1;
+            change.set(field, std::move(next));
+        };
+    };
+    (void)app.command(Command("app.scale", "Scale").action("scale").run(scrubbing(scale)));
+    (void)app.command(Command("app.offset", "Offset").action("offset").run(scrubbing(offset)));
+    (void)app.command(Command("app.offset_y", "Offset Y").action("offset.y").run(scrubbing(offset_y)));
+    take(app.mount([&] {
+        std::vector<Element> rows;
+        if (shown.read()) rows.push_back(NumberInput("Scale", scale.read(), "scale").id("scale").classes({"number"}));
+        rows.push_back(
+            VectorInput("Offset", {{"x", "X", offset.read(), "offset"}, {"y", "Y", offset_y.read(), "offset.y"}})
+                .id("offset"));
+        return Column(std::move(rows)).id("root").gap(8);
+    }));
+    const auto send = [&](auto data, CommandSource source = CommandSource::pointer) {
+        return take(app.dispatch({at(), data}, source));
+    };
+    const auto border = [&](std::string_view id) {
+        const auto target = take(resolve_target(app.inspection(), AuthorIdTarget{std::string(id)}));
+        return app.inspection().elements[target.index].style.border_color;
+    };
+    const auto start = center(app, "scale-label");
+    const auto to = [&](float dx) { return Point{start.x + dx, start.y}; };
+
+    auto pressed = send(PointerDown{{1}, start});
+    check(pressed.consumed && pressed.executions.empty() && app.focused() == "scale" && app.captured() == "scale" &&
+              !app.pressed({1}) && border("scale") == active,
+          "A press on the label must focus the field, hold the pointer and show it active without a command");
+    check(send(PointerMove{{1}, to(2)}).executions.empty() && scrubs.empty(),
+          "Travel below the threshold must not scrub");
+    auto stepped = send(PointerMove{{1}, to(12)});
+    check(stepped.consumed && stepped.executions.size() == 1 && scrubs.back() == Scrub{"1", 3} &&
+              scale.read().text == "2.5" && border("scale") == active,
+          "Scrubbing must request whole steps from the draft the field presented at the start");
+    check(send(PointerMove{{1}, to(13)}).executions.empty(), "An unchanged step count must request nothing");
+    (void)send(PointerMove{{1}, to(-8)});
+    check(scrubs.back() == Scrub{"1", -2} && scale.read().text == "0", "Every step must start from the same origin");
+    auto cancelled = send(KeyDown{Key::escape}, CommandSource::keyboard);
+    check(cancelled.consumed && scrubs.back() == Scrub{"1", 0} && scale.read().text == "1" && !app.captured() &&
+              border("scale") == idle,
+          "Escape must request the start again and end the scrub");
+    check(send(PointerUp{{1}, to(30)}).executions.empty() && scale.read().text == "1",
+          "The release after cancellation must request nothing");
+
+    // A release applies its own steps; a click only focuses.
+    (void)send(PointerDown{{2}, start});
+    check(send(PointerUp{{2}, to(20)}).executions.size() == 1 && scale.read().text == "3.5" && !app.captured() &&
+              border("scale") == idle,
+          "A release must apply its own steps and end the scrub");
+    const auto count = scrubs.size();
+    (void)send(PointerDown{{3}, start});
+    check(send(PointerUp{{3}, to(1)}).executions.empty() && scrubs.size() == count && app.focused() == "scale",
+          "A click on the label must only focus the field");
+
+    // PointerCancel keeps the last request; a rejected request ends the scrub.
+    (void)send(PointerDown{{4}, start});
+    (void)send(PointerMove{{4}, to(8)});
+    check(send(PointerCancel{{4}}).consumed && scale.read().text == "4.5" && !app.captured(),
+          "PointerCancel must keep the last request");
+    (void)take(app.update([&](Change& change) { change.set(scale, draft("4,5")); }));
+    (void)send(PointerDown{{5}, start});
+    const auto rejected = send(PointerMove{{5}, to(8)});
+    check(rejected.executions.size() == 1 &&
+              rejected.executions.front().outcome.status == CommandOutcomeStatus::error && scale.read().text == "4,5" &&
+              !app.captured() && border("scale") == idle,
+          "A rejected request must keep the draft and end the scrub");
+    check(send(PointerMove{{5}, to(20)}).executions.empty() && !send(PointerUp{{5}, to(20)}).consumed,
+          "A rejected scrub must not resume");
+
+    // Other keys end the scrub and are routed on; a VectorInput component scrubs through its own command.
+    const auto x = center(app, "offset-x-label");
+    (void)send(PointerDown{{6}, x});
+    (void)send(PointerMove{{6}, {x.x - 20, x.y}});
+    check(app.focused() == "offset-x" && app.captured() == "offset-x" && scrubs.back() == Scrub{"0", -5} &&
+              offset.read().text == "0",
+          "A VectorInput component must scrub through its own command");
+    (void)send(PointerMove{{6}, {x.x + 20, x.y}});
+    check(offset.read().text == "2.5", "The component must follow the pointer");
+    (void)send(FocusNext{}, CommandSource::keyboard);
+    check(!app.captured() && app.focused() == "offset-y" && offset.read().text == "2.5",
+          "Logical input must end the scrub, keep its value and move focus");
+    check(send(PointerMove{{6}, {x.x + 40, x.y}}).executions.empty() && !send(PointerUp{{6}, x}).consumed,
+          "Moves after an ended scrub must request nothing");
+
+    // A replacement without the scrubbed field ends the scrub.
+    (void)send(PointerDown{{7}, start});
+    check(app.captured() == "scale", "The last scrub differs");
+    (void)take(app.update([&](Change& change) { change.set(shown, false); }));
+    check(!app.captured() && !send(PointerUp{{7}, to(8)}).consumed,
+          "A replacement without the scrubbed field must end the scrub");
+}
+
 // Row drags in a ListView with CollectionProps::reorder stage the drag on its state, whose checks refuse a source or
 // clear a target, and a release over the target the state holds requests the typed move command once.
 std::vector<std::string> moved_order(std::vector<std::string> order, const std::string& item,
@@ -2522,6 +2645,7 @@ int main() {
         decimal_and_tab_bindings();
         combobox_popups();
         combobox_binding();
+        number_scrub();
         row_reorder();
         tab_rearrange();
         ime_routing();
@@ -2529,7 +2653,7 @@ int main() {
         host_integration();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, clipboard, caret placement, capture, focus, "
-               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, row reorder, tab rearrange, IME routing, replay recording and host integration "
+               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, number scrub, row reorder, tab rearrange, IME routing, replay recording and host integration "
                "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

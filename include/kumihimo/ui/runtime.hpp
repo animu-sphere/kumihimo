@@ -6,6 +6,7 @@
 #include <kumihimo/input/collection_drag.hpp>
 #include <kumihimo/input/dock_drag.hpp>
 #include <kumihimo/input/focus.hpp>
+#include <kumihimo/input/number_drag.hpp>
 #include <kumihimo/input/pointer.hpp>
 #include <kumihimo/input/popup.hpp>
 #include <kumihimo/input/scrollbar.hpp>
@@ -26,6 +27,13 @@
 namespace kumihimo::authoring {
 
 class Change;
+// What a pointer scrub over a NumberInput or VectorInput component requests: the field's draft text when the scrub
+// started and the whole steps from it. Escape or Cancel during the scrub requests 0 steps, the start again.
+struct Scrub {
+    std::string origin;
+    int steps = 0;
+    bool operator==(const Scrub&) const = default;
+};
 namespace detail {
 // The rules Runtime::validate and Runtime::on_accept registered for one state, under its reactive path.
 struct StateRules {
@@ -53,6 +61,10 @@ public:
     // The first-pane size a SplitPane drag or key requested, within the pane minima; absent for other
     // requests. Set it on the size the SplitPane is composed from to accept it.
     std::optional<float> size() const noexcept { return size_; }
+    // The scrub a pointer drag over a NumberInput or VectorInput component requested; absent for other requests.
+    // Parse the origin with the field's range and step from it, then set the value and its text to accept it;
+    // failing the change, such as for an origin that is not a number, ends the scrub.
+    const Scrub* scrub() const noexcept { return scrub_ ? &*scrub_ : nullptr; }
     // The author ID of the control whose input or semantic activation requested this command, such as the
     // SplitPane handle of several that share one action; empty for node-free requests, host updates and controls
     // without an author ID.
@@ -117,6 +129,7 @@ private:
     std::optional<TextEditState> edited_;
     std::optional<int> value_;
     std::optional<float> size_;
+    std::optional<Scrub> scrub_;
     std::optional<Diagnostic> failure_;
     const detail::StateRuleMap* rules_ = nullptr; // The runtime's state rules while its work runs.
     std::vector<std::string> staged_;   // Paths of states with rules this change staged, in first-staged order.
@@ -353,6 +366,15 @@ public:
     // unconsumed. Alt+Down on the focused trigger opens it, and hovering an option focuses it. Choosing an option
     // stays on the ordinary command path: the option's command closes the list. A list whose trigger takes no
     // input stays as the composition presents it.
+    // Pointer scrubs over NumberInput and VectorInput components come next, as NumberDragDispatcher routes them. A
+    // primary press on a component, its label or its value focuses it and holds the pointer, so the press activates
+    // nothing and places no caret, and the component shows active until the scrub ends. Once the pointer has
+    // travelled 3 units horizontally, each move or release that changes the whole steps, one per 4 units from the
+    // press, requests the component's command with Change::scrub(), from the draft text it presented when the scrub
+    // started; a failed request ends the scrub. Escape and Cancel request 0 steps and end it, PointerCancel ends it
+    // keeping the last request, and other keys end it and are routed on. A replacement without the component, or
+    // with it unable to take input, ends it. A bound NumberInput's generated command ignores a scrub: its binding
+    // has no range to step in.
     // Row drags in each ListView and TreeView with CollectionProps::reorder come next, as CollectionDragDispatcher
     // routes them. A press on a row stays an ordinary press until it travels the threshold; the drag then starts,
     // ending the ordinary press, unless the reorder's command is disabled or a check on its state refuses it. The
@@ -425,8 +447,9 @@ public:
     // it with any preedit, for the host to place the platform's composition and candidate windows; absent without
     // such a field or when its value Text is not laid out.
     std::optional<Rect> caret() const;
-    // Author ID of the Slider, SplitPane, scrollbar, reordering collection or DockSpace whose drag holds a pointer,
-    // for example to keep a resize cursor while the pointer leaves the handle; absent when no drag is in progress.
+    // Author ID of the Slider, SplitPane, scrollbar, reordering collection or DockSpace whose drag holds a pointer, or
+    // of the NumberInput or VectorInput component a scrub holds from its press, for example to keep a resize cursor
+    // while the pointer leaves the handle; absent when no drag is in progress.
     std::optional<std::string> captured() const;
     // Author ID of the control this pointer's press holds until its release or cancellation, whether or not the
     // pointer is still over it; absent when it holds none.
@@ -480,6 +503,9 @@ private:
         std::optional<Result<RuntimeUpdate>> done;
     };
     Popped pop(const InputEvent&, CommandSource);
+    // A NumberInput or VectorInput component's pointer scrub; a scrub that ends without taking the input, as Tab
+    // ends it, leaves its update in `popped` for ordinary routing to continue.
+    void scrub(const InputEvent&, CommandSource, Popped&);
     // Tab drags in the DockSpaces or row drags in the collections that the accepted presentation routes, each a
     // RowDrag or TabDrag; a drag that ends without taking the input, as Tab ends it, leaves its update in `popped`
     // for ordinary routing to continue.
@@ -569,6 +595,9 @@ private:
         PointerId pointer;
     };
     std::optional<SliderDrag> slider_;
+    // The number field a pointer scrubs, and its draft text when the scrub started.
+    NumberDragDispatcher scrub_;
+    std::string scrub_origin_;
     // The text field a pointer drags a selection in, by author ID and pointer identity.
     TextPointerDispatcher text_pointer_;
     // Row dragging in each ListView and TreeView that reorders, and tab dragging in each DockSpace that rearranges,
