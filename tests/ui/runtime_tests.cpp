@@ -2475,6 +2475,124 @@ void searchable_combobox_routing() {
           "An unregistered active command must reject the presentation");
 }
 
+// A Menu and a ContextMenu with a close action open, close and focus through the runtime: closing requests the close
+// command, a secondary press or Shift+F10 requests the ContextMenu's open command with Change::position(), and items
+// stay on the ordinary command path.
+void menu_routing() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 320}, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    // 0 closed, 1 the Menu, 2 the ContextMenu.
+    const auto open = app.state("open", 0);
+    const auto position = app.state("position", Point{});
+    const auto gone = app.state("gone", false);
+    std::vector<std::string> controls;
+    (void)app.command(Command("menu.open", "Open").run([&](Change& change) { change.set(open, 1); }));
+    (void)app.command(Command("menu.close", "Close").run([&](Change& change) {
+        controls.push_back(change.control());
+        change.set(open, 0);
+    }));
+    (void)app.command(Command("menu.context", "Open here").run([&](Change& change) {
+        if (!change.position()) return;
+        change.set(open, 2);
+        change.set(position, *change.position());
+    }));
+    int chosen = 0;
+    (void)app.command(Command("item.one", "One").run([&](Change& change) {
+        ++chosen;
+        change.set(open, 0);
+    }));
+    (void)app.command(Command("item.two", "Two"));
+    (void)app.command(Command("app.other", "Other").action("other"));
+    const std::vector<MenuItem> items{{"one", "One", "item.one"}, {"two", "Two", "item.two"}};
+    take(app.mount([&] {
+        std::vector<Element> children{Button("Open", "menu.open").id("opener"), Button("Other", "other").id("other")};
+        if (!gone.read()) children.push_back(Button("Asset", "other").id("asset"));
+        children.push_back(Menu("Commands", "opener", items, {.node = {.id = "menu"}, .open = open.read() == 1},
+                                {.close = "menu.close"}));
+        children.push_back(ContextMenu("Commands", "asset", position.read(), items,
+                                       {.node = {.id = "context"}, .open = open.read() == 2},
+                                       {.close = "menu.close", .open = "menu.context"}));
+        return Column(std::move(children)).id("form").gap(8);
+    }));
+    const auto send = [&](auto data, CommandSource source = CommandSource::keyboard) {
+        return take(app.dispatch({at(), data}, source));
+    };
+    const auto click = [&](std::string_view id, PointerButton button = PointerButton::primary) {
+        const auto point = center(app, id);
+        auto pressed = send(PointerDown{{1}, point, button}, CommandSource::pointer);
+        (void)send(PointerUp{{1}, point, button}, CommandSource::pointer);
+        return pressed;
+    };
+    const auto command = [](const RuntimeUpdate& update) {
+        return update.executions.empty() ? std::string() : update.executions.front().invocation.command;
+    };
+
+    // The anchor's command opens the Menu, which focuses its first item; hovering another focuses it.
+    (void)click("opener");
+    check(open.read() == 1 && app.focused() == "menu-item-one", "An opened Menu must focus its first item");
+    (void)send(PointerMove{{1}, center(app, "menu-item-two")}, CommandSource::pointer);
+    check(app.focused() == "menu-item-two", "Hovering an item must focus it");
+    // Escape requests the close command and returns focus to the anchor.
+    const auto escaped = send(KeyDown{Key::escape});
+    check(escaped.consumed && command(escaped) == "menu.close" && open.read() == 0 && app.focused() == "opener" &&
+              controls.back() == "menu",
+          "Escape must close the Menu through its close command and focus the anchor");
+    // A press outside closes it without pressing what it lands on.
+    (void)click("opener");
+    const auto outside = send(PointerDown{{2}, center(app, "other")}, CommandSource::pointer);
+    check(outside.consumed && command(outside) == "menu.close" && open.read() == 0 && !app.pressed({2}),
+          "A press outside must close the Menu and go no further");
+    (void)send(PointerUp{{2}, center(app, "other")}, CommandSource::pointer);
+    // FocusNext closes it and moves on from the anchor.
+    (void)click("opener");
+    const auto next = send(FocusNext{});
+    check(command(next) == "menu.close" && open.read() == 0 && app.focused() == "other",
+          "FocusNext must close the Menu and move on from its anchor");
+    // A secondary press on the target opens the ContextMenu at the press.
+    const auto asset = center(app, "asset");
+    const auto secondary = click("asset", PointerButton::secondary);
+    check(secondary.consumed && command(secondary) == "menu.context" && open.read() == 2 && position.read() == asset &&
+              app.focused() == "context-item-one",
+          "A secondary press must open the ContextMenu at the press through its open command");
+    // Activating an item runs its own command, which closes the menu.
+    const auto activated = send(Activate{});
+    check(command(activated) == "item.one" && chosen == 1 && open.read() == 0, "An item must run its own command");
+    // Shift+F10 on the focused target opens it below the target.
+    (void)take(app.update([&](Change& change) { change.focus("asset"); }));
+    const auto keyed = send(KeyDown{Key::f10, {.shift = true}});
+    const auto target = box(app, "asset");
+    check(keyed.consumed && open.read() == 2 &&
+              position.read() == Point{target.origin.x, target.origin.y + target.size.height},
+          "Shift+F10 must open the ContextMenu below its target");
+    // A ContextMenu whose target leaves closes through its close command before the call returns.
+    const auto left = take(app.update([&](Change& change) { change.set(gone, true); }));
+    check(open.read() == 0 && left.executions.size() == 1 && command(left) == "menu.close" &&
+              controls.back() == "context",
+          "A menu whose anchor leaves must close through its close command");
+
+    // A Menu cannot have an open action, and menu commands must be registered.
+    PlaceholderTextShaper other_text;
+    Runtime bare({.viewport = {320, 320}, .text = &other_text});
+    (void)bare.command(Command("item.one", "One"));
+    (void)bare.command(Command("item.two", "Two"));
+    const auto code_of = [](const auto& result, std::string_view code) {
+        return std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
+                           [&](const Diagnostic& diagnostic) { return diagnostic.code == code; });
+    };
+    const auto unregistered =
+        bare.mount(Column({Button("Open", "item.two").id("opener"),
+                           Menu("Commands", "opener", items, {.node = {.id = "menu"}}, {.close = "menu.missing"})})
+                       .id("form"));
+    check(!unregistered && code_of(unregistered, "runtime_menu"), "An unregistered close command must reject");
+    const auto opened = bare.mount(
+        Column({Button("Open", "item.two").id("opener"),
+                Menu("Commands", "opener", items, {.node = {.id = "menu"}}, {.close = "item.two", .open = "item.one"})})
+            .id("form"));
+    check(!opened && code_of(opened, "menu_actions"), "A Menu with an open action must reject");
+}
+
 // Typed drags of a DragDropRoute stage the drag on its state, whose checks can clear a target, and a release over the
 // target the state holds requests the route's command once with the arguments the route makes.
 void typed_drag_drop() {
@@ -3019,6 +3137,7 @@ int main() {
         combobox_binding();
         color_picker_routing();
         searchable_combobox_routing();
+        menu_routing();
         number_scrub();
         typed_drag_drop();
         row_reorder();
@@ -3028,7 +3147,7 @@ int main() {
         host_integration();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, clipboard, caret placement, capture, focus, "
-               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, ColorPicker, SearchableComboBox, number scrub, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording and host integration "
+               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, ColorPicker, SearchableComboBox, menu, number scrub, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording and host integration "
                "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

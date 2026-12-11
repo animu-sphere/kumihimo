@@ -277,6 +277,11 @@ struct Runtime::View {
     // and the command that makes each list's option active.
     std::map<std::string, SearchableComboBoxDispatcher, std::less<>> searches;
     std::map<std::string, std::string, std::less<>> actives;
+    // Menu and ContextMenu routing by author ID, which keeps each menu's open state across replacements, the commands
+    // each requests and the menus whose refresh found them open without an anchor that takes input.
+    std::map<std::string, MenuDispatcher, std::less<>> menus;
+    std::map<std::string, authoring::MenuActions, std::less<>> menu_actions;
+    std::vector<std::string> stranded;
     // The row dragging of each ListView and TreeView that reorders, by author ID.
     std::map<std::string, CollectionReorder, std::less<>> reorders;
     // The tab dragging of each DockSpace that rearranges, by author ID.
@@ -692,6 +697,25 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
         auto refreshed = search.refresh(view->hit());
         if (!refreshed) return reject(refreshed);
         view->searches.emplace(id, std::move(search));
+        if (!refreshed.value->focus) continue;
+        focus = view->focus.focus(view->hit(), *refreshed.value->focus);
+        if (!focus) return reject(focus);
+        reveal = true;
+    }
+    // A menu that opened focuses its first eligible item, and one that closed focuses its anchor.
+    view->menu_actions = std::move(authored.value->menus);
+    for (const auto& [id, actions] : view->menu_actions) {
+        for (const auto* command : {&actions.close, &actions.open})
+            if (!command->empty() && !view->commands.lookup(*command))
+                return fail<R>(
+                    error("runtime_menu", "Register the command '" + *command + "' that menu '" + id + "' requests."));
+        auto menu = MenuDispatcher(id);
+        if (accepted_)
+            if (const auto kept = accepted_->menus.find(id); kept != accepted_->menus.end()) menu = kept->second;
+        auto refreshed = menu.refresh(view->hit());
+        if (!refreshed) return reject(refreshed);
+        view->menus.emplace(id, std::move(menu));
+        if (refreshed.value->dismiss) view->stranded.push_back(id);
         if (!refreshed.value->focus) continue;
         focus = view->focus.focus(view->hit(), *refreshed.value->focus);
         if (!focus) return reject(focus);
@@ -1119,6 +1143,8 @@ Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource sour
     if (popped.done) return std::move(*popped.done);
     search(event, source, popped);
     if (popped.done) return std::move(*popped.done);
+    open_menus(event, source, popped);
+    if (popped.done) return std::move(*popped.done);
     route_drag(node_drags_, event, source, popped);
     if (popped.done) return std::move(*popped.done);
     scrub(event, source, popped);
@@ -1403,6 +1429,72 @@ void Runtime::search(const InputEvent& event, CommandSource source, Popped& popp
         return;
     }
     popped.update = std::move(update);
+}
+
+// Every Menu and ContextMenu sees the input after the SearchableComboBox lists. An item or anchor it focuses takes
+// focus in the accepted presentation, and opening or closing requests the menu's own commands: the runtime owns no
+// open state or position.
+void Runtime::open_menus(const InputEvent& event, CommandSource source, Popped& popped) {
+    std::vector<std::pair<std::string, MenuDispatchResult>> results;
+    for (auto& [id, menu] : accepted_->menus) {
+        auto result = menu.dispatch(accepted_->hit(), event, accepted_->focused);
+        if (!result) {
+            popped.done = fail<RuntimeUpdate>(result);
+            return;
+        }
+        // A ContextMenu that the host opens itself leaves the opening press or key to ordinary routing.
+        if (result.value->open_at && accepted_->menu_actions.at(id).open.empty()) *result.value = {};
+        results.emplace_back(id, *result.value);
+    }
+    bool consumed = false;
+    auto update = std::move(popped.update);
+    const bool reveal = !pointer_input(event);
+    // The results name nodes of the presentation they were dispatched against; once a command replaces it, only the
+    // menus' own commands still run.
+    const auto presented = accepted_->commands.generation();
+    for (auto& [id, result] : results) {
+        consumed = consumed || result.consumed;
+        if (result.focus && accepted_->commands.generation() == presented) {
+            auto focus = accepted_->focus;
+            auto moved = focus.focus(accepted_->hit(), *result.focus);
+            if (!moved) {
+                popped.done = fail<RuntimeUpdate>(moved);
+                return;
+            }
+            auto shown =
+                show(*accepted_, std::move(focus), moved.value->focused, accepted_->pointer, accepted_->pointers);
+            if (!shown) {
+                popped.done = fail<RuntimeUpdate>(shown);
+                return;
+            }
+            update.replaced = update.replaced || *shown.value;
+        }
+        if (!result.open_at && !result.dismiss) continue;
+        const auto& actions = accepted_->menu_actions.at(id);
+        auto requested = request_menu(id, result.open_at ? actions.open : actions.close, result.open_at,
+                                      std::move(update), source, reveal);
+        if (!requested) {
+            popped.done = std::move(requested);
+            return;
+        }
+        update = std::move(*requested.value);
+    }
+    if (consumed) {
+        update.consumed = true;
+        popped.done = Result<RuntimeUpdate>{std::move(update), {}};
+        return;
+    }
+    popped.update = std::move(update);
+}
+
+Result<RuntimeUpdate> Runtime::request_menu(const std::string& id, const std::string& command,
+                                            std::optional<Point> position, RuntimeUpdate update, CommandSource source,
+                                            bool reveal) {
+    Change change;
+    change.control_ = id;
+    change.position_ = position;
+    auto invocation = accepted_->commands.resolve({accepted_->commands.generation(), command, {}, source, ++sequence_});
+    return execute(std::move(invocation), std::move(update), std::move(change), reveal);
 }
 
 // A primary press on a NumberInput or VectorInput component holds the pointer and focuses the component, which shows
@@ -1705,7 +1797,18 @@ Result<RuntimeUpdate> Runtime::follow(Result<RuntimeUpdate> result) {
     }
     result = follow(tab_drags_, std::move(result));
     if (!result) return result;
-    return follow(row_drags_, std::move(result));
+    result = follow(row_drags_, std::move(result));
+    if (!result) return result;
+    // A menu open without an anchor that takes input closes; each is asked once per call.
+    const auto stranded = accepted_->stranded;
+    for (const auto& id : stranded) {
+        const auto actions = accepted_->menu_actions.find(id);
+        if (actions == accepted_->menu_actions.end()) continue;
+        result = request_menu(id, actions->second.close, std::nullopt, std::move(*result.value), CommandSource::agent,
+                              false);
+        if (!result) return result;
+    }
+    return result;
 }
 
 // Key and text input edit the focused text field through its activate owner, as the field's contract asks.
