@@ -852,8 +852,8 @@ CommandObjectIds item_ids(const State& state) {
     return ids;
 }
 ValidationContext action_context(const State& state) {
-    ValidationContext context{{"scene.toggle", "item.rename", "item.reset", "menu.open", "dock.resize", "edit.undo",
-                               "edit.redo", "selection.show", "hierarchy.select_all"}};
+    ValidationContext context{{"scene.toggle", "item.rename", "item.reset", "menu.open", "menu.close", "menu.context",
+                               "dock.resize", "edit.undo", "edit.redo", "selection.show", "hierarchy.select_all"}};
     // Each panel's tab shows it in its stack.
     for (const auto& [key, title] : panel_titles) context.actions.insert("dock.show." + key);
     // Every editor the reflected properties generate requests one of the schema's actions.
@@ -923,6 +923,8 @@ const std::map<std::string, CommandText, std::less<>> command_texts{
     {"material.search", {"Search materials", "Material", "Edit the Material field's query."}},
     {"material.toggle", {"Open or close materials", "Material", "Show or hide the Material list."}},
     {"material.active", {"Highlight material", "Material", "Make another material the Material list's active one."}},
+    {"menu.close", {"Close item actions", "View", "Close the open item actions menu."}},
+    {"menu.context", {"Show item actions here", "View", "Open the selected item's actions where they were asked for."}},
     {"item.texture", {"Edit texture path", "Texture", "Edit the shown item's texture path."}},
     {"item.texture.browse", {"Choose texture file", "Texture", "Open a file chooser for the shown item's texture."}},
     {"check.start",
@@ -1720,9 +1722,12 @@ ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDr
                             .open = bar_open ? std::optional(state.bar_menu) : std::nullopt,
                             .submenus = std::move(open_submenus)});
     std::vector<ui::Element> layers = std::move(bar.menus);
-    layers.push_back(ui::Menu("Item actions", "actions", commands, popup("actions-menu", OpenMenu::actions)));
-    layers.push_back(
-        ui::ContextMenu("Item actions", "selected", state.position, commands, popup("item-menu", OpenMenu::context)));
+    // The runtime routes both item menus: closing runs menu.close, and opening at a position menu.context.
+    layers.push_back(ui::Menu("Item actions", "actions", commands, popup("actions-menu", OpenMenu::actions),
+                              {.close = "menu.close"}));
+    layers.push_back(ui::ContextMenu("Item actions", "selected", state.position, commands,
+                                     popup("item-menu", OpenMenu::context),
+                                     {.close = "menu.close", .open = "menu.context"}));
     for (auto& layer : fields.layers) layers.push_back(std::move(layer));
     // The Spacer keeps the item tools at the trailing edge of the header. The toolbar centers its tools;
     // its Separators stretch on their own to span the tools' height.
@@ -2133,11 +2138,11 @@ std::vector<Diagnostic> problems(const Result<ui::RuntimeUpdate>& result) {
 }
 // The Inspector application on the runtime facade. The runtime composes Form from the presented state, runs the
 // Inspector's commands and routes the input it handles: focus and pointer routing, text editing with the clipboard
-// and IME, the Purpose ComboBox, the Display ColorPicker and color drag, the Material SearchableComboBox, the amount
-// Slider, numeric scrubbing, the dock splitters and panel tab drags, the Hierarchy row drags, wheel scrolling and caret
-// placement. Input it does not route yet goes to the Inspector's own dispatchers first, which observe the accepted
-// presentation and answer through runtime updates, commands and focus requests: the command palette Modal and the
-// menu bar and item menus.
+// and IME, the Purpose ComboBox, the Display ColorPicker and color drag, the Material SearchableComboBox, the item
+// menus, the amount Slider, numeric scrubbing, the dock splitters and panel tab drags, the Hierarchy row drags, wheel
+// scrolling and caret placement. Input it does not route yet goes to the Inspector's own dispatchers first, which
+// observe the accepted presentation and answer through runtime updates, commands and focus requests: the command
+// palette Modal and the menu bar.
 class App final {
 public:
     // The accepted state, which host work changes before it presents it with refresh(); every command starts its
@@ -2345,6 +2350,7 @@ private:
         if (command == "dock.resize" && !change.size()) return;
         if ((command == "color.area" || command == "color.hue") && !change.color()) return;
         if (command == "material.active" && !change.active()) return;
+        if (command == "menu.context" && !change.position()) return;
         State candidate = state;
         const auto& arguments = change.arguments();
         if (command.starts_with("select.")) {
@@ -2522,7 +2528,14 @@ private:
             candidate.dock = default_dock();
         } else if (command == "menu.open")
             candidate.menu = OpenMenu::actions;
-        else if (command.starts_with("menubar.")) {
+        else if (command == "menu.close") {
+            // Closes either item menu; other popups stay as they are.
+            if (candidate.menu == OpenMenu::actions || candidate.menu == OpenMenu::context)
+                candidate.menu = OpenMenu::none;
+        } else if (command == "menu.context") {
+            candidate.menu = OpenMenu::context;
+            candidate.position = *change.position();
+        } else if (command.starts_with("menubar.")) {
             // A trigger opens its menu, closing any other popup, or closes it while it is open.
             const auto key = command.substr(8);
             const bool open = candidate.menu == OpenMenu::bar && candidate.bar_menu == key;
@@ -3086,17 +3099,6 @@ public:
         // Switching runs the other trigger's command, which opens its menu in place of the open one.
         if (bar.action) checked(operate(*bar.action, source));
         if (bar.consumed) return;
-        auto transition = take(context_menu.dispatch(view.hit(), event, view.focused));
-        if (!transition.consumed && !transition.dismiss)
-            transition = take(menu.dispatch(view.hit(), event, view.focused));
-        if (transition.focus) focus_node(*transition.focus);
-        if (transition.open_at || transition.dismiss) {
-            state.menu = transition.open_at ? OpenMenu::context : OpenMenu::none;
-            if (transition.open_at) state.position = *transition.open_at;
-            cancel_pointers();
-            refresh();
-        }
-        if (transition.consumed) return;
         // The runtime's open Purpose list takes a press anywhere before the host's controls; its keys follow the
         // ordinary routing below.
         if (state.menu == OpenMenu::purpose && !key_input(event)) return forward(event, source);
@@ -3517,7 +3519,6 @@ private:
     // The last eased paint present() built, while it differs from the accepted paint.
     UiDrawList presented;
     bool presence_initialized = false, notices_presented = false;
-    MenuDispatcher menu{"actions-menu"}, context_menu{"item-menu"};
     MenuBarDispatcher menu_bar{"menubar"};
     ModalDispatcher palette_modal{"palette"};
     // Host requests a command reads while it runs, set only around the runtime call that runs it.
@@ -3592,10 +3593,6 @@ private:
         const auto layer = take(palette_modal.refresh(view.hit(), view.focused));
         aim(layer.focus);
         bool dismissed = false;
-        for (const auto& transition : {take(menu.refresh(view.hit())), take(context_menu.refresh(view.hit()))}) {
-            aim(transition.focus);
-            dismissed = dismissed || transition.dismiss;
-        }
         // Opening a menu bar menu focuses its first command; closing returns focus to where it was.
         const auto bar = take(menu_bar.refresh(view.hit()));
         aim(bar.focus);

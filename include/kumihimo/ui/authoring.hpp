@@ -345,6 +345,15 @@ struct PopupProps {
     PopupSide side = PopupSide::bottom;
     float gap = 4;
 };
+// Commands the runtime facade requests for a Menu or ContextMenu; it routes the menu when `close` is set.
+struct MenuActions {
+    // Closes the open menu, for Escape, Cancel, Tab, a press outside it or its anchor leaving; the host clears its
+    // open state.
+    std::string close;
+    // ContextMenu only: opens it at Change::position(), for a secondary press on its target or Shift+F10 on a focused
+    // control within it; the host sets its open state and position. Needs `close`.
+    std::string open;
+};
 struct DragPreviewProps {
     Props node;
     float offset = 14; // Logical units right of and below the pointer, or left of and above it once flipped.
@@ -673,8 +682,8 @@ private:
     friend Element PropertyGrid(std::vector<InspectorRow>, PropertyGridProps);
     friend Element Popup(std::string, std::vector<Element>, PopupProps);
     friend Element Tooltip(std::string, Value<std::string>, PopupProps);
-    friend Element Menu(std::string, std::string, std::vector<MenuItem>, PopupProps);
-    friend Element ContextMenu(std::string, std::string, Point, std::vector<MenuItem>, PopupProps);
+    friend Element Menu(std::string, std::string, std::vector<MenuItem>, PopupProps, MenuActions);
+    friend Element ContextMenu(std::string, std::string, Point, std::vector<MenuItem>, PopupProps, MenuActions);
     friend MenuBarParts MenuBar(std::string, std::vector<MenuBarMenu>, MenuBarProps);
     friend Element DragPreview(Point, std::vector<Element>, DragPreviewProps);
     friend Element Modal(std::vector<Element>, ModalProps);
@@ -922,9 +931,12 @@ Element Popup(std::string anchor, std::vector<Element> children, PopupProps = {}
 Element Tooltip(std::string anchor, Value<std::string> text, PopupProps = {});
 // Single-level command menus. Require a stable node ID; item IDs are <id>-item-<key>.
 // ContextMenu uses a root-logical position, clamped to the viewport, while target
-// remains its visibility/focus-recovery anchor. The host owns open/close state.
-Element Menu(std::string label, std::string anchor, std::vector<MenuItem>, PopupProps = {});
-Element ContextMenu(std::string label, std::string target, Point position, std::vector<MenuItem>, PopupProps = {});
+// remains its visibility/focus-recovery anchor. The host owns open/close state; route input through
+// MenuDispatcher, which the runtime facade does for a menu with actions.close. A Menu rejects actions.open, and
+// a ContextMenu actions.open without actions.close, with menu_actions.
+Element Menu(std::string label, std::string anchor, std::vector<MenuItem>, PopupProps = {}, MenuActions = {});
+Element ContextMenu(std::string label, std::string target, Point position, std::vector<MenuItem>, PopupProps = {},
+                    MenuActions = {});
 // Controlled application menu bar. `bar` is the inline <id> Row, projected as a menu_bar named by the
 // display-none <id>-title, holding one <id>-<key> trigger per menu in order: a button showing the menu's
 // label, whose `expanded` is the menu's open state and whose activate action is the menu's action. `menus`
@@ -1333,6 +1345,8 @@ struct Presentation {
     std::map<std::string, std::string, std::less<>> searchable_comboboxes;
     // The trigger author ID of each ColorPicker, whose panel the runtime facade routes, with its presented color.
     std::map<std::string, HsvColor, std::less<>> color_pickers;
+    // The commands of each Menu and ContextMenu with a close command, whose input the runtime facade routes.
+    std::map<std::string, MenuActions, std::less<>> menus;
     // The row dragging of each ListView and TreeView with CollectionProps::reorder, under its author ID.
     std::map<std::string, CollectionReorder, std::less<>> reorders;
     // The tab dragging of each DockSpace with DockSpaceProps::rearrange, under its author ID.

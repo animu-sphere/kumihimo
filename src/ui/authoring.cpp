@@ -68,6 +68,7 @@ struct ElementData {
     bool split = false;
     bool combobox = false;                    // A ComboBox trigger, recorded under its author ID.
     std::string searchable;                   // A SearchableComboBox field's active command, under its author ID.
+    std::optional<MenuActions> menu;          // A routed Menu's or ContextMenu's commands, under its author ID.
     std::optional<HsvColor> color_picker;     // A ColorPicker trigger's presented color, under its author ID.
     std::optional<CollectionReorder> reorder; // A ListView's or TreeView's row dragging, under its author ID.
     std::optional<DockControl> dock;          // A DockSpace's tab dragging, under its author ID.
@@ -360,6 +361,7 @@ struct Lowerer {
             if (data.split) result.splits.insert(*data.props.id);
             if (data.combobox) result.comboboxes.insert(*data.props.id);
             if (!data.searchable.empty()) result.searchable_comboboxes[*data.props.id] = data.searchable;
+            if (data.menu) result.menus[*data.props.id] = *data.menu;
             if (data.color_picker) result.color_pickers[*data.props.id] = *data.color_picker;
             if (data.reorder) result.reorders.emplace(*data.props.id, *data.reorder);
             if (data.dock) result.docks.emplace(*data.props.id, *data.dock);
@@ -638,8 +640,10 @@ Element Tooltip(std::string anchor, Value<std::string> text, PopupProps props) {
     data->properties["pointer_events"] = false;
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
-Element Menu(std::string label, std::string anchor, std::vector<MenuItem> items, PopupProps props) {
-    const auto again = detail::again(props, [=](PopupProps p) { return Menu(label, anchor, items, std::move(p)); });
+Element Menu(std::string label, std::string anchor, std::vector<MenuItem> items, PopupProps props,
+             MenuActions actions) {
+    const auto again =
+        detail::again(props, [=](PopupProps p) { return Menu(label, anchor, items, std::move(p), actions); });
     auto content =
         detail::Lowerer::flat_collection(std::move(label), {}, std::move(items), {.node = props.node}, "menu");
     if (!props.node.style.overflow) props.node.style.overflow = Overflow::scroll;
@@ -647,16 +651,29 @@ Element Menu(std::string label, std::string anchor, std::vector<MenuItem> items,
     auto data = std::make_shared<detail::ElementData>(*popup.data_);
     data->properties.insert(content.data_->properties.begin(), content.data_->properties.end());
     data->diagnostics = content.data_->diagnostics;
+    if (!actions.open.empty())
+        data->diagnostics.push_back(
+            {"menu_actions",
+             Severity::error,
+             {},
+             "Open a Menu through its anchor's command; only a ContextMenu has an open action."});
+    if (!actions.close.empty()) data->menu = std::move(actions);
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 Element ContextMenu(std::string label, std::string target, Point position, std::vector<MenuItem> items,
-                    PopupProps props) {
-    const auto again =
-        detail::again(props, [=](PopupProps p) { return ContextMenu(label, target, position, items, std::move(p)); });
-    auto menu = Menu(std::move(label), std::move(target), std::move(items), std::move(props));
+                    PopupProps props, MenuActions actions) {
+    const auto again = detail::again(
+        props, [=](PopupProps p) { return ContextMenu(label, target, position, items, std::move(p), actions); });
+    auto menu = Menu(std::move(label), std::move(target), std::move(items), std::move(props), {.close = actions.close});
     auto data = std::make_shared<detail::ElementData>(*menu.data_);
     data->properties["popup_x"] = static_cast<double>(position.x);
     data->properties["popup_y"] = static_cast<double>(position.y);
+    if (!actions.open.empty() && actions.close.empty())
+        data->diagnostics.push_back({"menu_actions",
+                                     Severity::error,
+                                     {},
+                                     "Give a ContextMenu that opens through the runtime a close action too."});
+    if (data->menu) data->menu->open = std::move(actions.open);
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 MenuBarParts MenuBar(std::string label, std::vector<MenuBarMenu> menus, MenuBarProps props) {

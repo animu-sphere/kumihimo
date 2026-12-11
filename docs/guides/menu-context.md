@@ -27,6 +27,20 @@ Both menus require a stable `node.id` and are direct root children after ordinar
 
 `Menu` uses the ordinary [Popup side/gap and flip/shift rules](popup-tooltip.md). `ContextMenu` instead places its leading corner at the requested **root-logical** point and shifts it inside the root-content/viewport boundary on resize. Its `target` remains the visibility/lifetime anchor, not a strict reference. Missing, hidden, zero-area or fully clipped targets suppress the subtree. Scrolling a still-visible target retains the requested context point; this is not an anchor-relative offset. Root clips and minimum-size floors still apply.
 
+## On the runtime facade
+
+On the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) the runtime routes a menu given a close command in the trailing `MenuActions`, and a ContextMenu also an open command; register both, or the presentation is rejected with `runtime_menu`:
+
+```cpp
+ui::Menu("Asset actions", "actions", items, {.node = {.id = "actions-menu"}, .open = actions_open},
+         {.close = "menu.close"});
+ui::ContextMenu("Asset actions", "asset", context_position, items,
+                {.node = {.id = "asset-menu"}, .open = context_open},
+                {.close = "menu.close", .open = "menu.context"});
+```
+
+The close command clears the open state. The open command opens the ContextMenu at `Change::position()`, which a secondary press on the target or Shift+F10 sets; without one, such as from an agent, it has nowhere to open. The runtime focuses the first item on opening and the anchor on closing, runs the close command for Escape, `Cancel`, Tab, a press outside and an anchor that leaves while the menu is open, and leaves item activation on the ordinary command path. A Menu has no open action: its anchor's own command opens it. A host without the runtime wires the menus as below.
+
 ## Wire the host
 
 Include [popup.hpp](../../include/kumihimo/input/popup.hpp) and retain a `MenuDispatcher` for each menu's stable ID, plus ordinary `PointerDispatcher`/`FocusDispatcher` instances.

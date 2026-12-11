@@ -93,6 +93,9 @@ public:
     // The option key a SearchableComboBox's Up/Down or hover requested to make active, one of its shown enabled
     // options; absent for other requests. Set it as the field's active option to accept it.
     const std::string* active() const noexcept { return active_ ? &*active_ : nullptr; }
+    // The root-logical position a ContextMenu was asked to open at, by a secondary press on its target or Shift+F10
+    // on a focused control within it; absent for other requests. Set it as the menu's position to accept it.
+    std::optional<Point> position() const noexcept { return position_; }
     // The scrub a pointer drag over a NumberInput or VectorInput component requested; absent for other requests.
     // Parse the origin with the field's range and step from it, then set the value and its text to accept it;
     // failing the change, such as for an origin that is not a number, ends the scrub.
@@ -164,6 +167,7 @@ private:
     std::optional<Scrub> scrub_;
     std::optional<HsvColor> color_;
     std::optional<std::string> active_;
+    std::optional<Point> position_;
     std::optional<Diagnostic> failure_;
     const detail::StateRuleMap* rules_ = nullptr; // The runtime's state rules while its work runs.
     std::vector<std::string> staged_;   // Paths of states with rules this change staged, in first-staged order.
@@ -424,6 +428,15 @@ public:
     // on. Typing, a press elsewhere on the field and the field's other keys stay ordinary text input. A field that
     // takes no input stays as the composition presents it, and a presentation whose active command is not
     // registered is rejected with runtime_searchable_combobox.
+    // Each Menu and ContextMenu with an ID and a close action comes next, as MenuDispatcher routes it. A menu that
+    // opens focuses its first eligible item, and one that closes focuses its anchor; hovering an item focuses it.
+    // Escape, Cancel and a press outside an open menu request its close command, node-free, and go no further; Tab,
+    // Shift-Tab, FocusNext and FocusPrevious request it and are routed on from the anchor. A secondary press on a
+    // ContextMenu's target, or Shift+F10 on a focused control within it, requests its open command with
+    // Change::position() and goes no further. Activating an item stays on the ordinary command path, so the item's
+    // command closes the menu. A menu left open after its anchor stopped taking input is closed through its close
+    // command before the call returns. A presentation whose menu commands are not registered is rejected with
+    // runtime_menu.
     // Typed drags of each DragDropRoute come next, in registration order, as DragDropDispatcher routes them. A
     // primary press on a source stays an ordinary press until it travels the threshold; the drag then starts, ending
     // the ordinary press, unless the route's command is disabled or a check on its state refuses it. The runtime
@@ -577,6 +590,11 @@ private:
     void pick(const InputEvent&, CommandSource, Popped&);
     // Each SearchableComboBox's list, which may request the active option, choose it or open and close.
     void search(const InputEvent&, CommandSource, Popped&);
+    // Each Menu's and ContextMenu's input, which may focus its items, open it or close it.
+    void open_menus(const InputEvent&, CommandSource, Popped&);
+    // Requests a menu's close or open command node-free, naming the menu as the control.
+    Result<RuntimeUpdate> request_menu(const std::string& id, const std::string& command, std::optional<Point>,
+                                       RuntimeUpdate, CommandSource, bool reveal);
     // Typed drags, tab drags in the DockSpaces or row drags in the collections that the accepted presentation routes,
     // each a NodeDrag, TabDrag or RowDrag; a drag that ends without taking the input, as Tab ends it, leaves its update in `popped`
     // for ordinary routing to continue.
