@@ -105,7 +105,7 @@ Accepted when addition, removal, reordering, several instances of one component 
 
 ## Proposed shape, Slang and animation facade
 
-Kumihimo's own rendering should be usable without exposing GPU resources or shader registration in ordinary UI code.
+Kumihimo's own rendering should be usable without exposing GPU resources or shader registration in ordinary UI code. The [fill and shape modifiers](../architecture/ui-model.md#implemented-c-form-authoring) are implemented; parameter type checks and property animation remain proposed.
 
 ```cpp
 Box()

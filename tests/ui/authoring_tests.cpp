@@ -422,6 +422,33 @@ void modifiers() {
     const auto cell = lower(text.grid_cell(2, 3)).styles[0];
     check(cell.grid_column == std::uint16_t{2} && cell.grid_row == std::uint16_t{3},
           "grid_cell must declare the child's Grid column and row");
+    // A fill or shape declares the background's whole paint or geometry, so the last one wins whatever its kind.
+    const Color navy{.1f, .1f, .3f, 1};
+    const auto aurora = Shader("aurora").param("intensity", 1).param("tint", navy).time_rate(.5f);
+    const auto filled = lower(text.fill(aurora).fill(LinearGradient{}).fill(Solid(navy))).styles[0];
+    check(filled.background == navy && filled.background_gradient && !*filled.background_gradient &&
+              filled.background_procedural && !*filled.background_procedural,
+          "A later solid fill must replace an earlier shader and gradient");
+    const auto shaded = lower(text.fill(Solid(navy)).fill(aurora.fallback(LinearGradient{}))).styles[0];
+    check(shaded.background == Color{} && shaded.background_gradient == std::optional<Gradient>{LinearGradient{}} &&
+              shaded.background_procedural == std::optional<ProceduralFill>{aurora.request()} &&
+              aurora.request().named_parameters->at("intensity") == ProceduralValue{1.f},
+          "A shader fill must declare its request and its fallback");
+    check(lower(text.fill(aurora)).styles == lower(text.style(Fill(aurora).declarations())).styles,
+          "A fill modifier must declare what its declarations do");
+    const auto blob = Sdf("blob").param("rim", .2).glow(4, navy).fallback(RoundedRect(6));
+    const auto shaped = lower(text.shape(Ellipse()).shape(blob)).styles[0];
+    check(shaped.background_shape == FillShape::rectangle && shaped.corner_radius == 6.f &&
+              shaped.background_custom_shape == std::optional<CustomShape>{blob.request()},
+          "A signed-distance shape must declare its request and its built-in fallback");
+    const auto plain = lower(text.shape(blob).shape(Ellipse())).styles[0];
+    check(plain.background_shape == FillShape::ellipse && plain.corner_radius == 0.f && plain.background_custom_shape &&
+              !*plain.background_custom_shape,
+          "A later built-in shape must replace an earlier signed-distance shape");
+    const auto invalid = ui.lower(Text("Bad").fill(Shader("bad name")).source(origin), toggles);
+    check(!invalid && has(invalid.diagnostics, "invalid_identifier", "/root/style/background_procedural/shader") &&
+              invalid.diagnostics[0].source && invalid.diagnostics[0].source->location == origin,
+          "An invalid shader request must be rejected at its use site");
     // Parts of a composition that cannot be composed again report modifier_unsupported.
     const auto parts = ComboBox("Pick", "a", {{"a", "A", "pick"}}, "toggle", {.node = {.id = "picker"}});
     const auto unsupported = ui.lower(Column({parts.field.id("other"), parts.list}), toggles);

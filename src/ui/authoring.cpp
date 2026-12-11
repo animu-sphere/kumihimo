@@ -540,6 +540,8 @@ Element Element::justify(Justify justify) const { return style({.justify = justi
 Element Element::background(Color background) const { return style({.background = background}); }
 Element Element::color(Color color) const { return style({.color = color}); }
 Element Element::font_size(float size) const { return style({.text = {.size = size}}); }
+Element Element::fill(const Fill& fill) const { return style(fill.declarations()); }
+Element Element::shape(const Shape& shape) const { return style(shape.declarations()); }
 
 Element Document(SourcedDocument loaded) {
     // A map for another document would locate diagnostics at the wrong bytes, so it is checked first.

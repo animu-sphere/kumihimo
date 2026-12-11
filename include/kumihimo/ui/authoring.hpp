@@ -9,6 +9,7 @@
 #include <kumihimo/layout/layout_box.hpp>
 #include <kumihimo/render/external_texture.hpp>
 #include <kumihimo/ui/dock_layout.hpp>
+#include <kumihimo/ui/shape_fill.hpp>
 #include <map>
 #include <set>
 #include <span>
@@ -663,6 +664,9 @@ public:
     Element background(Color) const;
     Element color(Color) const;
     Element font_size(float) const;
+    // Declares the background's whole paint or geometry, replacing the earlier fill or shape of any kind.
+    Element fill(const Fill&) const;
+    Element shape(const Shape&) const;
 
 private:
     explicit Element(std::shared_ptr<const detail::ElementData> data) : data_(std::move(data)) {}

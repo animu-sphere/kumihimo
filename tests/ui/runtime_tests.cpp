@@ -1049,6 +1049,61 @@ void frame_time() {
     check(shader_time() == 3.5f, "Feedback must paint at the accepted time");
 }
 
+// Switching a standard fill or shape to a Slang one changes paint alone: the tree, layout and focus stay.
+void shader_fills() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = viewport, .text = &text});
+    const Color navy{.1f, .1f, .3f, 1}, cyan{0, .8f, .9f, 1};
+    const auto shaded = app.state("shaded", false);
+    (void)app.command(Command("app.shade", "Shade").run([&](Change& change) { change.set(shaded, true); }));
+    take(app.mount([&] {
+        const bool on = shaded.read();
+        const auto card =
+            Stack({Text("Card").id("label")})
+                .id("card")
+                .width(80.f)
+                .height(40.f)
+                .shape(on ? Shape(Sdf("test.blob").param("rim", .25).fallback(Ellipse())) : RoundedRect(8))
+                .fill(on ? Fill(Shader("test.aurora")
+                                    .param("intensity", .8)
+                                    .param("color", cyan)
+                                    .time_rate(1)
+                                    .fallback(navy))
+                         : Solid(navy));
+        return Column({card, Button("Shade", "app.shade").id("shade")}).id("root");
+    }));
+    const auto card = [&] {
+        const auto& frame = app.frame();
+        for (const auto& command : frame.commands)
+            if (const auto* rect = std::get_if<DrawRect>(&command); rect && rect->rect.size == Size{80, 40})
+                return *rect;
+        throw std::runtime_error("The card's fill is missing from paint");
+    };
+    const auto standard = card();
+    check(standard.color == navy && standard.corner_radius == 8 && !standard.procedural && !standard.custom_shape,
+          "A solid fill in a rounded rectangle must paint as a background");
+    (void)take(app.dispatch({1us, FocusNext{}}, CommandSource::keyboard));
+    const auto tree = app.inspection().elements.size();
+    // Boxes without their handles, which a replacement tree issues again.
+    const auto geometry = [&] {
+        auto boxes = app.presentation().layout.boxes;
+        for (auto& box : boxes) box.node = {};
+        return boxes;
+    };
+    const auto layout = geometry();
+    check(take(app.invoke("app.shade")).replaced, "Switching the fill must replace the presentation");
+    const auto shaded_card = card();
+    check(geometry() == layout && app.inspection().elements.size() == tree && app.focused() == "shade",
+          "Switching to a shader must keep the structure, layout and focus");
+    check(shaded_card.procedural && shaded_card.procedural->shader == "test.aurora" &&
+              shaded_card.procedural->named_parameters->at("color") == ProceduralValue{cyan} &&
+              shaded_card.color == navy && shaded_card.custom_shape &&
+              shaded_card.custom_shape->shader == "test.blob" && shaded_card.shape == FillShape::ellipse &&
+              shaded_card.corner_radius == 0,
+          "The shader fill and shape must paint with their declared fallbacks");
+    check(time_dependent(app.frame()), "A moving shader fill must ask for frames");
+}
+
 // A loaded JSON document composes as authored. Its rejections are located in its file, and a host update that
 // replaces it keeps focus, a held press and requested offsets on nodes that keep their author IDs.
 void documents() {
@@ -3348,6 +3403,7 @@ int main() {
         appearance();
         click_offsets();
         frame_time();
+        shader_fills();
         documents();
         bindings();
         value_bindings();
