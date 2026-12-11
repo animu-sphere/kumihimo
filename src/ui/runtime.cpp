@@ -704,8 +704,8 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     }
     // A menu that opened focuses its first eligible item, and one that closed focuses its anchor.
     view->menu_actions = std::move(authored.value->menus);
-    for (const auto& [id, actions] : view->menu_actions) {
-        for (const auto* command : {&actions.close, &actions.open})
+    for (const auto& [id, menu_commands] : view->menu_actions) {
+        for (const auto* command : {&menu_commands.close, &menu_commands.open})
             if (!command->empty() && !view->commands.lookup(*command))
                 return fail<R>(
                     error("runtime_menu", "Register the command '" + *command + "' that menu '" + id + "' requests."));
