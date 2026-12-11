@@ -41,6 +41,8 @@ In UI JSON v1, Box-only `collection_role` adds `color_picker`. A color picker re
 
 ## Wire input
 
+On the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) the runtime routes the panel for you: give the trigger an ID, make the toggle command flip the open state, and set `Change::color()` on the color in the area and hue commands. A host without the runtime wires it as below.
+
 Include [popup.hpp](../../include/kumihimo/input/popup.hpp) and retain a `ColorPickerDispatcher` constructed with the trigger's ID and optional `ColorPickerSteps` (5 degrees of hue, 0.05 saturation and 0.05 value per press by default), plus ordinary `PointerDispatcher`/`FocusDispatcher` instances.
 
 1. Refresh the dispatcher on every accepted view, including closed ones and views without the ColorPicker, and apply its `focus`. Opening focuses the area; closing returns focus to an eligible trigger. A `dismiss` from refresh means the trigger disappeared or became ineligible while open: close in host state and publish.

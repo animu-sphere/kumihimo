@@ -87,6 +87,9 @@ public:
     // The first-pane size a SplitPane drag or key requested, within the pane minima; absent for other
     // requests. Set it on the size the SplitPane is composed from to accept it.
     std::optional<float> size() const noexcept { return size_; }
+    // The color a ColorPicker's area or hue strip requested by pointer or key, within the picker's ranges; absent for
+    // other requests, such as Activate on the area. Set it on the picker's color to accept it.
+    std::optional<HsvColor> color() const noexcept { return color_; }
     // The scrub a pointer drag over a NumberInput or VectorInput component requested; absent for other requests.
     // Parse the origin with the field's range and step from it, then set the value and its text to accept it;
     // failing the change, such as for an origin that is not a number, ends the scrub.
@@ -156,6 +159,7 @@ private:
     std::optional<int> value_;
     std::optional<float> size_;
     std::optional<Scrub> scrub_;
+    std::optional<HsvColor> color_;
     std::optional<Diagnostic> failure_;
     const detail::StateRuleMap* rules_ = nullptr; // The runtime's state rules while its work runs.
     std::vector<std::string> staged_;   // Paths of states with rules this change staged, in first-staged order.
@@ -398,6 +402,14 @@ public:
     // unconsumed. Alt+Down on the focused trigger opens it, and hovering an option focuses it. Choosing an option
     // stays on the ordinary command path: the option's command closes the list. A list whose trigger takes no
     // input stays as the composition presents it.
+    // Each ColorPicker with an ID comes next, as ColorPickerDispatcher routes it. Opening or closing its panel
+    // requests the trigger's command, so that command toggles the open state; a panel that opens focuses its area,
+    // and one that closes focuses the trigger. A primary press on the area or hue strip focuses it and holds the
+    // pointer, and the press, moves and release request the control's command with Change::color(), the color
+    // under the pointer; arrow keys on the focused control, and Home and End on the strip, step it the same way. Tab moves between
+    // the area and strip and past either end closes the panel and is routed on from the trigger; Enter, Activate,
+    // Escape, Cancel, Alt+Up and a press outside close it, and Alt+Down on the focused trigger opens it. A picker
+    // whose trigger takes no input stays as the composition presents it.
     // Typed drags of each DragDropRoute come next, in registration order, as DragDropDispatcher routes them. A
     // primary press on a source stays an ordinary press until it travels the threshold; the drag then starts, ending
     // the ordinary press, unless the route's command is disabled or a check on its state refuses it. The runtime
@@ -547,6 +559,8 @@ private:
     // A NumberInput or VectorInput component's pointer scrub; a scrub that ends without taking the input, as Tab
     // ends it, leaves its update in `popped` for ordinary routing to continue.
     void scrub(const InputEvent&, CommandSource, Popped&);
+    // Each ColorPicker's panel, which may request colors, focus its controls or open and close.
+    void pick(const InputEvent&, CommandSource, Popped&);
     // Typed drags, tab drags in the DockSpaces or row drags in the collections that the accepted presentation routes,
     // each a NodeDrag, TabDrag or RowDrag; a drag that ends without taking the input, as Tab ends it, leaves its update in `popped`
     // for ordinary routing to continue.

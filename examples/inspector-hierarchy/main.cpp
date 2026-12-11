@@ -2132,11 +2132,10 @@ std::vector<Diagnostic> problems(const Result<ui::RuntimeUpdate>& result) {
 }
 // The Inspector application on the runtime facade. The runtime composes Form from the presented state, runs the
 // Inspector's commands and routes the input it handles: focus and pointer routing, text editing with the clipboard
-// and IME, the Purpose ComboBox, the amount Slider, the Display color drag, numeric scrubbing, the dock splitters and
+// and IME, the Purpose ComboBox, the Display ColorPicker and color drag, the amount Slider, numeric scrubbing, the dock splitters and
 // panel tab drags, the Hierarchy row drags, wheel scrolling and caret placement. Input it does not route yet goes to the Inspector's own
 // dispatchers first, which observe the accepted presentation and answer through runtime updates, commands and focus
-// requests: the command palette Modal, the menu bar and item menus, the Material SearchableComboBox and the Display
-// ColorPicker.
+// requests: the command palette Modal, the menu bar and item menus and the Material SearchableComboBox.
 class App final {
 public:
     // The accepted state, which host work changes before it presents it with refresh(); every command starts its
@@ -2342,7 +2341,7 @@ private:
                 return;
         }
         if (command == "dock.resize" && !change.size()) return;
-        if ((command == "color.area" || command == "color.hue") && !picked_color) return;
+        if ((command == "color.area" || command == "color.hue") && !change.color()) return;
         State candidate = state;
         const auto& arguments = change.arguments();
         if (command.starts_with("select.")) {
@@ -2551,7 +2550,7 @@ private:
             candidate.menu = OpenMenu::none;
         } else if (command == "color.area" || command == "color.hue") {
             // Each accepted adjustment applies at once; the panel stays open.
-            candidate.item().color = *picked_color;
+            candidate.item().color = *change.color();
         } else if (command.starts_with("purpose.")) {
             // An accepted choice closes the list and returns focus to the trigger.
             candidate.item().purpose = command.substr(8);
@@ -3107,19 +3106,6 @@ public:
         }
         if (searched.action) checked(operate(*searched.action, source));
         if (searched.consumed) return;
-        const auto picked = take(display_color.dispatch(view.hit(), event, view.focused, state.item().color));
-        if (picked.focus) focus_node(*picked.focus);
-        if (picked.dismiss) close_menu();
-        if (picked.open)
-            checked(operate(
-                take(request_semantic_action(view.semantic(), *view.tree->find("display-color"), "activate")), source));
-        if (picked.action) {
-            picked_color = picked.color;
-            const auto outcome = operate(*picked.action, source);
-            picked_color.reset();
-            checked(outcome);
-        }
-        if (picked.consumed) return;
         // The runtime routes the Display color drag and scrubs numeric fields. While either holds the pointer, Escape
         // and Cancel go to it first, cancelling the drag or restoring the value the scrub started at, and other keys
         // end it, a scrub with its last value, before they are routed.
@@ -3538,13 +3524,11 @@ private:
     MenuDispatcher menu{"actions-menu"}, context_menu{"item-menu"};
     MenuBarDispatcher menu_bar{"menubar"};
     ModalDispatcher palette_modal{"palette"};
-    ColorPickerDispatcher display_color{"display-color"};
     SearchableComboBoxDispatcher material{"material"};
     // Host requests a command reads while it runs, set only around the runtime call that runs it.
     std::optional<TextEditRequest> edit;
     std::optional<std::pair<std::size_t, NumberRequest>> number_request;
     std::optional<int> amount;
-    std::optional<HsvColor> picked_color;              // The dispatcher's request for one color.area/color.hue command.
     std::optional<SelectionGesture> selection_request; // How the next select.<key> combines with the selection.
     // The notes column where Up/Down began, valid while the notes keep the revision it produced.
     struct VerticalGoal {
@@ -3620,11 +3604,9 @@ private:
         // Opening a menu bar menu focuses its first command; closing returns focus to where it was.
         const auto bar = take(menu_bar.refresh(view.hit()));
         aim(bar.focus);
-        const auto picker = take(display_color.refresh(view.hit()));
-        aim(picker.focus);
         const auto searched = take(material.refresh(view.hit()));
         aim(searched.focus);
-        dismissed = dismissed || bar.dismiss || picker.dismiss || searched.dismiss;
+        dismissed = dismissed || bar.dismiss || searched.dismiss;
         if (layer.reset_pointer || dismissed) cancel_pointers();
         if (dismissed) {
             state.menu = OpenMenu::none;
@@ -6102,9 +6084,9 @@ void color_smoke() {
             "A pointer press on the hue strip must select its hue");
     executions = app.executions;
     press("hierarchy-item-sphere");
-    require(app.state.menu == OpenMenu::none && app.state.selected == "cube" && app.executions == executions &&
+    require(app.state.menu == OpenMenu::none && app.state.selected == "cube" && app.executions == executions + 1 &&
                 app.focused_on("display-color"),
-            "An outside press must close the panel without clicking through");
+            "An outside press must close the panel through its toggle command without clicking through");
     input(Activate{});
     input(KeyDown{Key::left});
     input(KeyDown{Key::escape});

@@ -67,6 +67,7 @@ struct ElementData {
     std::optional<ScrollbarControl> scrollbar;
     bool split = false;
     bool combobox = false;                    // A ComboBox trigger, recorded under its author ID.
+    std::optional<HsvColor> color_picker;     // A ColorPicker trigger's presented color, under its author ID.
     std::optional<CollectionReorder> reorder; // A ListView's or TreeView's row dragging, under its author ID.
     std::optional<DockControl> dock;          // A DockSpace's tab dragging, under its author ID.
     // The generated actions a bound control requests and what their commands do.
@@ -357,6 +358,7 @@ struct Lowerer {
             if (data.scrollbar) result.scrollbars[*data.props.id] = *data.scrollbar;
             if (data.split) result.splits.insert(*data.props.id);
             if (data.combobox) result.comboboxes.insert(*data.props.id);
+            if (data.color_picker) result.color_pickers[*data.props.id] = *data.color_picker;
             if (data.reorder) result.reorders.emplace(*data.props.id, *data.reorder);
             if (data.dock) result.docks.emplace(*data.props.id, *data.dock);
         }
@@ -3085,6 +3087,7 @@ ColorPickerParts ColorPicker(std::string label, HsvColor value, ColorPickerActio
     if (!field->props.style.align) field->props.style.align = Align::center;
     if (!field->props.style.gap) field->props.style.gap = 8.f;
     field->action = std::move(actions.toggle);
+    field->color_picker = shown;
     field->disabled = props.disabled;
     field->properties["collection_role"] = std::string("color_picker");
     field->properties["expanded"] = props.open;
