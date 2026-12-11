@@ -129,6 +129,10 @@ Result<std::string> explain_snapshot_layout(const LoadedSnapshotBundle& bundle, 
     if (const auto* width = field(*explanation, "width")) out += axis(*width, "width");
     if (const auto* height = field(*explanation, "height")) out += axis(*height, "height");
     out += "  text measurements: " + number(real(field(*explanation, "measures")), "0") + "\n";
+    if (const auto* issues = list(field(*explanation, "issues")))
+        for (const auto& issue : *issues)
+            out += "  warning " + text(field(issue, "code")) + " at " + text(field(issue, "path")) + ": " +
+                   text(field(issue, "message")) + "\n";
     return {std::move(out), {}};
 }
 

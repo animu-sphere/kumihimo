@@ -23,7 +23,8 @@ std::optional<std::uint32_t> node_index(std::string_view path) {
     path.remove_prefix(prefix.size());
     std::uint32_t index = 0;
     const auto [end, error] = std::from_chars(path.data(), path.data() + path.size(), index);
-    if (error != std::errc{} || end != path.data() + path.size()) return std::nullopt;
+    // A field below the node, such as /nodes/3/width, belongs to the node.
+    if (error != std::errc{} || (end != path.data() + path.size() && *end != '/')) return std::nullopt;
     return index;
 }
 
@@ -96,6 +97,9 @@ Result<InspectionSnapshot> capture_inspection(const InspectionInput& input) {
     for (std::uint32_t i = 0; i < entries.size(); ++i) snapshot.elements[entries[i].node.index].semantic = i;
     snapshot.semantics = std::move(*semantics.value);
     snapshot.diagnostics = std::move(semantics.diagnostics);
+    // Layout warnings of an explained layout, which gain source offsets with the others.
+    for (const auto& explanation : input.layout->explanations)
+        snapshot.diagnostics.insert(snapshot.diagnostics.end(), explanation.issues.begin(), explanation.issues.end());
     if (input.sources) {
         snapshot.sources = SourceStatus::mapped;
         snapshot.source_file = input.sources->file;

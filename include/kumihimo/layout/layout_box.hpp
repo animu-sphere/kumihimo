@@ -89,6 +89,9 @@ struct LayoutExplanation {
     LayoutAxis width;
     LayoutAxis height;
     std::uint32_t measures = 0; // Text shaper measurements of this node during the pass, before explaining.
+    // Layout warnings about this box, also among the result's diagnostics; see
+    // docs/architecture/layout.md#implemented-layout-diagnostics.
+    std::vector<Diagnostic> issues;
     bool operator==(const LayoutExplanation&) const = default;
 };
 
@@ -110,8 +113,9 @@ struct LayoutInput {
     // Empty, or one requested scroll offset per node by NodeHandle::index. Layout clamps each scroll box's
     // offset into its limits and ignores entries for other nodes.
     std::span<const Point> scroll_offsets;
-    // Records why each box has its size in LayoutResult::explanations. Explaining measures more text after
-    // the pass; it never changes the boxes.
+    // Records why each box has its size in LayoutResult::explanations, and reports overflow, unmet constraints
+    // and indefinite percentages as warnings. Explaining measures more text after the pass; it never changes the
+    // boxes.
     bool explain = false;
 };
 
@@ -119,7 +123,7 @@ std::vector<Diagnostic> validate(const LayoutInput&);
 
 // Full-tree flex/stack/grid and anchored popup layout; see docs/architecture/layout.md. Fails with validate()
 // diagnostics, text measurement errors under /nodes/<index>, or non_finite_geometry. A successful result's
-// diagnostics hold only aspect_ratio_unkept warnings.
+// diagnostics hold only warnings: aspect_ratio_unkept, and with LayoutInput::explain the layout diagnostics.
 Result<LayoutResult> compute_layout(const LayoutInput&);
 
 } // namespace kumihimo

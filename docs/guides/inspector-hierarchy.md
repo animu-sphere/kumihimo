@@ -676,7 +676,7 @@ g1 node 141 "selected" (box): border box 120 x 32
   text measurements: 0
 ```
 
-Each axis names what decided its size: the declaration, or the parent stretching, growing or shrinking it. It also says when a limit moved the request. Explanations leave every other member unchanged. A diff of two explained bundles reports changed explanations as layout changes.
+Each axis names what decided its size: the declaration, or the parent stretching, growing or shrinking it. It also says when a limit moved the request. A box that overflows, does not get the size it declares, or has a percentage against a content-sized parent ends with a `warning <code> at <path>` line for each [layout diagnostic](../architecture/layout.md#implemented-layout-diagnostics). Explanations leave every other member unchanged. A diff of two explained bundles reports changed explanations as layout changes.
 
 ## Capability manifest
 

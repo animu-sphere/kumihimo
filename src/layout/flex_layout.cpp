@@ -6,6 +6,8 @@
 #include "../detail/modal.hpp"
 #include "../detail/width_layout.hpp"
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cmath>
 #include <limits>
 #include <string>
@@ -1093,6 +1095,27 @@ private:
         const auto same = [](float a, float b) {
             return a == b || std::fabs(a - b) <= 1e-3f * std::max({1.f, std::fabs(a), std::fabs(b)});
         };
+        // Each box's flow children's margin boxes together, for its overflow.
+        std::vector<std::optional<Rect>> spread(result_.boxes.size());
+        for (const auto& child : result_.boxes) {
+            const auto index = child.node.index;
+            if (child.parent == no_layout_parent || detail::root_layer(*tree_.get(handle(index))) ||
+                styles_[index].position != Position::flow)
+                continue;
+            const auto& margin = styles_[index].margin;
+            const Rect outer{{child.border_box.origin.x - margin.left, child.border_box.origin.y - margin.top},
+                             {child.border_box.size.width + margin.left + margin.right,
+                              child.border_box.size.height + margin.top + margin.bottom}};
+            auto& extent = spread[child.parent];
+            if (!extent) {
+                extent = outer;
+                continue;
+            }
+            const float right = std::max(extent->origin.x + extent->size.width, outer.origin.x + outer.size.width);
+            const float bottom = std::max(extent->origin.y + extent->size.height, outer.origin.y + outer.size.height);
+            extent->origin = {std::min(extent->origin.x, outer.origin.x), std::min(extent->origin.y, outer.origin.y)};
+            extent->size = {right - extent->origin.x, bottom - extent->origin.y};
+        }
         result_.explanations.reserve(result_.boxes.size());
         for (std::size_t at = 0; at < result_.boxes.size(); ++at) {
             const auto& box = result_.boxes[at];
@@ -1160,9 +1183,72 @@ private:
                                                                 : SizeSource::stretched;
                 }
                 axis.source = source;
+                const auto field = [&](std::string_view name) {
+                    return node_path(index) + "/" + std::string(name) + (horizontal ? "_width" : "_height");
+                };
+                const auto size_path = node_path(index) + (horizontal ? "/width" : "/height");
+                const char* across = horizontal ? "width" : "height";
+                // A percentage of a Flex or Stack parent sized by its content resolves only once the parent is placed,
+                // so the parent never made room for it.
+                if (kind == Dimension::Kind::percent && !root && !layer && !absolute(index) &&
+                    parent.display != Display::grid) {
+                    const auto& holder = result_.explanations[box.parent];
+                    if ((horizontal ? holder.width : holder.height).source == SizeSource::content)
+                        issue(explanation, "percentage_indefinite", size_path,
+                              std::string("The percentage refers to its parent's ") + across +
+                                  ", which comes from the parent's content and did not make room for it; give the "
+                                  "parent a definite " +
+                                  across + ".");
+                }
+                // A box whose own declaration or minimum needs more than the space it was offered.
+                const float needed = axis.size + total(style.margin, horizontal);
+                const bool raised = axis.limited && same(axis.size, axis.min) && axis.min > axis.requested;
+                const bool declared_size = source == SizeSource::fixed || source == SizeSource::percent ||
+                                           source == SizeSource::min_content || source == SizeSource::max_content ||
+                                           source == SizeSource::aspect_ratio;
+                if (!layer && !absolute(index) && (root || parent.overflow != Overflow::scroll) &&
+                    std::isfinite(axis.available) && needed > axis.available + overflow_tolerance &&
+                    (raised || declared_size))
+                    issue(explanation, "layout_constraint_unmet", raised ? field("min") : size_path,
+                          (raised ? "Its minimum " : "Its declared size ") + units(raised ? axis.min : axis.size) +
+                              " needs " + units(needed) + " units with margins, but " +
+                              (root ? "the viewport" : "its parent") + " offers " + units(axis.available) +
+                              "; lower it or make room.");
             }
+            // Content past this box's content box, unless the box clips or scrolls it.
+            const auto content = box.content_box();
+            Size past;
+            if (tree_.get(handle(index))->kind == NodeKind::text) {
+                const auto text = measure(index, *tree_.get(handle(index)), content.size.width);
+                past = {text.width - content.size.width, text.height - content.size.height};
+            } else if (const auto& extent = spread[at]) {
+                past = {std::max(content.origin.x - extent->origin.x,
+                                 extent->origin.x + extent->size.width - content.origin.x - content.size.width),
+                        std::max(content.origin.y - extent->origin.y,
+                                 extent->origin.y + extent->size.height - content.origin.y - content.size.height)};
+            }
+            if (style.overflow == Overflow::visible)
+                for (bool horizontal : {true, false})
+                    if (along(past, horizontal) > overflow_tolerance)
+                        issue(explanation, "layout_overflow", node_path(index) + (horizontal ? "/width" : "/height"),
+                              "Content extends " + units(along(past, horizontal)) + " units past the content box " +
+                                  (horizontal ? "horizontally" : "vertically") +
+                                  "; give the box room, let the content wrap or shrink, or clip or scroll it.");
             result_.explanations.push_back(explanation);
         }
+    }
+
+    // Layout diagnostics ignore differences below half a unit.
+    static constexpr float overflow_tolerance = .5f;
+    static std::string units(float value) {
+        std::array<char, 32> buffer{};
+        const auto [end, error] = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
+        return error == std::errc{} ? std::string(buffer.data(), end) : std::string("?");
+    }
+    void issue(LayoutExplanation& explanation, std::string code, std::string path, std::string message) {
+        Diagnostic diagnostic{std::move(code), Severity::warning, std::move(path), std::move(message), {}};
+        warnings_.push_back(diagnostic);
+        explanation.issues.push_back(std::move(diagnostic));
     }
 
     Rect absolute_box(std::uint32_t child, const Rect& across, const Rect& down) {
