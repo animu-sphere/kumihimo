@@ -139,6 +139,14 @@ void test_gradients() {
     std::get<kumihimo::RadialGradient>(fill.background_gradient->value()).radius.height = 0;
     check(has(kumihimo::validate(fill), "out_of_range", "/background_gradient/radius/height"),
           "Radial style geometry must validate before resolution");
+    const kumihimo::ConicGradient conic{.center = {.2f, .3f}, .start_angle = 30, .stops = {{0, white}, {1, blue}}};
+    overrides[tree->find("a")->index].background_gradient = conic;
+    check(resolve(*tree, sheet, {}, overrides)["a"].background_gradient == kumihimo::Gradient{conic},
+          "Conic instance overrides must replace linear fills");
+    fill.background_gradient = conic;
+    std::get<kumihimo::ConicGradient>(fill.background_gradient->value()).start_angle = NAN;
+    check(has(kumihimo::validate(fill), "invalid_number", "/background_gradient/start_angle"),
+          "Conic style geometry must validate before resolution");
 }
 
 void test_backdrop_blur() {

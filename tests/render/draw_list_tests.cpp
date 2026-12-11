@@ -384,6 +384,18 @@ void gradients() {
     radial.radius.width = std::numeric_limits<float>::infinity();
     check(has(kumihimo::validate(kumihimo::UiDrawList{{rect}}), "invalid_number", "/commands/0/gradient/radius/width"),
           "Nonfinite radial radii must reject");
+    rect.gradient = kumihimo::ConicGradient{.start_angle = -720.5f};
+    check(kumihimo::validate(kumihimo::UiDrawList{{rect}}).empty(), "Conic start angles may be any finite value");
+    auto& conic = std::get<kumihimo::ConicGradient>(*rect.gradient);
+    conic.center = {1.5f, NAN};
+    conic.start_angle = std::numeric_limits<float>::infinity();
+    conic.stops = {{.8f, {}}, {.2f, {}}};
+    errors = kumihimo::validate(kumihimo::UiDrawList{{rect}});
+    check(errors.size() == 4 && has(errors, "out_of_range", "/commands/0/gradient/center/x") &&
+              has(errors, "invalid_number", "/commands/0/gradient/center/y") &&
+              has(errors, "invalid_number", "/commands/0/gradient/start_angle") &&
+              has(errors, "invalid_gradient_stops", "/commands/0/gradient/stops/1/offset"),
+          "Conic geometry and stops must use located validation");
 }
 
 void layers() {

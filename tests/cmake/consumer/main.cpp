@@ -162,6 +162,14 @@ int main() {
             .center = {.5f, .5f}, .radius = {.5f, .25f}, .stops = {{0, {0, 1, 0, 1}}, {.5f, {0, 0, 1, 1}}}}}}};
     const auto radial_capture = frames.capture({0, {1, 1}, 1, {1, 1}, &radial});
     if (!radial_capture || radial_capture.value->pixels != std::vector<std::uint8_t>{0, 255, 0, 255}) return 61;
+    // The only pixel center is the conic center, whose progress is 0.
+    const kumihimo::UiDrawList conic{{kumihimo::DrawRect{
+        {{0, 0}, {1, 1}},
+        {},
+        0,
+        kumihimo::ConicGradient{.start_angle = 45, .stops = {{0, {0, 1, 0, 1}}, {.5f, {0, 0, 1, 1}}}}}}};
+    const auto conic_capture = frames.capture({0, {1, 1}, 1, {1, 1}, &conic});
+    if (!conic_capture || conic_capture.value->pixels != std::vector<std::uint8_t>{0, 255, 0, 255}) return 62;
     kumihimo::ReactiveRuntime runtime;
     kumihimo::AsyncValue asset(runtime, runtime.root(), "asset", kumihimo::PropertyType::string);
     const auto attempt = asset.begin("host-request");

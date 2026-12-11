@@ -236,6 +236,17 @@ void exact_types_and_destinations() {
     check(has(validate(theme), "out_of_range",
               "/theme/variables/" + std::to_string(fields.size() - 1) + "/value/radius/height"),
           "Invalid radial token geometry must retain its variable location");
+    const ConicGradient conic{.center = {.25f, .5f}, .start_angle = 90, .stops = multi.stops};
+    theme.variables.back().value = ThemeValue{std::optional<Gradient>{conic}};
+    result = resolve_styles({ui.get(), &sheet, {}, {}, &theme});
+    check(result && result.value->at(1).background_gradient == Gradient{conic},
+          "Conic theme tokens must replace linear fills with owned stops");
+    auto invalid_conic = conic;
+    invalid_conic.center.y = -1;
+    theme.variables.back().value = ThemeValue{std::optional<Gradient>{invalid_conic}};
+    check(has(validate(theme), "out_of_range",
+              "/theme/variables/" + std::to_string(fields.size() - 1) + "/value/center/y"),
+          "Invalid conic token geometry must retain its variable location");
 
     StyleSheet wrong{
         {{StyleSelector::of_id("button"), {}, {binding("width", "number", ThemeValue{Dimension::points(3)})}}}};

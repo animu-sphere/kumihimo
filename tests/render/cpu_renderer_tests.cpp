@@ -5,6 +5,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <numbers>
 
 using namespace kumihimo;
 using kumihimo::test::check;
@@ -420,6 +421,74 @@ void radial_gradients() {
     radial.radius.width = .5f;
     rect.rect.size.width = 0;
     check(pixel(capture(frames, {{rect}}), 0, 0)[3] == 0, "Zero-area radial fills must paint nothing");
+}
+
+void conic_gradients() {
+    CpuFrameCapture frames;
+    // Starts pointing right; angles are logical, so the 2:1 box does not skew them.
+    DrawRect rect{{{0, 0}, {16, 8}}, {}, 0, ConicGradient{{.25f, .5f}, 90, {1, 0, 0, 0}, {0, 0, 1, 1}}};
+    const auto encode = [](double value) {
+        return static_cast<std::uint8_t>(
+            std::floor((value <= .0031308 ? value * 12.92 : 1.055 * std::pow(value, 1 / 2.4) - .055) * 255 + .5));
+    };
+    for (float scale : {1.f, 1.25f, 1.5f, 2.f}) {
+        const auto image = capture(frames, {{rect}}, {16, 8}, scale);
+        for (unsigned y = 0; y < image.extent.height; ++y)
+            for (unsigned x = 0; x < image.extent.width; ++x) {
+                const double turns =
+                    std::atan2((x + .5) / scale - 4, -((y + .5) / scale - 4)) / (2 * std::numbers::pi) - .25;
+                const double t = turns - std::floor(turns);
+                check(pixel(image, x, y) ==
+                          std::array<std::uint8_t, 4>{0, 0, encode(t),
+                                                      static_cast<std::uint8_t>(std::floor(t * 255 + .5))},
+                      "Conic interpolation must sweep clockwise in logical angles from the start angle");
+            }
+        check(image == capture(frames, {{rect}}, {16, 8}, scale), "Conic captures must be deterministic");
+        const auto mirrored =
+            capture(frames, {{PushTransform{{-1, 0, 0, 1, 16, 0}}, rect, PopTransform{}}}, {16, 8}, scale);
+        for (unsigned x = 0; x < image.extent.width; ++x)
+            check(pixel(mirrored, x, 2) == pixel(image, image.extent.width - 1 - x, 2),
+                  "Conic centers and angles must follow the local transform");
+        const auto clipped = capture(frames, {{PushClip{{{4, 0}, {8, 8}}}, rect, PopClip{}}}, {16, 8}, scale);
+        const auto cx = static_cast<unsigned>(6 * scale), cy = static_cast<unsigned>(2 * scale);
+        check(pixel(clipped, cx, cy) == pixel(image, cx, cy) && pixel(clipped, 0, cy)[3] == 0,
+              "Clipping must not recenter a conic fill");
+        auto& conic = std::get<ConicGradient>(*rect.gradient);
+        for (float angle : {450.f, -270.f}) {
+            conic.start_angle = angle;
+            check(capture(frames, {{rect}}, {16, 8}, scale) == image, "Conic start angles must wrap by whole turns");
+        }
+        conic.start_angle = 90;
+    }
+    // Pixel (4, 4) has its center on the gradient center; its neighbours lie at whole quarter turns.
+    rect.rect.size = {8, 8};
+    rect.gradient = ConicGradient{.center = {.5625f, .5625f}, .start_color = {1, 0, 0, 1}, .end_color = {0, 0, 1, 1}};
+    auto image = capture(frames, {{rect}});
+    check(pixel(image, 4, 4) == std::array<std::uint8_t, 4>{255, 0, 0, 255} && pixel(image, 4, 3) == pixel(image, 4, 4),
+          "The center and the start direction must have progress 0");
+    check(pixel(image, 4, 5) == std::array<std::uint8_t, 4>{encode(.5), 0, encode(.5), 255},
+          "The direction opposite the start must have progress one half");
+    auto& conic = std::get<ConicGradient>(*rect.gradient);
+    conic.stops = {{.25f, {1, 0, 0, 1}}, {.25f, {0, 0, 1, 1}}};
+    image = capture(frames, {{rect}});
+    check(pixel(image, 4, 3)[0] == 255 && pixel(image, 5, 4)[2] == 255 && pixel(image, 3, 4)[2] == 255 &&
+              pixel(image, 7, 0)[0] == 255,
+          "Conic stops must clamp and the last coincident color must win at an exact angle");
+    conic = ConicGradient{{.5f, .5f}, 0, {1, 0, 0, 1}, {0, 0, 1, 1}};
+    rect.corner_radius = 3;
+    image = capture(frames, {{rect, DrawBorder{rect.rect, {1, 1, 1, 1}, {0, 1, 0, 1}, 3}}});
+    check(pixel(image, 0, 0)[3] == 0 && pixel(image, 4, 0)[1] == 255 && pixel(image, 4, 4)[1] == 0,
+          "Conic fills must retain rounded coverage and inside border order");
+    conic.start_angle = std::numeric_limits<float>::quiet_NaN();
+    conic.center.x = 2;
+    const UiDrawList invalid{{rect}};
+    const auto rejected = frames.capture({0, {8, 8}, 1, {8, 8}, &invalid});
+    check(!rejected && has(rejected.diagnostics, "invalid_number", "/commands/0/gradient/start_angle") &&
+              has(rejected.diagnostics, "out_of_range", "/commands/0/gradient/center/x"),
+          "Invalid conic geometry must reject before rendering");
+    conic = ConicGradient{{.5f, .5f}, 0, {1, 0, 0, 1}, {0, 0, 1, 1}};
+    rect.rect.size.width = 0;
+    check(pixel(capture(frames, {{rect}}), 0, 0)[3] == 0, "Zero-area conic fills must paint nothing");
 }
 
 void box_shadows() {
@@ -1003,6 +1072,7 @@ int main() {
         linear_gradients();
         multi_stop_gradients();
         radial_gradients();
+        conic_gradients();
         box_shadows();
         inset_shadows();
         blurred_shadows();

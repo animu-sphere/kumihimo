@@ -6,7 +6,7 @@ struct Primitive {
     float4 color; // Linear RGB, straight alpha.
     float4 widths; // Border edges, bitmap rows, gradient color/stops, stroke width/dash/gap/phase, procedural parameter base/count/time/opacity, or path edge base/count/rule.
     float4 source; // Image crop, bitmap rows, gradient, shadow parameters, stroke coverage fringe, or path tile origin.
-    float4 params; // radius, custom-shape paint or shaped-fill shape slot, mode (0 fill, 1 border, 2 image, 3 placeholder, 4 premultiplied image, 5/6 linear, 7/8 radial, 9 outer/10 inset shadow, 11 stroke, 12 procedural, 13 custom shape, 14 shaped fill, 15 path tile), framebuffer width, height
+    float4 params; // radius, custom-shape paint or shaped-fill shape slot, mode (0 fill, 1 border, 2 image, 3 placeholder, 4 premultiplied image, 5/6 linear, 7/8 radial, 9 outer/10 inset shadow, 11 stroke, 12 procedural, 13 custom shape, 14 shaped fill, 15 path tile, 16/17 conic), framebuffer width, height
 };
 [[vk::push_constant]] ConstantBuffer<Primitive> primitive;
 // Frame fill data: each gradient stop record is two slots (premultiplied linear-light color, then
@@ -72,12 +72,21 @@ float2 pixelLocal(VertexOutput input, float2 offset) {
     float2 p = (input.position.xy + offset) / t0.w - float2(t0.z, t1.z);
     return float2(t1.y * p.x - t0.y * p.y, -t1.x * p.x + t0.x * p.y) / det - input.rect.xy;
 }
-// Gradient parameter at normalized box position `uv`: linear projection (source.xy, offset
-// source.z) or radial distance (center source.xy, inverse radii source.zw), clamped to [0, 1].
-float gradientParameter(float2 uv, float4 source, bool radial) {
+// Gradient parameter at box-local position `local` in a box of `size`, for `kind` 1 linear, 2 radial or 3 conic:
+// linear projection of the normalized position (source.xy, offset source.z), clamped to [0, 1]; radial
+// distance (center fractions source.xy, inverse radii source.zw), clamped to [0, 1]; or clockwise turns
+// from up around the center (fractions source.xy) less the start turn source.z, wrapped into [0, 1].
+float gradientParameter(float2 local, float2 size, float4 source, uint kind) {
+    float2 uv = local / size;
+    if (kind == 3) {
+        float2 d = local - source.xy * size;
+        if (all(d == 0)) return 0;
+        // SPIR-V leaves atan2(0, 0) undefined, hence the center case above.
+        return frac(atan2(d.x, -d.y) * (0.5 / 3.14159265358979) - source.z);
+    }
     // Clamping each distance component first preserves saturated length without overflow.
-    return radial ? saturate(length(clamp((uv - source.xy) * source.zw, -1.0, 1.0)))
-                  : saturate(dot(uv, source.xy) + source.z);
+    return kind == 2 ? saturate(length(clamp((uv - source.xy) * source.zw, -1.0, 1.0)))
+                     : saturate(dot(uv, source.xy) + source.z);
 }
 // Premultiplied color of `count` stop records starting at record `first`, clamped at both ends.
 float4 gradientStops(uint first, uint count, float t) {

@@ -170,9 +170,10 @@ float4 fragmentMain(VertexOutput input) : SV_Target {
         return input.color;
     }
     float coverage = fillCoverage(input);
-    if (input.params.y >= 5 && input.params.y <= 8) {
-        float t = gradientParameter(input.local / input.rect.zw, input.source, input.params.y >= 7);
-        float4 color = input.params.y == 5 || input.params.y == 7
+    if ((input.params.y >= 5 && input.params.y <= 8) || input.params.y == 16 || input.params.y == 17) {
+        uint kind = input.params.y >= 16 ? 3 : input.params.y >= 7 ? 2 : 1;
+        float t = gradientParameter(input.local, input.rect.zw, input.source, kind);
+        float4 color = input.params.y == 5 || input.params.y == 7 || input.params.y == 16
             ? lerp(input.color, input.widths, t)
             : gradientStops(uint(input.widths.x), uint(input.widths.y), t);
         return float4(color.a > 0 ? color.rgb / color.a : float3(0,0,0), color.a * coverage);

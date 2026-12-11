@@ -478,13 +478,22 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
         const auto& fields = as<Object>(field->second, at, "an object");
         const auto kind = fields.find("kind");
         if (kind != fields.end()) {
-            if (string(kind->second, at + "/kind") != "radial")
-                fail("unknown_value", at + "/kind", "Expected radial, or omit kind for a linear gradient.");
-            const auto& g =
-                object(field->second, at, {"kind", "center", "radius", "start_color", "end_color"}, {"stops"});
-            s.background_gradient = RadialGradient{
-                point(g.at("center"), at + "/center"), size(g.at("radius"), at + "/radius"),
-                color(g.at("start_color"), at + "/start_color"), color(g.at("end_color"), at + "/end_color")};
+            const auto name = string(kind->second, at + "/kind");
+            if (name == "conic") {
+                const auto& g =
+                    object(field->second, at, {"kind", "center", "start_angle", "start_color", "end_color"}, {"stops"});
+                s.background_gradient = ConicGradient{
+                    point(g.at("center"), at + "/center"), real(g.at("start_angle"), at + "/start_angle"),
+                    color(g.at("start_color"), at + "/start_color"), color(g.at("end_color"), at + "/end_color")};
+            } else if (name == "radial") {
+                const auto& g =
+                    object(field->second, at, {"kind", "center", "radius", "start_color", "end_color"}, {"stops"});
+                s.background_gradient = RadialGradient{
+                    point(g.at("center"), at + "/center"), size(g.at("radius"), at + "/radius"),
+                    color(g.at("start_color"), at + "/start_color"), color(g.at("end_color"), at + "/end_color")};
+            } else {
+                fail("unknown_value", at + "/kind", "Expected radial or conic, or omit kind for a linear gradient.");
+            }
         } else {
             const auto& g = object(field->second, at, {"start", "end", "start_color", "end_color"}, {"stops"});
             s.background_gradient = LinearGradient{point(g.at("start"), at + "/start"), point(g.at("end"), at + "/end"),
@@ -1071,10 +1080,15 @@ JsonValue style_json(const ResolvedStyle& s) {
         std::visit(
             [&](const auto& g) {
                 Object gradient{{"start_color", color_json(g.start_color)}, {"end_color", color_json(g.end_color)}};
-                if constexpr (std::is_same_v<std::decay_t<decltype(g)>, RadialGradient>) {
+                using G = std::decay_t<decltype(g)>;
+                if constexpr (std::is_same_v<G, RadialGradient>) {
                     gradient["kind"] = text("radial");
                     gradient["center"] = point_json(g.center);
                     gradient["radius"] = size_json(g.radius);
+                } else if constexpr (std::is_same_v<G, ConicGradient>) {
+                    gradient["kind"] = text("conic");
+                    gradient["center"] = point_json(g.center);
+                    gradient["start_angle"] = real_json(g.start_angle);
                 } else {
                     gradient["start"] = point_json(g.start);
                     gradient["end"] = point_json(g.end);

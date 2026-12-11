@@ -85,11 +85,11 @@ ShapeSamples shapeSamples<S : ICustomShape>(VertexOutput vertex, uint base) {
 float4 shapeFragment<S : ICustomShape>(VertexOutput vertex) {
     ShapeSamples samples = shapeSamples<S>(vertex, uint(vertex.widths.z));
     if (all(samples.weights == 0)) discard;
-    // params.x: 0 solid color, 1 linear or 2 radial gradient stops at widths.xy.
+    // params.x: 0 solid color, 1 linear, 2 radial or 3 conic gradient stops at widths.xy.
     float4 color = vertex.color;
     if (samples.weights.x > 0 && vertex.params.x != 0) {
-        float t = gradientParameter(pixelLocal(vertex, float2(0, 0)) / vertex.rect.zw, vertex.source,
-                                    vertex.params.x == 2);
+        float t = gradientParameter(pixelLocal(vertex, float2(0, 0)), vertex.rect.zw, vertex.source,
+                                    uint(vertex.params.x));
         float4 premultiplied = gradientStops(uint(vertex.widths.x), uint(vertex.widths.y), t);
         color = float4(premultiplied.a > 0 ? premultiplied.rgb / premultiplied.a : float3(0, 0, 0), premultiplied.a);
     }

@@ -476,6 +476,14 @@ void gradient_backgrounds() {
               std::get<kumihimo::RadialGradient>(*style.background_gradient).stops[1].color.a == 1 &&
               std::holds_alternative<kumihimo::DrawBorder>(radial_paint.commands[1]),
           "Radial fills must preserve geometry, owned stops, opacity and border order");
+    style.background_gradient = kumihimo::ConicGradient{
+        .center = {.25f, .75f}, .start_angle = -45, .stops = {{0, {1, 0, 0, .5f}}, {1, {0, 0, 1, 1}}}};
+    const auto conic_paint = f.paint();
+    const auto& conic =
+        std::get<kumihimo::ConicGradient>(*std::get<kumihimo::DrawRect>(conic_paint.commands[0]).gradient);
+    check(conic_paint.commands.size() == 2 && conic.center == kumihimo::Point{.25f, .75f} && conic.start_angle == -45 &&
+              conic.stops[1].color.a == .25f && std::holds_alternative<kumihimo::DrawBorder>(conic_paint.commands[1]),
+          "Conic fills must preserve geometry, owned stops, opacity and border order");
     style.background_gradient.reset();
     check(!std::get<kumihimo::DrawRect>(f.paint().commands[0]).gradient,
           "Removing a gradient must restore the ordinary solid background");
