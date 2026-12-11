@@ -9,6 +9,7 @@ add_library(kumihimo_core
     src/ui/keyed.cpp
     src/ui/bindings.cpp
     src/ui/authoring.cpp
+    src/ui/shape_fill.cpp
     src/ui/runtime.cpp
     src/ui/view_format.cpp
     src/ui/view_source.cpp
