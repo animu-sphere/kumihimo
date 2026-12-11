@@ -76,7 +76,7 @@ Result<ShaderParameterSchema> shader_parameter_schema(const ShaderParameters& de
             property.editor = PropertyEditor::vector;
             property.components = *components_of(parameter.kind);
             property.number = parameter.kind == ProceduralValueKind::color ? NumberRange{0, 1, .01}
-                                                                            : NumberRange{-float_bound, float_bound, .1};
+                                                                           : NumberRange{-float_bound, float_bound, .1};
         }
         if (editor && editor->default_value) {
             const auto numbers = numbers_of(*editor->default_value);
@@ -141,9 +141,8 @@ Result<PropertyObservations> shader_parameter_observations(const ShaderParameter
     return {std::move(observations), {}};
 }
 
-Result<NamedShaderParameters> commit_shader_parameter(const ShaderParameterSchema& schema,
-                                                      NamedShaderParameters values, std::string_view action,
-                                                      std::string_view draft) {
+Result<NamedShaderParameters> commit_shader_parameter(const ShaderParameterSchema& schema, NamedShaderParameters values,
+                                                      std::string_view action, std::string_view draft) {
     using R = NamedShaderParameters;
     for (const auto& parameter : schema.declaration.parameters) {
         if (!edited(parameter)) continue;
@@ -163,7 +162,8 @@ Result<NamedShaderParameters> commit_shader_parameter(const ShaderParameterSchem
         auto parsed = parse_number(property->number, draft);
         if (!parsed) return {std::nullopt, std::move(parsed.diagnostics)};
         auto& value = values[parameter.name];
-        auto numbers = kind_of(value) == parameter.kind ? numbers_of(value) : numbers_of(value_of(parameter.kind, {0, 0, 0, 0}));
+        auto numbers =
+            kind_of(value) == parameter.kind ? numbers_of(value) : numbers_of(value_of(parameter.kind, {0, 0, 0, 0}));
         numbers[component] = *parsed.value;
         value = value_of(parameter.kind, numbers);
         return {std::move(values), {}};
@@ -176,11 +176,13 @@ Result<Element> ShaderParameterEditor(const ShaderParameterSchema& schema, const
                                       PropertyFieldsProps props) {
     auto fields = PropertyFields(schema.schema, observations, std::move(props));
     if (!fields) return {std::nullopt, std::move(fields.diagnostics)};
-    std::vector<Element> children{PropertyGrid(std::move(fields.value->rows), {.node = {.id = schema.options.id + "-grid"}})};
+    std::vector<Element> children{
+        PropertyGrid(std::move(fields.value->rows), {.node = {.id = schema.options.id + "-grid"}})};
     for (const auto& name : schema.unsupported) {
         const auto& parameter = schema.declaration.parameters[*find_parameter(schema.declaration, name)];
         const auto caption = parameter.editor && parameter.editor->label ? *parameter.editor->label : name;
-        children.push_back(Text(caption + ": supplied by the host", {.id = property_id(schema, name) + "-unsupported"}));
+        children.push_back(
+            Text(caption + ": supplied by the host", {.id = property_id(schema, name) + "-unsupported"}));
     }
     return {Column(std::move(children), {.id = schema.options.id}), {}};
 }

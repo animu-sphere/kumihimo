@@ -24,10 +24,12 @@ const Color teal{0, .5f, .5f, 1};
 // A fill with every parameter kind: a ranged number, a free number, a point, a color and a texture.
 ShaderParameters declared() {
     return {ShaderProfile::fill_texture_v1,
-            {{"glow",
-              Kind::number,
-              Editor{.label = "Glow", .description = "Brightness of the band.", .group = "Look",
-                     .default_value = ProceduralValue{.5f}, .range = ShaderParameterRange{0, 2, .25f}}},
+            {{"glow", Kind::number,
+              Editor{.label = "Glow",
+                     .description = "Brightness of the band.",
+                     .group = "Look",
+                     .default_value = ProceduralValue{.5f},
+                     .range = ShaderParameterRange{0, 2, .25f}}},
              {"phase", Kind::number},
              {"band", Kind::point, Editor{.default_value = ProceduralValue{Point{.3f, .2f}}}},
              {"tint", Kind::color, Editor{.label = "Tint", .group = "Look"}},
@@ -56,7 +58,8 @@ void schema() {
     check(editor.schema.sections().size() == 2 && editor.schema.sections()[0].key == "Look" &&
               editor.schema.sections()[1].key == "General",
           "Groups must form sections in declaration order");
-    const auto ungrouped = take(shader_parameter_schema({ShaderProfile::fill_v1, {{"phase", Kind::number}}}, {"a", "b"}));
+    const auto ungrouped =
+        take(shader_parameter_schema({ShaderProfile::fill_v1, {{"phase", Kind::number}}}, {"a", "b"}));
     check(ungrouped.schema.sections().empty() && ungrouped.schema.properties()[0].section.empty(),
           "Parameters without groups must form no sections");
     check(!shader_parameter_schema({ShaderProfile::fill_v1, {{"overlay", Kind::texture}}}, {"a", "b"}),
@@ -65,28 +68,30 @@ void schema() {
 
 void observations_and_commits() {
     const auto editor = take(shader_parameter_schema(declared(), {"aurora", "shader"}));
-    const NamedShaderParameters values{{"glow", .5f}, {"phase", 1.f}, {"band", Point{.3f, .2f}}, {"tint", teal},
-                                       {"overlay", ImageHandle{7}}};
-    const auto observed = take(shader_parameter_observations(editor, values, {{"shader.tint.g", take(make_text_edit_state(90, "0.7"))}}));
+    const NamedShaderParameters values{
+        {"glow", .5f}, {"phase", 1.f}, {"band", Point{.3f, .2f}}, {"tint", teal}, {"overlay", ImageHandle{7}}};
+    const auto observed =
+        take(shader_parameter_observations(editor, values, {{"shader.tint.g", take(make_text_edit_state(90, "0.7"))}}));
     const auto& tint = std::get<std::vector<NumberObservation>>(observed.at("aurora-tint"));
-    check(std::get<NumberObservation>(observed.at("aurora-glow")).draft.text == "0.5" &&
-              tint[1].draft.text == "0.7" && tint[1].value == .5f && pending(observed.at("aurora-tint")) &&
-              !observed.contains("aurora-overlay"),
+    check(std::get<NumberObservation>(observed.at("aurora-glow")).draft.text == "0.5" && tint[1].draft.text == "0.7" &&
+              tint[1].value == .5f && pending(observed.at("aurora-tint")) && !observed.contains("aurora-overlay"),
           "Values must show their canonical text unless a draft is pending");
-    check(has(shader_parameter_observations(editor, {{"glow", teal}}).diagnostics, "shader_parameter_value",
-              "/values/glow") &&
-              has(shader_parameter_observations(editor, {}).diagnostics, "shader_parameter_value", "/values/tint") &&
-              has(shader_parameter_observations(editor, values, {{"shader.overlay", take(make_text_edit_state(91, "1"))}}).diagnostics,
-                  "shader_parameter_draft", "/drafts/shader.overlay"),
-          "Missing or mistyped values and stray drafts must be rejected");
+    check(
+        has(shader_parameter_observations(editor, {{"glow", teal}}).diagnostics, "shader_parameter_value",
+            "/values/glow") &&
+            has(shader_parameter_observations(editor, {}).diagnostics, "shader_parameter_value", "/values/tint") &&
+            has(shader_parameter_observations(editor, values, {{"shader.overlay", take(make_text_edit_state(91, "1"))}})
+                    .diagnostics,
+                "shader_parameter_draft", "/drafts/shader.overlay"),
+        "Missing or mistyped values and stray drafts must be rejected");
     const auto committed = take(commit_shader_parameter(editor, values, "shader.tint.g", "0.75"));
     check(committed.at("tint") == ProceduralValue{Color{0, .75f, .5f, 1}} &&
               take(commit_shader_parameter(editor, values, "shader.glow", "1.5")).at("glow") == ProceduralValue{1.5f},
           "A committed draft must replace its number or component");
     check(!commit_shader_parameter(editor, values, "shader.glow", "3") &&
               !commit_shader_parameter(editor, values, "shader.tint.g", "abc") &&
-              has(commit_shader_parameter(editor, values, "shader.overlay", "1").diagnostics,
-                  "shader_parameter_action", "/action") &&
+              has(commit_shader_parameter(editor, values, "shader.overlay", "1").diagnostics, "shader_parameter_action",
+                  "/action") &&
               !commit_shader_parameter(editor, values, "shader.tint.q", "0"),
           "Drafts outside the range, unparsable text and other actions must be rejected");
 }
@@ -104,7 +109,8 @@ void tool() {
     Runtime app({.viewport = {480, 360}, .text = &text, .shaders = &catalog});
     const auto editor = take(shader_parameter_schema(declaration, {"aurora", "shader"}));
     const auto values = app.state(
-        "values", *Shader("aurora").params({{"phase", 0.f}, {"tint", teal}}).defaults(declaration).request().named_parameters);
+        "values",
+        *Shader("aurora").params({{"phase", 0.f}, {"tint", teal}}).defaults(declaration).request().named_parameters);
     const auto drafts = app.state("drafts", ShaderParameterDrafts{});
     for (const auto& action : editor.schema.actions())
         (void)take(app.command(Command(action, action).run([&, action](Change& change) {
@@ -114,8 +120,8 @@ void tool() {
             change.set(drafts, std::move(next));
         })));
     take(app.mount([&] {
-        return Column({take(ShaderParameterEditor(editor, take(shader_parameter_observations(editor, values.read(),
-                                                                                            drafts.read())))),
+        return Column({take(ShaderParameterEditor(
+                           editor, take(shader_parameter_observations(editor, values.read(), drafts.read())))),
                        Stack({}).id("preview").width(80.f).height(40.f).fill(
                            Shader("aurora").params(values.read()).fallback(teal))})
             .id("root");
@@ -132,7 +138,8 @@ void tool() {
     const auto commit = [&](const std::string& action) {
         return app.update([&](Change& change) {
             auto committed = commit_shader_parameter(editor, values.read(), action, drafts.read().at(action).text);
-            if (!committed) return change.fail(committed.diagnostics.front().code, committed.diagnostics.front().message);
+            if (!committed)
+                return change.fail(committed.diagnostics.front().code, committed.diagnostics.front().message);
             auto rest = drafts.read();
             rest.erase(action);
             change.set(values, std::move(*committed.value));
@@ -140,7 +147,8 @@ void tool() {
         });
     };
     (void)take(app.update([](Change& change) { change.focus("aurora-tint-g"); }));
-    (void)take(app.dispatch({std::chrono::microseconds{1}, KeyDown{Key::a, {.control = true}}}, CommandSource::keyboard));
+    (void)take(
+        app.dispatch({std::chrono::microseconds{1}, KeyDown{Key::a, {.control = true}}}, CommandSource::keyboard));
     (void)take(app.dispatch({std::chrono::microseconds{2}, kumihimo::TextInput{"0.8"}}, CommandSource::keyboard));
     check(drafts.read().at("shader.tint.g").text == "0.8" && take(app.semantic("aurora-tint-g")).value == "0.8" &&
               painted().at("tint") == ProceduralValue{teal},
