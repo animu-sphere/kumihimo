@@ -33,6 +33,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <numeric>
 #include <set>
 #include <span>
@@ -1377,6 +1378,21 @@ StyleSheet appearance(const State& state, const std::optional<ui::CollectionDrag
                            {.background = Color{.88f, .93f, 1, 1},
                             .border_color = Color{.2f, .4f, .85f, 1},
                             .grid_column_span = std::uint16_t{2}}});
+    // Brushed metal's chip shows a conic sheen in place of its fill: light and darker steel grays alternate
+    // every eighth of a turn around its center, ending where they began so no seam shows. Hover brightens the
+    // sheen, as hover lightens the plain chips' fill.
+    const auto sheen = [](float light, float dark) {
+        std::vector<GradientStop> stops;
+        for (int i = 0; i <= 8; ++i) {
+            const float value = i % 2 ? dark : light;
+            stops.push_back({i / 8.f, {value - .03f, value - .015f, value, 1}});
+        }
+        return ConicGradient{.start_angle = 20, .stops = std::move(stops)};
+    };
+    sheet.rules.push_back(
+        {StyleSelector::of_id("material-chip-brushed_metal"), {.background_gradient = sheen(.96f, .78f)}});
+    sheet.rules.push_back({StyleSelector::of_id("material-chip-brushed_metal", {.hover = true}),
+                           {.background_gradient = sheen(1, .86f)}});
     for (const auto* menu : {"actions-menu", "item-menu"}) {
         sheet.rules.push_back({StyleSelector::of_id(std::string(menu) + "-title"),
                                {.text = {.size = 12.f}, .color = Color{.32f, .4f, .54f, 1}}});
@@ -5212,6 +5228,57 @@ void gradient_card_smoke() {
     }
 }
 
+// Brushed metal's chip paints its conic sheen through ordinary styles: light where the sweep reaches a light
+// stop, darker an eighth of a turn later, with transparent rounded corners, and brighter on hover.
+void metal_sheen_smoke() {
+    App app;
+    app.action("sections-tab-display");
+    // Tall enough that the chips sit inside the Inspector's scroll viewport, where the pointer reaches them.
+    app.resize({default_viewport.width, 720});
+    const auto sheen = [&] {
+        const auto chip = app.view.box("material-chip-brushed_metal").border_box;
+        const auto fill = std::find_if(app.view.paint.commands.begin(), app.view.paint.commands.end(),
+                                       [&](const DrawCommand& command) {
+                                           const auto* rect = std::get_if<DrawRect>(&command);
+                                           return rect && rect->rect == chip && rect->gradient;
+                                       });
+        require(fill != app.view.paint.commands.end(), "Brushed metal's chip must paint its sheen");
+        return std::get<DrawRect>(*fill);
+    };
+    auto rect = sheen();
+    const auto conic = std::get<ConicGradient>(*rect.gradient);
+    require(conic.start_angle == 20 && conic.stops.size() == 9 && conic.stops.front().color == conic.stops.back().color,
+            "The sheen must sweep from 20 degrees and end on the color it starts with");
+    require(std::get<ConicGradient>(*sheen().gradient) == conic, "Repainting must keep the sheen");
+    const auto size = rect.rect.size;
+    rect.rect.origin = {};
+    CpuFrameCapture frames;
+    // Directions from the center at whole and odd eighths of a turn after the start angle, 8 units out.
+    const auto at = [&](const CapturedImage& image, float scale, double degrees) {
+        const double radians = degrees * std::numbers::pi / 180;
+        const auto x = static_cast<std::size_t>((size.width / 2 + 8 * std::sin(radians)) * scale);
+        const auto y = static_cast<std::size_t>((size.height / 2 - 8 * std::cos(radians)) * scale);
+        return image.pixels[(y * image.extent.width + x) * 4];
+    };
+    for (float scale : {1.f, 1.25f, 1.5f, 2.f}) {
+        const UiDrawList paint{{rect}};
+        const auto image = take(frames.capture({0, size, scale, take(capture_extent(size, scale)), &paint}));
+        require(image.pixels[3] == 0, "The sheen must keep the chip's transparent rounded corners");
+        require(at(image, scale, 20) > at(image, scale, 65) + 20 && at(image, scale, 110) > at(image, scale, 65) + 20,
+                "The sheen must turn from light to dark and back around the chip's center at every scale");
+        auto linear = rect;
+        linear.gradient = LinearGradient{.start = {0, .5f}, .end = {1, .5f}, .stops = conic.stops};
+        const UiDrawList linear_paint{{linear}};
+        require(image != take(frames.capture({0, size, scale, take(capture_extent(size, scale)), &linear_paint})),
+                "The sheen must sweep around its center rather than across the chip");
+    }
+    app.input({0us, PointerMove{{1}, app.view.center("material-chip-brushed_metal")}}, CommandSource::pointer);
+    const auto hovered = std::get<ConicGradient>(*sheen().gradient);
+    require(hovered.start_angle == conic.start_angle && hovered.stops[0].color.b > conic.stops[0].color.b &&
+                hovered.stops[1].color.b > conic.stops[1].color.b,
+            "Hover must brighten the sheen without turning it");
+}
+
 void analytic_fill_smoke() {
     App app;
     const auto box = app.view.box("enabled-indicator").border_box;
@@ -8449,6 +8516,7 @@ constexpr std::array smoke_cases{
     SmokeCase{"color", color_smoke},
     SmokeCase{"appearance", appearance_smoke},
     SmokeCase{"gradient-card", gradient_card_smoke},
+    SmokeCase{"metal-sheen", metal_sheen_smoke},
     SmokeCase{"analytic-fill", analytic_fill_smoke},
     SmokeCase{"shadow-card", shadow_card_smoke},
     SmokeCase{"stacking", stacking_smoke},

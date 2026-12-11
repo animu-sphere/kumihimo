@@ -565,7 +565,7 @@ void gradient_styles_round_trip() {
         check(load(radial) == source && save(load(radial)) == radial &&
                   kumihimo::compare_replay(play(source), play(load(radial))).empty(),
               "Radial geometry, stops and rendered observations must round-trip in initial/reloaded views in v1/v2");
-        auto rejected = kumihimo::load_replay(changed(radial, "\"kind\":\"radial\"", "\"kind\":\"conic\""));
+        auto rejected = kumihimo::load_replay(changed(radial, "\"kind\":\"radial\"", "\"kind\":\"sweep\""));
         check(!rejected && has(rejected.diagnostics, "unknown_value", "/steps/0/styles/0/background_gradient/kind"),
               "Unknown gradient kinds must reject explicitly");
         rejected = kumihimo::load_replay(changed(radial, "\"radius\":", "\"start\":"));
@@ -579,6 +579,25 @@ void gradient_styles_round_trip() {
     std::get<kumihimo::RadialGradient>(*source.styles[0].background_gradient).stops.clear();
     source.steps[0] = kumihimo::ReplayReload{source.document, source.styles};
     check(load(save(source)) == source, "Radial two-color shorthand must round-trip");
+    source.styles[0].background_gradient = kumihimo::ConicGradient{
+        .center = {.25f, .75f}, .start_angle = -112.5f, .stops = {{.1f, {1, 0, 0, 0}}, {.9f, {0, 0, 1, .75f}}}};
+    source.steps[0] = kumihimo::ReplayReload{source.document, source.styles};
+    for (const auto version : {kumihimo::replay_version, kumihimo::replay_host_version}) {
+        source.version = version;
+        const auto conic = save(source);
+        check(conic.find("\"kind\":\"conic\"") != std::string::npos && load(conic) == source &&
+                  save(load(conic)) == conic && kumihimo::compare_replay(play(source), play(load(conic))).empty(),
+              "Conic geometry, stops and rendered observations must round-trip in v1/v2");
+        auto rejected = kumihimo::load_replay(changed(conic, "\"start_angle\":", "\"radius\":"));
+        check(!rejected && has(rejected.diagnostics, "unknown_field", "/steps/0/styles/0/background_gradient/radius"),
+              "Conic encoding must reject radial geometry rather than ignore it");
+        rejected = kumihimo::load_replay(changed(conic, "\"center\":{\"x\":0.25", "\"center\":{\"x\":2"));
+        check(!rejected && has(rejected.diagnostics, "out_of_range", "/steps/0/styles/0/background_gradient/center/x"),
+              "Invalid conic centers must retain their replay location");
+    }
+    std::get<kumihimo::ConicGradient>(*source.styles[0].background_gradient).stops.clear();
+    source.steps[0] = kumihimo::ReplayReload{source.document, source.styles};
+    check(load(save(source)) == source, "Conic two-color shorthand must round-trip");
 }
 
 void outline_styles_round_trip() {

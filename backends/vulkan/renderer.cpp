@@ -1778,7 +1778,12 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                         };
                         // Gradient geometry into data.source; false after reporting an error.
                         const auto gradient_source = [&](const auto& g) {
-                            if constexpr (std::is_same_v<std::decay_t<decltype(g)>, RadialGradient>) {
+                            using G = std::decay_t<decltype(g)>;
+                            if constexpr (std::is_same_v<G, ConicGradient>) {
+                                // Center fractions and the start angle in turns, wrapped into [0, 1).
+                                const double turns = std::fmod(double(g.start_angle), 360.0) / 360;
+                                data.source = {g.center.x, g.center.y, float(turns - std::floor(turns)), 0};
+                            } else if constexpr (std::is_same_v<G, RadialGradient>) {
                                 const double x = 1.0 / g.radius.width, y = 1.0 / g.radius.height;
                                 if (!representable(x) || !representable(y) || x < std::numeric_limits<float>::min() ||
                                     y < std::numeric_limits<float>::min()) {
@@ -1874,34 +1879,33 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
                             data.params[1] = 12;
                             if (!append_fill()) return;
                         } else if (shape) {
-                            // params.x selects the paint: 0 solid, 1 linear or 2 radial stops at widths.xy.
+                            // params.x selects the paint: 0 solid, 1 linear, 2 radial or 3 conic stops at widths.xy.
                             data.params[0] = 0;
                             data.params[1] = 13;
-                            if (command.gradient &&
-                                !std::visit(
-                                    [&](const auto& g) {
-                                        constexpr bool radial =
-                                            std::is_same_v<std::decay_t<decltype(g)>, RadialGradient>;
-                                        data.params[0] = radial ? 2.f : 1.f;
-                                        return gradient_source(g) && gradient_records(g);
-                                    },
-                                    *command.gradient))
+                            if (command.gradient && !std::visit(
+                                                        [&](const auto& g) {
+                                                            data.params[0] = float(command.gradient->index() + 1);
+                                                            return gradient_source(g) && gradient_records(g);
+                                                        },
+                                                        *command.gradient))
                                 return;
                             // widths.z addresses the shape header, widths.w extends the vertex quad.
                             data.widths[2] = float(2 * gradient_stops.size());
                             data.widths[3] = shape_outset;
                             if (!append_slots(shape_slots(), path + "/custom_shape/parameters")) return;
                         } else if (command.gradient) {
+                            // Shorthand modes 5 linear, 7 radial and 16 conic; one more selects stop records.
                             const bool encoded = std::visit(
                                 [&](const auto& g) {
-                                    constexpr bool radial = std::is_same_v<std::decay_t<decltype(g)>, RadialGradient>;
+                                    constexpr float shorthand_modes[]{5, 7, 16};
+                                    const float mode = shorthand_modes[command.gradient->index()];
                                     if (!gradient_source(g)) return false;
                                     data.color = premultiply(g.start_color);
                                     data.widths = premultiply(g.end_color);
-                                    data.params[1] = radial ? 7.f : 5.f;
+                                    data.params[1] = mode;
                                     if (g.stops.empty()) return true;
                                     data.widths = {};
-                                    data.params[1] = radial ? 8.f : 6.f;
+                                    data.params[1] = mode + 1;
                                     return gradient_records(g);
                                 },
                                 *command.gradient);

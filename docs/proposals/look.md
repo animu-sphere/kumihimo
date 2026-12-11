@@ -15,7 +15,7 @@ The slices below are useful starting points, not a fixed sequence or capability 
 | Concern | Responsibility | Starting examples |
 | --- | --- | --- |
 | Shape | Geometry and coverage, separate from layout allocation | Rounded rectangles, circles/ellipses, custom SDF |
-| Paint / material | Color or other appearance inside coverage | Solid, linear/radial gradient, procedural Slang fill |
+| Paint / material | Color or other appearance inside coverage | Solid, linear/radial/conic gradient, procedural Slang fill |
 | Effect | Decoration or processing of drawing results | Stroke, shadow, local glow |
 | Motion | Explicit changes over host-controlled time | Color, fill parameters, shape transitions |
 | Composition | Relationships between drawing layers | Paint order, clips, offscreen layers with group opacity, later masks and effects |
@@ -42,7 +42,7 @@ These are extension points, not a requirement to redesign current `DrawRect` or 
 
 ### A. Visual basics
 
-Implemented: [linear](../architecture/rendering.md#implemented-linear-gradients) and [radial gradients](../architecture/rendering.md#implemented-radial-gradients), [distance-based outer and inset shadows](../architecture/rendering.md#implemented-box-shadows) and [smooth solid/dashed outlines](../architecture/rendering.md#implemented-outlines-and-dashed-strokes). Remaining candidates are in the [backlog](../roadmap/backlog.md#unscheduled--look-and-visual-rendering).
+Implemented: [linear](../architecture/rendering.md#implemented-linear-gradients), [radial](../architecture/rendering.md#implemented-radial-gradients) and [conic gradients](../architecture/rendering.md#implemented-conic-gradients), [distance-based outer and inset shadows](../architecture/rendering.md#implemented-box-shadows) and [smooth solid/dashed outlines](../architecture/rendering.md#implemented-outlines-and-dashed-strokes). Remaining candidates are in the [backlog](../roadmap/backlog.md#unscheduled--look-and-visual-rendering).
 
 Define stop ordering/ranges, degenerate geometry, interpolation and alpha before implementation. Preserve rounded-corner clipping, existing border widths, paint order and continuous coordinates. Check transparent stops and fractional scales. A first consumer can be one card rather than a new application.
 

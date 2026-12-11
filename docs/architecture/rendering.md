@@ -12,7 +12,7 @@
 
 | Command | Meaning |
 | --- | --- |
-| `DrawRect` | Solid or optional multi-stop linear/radial-gradient fill, rectangle/rounded rectangle, ellipse or registered custom distance shape, with opt-in 4x4 pixel coverage |
+| `DrawRect` | Solid or optional multi-stop linear, radial or conic gradient fill, rectangle/rounded rectangle, ellipse or registered custom distance shape, with opt-in 4x4 pixel coverage |
 | `DrawBorder` | Border painted inside its rectangle with per-edge widths |
 | `DrawStroke` | Uniform solid/dashed inside stroke, square or rounded, with opt-in 4x4 pixel coverage |
 | `DrawShadow` | Finite distance-based or Gaussian outer falloff before the fill, or inset falloff clipped inside the rounded box after the fill, with optional spread |
@@ -223,7 +223,7 @@ The `vulkan_menu_ui_reload` [smoke](../guides/testing.md#document-reload-smoke) 
 
 Coincident endpoints reject as `degenerate_gradient` at `end`; a one-stop vector or descending offset rejects as `invalid_gradient_stops` at `stops` or `stops/<i>/offset`. All colors (including shorthand fields) and coordinates use ordinary located numeric diagnostics. Stop color paths are `stops/<i>/color/<channel>`. Zero-area rectangles paint nothing.
 
-`ResolvedStyle::background_gradient` and `DrawRect::gradient` are `optional<Gradient>`, where `Gradient` is `variant<LinearGradient, RadialGradient>`. Either fill replaces its solid background/color, rather than compositing over it. Gradient colors are ordinary sRGB-encoded, straight-alpha inputs. Decode RGB to linear light, premultiply each stop by its alpha, interpolate RGB and alpha between the surrounding stops, then source-over blend. Linear fills use the clamped local projection `dot(p - start, end - start) / dot(end - start, end - start)`; projection endpoints scale by the rectangle's logical width/height, so diagonal gradients respect aspect ratio. Transparent stops contribute no hidden RGB. Opacity attenuates every stop alpha before interpolation.
+`ResolvedStyle::background_gradient` and `DrawRect::gradient` are `optional<Gradient>`, where `Gradient` is `variant<LinearGradient, RadialGradient, ConicGradient>`. Each fill replaces its solid background/color, rather than compositing over it. Gradient colors are ordinary sRGB-encoded, straight-alpha inputs. Decode RGB to linear light, premultiply each stop by its alpha, interpolate RGB and alpha between the surrounding stops, then source-over blend. Linear fills use the clamped local projection `dot(p - start, end - start) / dot(end - start, end - start)`; projection endpoints scale by the rectangle's logical width/height, so diagonal gradients respect aspect ratio. Transparent stops contribute no hidden RGB. Opacity attenuates every stop alpha before interpolation.
 
 CPU and both Vulkan paths implement this fill inside the same rounded-rectangle coverage, before the existing per-edge inside border and children. Transform, clip, scrolling and fractional-scale rules are unchanged; clipping never restarts the gradient. Both backends locate surrounding stops with upper-bound lookup, avoiding division by zero at duplicate offsets.
 
@@ -242,6 +242,18 @@ Style declarations and theme tokens accept either `Gradient` alternative through
 CPU and Vulkan reference/batch implement this contract. Vulkan stores center and reciprocal normalized radii inline in the existing primitive, with the same optional stop buffer and frame retirement. A reciprocal outside finite normal binary32 range rejects as `geometry_overflow` at `/commands/<i>/gradient` before recording or consuming a frame. CPU has no shader-precision restriction. The shader clamps distance components before taking saturated length to avoid overflow. No fallback is substituted.
 
 [Owner checks](../guides/testing.md#look-and-effect-verification) are listed under gradients in testing. The [Inspector card](../guides/inspector-hierarchy.md#gradient-property-card) uses an off-center blue/cyan/lilac highlight.
+
+### Implemented conic gradients
+
+[`ConicGradient`](../../include/kumihimo/style/gradient.hpp) holds `center`, `start_angle`, `start_color`, `end_color` and owned `stops`. Center coordinates are finite fractions in [0, 1] of the untransformed border box, defaulting to `{.5, .5}`; `start_angle` is in degrees clockwise from the box's up direction (negative y), defaulting to 0. Any finite angle is valid and whole turns are equivalent. A nonfinite angle rejects as `invalid_number` at `start_angle`; center coordinates use the ordinary located range diagnostics.
+
+For box-local position `p` and center `c = center * box_size`, the sweep angle is measured in logical units, so a nonsquare box keeps true angles: `turns = atan2(p.x - c.x, -(p.y - c.y)) / 2π - start_angle / 360`, and progress is `turns - floor(turns)`. Progress rises clockwise from 0 on the start ray to 1 just before returning to it, where the color jumps back unless the first and last stops match; the center itself has progress 0. The shared stop ordering, duplicate-offset transitions, endpoint extension, two-color shorthand, premultiplied linear-light interpolation and opacity rules above apply unchanged. No repeating sweep or partial arc is introduced.
+
+Style declarations and theme tokens accept any `Gradient` alternative through the same property; assigning conic replaces linear or radial without an extra layer or clearing step. Paint owns its faded copy, keeps rounded coverage and inside-border/child order, and does not change layout or hit testing. Transforms carry the sweep, so a mirror reverses its direction; clips and scrolling never recenter it. Zero-area boxes paint nothing.
+
+CPU and Vulkan reference/batch implement this contract, as do custom-shape paints. Vulkan stores the center fractions and the start angle in turns, wrapped into [0, 1) on the CPU in double precision, inline in the existing primitive (modes 16 for the shorthand and 17 for stop records), with the same optional stop buffer and frame retirement. The shader returns progress 0 at the exact center itself, because SPIR-V leaves `atan2(0, 0)` undefined. Single-precision angles can place a pixel lying within rounding of the seam or a hard stop on either side of it; there is no geometry-dependent rejection. No fallback is substituted.
+
+[Owner checks](../guides/testing.md#look-and-effect-verification) are listed under gradients in testing. The Inspector's [Brushed metal chip](../guides/inspector-hierarchy.md#material-swatches) shows a seamless steel sheen.
 
 ### Implemented offscreen layers
 

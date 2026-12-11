@@ -72,6 +72,14 @@ bool fill_contains(double x, double y, double w, double h, double radius, FillSh
     return std::hypot(2 * x / w - 1, 2 * y / h - 1) <= 1;
 }
 // Abramowitz and Stegun 7.1.26, |error| <= 1.5e-7; the Vulkan shader evaluates the same polynomial.
+// Clockwise turns from up around the center to (dx, dy), less the start turn, wrapped into [0, 1];
+// 0 at the center itself.
+double conic_progress(double dx, double dy, double start) {
+    if (dx == 0 && dy == 0) return 0;
+    const double turns = std::atan2(dx, -dy) / (2 * std::numbers::pi) - start;
+    return turns - std::floor(turns);
+}
+
 double erf_approx(double x) {
     const double a = std::abs(x), t = 1 / (1 + .3275911 * a);
     const double poly = t * (.254829592 + t * (-.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
@@ -633,7 +641,7 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                     const double det = t.a * t.d - t.b * t.c;
                     std::vector<std::pair<double, Pixel>> gradient_stops;
                     std::array<double, 4> projection{};
-                    bool radial = false;
+                    enum class GradientKind { linear, radial, conic } gradient_kind = GradientKind::linear;
                     if constexpr (std::is_same_v<T, DrawRect>) {
                         if (cmd.gradient) {
                             std::visit(
@@ -645,12 +653,18 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                         for (unsigned c = 0; c < 3; ++c) color[c] *= color[3];
                                         gradient_stops.emplace_back(stop.offset, color);
                                     }
-                                    if constexpr (std::is_same_v<std::decay_t<decltype(g)>, RadialGradient>) {
-                                        radial = true;
+                                    using G = std::decay_t<decltype(g)>;
+                                    if constexpr (std::is_same_v<G, RadialGradient>) {
+                                        gradient_kind = GradientKind::radial;
                                         projection = {double(g.center.x) * cmd.rect.size.width,
                                                       double(g.center.y) * cmd.rect.size.height,
                                                       double(g.radius.width) * cmd.rect.size.width,
                                                       double(g.radius.height) * cmd.rect.size.height};
+                                    } else if constexpr (std::is_same_v<G, ConicGradient>) {
+                                        gradient_kind = GradientKind::conic;
+                                        projection = {double(g.center.x) * cmd.rect.size.width,
+                                                      double(g.center.y) * cmd.rect.size.height,
+                                                      std::fmod(double(g.start_angle), 360.0) / 360, 0};
                                     } else {
                                         const double dx = (double(g.end.x) - g.start.x) * cmd.rect.size.width,
                                                      dy = (double(g.end.y) - g.start.y) * cmd.rect.size.height;
@@ -754,11 +768,14 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
                                 if constexpr (std::is_same_v<T, DrawRect>) {
                                     if (cmd.gradient) {
                                         const double progress =
-                                            radial ? std::min(std::hypot((lx - projection[0]) / projection[2],
-                                                                         (ly - projection[1]) / projection[3]),
-                                                              1.0)
-                                                   : std::clamp(lx * projection[0] + ly * projection[1] + projection[2],
-                                                                0.0, 1.0);
+                                            gradient_kind == GradientKind::radial
+                                                ? std::min(std::hypot((lx - projection[0]) / projection[2],
+                                                                      (ly - projection[1]) / projection[3]),
+                                                           1.0)
+                                            : gradient_kind == GradientKind::conic
+                                                ? conic_progress(lx - projection[0], ly - projection[1], projection[2])
+                                                : std::clamp(lx * projection[0] + ly * projection[1] + projection[2],
+                                                             0.0, 1.0);
                                         const auto upper = std::upper_bound(
                                             gradient_stops.begin(), gradient_stops.end(), progress,
                                             [](double offset, const auto& stop) { return offset < stop.first; });

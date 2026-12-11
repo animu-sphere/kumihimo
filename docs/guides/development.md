@@ -124,7 +124,7 @@ A check is *extended* when its Debug cost is large and other checks of its suite
 | [Nightly](../../.github/workflows/nightly.yml) | 18:30 UTC daily, manual | Every check (`full`) | Not run | Not run |
 | [Release](../../.github/workflows/release.yml) | `v*.*.*` tag, manual | Every check (`full`) | Every check | Debug and Release |
 
-Currently the extended checks are 3 of the 39 [Inspector smoke cases](../../cmake/testing/InspectorTests.cmake), `history`, `notes` and `material`: every case that took 60 s or more in hosted Debug except the end-to-end `workflow` case. The other cases and every Inspector export, which replay its menus, palette, drags and docking, stay in Integration Debug. A scheduled Nightly run is skipped when its commit already passed Nightly, so it costs nothing on days without main pushes. A Debug-only failure of an extended check therefore shows up in the next Nightly run rather than on the push; repair it before the next release, whose workflow runs the same checks.
+Currently the extended checks are 3 of the 43 [Inspector smoke cases](../../cmake/testing/InspectorTests.cmake), `history`, `notes` and `material`: every case that took 60 s or more in hosted Debug except the end-to-end `workflow` case. The other cases and every Inspector export, which replay its menus, palette, drags and docking, stay in Integration Debug. A scheduled Nightly run is skipped when its commit already passed Nightly, so it costs nothing on days without main pushes. A Debug-only failure of an extended check therefore shows up in the next Nightly run rather than on the push; repair it before the next release, whose workflow runs the same checks.
 
 Run the same measured phases locally from PowerShell:
 

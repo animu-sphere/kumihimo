@@ -1689,6 +1689,47 @@ void cpu_reference_fixtures(Host& host) {
                             {},
                             0,
                             kumihimo::RadialGradient{.stops = {{.5f, {1, 0, 0, .5f}}, {.5f, {0, 0, 1, .75f}}}}}}};
+    // Conic centers, angles and hard stops sit away from pixel centers at every scale, so the seam
+    // and hard transitions compare without single-precision ties. The lower fill's clip starts below the
+    // upper fill and border: three stacked translucent draws can round to two 8-bit steps on the GPU.
+    auto conic_gradients = gradients;
+    conic_gradients.commands[4] = kumihimo::PushClip{{{3.125f, 18.125f}, {24.75f, 11.75f}}};
+    std::get<kumihimo::DrawRect>(conic_gradients.commands[1]).gradient =
+        kumihimo::ConicGradient{{.37f, .43f}, 37, {1, 0, 0, 0}, {0, 0, 1, .75f}};
+    std::get<kumihimo::DrawRect>(conic_gradients.commands[5]).gradient =
+        kumihimo::ConicGradient{{.62f, .35f}, -100, {.1f, .8f, .2f, .8f}, {.8f, .2f, .1f, .25f}};
+    std::get<kumihimo::DrawRect>(conic_gradients.commands[8]).gradient = kumihimo::ConicGradient{};
+    const kumihimo::UiDrawList conic_transform{
+        {kumihimo::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
+         kumihimo::PushTransform{{0, 1, -1, .25f, 29.125f, 2.125f}},
+         kumihimo::DrawRect{{{0, 0}, {20, 12}},
+                            {},
+                            2,
+                            kumihimo::ConicGradient{{.41f, .37f}, 211, {.6f, .7f, 0, .5f}, {0, .7f, .6f, .75f}}},
+         kumihimo::PopTransform{}}};
+    auto conic_multi = conic_gradients;
+    std::get<kumihimo::ConicGradient>(*std::get<kumihimo::DrawRect>(conic_multi.commands[1]).gradient).stops =
+        std::get<kumihimo::LinearGradient>(*std::get<kumihimo::DrawRect>(multi_gradients.commands[1]).gradient).stops;
+    std::get<kumihimo::ConicGradient>(*std::get<kumihimo::DrawRect>(conic_multi.commands[5]).gradient).stops = many;
+    const kumihimo::UiDrawList conic_hard{
+        {kumihimo::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}},
+         kumihimo::DrawRect{{{0, 0}, {32, 32}},
+                            {},
+                            0,
+                            kumihimo::ConicGradient{.center = {.371f, .293f},
+                                                    .start_angle = 23,
+                                                    .stops = {{0, {1, 0, 0, 1}},
+                                                              {0, {0, 1, 0, .5f}},
+                                                              {.5f, {0, 1, 0, .5f}},
+                                                              {.5f, {0, 0, 1, .75f}},
+                                                              {1, {0, 0, 1, .75f}},
+                                                              {1, {1, 1, 1, 1}}}}},
+         kumihimo::DrawRect{{{16.125f, 16.125f}, {13.75f, 13.75f}},
+                            {},
+                            0,
+                            kumihimo::ConicGradient{.center = {.47f, .53f},
+                                                    .start_angle = 71,
+                                                    .stops = {{.3f, {1, 0, 0, .5f}}, {.3f, {0, 0, 1, .75f}}}}}}};
     const auto compare = [](const std::vector<std::uint8_t>& actual, const std::vector<std::uint8_t>& expected,
                             VkExtent2D extent, const char* name, float scale) {
         double error = 0;
@@ -1744,7 +1785,7 @@ void cpu_reference_fixtures(Host& host) {
             compare(actual, expected.value->pixels, {extent.width, extent.height}, batched ? "batch" : "reference",
                     scale);
             gpu.retire(frame++);
-            const std::array<std::pair<const char*, const kumihimo::UiDrawList*>, 15> gradient_scenes{
+            const std::array<std::pair<const char*, const kumihimo::UiDrawList*>, 19> gradient_scenes{
                 {{"gradient", &gradients},
                  {"multi-gradient", &multi_gradients},
                  {"hard-gradient", &hard_gradients},
@@ -1752,6 +1793,10 @@ void cpu_reference_fixtures(Host& host) {
                  {"radial-multi", &radial_multi},
                  {"radial-hard", &radial_hard},
                  {"radial-transform", &radial_transform},
+                 {"conic", &conic_gradients},
+                 {"conic-multi", &conic_multi},
+                 {"conic-hard", &conic_hard},
+                 {"conic-transform", &conic_transform},
                  {"shadow", &shadows},
                  {"inset-shadow", &inset_shadows},
                  {"blurred-shadow", &blurred_shadows},
@@ -1765,10 +1810,10 @@ void cpu_reference_fixtures(Host& host) {
                 check(bool(gradient_pixels), "CPU gradient comparison capture rejected");
                 std::vector<std::uint8_t> previous;
                 const bool retained =
-                    batched ||
-                    (scene != &gradients && scene != &radial_gradients && scene != &radial_transform &&
-                     scene != &shadows && scene != &inset_shadows && scene != &blurred_shadows && scene != &strokes &&
-                     scene != &stroke_grid && scene != &analytic_fills && scene != &fill_grid);
+                    batched || (scene != &gradients && scene != &radial_gradients && scene != &radial_transform &&
+                                scene != &conic_gradients && scene != &conic_transform && scene != &shadows &&
+                                scene != &inset_shadows && scene != &blurred_shadows && scene != &strokes &&
+                                scene != &stroke_grid && scene != &analytic_fills && scene != &fill_grid);
                 for (int repeat = 0; repeat < 2; ++repeat) {
                     host.begin(gpu);
                     const auto pending = gpu.pending_uploads();
@@ -2925,6 +2970,8 @@ void custom_shape_fixtures(Host& host) {
     kumihimo::LinearGradient banded{{0, .2f}, {1, .8f}, {}, {}, {{0, red}, {.4f, translucent}, {1, blue}}};
     kumihimo::RadialGradient glow{{.3f, .4f}, {.6f, .8f}, {}, {}, {{0, {1, 1, 1, 1}}, {.5f, translucent}, {1, blue}}};
     const kumihimo::RadialGradient spot{{.5f, .5f}, {.5f, .5f}, red, {0, 0, 1, .25f}};
+    // The first and last stops match, so the seam cannot separate the two paths' local positions.
+    const kumihimo::ConicGradient sweep{{.43f, .57f}, 29, {}, {}, {{0, red}, {.45f, translucent}, {1, red}}};
     const std::vector<kumihimo::DrawRect> shapes{
         {{{2.137f, 2.137f}, {12.71f, 8.71f}}, translucent, 0, {}, FillShape::ellipse, false},
         {{{17.137f, 2.137f}, {12.71f, 8.71f}}, translucent, 0, {}, FillShape::ellipse, true},
@@ -2933,7 +2980,8 @@ void custom_shape_fixtures(Host& host) {
         {{{15.25f, 12.5f}, {8.5f, 6.25f}}, {}, 0, diagonal, FillShape::ellipse, true},
         {{{2.25f, 23.5f}, {10.5f, 6.25f}}, {}, 3, banded, FillShape::rectangle, true},
         {{{24.125f, 12.5f}, {6.5f, 9.5f}}, {}, 0, glow, FillShape::ellipse, false},
-        {{{13.5f, 25.25f}, {6.75f, 5.5f}}, {}, 0, spot, FillShape::ellipse, true}};
+        {{{13.5f, 25.25f}, {6.75f, 5.5f}}, {}, 0, spot, FillShape::ellipse, true},
+        {{{20.25f, 22.5f}, {7.5f, 5.25f}}, {}, 2, sweep, FillShape::rectangle, true}};
     kumihimo::UiDrawList builtin_list{{kumihimo::DrawRect{{{0, 0}, {32, 32}}, {.15f, .2f, .3f, 1}}}};
     kumihimo::UiDrawList custom_list = builtin_list;
     for (const auto& rect : shapes) {

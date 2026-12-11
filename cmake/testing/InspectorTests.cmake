@@ -6,7 +6,7 @@ kumihimo_add_check(inspector_hierarchy_benchmark kumihimo_inspector_hierarchy sm
 # Inspector's case table disagree, so no case can drop out of CTest unnoticed.
 set(KUMIHIMO_INSPECTOR_SMOKE_CASES transition sections items-grid help notes placement toolbar menu-bar scale position
     scrub history label reorder color-drop multiple-selection search check notice notice-motion status-bar breadcrumb palette
-    dock visibility shadows purpose material texture color appearance gradient-card analytic-fill shadow-card stacking
+    dock visibility shadows purpose material texture color appearance gradient-card metal-sheen analytic-fill shadow-card stacking
     inset-name outline edit-rejection composition clipboard cut workflow)
 kumihimo_add_check(inspector_hierarchy_smoke_cases kumihimo_inspector_hierarchy smoke inspector
     --smoke-cases ${KUMIHIMO_INSPECTOR_SMOKE_CASES})

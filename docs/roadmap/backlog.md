@@ -269,7 +269,7 @@ Improve ordinary UI quality and enable distinctive GPU-native visuals through th
 
 ### Paint, images and color
 
-- Conic and mesh gradients: extend the [linear](../architecture/rendering.md#implemented-linear-gradients) and [radial](../architecture/rendering.md#implemented-radial-gradients) gradients with defined interpolation and degenerate cases.
+- Mesh gradients: extend the [linear](../architecture/rendering.md#implemented-linear-gradients), [radial](../architecture/rendering.md#implemented-radial-gradients) and [conic](../architecture/rendering.md#implemented-conic-gradients) gradients with defined interpolation and degenerate cases.
 - Multi-layer fills: compose several paints on one shape with explicit order, opacity and blending.
 - Advanced texture sampling: mipmaps, integer texel access and explicit supported sampler controls for [texture-enabled fills](../architecture/rendering.md#implemented-texture-enabled-procedural-fills).
 - Nine-slice images: keep corners and define edge and center scaling.

@@ -463,7 +463,13 @@ The window-free smoke selects Display, then checks the `combobox` role, name, `N
 
 Below the Display rows, a [Grid](grid.md#fit-columns-to-the-width) `material-swatches` spanning both property columns shows every material as a `control` Button `material-chip-<key>`. Its `grid_fill_columns` repeats a fractional column with a 112-unit minimum and 4-unit gaps, so the chips take as many columns as the Inspector panel's width allows and reflow when the docked panels are resized or the window changes size. The shown item's material has a pale blue chip with a blue border, two columns wide when the panel has two; the Grid's [dense placement](grid.md#backfill-holes) moves the next chip into a row end the wide chip leaves empty, so the rows stay full. A chip requests the same `material.<key>` command as the Material list's option, so it records one history entry and Undo restores the previous material.
 
-The window-free `material` smoke checks that the chips fill as many 112-unit columns as the Grid's width holds in the default window, fewer in the narrow 492-unit window and again more after widening, that a chip chooses its material and updates the Material field, and Undo. Choosing the chip that ends the first row widens it to two columns on the next row, with the following chip backfilling the first row's end, and Undo narrows it again. The [`texture` snapshot](#snapshot-bundles) shows the chips below Texture.
+The Brushed metal chip shows a steel sheen in place of its fill: an ordinary [conic gradient](../architecture/rendering.md#implemented-conic-gradients) whose light and darker grays alternate every eighth of a turn from 20 degrees, ending on the color it starts with so no seam shows. Its hover rule brightens the sheen, as hover lightens the plain chips' fill; its border, label, span and command are those of any chip.
+
+```cpp
+ConicGradient{.start_angle = 20, .stops = {{0, light}, {.125f, dark}, /* ... */ {1, light}}}
+```
+
+The window-free `metal-sheen` smoke checks that the chip paints the sheen with matching first and last stops, light at the start angle and a quarter turn later and darker between them at scales 1, 1.25, 1.5 and 2, transparent rounded corners, pixels unlike a linear substitute, and a brighter sheen at the same angle on hover. The window-free `material` smoke checks that the chips fill as many 112-unit columns as the Grid's width holds in the default window, fewer in the narrow 492-unit window and again more after widening, that a chip chooses its material and updates the Material field, and Undo. Choosing the chip that ends the first row widens it to two columns on the next row, with the following chip backfilling the first row's end, and Undo narrows it again. The [`texture` snapshot](#snapshot-bundles) shows the chips below Texture.
 
 ## Texture file path
 

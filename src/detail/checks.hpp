@@ -310,8 +310,12 @@ private:
         } else {
             range(value.center.x, path + "/center/x", 0, 1, "a coordinate in [0, 1]");
             range(value.center.y, path + "/center/y", 0, 1, "a coordinate in [0, 1]");
-            positive(value.radius.width, path + "/radius/width");
-            positive(value.radius.height, path + "/radius/height");
+            if constexpr (std::is_same_v<T, RadialGradient>) {
+                positive(value.radius.width, path + "/radius/width");
+                positive(value.radius.height, path + "/radius/height");
+            } else {
+                finite(value.start_angle, path + "/start_angle");
+            }
         }
         color(value.start_color, path + "/start_color");
         color(value.end_color, path + "/end_color");
