@@ -13,3 +13,5 @@ VERSION text eol=lf
 *.otf binary
 *.pgm binary
 tests/fixtures/fonts/*.txt -text
+# Vendored libraries stay byte-identical to upstream.
+third_party/stb/stb_truetype.h -text

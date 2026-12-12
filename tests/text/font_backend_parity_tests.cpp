@@ -1,0 +1,116 @@
+#include <kumihimo/fonts/font_shaper.hpp>
+#include <kumihimo/fonts_builtin/builtin_font_shaper.hpp>
+#include "../check.hpp"
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+
+// What the builtin backend keeps from the HarfBuzz/FreeType one on the same fixture faces:
+// glyphs, clusters, kerning, fallback, wrapping and line metrics for text without
+// ligatures or composition, and raster boxes and coverage within a small tolerance.
+using namespace kumihimo;
+using kumihimo::test::check;
+namespace {
+std::vector<std::byte> font_bytes(const char* name) {
+    std::ifstream file(std::filesystem::path(KUMIHIMO_FONT_DIR) / name, std::ios::binary | std::ios::ate);
+    check(bool(file), "Cannot read fixture font");
+    std::vector<std::byte> bytes(static_cast<std::size_t>(file.tellg()));
+    file.seekg(0);
+    file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    return bytes;
+}
+template<class Shaper> void register_faces(Shaper& shaper) {
+    check(shaper.set_face({0}, font_bytes("NotoSans-Regular.ttf")).empty() &&
+              shaper.set_face({1}, font_bytes("NotoSansJP-Regular.otf")).empty() &&
+              shaper.set_fallback({0}, {{1}}).empty(),
+          "Fixture faces rejected");
+}
+bool near(float a, float b) { return std::abs(a - b) <= 1e-4f * std::max(1.0f, std::abs(a)); }
+bool same_metrics(const TextMetrics& a, const TextMetrics& b) {
+    return near(a.size.width, b.size.width) && near(a.size.height, b.size.height) && near(a.baseline, b.baseline) &&
+           near(a.line_height, b.line_height) && a.lines == b.lines;
+}
+void shaping(FontShaper& advanced, BuiltinFontShaper& builtin) {
+    TextStyle style;
+    style.size = 20;
+    const std::pair<const char*, std::optional<float>> cases[] = {
+        {"Hello", {}},
+        {"AVATAR To WAVE", {}}, // GPOS pair kerning
+        {"Start \xe3\x82\xb9\xe3\x82\xbf\xe3\x83\xbc\xe3\x83\x88", {}},
+        {"Start \xe3\x82\xb9\xe3\x82\xbf\xe3\x83\xbc\xe3\x83\x88", 70.1f},
+        {"\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e UI / GPU 16.67 ms", {}},
+        {"Line one\nLine two", {}},
+        {"Settings and preferences for the viewport", 120.0f},
+        {"(Japanese) \xe3\x80\x8c\xe6\x97\xa5\xe6\x9c\xac\xe3\x80\x8d\xe3\x80\x82", 60.0f},
+        {"", {}},
+    };
+    for (const auto& [text, width] : cases) {
+        style.line_height.reset();
+        const TextConstraints constraints{width};
+        const auto a = advanced.shape(text, style, constraints), b = builtin.shape(text, style, constraints);
+        check(a && b && a.diagnostics.empty() && b.diagnostics.empty(), std::string("Shaping failed: ") + text);
+        check(same_metrics(a.value->metrics, b.value->metrics), std::string("Metrics differ: ") + text);
+        check(a.value->glyphs.size() == b.value->glyphs.size(), std::string("Glyph counts differ: ") + text);
+        for (std::size_t i = 0; i < a.value->glyphs.size(); ++i) {
+            const auto &x = a.value->glyphs[i], &y = b.value->glyphs[i];
+            check(x.id == y.id && x.cluster == y.cluster && x.font == y.font && near(x.position.x, y.position.x) &&
+                      near(x.position.y, y.position.y),
+                  std::string("Glyph ") + std::to_string(i) + " differs: " + text);
+        }
+        const auto measured = builtin.measure(text, style, constraints);
+        check(measured && same_metrics(*measured.value, b.value->metrics), "Builtin measure disagrees with shape");
+    }
+    // Declared differences: no ligatures and no composition, at the same advance.
+    const auto ligature_a = advanced.shape("ffi", style), ligature_b = builtin.shape("ffi", style);
+    check(ligature_a.value->glyphs.size() == 1 && ligature_b.value->glyphs.size() == 3 &&
+              near(ligature_a.value->metrics.size.width, ligature_b.value->metrics.size.width),
+          "Ligature difference changed");
+    const auto mark_a = advanced.shape("a\xcc\x81", style), mark_b = builtin.shape("a\xcc\x81", style);
+    check(mark_a.value->glyphs.size() == 1 && mark_b.value->glyphs.size() == 2 &&
+              mark_b.value->glyphs[1].cluster == 0 &&
+              near(mark_a.value->metrics.size.width, mark_b.value->metrics.size.width),
+          "Combining mark difference changed");
+}
+void rasters(FontShaper& advanced, BuiltinFontShaper& builtin) {
+    TextStyle style;
+    const auto run = advanced.shape("Hello AVATAR gjq 16.67 \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e", style);
+    double worst = 0;
+    for (const std::uint32_t size : {12u * 64, 14u * 64, 16u * 64 + 32, 24u * 64, 48u * 64})
+        for (const auto& glyph : run.value->glyphs) {
+            const GlyphRasterRequest request{glyph.font, glyph.id, size};
+            const auto a = advanced.rasterize(request), b = builtin.rasterize(request);
+            check(a && b, "Raster failed");
+            const auto &x = *a.value, &y = *b.value;
+            check(std::abs(int(x.width) - int(y.width)) <= 1 && std::abs(int(x.height) - int(y.height)) <= 1 &&
+                      std::abs(x.left - y.left) <= 1 && std::abs(x.top - y.top) <= 1,
+                  "Raster boxes differ by more than one pixel");
+            double sa = 0, sb = 0;
+            for (const auto v : x.coverage) sa += v;
+            for (const auto v : y.coverage) sb += v;
+            if (sa == 0) {
+                check(sb == 0, "Builtin inked an empty glyph");
+                continue;
+            }
+            // A quarter pixel of coverage bounds the difference of the smallest dots.
+            check(std::abs(sa - sb) <= std::max(0.03 * sa, 64.0), "Builtin coverage differs from FreeType's");
+            worst = std::max(worst, std::abs(sa - sb) / sa);
+        }
+    std::cout << "Largest relative coverage difference: " << worst << '\n';
+}
+} // namespace
+int main() {
+    try {
+        FontShaper advanced;
+        BuiltinFontShaper builtin;
+        register_faces(advanced);
+        register_faces(builtin);
+        shaping(advanced, builtin);
+        rasters(advanced, builtin);
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

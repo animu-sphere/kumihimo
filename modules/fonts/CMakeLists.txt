@@ -80,3 +80,14 @@ if(BUILD_TESTING AND KUMIHIMO_BUILD_TESTING)
     # The fixed per-face raster policy must override this process default.
     set_tests_properties(glyph_raster PROPERTIES ENVIRONMENT "FREETYPE_PROPERTIES=cff:no-stem-darkening=0")
 endif()
+if(BUILD_TESTING AND KUMIHIMO_BUILD_TESTING AND TARGET kumihimo_fonts_builtin)
+    # Both backends on the same fixture faces: what the basic shaper keeps from HarfBuzz.
+    add_executable(kumihimo_font_backend_parity_tests ../../tests/text/font_backend_parity_tests.cpp)
+    target_link_libraries(kumihimo_font_backend_parity_tests PRIVATE kumihimo::fonts kumihimo::fonts_builtin)
+    target_compile_definitions(kumihimo_font_backend_parity_tests PRIVATE
+        KUMIHIMO_FONT_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures/fonts")
+    if(MSVC)
+        target_compile_options(kumihimo_font_backend_parity_tests PRIVATE /W4 /permissive-)
+    endif()
+    kumihimo_add_check(font_backend_parity kumihimo_font_backend_parity_tests contract fonts)
+endif()

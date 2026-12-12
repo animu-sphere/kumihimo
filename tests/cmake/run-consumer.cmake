@@ -134,7 +134,7 @@ if(NOT CONSUMER STREQUAL "core")
     set(copy_from "${kumihimo_source}/examples/${CONSUMER}")
     if(CONSUMER STREQUAL "installed")
         set(copy_from "${kumihimo_source}/tests/cmake/installed-consumer")
-        list(APPEND copy_files vulkan.cpp consumer_fill.slang consumer_fill.editor.json consumer_shape.slang fonts.cpp tools.cpp
+        list(APPEND copy_files vulkan.cpp consumer_fill.slang consumer_fill.editor.json consumer_shape.slang fonts.cpp fonts_builtin.cpp tools.cpp
             views/consumer.kumihimo views/caption.kumihimo)
     elseif(CONSUMER STREQUAL "first-app")
         list(APPEND copy_files first-app.kumihimo)
@@ -214,8 +214,8 @@ if(CONSUMER STREQUAL "installed")
         -DCMAKE_FIND_USE_PACKAGE_REGISTRY:BOOL=OFF -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY:BOOL=OFF
         "-DKUMIHIMO_EXPECTED_VERSION:STRING=${kumihimo_version}")
     # Optional components, comma-separated so each list stays one argument.
-    # Every installed run includes the tools component.
-    set(installed_components tools)
+    # Every installed run includes the tools and fonts_builtin components.
+    set(installed_components tools fonts_builtin)
     set(kumihimo_component_args "")
     if(WITH_VULKAN)
         list(APPEND installed_components vulkan)
@@ -430,6 +430,7 @@ if(CONSUMER STREQUAL "installed" AND NOT ARCHIVE)
     # left in the deleted build would make Debug consumers warn LNK4099.
     set(kumihimo_args -S "${kumihimo_source}" -DBUILD_SHARED_LIBS:BOOL=OFF -DBUILD_TESTING:BOOL=OFF
         -DKUMIHIMO_BUILD_TESTING:BOOL=OFF -DKUMIHIMO_BUILD_EXAMPLES:BOOL=OFF -DKUMIHIMO_BUILD_TOOLS:BOOL=ON
+        -DKUMIHIMO_BUILD_FONTS_BUILTIN:BOOL=ON
         -DKUMIHIMO_INSTALL:BOOL=ON -DCMAKE_POLICY_DEFAULT_CMP0141:STRING=NEW
         "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT:STRING=$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>"
         ${kumihimo_component_args} ${vulkan_args})
