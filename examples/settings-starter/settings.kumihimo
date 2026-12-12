@@ -22,6 +22,28 @@ component Actions {
 }
 
 view Settings {
+    // The view's interface: what it reads, binds and requests. Mounting rejects a host that supplies less.
+    input sections: list<record>
+    input selected: string
+    input summary: string
+    input saved: string
+    input scrollbar_hovered: bool
+    input scrollbar_focused: bool
+    binding sidebar: float
+    binding username: text_edit
+    binding enabled: bool
+    binding about: string
+    binding theme: string
+    binding theme_open: bool
+    binding volume: int
+    binding scale: float
+    binding density: string
+    binding density_open: bool
+    command settings.apply
+    command settings.cancel
+    command settings.scroll
+    command settings.section.*
+
     Column {
         id: settings
         classes: "form"

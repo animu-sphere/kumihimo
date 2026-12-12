@@ -119,6 +119,10 @@ std::optional<std::string> import_path(std::string_view path, std::string_view f
 // joining strings with `+`, comparing with `==` and `!=` and negating with `!`. Problems are reported with the
 // source span: view_syntax, view_kind, view_property, view_value and view_name, and view_size or view_depth past the
 // bounds.
+// A view may open with its interface, `input <name>: <type>`, `binding <name>: <type>`, `command <id>` and
+// `command <prefix>.*` lines: then each declaration must be supplied with its kind and type before anything is
+// composed, reported as view_interface at the declaration, and every name the view reaches must be declared for
+// that use, reported as view_name where it is used.
 // `import "<file>"` lines, before any definition, make the components of another file usable by name; `sources`
 // supplies each imported file, at most max_view_files in all, and import problems are reported as view_import.
 Result<Element> load_view(std::string_view source, std::string file, const ViewScope& scope,

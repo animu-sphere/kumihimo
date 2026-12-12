@@ -40,6 +40,8 @@ enum class Token {
     not_equal,
     bang,
     assign,
+    less,
+    greater,
     end
 };
 
@@ -107,6 +109,26 @@ struct Component {
     SourceSpan span;        // Its name.
     std::size_t module = 0; // The file that defines it, among those a view loads.
 };
+// A line of a view's interface: `input <name>: <type>`, `binding <name>: <type>`, `command <id>` or
+// `command <prefix>.*`, which names every command whose ID starts with `<prefix>.`.
+struct Requirement {
+    enum class Kind { input, binding, command } kind = Kind::input;
+    enum class Type {
+        string,
+        boolean,
+        integer,
+        decimal,
+        number,
+        text_edit,
+        strings,
+        records,
+        data,
+        command
+    } type = Type::command;
+    std::string name;    // The name, the command ID, or a family's prefix without `.*`.
+    bool family = false; // `command <prefix>.*`
+    SourceSpan span;     // From its keyword to its type or ID.
+};
 // `import "<file>"`
 struct Import {
     std::string path;
@@ -121,6 +143,7 @@ struct Declaration {
 };
 struct SourceTree {
     std::string name;
+    std::vector<Requirement> interface; // The view's, in source order.
     Node root;
     std::map<std::string, Component, std::less<>> components;
     std::vector<Import> imports;
@@ -180,7 +203,17 @@ public:
                 viewed = true;
                 parsed.name = take(Token::name, "Name the view after `view`.").text;
                 const auto open = take(Token::open, "Open the view with `{`.").span.begin;
-                parsed.root = element(take(Token::name, "Write an element kind, such as `Column {`."), 1);
+                auto kind = take(Token::name, "Write an element kind, such as `Column {`.");
+                while (current_.token != Token::open && requirement_keyword(kind.text)) {
+                    auto declared = requirement(kind);
+                    for (const auto& earlier : parsed.interface)
+                        if (earlier.name == declared.name && earlier.family == declared.family)
+                            fail(declared.span, "Declare `" + declared.name + (declared.family ? ".*" : "") +
+                                                    "` once in the view's interface.");
+                    parsed.interface.push_back(std::move(declared));
+                    kind = take(Token::name, "Write the view's element after its interface, such as `Column {`.");
+                }
+                parsed.root = element(kind, 1);
                 const auto close = take(Token::close, "Close the view with `}` after its one element.").span.end;
                 parsed.declarations.push_back(
                     {Declaration::Kind::view, parsed.name, {keyword.span.begin, close}, open});
@@ -216,9 +249,61 @@ private:
     }
     Lexeme take(Token token, const char* message) {
         if (current_.token != token) fail(current_.span, message);
-        auto taken = std::move(current_);
+        auto taken = current_;
         advance();
         return taken;
+    }
+
+    static bool requirement_keyword(std::string_view word) {
+        return word == "input" || word == "binding" || word == "command";
+    }
+    // A line of the view's interface whose keyword has been read.
+    Requirement requirement(const Lexeme& keyword) {
+        Requirement made;
+        made.kind = keyword.text == "input"     ? Requirement::Kind::input
+                    : keyword.text == "binding" ? Requirement::Kind::binding
+                                                : Requirement::Kind::command;
+        if (made.kind == Requirement::Kind::command) {
+            if (current_.token != Token::name) fail(current_.span, "Name the command after `command`.");
+            made.name = current_.text;
+            made.family = family_;
+            if (made.family) made.name.resize(made.name.size() - 2);
+            made.span = {keyword.span.begin, current_.span.end};
+            family_ = false;
+            advance();
+            return made;
+        }
+        const auto name = take(Token::name, "Name what the view reaches after `input` or `binding`.");
+        made.name = name.text;
+        take(Token::colon, "Write `:` and the type after the name.");
+        const auto type = take(Token::name, "Give the name a type.");
+        made.span = {keyword.span.begin, type.span.end};
+        using T = Requirement::Type;
+        const std::pair<std::string_view, T> words[] = {
+            {"string", T::string}, {"bool", T::boolean},        {"int", T::integer}, {"float", T::decimal},
+            {"number", T::number}, {"text_edit", T::text_edit}, {"data", T::data}};
+        bool known = false;
+        for (const auto& [word, value] : words)
+            if (type.text == word) {
+                made.type = value;
+                known = true;
+            }
+        if (type.text == "list") {
+            take(Token::less, "Write the list's item type in `< >`: `list<string>` or `list<record>`.");
+            const auto item = take(Token::name, "Give the list's items a type: `string` or `record`.");
+            if (item.text != "string" && item.text != "record")
+                fail(item.span, "Give the list's items a type: `string` or `record`.");
+            made.type = item.text == "string" ? T::strings : T::records;
+            made.span.end = take(Token::greater, "Close the list's item type with `>`.").span.end;
+            known = true;
+        }
+        const bool input = made.kind == Requirement::Kind::input;
+        if (!known || (input && made.type == T::text_edit) ||
+            (!input && (made.type == T::strings || made.type == T::records || made.type == T::data)))
+            fail(type.span, input ? "Give an input a type: string, bool, int, float, number, list<string>, "
+                                    "list<record> or data."
+                                  : "Give a binding a type: bool, int, float, number, string or text_edit.");
+        return made;
     }
 
     Prop prop() {
@@ -502,6 +587,7 @@ private:
 
     void advance() {
         skip();
+        previous_ = current_.token == Token::name ? current_.text : std::string();
         current_ = {};
         const auto begin = at_;
         current_.span = {begin, begin};
@@ -538,6 +624,10 @@ private:
                 return single(Token::semicolon);
             case '+':
                 return single(Token::plus);
+            case '<':
+                return single(Token::less);
+            case '>':
+                return single(Token::greater);
             case '=':
                 return paired(Token::assign, Token::equal);
             case '!':
@@ -574,6 +664,12 @@ private:
         while (at_ < source_.size() && (letter(source_[at_]) || digit(source_[at_]))) {
             ++at_;
             if (at_ + 1 < source_.size() && source_[at_] == '.' && letter(source_[at_ + 1])) ++at_;
+        }
+        // `<prefix>.*`, a command family, which only `command` in a view's interface names.
+        family_ = at_ + 1 < source_.size() && source_[at_] == '.' && source_[at_ + 1] == '*';
+        if (family_) {
+            if (!after_command()) fail({begin, at_ + 2}, "Name a command family `<prefix>.*` only after `command`.");
+            at_ += 2;
         }
         current_.token = Token::name;
         current_.text = std::string(source_.substr(begin, at_ - begin));
@@ -643,6 +739,9 @@ private:
     std::size_t at_ = 0;
     std::vector<SourceSpan>* comments_ = nullptr;
     Lexeme current_;
+    std::string previous_; // The name before the current token, if it was one.
+    bool family_ = false;  // The current token is a command family, `<prefix>.*`.
+    bool after_command() const { return previous_ == "command"; }
 };
 
 } // namespace kumihimo::authoring::view_syntax

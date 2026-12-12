@@ -32,6 +32,8 @@ public:
             }
             std::vector<Member> members;
             const Node* root = &parsed.root;
+            if (declaration.kind == Declaration::Kind::view)
+                for (const auto& requirement : parsed.interface) members.push_back({requirement.span, nullptr});
             if (declaration.kind == Declaration::Kind::component) {
                 const auto& component = parsed.components.find(declaration.name)->second;
                 for (const auto& prop : component.props) members.push_back({prop.span, nullptr});
@@ -127,9 +129,10 @@ private:
             const auto& lexeme = lexemes[i];
             if (i > 0) {
                 const auto previous = lexemes[i - 1].token;
-                const bool tight = previous == Token::left || previous == Token::bang || lexeme.token == Token::right ||
-                                   lexeme.token == Token::comma || lexeme.token == Token::colon ||
-                                   lexeme.token == Token::semicolon ||
+                const bool tight = previous == Token::left || previous == Token::bang || previous == Token::less ||
+                                   lexeme.token == Token::less || lexeme.token == Token::greater ||
+                                   lexeme.token == Token::right || lexeme.token == Token::comma ||
+                                   lexeme.token == Token::colon || lexeme.token == Token::semicolon ||
                                    (previous == Token::name && lexeme.token == Token::left);
                 if (!tight) text += ' ';
             }
