@@ -19,6 +19,8 @@ kumihimo_add_consumer_check(renderer_diagnostics_consumer_add_subdirectory rende
 kumihimo_add_consumer_check(settings_starter_consumer_add_subdirectory settings-starter OFF consumers)
 kumihimo_add_consumer_check(first_app_consumer_add_subdirectory first-app OFF consumers)
 kumihimo_add_consumer_check(source_consumer_add_subdirectory core OFF consumers)
+# Builds and installs its own core, then finds it with find_package.
+kumihimo_add_consumer_check(installed_consumer installed OFF consumers)
 if(KUMIHIMO_BUILD_VULKAN)
     kumihimo_add_consumer_check(source_consumer_vulkan_add_subdirectory core ON vulkan)
 endif()

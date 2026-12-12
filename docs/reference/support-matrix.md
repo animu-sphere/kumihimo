@@ -25,7 +25,7 @@ Capabilities without a row have no claim here. Planned work lives in the [backlo
 | `fonts` | Optional fonts | HarfBuzz 10.2.0 / FreeType 2.13.3 from vcpkg classic `x64-windows`, with committed Noto fixtures; other acquisitions and triplets unvalidated |
 | `phys` | Physical input | The Win32 menu with one mouse, a USB DualSense and an original Bluetooth Joy-Con L/R pair |
 | — | Other platforms | Linux, macOS and other Windows toolchains unvalidated |
-| — | Distribution | Source only; `cmake --install` writes the static core, its headers and export targets but no package configuration for `find_package`; no prebuilt binaries; [release records](../releases/README.md) |
+| — | Distribution | Source; `cmake --install` writes the static core as a CMake package that `find_package(kumihimo)` loads, `core` component only, checked from a staging prefix in Debug and Release; no prebuilt binaries; [release records](../releases/README.md) |
 
 The source uses Kumihimo names for headers, namespaces, CMake targets, options and tools. Snapshot bundle and shader parameter manifest readers accept both the Tessera and Kumihimo version 1 format identifiers; see the [migration guide](../guides/getting-started.md#migration-from-tessera).
 

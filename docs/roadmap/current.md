@@ -10,14 +10,13 @@ Choose the next bounded editing or observation need from the [Hierarchy / Inspec
 
 ### Installed SDK
 
-Make Kumihimo usable as an installed CMake package beside source consumption, following slices 2 and 3 of the [installed SDK proposal](../proposals/installed-sdk.md#slices), over the [install rules](../guides/development.md#install-workflow) for the static core. The reference consumer is an independent project that finds an installed, moved prefix with `find_package(kumihimo CONFIG REQUIRED)` alone.
+Make Kumihimo usable as an installed CMake package beside source consumption, following slice 3 of the [installed SDK proposal](../proposals/installed-sdk.md#slices), over the [installed core package](../guides/development.md#install-workflow). The reference consumer is an independent project that finds an installed, moved prefix with `find_package(kumihimo CONFIG REQUIRED)` alone.
 
 Exit criteria:
 
-- The consumer gets `kumihimo::core` from `find_package`, builds and runs core-only after the prefix is moved, and no installed file names the source or build tree.
-- A version mismatch, a missing dependency and an unknown or uninstalled component produce diagnostics.
+- The consumer builds and runs core-only after the prefix is moved, with the source and build trees unreachable.
 - Debug and Release installed into one prefix do not collide.
-- CI runs the installed consumer, and a guide documents installed consumption.
+- A guide documents installed consumption for application developers.
 
 Implemented capabilities and limits: [support matrix](../reference/support-matrix.md).
 Delivered work: [changelog](../../CHANGELOG.md).

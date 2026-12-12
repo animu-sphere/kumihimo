@@ -1,6 +1,6 @@
 # Installed SDK (CMake package)
 
-> Proposed design, partly implemented: `KUMIHIMO_INSTALL` and the [install rules](../guides/development.md#install-workflow) for the static core, its headers, export targets and licenses. Everything else on this page is proposed; Kumihimo is consumed from source through the [source-consumption workflow](../guides/development.md#source-consumption-workflow). The initial milestone is in [current work](../roadmap/current.md#installed-sdk); later slices are in the [backlog](../roadmap/backlog.md#unscheduled--installed-sdk).
+> Proposed design, partly implemented: `KUMIHIMO_INSTALL`, the [install rules](../guides/development.md#install-workflow) for the static core, its headers, export targets and licenses, and the package configuration with its version file and component diagnostics. Everything else on this page is proposed; Kumihimo is consumed from source through the [source-consumption workflow](../guides/development.md#source-consumption-workflow). The initial milestone is in [current work](../roadmap/current.md#installed-sdk); later slices are in the [backlog](../roadmap/backlog.md#unscheduled--installed-sdk).
 
 ## Goal
 
@@ -49,7 +49,7 @@ What an installed package has to account for, read from the build files and publ
 
 | Build target | Kind and option | Public include root | Link interface | Install concern |
 | --- | --- | --- | --- | --- |
-| `kumihimo_core` (`kumihimo::core`) | Library, always built; type follows `BUILD_SHARED_LIBS` | `include/` | None; `cxx_std_20`; `/utf-8` public under MSVC | Exported and installed; no package configuration yet |
+| `kumihimo_core` (`kumihimo::core`) | Library, always built; type follows `BUILD_SHARED_LIBS` | `include/` | None; `cxx_std_20`; `/utf-8` public under MSVC | Installed as the `core` package component |
 | `kumihimo_vulkan` (`kumihimo::vulkan`) | Library, `KUMIHIMO_BUILD_VULKAN`; needs CMake 3.23 | `backends/vulkan/include/` (includes `vulkan/vulkan.h`) | core and `Vulkan::Vulkan`, public | `find_dependency(Vulkan 1.3)`; primitive SPIR-V exists only in the build tree |
 | `kumihimo_fonts` (`kumihimo::fonts`) | Library, `KUMIHIMO_BUILD_FONTS` | `modules/fonts/include/` | core public; `harfbuzz::harfbuzz`, `Freetype::Freetype` private | A static link exports both as link-only dependencies at their pinned versions; their runtime DLLs stay the host's |
 | `kumihimo_snapshot` (`kumihimo::snapshot`) | Library, `KUMIHIMO_BUILD_TOOLS` | `tools/snapshot/include/` | core | Development tooling |
@@ -92,11 +92,9 @@ The [install workflow](../guides/development.md#install-workflow) owns what core
 
 Directory names follow `GNUInstallDirs`.
 
-### Package configuration and components
+### Package components
 
-`kumihimoConfig.cmake` always loads core and then each requested component. For a component it checks that the component's targets file was installed, resolves its dependencies with `find_dependency` (required) or `find_package(... QUIET)` (optional components), includes the targets file and sets `kumihimo_<component>_FOUND`. Unknown and uninstalled components set `FOUND` false with a `kumihimo_NOT_FOUND_MESSAGE`, and `check_required_components` fails a required one; a missing optional component never fails the package. Repeated `find_package` calls in one configure are safe. Core-only consumers trigger no optional dependency search.
-
-The version file starts with `ExactVersion`: 0.x releases make no compatibility promise. A versionless `find_package` implies no ABI guarantee.
+The [installed package](../guides/development.md#install-workflow) loads core and reports unknown and uninstalled components. Each optional component installs `kumihimo-<component>.cmake` beside the package configuration, which includes it on request: it resolves the component's dependencies with `find_dependency` when required or `find_package(... QUIET)` when optional, includes the component's targets file, and sets `kumihimo_<component>_FOUND` and, on failure, `kumihimo_<component>_NOT_FOUND_MESSAGE`. `ExactVersion` relaxes only after a compatibility policy exists.
 
 ### Dependencies
 
@@ -129,11 +127,10 @@ Tests inside the source tree cannot show that an install works, so an independen
 
 ## Slices
 
-Each slice is an independent pull request. Slices 2 and 3 complete the initial milestone; the rest follow demand.
+Each slice is an independent pull request. Slice 3 completes the initial milestone; the rest follow demand.
 
 | Slice | Content | Done when |
 | --- | --- | --- |
-| 2 | Package configuration, version file and component resolution with diagnostics | An isolated consumer finds and links `kumihimo::core` from a staging prefix |
 | 3 | Relocation, both configurations in one prefix, component and version checks, CI and consumer guide | The initial checks above pass in CI and the guide documents installed consumption |
 | 4 | `vulkan` and `fonts` components | Each installs and is found alone or together |
 | 5 | Shaders, schemas, tools and license distribution | Nothing at run time needs the original tree |

@@ -180,17 +180,18 @@ jobs:
             build/Testing/Temporary/*.log
 
   # Each independent host project configures, builds and tests Kumihimo itself
-  # through add_subdirectory, without configuring the parent repository.
+  # through add_subdirectory, or for `installed` through find_package on a
+  # core it built and installed, without configuring the parent repository.
   # Consumers have no extended checks, so Nightly's Debug-only runs skip them.
   consumer:
-    name: Source consumer / ${{ matrix.consumer }} / windows-x64 / ${{ matrix.config }}
+    name: Consumer / ${{ matrix.consumer }} / windows-x64 / ${{ matrix.config }}
     if: ${{ !inputs.debug_only }}
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        consumer: [core, first-app, settings-starter, renderer-diagnostics]
+        consumer: [core, installed, first-app, settings-starter, renderer-diagnostics]
         config: [Debug, Release]
     steps:
       - name: Record job start

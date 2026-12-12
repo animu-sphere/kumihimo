@@ -1,0 +1,48 @@
+# Package configuration for find_package(kumihimo CONFIG). Core is always
+# loaded; each requested component is resolved on its own, so an optional
+# component that is missing never fails the package. Nothing is downloaded.
+@PACKAGE_INIT@
+include(CMakeFindDependencyMacro)
+
+# Generated export files skip targets an earlier find_package already defined.
+include("${CMAKE_CURRENT_LIST_DIR}/kumihimoCoreTargets.cmake")
+set(kumihimo_core_FOUND TRUE)
+
+set(_kumihimo_optional_components @KUMIHIMO_PACKAGE_OPTIONAL_COMPONENTS@)
+set(_kumihimo_problems "")
+foreach(_kumihimo_component IN LISTS kumihimo_FIND_COMPONENTS)
+    if(_kumihimo_component STREQUAL "core")
+        continue()
+    endif()
+    if(NOT _kumihimo_component IN_LIST _kumihimo_optional_components)
+        set(kumihimo_${_kumihimo_component}_FOUND FALSE)
+        list(APPEND _kumihimo_problems
+            "'${_kumihimo_component}' is not a kumihimo component (known: core ${_kumihimo_optional_components})")
+        continue()
+    endif()
+    # Each optional component installs kumihimo-<component>.cmake, which
+    # resolves its dependencies, loads its targets and sets its FOUND value.
+    set(_kumihimo_component_file "${CMAKE_CURRENT_LIST_DIR}/kumihimo-${_kumihimo_component}.cmake")
+    if(NOT EXISTS "${_kumihimo_component_file}")
+        set(kumihimo_${_kumihimo_component}_FOUND FALSE)
+        list(APPEND _kumihimo_problems "component '${_kumihimo_component}' was not installed with this package")
+        continue()
+    endif()
+    set(kumihimo_${_kumihimo_component}_FOUND FALSE)
+    set(kumihimo_${_kumihimo_component}_NOT_FOUND_MESSAGE "")
+    include("${_kumihimo_component_file}")
+    if(NOT kumihimo_${_kumihimo_component}_FOUND)
+        list(APPEND _kumihimo_problems
+            "component '${_kumihimo_component}': ${kumihimo_${_kumihimo_component}_NOT_FOUND_MESSAGE}")
+    endif()
+endforeach()
+
+check_required_components(kumihimo)
+if(NOT kumihimo_FOUND)
+    list(JOIN _kumihimo_problems "; " _kumihimo_problems)
+    set(kumihimo_NOT_FOUND_MESSAGE "Kumihimo @PROJECT_VERSION@ at ${PACKAGE_PREFIX_DIR}: ${_kumihimo_problems}")
+endif()
+unset(_kumihimo_component)
+unset(_kumihimo_component_file)
+unset(_kumihimo_optional_components)
+unset(_kumihimo_problems)
