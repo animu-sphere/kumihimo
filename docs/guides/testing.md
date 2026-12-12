@@ -71,6 +71,7 @@ Run the owner tests for changed guarantees and one consumer smoke for the applic
 | Application edit history, merging and traversal | Application-owned; [commands](../../tests/commands/commands_tests.cpp) eligibility | [Inspector](../../examples/inspector-hierarchy/main.cpp) Undo/Redo |
 | Accepted settings after rejected staging | [Diagnostics](../../tests/integrations/renderer_diagnostics_tests.cpp), [Settings](../../examples/settings/main.cpp) | New branch and retained unrelated state |
 | CPU pixels and replay | [CPU](../../tests/render/cpu_renderer_tests.cpp), [replay](../../tests/replay/replay_tests.cpp), [runner](../../tests/inspection/offscreen_runner_tests.cpp), [snapshot bundle](../../tests/tools/snapshot_bundle_tests.cpp) | Images only for changed drawing behavior |
+| Frame profiling: disabled path without clock readings, inclusive and exclusive stage time, skipped and dropped samples against measured zeros, nested updates, bounded history and depth, nearest-rank summaries | [profiling](../../tests/inspection/profiling_tests.cpp) on a manual clock | None yet; no runtime records frames |
 
 Add tests for new failure modes, state/command paths and actual regressions. One representative pointer versus keyboard/gamepad parity check per consumer is enough when both share ordinary commands.
 
