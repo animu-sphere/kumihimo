@@ -31,6 +31,8 @@ In UI JSON v1 a group carries no activate action, and no collection role, includ
 
 ## Wire input
 
+On the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) each component's command receives its edits as `Change::edited()` and its Up/Down, Enter and Escape as `Change::adjust()`, as a [NumberInput's](text-number-input.md#wire-input) do. A host without the runtime routes input itself:
+
 - Keep the ordinary `PointerDispatcher` and `FocusDispatcher`. Each component is its own Tab stop in declared order. A press on any part of a component presses that component; the group label is not a press target. Activating a component supplies no edit payload, so the host treats it as focus only.
 - While a component is focused, route committed text, editing keys, Enter, Escape and Up/Down to that component's draft and command exactly as for a [NumberInput](text-number-input.md#wire-input), using `parse_number`, `format_number` and `step_number` with the component's range.
 - Execute each request with `CommandSnapshot::resolve_action` and `CommandExecutor`, then recompose. A rejected command leaves every accepted value and draft unchanged.

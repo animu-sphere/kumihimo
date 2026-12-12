@@ -2436,6 +2436,119 @@ void number_scrub() {
           "A replacement without the scrubbed field must end the scrub");
 }
 
+// Up, Down, Enter and Escape on a focused NumberInput or VectorInput component, and a press on a NumberInput's step
+// part, request the field's command with Change::adjust() instead of an edit.
+void number_adjust() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 200}, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    constexpr NumberRange range{0, 100, .5};
+    const auto draft = [](std::string text, std::uint64_t owner, std::uint64_t revision = 1) {
+        return TextEditState{
+            .owner = owner, .revision = revision, .text = text, .anchor = text.size(), .caret = text.size()};
+    };
+    const auto scale = app.state("scale", draft("1", 1));
+    const auto offset = app.state("offset", draft("0", 2));
+    const auto offset_y = app.state("offset_y", draft("0", 3));
+    const auto accepted = app.state("accepted", 1.0);
+    const auto allowed = app.state("allowed", true);
+    const auto disabled = app.state("disabled", false);
+    std::vector<NumberAdjust> adjusts;
+    // Apply and step parse the draft, revert restores the accepted value; a draft that is not a number fails.
+    const auto adjusting = [&](const Signal<TextEditState>& field, bool keeps) {
+        return [&, field, keeps](Change& change) {
+            if (const auto* typed = change.edited()) return change.set(field, *typed);
+            const auto adjust = change.adjust();
+            if (!adjust) return;
+            adjusts.push_back(*adjust);
+            double value = accepted.read();
+            if (adjust->kind != NumberAdjust::Kind::revert) {
+                auto parsed = parse_number(range, field.read().text);
+                if (!parsed) return change.fail(parsed.diagnostics.front().code, parsed.diagnostics.front().message);
+                value = take(step_number(range, *parsed.value, adjust->steps));
+            }
+            if (keeps) change.set(accepted, value);
+            change.set(field, draft(format_number(value), field.read().owner, field.read().revision + 1));
+        };
+    };
+    (void)app.command(Command("app.scale", "Scale").action("scale").enabled(allowed).run(adjusting(scale, true)));
+    (void)app.command(Command("app.offset", "Offset").action("offset").run(adjusting(offset, false)));
+    take(app.mount([&] {
+        return Column(
+                   {NumberInput("Scale", scale.read(), "scale", {.node = {.id = "scale"}, .disabled = disabled.read()}),
+                    VectorInput("Offset", {{"x", "X", offset.read(), "offset"}, {"y", "Y", offset_y.read(), "offset"}})
+                        .id("offset")})
+            .id("root")
+            .gap(8);
+    }));
+    const auto send = [&](auto data, CommandSource source = CommandSource::keyboard) {
+        return take(app.dispatch({at(), data}, source));
+    };
+    using Kind = NumberAdjust::Kind;
+    (void)take(app.update([](Change& change) { change.focus("scale"); }));
+    auto up = send(KeyDown{Key::up});
+    check(up.consumed && up.executions.size() == 1 && adjusts.back() == NumberAdjust{Kind::step, 1} &&
+              scale.read().text == "1.5" && accepted.read() == 1.5,
+          "Up must request one step up through the field's command");
+    (void)send(KeyDown{Key::down, {}, true});
+    check(adjusts.back() == NumberAdjust{Kind::step, -1} && scale.read().text == "1",
+          "A repeated Down must request one step down");
+    (void)send(kumihimo::TextInput{"0"});
+    check(scale.read().text == "10" && adjusts.size() == 2, "Typing must stay an edit");
+    (void)send(KeyDown{Key::escape});
+    check(adjusts.back() == NumberAdjust{Kind::revert} && scale.read().text == "1", "Escape must request a revert");
+    (void)send(kumihimo::TextInput{"2"});
+    auto applied = send(KeyDown{Key::enter});
+    check(applied.consumed && adjusts.back() == NumberAdjust{Kind::apply} && scale.read().text == "12" &&
+              accepted.read() == 12,
+          "Enter must request the draft's application");
+    const auto count = adjusts.size();
+    check(send(KeyDown{Key::enter, {}, true}).consumed && send(KeyDown{Key::escape, {}, true}).executions.empty() &&
+              adjusts.size() == count,
+          "Enter and Escape repeats must be taken without a request");
+    check(!send(KeyDown{Key::up, {.shift = true}}).consumed && adjusts.size() == count,
+          "Modified arrows must not adjust the field");
+    // A draft the command rejects keeps the draft as typed.
+    (void)send(kumihimo::TextInput{"x"});
+    const auto rejected = send(KeyDown{Key::up});
+    check(rejected.executions.size() == 1 && rejected.executions[0].outcome.status == CommandOutcomeStatus::error &&
+              scale.read().text == "12x",
+          "A rejected adjustment must keep the draft");
+    (void)send(KeyDown{Key::escape});
+
+    // A press on a step part focuses the field and steps once; its release activates nothing.
+    (void)take(app.update([](Change& change) { change.focus("offset-x"); }));
+    const auto increase = center(app, "scale-increase");
+    auto pressed = send(PointerDown{{1}, increase}, CommandSource::pointer);
+    check(pressed.consumed && pressed.executions.size() == 1 && app.focused() == "scale" &&
+              adjusts.back() == NumberAdjust{Kind::step, 1} && scale.read().text == "12.5" && !app.pressed({1}),
+          "A press on the increase part must focus the field and step it once");
+    check(send(PointerUp{{1}, increase}, CommandSource::pointer).executions.empty(),
+          "The step part's release must activate nothing");
+    (void)send(PointerDown{{2}, center(app, "scale-decrease")}, CommandSource::pointer);
+    (void)send(PointerUp{{2}, center(app, "scale-decrease")}, CommandSource::pointer);
+    check(adjusts.back() == NumberAdjust{Kind::step, -1} && scale.read().text == "12", "Decrease must step down");
+
+    // A VectorInput component takes the keys through its own command.
+    (void)take(app.update([](Change& change) { change.focus("offset-x"); }));
+    (void)send(KeyDown{Key::up});
+    check(offset.read().text == "0.5" && accepted.read() == 12, "A VectorInput component must step its own draft");
+
+    // A disabled command or field takes no step part press.
+    for (bool authored : {false, true}) {
+        (void)take(app.update([&](Change& change) {
+            change.set(allowed, authored);
+            change.set(disabled, authored);
+        }));
+        const auto before = adjusts.size();
+        (void)send(PointerDown{{3}, increase}, CommandSource::pointer);
+        (void)send(PointerUp{{3}, increase}, CommandSource::pointer);
+        check(adjusts.size() == before && scale.read().text == "12" && app.focused() != "scale",
+              "A disabled field's step part must not adjust it");
+    }
+}
+
 // A ColorPicker's panel opens and closes through its trigger's command, focuses its area on opening and its trigger on
 // closing, and requests colors through the area's and hue strip's commands with Change::color().
 void color_picker_routing() {
@@ -3541,6 +3654,7 @@ int main() {
         menu_bar_routing();
         command_palette_routing();
         number_scrub();
+        number_adjust();
         typed_drag_drop();
         row_reorder();
         tab_rearrange();
@@ -3549,7 +3663,7 @@ int main() {
         host_integration();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, clipboard, caret placement, capture, focus, "
-               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, ColorPicker, SearchableComboBox, menu, menu bar, command palette, number scrub, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording and host integration "
+               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, ColorPicker, SearchableComboBox, menu, menu bar, command palette, number scrub and adjustment, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording and host integration "
                "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

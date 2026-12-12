@@ -804,8 +804,8 @@ Element TextEditor(Value<std::string> label, Binding<TextEditState> value, TextE
 // Controlled numeric draft: a row with <id>-label, an <id>-field holding the <id>-value
 // draft Text, then presentational <id>-decrease / <id>-increase step parts. Projects a
 // number_input named by its label whose value is the presented draft text. The host owns
-// editing, parsing (parse_number), Enter/Escape and Up/Down or step-part adjustment
-// (step_number), and the accepted number. Requires a stable ID.
+// parsing (parse_number), stepping (step_number) and the accepted number; ui::Runtime requests
+// edits, Enter/Escape, Up/Down and step-part presses through the action. Requires a stable ID.
 Element NumberInput(Value<std::string> label, Value<TextEditState> draft, std::string action, NumberInputProps = {});
 // Bound to the draft as TextInput is; parsing and stepping stay with the host.
 Element NumberInput(Value<std::string> label, Binding<TextEditState> draft, NumberInputProps = {});

@@ -2012,39 +2012,28 @@ struct TextService final : TextShaper {
 };
 // One host-normalized IME step for the focused text editor; UTF-8 bytes only.
 using ImeStep = ui::ImeStep;
-// Host requests for one numeric field, each executed through that field's own command.
-struct NumberApply {};  // Enter: parse the draft and accept it.
-struct NumberRevert {}; // Escape: restore the canonical accepted text.
-struct NumberStep {     // Up/Down or a step part: move from the parsed draft and accept.
-    int steps = 0;
-};
-struct NumberScrub { // Pointer scrubbing: move from the value the scrub started at and accept.
+// A pointer scrub of one numeric field: move from the value the scrub started at and accept.
+struct NumberScrub {
     double origin = 0;
     int steps = 0;
 };
-using NumberRequest = std::variant<TextEditRequest, NumberApply, NumberRevert, NumberStep, NumberScrub>;
-// Edits change only the draft. Apply/step accept a valid draft and replace it with canonical
-// text (caret at the end, next revision); an invalid draft rejects them and stays as typed.
-std::vector<Diagnostic> apply_number(Item& item, std::size_t field, const NumberRequest& request) {
+// Apply and step accept a valid draft and replace it with canonical text (caret at the end, next revision), and
+// revert restores the accepted value's; an invalid draft rejects apply and step and stays as typed.
+std::vector<Diagnostic> apply_number(Item& item, std::size_t field,
+                                     const std::variant<ui::NumberAdjust, NumberScrub>& request) {
     auto& draft = number_draft(item, field);
     auto& value = number_value(item, field);
     const auto range = number_fields[field].range;
-    if (const auto* edit = std::get_if<TextEditRequest>(&request)) {
-        auto next = edit_text(draft, *edit);
-        if (!next) return std::move(next.diagnostics);
-        draft = std::move(*next.value);
-        return {};
-    }
     if (const auto* scrub = std::get_if<NumberScrub>(&request)) {
         auto next = ui::step_number(range, scrub->origin, scrub->steps);
         if (!next) return std::move(next.diagnostics);
         value = *next.value;
-    } else if (!std::holds_alternative<NumberRevert>(request)) {
+    } else if (const auto& adjust = std::get<ui::NumberAdjust>(request);
+               adjust.kind != ui::NumberAdjust::Kind::revert) {
         auto parsed = ui::parse_number(range, draft.text);
         if (!parsed) return std::move(parsed.diagnostics);
         value = *parsed.value;
-        if (const auto* step = std::get_if<NumberStep>(&request))
-            value = take(ui::step_number(range, value, step->steps));
+        if (adjust.kind == ui::NumberAdjust::Kind::step) value = take(ui::step_number(range, value, adjust.steps));
     }
     draft.text = ui::format_number(value);
     draft.anchor = draft.caret = draft.text.size();
@@ -2340,7 +2329,7 @@ private:
         };
         // A text field or numeric input activated without an edit, a resize, a color or an amount changes nothing.
         if (const auto field = text_command(command); field && !change.edited() && !edit) return;
-        if (number_command(command) && !change.edited() && !change.scrub() && !number_request) return;
+        if (number_command(command) && !change.edited() && !change.scrub() && !change.adjust()) return;
         // A scrub steps from the draft its field presented when it started; clamped steps can repeat the accepted
         // value, and only a change runs the command.
         if (const auto field = number_command(command); field && change.scrub()) {
@@ -2498,9 +2487,8 @@ private:
                 auto rejected = apply_number(candidate.item(), *field, NumberScrub{*origin.value, scrub->steps});
                 if (!rejected.empty())
                     return fail(rejected.front().code, rejected.front().path, rejected.front().message);
-            } else {
-                require(number_request->first == *field, "Numeric input needs an owned request");
-                auto rejected = apply_number(candidate.item(), *field, number_request->second);
+            } else if (const auto adjust = change.adjust()) {
+                auto rejected = apply_number(candidate.item(), *field, *adjust);
                 if (!rejected.empty())
                     return fail(rejected.front().code, rejected.front().path, rejected.front().message);
             }
@@ -3097,13 +3085,6 @@ public:
                 refresh(true);
                 return;
             }
-            for (const auto& [part, steps] : {std::pair{"scale-decrease", -1}, std::pair{"scale-increase", 1}}) {
-                if (!within(part)) continue;
-                // A step part focuses the input and steps once on press; its release activates nothing.
-                focus_id("scale");
-                if (try_number(0, NumberStep{steps}, source).status != CommandOutcomeStatus::success) refresh(true);
-                return;
-            }
         }
         if (std::holds_alternative<PointerMove>(event.data) || std::holds_alternative<PointerDown>(event.data) ||
             std::holds_alternative<PointerUp>(event.data) || std::holds_alternative<PointerCancel>(event.data) ||
@@ -3162,17 +3143,6 @@ public:
             forwarded = true;
         }
         if (const auto field = focused_number(focused)) {
-            if (key && key->modifiers == Modifiers{}) {
-                std::optional<NumberRequest> request;
-                if (key->key == Key::up) request = NumberStep{1};
-                if (key->key == Key::down) request = NumberStep{-1};
-                if (key->key == Key::enter && !key->repeat) request = NumberApply{};
-                if (key->key == Key::escape && !key->repeat) request = NumberRevert{};
-                if (request) {
-                    (void)try_number(*field, std::move(*request), source);
-                    return;
-                }
-            }
             const auto selected = state.selected;
             const auto result = call([&] { return runtime.dispatch(event, source); });
             if (!result || !result.value->executions.empty()) {
@@ -3337,19 +3307,6 @@ public:
         }
         return request(TextEditSelection{mods.shift ? notes.anchor : target, target});
     }
-    // Addresses the selected item's draft for one numeric field; rejection keeps the draft and reports feedback.
-    CommandOutcome try_number(std::size_t field, NumberRequest request,
-                              CommandSource source = CommandSource::keyboard) {
-        number_request = {field, std::move(request)};
-        const auto selected = state.selected;
-        const auto outcome = outcome_of(call([&] { return runtime.invoke(number_fields[field].command, {}, source); }));
-        number_request.reset();
-        edit_diagnostics = outcome.diagnostics;
-        if (outcome.status != CommandOutcomeStatus::success)
-            require(!edit_diagnostics.empty(), "Rejected numeric input needs diagnostics");
-        report(number_fields[field].name, selected, edit_diagnostics, number_fields[field].range);
-        return outcome;
-    }
     // The numeric field whose editor holds focus, if any.
     std::optional<std::size_t> focused_number(std::optional<NodeHandle> focused) const {
         if (!focused) return std::nullopt;
@@ -3481,7 +3438,6 @@ private:
     bool presence_initialized = false, notices_presented = false;
     // Host requests a command reads while it runs, set only around the runtime call that runs it.
     std::optional<TextEditRequest> edit;
-    std::optional<std::pair<std::size_t, NumberRequest>> number_request;
     std::optional<int> amount;
     std::optional<SelectionGesture> selection_request; // How the next select.<key> combines with the selection.
     // The notes column where Up/Down began, valid while the notes keep the revision it produced.
@@ -7003,7 +6959,8 @@ void toolbar_smoke() {
     const auto name = app.state.item().name;
     app.action("enabled");
     app.action("amount");
-    require(app.try_number(0, NumberStep{5}).status == CommandOutcomeStatus::success, "Scale must step before reset");
+    app.focus_id("scale");
+    for (int step = 0; step < 5; ++step) input(KeyDown{Key::up});
     app.action("sections-tab-display");
     app.action("visibility-option-hidden");
     app.action("shadows");
