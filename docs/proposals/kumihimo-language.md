@@ -1,6 +1,6 @@
 # `.kumihimo` source language
 
-> Partly implemented: a `view` and its `component`s, of the Settings starter's widgets and LinePlot, published as widget descriptors, with layout and style properties, bindings, commands, `if`, `for` over lists of strings or keyed records, bounded expressions, string, bool, number and command props, default and named slots, and components imported from other files, whose names the host binds or a runtime resolves to its own, with its grammar, canonical formatter and explicit reload of a mounted view, is [Implemented `.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views). The rest of this page is proposed: its extended syntax and names are candidates, not a grammar or API contract, and none of them runs on the current parser. Unscheduled work is in the [backlog](../roadmap/backlog.md#kumihimo-language-candidates), active scope in [current work](../roadmap/current.md).
+> Partly implemented: a `view` and its `component`s, of the Settings starter's widgets and LinePlot, published as widget descriptors, with layout and style properties, bindings, commands, `if`, `for` over lists of strings or keyed records, bounded expressions, string, bool, number and command props, default and named slots, and components imported from other files, whose names the host binds or a runtime resolves to its own, with its grammar, canonical formatter, typed view interface and explicit reload of a mounted view, is [Implemented `.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views). The rest of this page is proposed: its extended syntax and names are candidates, not a grammar or API contract, and none of them runs on the current parser. Unscheduled work is in the [backlog](../roadmap/backlog.md#kumihimo-language-candidates), active scope in [current work](../roadmap/current.md).
 
 ## Goal
 
@@ -181,7 +181,7 @@ view Settings {
 }
 ```
 
-A view declares the read inputs, writable bindings and commands it needs, and mount checks them for missing names and type mismatches before anything is published. The migration from today's implicit name resolution is decided with it, and existing views do not break without reason. Done when mount rejects a missing or mismatched host contract before publication.
+A view that declares the read inputs, writable bindings, commands and command families it needs, checked before anything is composed, is [implemented](../architecture/ui-model.md#implemented-kumihimo-views); a view that declares nothing still resolves its names implicitly. Proposed: when, if ever, an interface becomes required, interfaces for imported components, and typed commands in place of command families once [typed commands](#types-and-typed-commands) exist.
 
 ### Components, props and slots
 

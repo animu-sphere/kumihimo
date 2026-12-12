@@ -29,6 +29,7 @@ constexpr ViewStateTypes state_types[] = {ViewStateTypes::boolean, ViewStateType
 // A parsed view: its name and element tree, the files it loaded and the components each file's elements may use.
 struct detail::ViewTree {
     std::string name;
+    std::vector<Requirement> interface; // What the view declares it reaches; empty when it declares nothing.
     Node root;
     std::vector<std::string> files; // The view's file, then each file it imports, in the order they were loaded.
     std::deque<Component> components;
@@ -115,6 +116,121 @@ struct detail::ViewLoader {
     // Whether a name reads a prop, an item or an item's field rather than the scope.
     bool local(std::string_view name) const { return local_entry(name) || record_of(name); }
 
+    // How a view uses a name it reaches, which its interface, if it declares one, must allow.
+    enum class Reach { read, bind, list, data, command };
+    // Whether the view may reach this name in this way: always when it declares no interface, otherwise when its
+    // interface declares the name for it. Reports a use the interface does not declare.
+    bool reaches(std::string_view name, SourceSpan span, Reach reach) {
+        if (tree.interface.empty()) return true;
+        using K = Requirement::Kind;
+        using T = Requirement::Type;
+        const Requirement* found = nullptr;
+        for (const auto& requirement : tree.interface) {
+            const bool member = requirement.family && name.size() > requirement.name.size() + 1 &&
+                                name.starts_with(requirement.name) && name[requirement.name.size()] == '.';
+            if ((!requirement.family && requirement.name == name) || member) found = &requirement;
+        }
+        const auto list = [](T type) { return type == T::strings || type == T::records; };
+        bool allowed = false;
+        if (found) switch (reach) {
+                case Reach::read:
+                    allowed = found->kind == K::binding ||
+                              (found->kind == K::input && !list(found->type) && found->type != T::data);
+                    break;
+                case Reach::bind:
+                    allowed = found->kind == K::binding;
+                    break;
+                case Reach::list:
+                    allowed = found->kind == K::input && list(found->type);
+                    break;
+                case Reach::data:
+                    allowed = found->kind == K::input && found->type == T::data;
+                    break;
+                case Reach::command:
+                    allowed = found->kind == K::command;
+                    break;
+            }
+        if (allowed) return true;
+        const std::string text(name);
+        const char* const examples[] = {"input <name>: string", "binding <name>: <type>", "input <name>: list<record>",
+                                        "input <name>: data", "command <name>"};
+        auto example = std::string(examples[static_cast<int>(reach)]);
+        example.replace(example.find("<name>"), 6, text);
+        const char* const uses[] = {"reads", "binds", "repeats over", "reads as host data", "requests"};
+        report("view_name", span,
+               found ? "The view " + std::string(uses[static_cast<int>(reach)]) + " '" + text +
+                           "', which its interface declares otherwise; declare it as `" + example + "`."
+                     : "Declare '" + text + "' in the view's interface, such as `" + example + "`.");
+        return false;
+    }
+    // Checks every name the view's interface declares against what the host supplies, at its declaration, before
+    // anything is composed. A command family's members are checked where the view requests them.
+    void check_interface() {
+        using K = Requirement::Kind;
+        using T = Requirement::Type;
+        for (const auto& requirement : tree.interface) {
+            if (requirement.family) continue;
+            const auto& names = scope(requirement.name);
+            const auto state = names.states_.find(requirement.name);
+            // The state's alternative: bool, text edit, int, float, string.
+            const int held = state == names.states_.end() ? -1 : static_cast<int>(state->second.index());
+            const auto list = names.lists_.find(requirement.name);
+            const int listed = list == names.lists_.end() ? -1 : static_cast<int>(list->second.index());
+            const auto is = [&](T type) {
+                switch (type) {
+                    case T::boolean:
+                        return held == 0;
+                    case T::text_edit:
+                        return held == 1;
+                    case T::integer:
+                        return held == 2;
+                    case T::decimal:
+                        return held == 3;
+                    case T::number:
+                        return held == 2 || held == 3;
+                    case T::string:
+                        return held == 4;
+                    default:
+                        return false;
+                }
+            };
+            bool supplied = false;
+            if (requirement.kind == K::command)
+                supplied = names.commands_.contains(requirement.name);
+            else if (requirement.kind == K::binding)
+                supplied = is(requirement.type);
+            else if (requirement.type == T::string)
+                supplied = names.values_.contains(requirement.name) || is(T::string);
+            else if (requirement.type == T::strings || requirement.type == T::records)
+                supplied = listed == (requirement.type == T::strings ? 0 : 1);
+            else if (requirement.type == T::data)
+                supplied = names.data_.contains(requirement.name);
+            else
+                supplied = is(requirement.type);
+            if (supplied) continue;
+            const char* const types[] = {"a string",
+                                         "a bool",
+                                         "an int",
+                                         "a float",
+                                         "an int or float",
+                                         "a text edit",
+                                         "a list of strings",
+                                         "a list of records",
+                                         "host data",
+                                         ""};
+            const std::string type = types[static_cast<int>(requirement.type)];
+            const auto need = requirement.kind == K::command   ? std::string("a registered command")
+                              : requirement.kind == K::binding ? type + " state to bind"
+                              : requirement.type == T::data    ? type
+                                                               : type + " to read";
+            report("view_interface", requirement.span,
+                   names.contains(requirement.name)
+                       ? "'" + requirement.name + "' is not " + need + ", which the view's interface declares."
+                       : "The host supplies nothing named '" + requirement.name + "'; the view's interface needs " +
+                             need + ".");
+        }
+    }
+
     // The value a name holds now.
     std::optional<Scalar> read(const std::string& name, SourceSpan span) {
         if (name == "true" || name == "false") return Scalar(name == "true");
@@ -133,6 +249,7 @@ struct detail::ViewLoader {
                    "'" + std::string(*record) + "' has no field '" + name.substr(record->size() + 1) + "'.");
             return std::nullopt;
         }
+        if (!reaches(name, span, Reach::read)) return std::nullopt;
         const auto& names = scope(name);
         try {
             if (const auto found = names.values_.find(name); found != names.values_.end())
@@ -230,6 +347,7 @@ struct detail::ViewLoader {
     std::optional<Value<std::string>> text(const Property& property) {
         const auto& written = property.value;
         if (written.form == Written::Form::name && !local(written.text)) {
+            if (!reaches(written.text, written.span, Reach::read)) return std::nullopt;
             const auto& names = scope(written.text);
             if (const auto found = names.values_.find(written.text); found != names.values_.end()) return found->second;
             if (const auto found = names.states_.find(written.text); found != names.states_.end())
@@ -254,6 +372,7 @@ struct detail::ViewLoader {
             report("view_value", written.span, "Bind `" + property.name + "` to a state: `bind(<state>)`.");
             return nullptr;
         }
+        if (!reaches(written.text, written.span, Reach::bind)) return nullptr;
         const auto& names = scope(written.text);
         const auto found = names.states_.find(written.text);
         if (found != names.states_.end() && includes(types, state_types[found->second.index()])) return &found->second;
@@ -271,6 +390,7 @@ struct detail::ViewLoader {
                    "Name the host data `" + property.name + "` reads, a " + std::string(type) + ".");
             return nullptr;
         }
+        if (!reaches(written.text, written.span, Reach::data)) return nullptr;
         const auto& names = scope(written.text);
         if (const auto found = names.data_.find(written.text); found != names.data_.end()) return &found->second;
         report("view_name", written.span,
@@ -294,6 +414,7 @@ struct detail::ViewLoader {
         else
             report("view_value", written.span, "Name a command after `on activate:`.");
         if (!name) return nullptr;
+        if (!reaches(*name, written.span, Reach::command)) return nullptr;
         const auto& names = scope(*name);
         if (const auto found = names.commands_.find(*name); found != names.commands_.end()) {
             if (resolved) *resolved = *name;
@@ -515,6 +636,8 @@ struct detail::ViewLoader {
     // The items a `for` repeats over: distinct strings, or records whose elements' keys tell them apart.
     using Items = std::variant<std::vector<std::string>, std::vector<ViewRecord>>;
     std::optional<Items> list(const Node& node) {
+        if (!local(node.collection) && !reaches(node.collection, node.collection_span, Reach::list))
+            return std::nullopt;
         const auto& names = scope(node.collection);
         const auto found = local(node.collection) ? names.lists_.end() : names.lists_.find(node.collection);
         if (found == names.lists_.end()) {
@@ -1171,6 +1294,7 @@ struct ImportLoader {
         loading.pop_back();
         if (!imported) {
             tree.name = std::move(parsed.name);
+            tree.interface = std::move(parsed.interface);
             tree.root = std::move(parsed.root);
         }
         return module;
@@ -1222,6 +1346,9 @@ const std::vector<std::string>& LoadedView::files() const noexcept { return tree
 
 Result<Element> LoadedView::compose(const ViewScope& fallback) const {
     detail::ViewLoader loader{scope_, fallback, *tree_};
+    // A host that does not supply what the view's interface declares is rejected before anything is composed.
+    loader.check_interface();
+    if (!loader.errors.empty()) return {std::nullopt, std::move(loader.errors)};
     auto element = loader.element(tree_->root, true);
     if (!loader.lists.empty()) {
         loader.modules = {loader.list_owner->first};

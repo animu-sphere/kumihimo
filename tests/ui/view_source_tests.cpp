@@ -331,7 +331,8 @@ Result<Element> load(std::string_view source, const ViewScope& scope = {}) {
     return load_view(source, "test.kumihimo", scope);
 }
 // The diagnostic's code and the source text its span covers.
-bool reports(const Result<Element>& result, std::string_view code, std::string_view source, std::string_view covered) {
+template<class T>
+bool reports(const Result<T>& result, std::string_view code, std::string_view source, std::string_view covered) {
     for (const auto& error : result.diagnostics) {
         if (error.code != code || !error.source || error.source->location.file != "test.kumihimo") continue;
         const auto& span = error.source->location.span;
@@ -1303,6 +1304,152 @@ void line_plot_diagnostics() {
            "Text { text: \"x\" }", "A LinePlot must hold no children");
 }
 
+// A view that declares its interface presents what the same view without one presents; a host that supplies less
+// than it declares is rejected at the declaration before anything is composed, a name the view uses without
+// declaring it is rejected where it is used, and a command family admits the commands its prefix names.
+void view_interface() {
+    PlaceholderTextShaper text;
+    const std::string body = R"(
+    Column {
+        id: root
+        Text { id: caption  text: caption }
+        Checkbox { id: flag  label: "Flag"  checked: bind(on) }
+        for row in rows { Button { key: row  id: "row-" + row  label: row  on activate: "app.select." + row } }
+        Button { id: go  label: "Go"  on activate: app.go }
+    }
+})";
+    const std::string declared = R"(view Declared {
+    input caption: string
+    binding on: bool
+    input rows: list<string>
+    command app.go
+    command app.select.*
+)" + body;
+    struct Host {
+        PlaceholderTextShaper text;
+        Runtime app{{.viewport = {320, 200}, .text = &text}};
+        Signal<bool> on = app.state("on", false);
+        Computed<std::string> caption =
+            app.computed("caption", [on = on] { return std::string(on.read() ? "On" : "Off"); });
+        Signal<std::vector<std::string>> rows = app.state("rows", std::vector<std::string>{"a", "b"});
+        int selected = 0;
+        Host() {
+            (void)take(app.command(Command("app.go", "Go")));
+            for (const auto* row : {"a", "b"})
+                (void)take(
+                    app.command(Command(std::string("app.select.") + row, "Select").run([&](Change&) { ++selected; })));
+        }
+    };
+    Host plain, typed;
+    take(plain.app.mount(take(Runtime::load_view("view Plain {" + body, "test.kumihimo"))));
+    take(typed.app.mount(take(Runtime::load_view(declared, "test.kumihimo"))));
+    same(plain.app, typed.app,
+         "A view that declares its interface must present what the same view without one presents");
+    (void)take(typed.app.activate("flag"));
+    (void)take(typed.app.activate("row-b"));
+    check(typed.on.read() && take(typed.app.semantic("caption")).name == "On" && typed.selected == 1,
+          "A declared binding, input and command family member must work as the implicit names do");
+
+    // Less than the interface declares, even names only an untaken arm would use, rejects the view before it
+    // composes, each at its declaration, and leaves the runtime unmounted.
+    const std::string missing = R"(view Missing {
+    input caption: string
+    binding on: bool
+    input hidden: bool
+    binding count: float
+    input rows: list<record>
+    input frames: data
+    command app.missing
+    command app.go
+    Column { id: root  if false { Text { text: caption } } }
+})";
+    {
+        Runtime app({.viewport = {320, 200}, .text = &text});
+        (void)app.state("on", std::string("no"));
+        (void)app.state("count", 3);
+        (void)app.state("rows", std::vector<std::string>{"a"});
+        (void)take(app.command(Command("app.go", "Go")));
+        const auto rejected = app.mount(take(Runtime::load_view(missing, "test.kumihimo")));
+        for (const auto* declaration :
+             {"input caption: string", "binding on: bool", "input hidden: bool", "binding count: float",
+              "input rows: list<record>", "input frames: data", "command app.missing"})
+            check(reports(rejected, "view_interface", missing, declaration),
+                  std::string("A host that does not supply `") + declaration + "` must be rejected at it");
+        check(!reports(rejected, "view_interface", missing, "command app.go") &&
+                  std::all_of(rejected.diagnostics.begin(), rejected.diagnostics.end(),
+                              [](const Diagnostic& error) { return error.code == "view_interface"; }),
+              "A supplied declaration must pass, and nothing must be composed after a rejected interface");
+        take(app.mount(take(Runtime::load_view("view Later { Column { id: root } }", "test.kumihimo"))));
+    }
+
+    // Names the interface does not declare, or declares for another use, are rejected where they are used,
+    // including in a component's body.
+    const std::string undeclared = R"(component Show {
+    Text { text: summary }
+}
+view Undeclared {
+    input caption: string
+    input frames: data
+    command app.select.*
+    Column {
+        id: root
+        Text { text: other }
+        Text { text: "a" + joined }
+        Checkbox { id: flag  label: "Flag"  checked: bind(caption) }
+        Button { id: go  label: "Go"  on activate: app.go }
+        Button { id: off  label: "Off"  on activate: "app.other." + caption }
+        for row in rows { Text { key: row  text: row } }
+        LinePlot { id: plot  label: "Plot"  series: series }
+        LinePlot { id: read  label: "Read"  series: caption }
+        Show { }
+    }
+})";
+    Runtime commands({.viewport = {320, 200}, .text = &text});
+    const auto scope = ViewScope()
+                           .value("caption", Value<std::string>("x"))
+                           .value("other", Value<std::string>("x"))
+                           .value("joined", Value<std::string>("x"))
+                           .value("summary", Value<std::string>("x"))
+                           .list("rows", Value<std::vector<std::string>>(std::vector<std::string>{"a"}))
+                           .data("frames", Value<std::vector<PlotSeries>>(std::vector<PlotSeries>{}))
+                           .data("series", Value<std::vector<PlotSeries>>(std::vector<PlotSeries>{}))
+                           .command(take(commands.command(Command("app.other.x", "Other"))))
+                           .command(take(commands.command(Command("app.go", "Go"))));
+    const auto composed = load(undeclared, scope);
+    for (const auto* use :
+         {"other", "joined", "bind(caption)", "app.go", "\"app.other.\" + caption", "rows", "series", "summary"})
+        check(reports(composed, "view_name", undeclared, use),
+              std::string("An undeclared use must be rejected at `") + use + "`");
+    check(reports(composed, "view_value", undeclared, "caption") ||
+              reports(composed, "view_name", undeclared, "caption"),
+          "An input read as host data must be rejected");
+
+    // A reload that declares what the host does not supply is rejected and keeps the accepted view.
+    const auto frame = typed.app.frame();
+    auto reloaded = declared;
+    reloaded.replace(reloaded.find("command app.go"), 14, "command app.gone");
+    const auto refused = typed.app.reload(take(Runtime::load_view(reloaded, "test.kumihimo")));
+    check(reports(refused, "view_interface", reloaded, "command app.gone") && typed.app.frame() == frame,
+          "A reload whose interface the host does not meet must be rejected with the accepted view kept");
+
+    const auto syntax = [&](std::string_view source, std::string_view covered, const char* message) {
+        check(reports(load(source), "view_syntax", source, covered), message);
+    };
+    syntax("view V { input a: string input a: bool Column { } }", "input a: bool", "A name must be declared once");
+    syntax("view V { input a: text_edit Column { } }", "text_edit", "An input must not be a text edit");
+    syntax("view V { binding a: list<string> Column { } }", "list", "A binding must not be a list");
+    syntax("view V { input a: list<int> Column { } }", "int", "A list must hold strings or records");
+    syntax("view V { input a: color Column { } }", "color", "An unknown type must be rejected");
+    syntax("view V { input app.*: string Column { } }", "app.*", "Only a command may be a family");
+    syntax("view V { Column { Button { id: b label: \"B\" on activate: app.* } } }", "app.*",
+           "A command family must be named only in the interface");
+    syntax("view V { input a: string }", "}", "A view must hold an element after its interface");
+    check(take(format_view("view V {\n  input   rows :  list < record >\n command app.x.*\n\n  Column { }\n}\n",
+                           "test.kumihimo")) ==
+              "view V {\n    input rows: list<record>\n    command app.x.*\n\n    Column { }\n}\n",
+          "The formatter must write an interface one declaration per line");
+}
+
 void imports() {
     check(import_path("./a.kumihimo", "views/main.kumihimo") == "views/a.kumihimo" &&
               import_path("../shared/b.kumihimo", "views/main.kumihimo") == "shared/b.kumihimo" &&
@@ -1537,10 +1684,11 @@ int main() {
         schema();
         line_plot_parity();
         line_plot_diagnostics();
+        view_interface();
         imports();
         formatting();
         std::cout << ".kumihimo view parity, Settings widget, name binding, reload, composition, record, "
-                     "slot, schema, LinePlot, diagnostic, location, import and formatting checks passed\n";
+                     "slot, schema, LinePlot, interface, diagnostic, location, import and formatting checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
