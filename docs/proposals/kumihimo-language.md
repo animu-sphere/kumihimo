@@ -1,33 +1,38 @@
 # `.kumihimo` source language
 
-> Partly implemented: a `view` and its `component`s, of the Settings starter's widgets with style properties, bindings, commands, `if`, `for` over lists of strings and bounded expressions, with components imported from other files, whose names the host binds or a runtime resolves to its own, and that presents what the first app's and the Settings starter's C++ compositions present, with its grammar and canonical formatter, is [Implemented `.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views). The rest of this page is proposed: its extended syntax and names are candidates, not a grammar or API contract. Unscheduled work is in the [backlog](../roadmap/backlog.md#unscheduled--authoring-and-tooling), active scope in [current work](../roadmap/current.md).
+> Partly implemented: a `view` and its `component`s, of the Settings starter's widgets with layout and style properties, bindings, commands, `if`, `for` over lists of strings or keyed records, bounded expressions, string, bool, number and command props, default and named slots, and components imported from other files, whose names the host binds or a runtime resolves to its own, with its grammar, canonical formatter and explicit reload of a mounted view, is [Implemented `.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views). The rest of this page is proposed: its extended syntax and names are candidates, not a grammar or API contract, and none of them runs on the current parser. Unscheduled work is in the [backlog](../roadmap/backlog.md#kumihimo-language-candidates), active scope in [current work](../roadmap/current.md).
 
 ## Goal
 
-Let application developers write, edit and verify UI without hand-building documents: human-readable `.kumihimo` sources for UI structure, styles, value references, bindings and animation, `.slang` sources for custom paint, procedural fills and SDF shapes, and C++ or, on the [Web host](web-host.md), TypeScript for application logic, all on the same Kumihimo runtime. Native and Web applications share UI sources, and live reload, inspection, replay, Path-finder and agent editing and verification join one execution model through [transactional live reload](live-reload.md).
+Make `.kumihimo` a primary way to build Kumihimo UI rather than only an external description of C++ UI. Narrow the gap between what C++ and `.kumihimo` can express until game HUDs, the Inspector and shader tools are practical to write in it. The priority is not more syntax but the foundation it needs: shared types and widget contracts, a typed connection to the host, reusable components, GPU visuals and change over time.
+
+Application developers write, edit and verify UI without hand-building documents: human-readable `.kumihimo` sources for UI structure, styles, value references, bindings and motion, `.slang` sources for custom paint, procedural fills and SDF shapes, and C++ or, on the [Web host](web-host.md), TypeScript for application logic, all on the same Kumihimo runtime. Native and Web applications share UI sources, and live reload, inspection, replay, Path-finder and agent editing and verification join one execution model through [transactional live reload](live-reload.md).
 
 ## Design principles
 
-- The way UI is written never changes how it runs. C++, `.kumihimo`, visual editing and the Web all lower into the [common representation](../architecture/ui-model.md#common-representation) and use the same runtime, commands and semantic tree, keeping the existing contracts for determinism, host ownership, semantics, commands, replay and snapshot publication.
+- The way UI is written never changes how it runs. C++, `.kumihimo`, visual editing and the Web all lower into the [common representation](../architecture/ui-model.md#common-representation) and use the same runtime, commands and semantic tree, keeping the existing contracts for determinism, host ownership, semantics, commands, replay, accepted generations, resource ownership and snapshot publication. No second UI runtime is built for either language.
 - Core takes no OS, DOM, GPU SDK, JavaScript VM, file-watching or network dependency.
 - The host owns application state, devices, external side effects and frame scheduling; runtime state handles carry the observations and edits the UI presents.
-- A UI change passes the ordinary change, validation and acceptance path; a failed candidate never damages the accepted presentation.
+- A UI change passes the ordinary change, validation and acceptance path; a failed edit or resource preparation never damages the last accepted presentation.
+- Types, identity, source locations and dependencies are explicit compiler information. Source maps, revisions and Replay records are designed in from the first slice that needs them rather than added later.
+- Widget metadata is described once; the parser, compiler, language server and Inspector share it instead of each keeping a copy.
+- No path parses source every frame. Incremental processing is added on measurement and on proven equivalence with full evaluation.
 - Determinism assumes the same input, time, fonts, resources and settings; pixel identity across GPUs is not promised.
-- The language does not become a general-purpose scripting language: syntax is added in small steps as real applications need it.
+- The language does not become a general-purpose scripting language: no arbitrary code, I/O or implicit reads of time or randomness. Syntax keeps the `Kind { property: value }` form and is added in small steps once a real application shows the need.
 
 ## Authoring responsibilities
 
 | Area | Owns |
 | --- | --- |
-| `.kumihimo` | UI structure, styles, value references, bindings and animation declarations |
+| `.kumihimo` | UI structure, appearance, value references, bindings, command connections and motion declarations |
 | `.slang` | Procedural fills, SDF shapes and other GPU visuals |
-| C++ / TypeScript | Application logic, commands and external services |
+| C++ / TypeScript | Application state, logic, commands, external side effects and resource supply |
 | AST / typed IR | Types, dependencies, identities and source locations |
-| JSON / common IR | Structured exchange, validation and serialization; [JSON v1](../../formats/kumihimo-ui/README.md) stays the serialized document contract |
-| Kumihimo runtime | Reactive updates, input, layout, semantics, paint, inspection and replay |
-| Native / Web host | Window or canvas, time, input, IME, clipboard and devices |
+| JSON / common IR | Structured exchange, validation and serialization; [JSON v1](../../formats/kumihimo-ui/README.md) stays the serialized document contract, and components and bindings are not forced into it |
+| Kumihimo runtime | Reactive updates, input, change validation, layout, semantics, paint, inspection and replay |
+| Native / Web host | Window or canvas, time, input, IME, clipboard, devices, I/O and frame control |
 | Backend | Drawing resolved draw lists and the lifetime of GPU resources |
-| Path-finder | Visual editing, Inspector, preview, source editing, development-time connection |
+| Path-finder, language server, CLI | Editing, diagnostics, checks, preview and observation |
 
 `.kumihimo` is the extension for UI sources, named after the project; the shorter `.himo` and the earlier working name `.kui` are not used. The extension of compiled artifacts is still open. A typical application:
 
@@ -60,12 +65,12 @@ Path-finder / JSON ───────────┘               │
 - Reuse the existing document, [component description](../architecture/ui-model.md#implemented-component-description-and-lowering), [style](../architecture/styling.md) and [reactive kernel](../architecture/reactive-runtime.md) representations first; extend only the shared contracts they lack.
 - Keep source AST, typed component IR and runtime document separate. Bindings and component definitions that JSON v1 cannot express get their own IR rather than being forced into the existing schema.
 - The IR carries types, stable identity, dependencies and source locations.
-- `.kumihimo` sources and the [C++ facade](cpp-authoring.md) share one normalized UI and command model.
+- `.kumihimo` sources, the [C++ facade](cpp-authoring.md) and visual editing share one normalized UI and command model.
 - The host owns application state, devices, frame scheduling and external command execution, as the [architecture](../architecture/overview.md#ecosystem-ownership) states.
 
 ## Base syntax
 
-The implemented first slice fixes the base form, and extensions keep it: an element is `Kind { ... }` holding `property: value` lines and child elements, with no required semicolons or commas between properties. Element and component kinds are PascalCase; properties, states and commands are snake_case. A quoted string is a literal and a bare name is a reference.
+The implemented slice fixes the base form, and extensions keep it: an element is `Kind { ... }` holding `property: value` lines and child elements, with no required semicolons or commas between properties. Element and component kinds are PascalCase; properties, states and commands are snake_case. A quoted string is a literal and a bare name is a reference.
 
 ```text
 view Settings {
@@ -93,13 +98,90 @@ view Settings {
 
 - `summary` is a read reference, `bind(enabled)` a writable typed binding, and `on activate: apply` a reference to a registered command; none runs code. A view-local command name such as `apply` is bound by the host to a command whose ID follows the [command rules](../architecture/commands.md).
 - One-line elements are allowed. A shorthand such as `Text("Hello")` is not introduced for now.
-- A unitless number takes the property's type: a length is in logical points. `%`, `auto`, `ms` and other units join once their type and the layout or animation contract exist.
+- A unitless number takes the property's type: a length is in logical points. `auto`, `ms` and other units join once their type and the layout or animation contract exist.
 - Each property defines how many values it takes and what they mean, such as `padding: 8 16`. The grammar settles the boundary between a value, a line end, a block end and the next property, and an ambiguous input is diagnosed rather than guessed.
 - Colors keep `#RRGGBB[AA]`, `rgb()` and `rgba()`; ranges and color space follow the shared type contract. Call arguments get their own separator rules.
+
+## Priorities
+
+Each unit is one or more independent pull requests, chosen by the reference application that needs it, and the table is not a release order. S+ is foundation, S a main capability, A practical improvement and B a candidate taken on demand.
+
+| ID | Priority | Unit | Depends on |
+| --- | --- | --- | --- |
+| KUI-01 | S+ | [Widget schema and registry](#widget-schema-and-registry) | Shared authoring contract |
+| KUI-02 | S+ | [Typed view interface](#typed-view-interface) | Existing states and commands, types |
+| KUI-03 | S+ | [Writable props and scoped identity](#components-props-and-slots) | KUI-02, shared identity |
+| KUI-04 | S | [Typed command arguments and structured types](#types-and-typed-commands) | KUI-02 |
+| KUI-05 | S | [Named styles, theme tokens and parts](#styles-themes-and-parts) | Shared cascade, widget presentation |
+| KUI-06 | S | [Resource and Slang imports](#slang-and-resources) | Host resolver, shader reflection |
+| KUI-07 | S | [Declarative transitions and animation](#motion) | Shared motion and clock contract |
+| KUI-08 | S | [CLI and language server](#cli) | KUI-01, compiler diagnostics |
+| KUI-09 | A | [Import aliases and exports](#imports-and-name-resolution) | Name resolution |
+| KUI-10 | A | [Shared watcher and transactional reload](#reload-and-incremental-evaluation) | Existing reload contract |
+| KUI-11 | A | [Source maps, CST and structured patches](#path-finder-and-agents) | Compiler, reload |
+| KUI-12 | A | [Reactive dependencies and incremental evaluation](#reload-and-incremental-evaluation) | Shared reactive runtime, measurement |
+| KUI-13 | A | [Typed code generation and ahead-of-time compilation](#runtime-loading-ahead-of-time-compilation-and-code-generation) | Typed IR, KUI-02 |
+| KUI-14 | A | [WASM and TypeScript connection](#web-and-other-frontends) | Host boundary, Web host |
+| KUI-15 | B | Localization, responsive variants and module distribution | A concrete consumer |
+
+### Reference phases
+
+Consumers drive the order. Each slice first checks the implemented grammar, tests and documentation it touches and keeps them in step.
+
+| Phase | Consumer | Slice | Exit criteria |
+| --- | --- | --- | --- |
+| 1 | Settings and LinePlot | Widget schema, typed view interface, CLI check | Shared type checks and C++ parity |
+| 2 | Inspector | Writable props, scoped IDs, typed commands, structured types | Keyed collection editing with focus, undo and rejection |
+| 3 | Settings and a HUD | Named styles, themes, parts, resource and Slang imports | One behavior in two presentations; shader bindings |
+| 4 | Slang HUD | Transitions, then motion in steps | Host clock and Replay parity |
+| 5 | Inspector and Path-finder | Language server, shared watcher, source maps, patches | Edit, acceptance and observation as one operation |
+| 6 | Large views | Dependency tracking, ahead-of-time compilation, code generation | Full-evaluation parity; p50/p95 measurements |
+| 7 | Web Settings and HUD | WASM, TypeScript, WebGPU | Host parity on the shared subset |
+
+Phases are not a fixed sequence. CLI and language server groundwork, source spans, the reload contract and an independent [WASM spike](../roadmap/backlog.md#later--webgpu-wasm-and-world-space-ui) can start early and in parallel.
 
 ## Proposed extensions
 
 The candidates below extend the base syntax in the order the common IR supports them; each is validated by a reference application before it is fixed.
+
+### Widget schema and registry
+
+A widget's name, typed properties, defaults, required properties, which properties bind, event and command types, child and slot constraints, named parts and semantic metadata come from one shared description. The schema carries metadata and connects validation and lowering; C++ keeps its compile-time type safety, and nothing is reduced to strings for its sake. Registering or generating descriptors from the code that already owns each widget is compared with other options, and the one with the least duplication wins. Dynamic registration and a plugin ABI are separate questions.
+
+```text
+Widget owner / typed descriptor
+    ├─ C++ authoring adapter
+    ├─ .kumihimo resolver / lowering
+    ├─ language server / CLI schema export
+    └─ Inspector / Path-finder / agent metadata
+```
+
+The first consumers are the existing Slider and a richer widget such as [LinePlot](../guides/line-plot.md) or [ColorPicker](../guides/color-picker.md), covering simple values, compound props, commands and child constraints; NumberInput, TreeView, DataGrid, GradientEditor and others follow. Done when unknown widgets and properties, type errors, invalid bindings and child violations are diagnosed; the same composition in C++ and `.kumihimo` produces equal layout, semantics, commands and paint; and a new widget needs no parser branch of its own.
+
+### Typed view interface
+
+```text
+view Settings {
+    input title: string
+    binding volume: number
+    command apply
+
+    Column {
+        Text { text: title }
+        Slider {
+            value: bind(volume)
+            min: 0
+            max: 100
+        }
+        Button {
+            label: "Apply"
+            on activate: apply
+        }
+    }
+}
+```
+
+A view declares the read inputs, writable bindings and commands it needs, and mount checks them for missing names and type mismatches before anything is published. The migration from today's implicit name resolution is decided with it, and existing views do not break without reason. Done when mount rejects a missing or mismatched host contract before publication.
 
 ### Components, props and slots
 
@@ -126,7 +208,44 @@ SettingsRow {
 }
 ```
 
-Built-in elements and user components share one invocation shape. Prop types, whether a prop is required and its default, the count and type of children, and slot scope are checked. Components with `string`, `bool` and `number` props, defaults, command props, one default `Slot` and named slots are [implemented](../architecture/ui-model.md#implemented-kumihimo-views); writable props and slot props that pass values back to the caller are proposed. Writable props, read values and command props have distinct types. Slot content resolves names in the caller's scope, and no implicit two-way binding crosses a component.
+Built-in elements and user components share one invocation shape. Prop types, whether a prop is required and its default, the count and type of children, and slot scope are checked. Components with `string`, `bool` and `number` props, defaults, command props, one default `Slot` and named slots are [implemented](../architecture/ui-model.md#implemented-kumihimo-views).
+
+```text
+component VolumeControl {
+    prop label: string
+    prop value: binding<number>
+    Row {
+        Text { text: label }
+        Slider { value: bind(value) }
+    }
+}
+```
+
+Writable props keep the original state handle and its validation path and create no synchronizing state of their own. Writable props, read values and command props have distinct types, and no implicit two-way binding crosses a component. Slot content resolves names in the caller's scope; slot props that pass values back to it state their direction and type.
+
+`id` names an author's target for observation and operation, and `key` the continuing identity within a repetition. Component owner paths and stable keys qualify IDs, designed together with the common IR, semantics and Replay, and state never moves by index. Component-local state is limited to transient UI state, with defined creation, disposal, recreation, reload compatibility and resource release; application state stays with the host. Done when several instances of one component never collide in IDs, state or commands, and reordering keeps focus and selection.
+
+### Types and typed commands
+
+The existing type representation and normalization rules come first. Integer and floating-point numbers, color spaces, units, ranges, finiteness and conversions are defined before type names are fixed.
+
+- First: `string`, `bool`, numbers, `color`, `length`, `duration`, enums and vectors.
+- Then: `record`, `list<T>`, `optional<T>`, `binding<T>` and `command<T>`.
+- Resources: typed handles to textures, fonts and shaders; gradients and curves follow the shared value types.
+
+```text
+command remove_item(id: string)
+
+for item in items {
+    Button {
+        key: item.id
+        label: item.name
+        on activate: remove_item(item.id)
+    }
+}
+```
+
+A typed command refers to a registered command with typed arguments, never to an arbitrary function. Argument serialization, eligibility, rejection of stale keys, undo/redo, semantic actions and Replay share the path the C++ [typed command arguments](../roadmap/backlog.md#api-facade-follow-ups) use. Done when a rejected binding keeps its earlier value, a rejected command has no side effects, an accepted one runs once, and Inspector collection operations use no shadow state and replay correctly.
 
 ### Imports and name resolution
 
@@ -135,7 +254,7 @@ import "./components/settings_row.kumihimo"
 import shader "./shaders/aurora.slang" as Aurora
 ```
 
-Importing a file's components by a path relative to the importing file, resolved within one root through a host's sources, with cycles, colliding names, paths outside the root and missing files rejected, is [implemented](../architecture/ui-model.md#implemented-kumihimo-views). Imports of shaders, aliases, selective imports and export rules are decided from multi-file examples.
+Importing a file's components by a path relative to the importing file, resolved within one root through a host's sources, with cycles, colliding names, paths outside the root and missing files rejected, is [implemented](../architecture/ui-model.md#implemented-kumihimo-views). Aliases, selective imports and exports are introduced when a multi-file consumer actually collides on names, keeping the diagnostics for references outside the root, cycles, duplicates and unexported names. Shader and resource imports are [below](#slang-and-resources).
 
 ### Conditionals, repetition and identity
 
@@ -153,52 +272,76 @@ Column {
 }
 ```
 
-`if`/`else if`/`else`, `for` over a list of distinct strings or of records whose fields `item.field` reads, `key` on the elements a `for` repeats, and expressions joining strings with `+`, comparing with `==` and `!=` and negating with `!` are [implemented](../architecture/ui-model.md#implemented-kumihimo-views); the runtime composes a view again for each replacement rather than tracking each condition's dependencies. Lists inside records and scoped IDs derived from keys are proposed. Pure, bounded expressions are admitted step by step, starting with name and field references; arbitrary functions, I/O, unbounded loops and implicit reads of time or randomness are excluded. Conditions and collections join the reactive graph as dependencies.
+`if`/`else if`/`else`, `for` over a list of distinct strings or of records whose fields `item.field` reads, `key` on the elements a `for` repeats, and expressions joining strings with `+`, comparing with `==` and `!=` and negating with `!` are [implemented](../architecture/ui-model.md#implemented-kumihimo-views); the runtime composes a view again for each replacement rather than tracking each condition's dependencies. Lists inside records, typed collections and scoped IDs derived from keys are proposed. Pure, bounded expressions are admitted step by step; arbitrary functions, I/O, unbounded loops and implicit reads of time or randomness are excluded. Conditions and collections join the reactive graph as dependencies once [incremental evaluation](#reload-and-incremental-evaluation) needs them.
 
-`id` identifies an author's target for observation and operation; `key` is the continuing identity among siblings and within a repetition scope. A runtime target resolves by owner path plus key or ID. The existing author ID uniqueness contract stays: repeated IDs are not allowed, and scoped IDs, if needed, extend the common IR, inspection and replay contracts together. Repeated keys are rejected, and reordering is checked not to move state by index.
+The existing author ID uniqueness contract stays: repeated IDs are not allowed, and scoped IDs, if needed, extend the common IR, inspection and replay contracts together. Repeated keys are rejected, and reordering is checked not to move state by index.
 
-### Styles and animation
+### Styles, themes and parts
 
 ```text
 style PrimaryButton {
     background: #4466FF
-    color: #FFFFFF
     padding: 8 16
     hover { background: #5577FF }
     pressed { background: #3355DD }
-    transition {
-        background: 150ms ease_out
-    }
+}
+
+style GameSlider {
+    part track { height: 6 }
+    part fill { background: #44CCFF }
+    part thumb { width: 24 }
 }
 
 view Toolbar {
     Button {
-        label: "Apply"
         style: PrimaryButton
+        label: "Apply"
         on activate: apply
     }
 }
 ```
 
-Styles lower into the existing [style cascade](../architecture/styling.md#selectors-and-cascade); the language adds no cascade of its own. The precedence of inline declarations, classes, named styles and pseudo-states is defined in the shared contract. A transition states its interpolation per type, interruption, time source and reduced motion, and an unsupported combination is rejected. Declarative animation stays separate from the host clock.
+Named styles, typed theme tokens, widget variants and named parts with their states lower into the existing [style cascade](../architecture/styling.md#selectors-and-cascade); the language adds no cascade of its own and no CSS compatibility. The precedence of inline declarations, classes, named styles and pseudo-states, token types, reference cycles, theme switching and conflicting states are defined in the shared contract. Parts are designed with the C++ [behavior and presentation split](../roadmap/backlog.md#shared-widget-mechanisms) and expose no internal node names or private structure. Done when Settings and a HUD use the same Slider behavior with different presentation and equal input results, semantic actions and rejections; a theme change passes the ordinary change path; and undefined tokens and type errors are diagnosed.
 
-### Slang
+### Slang and resources
 
 ```text
 import shader "./shaders/aurora.slang" as Aurora
 
-view Preview {
-    Column {
+view MainMenu {
+    Box {
         background: Aurora {
             intensity: intensity
             speed: 0.4
         }
-        Text { text: "Preview" }
     }
 }
 ```
 
-Shader parameters are read references: a shader never writes application state. Reflection or a manifest supplies parameter types, defaults, ranges and editor metadata, and names, types and resource bindings are checked against it. A shader instance shares the element block shape but is a value, kept distinct from child elements in the AST. One shared paint contract is compiled to SPIR-V, WGSL and later MSL; target differences such as precision, resource binding and available instructions are handled through capabilities and diagnostics, and the same Slang source is not promised to run on every target unconditionally.
+A shader import goes through the host's resolver. Reflection or a manifest supplies parameter names, types, defaults, ranges, resource bindings and backend capabilities, and the source is checked against them. Shader parameters are read references: a shader never writes application state. A shader instance shares the element block shape but is a value, kept distinct from child elements in the AST. The first slice is a procedural fill with read bindings of scalar and vector parameters; custom SDF shapes, texture parameters, parameter animation and layer effects follow. GPU-drawn shape and CPU hit testing are separate contracts.
+
+Images, fonts and icons use the same resource identity, dependency graph, root limits and generation and lifetime management. Core reads no file, GPU in-flight resource retirement is kept, and reloading an incompatible shader keeps the earlier accepted paint. One shared paint contract is compiled to SPIR-V, WGSL and later MSL; target differences such as precision, resource binding and available instructions are handled through capabilities and diagnostics, and the same Slang source is not promised to run on every target unconditionally. Done when a Slang HUD composed in `.kumihimo` shows host value changes and shader reloads; unknown parameters, type errors and unavailable capabilities are rejected at their location; and a shader without a CPU path is an explicit, diagnosed limit rather than a requirement of CPU pixel identity.
+
+### Motion
+
+```text
+style HoverButton {
+    hover { scale: 1.05 }
+    transition {
+        scale: 150ms ease_out
+    }
+}
+
+animation Pulse {
+    duration: 1200ms
+    repeat: infinite
+    keyframe 0% { opacity: 1.0 }
+    keyframe 50% { opacity: 0.6 }
+    keyframe 100% { opacity: 1.0 }
+}
+```
+
+The existing property transitions are exposed first; geometry, enter and exit, keyframes, shader parameter animation, sequence and parallel composition and springs follow as the shared [animation](animation.md) runtime implements and verifies them. The host clock, easing, interpolation per type, start and stop, retargeting, competing animations, disposal, reduced motion and agreement with input and semantic geometry are shared. Infinite repetition is a bounded evaluation per frame, not a loop in the language. Done when the same input, time, settings and resources reproduce the same observations; continuing or restarting across reload and mid-animation state changes follows stated rules; and an unsupported interpolation is rejected rather than silently ignored.
 
 ## Compiler and tooling
 
@@ -211,48 +354,101 @@ UTF-8 source → lexer → parser / CST → AST
 - Diagnostics carry a source span, a diagnostic code, the expected type, related locations and suggested fixes, through the existing [source diagnostic boundary](../architecture/inspection.md#implemented-source-diagnostic-boundary). Unknown syntax and properties are never ignored silently.
 - Source ranges are a file identity and UTF-8 byte offsets; conversion to editor lines and columns or UTF-16 positions is explicit.
 - File size, depth, import count, expansion count and expression evaluation are bounded. Fuzz and negative tests show that untrusted sources are rejected safely.
-- Each extension keeps the [formatter](../architecture/ui-model.md#implemented-kumihimo-views) idempotent and its output parsing to the same source. Syntax highlighting, completion and a language server use the same schema and resolver.
+- Each extension keeps the [formatter](../architecture/ui-model.md#implemented-kumihimo-views) idempotent and its output parsing to the same source.
 - Grammar, IR and cache carry separate versions, and unknown constructs are diagnosed. Compatibility promises wait for usage evidence.
-- Two-way editing from Path-finder keeps comments and untouched ranges through a concrete syntax tree or structured patches; regenerating a whole file is never the only way to edit.
 
-## Runtime loading and ahead-of-time compilation
+### CLI
 
-Development loads sources at runtime; products may ship prevalidated IR or generated code, chosen by comparison. No path parses source every frame. Both use the same runtime contract and aim for the same semantic, layout and paint results from the same inputs. The ABI and cache format of ahead-of-time artifacts are open.
+The command line reuses the existing formatter, the `kumihimo_view format` tool, and the compiler, starting with checks, formatting and schema export. Command names are candidates:
 
-Product builds can leave out file watching, development connections and the runtime parser and compiler, ship prevalidated IR and shader artifacts, and keep the core-only build. Whether development-time shader compilation runs the build tool, as the [menu's shader hot reload](../architecture/rendering.md#implemented-shader-hot-reload) does, or links a compiler is a [dependency choice](../reference/dependencies.md) to record when adopted.
+```sh
+kumihimo check ui/main.kumihimo
+kumihimo fmt ui/
+kumihimo schema --json
+kumihimo inspect ui/main.kumihimo
+kumihimo compile ui/main.kumihimo
+```
+
+Exit statuses for CI, machine-readable diagnostics, a root option and stable output are designed with it. Preview, snapshots, comparison and code generation connect to the existing host, [inspection](../architecture/inspection.md) and [Replay](../architecture/replay.md) tools rather than reimplementing them.
+
+### Language server
+
+| Stage | Features |
+| --- | --- |
+| First | Diagnostics, widget, property and type completion, hover, formatting; highlighting stays in the editor |
+| Next | Definition, references, rename, import completion, shader parameter completion |
+| Later | Code actions, semantic tokens, color preview, component and live preview |
+
+The language server uses the compiler's resolver and implements no second type checker. It converts UTF-8 byte offsets to the negotiated LSP position encoding explicitly, and handles document revisions, cancellation and suppression of stale diagnostics. Done when CI and an editor validate the same view and locate its errors alike.
+
+## Reload and incremental evaluation
+
+- A reusable file watcher is a host adapter that hosts other than the Settings starter use. It gathers saves of several files and reevaluates the dependency graph.
+- Reload separates building, validating, preparing resources and publishing a candidate atomically, states whether state, focus, scroll and identity migrate, and keeps the earlier revision on failure, under the [live reload](live-reload.md) proposal.
+- A replayed reload names source or IR revisions and resource identities, and never depends implicitly on a file's current content.
+- Reactive dependency tracking joins `if`, `for`, pure expressions, bindings and styles to the shared graph of the [incremental evaluation](incremental-evaluation.md) proposal; full evaluation stays the reference.
+- Partial updates of schemas or values never mix accepted generations. Invalidation of layout, semantics and paint stays with the shared runtime.
+
+Done when the Inspector or a HUD reloads through the shared adapter; saves, rejections and retries across several files reproduce; and incremental evaluation shows equivalence with full evaluation and a measured gain.
+
+## Runtime loading, ahead-of-time compilation and code generation
+
+```text
+Development: source → compiler → typed IR → runtime
+Production:  source → build-time compiler → validated artifact → runtime
+```
+
+Development loads sources at runtime; products may ship prevalidated IR or generated code, chosen by comparison. Both use the same runtime contract and aim for the same semantic, layout and paint results from the same inputs. Ahead-of-time artifacts carry grammar, IR and artifact versions, dependencies, compatibility, validation and diagnostics for corrupt input; existing representations are reused first, and a binary ABI is not stabilized early. Caches and prevalidated data are validated again when they cross a trust boundary.
+
+The typed view interface generates the C++ state and command connections, and later TypeScript ones from the same contract; generated code is never edited by hand. Product builds can leave out file watching, development connections and the runtime parser and compiler, ship prevalidated IR and shader artifacts, and keep the core-only build, as dependencies and measurements decide. Whether development-time shader compilation runs the build tool, as the [menu's shader hot reload](../architecture/rendering.md#implemented-shader-hot-reload) does, or links a compiler is a [dependency choice](../reference/dependencies.md) to record when adopted. Done when the same view loaded from source and from an ahead-of-time artifact compares equal.
 
 ## Path-finder and agents
 
 Path-finder edits `.kumihimo` through its AST/IR and previews with the same runtime; it builds no separate layout or paint model.
 
-- Edits from the hierarchy, Inspector, theme, shader parameters and an animation timeline.
-- Source locations connect source text and rendered targets.
-- Structured patches, undo/redo, diagnostics, [semantic diff](../architecture/inspection.md) and capture.
-- Revisioned patches go through reload, diagnostics and inspection or snapshot under the [reload protocol](live-reload.md#development-connection), which returns acceptance or rejection to a running host.
-- Agents use the same editing and verification contract and judge results by the semantic model and command eligibility, not by pixels alone.
+```text
+Source / CST → AST → typed IR → runtime UI
+      ↑                            ↓
+ revisioned patch ← Inspector / Path-finder / agent
+```
 
-Arbitrary C++ sources are not edited two-way by Path-finder in the initial scope.
+- Source maps connect runtime nodes and properties to their origin and source location, including generated nodes and the reach of a shared style.
+- A concrete syntax tree or structured patches keep comments and untouched ranges; regenerating a whole file is never the only way to edit.
+- Edits come from the hierarchy, Inspector, theme, shader parameters and an animation timeline, with undo/redo, diagnostics, [semantic diff](../architecture/inspection.md) and capture.
+- A patch names the revision it applies to, and its candidate is prepared, then accepted or rejected, under the [reload protocol](live-reload.md#development-connection), which returns the result to a running host.
+- Agents use the same editing and verification contract and judge results by structure, semantics, command eligibility and snapshots, not by pixels alone.
+
+Arbitrary C++ sources are not edited two-way by Path-finder in the initial scope. Done when one property in a file is changed from the GUI or an agent and reloads with its comments kept, a conflicting stale patch is rejected, and diagnostics and source maps point to real file locations.
 
 ## Web and other frontends
 
-The language does not depend on C++ pointers or type representations. The [Web host](web-host.md) runs the same sources and IR in a WASM runtime with a WebGPU backend, without conversion to HTML/CSS; a TypeScript facade binds names as the C++ runtime does, and browser IME, clipboard and accessibility join through host adapters.
+The language does not depend on C++ pointers or type representations. The [Web host](web-host.md) runs the same sources and IR in a WASM core with a WebGPU backend and a TypeScript host facade, without conversion to HTML/CSS; the facade binds names as the C++ runtime does, and resources, IME, clipboard, accessibility, DPI and time join through host adapters. Slang target differences are capabilities and diagnostics. Done when semantics, logical geometry and commands agree between native and Web hosts on their shared subset; pixel identity across GPUs is not promised.
 
 ## Verification
 
-Start from the existing [Settings](../integrations/settings-app.md) and [first app](../guides/first-app.md), built both in C++ and in `.kumihimo`, then extend to the [Hierarchy / Inspector](../guides/inspector-hierarchy.md) and a Slang-painted HUD.
+Start from the existing [Settings](../integrations/settings-app.md) and [first app](../guides/first-app.md), built both in C++ and in `.kumihimo`, then extend to the [Hierarchy / Inspector](../guides/inspector-hierarchy.md) and a Slang-painted HUD. Owner tests combine with the application's operation scenarios.
 
-- Language: valid input, unknown properties, type mismatches, repeated IDs or keys, import cycles, references outside a root, oversized input, diagnostic locations and formatter idempotence.
-- Parity: with the same input, time and state, the C++ and `.kumihimo` versions produce equal semantic, geometry, style, paint and command-order observations; a rejected value runs no side effects and an accepted one runs them once.
-- Performance: load and edit-to-acceptance time join the existing benchmarks with p50/p95 and recorded conditions; steady frames do no source parsing or unnecessary file I/O. No fixed millisecond target or parity with C++ is promised before measurement.
+| Area | Checks |
+| --- | --- |
+| Grammar and formatter | Valid and invalid input, ambiguous syntax, formatter idempotence, reparse equivalence |
+| Schema and types | Unknown names, type errors, required values, binding direction, ranges, defaults |
+| Imports and resources | Cycles, paths outside the root, missing files, capabilities, earlier revisions, lifetime |
+| Components | Repeated keys, ID collisions, slot scope, reordering, disposal and recreation |
+| C++ parity | Equal geometry, style, semantics, commands and supported paint for the same input, time and settings |
+| Reload | Acceptance, rejection and retry; state, focus and scroll migration; shader retirement |
+| Replay | Command arguments, clock, revisions, deterministic observations, acceptance and rejection |
+| Tooling | UTF-8 and UTF-16 positions, rename, stale diagnostics, kept comments, conflicting patches |
+| Safety | Limits on size, depth, imports, expansion and evaluation; fuzz and negative tests |
+| Performance | Load, edit-to-acceptance and steady-frame p50/p95, allocations, reevaluation counts |
 
-Owner checks join the [testing guide](../guides/testing.md) as the contracts are implemented; reload, Web and shader checks are owned by [live reload](live-reload.md#verification) and the [Web host](web-host.md#verification).
+A rejected value runs no side effects and an accepted one runs them once. Load and edit-to-acceptance time join the existing benchmarks with recorded conditions, and steady frames do no source parsing or unnecessary file I/O. Performance targets are set after current baselines are measured, and no speed-up or parity with C++ is promised before measurement. The [support matrix](../reference/support-matrix.md) records how far GPU and physical input checks reach. Owner checks join the [testing guide](../guides/testing.md) as the contracts are implemented; reload, Web and shader checks are owned by [live reload](live-reload.md#verification) and the [Web host](web-host.md#verification).
 
 ## Promotion criteria
 
-Promote the language in the slice a reference operation needs. The first app's and the Settings starter's views, with the grammar, diagnostics and formatter, are implemented. Component imports, records and keys in repetition, named slots, command props and an explicit reload of a mounted view are implemented too. The Settings starter's host reloads its view when a file of it is saved. The [backlog](../roadmap/backlog.md#unscheduled--authoring-and-tooling) keeps what follows. Each slice defines its grammar subset, IR, diagnostics and owner tests before it moves to an architecture page.
+Promote the language in the slice a reference operation needs, by the [priorities](#priorities) above. The first app's and the Settings starter's views, with the grammar, diagnostics, formatter, component imports, records and keys in repetition, named slots, command props and an explicit reload of a mounted view, are implemented, and the Settings starter's host reloads its view when a file of it is saved. The [backlog](../roadmap/backlog.md#kumihimo-language-candidates) keeps what follows. Each slice defines its grammar subset, IR, diagnostics and owner tests before it moves to an architecture page.
 
 ## Open questions and non-goals
 
-Open: the exact grammar, prop types, slot scope and ID qualification, style composition, shader binding syntax, the IR distribution format and the shape of generated C++ bindings. Small reference applications and measurements decide them.
+Open: how the widget schema is expressed (static descriptions, generation, registration or a combination), type names and numeric conversions, when the typed view interface becomes required, ID qualification, style precedence, the exact shader import syntax, the ahead-of-time format, the shape and ABI of generated bindings, Web capabilities and how component-local state changes are expressed. The smallest slice of each consumer and its tests decide them.
 
-Not goals: a general-purpose scripting language, HTML/CSS compatibility, a Web-only runtime, every platform at once, hot-patching C++ binaries, pixel identity on every GPU and unmeasured performance guarantees.
+Not goals: a JavaScript VM or general-purpose scripting language, file I/O of its own, implicit time or randomness, HTML/CSS compatibility, a package manager of its own, an execution model that bypasses the runtime, a Web-only runtime, every platform at once, hot-patching C++ binaries, pixel identity on every GPU and unmeasured performance guarantees.
