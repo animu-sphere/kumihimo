@@ -15,3 +15,5 @@ VERSION text eol=lf
 tests/fixtures/fonts/*.txt -text
 # Vendored libraries stay byte-identical to upstream.
 third_party/stb/stb_truetype.h -text
+# Upstream font files and their license texts stay byte-identical.
+third_party/fonts/**/*.txt -text

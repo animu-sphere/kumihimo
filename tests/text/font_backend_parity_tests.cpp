@@ -7,6 +7,9 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#ifdef KUMIHIMO_HAS_DEFAULT_FONTS
+#include <kumihimo/default_fonts/default_fonts.hpp>
+#endif
 
 // What the builtin backend keeps from the HarfBuzz/FreeType one on the same fixture faces:
 // glyphs, clusters, kerning, fallback, wrapping and line metrics for text without
@@ -74,9 +77,9 @@ void shaping(FontShaper& advanced, BuiltinFontShaper& builtin) {
               near(mark_a.value->metrics.size.width, mark_b.value->metrics.size.width),
           "Combining mark difference changed");
 }
-void rasters(FontShaper& advanced, BuiltinFontShaper& builtin) {
-    TextStyle style;
-    const auto run = advanced.shape("Hello AVATAR gjq 16.67 \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e", style);
+void rasters(FontShaper& advanced, BuiltinFontShaper& builtin, const TextStyle& style = {},
+             const char* text = "Hello AVATAR gjq 16.67 \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e") {
+    const auto run = advanced.shape(text, style);
     double worst = 0;
     for (const std::uint32_t size : {12u * 64, 14u * 64, 16u * 64 + 32, 24u * 64, 48u * 64})
         for (const auto& glyph : run.value->glyphs) {
@@ -100,6 +103,54 @@ void rasters(FontShaper& advanced, BuiltinFontShaper& builtin) {
         }
     std::cout << "Largest relative coverage difference: " << worst << '\n';
 }
+#ifdef KUMIHIMO_HAS_DEFAULT_FONTS
+// The embedded default fonts on both backends. JetBrains Mono keeps every glyph
+// and position for text its code ligatures and contextual forms leave alone.
+// Inter keeps glyphs, clusters and line metrics, but stb_truetype misses some of
+// its pair kerning, so widths only stay within 1%. Neither backend's raster
+// leaves the tolerance above.
+void default_font_parity() {
+    FontShaper advanced;
+    BuiltinFontShaper builtin;
+    for (const auto& record : kumihimo::default_fonts::fonts()) {
+        const FontId font{static_cast<std::uint32_t>(record.font)};
+        check(advanced.set_face(font, {record.data.begin(), record.data.end()}).empty() &&
+                  builtin.set_face(font, {record.data.begin(), record.data.end()}).empty(),
+              std::string(record.id) + " rejected");
+    }
+    for (const auto& record : kumihimo::default_fonts::fonts()) {
+        const auto name = std::string(record.id);
+        const bool mono = record.family == "JetBrains Mono";
+        TextStyle style;
+        style.font = FontId{static_cast<std::uint32_t>(record.font)};
+        style.size = 14;
+        for (const char* text : {"Kumihimo UI / GPU 16.67 ms", "AVATAR To WAVE", "Settings and preferences",
+                                 "0123456789 frame 1024 x 768"}) {
+            const auto a = advanced.shape(text, style), b = builtin.shape(text, style);
+            check(a && b && a.diagnostics.empty() && b.diagnostics.empty(), name + " shaping failed: " + text);
+            const auto &m = a.value->metrics, &n = b.value->metrics;
+            check(near(m.size.height, n.size.height) && near(m.baseline, n.baseline) &&
+                      near(m.line_height, n.line_height) && m.lines == n.lines,
+                  name + " line metrics differ: " + text);
+            check(mono ? near(m.size.width, n.size.width)
+                       : std::abs(m.size.width - n.size.width) <= 0.01f * m.size.width,
+                  name + " width differs: " + text);
+            check(a.value->glyphs.size() == b.value->glyphs.size(), name + " glyph counts differ: " + text);
+            for (std::size_t i = 0; i < a.value->glyphs.size(); ++i) {
+                const auto &x = a.value->glyphs[i], &y = b.value->glyphs[i];
+                check(x.id == y.id && x.cluster == y.cluster && near(x.position.y, y.position.y) &&
+                          (!mono || near(x.position.x, y.position.x)),
+                      name + " glyph " + std::to_string(i) + " differs: " + text);
+            }
+        }
+        // Declared difference: HarfBuzz applies the contextual colon between digits.
+        const auto a = advanced.shape("16:67", style), b = builtin.shape("16:67", style);
+        check(a.value->glyphs[2].id != b.value->glyphs[2].id && a.value->glyphs[1].id == b.value->glyphs[1].id,
+              name + " contextual difference changed");
+        rasters(advanced, builtin, style, "Kumihimo AVATAR gjq 16.67 ms");
+    }
+}
+#endif
 } // namespace
 int main() {
     try {
@@ -109,6 +160,9 @@ int main() {
         register_faces(builtin);
         shaping(advanced, builtin);
         rasters(advanced, builtin);
+#ifdef KUMIHIMO_HAS_DEFAULT_FONTS
+        default_font_parity();
+#endif
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

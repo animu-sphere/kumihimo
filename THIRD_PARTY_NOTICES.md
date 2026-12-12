@@ -1,6 +1,6 @@
 # Third-party notices
 
-Kumihimo does not vendor or redistribute these dependencies, except stb_truetype, the fixture fonts listed last and the static HarfBuzz and FreeType libraries of the `-fonts` binary SDK archive. The optional Vulkan module consumes a locally installed SDK and system loader, and the optional fonts module consumes locally installed libraries. The `-fonts` archive carries the full license texts of the libraries it bundles under `share/kumihimo/licenses`; retain them, and the notices below, when distributing those binaries. Dependency constraints and acquisition are owned by [dependencies](docs/reference/dependencies.md).
+Kumihimo does not vendor or redistribute these dependencies, except stb_truetype, the default fonts and fixture fonts listed last and the static HarfBuzz and FreeType libraries of the `-fonts` binary SDK archive. The optional Vulkan module consumes a locally installed SDK and system loader, and the optional fonts module consumes locally installed libraries. The `-fonts` archive carries the full license texts of the libraries it bundles under `share/kumihimo/licenses`; retain them, and the notices below, when distributing those binaries. Dependency constraints and acquisition are owned by [dependencies](docs/reference/dependencies.md).
 
 - Vulkan SDK 1.4.350.0 C headers used by the optional backend carry Khronos Group copyright 2015-2026 and SPDX `Apache-2.0`. See [Vulkan-Headers license](https://github.com/KhronosGroup/Vulkan-Headers/blob/main/LICENSE.md) and the notices in the installed headers. Other header versions may offer different licensing choices; consult that version's files.
 - Vulkan loader: [Apache-2.0 license and notices](https://github.com/KhronosGroup/Vulkan-Loader/blob/main/LICENSE.txt). The host uses the installed system loader/driver; Kumihimo ships no loader or driver binary.
@@ -12,6 +12,13 @@ Kumihimo does not vendor or redistribute these dependencies, except stb_truetype
 - FreeType 2.13.3 (linked directly by the optional fonts module and by the installed HarfBuzz library): used under the [FreeType License](https://gitlab.freedesktop.org/freetype/freetype/-/blob/VER-2-13-3/docs/FTL.TXT), one of its `FTL OR GPL-2.0-or-later` choices. Documentation of distributed binaries must state: "Portions of this software are copyright © 2024 The FreeType Project (www.freetype.org). All rights reserved."
 
 The primitive shader and procedural 2x2 pixel fixture are Kumihimo source/test data. No external icon, texture, or image asset is introduced.
+
+## Default fonts
+
+These fonts are redistributed unmodified in [third_party/fonts](third_party/fonts/README.md) and compiled into `kumihimo::default_fonts`, which also carries each license text and installs it under `share/kumihimo/licenses/fonts`. Retain these notices and license texts when distributing a binary that contains them. Provenance and hashes are recorded in the [font manifest](third_party/fonts/manifest.json).
+
+- Inter 4.1, Regular and SemiBold (`Inter-Regular.ttf`, `Inter-SemiBold.ttf`): Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter). Licensed under the SIL Open Font License, Version 1.1; see `inter/OFL.txt`.
+- JetBrains Mono 2.304, Regular and Bold (`JetBrainsMono-Regular.ttf`, `JetBrainsMono-Bold.ttf`): Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono). Licensed under the SIL Open Font License, Version 1.1; see `jetbrains-mono/OFL.txt`.
 
 ## Fixture fonts
 

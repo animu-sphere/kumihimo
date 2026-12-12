@@ -69,6 +69,19 @@ if(TARGET kumihimo_fonts_builtin)
     kumihimo_install_component(kumihimo_fonts_builtin fonts_builtin FontsBuiltin
         "${PROJECT_SOURCE_DIR}/modules/fonts_builtin/include")
 endif()
+if(TARGET kumihimo_default_fonts)
+    # The fonts are compiled into the library; their manifest and license
+    # texts install beside it for the application to ship with them.
+    kumihimo_install_component(kumihimo_default_fonts default_fonts DefaultFonts
+        "${PROJECT_SOURCE_DIR}/modules/default_fonts/include")
+    install(FILES "${PROJECT_SOURCE_DIR}/third_party/fonts/manifest.json" DESTINATION "${KUMIHIMO_INSTALL_DATADIR}/fonts")
+    foreach(license IN LISTS KUMIHIMO_DEFAULT_FONT_LICENSES)
+        get_filename_component(family_dir "${license}" DIRECTORY)
+        get_filename_component(license_name "${license}" NAME)
+        install(FILES "${PROJECT_SOURCE_DIR}/third_party/fonts/${license}"
+            DESTINATION "${KUMIHIMO_INSTALL_DATADIR}/licenses/fonts/${family_dir}" RENAME "${license_name}")
+    endforeach()
+endif()
 if(TARGET kumihimo_fonts)
     if(KUMIHIMO_BUNDLE_FONT_DEPENDENCIES)
         kumihimo_install_font_bundle(kumihimo_fonts_component_file)
@@ -121,7 +134,7 @@ set(KUMIHIMO_PACKAGE_NAME "${kumihimo_package_name}" CACHE INTERNAL "")
 # find_package(kumihimo CONFIG): core always, optional components on request.
 # A component this build did not install is reported as such, not as unknown.
 include(CMakePackageConfigHelpers)
-set(KUMIHIMO_PACKAGE_OPTIONAL_COMPONENTS vulkan fonts fonts_builtin tools)
+set(KUMIHIMO_PACKAGE_OPTIONAL_COMPONENTS vulkan fonts fonts_builtin default_fonts tools)
 configure_package_config_file("${CMAKE_CURRENT_LIST_DIR}/package/kumihimoConfig.cmake.in"
     "${PROJECT_BINARY_DIR}/kumihimoConfig.cmake" INSTALL_DESTINATION "${KUMIHIMO_INSTALL_CMAKEDIR}")
 # 0.x releases promise no compatibility between versions.

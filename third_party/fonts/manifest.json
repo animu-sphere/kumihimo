@@ -1,0 +1,62 @@
+{
+  "format": "kumihimo-font-manifest",
+  "version": 1,
+  "fonts": [
+    {
+      "id": "inter_regular",
+      "family": "Inter",
+      "weight": 400,
+      "version": "4.1",
+      "file": "inter/Inter-Regular.ttf",
+      "bytes": 411640,
+      "sha256": "40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82",
+      "license": "OFL-1.1",
+      "license_file": "inter/OFL.txt",
+      "source": "https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip",
+      "source_sha256": "9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e",
+      "source_path": "extras/ttf/Inter-Regular.ttf"
+    },
+    {
+      "id": "inter_semibold",
+      "family": "Inter",
+      "weight": 600,
+      "version": "4.1",
+      "file": "inter/Inter-SemiBold.ttf",
+      "bytes": 419744,
+      "sha256": "78a843fade9d4612a5567302fb595b56976eb5fcebf4fea5a5912d638bafcde3",
+      "license": "OFL-1.1",
+      "license_file": "inter/OFL.txt",
+      "source": "https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip",
+      "source_sha256": "9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e",
+      "source_path": "extras/ttf/Inter-SemiBold.ttf"
+    },
+    {
+      "id": "jetbrains_mono_regular",
+      "family": "JetBrains Mono",
+      "weight": 400,
+      "version": "2.304",
+      "file": "jetbrains-mono/JetBrainsMono-Regular.ttf",
+      "bytes": 273900,
+      "sha256": "a0bf60ef0f83c5ed4d7a75d45838548b1f6873372dfac88f71804491898d138f",
+      "license": "OFL-1.1",
+      "license_file": "jetbrains-mono/OFL.txt",
+      "source": "https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip",
+      "source_sha256": "6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf",
+      "source_path": "fonts/ttf/JetBrainsMono-Regular.ttf"
+    },
+    {
+      "id": "jetbrains_mono_bold",
+      "family": "JetBrains Mono",
+      "weight": 700,
+      "version": "2.304",
+      "file": "jetbrains-mono/JetBrainsMono-Bold.ttf",
+      "bytes": 277828,
+      "sha256": "5590990c82e097397517f275f430af4546e1c45cff408bde4255dad142479dcb",
+      "license": "OFL-1.1",
+      "license_file": "jetbrains-mono/OFL.txt",
+      "source": "https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip",
+      "source_sha256": "6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf",
+      "source_path": "fonts/ttf/JetBrainsMono-Bold.ttf"
+    }
+  ]
+}
