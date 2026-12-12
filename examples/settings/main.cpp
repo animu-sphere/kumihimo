@@ -1,14 +1,11 @@
 #include <kumihimo/ui/authoring.hpp>
 #include <kumihimo/ui/runtime.hpp>
-#include <kumihimo/commands/execution.hpp>
 #include <kumihimo/input/scroll.hpp>
 #include <kumihimo/inspection/offscreen_runner.hpp>
 #include <kumihimo/render/cpu_renderer.hpp>
 #include <kumihimo/render/paint.hpp>
 #include <iostream>
 #include <algorithm>
-#include <charconv>
-#include <functional>
 #include <tuple>
 #include <limits>
 #include <stdexcept>
@@ -117,138 +114,6 @@ ui::Element Settings(ui::Value<bool> checked, ui::Value<std::string> summary, ui
         {.id = "settings",
          .style = {.padding = Edges{12, 12, 12, 12}, .gap = 12.f, .background = Color{0.94f, 0.94f, 0.96f, 1}},
          .source = form_source});
-}
-
-struct SettingsHost final : CommandHost {
-    ui::Session& view;
-    Signal<bool> enabled;
-    bool feature = false; // Application data belongs to the host.
-    unsigned executions = 0;
-    SettingsHost(ui::Session& session, Signal<bool> observation) : view(session), enabled(observation) {}
-    CommandOutcome execute(const CommandInvocationRecord& invocation) override {
-        require(invocation.command == "settings.toggle", "Unexpected command");
-        feature = !feature;
-        ++executions;
-        view.update([&] { enabled.write(feature); });
-        return {};
-    }
-};
-struct Snapshot {
-    ui::Presentation authored;
-    CommandSnapshot commands;
-    std::unique_ptr<UiTree> tree;
-    std::vector<ResolvedStyle> styles;
-    LayoutResult layout;
-    InspectionSnapshot inspection;
-    UiDrawList paint;
-    SemanticInput semantic() const { return {tree.get(), styles, &layout}; }
-    HitTestInput hit() const { return {tree.get(), styles, &layout}; }
-};
-Result<Snapshot> prepare_candidate(ui::Session& view, const ui::Element& form, CommandSnapshot commands,
-                                   TextShaper& text, Size logical_viewport = viewport,
-                                   const std::map<std::string, Point>& requested_offsets = {},
-                                   const SettingsAppearance* appearance = nullptr) {
-    auto lowered = view.lower(form, actions);
-    if (!lowered) return {std::nullopt, std::move(lowered.diagnostics)};
-    auto authored = std::move(*lowered.value);
-    auto fail = [&](std::vector<Diagnostic> errors) -> Result<Snapshot> {
-        // Layout/paint address preorder nodes; the source adapter addresses
-        // document pointers. Translate that host boundary before locating.
-        for (auto& error : errors)
-            if (error.path.starts_with("/nodes/")) {
-                const auto end = error.path.find('/', 7);
-                const auto count = (end == std::string::npos ? error.path.size() : end) - 7;
-                std::size_t index = 0;
-                const auto parsed = std::from_chars(error.path.data() + 7, error.path.data() + 7 + count, index);
-                if (parsed.ec == std::errc{} && parsed.ptr == error.path.data() + 7 + count &&
-                    index < authored.sources.nodes.size())
-                    error.path = authored.sources.nodes[index].pointer +
-                                 (end == std::string::npos ? "" : error.path.substr(end));
-            }
-        const auto mapping = locate_diagnostics(authored.document, authored.sources, errors);
-        if (!mapping.empty()) return {std::nullopt, mapping};
-        return {std::nullopt, std::move(errors)};
-    };
-    auto eligible = commands.apply_eligibility(authored.document, actions);
-    if (!eligible) return fail(std::move(eligible.diagnostics));
-    auto built = UiTree::create(*eligible.value, actions);
-    if (!built) return fail(std::move(built.diagnostics));
-    auto tree = std::move(*built.value);
-    const StyleSheet sheet;
-    auto styles = resolve_styles({tree.get(),
-                                  appearance ? &appearance->sheet : &sheet,
-                                  {},
-                                  authored.styles,
-                                  appearance ? &appearance->theme : nullptr});
-    if (!styles) {
-        auto rejected = fail(std::move(styles.diagnostics));
-        // Host-authored theme/sheet paths have no document-node address.
-        for (auto& error : rejected.diagnostics)
-            if (!error.source && (error.path.starts_with("/theme/") || error.path.starts_with("/sheet/")))
-                error.source = DiagnosticSource{form_source, DiagnosticOrigin::argument};
-        return rejected;
-    }
-    std::vector<Point> offsets(tree->size());
-    for (const auto& [id, offset] : requested_offsets)
-        if (const auto owner = tree->find(id)) offsets[owner->index] = offset;
-    auto layout = compute_layout({tree.get(), *styles.value, logical_viewport, &text, offsets});
-    if (!layout) return fail(std::move(layout.diagnostics));
-    auto inspection = capture_inspection({tree.get(), *styles.value, &*layout.value, &authored.sources});
-    if (!inspection) return fail(std::move(inspection.diagnostics));
-    auto paint = build_paint_list({tree.get(), *styles.value, &*layout.value, &text});
-    if (!paint) return fail(std::move(paint.diagnostics));
-    return {Snapshot{std::move(authored), std::move(commands), std::move(tree), std::move(*styles.value),
-                     std::move(*layout.value), std::move(*inspection.value), std::move(*paint.value)},
-            {}};
-}
-Snapshot prepare(ui::Session& view, const ui::Element& form, CommandSnapshot commands, TextShaper& text) {
-    return take(prepare_candidate(view, form, std::move(commands), text));
-}
-
-std::string summary(const Snapshot& snapshot) {
-    const auto node = *snapshot.tree->find("summary");
-    return std::get<std::string>(snapshot.tree->get(node)->properties.at("text"));
-}
-void verify(const Snapshot& snapshot, bool enabled) {
-    const auto expected = enabled ? "Feature enabled" : "Feature disabled";
-    require(summary(snapshot) == expected, "State and derived presentation disagree");
-    bool found = false;
-    for (const auto& semantic : snapshot.inspection.semantics.nodes)
-        if (semantic.id == "summary") {
-            found = true;
-            require(semantic.name == expected, "Semantic summary differs");
-        }
-    require(found, "Derived summary missing from inspection");
-    const auto control = *snapshot.tree->find("toggle");
-    const auto& children = snapshot.tree->get(control)->children;
-    const auto marker = enabled ? "[x]" : "[ ]";
-    require(std::get<std::string>(children[0].properties.at("text")) == marker &&
-                std::get<std::string>(children[1].properties.at("text")) == "Enable feature",
-            "Controlled checked value or label differs from host state");
-    found = false;
-    for (const auto& semantic : snapshot.inspection.semantics.nodes)
-        if (semantic.id == "toggle") {
-            found = true;
-            require(semantic.role == SemanticRole::checkbox && semantic.name == "Enable feature" &&
-                        semantic.selected == enabled && semantic.enabled && semantic.focusable &&
-                        semantic.actions.size() == 1,
-                    "Checkbox composition must expose its label, checked state and ordinary activation eligibility");
-        }
-    require(found, "Checkbox missing from inspection");
-    const auto& marker_source = snapshot.inspection.elements[control.index + 1].source;
-    require(marker_source && marker_source->property_arguments.at("text") == form_source,
-            "Checked marker lost its source origin");
-    const auto index = snapshot.tree->find("summary")->index;
-    require(snapshot.inspection.elements[index].source &&
-                snapshot.inspection.elements[index].source->property_arguments.at("text") == form_source,
-            "Source expression missing from inspection");
-}
-std::vector<ReplayBox> geometry(const Snapshot& snapshot) {
-    std::vector<ReplayBox> result;
-    for (const auto& box : snapshot.layout.boxes)
-        result.push_back(
-            {box.node.index, box.parent, box.border_box, box.border, box.padding, box.visible, box.clip, box.scroll});
-    return result;
 }
 
 // Fixed placeholder metrics and synthetic glyph coverage; no installed fonts.
@@ -391,6 +256,130 @@ private:
     std::vector<Names> names_;
     std::vector<CapturedImage> images_;
 };
+
+// The feature Checkbox through the runtime facade: keyboard, gamepad, semantic and pointer requests share its
+// command, and the checked marker, semantics and derived summary present the accepted state together. A stage
+// that rejects the toggled presentation, a disabled command and an authored disabled Checkbox change nothing.
+void run_checkbox() {
+    RejectingShaper text(true, "(none)");
+    ui::Runtime app({.viewport = viewport, .text = &text});
+    std::vector<CommandSource> toggled; // Sources of accepted toggles, in order.
+    const auto enabled = app.state("enabled", false);
+    const auto disabled = app.state("disabled", false);
+    const auto allowed = app.state("allowed", true);
+    const auto caption = app.computed("summary", [enabled] {
+        return enabled.read() ? std::string("Feature enabled") : std::string("Feature disabled");
+    });
+    require(
+        bool(app.command(ui::Command("settings.toggle", "Toggle feature").enabled(allowed).run([&](ui::Change& change) {
+            change.set(enabled, !enabled.read());
+            change.on_accept([&toggled, source = change.source()] { toggled.push_back(source); });
+        }))),
+        "Toggle command rejected");
+    take(app.mount(Settings(enabled, caption, disabled)));
+    require(app.record(Presented::environment()).empty(), "Recording did not start");
+    Presented presented(app);
+    // The marker, label, semantics and summary present the accepted state, each traced to the form's expression.
+    const auto check = [&] {
+        const bool on = enabled.read();
+        const auto expected = on ? "Feature enabled" : "Feature disabled";
+        const auto& control = element(app, "toggle");
+        require(take(app.semantic("summary")).name == expected &&
+                    presented_text(app, take(resolve_target(app.inspection(), AuthorIdTarget{"summary"})).index) ==
+                        expected,
+                "State and derived presentation disagree");
+        require(control.children.size() == 2 && presented_text(app, control.children[0]) == (on ? "[x]" : "[ ]") &&
+                    presented_text(app, control.children[1]) == "Enable feature",
+                "Controlled checked value or label differs from host state");
+        const auto& marker = app.inspection().elements[control.children[0]].source;
+        const auto& summary = element(app, "summary").source;
+        require(marker && marker->property_arguments.at("text") == form_source && summary &&
+                    summary->property_arguments.at("text") == form_source,
+                "Checked marker or summary lost its source expression");
+        return presented.remember();
+    };
+    const auto active = [&] {
+        const auto node = take(app.semantic("toggle"));
+        return node.role == SemanticRole::checkbox && node.name == "Enable feature" &&
+               node.selected == enabled.read() && node.enabled && node.focusable && node.actions.size() == 1;
+    };
+    check();
+    require(active(), "Checkbox must expose its label, checked state and ordinary activation eligibility");
+    std::chrono::microseconds time{};
+    const auto send = [&](decltype(InputEvent::data) data, CommandSource source = CommandSource::keyboard) {
+        const InputEvent event{++time, std::move(data)};
+        require(validate(event).empty(), "Invalid normalized input");
+        auto update = take(app.dispatch(event, source));
+        check();
+        return update;
+    };
+    (void)send(FocusNext{});
+    require(app.focused() == "toggle", "Checkbox focus order differs");
+    require(ran(send(Activate{}), "settings.toggle", CommandSource::keyboard) && enabled.read() &&
+                app.focused() == "toggle" && active(),
+            "Keyboard activation must toggle and keep focus by author ID");
+    require(ran(send(Activate{}, CommandSource::gamepad), "settings.toggle", CommandSource::gamepad) && !enabled.read(),
+            "Gamepad activation did not toggle");
+    require(ran(app.activate("toggle", CommandSource::agent), "settings.toggle", CommandSource::agent) &&
+                enabled.read(),
+            "Semantic activation did not toggle");
+    check();
+    // A press toggles nothing until its release.
+    const auto point = inside(app, "toggle");
+    require(send(PointerDown{{1}, point}, CommandSource::pointer).executions.empty() && enabled.read(),
+            "Pointer press must not activate a controlled Checkbox");
+    require(ran(send(PointerUp{{1}, point}, CommandSource::pointer), "settings.toggle", CommandSource::pointer) &&
+                !enabled.read(),
+            "Pointer release must request exactly one activation");
+    require(toggled == std::vector{CommandSource::keyboard, CommandSource::gamepad, CommandSource::agent,
+                                   CommandSource::pointer},
+            "Command order or sources differ");
+    // A stage that rejects the toggled summary keeps the state, the presentation and focus; nothing deferred runs.
+    const auto stable = [&] {
+        return std::tuple{enabled.read(), toggled, app.inspection(), app.frame(), app.focused()};
+    };
+    for (bool measure : {true, false}) {
+        const auto before = stable();
+        text.layout = measure;
+        text.rejected = "Feature enabled";
+        const auto rejected = app.activate("toggle", CommandSource::agent);
+        text.rejected = "(none)";
+        require(located(rejected) && stable() == before,
+                "Rejected toggle changed the state or presentation or lost its source");
+    }
+    // A disabled command and an authored disabled Checkbox refuse focus and every request.
+    const auto before_disabled = toggled;
+    for (bool authored : {false, true}) {
+        take(app.update([&](ui::Change& change) {
+            change.set(disabled, authored);
+            change.set(allowed, authored);
+        }));
+        check();
+        const auto node = take(app.semantic("toggle"));
+        require(!node.enabled && !node.focusable && node.actions.empty() && app.focused() != "toggle" &&
+                    !app.activate("toggle", CommandSource::agent) && (authored || !app.invoke("settings.toggle")),
+                "Disabled Checkbox semantics or requests differ");
+        for (int i = 0; i < 3; ++i)
+            require(send(FocusNext{}).executions.empty() && app.focused() != "toggle",
+                    "Disabled Checkbox acquired focus");
+        require(send(Activate{}).executions.empty() && !app.press_target(point) &&
+                    send(PointerDown{{2}, point}, CommandSource::pointer).executions.empty() &&
+                    send(PointerUp{{2}, point}, CommandSource::pointer).executions.empty(),
+                "Disabled Checkbox received logical or pointer activation");
+    }
+    take(app.update([&](ui::Change& change) {
+        change.set(disabled, false);
+        change.set(allowed, true);
+    }));
+    check();
+    require(toggled == before_disabled && !enabled.read() && active(), "Disabled requests changed host state");
+    const auto frames =
+        presented.verify(text, {"settings.toggle", "settings.toggle", "settings.toggle", "settings.toggle"});
+    std::cout << "Settings Checkbox: " << toggled.size()
+              << " runtime toggles from keyboard/gamepad/semantic/pointer, coherent checked value/summary, staged and "
+                 "disabled rejection; replay reaches "
+              << presented.size() << " accepted frames in " << frames << " deterministic CPU/replay frames\n";
+}
 
 // A TextInput through the runtime facade: key and text input edit the focused field through its command with
 // Change::edited(), and its value, selection and derived summary present together. A stage that rejects an edit,
@@ -1568,184 +1557,7 @@ int main() {
         run_sections();
         run_apply();
         run_username();
-        ui::Session view;
-        const auto enabled = view.state("enabled", false);
-        const auto disabled = view.state("disabled", false);
-        const auto caption = view.computed("summary", [enabled] {
-            return enabled.read() ? std::string("Feature enabled") : std::string("Feature disabled");
-        });
-        const auto form = Settings(enabled, caption, disabled);
-        SettingsHost host(view, enabled);
-        const auto registry = take(
-            CommandRegistry::create({{"settings.toggle", "Toggle feature"}}, {{"settings.toggle", "settings.toggle"}}));
-        std::uint64_t generation = 0, sequence = 0;
-        auto commands = [&](bool allowed = true) {
-            return take(CommandSnapshot::publish(registry, ++generation, CommandMode::production,
-                                                 {{"settings.toggle", {allowed}}}));
-        };
-        PlaceholderTextShaper text;
-        auto accepted = prepare(view, form, commands(), text);
-        verify(accepted, false);
-        view.publish();
-        ReplayRecording recording;
-        recording.context = actions;
-        recording.viewport = viewport;
-        recording.document = accepted.tree->document();
-        recording.styles = accepted.styles;
-        recording.environment.scale = 1.25f;
-        recording.environment.locale = "en";
-        std::vector<UiDrawList> expected_paint{accepted.paint};
-        std::vector<std::vector<ReplayBox>> expected_geometry{geometry(accepted)};
-
-        CommandExecutor executor;
-        FocusDispatcher focus;
-        std::optional<CommandInvocation> retained;
-        auto operate = [&](const ActionRequest& action, CommandSource source) {
-            const auto current_ui = accepted.semantic();
-            auto invocation = take(accepted.commands.resolve_action(current_ui, action, accepted.commands.generation(),
-                                                                    {}, source, ++sequence));
-            require(take(executor.execute(accepted.commands, invocation, host, &current_ui)).outcome.status ==
-                        CommandOutcomeStatus::success,
-                    "Host command failed");
-            // Keep a fresh unexecuted request to check stale ownership after replacement.
-            retained = take(accepted.commands.resolve_action(current_ui, action, accepted.commands.generation(), {},
-                                                             source, ++sequence));
-            auto candidate = prepare(view, form, commands(), text);
-            verify(candidate, host.feature);
-            view.publish();
-            accepted = std::move(candidate);
-            recording.steps.push_back(ReplayReload{accepted.tree->document(), accepted.styles});
-            expected_paint.push_back(accepted.paint);
-            expected_geometry.push_back(geometry(accepted));
-        };
-        auto logical = [&](InputEvent event, CommandSource source) {
-            auto dispatch = take(focus.dispatch(accepted.hit(), event));
-            recording.steps.push_back(event);
-            for (const auto& action : dispatch.actions) operate(action, source);
-        };
-        logical({1us, FocusNext{}}, CommandSource::keyboard);
-        logical({2us, Activate{}}, CommandSource::keyboard);
-        require(host.feature, "Keyboard command did not change host state");
-        require(take(focus.refresh(accepted.hit())).focused == accepted.tree->find("toggle"),
-                "Checkbox author identity must restore keyboard/gamepad focus");
-        logical({3us, Activate{}}, CommandSource::gamepad);
-        require(!host.feature, "Gamepad logical activation did not change host state");
-
-        const auto target = *accepted.tree->find("toggle");
-        recording.steps.push_back(ReplaySemanticAction{AuthorIdTarget{"toggle"}});
-        operate(take(request_semantic_action(accepted.semantic(), target, "activate")), CommandSource::agent);
-        require(host.feature, "Semantic command did not change host state");
-
-        const auto button = *accepted.tree->find("toggle");
-        const auto box = accepted.inspection.elements[button.index].geometry->border_box;
-        const Point point{box.origin.x + 2, box.origin.y + 2};
-        PointerDispatcher pointer;
-        const InputEvent down{4us, PointerDown{{1}, point}};
-        const InputEvent up{5us, PointerUp{{1}, point}};
-        const auto press = take(pointer.dispatch(accepted.hit(), down));
-        recording.steps.push_back(down);
-        require(press.actions.empty() && host.feature && host.executions == 3,
-                "Pointer press must not activate a controlled Checkbox");
-        const auto click = take(pointer.dispatch(accepted.hit(), up));
-        recording.steps.push_back(up);
-        require(click.actions.size() == 1, "Pointer must request exactly one activation");
-        operate(click.actions[0], CommandSource::pointer);
-        require(!host.feature && host.executions == 4, "Command order or host state differs");
-
-        // Rejection leaves the accepted document, generation and image inputs owned.
-        const auto accepted_document = accepted.tree->document();
-        const auto accepted_generation = accepted.inspection.generation;
-        const auto invalid = view.lower(ui::Text("bad", {.style = {.text = {.size = 0.f}}, .source = form_source}));
-        require(!invalid && invalid.diagnostics[0].source && invalid.diagnostics[0].source->location == form_source &&
-                    accepted.tree->document() == accepted_document &&
-                    accepted.inspection.generation == accepted_generation,
-                "Invalid candidate replaced accepted presentation");
-        auto reject_disabled = [&](const Snapshot& snapshot) {
-            const auto owner = *snapshot.tree->find("toggle");
-            const auto ui = snapshot.semantic();
-            const auto semantics = take(build_semantic_tree(ui));
-            for (const auto& node : semantics.nodes)
-                if (node.id == "toggle")
-                    require(!node.enabled && !node.focusable && node.actions.empty(),
-                            "Disabled Checkbox eligibility differs");
-            require(!request_semantic_action(ui, owner, "activate"), "Disabled semantic activation accepted");
-            require(!snapshot.commands.resolve_action(ui, {"activate", "settings.toggle", owner},
-                                                      snapshot.commands.generation(), {}, CommandSource::agent,
-                                                      ++sequence),
-                    "Disabled direct command request accepted");
-            FocusDispatcher denied_focus;
-            require(!take(denied_focus.dispatch(snapshot.hit(), {6us, FocusNext{}})).focused &&
-                        take(denied_focus.dispatch(snapshot.hit(), {7us, Activate{}})).actions.empty(),
-                    "Disabled Checkbox received logical focus/activation");
-            PointerDispatcher denied_pointer;
-            require(take(denied_pointer.dispatch(snapshot.hit(), {8us, PointerDown{{2}, point}})).actions.empty() &&
-                        take(denied_pointer.dispatch(snapshot.hit(), {9us, PointerUp{{2}, point}})).actions.empty(),
-                    "Disabled Checkbox received pointer activation");
-            require(!host.feature && host.executions == 4, "Disabled request changed host state");
-        };
-        const auto command_disabled = prepare(view, form, commands(false), text);
-        reject_disabled(command_disabled);
-        view.update([&] { disabled.write(true); });
-        const auto authored_disabled = prepare(view, form, commands(), text);
-        reject_disabled(authored_disabled);
-        view.update([&] { disabled.write(false); });
-        require(!accepted.commands.resolve_action(accepted.semantic(), {"activate", "settings.toggle", target},
-                                                  accepted.commands.generation(), {}, CommandSource::agent, ++sequence),
-                "Stale owner accepted");
-        const auto current_ui = accepted.semantic();
-        require(retained.has_value(), "Missing pending invocation fixture");
-        const auto stale = executor.execute(accepted.commands, *retained, host, &current_ui);
-        require(!stale && stale.diagnostics.front().code != "consumed_sequence" && !host.feature &&
-                    host.executions == 4,
-                "Stale retained invocation entered the host");
-
-        recording.steps.push_back(ReplayTick{10us});
-        FixtureGlyphs raster;
-        GlyphCache cache(raster);
-        CpuFrameCapture frames(&cache);
-        const auto first = take(run_offscreen({&recording, &text, frames.backend(), &frames}));
-        const auto repeated = take(run_offscreen({&recording, &text, frames.backend(), &frames}));
-        require(first == repeated && first.output.actions.size() == host.executions,
-                "Repeated replay/capture or command action order differs");
-        require(first.output.generations.size() == expected_paint.size() + 1,
-                "Replay must contain initial, command reloads and final tick generations");
-        for (std::size_t i = 0; i < expected_paint.size(); ++i) {
-            require(first.output.generations[i].paint == expected_paint[i],
-                    "Replay paint differs from accepted full-tree paint");
-            require(first.output.generations[i].boxes == expected_geometry[i],
-                    "Replay geometry differs from accepted full-tree layout");
-        }
-        for (const auto& observation : first.output.semantics) {
-            bool found = false;
-            bool found_check = false;
-            const bool enabled_generation = observation.generation == 1 || observation.generation == 3;
-            for (const auto& node : observation.nodes)
-                if (node.id == "toggle") {
-                    found_check = true;
-                    require(node.role == SemanticRole::checkbox && node.name == "Enable feature" &&
-                                node.selected == enabled_generation,
-                            "Replay checked observation differs from accepted host state");
-                }
-            for (const auto& node : observation.nodes)
-                if (node.id == "summary") {
-                    found = true;
-                    const auto expected = enabled_generation ? "Feature enabled" : "Feature disabled";
-                    require(node.name == expected, "Replay semantic summary differs from accepted host state");
-                }
-            require(found && found_check, "Replay omitted summary or checked semantics");
-        }
-        const std::vector<std::size_t> action_steps{1, 3, 5, 8};
-        for (std::size_t i = 0; i < first.output.actions.size(); ++i)
-            require(first.output.actions[i].action == "settings.toggle" && first.output.actions[i].id == "toggle" &&
-                        first.output.actions[i].step == action_steps[i],
-                    "Replay action target/order differs");
-        require(first.frames.front().image != first.frames[1].image &&
-                    first.frames.front().image == first.frames[2].image &&
-                    first.frames.front().image == first.frames[4].image,
-                "CPU pixels do not follow host setting updates");
-        std::cout
-            << "Settings Checkbox: 4 host commands, coherent checked value/summary, focus, disabled/stale rejection; "
-            << first.frames.size() << " deterministic CPU/replay frames (placeholder text, synthetic glyphs)\n";
+        run_checkbox();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
