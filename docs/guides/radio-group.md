@@ -25,6 +25,15 @@ The group projects the `radio_group` role, named by its title, without an action
 
 In UI JSON v1, Box-only `collection_role` adds `radio_group` and `radio`. Radios are direct children of a `radio_group`, require an activate action and may carry `selected`; at most one is checked per group. The group cannot have an activate action. Both roles are serialized like every [semantic role](../architecture/semantics.md#implemented-prototype-projection). Older readers reject the additions; existing documents keep their encoding.
 
+## Bind to state
+
+On the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade), `RadioGroup(label, bind(state), options, props)` takes a `Signal<std::string>` made by `Runtime::state` in place of the key and option actions. The empty string checks no option. Each option requests the generated command `state.<name>.<key>`, which checks it, so a press, `Activate`, an arrow move and a semantic activation check through one path, and a [state rule](../architecture/ui-model.md#implemented-c-runtime-facade) can refuse a key. Leave option actions empty (`binding_action`) and use keys that are a lower-case letter followed by lower-case letters, digits or underscores (`binding_key`); a key no option has still fails with `radio_group_selection`.
+
+```cpp
+const auto quality = runtime.state("quality", std::string("high"));
+auto choice = ui::RadioGroup("Quality", ui::bind(quality), {{"low", "Low"}, {"high", "High"}}).id("quality");
+```
+
 ## Wire input
 
 - Keep the ordinary `PointerDispatcher` and `FocusDispatcher`. As for other controls, the host focuses the pressed option; release requests its action.

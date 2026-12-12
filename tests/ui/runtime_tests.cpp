@@ -1840,6 +1840,57 @@ void decimal_and_tab_bindings() {
     check(has(off.mount(Slider("Level", bind(between), {0, 1, .1}).id("level")).diagnostics, "slider_value", "/root"),
           "A decimal state off the stops must be rejected");
 }
+// A RadioGroup bound to state checks its options through generated commands, from every route; the empty key
+// checks none.
+void radio_binding() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 240}, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto quality = app.state("quality", std::string());
+    take(app.mount(
+        RadioGroup("Quality", bind(quality), {{"low", "Low"}, {"high", "High"}, {"ultra", "Ultra"}}).id("quality")));
+    const auto checked = [&](std::string_view key) {
+        return take(app.semantic("quality-option-" + std::string(key))).selected == true;
+    };
+    check(!checked("low") && !checked("high") && !checked("ultra"), "The empty key must check no option");
+    auto update = take(app.activate("quality-option-high"));
+    check(update.executions.size() == 1 && update.executions[0].invocation.command == "state.quality.high" &&
+              quality.read() == "high" && checked("high") && !checked("low"),
+          "Activating a bound option must check it");
+    const auto low = center(app, "quality-option-low");
+    (void)take(app.dispatch({at(), PointerDown{{1}, low}}, CommandSource::pointer));
+    (void)take(app.dispatch({at(), PointerUp{{1}, low}}, CommandSource::pointer));
+    check(quality.read() == "low" && app.focused() == "quality-option-low", "A click on a bound option must check it");
+    update = take(app.dispatch({at(), Navigate{Direction::down, false}}, CommandSource::gamepad));
+    check(update.executions.size() == 1 && quality.read() == "high" && app.focused() == "quality-option-high",
+          "An arrow move must check the newly focused option");
+    (void)take(app.update([&](Change& change) { change.set(quality, std::string()); }));
+    check(!checked("high") && app.focused() == "quality-option-high", "Clearing the state must uncheck every option");
+    // A state rule that refuses a key keeps the accepted choice, whatever the route.
+    check(app.validate(quality,
+                       [](std::string& key, Change& change) {
+                           if (key == "ultra") change.fail("app_quality", "Ultra is unavailable.");
+                       })
+              .empty(),
+          "The quality rule was refused");
+    const auto refused = take(app.activate("quality-option-ultra"));
+    check(refused.executions.size() == 1 && refused.executions[0].outcome.status == CommandOutcomeStatus::error &&
+              quality.read().empty() && !checked("ultra"),
+          "A refused key must keep the accepted choice");
+
+    // Misused bindings are rejected where the control is lowered.
+    Runtime misuse({.viewport = viewport, .text = &text});
+    const auto own = misuse.state("own", std::string());
+    check(has(misuse.mount(RadioGroup("Bad", bind(own), {{"a", "A", "app.a"}}).id("bad")).diagnostics, "binding_action",
+              "/root"),
+          "A bound option with its own action must be rejected");
+    Runtime missing({.viewport = viewport, .text = &text});
+    const auto absent = missing.state("absent", std::string("z"));
+    check(has(missing.mount(RadioGroup("Bad", bind(absent), {{"a", "A"}}).id("bad")).diagnostics,
+              "radio_group_selection", "/root"),
+          "A key no option has must be rejected");
+}
 // A ComboBox list routes input before ordinary dispatch: opening and closing request the trigger's command.
 void combobox_popups() {
     PlaceholderTextShaper text;
@@ -3679,6 +3730,7 @@ int main() {
         command_handles();
         state_rules();
         decimal_and_tab_bindings();
+        radio_binding();
         combobox_popups();
         combobox_binding();
         color_picker_routing();
@@ -3696,7 +3748,7 @@ int main() {
         host_integration();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, clipboard, caret placement, capture, focus, "
-               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal and tab binding, ComboBox popup and binding, ColorPicker, SearchableComboBox, menu, menu bar, command palette, number scrub and adjustment, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording and host integration "
+               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal, tab and radio binding, ComboBox popup and binding, ColorPicker, SearchableComboBox, menu, menu bar, command palette, number scrub and adjustment, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording and host integration "
                "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

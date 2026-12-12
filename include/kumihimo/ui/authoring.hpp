@@ -1098,6 +1098,11 @@ std::optional<float> virtual_reveal(std::span<const std::string> keys, const Vir
 // newly focused option's action. Activate requests the focused option's action.
 Element RadioGroup(std::string label, std::optional<std::string> selected, std::vector<RadioOption> options,
                    CollectionProps = {});
+// Bound to the checked key, with the empty string for no checked option: each option requests the generated
+// command state.<name>.<key>, which checks it, so a press, Activate or an arrow move checks through one path.
+// Leave option actions empty and use keys as for bound Tabs.
+Element RadioGroup(std::string label, Binding<std::string> selected, std::vector<RadioOption> options,
+                   CollectionProps = {});
 // Controlled tabs: the host owns the selected key and supplies only that tab's panel content.
 // A Column with an <id>-list Row (tab_list named by the display-none <id>-title) of
 // <id>-tab-<key> tabs, each named by its <id>-label-<key> Text, then the <id>-panel Column.

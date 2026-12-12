@@ -2106,6 +2106,26 @@ Element RadioGroup(std::string label, std::optional<std::string> selected, std::
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
+Element RadioGroup(std::string label, Binding<std::string> selected, std::vector<RadioOption> options,
+                   CollectionProps props) {
+    using L = detail::Lowerer;
+    return L::deferred(std::move(props), [label, selected, options](const ReactiveRuntime& runtime, CollectionProps p) {
+        std::vector<Diagnostic> errors;
+        const auto key = L::read(selected, runtime, errors);
+        const auto node = p.node;
+        auto shown = options;
+        std::vector<std::pair<std::string, BoundCommand>> bindings;
+        if (key)
+            for (auto& option : shown) {
+                option.action = L::choice(L::action(selected), option.key, option.action, "option", errors);
+                bindings.push_back({option.action, BoundCommand{.state = L::state(selected), .key = option.key}});
+            }
+        if (!errors.empty()) return L::rejected(std::move(errors), node);
+        const auto checked = key->empty() ? std::nullopt : std::optional{*key};
+        return L::bound_to(RadioGroup(label, checked, std::move(shown), std::move(p)), std::move(bindings));
+    });
+}
+
 // Tabs, and with `fill` a dock stack whose panel part takes the remaining height and clips.
 Element detail::Lowerer::tabs(std::string label, std::string selected, std::vector<TabOption> tabs,
                               std::vector<Element> panel, CollectionProps props, bool fill) {
