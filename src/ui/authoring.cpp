@@ -3477,6 +3477,295 @@ Element Spinner(std::string label, std::uint32_t step, SpinnerProps props) {
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
+namespace {
+
+bool plot_key(std::string_view key) {
+    return !key.empty() && std::all_of(key.begin(), key.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+    });
+}
+
+std::optional<double> plot_value(const std::optional<double>& value) {
+    if (value && std::isfinite(*value)) return value;
+    return std::nullopt;
+}
+
+// The smallest of 1, 2, 2.5 and 5 times a power of ten at or above a positive span.
+double nice_span(double span) {
+    const double magnitude = std::pow(10.0, std::floor(std::log10(span)));
+    for (const double step : {1.0, 2.0, 2.5, 5.0, 10.0})
+        if (step * magnitude >= span * (1 - 1e-12)) return step * magnitude;
+    return 10 * magnitude;
+}
+
+// Up to two decimals without trailing zeros, such as "16.67", "3.2" or "20".
+std::string plot_number(double value) {
+    std::array<char, 320> buffer{}; // The longest fixed double, 309 digits, with its sign and decimals.
+    const auto [end, error] =
+        std::to_chars(buffer.data(), buffer.data() + buffer.size(), value, std::chars_format::fixed, 2);
+    if (error != std::errc{}) return {};
+    std::string text(buffer.data(), end);
+    while (text.back() == '0') text.pop_back();
+    if (text.back() == '.') text.pop_back();
+    if (text == "-0") text = "0";
+    return text;
+}
+
+std::string plot_coordinate(float value) {
+    std::array<char, 32> buffer{};
+    const auto [end, error] =
+        std::to_chars(buffer.data(), buffer.data() + buffer.size(), double(value), std::chars_format::fixed, 2);
+    return error == std::errc{} ? std::string(buffer.data(), end) : std::string("0");
+}
+
+std::string plot_path_data(const VectorPath& path) {
+    std::string data;
+    std::size_t point = 0;
+    for (const auto verb : path.verbs) {
+        const auto& p = path.points[point++];
+        data += verb == PathVerb::move ? (data.empty() ? "M" : " M") : " L";
+        data += plot_coordinate(p.x) + " " + plot_coordinate(p.y);
+    }
+    return data;
+}
+
+} // namespace
+
+Result<LinePlotGeometry> line_plot_geometry(std::span<const PlotSeries> series, const LinePlotProps& props) {
+    std::vector<Diagnostic> diagnostics;
+    auto error = [&](const char* code, std::string message) {
+        diagnostics.push_back({code, Severity::error, {}, std::move(message)});
+    };
+    if (!std::isfinite(props.width) || !std::isfinite(props.height) || props.width < 1 || props.height < 1)
+        error("line_plot_size", "Give the LinePlot area a finite width and height of at least 1.");
+    if (series.size() > max_line_plot_series) error("line_plot_series", "Give the LinePlot at most 8 series.");
+    const std::size_t samples = series.empty() ? props.keys.size() : series.front().values.size();
+    std::set<std::string_view> keys;
+    for (const auto& line : series) {
+        if (!plot_key(line.key) || !keys.insert(line.key).second)
+            error("line_plot_series",
+                  "Give each LinePlot series a unique nonempty key of letters, digits, '-' and '_'.");
+        if (line.values.size() != samples)
+            error("line_plot_series", "Give every LinePlot series the same number of values.");
+    }
+    if (samples > max_line_plot_samples) error("line_plot_series", "Give the LinePlot at most 16384 samples.");
+    if (!props.keys.empty() && props.keys.size() != samples)
+        error("line_plot_keys", "Give the LinePlot one key per sample, or none.");
+    const std::size_t capacity = props.capacity ? props.capacity : samples;
+    if (capacity < samples || capacity > max_line_plot_samples)
+        error("line_plot_capacity", "Give the LinePlot a capacity of at least its samples and at most 16384.");
+    if (props.range && (!std::isfinite(props.range->minimum) || !std::isfinite(props.range->maximum) ||
+                        props.range->maximum <= props.range->minimum))
+        error("line_plot_range", "Give the LinePlot a finite range whose maximum exceeds its minimum.");
+    for (const auto& reference : props.references)
+        if (reference.label.empty() || !std::isfinite(reference.value))
+            error("line_plot_reference", "Give each LinePlot reference a nonempty label and a finite value.");
+    if (!diagnostics.empty()) return {std::nullopt, std::move(diagnostics)};
+
+    LinePlotGeometry geometry;
+    if (props.range) {
+        geometry.range = *props.range;
+    } else {
+        double low = 0, high = 0;
+        for (const auto& line : series)
+            for (const auto& value : line.values)
+                if (const auto v = plot_value(value)) low = std::min(low, *v), high = std::max(high, *v);
+        for (const auto& reference : props.references)
+            low = std::min(low, reference.value), high = std::max(high, reference.value);
+        geometry.range = {low, high > low ? low + nice_span(high - low) : low + 1};
+    }
+    const double low = geometry.range.minimum, span = geometry.range.maximum - geometry.range.minimum;
+    const auto y_of = [&](double value) {
+        const double t = std::clamp((value - low) / span, 0.0, 1.0);
+        return static_cast<float>(props.height * (1 - t));
+    };
+    const auto x_of = [&](std::size_t sample) {
+        if (capacity <= 1) return props.width;
+        const auto position = capacity - samples + sample;
+        return static_cast<float>(double(props.width) * double(position) / double(capacity - 1));
+    };
+    for (const auto& line : series) {
+        VectorPath path;
+        std::size_t run = 0; // Points the current run has emitted.
+        Point last{};
+        const auto emit = [&](std::size_t sample) {
+            last = {x_of(sample), y_of(*plot_value(line.values[sample]))};
+            if (run++ == 0)
+                path.move_to(last);
+            else
+                path.line_to(last);
+        };
+        // The current column's lowest and highest samples of the run, by index.
+        std::optional<std::size_t> lowest, highest;
+        float column = -1;
+        const auto flush = [&] {
+            if (!lowest) return;
+            const auto first = std::min(*lowest, *highest), second = std::max(*lowest, *highest);
+            emit(first);
+            if (second != first) emit(second);
+            lowest.reset();
+            highest.reset();
+        };
+        const auto end_run = [&] {
+            flush();
+            if (run == 1) path.line_to(last); // A zero-length subpath: a dot under a round cap.
+            run = 0;
+        };
+        for (std::size_t i = 0; i < samples; ++i) {
+            const auto value = plot_value(line.values[i]);
+            if (!value) {
+                end_run();
+                continue;
+            }
+            const float at = std::floor(x_of(i));
+            if (lowest && at != column) flush();
+            column = at;
+            if (!lowest || *value < *plot_value(line.values[*lowest])) lowest = i;
+            if (!highest || *value > *plot_value(line.values[*highest])) highest = i;
+        }
+        end_run();
+        geometry.series.push_back(std::move(path));
+    }
+    for (const auto& reference : props.references)
+        geometry.references.push_back(reference.value >= low && reference.value <= geometry.range.maximum
+                                          ? std::optional<float>(y_of(reference.value))
+                                          : std::nullopt);
+    if (props.selected) {
+        for (std::size_t i = 0; i < samples; ++i)
+            if ((props.keys.empty() ? i + 1 : props.keys[i]) == *props.selected) {
+                geometry.selected = x_of(i);
+                break;
+            }
+    }
+    return {std::move(geometry), {}};
+}
+
+Element LinePlot(std::string label, std::vector<PlotSeries> series, LinePlotProps props) {
+    const auto again = detail::again(props, [=](LinePlotProps p) { return LinePlot(label, series, std::move(p)); });
+    auto data = std::make_shared<detail::ElementData>();
+    const auto prefix = props.node.id.value_or("");
+    if (prefix.empty())
+        data->diagnostics.push_back(
+            {"line_plot_id", Severity::error, {}, "Give the LinePlot a stable nonempty author ID."});
+    if (label.empty())
+        data->diagnostics.push_back({"line_plot_label", Severity::error, {}, "Give the LinePlot a nonempty label."});
+    auto geometry = line_plot_geometry(series, props);
+    for (auto& diagnostic : geometry.diagnostics) data->diagnostics.push_back(std::move(diagnostic));
+    auto part = [&](std::string suffix, StyleDeclarations style = {}) {
+        return Props{.id = prefix + suffix, .style = std::move(style), .source = props.node.source};
+    };
+    const auto unit = props.unit.empty() ? std::string() : " " + props.unit;
+    const auto present = [&](double value) { return plot_number(value) + unit; };
+    const std::size_t samples = series.empty() ? props.keys.size() : series.front().values.size();
+    const auto key_at = [&](std::size_t i) { return props.keys.empty() ? std::uint64_t(i + 1) : props.keys[i]; };
+
+    std::vector<Element> axis;
+    std::string svg;
+    if (geometry) {
+        const auto& g = *geometry.value;
+        axis.push_back(Text(present(g.range.maximum), part("-maximum")));
+        axis.push_back(Text(present(g.range.minimum), part("-minimum")));
+        const auto width = plot_coordinate(props.width), height = plot_coordinate(props.height);
+        std::string shapes;
+        const auto line = [&](const std::string& d, const Color& color, const char* stroke_width,
+                              const char* extra = "") {
+            shapes += "<path d=\"" + d + "\" fill=\"none\" stroke=\"" + format_hex_color(color) + "\" stroke-width=\"" +
+                      stroke_width + "\"" + extra + "/>";
+        };
+        for (std::size_t i = 0; i < g.references.size(); ++i)
+            if (g.references[i]) {
+                const auto y = plot_coordinate(*g.references[i]);
+                line("M0 " + y + " L" + width + " " + y, props.references[i].color, "1");
+            }
+        if (g.selected) {
+            const auto x = plot_coordinate(*g.selected);
+            line("M" + x + " 0 L" + x + " " + height, {0.45f, 0.45f, 0.5f, 1}, "1");
+        }
+        for (std::size_t i = 0; i < g.series.size(); ++i)
+            if (!g.series[i].verbs.empty())
+                line(plot_path_data(g.series[i]), series[i].color, "1.5",
+                     " stroke-linecap=\"round\" stroke-linejoin=\"round\"");
+        if (!shapes.empty())
+            svg = "<svg viewBox=\"0 0 " + width + " " + height + "\" preserveAspectRatio=\"none\">" + shapes + "</svg>";
+    }
+    const float width = std::isfinite(props.width) ? std::max(props.width, 1.f) : 1.f;
+    const float height = std::isfinite(props.height) ? std::max(props.height, 1.f) : 1.f;
+    std::vector<Element> body;
+    body.push_back(Column(std::move(axis), part("-axis", {.justify = Justify::space_between,
+                                                          .align = Align::end,
+                                                          .height = Dimension::points(height),
+                                                          .shrink = 0.f})));
+    {
+        auto area = std::make_shared<detail::ElementData>();
+        area->props = part("-area", {.width = Dimension::points(width),
+                                     .height = Dimension::points(height),
+                                     .shrink = 0.f,
+                                     .background = Color{0.97f, 0.97f, 0.98f, 1}});
+        if (!svg.empty()) area->properties[std::string(property_names::vector_image)] = std::move(svg);
+        body.push_back(Element(std::move(area)));
+    }
+
+    std::vector<Element> legend;
+    const auto entry = [&](std::string id, const Color& color, std::string text) {
+        legend.push_back(Row({Column({}, part(id + "-mark", {.width = Dimension::points(12),
+                                                             .height = Dimension::points(3),
+                                                             .shrink = 0.f,
+                                                             .background = color})),
+                              Text(std::move(text), part(id + "-label"))},
+                             part(id, {.align = Align::center, .gap = 4.f})));
+    };
+    for (const auto& line : series) entry("-series-" + line.key, line.color, line.label);
+    for (std::size_t i = 0; i < props.references.size(); ++i)
+        entry("-reference-" + std::to_string(i), props.references[i].color,
+              props.references[i].label + " " +
+                  (std::isfinite(props.references[i].value) ? present(props.references[i].value) : std::string()));
+
+    std::string summary;
+    for (const auto& line : series) {
+        if (!summary.empty()) summary += "; ";
+        summary += line.label + ": ";
+        if (line.values.empty()) {
+            summary += "no samples";
+            continue;
+        }
+        std::size_t missing = 0;
+        std::optional<double> highest;
+        for (const auto& value : line.values)
+            if (const auto v = plot_value(value))
+                highest = std::max(highest.value_or(*v), *v);
+            else
+                ++missing;
+        const auto latest = plot_value(line.values.back());
+        summary += std::to_string(line.values.size()) + " samples, latest " +
+                   (latest ? present(*latest) : std::string("missing"));
+        if (highest) summary += ", highest " + present(*highest);
+        summary += ", " + std::to_string(missing) + " missing";
+    }
+    if (series.empty()) summary = "No series";
+    if (props.selected && geometry && geometry.value->selected)
+        for (std::size_t i = 0; i < samples; ++i)
+            if (key_at(i) == *props.selected) {
+                summary += ". Selected " + std::to_string(*props.selected) + ":";
+                for (std::size_t s = 0; s < series.size(); ++s) {
+                    const auto value = i < series[s].values.size() ? plot_value(series[s].values[i]) : std::nullopt;
+                    summary += std::string(s ? ", " : " ") + series[s].label + " " +
+                               (value ? present(*value) : std::string("missing"));
+                }
+                break;
+            }
+
+    data->children.push_back(Text(label, part("-label")));
+    data->children.push_back(Row(std::move(body), part("-body", {.gap = 6.f})));
+    data->children.push_back(Row(std::move(legend), part("-legend", {.flex_wrap = FlexWrap::wrap, .gap = 12.f})));
+    data->children.push_back(Text(std::move(summary), part("-summary", {.min_width = 0.f, .shrink = 1.f})));
+    data->props = std::move(props.node);
+    data->props.style.direction = FlexDirection::column;
+    if (!data->props.style.gap) data->props.style.gap = 4.f;
+    data->properties["collection_role"] = std::string("group");
+    data->properties[std::string(property_names::labelled_by)] = NodeReference{prefix + "-label"};
+    return detail::Lowerer::attach(again, Element(std::move(data)));
+}
+
 std::optional<double> toast_duration(ToastSeverity severity) {
     if (severity == ToastSeverity::info || severity == ToastSeverity::success) return toast_seconds;
     return std::nullopt;

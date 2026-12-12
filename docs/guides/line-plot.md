@@ -1,0 +1,67 @@
+# LinePlot
+
+`authoring::LinePlot` draws bounded host-owned samples as lines: frame durations, a counter over time, any value per sample position. It is the first plot of the [Performance Inspector](../proposals/performance-inspector.md), which records with the [frame profiler](../architecture/inspection.md#implemented-frame-profiling). Missing samples are gaps, never zero.
+
+## Compose a plot
+
+```cpp
+namespace ui = kumihimo::authoring;
+// The last frames of a FrameProfiler history, oldest first; an unmeasured frame is std::nullopt.
+std::vector<std::optional<double>> cpu = {4.1, 3.8, std::nullopt, 9.2, 4.0};
+auto plot = ui::LinePlot("Frame time",
+                         {{.key = "cpu", .label = "CPU update", .values = cpu}},
+                         {.node = {.id = "frame-time"},
+                          .unit = "ms",
+                          .capacity = 600,
+                          .keys = {101, 102, 103, 104, 105},
+                          .selected = 104,
+                          .references = {{"Budget", 16.67}}});
+```
+
+Each `PlotSeries` holds a key, a label, one value per sample position, oldest first, and a color. A value that is `std::nullopt`, NaN or infinite is missing and breaks the line, so an unmeasured sample shows as a gap. Every series has the same number of values.
+
+`LinePlotProps` holds:
+
+- `unit`: follows every presented value after a space, such as `ms`.
+- `width` and `height`: the plot area in logical units, 320 by 96 by default.
+- `range`: the values at the area's bottom and top. When absent, the range runs from the smaller of 0 and the lowest value to a step of 1, 2, 2.5 or 5 times a power of ten above the highest value or reference: 3.2 and 9.1 with a 16.67 budget give 0 to 20. Empty, all-zero and all-missing series give 0 to 1. Values outside a declared range are drawn at its edge.
+- `capacity`: the sample positions across the width, the newest at the right edge, so a history that is still filling keeps its scale instead of stretching. 0 means the number of samples.
+- `keys`: the identity of each sample position, such as the frame sequence it measured. Without keys the positions are numbered from 1.
+- `selected`: a key to mark with a vertical line and report in the summary. A key that is no longer present marks nothing, so a selection can outlive the samples a bounded history drops.
+- `references`: horizontal lines at labelled values, such as a 16.67 ms frame budget. A reference is a value to compare against, not a guarantee.
+
+The host owns the samples, their bound and the selection. It composes the plot again when they change, ideally at a display rate of its own, such as 10 Hz, rather than every measured frame. The plot has no focus, actions, input or clock: select a sample through the host's own controls, such as a frame table beside it.
+
+## Parts
+
+The plot requires a stable nonempty ID (`line_plot_id`) and a nonempty label (`line_plot_label`). Reserve the generated IDs:
+
+- `<id>`: a Column (default gap 4).
+- `<id>-label`: the label Text, which names the plot.
+- `<id>-body`: a Row (gap 6) holding the axis and the area.
+- `<id>-axis`: a Column as tall as the area, with `<id>-maximum` at its top and `<id>-minimum` at its bottom: the range's values with the unit.
+- `<id>-area`: a Box of the declared size with a light background, painting the references, the selection marker and the series, in that order, as one [vector image](vector-image.md).
+- `<id>-legend`: a wrapping Row (gap 12) of `<id>-series-<key>` and `<id>-reference-<n>` Rows. Each holds a 12-by-3 `-mark` in the line's color and a `-label` Text: the series label, or the reference label with its value. Series are told apart by their names, not by color alone.
+- `<id>-summary`: a Text reporting, per series, its sample count, latest value (or `missing`), highest available value and missing count, then the selected key's values, for example `CPU update: 5 samples, latest 4 ms, highest 9.2 ms, 1 missing. Selected 104: CPU update 9.2 ms`.
+
+Values present with at most two decimals and no trailing zeros.
+
+## Geometry
+
+`line_plot_geometry(series, props)` computes what the area draws without a backend: the resolved range, one `VectorPath` per series in area coordinates (origin at the top left, y downward), each reference's y (absent outside the range) and the selected position's x. A position's x is its share of the width across `capacity` positions.
+
+A series path has one subpath per unbroken run of samples. When several samples of a run fall in one logical-unit column, they collapse to the lowest and highest of them in sample order, so a one-frame spike survives in a long history while the path stays bounded by the area's width. A missing sample still breaks a collapsed run. An isolated sample is a zero-length subpath, which the round cap draws as a dot.
+
+The function reports the plot's other diagnostics: `line_plot_size` for an area under 1 unit or not finite; `line_plot_series` for more than `max_line_plot_series` (8) series, more than `max_line_plot_samples` (16384) samples, keys that are empty, repeated or not letters, digits, `-` and `_`, and series of different lengths; `line_plot_keys` when keys are given but not one per sample; `line_plot_capacity` for a capacity below the samples or above the sample bound; `line_plot_range` for a declared range that is not finite and increasing; and `line_plot_reference` for a reference without a label or a finite value.
+
+## Semantics
+
+The plot projects the `group` role named by its label through `labelled_by`. Its axis values, legend labels and summary are text entries inside the group, so the summary, with the selection, is what an agent or a screen reader reads; the drawn area adds no entry. Pair the plot with a table of the same samples when each sample must be readable on its own.
+
+## Limits
+
+One line style per series: no area, bar, scatter or stacked forms, dashes, markers, logarithmic axes, grid lines, ticks between the range ends or time-based x positions. No hover, pointer or keyboard selection of its own, tooltip or zoom. Changed samples make new vector image markup, which paint parses again; unchanged markup is reused from the shared icon cache.
+
+## Check it
+
+`kumihimo_line_plot_tests` checks the automatic and declared ranges, positions across a filling capacity, gaps and dots, spike-preserving collapse, references, selection by key, diagnostics, the parts and summary, the `group` role and a CPU frame.
