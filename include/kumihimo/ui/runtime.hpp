@@ -431,7 +431,10 @@ public:
     // captures that pointer until its release or cancellation, and moves request a new value, size or offset
     // through the control's command; keys on the focused control adjust it the same way. Home and End outside a
     // text field move focus to the first or last item of a collection or control of a toolbar, as focus input
-    // does. Up and Down, Enter and Escape without modifiers on a focused NumberInput or VectorInput component, and a
+    // does. In a TextEditor, Home and End address the presented row's start and end and Up and Down the row above or
+    // below, at the x where successive Up and Down began, each requested as a selection that Shift extends from the
+    // anchor; Control+Home and Control+End address the buffer ends in every text field. Up and Down, Enter and Escape
+    // without modifiers on a focused NumberInput or VectorInput component, and a
     // primary press on a NumberInput's decrease or increase part, request the field's command with
     // Change::adjust() instead of an edit; the press focuses the field, and its release activates nothing. Enter and
     // Escape repeats are taken without a request. A bound NumberInput's generated command ignores the request, as it
@@ -683,6 +686,9 @@ private:
                                CommandSource, bool reveal = true);
     // Control+C, X or V in the focused text field.
     Result<RuntimeUpdate> clip(NodeHandle, TextEditState, Key, RuntimeUpdate, CommandSource);
+    // Home, End, Up and Down in a focused multiple-line field, which address its presented rows.
+    std::optional<Result<RuntimeUpdate>> rows(const InputEvent&, NodeHandle, const TextEditState&, RuntimeUpdate&,
+                                              CommandSource);
     // A primary press on a NumberInput's decrease or increase part.
     std::optional<Result<RuntimeUpdate>> step(const InputEvent&, CommandSource);
     // A text field's caret placement and drag selection by pointer.
@@ -760,6 +766,14 @@ private:
     // The number field a pointer scrubs, and its draft text when the scrub started.
     NumberDragDispatcher scrub_;
     std::string scrub_origin_;
+    // The x where Up or Down began in a multiple-line field, valid while the field keeps the owner and revision that
+    // movement produced, so a short row does not lose the column.
+    struct VerticalGoal {
+        std::string id;
+        std::uint64_t owner = 0, revision = 0;
+        float x = 0;
+    };
+    std::optional<VerticalGoal> vertical_;
     // The text field a pointer drags a selection in, by author ID and pointer identity.
     TextPointerDispatcher text_pointer_;
     // Row dragging in each ListView and TreeView that reorders, and tab dragging in each DockSpace that rearranges,

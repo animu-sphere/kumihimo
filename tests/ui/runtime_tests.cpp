@@ -366,6 +366,39 @@ void text_editing() {
     (void)send(kumihimo::TextInput{"two"});
     check(notes.read().text == "one\ntwo" && value("notes") == "one\ntwo" && name.read().text == "Grace ",
           "A multiple-line field must take Enter as a line break");
+
+    // Home, End, Up and Down address the presented rows; successive Up and Down keep the column they began at.
+    (void)send(KeyDown{Key::a, {.control = true}});
+    (void)send(kumihimo::TextInput{"abcd\nx\nabcd"});
+    const auto caret = [&](std::size_t anchor, std::size_t offset) {
+        return notes.read().anchor == anchor && notes.read().caret == offset;
+    };
+    check(caret(11, 11), "Typed rows differ");
+    const auto row = send(KeyDown{Key::home});
+    check(row.consumed && row.executions.size() == 1 && caret(7, 7), "Home must reach the row's start");
+    (void)send(KeyDown{Key::end});
+    check(caret(11, 11), "End must reach the row's end");
+    (void)send(KeyDown{Key::up});
+    check(caret(6, 6), "Up must reach the shorter row above at its end");
+    (void)send(KeyDown{Key::up});
+    check(caret(4, 4), "A second Up must keep the column Up began at");
+    (void)send(KeyDown{Key::down});
+    (void)send(KeyDown{Key::down});
+    check(caret(11, 11), "Down must return through the same column");
+    (void)send(KeyDown{Key::left});
+    (void)send(KeyDown{Key::up});
+    (void)send(KeyDown{Key::up});
+    check(caret(3, 3), "Another edit must start a new column");
+    (void)send(KeyDown{Key::down, {.shift = true}});
+    check(caret(3, 6), "Shift+Down must extend the selection from its anchor");
+    (void)send(KeyDown{Key::home, {.shift = true}});
+    check(caret(3, 5), "Shift+Home must extend to the row's start");
+    (void)send(KeyDown{Key::end, {.control = true}});
+    check(caret(11, 11), "Control+End must reach the buffer's end");
+    (void)send(KeyDown{Key::home, {.shift = true, .control = true}});
+    check(caret(11, 0), "Control+Shift+Home must extend to the buffer's start");
+    (void)send(KeyDown{Key::up});
+    check(caret(0, 0) && notes.read().text == "abcd\nx\nabcd", "Up on the first row must stay on it");
 }
 // Control+C, X and V in a focused text field go through the host's clipboard and the field's command.
 void clipboard() {

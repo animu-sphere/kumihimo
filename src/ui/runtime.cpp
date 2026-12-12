@@ -90,6 +90,10 @@ TextKey text_key(const InputEvent& event, const TextEditState& state) {
                 return erase(TextErase::word_backward);
             case Key::delete_key:
                 return erase(TextErase::word_forward);
+            case Key::home:
+                return move(TextMove::home);
+            case Key::end:
+                return move(TextMove::end);
             default:
                 return {};
         }
@@ -2118,10 +2122,60 @@ Result<RuntimeUpdate> Runtime::edit(const InputEvent& event, CommandSource sourc
         change.adjust_ = **adjust;
         return request(*focused, std::move(update), std::move(change), source, true);
     }
+    if (state->second.lines == TextLines::multiple)
+        if (auto moved = rows(event, *focused, state->second, update, source)) return std::move(*moved);
     auto key = text_key(event, state->second);
     update.consumed = key.taken;
     if (!key.operation) return {std::move(update), {}};
     return edit(*focused, state->second, std::move(*key.operation), std::move(update), source);
+}
+
+// Rows follow the caret layout of the field's <id>-value Text, as layout and paint present it. Without a presented
+// value, or while the field composes, Home and End keep addressing the buffer ends and Up and Down are not taken.
+std::optional<Result<RuntimeUpdate>> Runtime::rows(const InputEvent& event, NodeHandle field,
+                                                   const TextEditState& state, RuntimeUpdate& update,
+                                                   CommandSource source) {
+    const auto* key = std::get_if<KeyDown>(&event.data);
+    if (!key) return std::nullopt;
+    const auto& modifiers = key->modifiers;
+    const bool home = key->key == Key::home, end = key->key == Key::end;
+    const bool vertical = key->key == Key::up || key->key == Key::down;
+    if (modifiers.control || modifiers.alt || modifiers.super || !(home || end || vertical)) return std::nullopt;
+    const auto& view = *accepted_;
+    // A copy: the request replaces the view that holds the ID.
+    const auto id = *view.tree->get(field)->id;
+    if (composing_ && composing_->id == id) return std::nullopt;
+    const auto value = view.tree->find(id + "-value");
+    const auto* box = value ? view.box(*value) : nullptr;
+    if (!box || !box->visible) return std::nullopt;
+    const auto content = box->content_box();
+    auto carets = layout_text_carets(*options_.text, state.text, view.styles[value->index].text, {content.size.width});
+    if (!carets) return fail<RuntimeUpdate>(carets);
+    const auto& layout = *carets.value;
+    const auto line = layout.line_of(state.caret);
+    std::size_t target = 0;
+    std::optional<float> goal;
+    if (home)
+        target = layout.lines[line].begin;
+    else if (end)
+        target = layout.line_end(line);
+    else {
+        goal =
+            vertical_ && vertical_->id == id && vertical_->owner == state.owner && vertical_->revision == state.revision
+                ? vertical_->x
+                : layout.caret(state.caret).origin.x;
+        target = layout.offset_at(key->key == Key::up ? (line ? line - 1 : 0) : line + 1, *goal);
+    }
+    vertical_.reset();
+    update.consumed = true;
+    auto requested = edit(field, state, TextEditSelection{modifiers.shift ? state.anchor : target, target},
+                          std::move(update), source);
+    // Successive Up and Down keep the column they started from until another edit.
+    if (goal && requested && !requested.value->executions.empty() &&
+        requested.value->executions.back().outcome.status == CommandOutcomeStatus::success)
+        if (const auto moved = accepted_->edits.find(id); moved != accepted_->edits.end())
+            vertical_ = VerticalGoal{id, moved->second.owner, moved->second.revision, *goal};
+    return requested;
 }
 
 // A rejected edit fails the request before the command's work runs.
