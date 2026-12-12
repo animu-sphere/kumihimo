@@ -17,9 +17,8 @@ int main() {
     const kumihimo::ValidationContext actions{{"apply"}};
     const auto lowered =
         form.lower(ui::Column({ui::Text(title), ui::Button("Apply", "apply", {.node = {.id = "apply"}})}), actions);
-    if (!lowered ||
-        lowered.value->document.root.children[0].properties.at("text") !=
-            kumihimo::Property{std::string("Kumihimo / クミヒモ")})
+    if (!lowered || lowered.value->document.root.children[0].properties.at("text") !=
+                        kumihimo::Property{std::string("Kumihimo / クミヒモ")})
         return 1;
 
     // UTF-8 text through the JSON codec needs the propagated /utf-8 under MSVC.
