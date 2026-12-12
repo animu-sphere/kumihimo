@@ -79,6 +79,18 @@ std::string_view to_string(SampleStatus status) {
     return "unknown";
 }
 
+std::string_view to_string(FrameOutcome outcome) {
+    switch (outcome) {
+        case FrameOutcome::accepted:
+            return "accepted";
+        case FrameOutcome::unchanged:
+            return "unchanged";
+        case FrameOutcome::rejected:
+            return "rejected";
+    }
+    return "unknown";
+}
+
 std::string_view to_string(CpuStage stage) {
     switch (stage) {
         case CpuStage::document_update:

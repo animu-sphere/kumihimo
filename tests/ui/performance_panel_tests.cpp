@@ -1,0 +1,246 @@
+#include <kumihimo/ui/performance_panel.hpp>
+#include <kumihimo/semantics/semantic_snapshot.hpp>
+#include "../check.hpp"
+#include <algorithm>
+#include <iostream>
+
+using namespace kumihimo;
+using kumihimo::test::check;
+namespace ui = kumihimo::authoring;
+
+namespace {
+template<class T> T take(Result<T> result) {
+    if (!result) {
+        std::string message;
+        for (const auto& error : result.diagnostics)
+            message += error.code + " at " + error.path + ": " + error.message + "\n";
+        throw std::runtime_error(message);
+    }
+    return std::move(*result.value);
+}
+
+bool has(const std::vector<Diagnostic>& diagnostics, std::string_view code) {
+    return std::any_of(diagnostics.begin(), diagnostics.end(), [&](const Diagnostic& diagnostic) {
+        return diagnostic.code == code && diagnostic.severity == Severity::error && !diagnostic.message.empty();
+    });
+}
+
+// A clock that advances a fixed step at every reading, so each frame and stage has a known duration.
+class SteppingClock final : public ProfileClock {
+public:
+    explicit SteppingClock(std::uint64_t step) : step(step) {}
+    std::uint64_t now() noexcept override { return time += step; }
+    std::uint64_t step;
+    std::uint64_t time = 0;
+};
+
+// Five frames: each reads the clock at begin, at a layout scope's start and end, and at end, so a frame's total is
+// three steps of 1 ms and its layout one; the third is rejected and the fifth counts paint commands.
+ui::PerformancePanelProps live() { return {.node = {.id = "perf"}, .command = "performance", .capturing = true}; }
+ProfilingSnapshot recorded(SteppingClock& clock, std::size_t frames = 5) {
+    auto profiler = take(FrameProfiler::create({.enabled = true, .history_capacity = 8, .clock = &clock}));
+    for (std::size_t i = 1; i <= frames; ++i) {
+        profiler.begin();
+        {
+            auto scope = profiler.stage(CpuStage::layout);
+            profiler.count(WorkCounter::layout_passes);
+        }
+        if (i == 5) profiler.set(WorkCounter::draw_commands, 42);
+        (void)profiler.end(i == 3 ? FrameOutcome::rejected : FrameOutcome::accepted,
+                           i == 3 ? std::nullopt : std::optional<std::uint64_t>(10 + i));
+    }
+    return profiler.snapshot();
+}
+
+ValidationContext panel_actions() {
+    const auto actions = ui::performance_panel_actions("performance");
+    return {{actions.begin(), actions.end()}};
+}
+
+// One PerformancePanel under a Column root, built through every stage up to semantics.
+struct Fixture {
+    ui::Session session;
+    ui::Presentation authored;
+    std::unique_ptr<UiTree> tree;
+    std::vector<ResolvedStyle> styles;
+    PlaceholderTextShaper text;
+    LayoutResult layout;
+    Fixture(const ProfilingSnapshot& snapshot, ui::PerformancePanelProps props) {
+        authored = take(session.lower(ui::Column({take(ui::PerformancePanel(snapshot, std::move(props)))},
+                                                 {.id = "root", .style = {.padding = Edges{10, 10, 10, 10}}}),
+                                      panel_actions()));
+        tree = take(UiTree::create(authored.document, panel_actions()));
+        const StyleSheet sheet;
+        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles}));
+        layout = take(compute_layout({tree.get(), styles, {640, 900}, &text}));
+    }
+    const UiNode& node(std::string_view id) const { return *tree->get(*tree->find(id)); }
+    std::string text_of(std::string_view id) const { return std::get<std::string>(node(id).properties.at("text")); }
+    bool has_node(std::string_view id) const { return tree->find(id).has_value(); }
+    std::string cell(std::string_view table, std::string_view row, std::string_view column) const {
+        const auto id = ui::table_cell_id(table, row, column);
+        for (const auto child : tree->children(*tree->find(id)))
+            if (const auto* text = std::get_if<std::string>(&tree->get(child)->properties.at("text"))) return *text;
+        return text_of(id);
+    }
+};
+
+void actions() {
+    check(ui::performance_panel_actions("perf") == std::vector<std::string>{"perf.capture", "perf.pause", "perf.clear",
+                                                                            "perf.older", "perf.newer", "perf.latest"},
+          "The panel's actions follow its command prefix");
+}
+
+void selection_steps() {
+    SteppingClock clock(1'000'000);
+    const auto snapshot = recorded(clock);
+    check(ui::step_frame_selection(snapshot, std::nullopt, -1) == 5,
+          "Without a selection, stepping selects the newest");
+    check(ui::step_frame_selection(snapshot, 4, -2) == 2 && ui::step_frame_selection(snapshot, 4, 1) == 5,
+          "Steps move older and newer by frame");
+    check(ui::step_frame_selection(snapshot, 2, -5) == 1 && ui::step_frame_selection(snapshot, 4, 9) == 5,
+          "Steps stop at the oldest and the newest frame");
+    check(ui::step_frame_selection(snapshot, 99, -1) == 5, "A selection the snapshot no longer holds restarts newest");
+    check(!ui::step_frame_selection(ProfilingSnapshot{}, 3, 1), "A snapshot without frames selects nothing");
+}
+
+void composition() {
+    SteppingClock clock(1'000'000);
+    auto props = live();
+    props.selected = 5;
+    props.rows = 3;
+    props.inclusive = true;
+    Fixture f(recorded(clock), props);
+    for (const auto* id :
+         {"perf-controls", "perf-capture", "perf-pause", "perf-clear", "perf-status", "perf-summary", "perf-plot",
+          "perf-plot-reference-0", "perf-navigation", "perf-older", "perf-newer", "perf-latest", "perf-selected",
+          "perf-frames", "perf-detail", "perf-detail-title", "perf-stages", "perf-counters"})
+        check(f.has_node(id), std::string("The PerformancePanel generates ") + id);
+    check(f.text_of("perf-status") ==
+              "Capturing. 5 frames shown of 5 recorded. Figures include this panel's own updates.",
+          "The status reports capture, the frames shown and recorded, and inclusive figures");
+    check(f.text_of("perf-summary") == "CPU update over 5 frames: median 3 ms, p95 3 ms, p99 3 ms, highest 3 ms.",
+          "The summary reports the shown frames' CPU update statistics");
+    check(f.text_of("perf-plot-reference-0-label") == "Budget 16.67 ms", "The plot draws the frame budget");
+    check(f.text_of("perf-plot-summary").ends_with("Selected 5: CPU update 3 ms"),
+          "The plot marks and reports the selected frame");
+    check(f.text_of("perf-selected") == "Frame 5 selected", "The navigation names the selection");
+    check(f.has_node(ui::table_cell_id("perf-frames", "5", "frame")) &&
+              f.has_node(ui::table_cell_id("perf-frames", "3", "frame")) &&
+              !f.has_node(ui::table_cell_id("perf-frames", "2", "frame")),
+          "The frame table lists the newest frames up to its row count");
+    check(f.cell("perf-frames", "5", "frame") == "5 (selected)" &&
+              f.cell("perf-frames", "3", "outcome") == "rejected" &&
+              f.cell("perf-frames", "3", "generation") == "none" && f.cell("perf-frames", "4", "cpu") == "3 ms",
+          "Each row shows its frame, outcome, CPU update and generation");
+    check(f.text_of("perf-detail-title") == "Frame 5: accepted, generation 15, submission none",
+          "The detail names the selected frame");
+    check(f.cell("perf-stages", "layout", "stage") == "Layout" && f.cell("perf-stages", "layout", "calls") == "1" &&
+              f.cell("perf-stages", "layout", "inclusive") == "1 ms" &&
+              !f.has_node(ui::table_cell_id("perf-stages", "paint", "stage")),
+          "The stage table lists the stages the frame measured");
+    check(f.cell("perf-counters", "draw_commands", "counter") == "Draw commands" &&
+              f.cell("perf-counters", "draw_commands", "value") == "42" &&
+              f.cell("perf-counters", "layout_passes", "value") == "1" &&
+              !f.has_node(ui::table_cell_id("perf-counters", "nodes", "counter")),
+          "The work table lists the counters the frame observed");
+}
+
+void missing_and_empty() {
+    SteppingClock clock(1'000'000);
+    auto snapshot = recorded(clock);
+    snapshot.frames[1].total = DurationSample::missing(SampleStatus::dropped);
+    snapshot.total.available = 4;
+    snapshot.total.missing = 1;
+    auto props = live();
+    props.capturing = false;
+    props.paused = true;
+    props.selected = 1;
+    Fixture f(snapshot, props);
+    check(f.cell("perf-frames", "2", "cpu") == "dropped", "A missing total shows its status, never 0 ms");
+    check(f.text_of("perf-plot-summary").find("1 missing") != std::string::npos, "The plot leaves a gap for it");
+    check(f.text_of("perf-summary").ends_with(", 1 missing."), "The summary counts it as missing");
+    check(f.text_of("perf-status").starts_with("Capture stopped, display paused."), "The status reports both states");
+
+    Fixture gone(snapshot, [] {
+        auto p = live();
+        p.selected = 99;
+        return p;
+    }());
+    check(gone.text_of("perf-detail-empty") == "Frame 99 is no longer among the shown frames." &&
+              !gone.has_node("perf-stages"),
+          "A selection outside the shown frames details nothing and says why");
+
+    Fixture empty(ProfilingSnapshot{}, live());
+    check(empty.text_of("perf-summary") == "CPU update over 0 frames: no measured frames." &&
+              empty.text_of("perf-selected") == "No frame selected" &&
+              empty.text_of("perf-detail-empty") == "Select a frame to see its stages and work.",
+          "An empty history composes with nothing measured or selected");
+}
+
+void diagnostics() {
+    SteppingClock clock(1'000'000);
+    const auto snapshot = recorded(clock);
+    check(has(ui::PerformancePanel(snapshot, {.command = "performance"}).diagnostics, "performance_panel_id"),
+          "The panel requires an author ID");
+    check(has(ui::PerformancePanel(snapshot, {.node = {.id = "perf"}}).diagnostics, "performance_panel_command"),
+          "The panel requires a command prefix");
+    auto rows = live();
+    rows.rows = 0;
+    check(has(ui::PerformancePanel(snapshot, rows).diagnostics, "performance_panel_rows"),
+          "The frame table lists at least one frame");
+    rows.rows = ui::max_performance_rows + 1;
+    check(has(ui::PerformancePanel(snapshot, rows).diagnostics, "performance_panel_rows"),
+          "The frame table is bounded");
+    auto narrow = live();
+    narrow.capacity = 2;
+    ui::Session session;
+    check(has(session.lower(ui::Column({take(ui::PerformancePanel(snapshot, narrow))}), panel_actions()).diagnostics,
+              "line_plot_capacity"),
+          "More frames than the plot's capacity report the LinePlot's diagnostic");
+}
+
+void semantics() {
+    SteppingClock clock(1'000'000);
+    auto props = live();
+    props.selected = 5;
+    Fixture f(recorded(clock), props);
+    const auto projected = build_semantic_tree({f.tree.get(), f.styles, &f.layout});
+    check(projected.value && projected.diagnostics.empty(), "The panel projects without warnings");
+    const auto& nodes = projected.value->nodes;
+    const auto find = [&](std::string_view id) {
+        const auto found =
+            std::find_if(nodes.begin(), nodes.end(), [&](const SemanticNode& node) { return node.id == id; });
+        check(found != nodes.end(), std::string("The panel projects ") + std::string(id));
+        return *found;
+    };
+    const auto capture = find("perf-capture"), pause = find("perf-pause");
+    check(capture.role == SemanticRole::switch_ && capture.name == "Capture" && capture.selected == true &&
+              capture.actions == std::vector<SemanticAction>{{"activate", "performance.capture"}},
+          "Capture is a switch that shows the profiler's state and requests the capture command");
+    check(pause.role == SemanticRole::switch_ && pause.name == "Pause display" && pause.selected == false,
+          "Pause display is a separate switch");
+    check(!find("perf-newer").enabled && !find("perf-latest").enabled && find("perf-older").enabled &&
+              find("perf-older").actions == std::vector<SemanticAction>{{"activate", "performance.older"}},
+          "At the newest frame only Older can change the selection");
+    check(find("perf-plot").role == SemanticRole::group && find("perf-plot").name == "CPU update",
+          "The plot is a named group");
+}
+} // namespace
+
+int main() {
+    try {
+        actions();
+        selection_steps();
+        composition();
+        missing_and_empty();
+        diagnostics();
+        semantics();
+        std::cout
+            << "PerformancePanel actions, selection, composition, missing samples, diagnostics and semantics checks "
+               "passed.\n";
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

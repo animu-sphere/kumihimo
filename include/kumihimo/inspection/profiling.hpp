@@ -100,6 +100,7 @@ enum class FrameOutcome : std::uint8_t {
     unchanged, // Handled without a new presentation.
     rejected,  // The attempt failed; the accepted presentation stayed.
 };
+std::string_view to_string(FrameOutcome);
 
 struct StageProfile {
     std::uint32_t calls = 0; // Measured scopes; dropped ones are not counted.

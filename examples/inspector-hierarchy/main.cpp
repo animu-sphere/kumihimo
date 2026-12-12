@@ -1,6 +1,7 @@
 #include <kumihimo/ui/authoring.hpp>
 #include <kumihimo/ui/property_reflection.hpp>
 #include <kumihimo/ui/property_metadata.hpp>
+#include <kumihimo/ui/performance_panel.hpp>
 #include <kumihimo/ui/runtime.hpp>
 #include <kumihimo/commands/execution.hpp>
 #include <kumihimo/commands/palette.hpp>
@@ -81,8 +82,8 @@ constexpr ui::SplitPaneLimits pane_limits{140, 320, 8};
 constexpr ui::SplitPaneLimits stacked_limits{120, 120, 8};
 // The docked workspace: the DockSpace's author ID and its panels, in their default order.
 constexpr std::string_view dock_id = "dock";
-const std::vector<std::pair<std::string, std::string>> panel_titles{{"hierarchy", "Hierarchy"},
-                                                                    {"inspector", "Inspector"}};
+const std::vector<std::pair<std::string, std::string>> panel_titles{
+    {"hierarchy", "Hierarchy"}, {"inspector", "Inspector"}, {"performance", "Performance"}};
 const std::vector<std::string> dock_placements{"center", "left", "right", "top", "bottom"};
 DockPlacement dock_placement(std::string_view name) {
     const auto at = std::find(dock_placements.begin(), dock_placements.end(), name) - dock_placements.begin();
@@ -92,11 +93,53 @@ DockPlacement dock_placement(std::string_view name) {
 const std::string& dock_placement_name(DockPlacement placement) {
     return dock_placements[static_cast<std::size_t>(placement)];
 }
-// The default workspace: the Hierarchy left of the Inspector.
+// The default workspace: the Hierarchy left of the Inspector. The Performance panel opens on request.
 DockLayout default_dock() {
     return {dock_split("main", DockAxis::horizontal, 220, dock_stack("left", {"hierarchy"}),
                        dock_stack("right", {"inspector"}))};
 }
+// The layout with `panel` added as the last tab of the stack listing `beside`; the layout itself when it already
+// lists the panel.
+DockLayout add_panel(DockLayout layout, const std::string& panel, std::string_view beside) {
+    if (dock_panel_stack(layout, panel)) return layout;
+    const auto stack = dock_panel_stack(layout, beside);
+    require(stack.has_value(), "A panel opens beside a listed panel");
+    const std::function<void(DockNode&)> visit = [&](DockNode& node) {
+        if (node.key == *stack) node.panels.push_back(panel);
+        for (auto& pane : node.panes) visit(pane);
+    };
+    visit(layout.root);
+    return layout;
+}
+// Whether the layout shows the panel in its stack.
+bool panel_shown(const DockLayout& dock, std::string_view panel) {
+    const auto stack = dock_panel_stack(dock, panel);
+    if (!stack) return false;
+    const auto* node = find_dock_node(dock, *stack);
+    return node->active.empty() ? node->panels.front() == panel : node->active == panel;
+}
+// The Performance panel observes the Inspector's own runtime through its frame profiler. It plots the newest frames
+// and shows a new snapshot at most every performance_refresh seconds while the display is live, so its own updates
+// are part of what it shows.
+constexpr std::string_view performance_command = "performance";
+constexpr std::size_t performance_frames = 120;
+constexpr double performance_refresh = .1;
+struct PerformanceShown {
+    ProfilingSnapshot snapshot;
+    bool capturing = false;
+    bool paused = false;
+    std::optional<std::uint64_t> selected;
+};
+// A clock that advances a fixed step at every reading, so window-free runs record repeatable durations.
+class StepClock final : public ProfileClock {
+public:
+    explicit StepClock(std::uint64_t step) : step_(step) {}
+    std::uint64_t now() noexcept override { return time_ += step_; }
+
+private:
+    std::uint64_t step_;
+    std::uint64_t time_ = 0;
+};
 // Every split of a dock layout, in preorder.
 void dock_splits(const DockNode& node, std::vector<const DockNode*>& splits) {
     if (!node.split()) return;
@@ -447,7 +490,7 @@ const std::vector<BarMenu> bar_menus{
     {"help", "Help", {"help.items", "help.editing"}},
 };
 const std::vector<BarSubmenu> bar_submenus{
-    {"submenu.panels", "Panels", {"dock.show.hierarchy", "dock.show.inspector"}},
+    {"submenu.panels", "Panels", {"dock.show.hierarchy", "dock.show.inspector", "dock.show.performance"}},
 };
 const BarSubmenu* bar_submenu(std::string_view command) {
     const auto found = std::find_if(bar_submenus.begin(), bar_submenus.end(),
@@ -862,6 +905,7 @@ ValidationContext action_context(const State& state) {
     // Palette rows request their command directly, so Clear search is also an action.
     context.actions.insert("hierarchy.clear_search");
     context.actions.insert("dock.reset");
+    for (auto& action : ui::performance_panel_actions(performance_command)) context.actions.insert(std::move(action));
     context.actions.insert("palette.search");
     context.actions.insert("palette.close");
     context.actions.insert("palette.active");
@@ -918,9 +962,20 @@ const std::map<std::string, CommandText, std::less<>> command_texts{
     {"menubar.view", {"View menu", "View", "Open or close the menu bar's View menu."}},
     {"menubar.help", {"Help menu", "View", "Open or close the menu bar's Help menu."}},
     {"submenu.panels", {"Panels menu", "View", "Open or close the View menu's Panels submenu."}},
-    {"dock.reset", {"Reset panel layout", "View", "Put the Hierarchy back beside the Inspector."}},
+    {"dock.reset",
+     {"Reset panel layout", "View", "Put the Hierarchy back beside the Inspector and close the Performance panel."}},
     {"dock.show.hierarchy", {"Show Hierarchy panel", "View", "Show the Hierarchy tab of its panel group."}},
     {"dock.show.inspector", {"Show Inspector panel", "View", "Show the Inspector tab of its panel group."}},
+    {"dock.show.performance",
+     {"Show Performance panel", "View", "Open the Performance panel beside the Inspector, or show its tab."}},
+    {"performance.capture",
+     {"Toggle profiling capture", "Performance", "Start or stop recording the Inspector's frame times."}},
+    {"performance.pause",
+     {"Pause or resume performance display", "Performance", "Hold the shown frames while recording continues."}},
+    {"performance.clear", {"Clear frame history", "Performance", "Drop the recorded frames and the selection."}},
+    {"performance.older", {"Select older frame", "Performance", "Select the frame before the selected one."}},
+    {"performance.newer", {"Select newer frame", "Performance", "Select the frame after the selected one."}},
+    {"performance.latest", {"Select latest frame", "Performance", "Select the newest shown frame."}},
     {"palette.search", {"Search commands", "View", "Edit the command palette's query."}},
     {"palette.close", {"Close command palette", "View", "Close the command palette without running a command."}},
     {"palette.active", {"Highlight palette command", "View", "Make another command the palette's active row."}},
@@ -953,6 +1008,10 @@ const std::vector<PaletteCommand> palette_commands{
     {"section.display"},
     {"section.items"},
     {"dock.reset"},
+    {"dock.show.performance"},
+    {"performance.capture"},
+    {"performance.pause"},
+    {"performance.clear"},
     {"check.start"},
     {"check.cancel"},
     {"check.close"},
@@ -1590,8 +1649,8 @@ ui::Element ItemsTable(const State& state) {
 // drag and the Display color drag on.
 ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDrag>>& row_drag,
                  const Signal<std::optional<ui::DockDrag>>& tab_drag,
-                 const Signal<std::optional<ui::TypedDrag>>& color_drag, Size viewport,
-                 const CommandSnapshot& snapshot) {
+                 const Signal<std::optional<ui::TypedDrag>>& color_drag, Size viewport, const CommandSnapshot& snapshot,
+                 const PerformanceShown& performance) {
     const float height = std::max(100.f, viewport.height - 72 - menu_bar_height - status_bar_height);
     const auto& item = state.item();
     const bool show_items = state.section == "items";
@@ -1860,6 +1919,23 @@ ui::Element Form(const State& state, const Signal<std::optional<ui::CollectionDr
                    ui::Accordion(std::move(help), {.node = {.id = "help"}})},
                   inspector_props);
     panels.push_back({"inspector", "Inspector", "dock.show.inspector", {std::move(inspector)}});
+    // The Performance panel joins the layout on request and composes only while its tab is shown.
+    std::vector<ui::Element> observation;
+    if (panel_shown(state.dock, "performance"))
+        observation.push_back(ui::ScrollView(
+            {take(ui::PerformancePanel(performance.snapshot, {.node = {.id = "performance"},
+                                                              .command = std::string(performance_command),
+                                                              .capacity = performance_frames,
+                                                              .width = 400,
+                                                              .capturing = performance.capturing,
+                                                              .paused = performance.paused,
+                                                              .inclusive = true,
+                                                              .selected = performance.selected,
+                                                              .button = {.classes = {"control"}}}))},
+            {.id = "performance-view",
+             .style = {.min_height = 0.f, .padding = Edges{0, 6, 0, 6}, .grow = 1.f, .shrink = 1.f}}));
+    if (dock_panel_stack(state.dock, "performance"))
+        panels.push_back({"performance", "Performance", "dock.show.performance", std::move(observation)});
     const auto tab = tab_drag.read();
     const auto dropping = tab && tab->target ? tab : std::nullopt;
     std::vector<ui::Element> content{
@@ -2189,7 +2265,11 @@ public:
 
 private:
     StyleSheet sheet = appearance(state, {}); // The first presentation's; later states bring their own.
-    FrameProfiler* profiler = nullptr;        // The benchmark's, when it profiles.
+    // The runtime records into the benchmark's profiler when it profiles, otherwise into the Inspector's own, which
+    // the Performance panel shows and which stays off until a host starts capture.
+    std::unique_ptr<ProfileClock> profile_clock;
+    FrameProfiler owned_profiler = take(FrameProfiler::create());
+    FrameProfiler* profiler = nullptr;
     ui::Runtime runtime{{.viewport = viewport,
                          .text = &text,
                          .sheet = &sheet,
@@ -2219,12 +2299,17 @@ private:
     Signal<std::optional<ui::DockDrag>> tab_drag = runtime.state("tab_drag", std::optional<ui::DockDrag>{});
     // The Display color drag the runtime routes and presents through this state.
     Signal<std::optional<ui::TypedDrag>> color_drag = runtime.state("color_drag", std::optional<ui::TypedDrag>{});
+    // What the Performance panel shows: a snapshot of the profiler, held while paused, and its selection. It stays
+    // out of the items' state, so its commands make no history entries.
+    Signal<std::shared_ptr<const PerformanceShown>> performance = runtime.state(
+        "performance", std::make_shared<const PerformanceShown>(PerformanceShown{.capturing = profiler->enabled()}));
+    std::optional<double> performance_at; // Host time of the panel's last refresh.
 
 public:
     View view{take(CommandSnapshot::publish(registry, 1, CommandMode::production, eligibility))};
 
     explicit App(std::size_t extra_items = default_extra_items, FrameProfiler* profiler = nullptr)
-        : state(initial_state(extra_items)), profiler(profiler) {
+        : state(initial_state(extra_items)), profiler(profiler ? profiler : &owned_profiler) {
         present_material(state);
         sheet = appearance(state, {});
         (void)shown.write(std::make_shared<const State>(state));
@@ -2271,7 +2356,8 @@ public:
         (void)runtime.objects(runtime.computed("item_ids", [this] { return item_ids(*shown.read()); }));
         (void)take(runtime.mount([this] {
             const auto current = shown.read();
-            return Form(*current, row_drag, tab_drag, color_drag, viewport, palette_commands_of(*current));
+            return Form(*current, row_drag, tab_drag, color_drag, viewport, palette_commands_of(*current),
+                        *performance.read());
         }));
         sync();
         settle();
@@ -2323,9 +2409,32 @@ private:
                id.starts_with("table.enabled.") || id.starts_with("check.") || id.starts_with("notice.dismiss.");
     }
 
+    // One Performance panel command: it changes the panel's state and the profiler, never the items.
+    void perform(std::string_view command, ui::Change& change) {
+        auto next = *performance.read();
+        const auto name = command.substr(performance_command.size() + 1);
+        if (name == "capture") {
+            next.capturing = !next.capturing;
+            change.on_accept([this, on = next.capturing] { profiler->enable(on); });
+        } else if (name == "pause") {
+            // Resuming shows the newest frames at once.
+            next.paused = !next.paused;
+            if (!next.paused) next.snapshot = profiler->snapshot(performance_frames);
+        } else if (name == "clear") {
+            next.snapshot = {};
+            next.selected.reset();
+            change.on_accept([this] { profiler->clear(); });
+        } else if (name == "latest")
+            next.selected = ui::step_frame_selection(next.snapshot, std::nullopt, 0);
+        else
+            next.selected = ui::step_frame_selection(next.snapshot, next.selected, name == "older" ? -1 : 1);
+        change.set(performance, std::make_shared<const PerformanceShown>(std::move(next)));
+    }
+
     // One Inspector command: the candidate starts from the accepted state, takes the command's edit and
     // becomes the presented state when the runtime accepts its presentation.
     void execute(const std::string& command, ui::Change& change) {
+        if (command.starts_with("performance.")) return perform(command, change);
         const auto fail = [&](std::string code, std::string path, std::string message) {
             (void)path;
             change.fail(std::move(code), std::move(message));
@@ -2507,7 +2616,9 @@ private:
             key = key.substr(prefix.size(), key.size() - prefix.size() - suffix.size());
             candidate.dock = take(resize_split(candidate.dock, key, *change.size()));
         } else if (command.starts_with("dock.show.")) {
-            candidate.dock = take(activate_panel(candidate.dock, command.substr(10)));
+            // The Performance panel opens beside the Inspector when the layout does not list it.
+            const auto panel = command.substr(10);
+            candidate.dock = take(activate_panel(add_panel(std::move(candidate.dock), panel, "inspector"), panel));
         } else if (command == "dock.move") {
             // Arguments are validated against the descriptor; the target and the move against the layout.
             const auto panel = std::get<std::string>(arguments.at("panel"));
@@ -2840,6 +2951,44 @@ public:
         // Finishing removes Cancel; focus moves to Close in its place.
         if (cancel_focused && !working()) focus_id("check-close");
         return true;
+    }
+    // Whether the Performance panel is shown with a live display, so the host refreshes it.
+    bool observing() const {
+        return panel_shown(state.dock, "performance") &&
+               performance.read([](const std::shared_ptr<const PerformanceShown>& shown) { return !shown->paused; });
+    }
+    // Shows the profiler's newest frames once the live panel's snapshot is performance_refresh seconds old at host
+    // time `now`, in nondecreasing seconds; the first call refreshes at once. Returns whether the view changed.
+    bool refresh_performance(double now) {
+        if (!observing() || (performance_at && now - *performance_at < performance_refresh)) return false;
+        performance_at = now;
+        auto next = *performance.read();
+        next.snapshot = profiler->snapshot(performance_frames);
+        next.capturing = profiler->enabled();
+        if (next.snapshot == performance.read()->snapshot && next.capturing == performance.read()->capturing)
+            return false;
+        (void)take(call([&] {
+            return runtime.update([&](ui::Change& change) {
+                change.set(performance, std::make_shared<const PerformanceShown>(std::move(next)));
+            });
+        }));
+        return true;
+    }
+    // Replaces the Inspector's own profiler outside any update, such as to start capture, optionally reading
+    // `clock`; the panel then shows the new, empty history.
+    void profile(ProfilingOptions options, std::unique_ptr<ProfileClock> clock = nullptr) {
+        require(profiler == &owned_profiler, "Only the Inspector's own profiler can be replaced");
+        if (clock) options.clock = clock.get();
+        owned_profiler = take(FrameProfiler::create(options));
+        profile_clock = std::move(clock);
+        performance_at.reset();
+        const auto paused = performance.read()->paused;
+        (void)take(call([&] {
+            return runtime.update([&](ui::Change& change) {
+                change.set(performance, std::make_shared<const PerformanceShown>(
+                                            PerformanceShown{.capturing = owned_profiler.enabled(), .paused = paused}));
+            });
+        }));
     }
     // Focuses the shown item's Hierarchy row, or nothing when the search hides it.
     void focus_row() {
@@ -4426,7 +4575,7 @@ void palette_smoke() {
 
     // A disabled command stays listed with its reason; Enter and a click run nothing.
     input(KeyDown{Key::f1});
-    input(kumihimo::TextInput{"clear"});
+    input(kumihimo::TextInput{"clear search"});
     const auto before = app.executions;
     require(rows() == Rows{"hierarchy.clear_search"} && active() == "hierarchy.clear_search" &&
                 app.observed("palette-detail").name == "The search is empty.",
@@ -7980,7 +8129,8 @@ void dock_smoke() {
                 app.observed("dock-split-main-handle").name.starts_with("Resize Panels"),
             "The default workspace must dock the Hierarchy left of the Inspector");
     const auto info = take(app.view.commands.lookup("dock.move"));
-    require(info.descriptor.parameters.size() == 3 && info.descriptor.parameters[0].choices.size() == 2 &&
+    require(info.descriptor.parameters.size() == 3 &&
+                info.descriptor.parameters[0].choices.size() == panel_titles.size() &&
                 info.descriptor.parameters[1].type == CommandParameterType::string &&
                 info.descriptor.parameters[2].choices.size() == 5 && info.state.enabled,
             "dock.move must declare its panel, target and placement");
@@ -8301,6 +8451,85 @@ void workflow_smoke() {
 
 // Window-free smoke cases. Each builds its own App, so CTest runs them as separate processes; the table order is
 // the order a bare `kumihimo_inspector_hierarchy` run uses.
+// The Performance panel opens beside the Inspector and observes the Inspector's own runtime: a live display that
+// refreshes at most every 100 ms, a held display while capture continues, frame selection, stopped capture and a
+// cleared history. A stepping clock makes every duration repeatable; no command changes the items or their history.
+void performance_smoke() {
+    App app;
+    const auto success = CommandOutcomeStatus::success;
+    const auto name = [&](std::string id) { return app.observed(std::move(id)).name; };
+    // The number of frames the status reports as recorded.
+    const auto recorded = [&] {
+        const auto status = name("performance-status");
+        const auto of = status.find(" shown of ") + 10;
+        return std::stoull(status.substr(of, status.find(' ', of) - of));
+    };
+    require(!app.view.tree->find("performance") && !app.observing() && !dock_panel_stack(app.state.dock, "performance"),
+            "The Performance panel starts closed");
+    app.profile({.enabled = true}, std::make_unique<StepClock>(250'000));
+    require(app.invoke("dock.show.performance").status == success &&
+                app.state.dock.root.panes[1].panels == std::vector<std::string>{"inspector", "performance"} &&
+                app.state.dock.root.panes[1].active == "performance" && app.observing() &&
+                app.view.tree->find("performance-plot"),
+            "Show Performance panel opens it beside the Inspector");
+    const auto history = app.state.history.entries.size();
+    require(app.refresh_performance(0) && recorded() > 0 && name("performance-status").starts_with("Capturing. ") &&
+                name("performance-status").ends_with("Figures include this panel's own updates.") &&
+                name("performance-summary").find("median ") != std::string::npos &&
+                app.observed("performance-capture").selected == true,
+            "A refresh shows the frames the Inspector's runtime recorded, labelled inclusive");
+    const auto first = recorded();
+    require(!app.refresh_performance(.05), "The display refreshes at most every 100 ms");
+    require(app.refresh_performance(.1) && recorded() > first, "A later refresh shows newer frames, its own included");
+
+    // Pausing holds the shown frames while the profiler keeps recording, such as an item edit's; resuming shows them.
+    app.action("performance-pause");
+    const auto held = recorded();
+    require(app.invoke("item.enabled").status == success, "An item edit runs beside the panel");
+    require(app.observed("performance-pause").selected == true && !app.observing() && !app.refresh_performance(1) &&
+                recorded() == held && name("performance-status").starts_with("Capturing, display paused."),
+            "A paused display holds its frames");
+    app.action("performance-pause");
+    require(recorded() > held + 1 && app.observing(), "Resuming shows the frames recorded meanwhile");
+
+    // Selection steps through the shown frames and details the selected one.
+    require(name("performance-selected") == "No frame selected" &&
+                name("performance-detail-empty").starts_with("Select"),
+            "Nothing is selected at first");
+    app.action("performance-latest");
+    const auto latest = std::stoull(name("performance-selected").substr(6));
+    app.action("performance-older");
+    const auto older = std::to_string(latest - 1);
+    require(name("performance-selected") == "Frame " + older + " selected" &&
+                name("performance-detail-title").starts_with("Frame " + older + ": ") &&
+                app.view.tree->find(ui::table_cell_id("performance-stages", "layout", "stage")) &&
+                name("performance-plot-summary")
+                    .ends_with("Selected " + older + ": CPU update " +
+                               *app.observed(ui::table_cell_id("performance-frames", older, "cpu")).value),
+            "Older selects the frame before the newest, marked in the plot and detailed with its stages");
+
+    // Stopping capture records nothing more; Clear drops the history and the selection.
+    app.action("performance-capture");
+    (void)app.refresh_performance(2);
+    const auto stopped = recorded();
+    require(app.invoke("item.enabled").status == success, "An item edit runs beside the panel");
+    (void)app.refresh_performance(3);
+    require(app.observed("performance-capture").selected == false && recorded() == stopped &&
+                name("performance-status").starts_with("Capture stopped."),
+            "Stopped capture records no frames");
+    app.action("performance-clear");
+    require(name("performance-status") ==
+                    "Capture stopped. 0 frames shown of 0 recorded. Figures include this panel's own updates." &&
+                name("performance-selected") == "No frame selected" && !app.observed("performance-older").enabled,
+            "Clear empties the shown history and the selection");
+    require(app.state.history.entries.size() == history + 2, "Only the two item edits enter the history");
+
+    // Reset panel layout closes the panel.
+    require(app.invoke("dock.reset").status == success && !app.view.tree->find("performance") && !app.observing(),
+            "Reset panel layout closes the Performance panel");
+    std::cout << "Inspector Performance panel: open, live refresh, pause, selection, stopped capture, clear and reset "
+                 "passed.\n";
+}
 struct SmokeCase {
     std::string_view name;
     void (*run)();
@@ -8330,6 +8559,7 @@ constexpr std::array smoke_cases{
     SmokeCase{"breadcrumb", breadcrumb_smoke},
     SmokeCase{"palette", palette_smoke},
     SmokeCase{"dock", dock_smoke},
+    SmokeCase{"performance", performance_smoke},
     SmokeCase{"visibility", visibility_smoke},
     SmokeCase{"shadows", shadows_smoke},
     SmokeCase{"purpose", purpose_smoke},
@@ -8430,6 +8660,19 @@ struct SnapshotScenario {
 };
 constexpr SnapshotScenario snapshot_scenarios[] = {
     {"initial", "Launch state", [](App&, SnapshotRecorder&) {}},
+    {"performance",
+     "Performance panel in a 960x864 window over frames recorded with a fixed 0.25 ms clock step, the frame before "
+     "the newest selected",
+     [](App& app, SnapshotRecorder& recorder) {
+         recorder.resize({960, 812 + status_bar_height + menu_bar_height});
+         app.profile({.enabled = true}, std::make_unique<StepClock>(250'000));
+         recorder.click("hierarchy-item-sphere");
+         recorder.click("hierarchy-item-cube");
+         (void)app.invoke("dock.show.performance");
+         (void)app.refresh_performance(0);
+         app.action("performance-latest");
+         app.action("performance-older");
+     }},
     {"shadows-motion", "Cast shadows Switch halfway through turning off",
      [](App& app, SnapshotRecorder& recorder) {
          app.action("sections-tab-display");
@@ -9050,6 +9293,10 @@ int native(bool smoke) {
     };
     // Even a slow raster pass must get a final settled frame after an intermediate sample.
     window.animating = [&] { return app.working() || app.waiting() || (motion && app.animating(sampled_time)); };
+    // The Performance panel records the window's runtime updates from launch and shows them about every 100 ms
+    // while it is shown and live.
+    app.profile({.enabled = true});
+    window.poll = [&] { return app.refresh_performance(clock()); };
     window.focused = [&]() -> std::optional<Rect> {
         const auto focused = app.view.focused;
         if (!focused || !take(scroll_into_view(app.view.hit(), *focused)).empty()) return {};

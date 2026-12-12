@@ -38,7 +38,7 @@ Reduce avoidable runtime work before accelerating what remains. Select independe
 ### Measurement and regression evidence
 
 - Extend the [Inspector benchmark](../guides/development.md#performance-benchmark-suite) with representative workloads (idle UI, focus moves, local edits, scrolling, mixed Japanese text, Slang animation, large collections, resize and DPI changes, resource churn), per-stage timings and work counters, cache statistics and allocation/upload counts.
-- Performance Inspector: [frame profiler](../architecture/inspection.md#implemented-frame-profiling) records in the runtime facade and renderers, frame-correlated work counters, optional completion-safe asynchronous Vulkan timestamps, and a live CPU/GPU view built from reusable plots. Keep timing outside deterministic replay equality; expose missing samples and profiling overhead. Select independent slices from the [Performance Inspector proposal](../proposals/performance-inspector.md).
+- Performance Inspector: optional completion-safe asynchronous Vulkan timestamps and a combined CPU/GPU view in the [PerformancePanel](../guides/performance-panel.md). Keep timing outside deterministic replay equality; expose missing samples and profiling overhead. Select independent slices from the [Performance Inspector proposal](../proposals/performance-inspector.md).
 - Performance regression comparisons with deterministic work-count checks and environment-aware timing baselines. Keep expensive or noisy measurements outside required PR checks unless evidence justifies promotion.
 
 ### Reactive evaluation and presentation
