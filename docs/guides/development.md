@@ -122,11 +122,11 @@ Public headers under `include/`, CMake/build/consumer files, scripts/workflows, 
 
 There is no example-specific change detection or PR example build/run, even when examples or their fixtures change. Example compilation, all smokes and Diagnostics/Settings fixtures belong to main integration; regressions specific to those applications may therefore first appear after merge. The [selector regression checks](../../scripts/test-select-ci.ps1) cover ordinary/mixed changes, missing input and conservative core-consumer fallback. Optional Vulkan/font/native-host changes still require their dedicated checks; a core-only run does not validate those modules. FetchContent remains manual only.
 
-The [integration workflow](../../.github/workflows/integration.yml) runs every registered check in Release, and every check except the extended ones in Debug, on main pushes or manual dispatch. Its `Suite / <suite> / windows-x64 / <configuration>` jobs run the `core`, `examples`, `inspector` and `fixtures` suites, each building only its own suite target; together they hold every check except the source imports. Each add_subdirectory source consumer (`core`, `first-app`, `settings-starter`, `renderer-diagnostics`) runs as its own `Source consumer / <consumer> / windows-x64 / <configuration>` job through the [driver](../../tests/cmake/run-consumer.cmake) directly, without configuring the parent repository, and uploads its own phase record and logs. The [Nightly workflow](../../.github/workflows/nightly.yml) and the [release workflow](../../.github/workflows/release.yml) call the integration workflow with full Debug coverage, so every check still runs in Debug; the release workflow retains tag/manual release verification and publication. None of these workflows runs FetchContent; automatic coverage no longer detects regressions specific to that import branch. Optional GPU/font/native evidence follows its separate procedures. Cancel superseded PR/integration runs; do not cancel tag publication through their concurrency groups.
+The [integration workflow](../../.github/workflows/integration.yml) runs every registered check in Release, and every check except the extended ones in Debug, on main pushes or manual dispatch. Its `Suite / <suite> / windows-x64 / <configuration>` jobs run the `core`, `examples`, `inspector` and `fixtures` suites, each building only its own suite target; together they hold every check except the source imports. Each add_subdirectory source consumer (`core`, `first-app`, `settings-starter`, `renderer-diagnostics`) and the [installed consumer](#install-workflow) (`installed`) runs as its own `Consumer / <consumer> / windows-x64 / <configuration>` job through the [driver](../../tests/cmake/run-consumer.cmake) directly, without configuring the parent repository, and uploads its own phase record and logs. The [Nightly workflow](../../.github/workflows/nightly.yml) and the [release workflow](../../.github/workflows/release.yml) call the integration workflow with full Debug coverage, so every check still runs in Debug; the release workflow retains tag/manual release verification and publication. None of these workflows runs FetchContent; automatic coverage no longer detects regressions specific to that import branch. Optional GPU/font/native evidence follows its separate procedures. Cancel superseded PR/integration runs; do not cancel tag publication through their concurrency groups.
 
 A check is *extended* when its Debug cost is large and other checks of its suite already reach its behavior in Debug. `kumihimo_mark_extended_checks(<name>...)` in [test registration](../../cmake/testing/TestRegistration.cmake) adds the `extended` CTest label. The extended checks run in every Release run and, in Debug, only with full coverage:
 
-| Workflow | Trigger | Debug | Release | Source consumers |
+| Workflow | Trigger | Debug | Release | Consumers |
 | --- | --- | --- | --- | --- |
 | [Integration](../../.github/workflows/integration.yml) | Main push, manual | Without extended checks (`representative`) | Every check | Debug and Release |
 | [Nightly](../../.github/workflows/nightly.yml) | 18:30 UTC daily, manual | Every check (`full`) | Not run | Not run |
@@ -258,7 +258,22 @@ cmake --build build --config Debug --target kumihimo_core
 cmake --install build --config Debug --prefix C:/sdk/kumihimo
 ```
 
-The prefix receives the public headers under `include/kumihimo`, the library under `lib` (`kumihimo_cored.lib` for Debug), the `kumihimo::core` export targets under `lib/cmake/kumihimo` with their paths relative to the prefix, and `LICENSE` and `THIRD_PARTY_NOTICES.md` under `share/kumihimo`; directory names follow `GNUInstallDirs`. The package configuration that lets `find_package(kumihimo)` load these targets is not installed yet; the [installed SDK](../roadmap/current.md#installed-sdk) milestone owns the rest. The `install_core` check installs the tested configuration into `<build>/install-checks/<configuration>`.
+The prefix receives the public headers under `include/kumihimo`, the library under `lib` (`kumihimo_cored.lib` for Debug), the `kumihimo::core` export targets under `lib/cmake/kumihimo` with their paths relative to the prefix, and `LICENSE` and `THIRD_PARTY_NOTICES.md` under `share/kumihimo`; directory names follow `GNUInstallDirs`. `lib/cmake/kumihimo` also holds `kumihimoConfig.cmake` and its version file, so a host finds the prefix through `CMAKE_PREFIX_PATH`:
+
+```cmake
+find_package(kumihimo 0.6.0 EXACT CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE kumihimo::core)
+```
+
+The version must match exactly: 0.x releases promise no compatibility between versions, and a request without a version accepts any. Core is always loaded and searches for no optional dependency. `COMPONENTS` may name `core`; the known optional components `vulkan` and `fonts` are not installed yet, so requiring one fails with a message saying so, and an unknown name fails as unknown. `OPTIONAL_COMPONENTS` never fails the package and sets `kumihimo_<component>_FOUND` instead. The [installed SDK](../roadmap/current.md#installed-sdk) milestone owns the rest.
+
+The `install_core` check installs the tested configuration into `<build>/install-checks/<configuration>`. The `installed_consumer` check runs the [consumer driver](../../tests/cmake/run-consumer.cmake) with `CONSUMER=installed`: it configures and builds a fresh core-only Kumihimo with the same toolchain, installs it into a staging prefix, checks the [diagnostics](../../tests/cmake/installed-diagnostics/CMakeLists.txt) for unknown, uninstalled and optional components and other versions, then configures the [installed host](../../tests/cmake/installed-consumer/CMakeLists.txt) with that prefix as its only package location and both package registries off, builds it and runs it. Run it directly as Integration does:
+
+```powershell
+cmake -DCONSUMER=installed -DCONFIG=Debug -P tests/cmake/run-consumer.cmake
+```
+
+Its phases and logs are under `build/source-consumers/installed/<configuration>`.
 
 ## Source-consumption workflow
 
@@ -307,7 +322,7 @@ Automatic CTest imports use add_subdirectory only, including when Vulkan is enab
 
 The [driver](../../tests/cmake/run-consumer.cmake) forwards the configured generator, platform, toolset, toolchain and optional SDK paths into isolated host builds. Per-phase logs, executables and libraries are under `<build>/source-consumers/<import>[-vulkan]/<configuration>` (copied applications add their starter name before the import); fixture tests are separate from runtime GPU tests. Imports remain `RUN_SERIAL`; this change does not establish safe concurrency. Each run writes `phases.json` beside its logs when each phase starts and ends, with consumer, configuration, generator, build parallelism and each phase's status, whole seconds and result, so a timed-out run still shows the phase that was running.
 
-Run one consumer without configuring the parent repository, as Integration does. `CONSUMER` is `core` (the default), `first-app`, `settings-starter` or `renderer-diagnostics`; `PARALLEL` sets the nested build parallelism (default 2); `CONSUMER_ROOT` defaults to `build/source-consumers`; `GENERATOR`, `PLATFORM`, `TOOLSET` and `TOOLCHAIN` are optional and otherwise follow CMake's defaults, and `CXX_COMPILER` selects the compiler and `COMPILER_LAUNCHER` a [compiler cache](#compiler-cache) for generators other than Visual Studio and Xcode. The Vulkan consumer still needs the registered CTest entry from a Vulkan-enabled configure.
+Run one consumer without configuring the parent repository, as Integration does. `CONSUMER` is `core` (the default), `installed`, `first-app`, `settings-starter` or `renderer-diagnostics`; `PARALLEL` sets the nested build parallelism (default 2); `CONSUMER_ROOT` defaults to `build/source-consumers`; `GENERATOR`, `PLATFORM`, `TOOLSET` and `TOOLCHAIN` are optional and otherwise follow CMake's defaults, and `CXX_COMPILER` selects the compiler and `COMPILER_LAUNCHER` a [compiler cache](#compiler-cache) for generators other than Visual Studio and Xcode. The Vulkan consumer still needs the registered CTest entry from a Vulkan-enabled configure.
 
 ```powershell
 cmake -DCONSUMER=first-app -DCONFIG=Debug -DPLATFORM=x64 -DPARALLEL=2 -P tests/cmake/run-consumer.cmake
