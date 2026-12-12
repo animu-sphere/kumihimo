@@ -99,7 +99,7 @@ if(NOT CONSUMER STREQUAL "core")
     set(copy_from "${kumihimo_source}/examples/${CONSUMER}")
     if(CONSUMER STREQUAL "installed")
         set(copy_from "${kumihimo_source}/tests/cmake/installed-consumer")
-        list(APPEND copy_files vulkan.cpp fonts.cpp)
+        list(APPEND copy_files vulkan.cpp fonts.cpp tools.cpp)
     elseif(CONSUMER STREQUAL "first-app")
         list(APPEND copy_files first-app.kumihimo)
     elseif(CONSUMER STREQUAL "settings-starter")
@@ -168,7 +168,8 @@ if(CONSUMER STREQUAL "installed")
         -DCMAKE_FIND_USE_PACKAGE_REGISTRY:BOOL=OFF -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY:BOOL=OFF
         "-DKUMIHIMO_EXPECTED_VERSION:STRING=${kumihimo_version}")
     # Optional components, comma-separated so each list stays one argument.
-    set(installed_components "")
+    # Every installed run includes the tools component.
+    set(installed_components tools)
     set(kumihimo_component_args "")
     if(WITH_VULKAN)
         list(APPEND installed_components vulkan)
@@ -358,15 +359,17 @@ function(check_no_paths directory)
 endfunction()
 if(CONSUMER STREQUAL "installed")
     # A fresh core-only Kumihimo build and a fresh prefix every run.
+    # The host's cache too: a kept kumihimo_DIR would bypass the prefix under test.
     file(REMOVE_RECURSE "${installed_build}" "${installed_build}-other" "${installed_staging}"
-        "${consumer_binary}/moved" "${consumer_binary}/diagnostics" "${consumer_binary}/first-app")
+        "${consumer_binary}/moved" "${consumer_binary}/diagnostics" "${consumer_binary}/first-app"
+        "${consumer_binary}/CMakeCache.txt" "${consumer_binary}/CMakeFiles")
     # Debug and Release share the prefix; the run consumes CONFIG.
     set(other_config Debug)
     if(CONFIG STREQUAL "Debug")
         set(other_config Release)
     endif()
     set(kumihimo_args -S "${kumihimo_source}" -DBUILD_SHARED_LIBS:BOOL=OFF -DBUILD_TESTING:BOOL=OFF
-        -DKUMIHIMO_BUILD_TESTING:BOOL=OFF -DKUMIHIMO_BUILD_EXAMPLES:BOOL=OFF -DKUMIHIMO_BUILD_TOOLS:BOOL=OFF
+        -DKUMIHIMO_BUILD_TESTING:BOOL=OFF -DKUMIHIMO_BUILD_EXAMPLES:BOOL=OFF -DKUMIHIMO_BUILD_TOOLS:BOOL=ON
         -DKUMIHIMO_INSTALL:BOOL=ON ${kumihimo_component_args} ${vulkan_args})
     consumer_step(kumihimo-configure "${CMAKE_COMMAND}" -B "${installed_build}" ${toolchain_args} ${kumihimo_args})
     file(STRINGS "${installed_build}/CMakeCache.txt" generator_entry REGEX "^CMAKE_GENERATOR:INTERNAL=")
