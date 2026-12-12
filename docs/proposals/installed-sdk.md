@@ -1,6 +1,6 @@
 # Installed SDK (CMake package)
 
-> Proposed design, partly implemented: `KUMIHIMO_INSTALL`, the [install rules](../guides/development.md#install-workflow) for the static core, its headers, export targets and licenses, the package configuration with its version file and component diagnostics, checked from a moved prefix holding Debug and Release, and the `vulkan`, `fonts` and `tools` package components, the `vulkan` one with its primitive SPIR-V, shader ABI and host shader functions, and the binary SDK archive the release workflow attaches. Everything else on this page is proposed; Kumihimo is consumed from source through the [source-consumption workflow](../guides/development.md#source-consumption-workflow). Selected slices are in [current work](../roadmap/current.md#installed-sdk), the rest in the [backlog](../roadmap/backlog.md#unscheduled--installed-sdk).
+> Proposed design, partly implemented: `KUMIHIMO_INSTALL`, the [install rules](../guides/development.md#install-workflow) for the static core, its headers, export targets and licenses, the package configuration with its version file and component diagnostics, checked from a moved prefix holding Debug and Release, and the `vulkan`, `fonts` and `tools` package components, the `vulkan` one with its primitive SPIR-V, shader ABI and host shader functions, and the binary SDK archive the release workflow attaches. Everything else on this page is proposed; the remaining slices are in the [backlog](../roadmap/backlog.md#unscheduled--installed-sdk).
 
 ## Goal
 

@@ -212,7 +212,7 @@ Keep candidates independent where possible; the binding and change contract unde
 
 ## Unscheduled — Installed SDK
 
-Slices of the [installed SDK proposal](../proposals/installed-sdk.md#slices) not selected in [current work](current.md#installed-sdk); the proposal owns their design.
+Remaining slices of the [installed SDK proposal](../proposals/installed-sdk.md#slices); the proposal owns their design.
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
