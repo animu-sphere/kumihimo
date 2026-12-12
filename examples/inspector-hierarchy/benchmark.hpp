@@ -1,5 +1,6 @@
 #pragma once
 
+#include <kumihimo/inspection/profiling.hpp>
 #include <chrono>
 #include <cstddef>
 #include <functional>
@@ -17,14 +18,22 @@ using Counters = std::map<std::string, std::size_t, std::less<>>;
 struct Sample {
     using Clock = std::chrono::steady_clock;
     Clock::duration elapsed{};
+    // With --profile, records the runtime frames that start within the bracketed operation; a workload gives it
+    // to the runtime it times.
+    kumihimo::FrameProfiler* profiler = nullptr;
 
     template<class Operation> decltype(auto) time(Operation&& operation) {
+        if (profiler) profiler->enable(true);
         const auto start = Clock::now();
         struct Stop {
             Clock::time_point start;
             Clock::duration& elapsed;
-            ~Stop() { elapsed = Clock::now() - start; }
-        } stop{start, elapsed};
+            kumihimo::FrameProfiler* profiler;
+            ~Stop() {
+                elapsed = Clock::now() - start;
+                if (profiler) profiler->enable(false);
+            }
+        } stop{start, elapsed, profiler};
         return std::forward<Operation>(operation)();
     }
 };
@@ -41,6 +50,7 @@ struct Workload {
 int run(std::span<char*> args, std::span<const Workload> workloads);
 inline constexpr std::string_view usage =
     "--benchmark [all|<workload>] [--warmup <n>] [--samples <n>] [--machine <label>] [--revision <label>]\n"
+    "       [--profile]\n"
     "       kumihimo_inspector_hierarchy --benchmark --list\n";
 
 } // namespace inspector_benchmark

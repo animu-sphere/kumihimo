@@ -1,6 +1,8 @@
 #include "benchmark.hpp"
 #include "../../tools/snapshot/src/json.hpp"
 #include <algorithm>
+#include <array>
+#include <optional>
 #include <charconv>
 #include <climits>
 #include <iostream>
@@ -21,29 +23,81 @@ std::size_t parse_count(std::string_view option, std::string_view source, std::s
     return value;
 }
 
-JsonValue measure(const Workload& workload, std::size_t warmup, std::size_t samples) {
+double median_of(std::vector<double> values) {
+    std::sort(values.begin(), values.end());
+    const auto n = values.size();
+    return (values[(n - 1) / 2] + values[n / 2]) / 2;
+}
+
+// The runtime frames one sample's timed operation recorded: their count and summed work, which must repeat, and
+// each stage's summed exclusive time.
+struct Profiled {
+    Counters work;
+    std::array<std::optional<double>, kumihimo::cpu_stage_count> stages{};
+};
+Profiled profiled(const kumihimo::ProfilingSnapshot& snapshot) {
+    using namespace kumihimo;
+    Profiled result;
+    result.work.emplace("frames", snapshot.frames.size());
+    for (const auto& frame : snapshot.frames) {
+        if (frame.dropped_scopes > 0) throw std::runtime_error("The profiler dropped a stage scope");
+        ++result.work[std::string("outcome_") + (frame.outcome == FrameOutcome::accepted    ? "accepted"
+                                                 : frame.outcome == FrameOutcome::unchanged ? "unchanged"
+                                                                                            : "rejected")];
+        // Node counts describe the accepted presentation rather than work; the workload counters report them.
+        for (std::size_t c = 0; c < work_counter_count; ++c)
+            if (const auto value = frame.counters[c]; value && WorkCounter(c) != WorkCounter::nodes)
+                result.work[std::string(to_string(WorkCounter(c)))] += static_cast<std::size_t>(*value);
+        for (std::size_t s = 0; s < cpu_stage_count; ++s) {
+            const auto& stage = frame.stages[s];
+            result.work[std::string(to_string(CpuStage(s))) + "_calls"] += stage.calls;
+            if (stage.exclusive.nanoseconds)
+                result.stages[s] = result.stages[s].value_or(0) + static_cast<double>(*stage.exclusive.nanoseconds);
+        }
+    }
+    std::erase_if(result.work, [](const auto& entry) { return entry.second == 0 && entry.first != "frames"; });
+    return result;
+}
+
+JsonValue measure(const Workload& workload, std::size_t warmup, std::size_t samples, bool profile) {
     Counters counters;
     std::vector<double> times;
     times.reserve(samples);
     JsonValue::Array raw;
     raw.reserve(samples);
+    std::optional<kumihimo::FrameProfiler> profiler;
+    if (profile) profiler = std::move(*kumihimo::FrameProfiler::create({.history_capacity = 1000}).value);
+    Counters work;
+    std::array<std::vector<double>, kumihimo::cpu_stage_count> stages;
     for (std::size_t i = 0; i < warmup + samples; ++i) {
         Sample sample;
+        sample.profiler = profiler ? &*profiler : nullptr;
         auto observed = workload.run(sample);
         if (i == 0)
             counters = std::move(observed);
         else if (observed != counters)
             throw std::runtime_error(std::string(workload.name) + ": counters varied between iterations");
+        if (profiler) {
+            auto frames = profiled(profiler->snapshot());
+            profiler->clear();
+            if (i == 0)
+                work = std::move(frames.work);
+            else if (frames.work != work)
+                throw std::runtime_error(std::string(workload.name) + ": profiled work varied between iterations");
+            if (i >= warmup)
+                for (std::size_t s = 0; s < kumihimo::cpu_stage_count; ++s)
+                    if (frames.stages[s]) stages[s].push_back(*frames.stages[s]);
+        }
         if (i < warmup) continue;
         const double ns = std::chrono::duration<double, std::nano>(sample.elapsed).count();
         times.push_back(ns);
         raw.push_back({ns});
     }
     std::sort(times.begin(), times.end());
-    const double median = (times[(samples - 1) / 2] + times[samples / 2]) / 2;
+    const double median = median_of(times);
     JsonValue::Object counts;
     for (const auto& [name, value] : counters) counts.emplace(name, JsonValue{static_cast<double>(value)});
-    return {JsonValue::Object{
+    JsonValue::Object result{
         {"name", {std::string(workload.name)}},
         {"description", {std::string(workload.description)}},
         {"backend", {std::string(workload.backend)}},
@@ -55,7 +109,21 @@ JsonValue measure(const Workload& workload, std::size_t warmup, std::size_t samp
                             {"median", {median}},
                             {"p95", {times[(95 * samples + 99) / 100 - 1]}},
                             {"max", {times.back()}}}}},
-    }};
+    };
+    if (profiler) {
+        JsonValue::Object profiled_work;
+        for (const auto& [name, value] : work) profiled_work.emplace(name, JsonValue{static_cast<double>(value)});
+        // A stage's median over the samples in which it ran; stages that ran in no sample are absent.
+        JsonValue::Object stage_medians;
+        for (std::size_t s = 0; s < kumihimo::cpu_stage_count; ++s)
+            if (!stages[s].empty())
+                stage_medians.emplace(std::string(kumihimo::to_string(kumihimo::CpuStage(s))),
+                                      JsonValue{median_of(stages[s])});
+        result.emplace("profile",
+                       JsonValue{JsonValue::Object{{"work", {std::move(profiled_work)}},
+                                                   {"stage_exclusive_median_ns", {std::move(stage_medians)}}}});
+    }
+    return {std::move(result)};
 }
 } // namespace
 
@@ -77,11 +145,16 @@ int run(std::span<char*> args, std::span<const Workload> workloads) {
     std::size_t samples = 20;
     std::string machine;
     std::string revision;
+    bool profile = false;
     try {
-        for (std::size_t i = 0; i < args.size(); i += 2) {
+        for (std::size_t i = 0; i < args.size(); ++i) {
             const std::string_view option = args[i];
-            if (i + 1 == args.size()) throw std::runtime_error("Missing value for " + std::string(option));
-            const std::string_view value = args[i + 1];
+            if (option == "--profile") {
+                profile = true;
+                continue;
+            }
+            if (++i == args.size()) throw std::runtime_error("Missing value for " + std::string(option));
+            const std::string_view value = args[i];
             if (option == "--warmup")
                 warmup = parse_count(option, value, 0);
             else if (option == "--samples")
@@ -104,7 +177,8 @@ int run(std::span<char*> args, std::span<const Workload> workloads) {
 
     JsonValue::Array results;
     for (const auto& workload : workloads)
-        if (selected == "all" || selected == workload.name) results.push_back(measure(workload, warmup, samples));
+        if (selected == "all" || selected == workload.name)
+            results.push_back(measure(workload, warmup, samples, profile));
     const JsonValue report{JsonValue::Object{
         {"version", {1.0}},
         {"configuration", {std::string(KUMIHIMO_BENCHMARK_CONFIG)}},
@@ -117,6 +191,7 @@ int run(std::span<char*> args, std::span<const Workload> workloads) {
         {"revision", {std::move(revision)}},
         {"warmup", {static_cast<double>(warmup)}},
         {"samples", {static_cast<double>(samples)}},
+        {"profiling", {profile}},
         {"workloads", {std::move(results)}},
     }};
     std::cout << kumihimo::snapshot_detail::write_json(report) << '\n';

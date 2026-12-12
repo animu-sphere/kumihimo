@@ -15,6 +15,7 @@
 #include <kumihimo/input/split_pane.hpp>
 #include <kumihimo/input/text_pointer.hpp>
 #include <kumihimo/inspection/inspection.hpp>
+#include <kumihimo/inspection/profiling.hpp>
 #include <kumihimo/layout/layout_box.hpp>
 #include <kumihimo/render/paint.hpp>
 #include <kumihimo/replay/replay.hpp>
@@ -264,6 +265,13 @@ struct RuntimeOptions {
     // time. Geometry fields, transform and layout present their targets. Styles, layout, input and presentation()
     // keep the targets. Off by default, for hosts that ease the presented styles themselves.
     bool transitions = false;
+    // Optional and host-owned. Records each call that can change the presentation (mount, reload, dispatch, ime,
+    // activate, invoke, update, resize and advance) as one frame: accepted when it accepted a presentation, with
+    // that presentation's generation and node count, unchanged, or rejected. The frame times the document update,
+    // command handlers, style, layout, semantics, paint and render preparation stages and counts commands, layout
+    // passes, semantic entries and paint commands. A host that opens a frame around runtime calls, such as to
+    // declare its frame or time its own stages, records them in that frame. It must outlive the runtime.
+    FrameProfiler* profiler = nullptr;
 };
 
 // The accepted presentation's stages, for a host that routes some input with dispatchers of its own, which the
@@ -614,6 +622,8 @@ private:
     struct NodeDrag;
     using Offsets = std::map<std::string, Point, std::less<>>;
     template<class T, class U> static Result<T> located(const View&, Result<U>&);
+    // Runs one public call as a profiled frame when RuntimeOptions::profiler is set.
+    template<class Work> Result<RuntimeUpdate> profiled(Work&&);
     Result<std::optional<Restyled>> restyle(const View&, const InteractionState&) const;
     // Resolved styles whose shader requests the declarations accept; the mismatches otherwise.
     Result<std::vector<ResolvedStyle>> checked(Result<std::vector<ResolvedStyle>>) const;
