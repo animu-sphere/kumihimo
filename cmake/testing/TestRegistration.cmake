@@ -34,7 +34,7 @@ set(KUMIHIMO_SUITES_FOR_contract core vulkan fonts)
 set(KUMIHIMO_SUITES_FOR_smoke examples inspector)
 set(KUMIHIMO_SUITES_FOR_fixture fixtures vulkan fonts)
 set(KUMIHIMO_SUITES_FOR_native native vulkan fonts)
-set(KUMIHIMO_SUITES_FOR_import consumers vulkan)
+set(KUMIHIMO_SUITES_FOR_import consumers vulkan fonts)
 
 # Shared by both registration forms: validates the pairing, adds the test with
 # its kind and suite labels, and records it for the manifest and the
