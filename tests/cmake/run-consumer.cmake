@@ -182,7 +182,8 @@ if(CONSUMER STREQUAL "installed")
     endif()
     list(JOIN installed_components "," installed_components)
     list(APPEND package_args "-DKUMIHIMO_INSTALLED_COMPONENTS:STRING=${installed_components}")
-    list(APPEND configure_args ${package_args} "-DKUMIHIMO_CONSUMER_COMPONENTS:STRING=${installed_components}")
+    list(APPEND configure_args ${package_args} "-DKUMIHIMO_CONSUMER_COMPONENTS:STRING=${installed_components}"
+        "-DKUMIHIMO_EXPECTED_PREFIX:PATH=${installed_prefix}")
     # Dependencies such as HarfBuzz stay where the parent configure found them.
     if(consumer_prefix_path)
         set(ENV{CMAKE_PREFIX_PATH} "${consumer_prefix_path}")
