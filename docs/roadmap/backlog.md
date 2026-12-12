@@ -38,7 +38,7 @@ Reduce avoidable runtime work before accelerating what remains. Select independe
 ### Measurement and regression evidence
 
 - Extend the [Inspector benchmark](../guides/development.md#performance-benchmark-suite) with representative workloads (idle UI, focus moves, local edits, scrolling, mixed Japanese text, Slang animation, large collections, resize and DPI changes, resource churn), per-stage timings and work counters, cache statistics and allocation/upload counts.
-- Bounded frame profiling, invalidation-cause observations, CPU stage timings and optional asynchronous GPU timestamps, exposed through [inspection](../architecture/inspection.md#proposed-performance-metrics) and a practical Performance Inspector; trace export when a concrete consumer needs it.
+- Performance Inspector: [frame profiler](../architecture/inspection.md#implemented-frame-profiling) records in the runtime facade and renderers, frame-correlated work counters, optional completion-safe asynchronous Vulkan timestamps, and a live CPU/GPU view built from reusable plots. Keep timing outside deterministic replay equality; expose missing samples and profiling overhead. Select independent slices from the [Performance Inspector proposal](../proposals/performance-inspector.md).
 - Performance regression comparisons with deterministic work-count checks and environment-aware timing baselines. Keep expensive or noisy measurements outside required PR checks unless evidence justifies promotion.
 
 ### Reactive evaluation and presentation
@@ -156,7 +156,7 @@ Typed props and bindings, identity, named slots and registration APIs belong to 
 | --- | --- | --- |
 | Graph canvas primitives | Pan/zoom, spatial hit testing, grid/snapping, selection and connection presentation reusable by domain editors | A graph fixture selects and moves objects and navigates a larger canvas; graph domain operations stay in the [graph editor](#later--graph-canvas-and-node-editor) |
 | Timeline / KeyframeEditor | Time-axis navigation, tracks, key selection and movement, interpolation and scrubbing | An animation consumer edits keys and seeks through the host clock with consistent preview and history |
-| Plot / ProfilerView | Line, area and scatter plots, histograms, waveforms and profiling tracks; bounded live samples | A representative live workload displays and inspects data with measured update/render costs and deterministic sample input |
+| Plot / ProfilerView | Line, area and scatter plots, histograms, waveforms and profiling tracks; bounded live samples; begin with the line plots and stacked CPU-stage bars the [Performance Inspector](../proposals/performance-inspector.md) needs | A representative live workload displays and inspects data with measured update/render costs and deterministic sample input |
 | ShaderPreview and shader tools | A preview beside the [shader parameter editor](../guides/property-reflection.md#edit-shader-parameters), texture parameter selection, and an application that tunes its shaders through them | A graphics application edits its shaders' parameters live and keeps the last accepted values and paint on rejection |
 | Viewport and HUD composition | Overlays on an [external texture](../guides/external-texture.md) viewport, gizmos, minimap, radial menu, gauges and virtual joystick where needed | A concrete graphics host composes overlays with correct coordinates, focus and input; resource import stays a rendering/host contract |
 
