@@ -110,12 +110,18 @@ if(KUMIHIMO_BUILD_TOOLS)
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/first-app/first-app.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/settings-starter/settings.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/settings-starter/field.kumihimo
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/documents/views/main.kumihimo
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/documents/views/part.kumihimo
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/installed-consumer/views/consumer.kumihimo
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/installed-consumer/views/caption.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fixtures/broken-view.kumihimo)
     # Every repository view passes kumihimo_view check, a mistake is reported at its file, line and column, and
     # the widget schema prints.
     kumihimo_add_check(view_check kumihimo_view contract core check
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/first-app/first-app.kumihimo
-        ${CMAKE_CURRENT_SOURCE_DIR}/examples/settings-starter/settings.kumihimo)
+        ${CMAKE_CURRENT_SOURCE_DIR}/examples/settings-starter/settings.kumihimo
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/documents/views/main.kumihimo
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/installed-consumer/views/consumer.kumihimo)
     kumihimo_add_check(view_check_location kumihimo_view contract core check
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fixtures/broken-view.kumihimo)
     set_tests_properties(view_check_location PROPERTIES

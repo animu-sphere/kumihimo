@@ -1,0 +1,11 @@
+// The installed tools consumer's view, which kumihimo_add_documents checks and copies with its import.
+import "caption.kumihimo"
+
+view Consumer {
+    input summary: string
+
+    Column {
+        Caption { label: "Installed" }
+        Text { text: summary }
+    }
+}

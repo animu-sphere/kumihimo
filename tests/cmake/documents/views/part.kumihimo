@@ -1,0 +1,5 @@
+// The caption main.kumihimo imports, which check-documents.cmake edits.
+component Caption {
+    prop label: string
+    Text { text: label }
+}

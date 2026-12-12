@@ -71,6 +71,7 @@ if(TARGET kumihimo_snapshot)
     # name: either configuration's executable serves every consumer.
     install(TARGETS kumihimo_snapshot_cli kumihimo_view EXPORT kumihimoToolsTargets
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    install(FILES "${PROJECT_SOURCE_DIR}/cmake/KumihimoDocuments.cmake" DESTINATION "${KUMIHIMO_INSTALL_CMAKEDIR}")
 endif()
 install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" "${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
     DESTINATION "${KUMIHIMO_INSTALL_DATADIR}")

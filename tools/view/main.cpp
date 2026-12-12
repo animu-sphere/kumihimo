@@ -21,7 +21,7 @@ using namespace kumihimo;
 
 constexpr std::string_view usage = R"(Usage:
   kumihimo_view format [--check | --write] <file.kumihimo>...
-  kumihimo_view check [--json] [--root <folder>] <view.kumihimo>...
+  kumihimo_view check [--json] [--root <folder>] [--output <folder> [--depfile <file>]] <view.kumihimo>...
   kumihimo_view schema
 
 format writes each source in the canonical .kumihimo form: four spaces per level, one declaration,
@@ -40,6 +40,10 @@ check loads each view with the files it imports, which resolve within the root f
   <file>:<line>:<column>: <code>: <message> on stderr, in the file where they stand.
   --json prints one JSON object on stdout instead: {"views": [{"file", "interface", "files"}],
   "diagnostics": [{"file", "line", "column", "code", "message"}]}, lines and columns from 1.
+  --output, which needs --root, writes each view and every file it imports into the folder at its path within the
+  root, when no view has problems; a build copies checked documents this way.
+  --depfile writes a Makefile dependency file naming the first written view and every file the views read, so a
+  build reruns the check when a view or anything it imports changes.
 
 schema prints the built-in element kinds as JSON on stdout: each kind's properties with their types, whether
   they are required or events, defaults, accepted states and what they take, and what the kind holds, then the
@@ -128,24 +132,66 @@ int schema() {
     return 0;
 }
 
+// A path in a Makefile dependency file: spaces and '#' escaped, '$' doubled.
+std::string make_path(const std::filesystem::path& path) {
+    std::string out;
+    for (const char c : std::filesystem::absolute(path).lexically_normal().generic_string()) {
+        if (c == ' ' || c == '#') out += '\\';
+        if (c == '$') out += '$';
+        out += c;
+    }
+    return out;
+}
+
+bool write_file(const std::filesystem::path& path, std::string_view text) {
+    std::error_code error;
+    if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), error);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << text;
+    if (out.flush()) return true;
+    std::cerr << path.string() << ": cannot write the file\n";
+    return false;
+}
+
+// Writes every read file under output at its identity, then the depfile, whose target is the first view's copy.
+bool write_documents(const std::filesystem::path& root, const std::filesystem::path& output,
+                     const std::optional<std::filesystem::path>& depfile, std::string_view first_view,
+                     const std::map<std::string, std::string, std::less<>>& files) {
+    bool written = true;
+    std::string rule;
+    for (const auto& [identity, text] : files) {
+        written = write_file(output / identity, text) && written;
+        rule += " \\\n  " + make_path(root / identity);
+    }
+    if (depfile) written = write_file(*depfile, make_path(output / first_view) + ":" + rule + "\n") && written;
+    return written;
+}
+
 int check(const std::vector<std::string_view>& args) {
     bool as_json = false;
-    std::optional<std::filesystem::path> root;
+    std::optional<std::filesystem::path> root, output, depfile;
     std::vector<std::filesystem::path> files;
     for (std::size_t i = 1; i < args.size(); ++i) {
         if (args[i] == "--json")
             as_json = true;
-        else if (args[i] == "--root") {
-            if (++i == args.size()) return usage_error("--root needs a folder");
-            root = std::filesystem::path(std::string(args[i]));
+        else if (args[i] == "--root" || args[i] == "--output" || args[i] == "--depfile") {
+            const auto option = args[i];
+            if (++i == args.size()) return usage_error(std::string(option) + " needs a path");
+            auto& path = option == "--root" ? root : option == "--output" ? output : depfile;
+            path = std::filesystem::path(std::string(args[i]));
         } else if (args[i].starts_with("--"))
             return usage_error("unknown option " + std::string(args[i]));
         else
             files.emplace_back(std::string(args[i]));
     }
     if (files.empty()) return usage_error("expected a .kumihimo view");
+    if (output && !root) return usage_error("--output needs --root");
+    if (depfile && !output) return usage_error("--depfile needs --output");
     int status = 0;
     std::string views, problems;
+    // Every file the views read, by identity within the root, for --output and --depfile.
+    std::map<std::string, std::string, std::less<>> written;
+    std::string first_view;
     for (const auto& path : files) {
         const auto folder = root ? *root : (path.has_parent_path() ? path.parent_path() : std::filesystem::path("."));
         std::error_code error;
@@ -199,7 +245,10 @@ int check(const std::vector<std::string_view>& args) {
                           << diagnostic.message << '\n';
         }
         if (!diagnostics.empty() && status == 0) status = 1;
+        if (first_view.empty()) first_view = identity;
+        written.merge(read_files);
     }
+    if (output && status == 0 && !write_documents(*root, *output, depfile, first_view, written)) status = 2;
     if (as_json)
         std::cout << "{\n  \"views\": [" << (views.empty() ? "" : "\n" + views + "\n  ") << "],\n  \"diagnostics\": ["
                   << (problems.empty() ? "" : "\n" + problems + "\n  ") << "]\n}\n";

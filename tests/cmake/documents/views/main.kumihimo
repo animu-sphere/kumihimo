@@ -1,0 +1,11 @@
+// The view check-documents.cmake builds, which imports its caption.
+import "part.kumihimo"
+
+view Main {
+    input summary: string
+
+    Column {
+        Caption { label: "Documents" }
+        Text { text: summary }
+    }
+}

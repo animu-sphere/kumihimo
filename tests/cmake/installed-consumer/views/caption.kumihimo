@@ -1,0 +1,5 @@
+// The caption consumer.kumihimo imports.
+component Caption {
+    prop label: string
+    Text { text: label }
+}

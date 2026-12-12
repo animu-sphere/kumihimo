@@ -39,6 +39,16 @@ endif()
 if(KUMIHIMO_BUILD_VULKAN)
     kumihimo_add_consumer_check(source_consumer_vulkan_add_subdirectory core ON vulkan)
 endif()
+# kumihimo_add_documents in a host built with this build's generator and kumihimo_view.
+if(TARGET kumihimo_view)
+    kumihimo_add_command_check(view_documents contract core "${CMAKE_COMMAND}"
+        "-DVIEW=$<TARGET_FILE:kumihimo_view>" "-DSOURCE=${PROJECT_SOURCE_DIR}"
+        "-DBINARY=${CMAKE_CURRENT_BINARY_DIR}/documents-checks/$<CONFIG>" "-DCONFIG=$<CONFIG>"
+        "-DGENERATOR=${CMAKE_GENERATOR}" "-DPLATFORM=${CMAKE_GENERATOR_PLATFORM}"
+        "-DINSTANCE=${CMAKE_GENERATOR_INSTANCE}" "-DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
+        -P "${CMAKE_CURRENT_LIST_DIR}/check-documents.cmake")
+    add_dependencies(kumihimo_suite_core kumihimo_view)
+endif()
 # The installed core: what cmake --install writes for the tested configuration.
 if(KUMIHIMO_INSTALL)
     set(kumihimo_include_roots "${PROJECT_SOURCE_DIR}/include")

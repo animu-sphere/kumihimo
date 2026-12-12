@@ -74,6 +74,11 @@ endif()
 if("tools" IN_LIST KUMIHIMO_CONSUMER_COMPONENTS)
     add_executable(installed_tools_consumer tools.cpp)
     target_link_libraries(installed_tools_consumer PRIVATE kumihimo::snapshot)
+    # The installed kumihimo_add_documents checks the view and its import with the installed kumihimo_view and
+    # writes them into this build, where the consumer loads them.
+    kumihimo_add_documents(installed_tools_consumer FILES views/consumer.kumihimo)
+    target_compile_definitions(installed_tools_consumer PRIVATE
+        KUMIHIMO_CONSUMER_DOCUMENTS="$<TARGET_PROPERTY:installed_tools_consumer,KUMIHIMO_DOCUMENT_DIR>")
     add_test(NAME installed_tools_consumer COMMAND installed_tools_consumer)
     # The installed executables run from the prefix through their imported targets.
     add_test(NAME installed_view_cli COMMAND kumihimo::view_cli schema)

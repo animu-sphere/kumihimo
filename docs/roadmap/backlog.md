@@ -216,7 +216,6 @@ Remaining slices of the [installed SDK proposal](../proposals/installed-sdk.md#s
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| `.kumihimo` CMake integration | Build-time checking and packaging of documents with tracked imports | Documents rebuild incrementally, with host tools separate from the target |
 | Package managers | vcpkg and Conan recipes | The same public targets through either manager |
 | Shared library and ABI | Symbol export, visibility, RPATH and a compatibility policy | A shared core installs and its compatibility rule is stated |
 
