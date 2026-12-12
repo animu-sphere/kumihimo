@@ -210,6 +210,19 @@ Select API slices by concrete authoring friction in Settings, Inspector / Hierar
 
 Keep candidates independent where possible; the binding and change contract underlies projections, typed arguments and undo integration. Prefer extending existing APIs, explicit ownership and deterministic observations. These candidates are not a release gate.
 
+## Unscheduled — Installed SDK
+
+Slices of the [installed SDK proposal](../proposals/installed-sdk.md#slices) after its [initial milestone](current.md#installed-sdk); the proposal owns their design.
+
+| Candidate | Remaining scope | Done when |
+| --- | --- | --- |
+| Optional components | `vulkan` and `fonts` package components with their dependency resolution | Each installs and is found alone or together, without a GPU at configure and link |
+| Installed assets and tools | Primitive SPIR-V, host shader functions, schemas, `kumihimo_snapshot` and `kumihimo_view` as imported executables | Nothing at run time or shader build time needs the original tree |
+| Binary SDK archives | CPack or equivalent archives naming OS, architecture, compiler, C++ runtime and configuration | Archives are published with their extraction checks |
+| `.kumihimo` CMake integration | Build-time checking and packaging of documents with tracked imports | Documents rebuild incrementally, with host tools separate from the target |
+| Package managers | vcpkg and Conan recipes | The same public targets through either manager |
+| Shared library and ABI | Symbol export, visibility, RPATH and a compatibility policy | A shared core installs and its compatibility rule is stated |
+
 ## Unscheduled — Language Bindings and Stable Host Boundary
 
 Follow the application/host work with an independent scripting/tooling consumer when one needs bindings. Evaluate Python, then Rust/Go as needed; define handles, ownership, handle invalidation and errors, with a C ABI facade only where useful. Bind the high-level authoring/host model rather than mirroring internals.
@@ -236,7 +249,7 @@ Use concrete friction in the [editor fixture](../integrations/path-finder.md) to
 
 ## Unscheduled accessibility, automation, and runtime adapters
 
-Native accessibility, external semantic invocation through the same validation path as input, recording tools, resource/device-loss diagnostics and install/export packaging. [Generation history](../proposals/generation-history.md), bounded JSON-RPC, semantic queries by stable ID, role and state, bounded subscriptions with revisions and unsubscription, or MCP follow a concrete automation consumer.
+Native accessibility, external semantic invocation through the same validation path as input, recording tools and resource/device-loss diagnostics. [Generation history](../proposals/generation-history.md), bounded JSON-RPC, semantic queries by stable ID, role and state, bounded subscriptions with revisions and unsubscription, or MCP follow a concrete automation consumer.
 
 Adapters share ordinary [semantics](../architecture/semantics.md), [commands](../architecture/commands.md) and [inspection](../architecture/inspection.md); validate their own platform/lifetime boundary.
 

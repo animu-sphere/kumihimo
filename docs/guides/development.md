@@ -519,7 +519,7 @@ cmake --build build-atlas-core --config Debug --parallel 4
 
 The [release workflow](../../.github/workflows/release.yml) then checks that the tag matches `VERSION` and has a dated changelog section, runs the [integration workflow](../../.github/workflows/integration.yml) with full Debug coverage (every hosted suite and add_subdirectory consumer in Debug and Release, including the extended checks), and publishes a source-only GitHub Release whose notes are that changelog section. 0.x releases are marked as pre-releases. Hosted runners have no GPU or interactive session, so the GPU fixtures and native menu smoke are not part of this gate; their evidence comes from step 1. Manual dispatch performs the same verification without publishing. PR metadata/core checks use the [PR workflow](../../.github/workflows/ci.yml). FetchContent remains manual only.
 
-No binaries or installed packages are published; consumers build from source. Packaging scope is owned by the [backlog](../roadmap/backlog.md).
+No binaries or installed packages are published; consumers build from source. The [installed SDK](../roadmap/current.md#installed-sdk) milestone and the [backlog](../roadmap/backlog.md#unscheduled--installed-sdk) own packaging scope.
 
 ## Adding workflows
 
