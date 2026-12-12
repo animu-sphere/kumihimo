@@ -130,7 +130,7 @@ Index units are explicit: clusters are UTF-8 byte offsets. Unicode code points, 
 
 ## Implementation choices
 
-The baseline is HarfBuzz for shaping and OpenType features and FreeType for rasterization, accepting TTF, OTF, and TTC collections. Both are [adopted](../reference/dependencies.md#adopted-text-choices); both serve the implementation above, and further raster modes follow the proposal below. ICU or an equivalent dependency should be adopted only for a demonstrated Unicode requirement. Font discovery/loading goes through the host asset boundary defined in [rendering](rendering.md#assets).
+The baseline is HarfBuzz for shaping and OpenType features and FreeType for rasterization, accepting TTF, OTF, and TTC collections. Both are [adopted](../reference/dependencies.md#adopted-text-choices); both serve the implementation above, and further raster modes follow the proposal below. ICU or an equivalent dependency should be adopted only for a demonstrated Unicode requirement. A builtin backend that needs neither library, stb_truetype with a basic shaper behind the same interfaces, is [proposed](../proposals/fonts.md#builtin-backend). Font discovery/loading goes through the host asset boundary defined in [rendering](rendering.md#assets).
 
 Web hosts are intended to run the same shaping and layout code in WASM instead of measuring DOM text, so native and Web geometry come from one implementation. Browser font serving remains a host concern.
 
@@ -154,13 +154,13 @@ A host-side font database registers faces from separate sources:
 
 | Source | Origin | Constraint |
 | --- | --- | --- |
-| Bundled | Fonts shipped with Kumihimo or its examples | Redistributable only; see [font licensing](../reference/dependencies.md#font-licensing) |
+| Bundled | Fonts shipped with Kumihimo or its examples; the [proposed defaults](../proposals/fonts.md#default-fonts) | Redistributable only; see [font licensing](../reference/dependencies.md#font-licensing) |
 | Application | Fonts supplied as the application's own assets | Distribution rights are the application developer's responsibility |
 | User | Font files the user owns, loaded by path or host asset ID | Not redistributed by Kumihimo; the default route for commercial fonts |
 | System | Fonts installed in the OS | Vary by machine; excluded from deterministic fixtures |
 | Platform provider | Optional OS font services | Optional host adapter, never a core dependency |
 
-Future authored styles refer to families, stacks, and logical aliases rather than physical files. Candidate conventional aliases are `ui-sans`, `ui-serif`, `ui-mono`, `heading`, `body`, `code`, `emoji`, and `cjk`; none is automatically registered. Applications can rebind an alias to their own or licensed fonts without modifying Kumihimo. The [implemented host-built selection](#implemented-family-and-logical-alias-selection) resolves names to host-assigned `FontId`s and selects declared weights/fallback families during shaping; serialized style syntax and bundled default mappings are proposed here.
+Future authored styles refer to families, stacks, and logical aliases rather than physical files. The [fonts proposal](../proposals/fonts.md#font-roles-and-themes) names the candidate logical roles (`font.ui`, `font.heading`, `font.caption`, `font.mono`, `font.numeric`, `font.icon`) and their bundled defaults; none is automatically registered today. Applications can rebind a role to their own or licensed fonts without modifying Kumihimo. The [implemented host-built selection](#implemented-family-and-logical-alias-selection) resolves names to host-assigned `FontId`s and selects declared weights/fallback families during shaping; serialized style syntax and bundled default mappings are proposed there.
 
 Fallback is required. A stack such as Latin face, CJK face, emoji face, then a system or bundled sans resolves per shaping run, or per cluster when a run lacks coverage. Latin, CJK, and emoji coverage must not depend on one large font. Missing-glyph results and the selected face are observable for diagnostics.
 

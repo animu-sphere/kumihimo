@@ -120,11 +120,11 @@ Each slice is an independent pull request. The remaining slices follow demand fr
 ## Open questions
 
 - When `ExactVersion` relaxes to `SameMinorVersion` or `SameMajorVersion`, after a compatibility policy exists.
-- Which further environments a binary archive names, and whether it carries the `vulkan` and `fonts` components.
+- Which further environments a binary archive names, and whether it carries the `vulkan` component. The [fonts proposal](fonts.md#binary-sdk) proposes an Advanced archive with the `fonts` component and its dependencies.
 
 ## Non-goals
 
-Replacing the build system, registering with package managers in the initial milestone, a new document compiler, bundling external dependencies into the prefix, and binary compatibility across arbitrary environments.
+Replacing the build system, registering with package managers in the initial milestone, a new document compiler, bundling external dependencies into the prefix (the [fonts proposal](fonts.md#binary-sdk) would make FreeType and HarfBuzz an exception), and binary compatibility across arbitrary environments.
 
 ## References
 

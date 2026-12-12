@@ -55,6 +55,14 @@ OpenUSD, Chromium/WebView, a JavaScript VM, Qt, and large application frameworks
 
 Evaluate C++ integration/FFI and build acquisition, code/data size, required locale/Unicode/formatting features, fallback/missing-data diagnostics, data generation and version identity, licensing, and reproducibility with fixed fixtures. Message formatting and text Unicode services may share data without sharing widget APIs or importing implementation types into core. Declare code and data requirements separately; require no automatic fetch or mandatory Rust/locale SDK for core-only builds. Adopt versions and acquisition only through the process below, with configuration evidence in [support](support-matrix.md).
 
+## Proposed font choices
+
+The [fonts proposal](../proposals/fonts.md) names these candidates; none is adopted, and each needs its own record under the requirements below.
+
+- **stb_truetype** for the [builtin backend](../proposals/fonts.md#builtin-backend), vendored at a pinned version. It would be the first vendored library, so adopting it also changes the acquisition rule above.
+- **Inter** and **JetBrains Mono**, embedded as the [default fonts](../proposals/fonts.md#default-fonts), and **Noto Sans JP** as an optional Japanese pack: OFL-1.1 candidates whose files, versions and hashes are not selected. They would be the first fonts Kumihimo redistributes outside test fixtures, under [font licensing](#font-licensing).
+- **Static FreeType and HarfBuzz** in an Advanced [binary SDK](../proposals/fonts.md#binary-sdk), which would redistribute their libraries for the first time.
+
 ## Adoption requirements
 
 For each adopted dependency, record the owner module, purpose, pinned or constrained version, license/redistribution terms, acquisition method, and tested toolchain/platform combinations. Explain whether it is needed at build time, application runtime, or only for development.
@@ -81,7 +89,7 @@ A later packaging step may record font asset metadata (source, family, license i
 ## Decisions still required
 
 - Additional compiler/toolchain validation and optional-module dependency acquisition.
-- Text: an emoji fixture font, further fixture faces needed by fallback/weight tests, the bundled default fallback chain under [font licensing](#font-licensing), and an MSDF generation implementation (library or in-repository) when MSDF glyphs are scheduled. HarfBuzz/FreeType for other platforms or triplets need their own records.
+- Text: an emoji fixture font, further fixture faces needed by fallback/weight tests, the [proposed font choices](#proposed-font-choices), and an MSDF generation implementation (library or in-repository) when MSDF glyphs are scheduled. HarfBuzz/FreeType for other platforms or triplets need their own records.
 - Deployment/redistribution policy for packaged native hosts and future SDK/compiler upgrades.
 - Explicit JSON version migrations and expanded property schemas, when a consumer requires them.
 

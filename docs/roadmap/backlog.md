@@ -59,7 +59,7 @@ Reduce avoidable runtime work before accelerating what remains. Select independe
 
 ### Render preparation and GPU resources
 
-- Persistent glyph atlas pages, incremental uploads and completion-safe eviction beyond the [frame-local atlas](../architecture/rendering.md#implemented-frame-local-glyph-atlas).
+- Persistent glyph atlas pages, incremental uploads and completion-safe eviction beyond the [frame-local atlas](../architecture/rendering.md#implemented-frame-local-glyph-atlas), the [dynamic font atlas](../proposals/fonts.md#dynamic-font-atlas).
 - Reusable mapped upload storage or frame-slot/ring allocation in place of the per-submission Vulkan vertex buffer, keeping in-flight ownership and failure atomicity.
 - Retained render packets, partial buffer uploads and stable batch reuse when resolved paint changes permit them.
 - Shader parameter-only updates for [parameter animation](../architecture/rendering.md#implemented-procedural-parameter-animation) and procedural effects, without reevaluating unrelated UI stages.
@@ -219,6 +219,20 @@ Remaining slices of the [installed SDK proposal](../proposals/installed-sdk.md#s
 | Package managers | vcpkg and Conan recipes | The same public targets through either manager |
 | Shared library and ABI | Symbol export, visibility, RPATH and a compatibility policy | A shared core installs and its compatibility rule is stated |
 
+## Unscheduled — Fonts and default typography
+
+Slices of the [fonts proposal](../proposals/fonts.md#slices), which owns their design. SDK dependency resolution goes first; the builtin backend must not delay the Advanced SDK.
+
+| Candidate | Remaining scope | Done when |
+| --- | --- | --- |
+| F1 SDK dependency resolution | A binary SDK that carries static FreeType and HarfBuzz for the `fonts` component, beside the core-only archive | An external project builds each offered profile from the extracted SDK alone, without preinstalled dependency packages |
+| F2 Builtin backend | Vendored stb_truetype and a basic shaper behind the existing `TextShaper` and `GlyphRasterizer` | Basic UI draws without FreeType or HarfBuzz; existing `fonts` behavior does not regress |
+| F3 Default fonts and roles | Embedded Inter and JetBrains Mono, an optional Noto Sans JP pack, font roles as theme tokens shared by C++ and `.kumihimo`, license manifest | The proposal's [acceptance](../proposals/fonts.md#acceptance) criteria and ownership tests pass |
+| F5 FreeType and HarfBuzz hardening | Complex shaping fixtures and metrics on the existing [font shaper](../architecture/text.md#implemented-font-shaper) | Combining marks, Arabic and mixed-direction fixtures verify within declared support |
+| F6 Snapshot and Inspector | Backend identity in snapshot manifests; resolved face, fallback, missing glyphs, cache and atlas measurements in the Inspector | Backend metadata, pinned fonts and measurements are observable from a bundle and the live panel |
+
+F4, the dynamic atlas, is the persistent glyph atlas [performance candidate](#render-preparation-and-gpu-resources); F7 and F8 (Unicode editing, BiDi, IME, color glyphs, variable fonts, MSDF) are in [typography expansion](#later--typography-expansion).
+
 ## Unscheduled — Language Bindings and Stable Host Boundary
 
 Follow the application/host work with an independent scripting/tooling consumer when one needs bindings. Evaluate Python, then Rust/Go as needed; define handles, ownership, handle invalidation and errors, with a C ABI facade only where useful. Bind the high-level authoring/host model rather than mirroring internals.
@@ -274,9 +288,9 @@ See [localization](../architecture/localization.md), [dependency choices](../ref
 
 ## Later — Typography expansion
 
-Real-font caret/selection geometry and authored font aliases; [RichText](../guides/rich-text.md) text follow-ups: baseline alignment, italic and decorations, wrapping inside long words and links; MSDF/variable fonts; Unicode line breaking, script segmentation/BiDi, emoji and advanced OpenType; font metadata/licensing hooks.
+Real-font caret/selection geometry; [RichText](../guides/rich-text.md) text follow-ups: baseline alignment, italic and decorations, wrapping inside long words and links; MSDF/variable fonts; Unicode line breaking, script segmentation/BiDi, emoji and advanced OpenType; font metadata/licensing hooks.
 
-See [text](../architecture/text.md), [localization](#later--localization-and-international-layout) and [font licensing](../reference/dependencies.md#font-licensing).
+Authored font roles and default fonts are [fonts candidates](#unscheduled--fonts-and-default-typography). See [text](../architecture/text.md), [localization](#later--localization-and-international-layout), the [fonts proposal](../proposals/fonts.md) and [font licensing](../reference/dependencies.md#font-licensing).
 
 ## Unscheduled — Look and visual rendering
 
