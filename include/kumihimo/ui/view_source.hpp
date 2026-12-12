@@ -156,6 +156,8 @@ public:
     const std::string& file() const noexcept;
     // The view's file, then each file it imports, directly or through another, in the order they were loaded.
     const std::vector<std::string>& files() const noexcept;
+    // Whether the view opens with `input`, `binding` or `command` lines, which mount and check_view check.
+    bool declares_interface() const noexcept;
     template<BindableState T> LoadedView& bind(std::string name, Signal<T> state) {
         scope_.state(std::move(name), std::move(state));
         return *this;
@@ -188,8 +190,18 @@ public:
 
 private:
     explicit LoadedView(std::shared_ptr<const detail::ViewTree> tree) : tree_(std::move(tree)) {}
+    friend std::vector<Diagnostic> check_view(const LoadedView&);
     std::shared_ptr<const detail::ViewTree> tree_;
     ViewScope scope_;
 };
+
+// Checks a view without a host, as `kumihimo_view check` does. A view that declares its interface is composed
+// against values of each declaration's type, made up for the check: every `if` arm and every `for` body once, its
+// components and imports included, so a misspelled, undeclared or mistyped name, an unknown kind or property, a
+// wrong value and a misplaced element are reported wherever they stand. What those values cannot know is left
+// unchecked: a record's fields, a command family's members, host data's C++ type and what lowering checks, such as
+// missing or repeated IDs. A view that declares no interface reports nothing here: parsing already checked its
+// syntax and imports. Returns every diagnostic, located as composition locates them.
+std::vector<Diagnostic> check_view(const LoadedView& view);
 
 } // namespace kumihimo::authoring

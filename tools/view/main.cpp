@@ -1,7 +1,9 @@
-// kumihimo_view: formats `.kumihimo` view sources and checks that they are formatted.
+// kumihimo_view: formats `.kumihimo` view sources, checks views without a host and prints the widget schema.
 #include <kumihimo/ui/document_reload.hpp>
 #include <kumihimo/ui/view_source.hpp>
 #include <filesystem>
+#include <map>
+#include <optional>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -19,6 +21,8 @@ using namespace kumihimo;
 
 constexpr std::string_view usage = R"(Usage:
   kumihimo_view format [--check | --write] <file.kumihimo>...
+  kumihimo_view check [--json] [--root <folder>] <view.kumihimo>...
+  kumihimo_view schema
 
 format writes each source in the canonical .kumihimo form: four spaces per level, one declaration,
   property or child element per line except a body written on one line, one space between tokens,
@@ -28,9 +32,23 @@ format writes each source in the canonical .kumihimo form: four spaces per level
   --write rewrites each file that is not formatted.
   A source that does not parse is reported as <file>:<line>:<column>: <code>: <message> on stderr.
 
+check loads each view with the files it imports, which resolve within the root folder (by default the view's
+  own folder), and checks it without a host. A view that declares its interface is composed against values of
+  each declared type: every if arm and for body once, so unknown kinds and properties, wrong values and
+  undeclared, misspelled or mistyped names are found wherever they stand. A view without an interface is checked
+  for syntax and imports only, which check says on stdout. Problems are reported as
+  <file>:<line>:<column>: <code>: <message> on stderr, in the file where they stand.
+  --json prints one JSON object on stdout instead: {"views": [{"file", "interface", "files"}],
+  "diagnostics": [{"file", "line", "column", "code", "message"}]}, lines and columns from 1.
+
+schema prints the built-in element kinds as JSON on stdout: each kind's properties with their types, whether
+  they are required or events, defaults, accepted states and what they take, and what the kind holds, then the
+  properties every element takes and those of an Option or Tab entry.
+
 Exit status:
-  0 formatted (or written), 1 --check found a file that is not formatted,
-  2 usage error, unreadable or unwritable file, or a source that does not parse.
+  format: 0 formatted (or written), 1 --check found a file that is not formatted.
+  check: 0 no problems, 1 a view has problems.
+  2 usage error, unreadable or unwritable file, or (format) a source that does not parse.
 )";
 
 int usage_error(std::string_view message) {
@@ -45,6 +63,149 @@ bool read(const std::filesystem::path& path, std::string& text) {
     return !file.bad();
 }
 
+std::string json(std::string_view text) {
+    std::string out = "\"";
+    for (const unsigned char c : text) {
+        if (c == '"' || c == '\\') {
+            out += '\\';
+            out += static_cast<char>(c);
+        } else if (c == '\n') {
+            out += "\\n";
+        } else if (c < 0x20) {
+            constexpr char digits[] = "0123456789abcdef";
+            out += "\\u00";
+            out += digits[c >> 4];
+            out += digits[c & 15];
+        } else {
+            out += static_cast<char>(c);
+        }
+    }
+    return out + '"';
+}
+
+int schema() {
+    using authoring::ViewValueType;
+    const char* const types[] = {"text",    "string",  "identifier", "number", "whole", "boolean", "color", "size",
+                                 "keyword", "numbers", "strings",    "range",  "state", "command", "data"};
+    const char* const children[] = {"none", "elements", "two_panes", "options", "tabs"};
+    const std::pair<authoring::ViewStateTypes, const char*> states[] = {
+        {authoring::ViewStateTypes::boolean, "bool"},
+        {authoring::ViewStateTypes::text_edit, "text_edit"},
+        {authoring::ViewStateTypes::integer, "int"},
+        {authoring::ViewStateTypes::decimal, "float"},
+        {authoring::ViewStateTypes::string, "string"}};
+    const auto properties = [&](std::span<const authoring::ViewPropertyDescriptor> list, const char* indent) {
+        std::string out = "[";
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            const auto& property = list[i];
+            out += std::string(i == 0 ? "\n" : ",\n") + indent + "{\"name\": " + json(property.name) +
+                   ", \"type\": " + json(types[static_cast<int>(property.type)]) +
+                   ", \"required\": " + (property.required ? "true" : "false") +
+                   ", \"event\": " + (property.event ? "true" : "false");
+            if (!property.fallback.empty()) out += ", \"default\": " + json(property.fallback);
+            if (property.states != authoring::ViewStateTypes::none) {
+                out += ", \"states\": [";
+                bool first = true;
+                for (const auto& [state, word] : states)
+                    if (authoring::includes(property.states, state)) {
+                        out += std::string(first ? "" : ", ") + json(word);
+                        first = false;
+                    }
+                out += "]";
+            }
+            out += ", \"accepts\": " + json(property.accepts) + "}";
+        }
+        return out + (list.empty() ? "]" : std::string("\n") + std::string(std::string_view(indent).substr(4)) + "]");
+    };
+    std::cout << "{\n  \"widgets\": [";
+    const auto widgets = authoring::view_widgets();
+    for (std::size_t i = 0; i < widgets.size(); ++i)
+        std::cout << (i == 0 ? "\n" : ",\n") << "    {\"kind\": " << json(widgets[i].kind)
+                  << ", \"children\": " << json(children[static_cast<int>(widgets[i].children)])
+                  << ", \"properties\": " << properties(widgets[i].properties, "        ") << "}";
+    std::cout << "\n  ],\n  \"element_properties\": " << properties(authoring::view_element_properties(), "    ")
+              << ",\n  \"entry_properties\": " << properties(authoring::view_entry_properties(), "    ") << "\n}\n";
+    return 0;
+}
+
+int check(const std::vector<std::string_view>& args) {
+    bool as_json = false;
+    std::optional<std::filesystem::path> root;
+    std::vector<std::filesystem::path> files;
+    for (std::size_t i = 1; i < args.size(); ++i) {
+        if (args[i] == "--json")
+            as_json = true;
+        else if (args[i] == "--root") {
+            if (++i == args.size()) return usage_error("--root needs a folder");
+            root = std::filesystem::path(std::string(args[i]));
+        } else if (args[i].starts_with("--"))
+            return usage_error("unknown option " + std::string(args[i]));
+        else
+            files.emplace_back(std::string(args[i]));
+    }
+    if (files.empty()) return usage_error("expected a .kumihimo view");
+    int status = 0;
+    std::string views, problems;
+    for (const auto& path : files) {
+        const auto folder = root ? *root : (path.has_parent_path() ? path.parent_path() : std::filesystem::path("."));
+        std::error_code error;
+        const auto relative =
+            std::filesystem::relative(std::filesystem::absolute(path), std::filesystem::absolute(folder), error);
+        const auto identity = relative.generic_string();
+        if (error || identity.empty() || identity.starts_with("..")) {
+            std::cerr << path.string() << ": the view is not inside the root folder\n";
+            status = 2;
+            continue;
+        }
+        std::string source;
+        if (!read(path, source)) {
+            std::cerr << path.string() << ": cannot read the file\n";
+            status = 2;
+            continue;
+        }
+        // Every file the view reads, by identity, to locate diagnostics in the file where they stand.
+        std::map<std::string, std::string, std::less<>> read_files{{identity, source}};
+        const authoring::ViewSources sources = [&](std::string_view file) -> std::optional<std::string> {
+            std::string text;
+            if (!read(folder / std::filesystem::path(std::string(file)), text)) return std::nullopt;
+            read_files.insert_or_assign(std::string(file), text);
+            return text;
+        };
+        auto loaded = authoring::LoadedView::parse(source, identity, sources);
+        std::vector<Diagnostic> diagnostics = loaded ? authoring::check_view(*loaded.value) : loaded.diagnostics;
+        const bool interface = loaded && loaded.value->declares_interface();
+        std::string listed;
+        if (loaded)
+            for (const auto& file : loaded.value->files())
+                listed += (listed.empty() ? "" : ", ") + json((folder / file).generic_string());
+        views += std::string(views.empty() ? "" : ",\n") + "    {\"file\": " + json(path.generic_string()) +
+                 ", \"interface\": " + (interface ? "true" : "false") + ", \"files\": [" + listed + "]}";
+        if (loaded && !interface && !as_json)
+            std::cout << path.string() << ": declares no interface; checked syntax and imports only\n";
+        for (const auto& diagnostic : diagnostics) {
+            const auto file = diagnostic.source ? diagnostic.source->location.file : identity;
+            const auto found = read_files.find(file);
+            const auto at =
+                found == read_files.end()
+                    ? TextPosition{}
+                    : text_position(found->second, diagnostic.byte_offset.value_or(0)).value_or(TextPosition{});
+            const auto shown = (folder / file).generic_string();
+            if (as_json)
+                problems += std::string(problems.empty() ? "" : ",\n") + "    {\"file\": " + json(shown) +
+                            ", \"line\": " + std::to_string(at.line) + ", \"column\": " + std::to_string(at.column) +
+                            ", \"code\": " + json(diagnostic.code) + ", \"message\": " + json(diagnostic.message) + "}";
+            else
+                std::cerr << shown << ':' << at.line << ':' << at.column << ": " << diagnostic.code << ": "
+                          << diagnostic.message << '\n';
+        }
+        if (!diagnostics.empty() && status == 0) status = 1;
+    }
+    if (as_json)
+        std::cout << "{\n  \"views\": [" << (views.empty() ? "" : "\n" + views + "\n  ") << "],\n  \"diagnostics\": ["
+                  << (problems.empty() ? "" : "\n" + problems + "\n  ") << "]\n}\n";
+    return status;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -53,7 +214,13 @@ int main(int argc, char** argv) {
         std::cout << usage;
         return 0;
     }
-    if (args.empty() || args[0] != "format") return usage_error("expected the format command");
+#ifdef _WIN32
+    _setmode(_fileno(stdout), _O_BINARY); // Print LF line ends as they are.
+#endif
+    if (!args.empty() && args[0] == "schema")
+        return args.size() == 1 ? schema() : usage_error("schema takes no arguments");
+    if (!args.empty() && args[0] == "check") return check(args);
+    if (args.empty() || args[0] != "format") return usage_error("expected the format, check or schema command");
     bool check = false, write = false;
     std::vector<std::filesystem::path> files;
     for (std::size_t i = 1; i < args.size(); ++i) {
@@ -71,9 +238,6 @@ int main(int argc, char** argv) {
     if (!check && !write && files.size() != 1)
         return usage_error("print one file at a time, or use --check or --write");
 
-#ifdef _WIN32
-    _setmode(_fileno(stdout), _O_BINARY); // Print LF line ends as they are.
-#endif
     int status = 0;
     for (const auto& path : files) {
         std::string source;

@@ -1,6 +1,6 @@
 # `.kumihimo` source language
 
-> Partly implemented: a `view` and its `component`s, of the Settings starter's widgets and LinePlot, published as widget descriptors, with layout and style properties, bindings, commands, `if`, `for` over lists of strings or keyed records, bounded expressions, string, bool, number and command props, default and named slots, and components imported from other files, whose names the host binds or a runtime resolves to its own, with its grammar, canonical formatter, typed view interface and explicit reload of a mounted view, is [Implemented `.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views). The rest of this page is proposed: its extended syntax and names are candidates, not a grammar or API contract, and none of them runs on the current parser. Unscheduled work is in the [backlog](../roadmap/backlog.md#kumihimo-language-candidates), active scope in [current work](../roadmap/current.md).
+> Partly implemented: a `view` and its `component`s, of the Settings starter's widgets and LinePlot, published as widget descriptors, with layout and style properties, bindings, commands, `if`, `for` over lists of strings or keyed records, bounded expressions, string, bool, number and command props, default and named slots, and components imported from other files, whose names the host binds or a runtime resolves to its own, with its grammar, canonical formatter, typed view interface, host-free check and explicit reload of a mounted view, is [Implemented `.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views). The rest of this page is proposed: its extended syntax and names are candidates, not a grammar or API contract, and none of them runs on the current parser. Unscheduled work is in the [backlog](../roadmap/backlog.md#kumihimo-language-candidates), active scope in [current work](../roadmap/current.md).
 
 ## Goal
 
@@ -130,7 +130,6 @@ Consumers drive the order. Each slice first checks the implemented grammar, test
 
 | Phase | Consumer | Slice | Exit criteria |
 | --- | --- | --- | --- |
-| 1 | Settings and LinePlot | Widget schema, typed view interface, CLI check | Shared type checks and C++ parity |
 | 2 | Inspector | Writable props, scoped IDs, typed commands, structured types | Keyed collection editing with focus, undo and rejection |
 | 3 | Settings and a HUD | Named styles, themes, parts, resource and Slang imports | One behavior in two presentations; shader bindings |
 | 4 | Slang HUD | Transitions, then motion in steps | Host clock and Replay parity |
@@ -359,17 +358,7 @@ UTF-8 source → lexer → parser / CST → AST
 
 ### CLI
 
-The command line reuses the existing formatter, the `kumihimo_view format` tool, and the compiler, starting with checks, formatting and schema export. Command names are candidates:
-
-```sh
-kumihimo check ui/main.kumihimo
-kumihimo fmt ui/
-kumihimo schema --json
-kumihimo inspect ui/main.kumihimo
-kumihimo compile ui/main.kumihimo
-```
-
-Exit statuses for CI, machine-readable diagnostics, a root option and stable output are designed with it. Preview, snapshots, comparison and code generation connect to the existing host, [inspection](../architecture/inspection.md) and [Replay](../architecture/replay.md) tools rather than reimplementing them.
+`kumihimo_view format`, `check` and `schema`, with CI exit statuses, JSON diagnostics and a root option, are [implemented](../architecture/ui-model.md#implemented-kumihimo-views). Proposed: `inspect` and `compile` commands, checking record fields and host data types once [structured types](#types-and-typed-commands) declare them, and a single `kumihimo` command name if more tools join. Preview, snapshots, comparison and code generation connect to the existing host, [inspection](../architecture/inspection.md) and [Replay](../architecture/replay.md) tools rather than reimplementing them.
 
 ### Language server
 
