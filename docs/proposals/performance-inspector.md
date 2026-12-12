@@ -1,6 +1,6 @@
 # Performance Inspector
 
-> Proposed design, partly implemented. The [frame profiler](../architecture/inspection.md#implemented-frame-profiling), its [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) frames and renderer submission records are the implemented part; active scope is in [current work](../roadmap/current.md).
+> Proposed design, partly implemented. The [frame profiler](../architecture/inspection.md#implemented-frame-profiling), its [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) frames, renderer submission records and the [LinePlot](../guides/line-plot.md) are the implemented part; active scope is in [current work](../roadmap/current.md).
 
 ## Goal
 
@@ -26,7 +26,7 @@ Each slice is an independent pull request. Slices 1 to 3 make the first usable v
 
 | Slice | Content | Done when |
 | --- | --- | --- |
-| 1 | A reusable line plot and a live Performance Inspector panel | Fixed-sample and live CPU history with a budget line, gaps for missing samples, pause and semantic selection |
+| 1 | A live Performance Inspector panel built on the LinePlot | Fixed-sample and live CPU history with a budget line, gaps for missing samples, pause and semantic selection |
 | 2 | Asynchronous Vulkan timestamps | Feature detection, non-blocking reads, several frames in flight, retirement after host-confirmed completion and failure paths are tested |
 | 3 | Combined CPU/GPU view and stacked CPU-stage bars | Late GPU results update the right frame; no CPU stage is counted twice |
 | 4 | Benchmark scenarios and regression tooling | Repeatable workloads with recorded conditions, work-counter comparison and profiling off/on overhead |

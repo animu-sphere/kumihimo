@@ -10,6 +10,7 @@
 #include <kumihimo/render/external_texture.hpp>
 #include <kumihimo/ui/dock_layout.hpp>
 #include <kumihimo/ui/shape_fill.hpp>
+#include <kumihimo/style/vector_path.hpp>
 #include <map>
 #include <set>
 #include <span>
@@ -248,6 +249,60 @@ struct ProgressBarProps {
 struct SpinnerProps {
     Props node; // Required stable ID; generated parts use it as a prefix.
 };
+// One line of a LinePlot: a value per sample position, oldest first. A missing or non-finite value breaks the
+// line, so an unmeasured sample shows as a gap, never as zero.
+struct PlotSeries {
+    std::string key;   // Unique in the plot; forms the <id>-series-<key> IDs, so letters, digits, '-' and '_'.
+    std::string label; // Legend and summary name, such as "CPU update".
+    std::vector<std::optional<double>> values;
+    Color color{0.25f, 0.5f, 0.85f, 1};
+    bool operator==(const PlotSeries&) const = default;
+};
+// A horizontal line across a LinePlot at a value of reference, such as a frame budget.
+struct PlotReference {
+    std::string label;
+    double value = 0;
+    Color color{0.8f, 0.3f, 0.25f, 1};
+    bool operator==(const PlotReference&) const = default;
+};
+// The values at the bottom and top of a plot.
+struct PlotRange {
+    double minimum = 0;
+    double maximum = 1;
+    bool operator==(const PlotRange&) const = default;
+};
+inline constexpr std::size_t max_line_plot_samples = 16384;
+inline constexpr std::size_t max_line_plot_series = 8;
+struct LinePlotProps {
+    Props node;        // Required stable ID; generated parts use it as a prefix.
+    std::string unit;  // Follows every presented value after a space, such as "ms"; empty shows none.
+    float width = 320; // The plot area in logical units, at least 1 each.
+    float height = 96;
+    // The values at the area's bottom and top; automatic when absent: from the smaller of 0 and the lowest value
+    // to a rounded step above the highest value or reference. Values outside the range are drawn at its edge.
+    std::optional<PlotRange> range;
+    // Sample positions across the width, the newest at the right edge, so a filling history does not stretch.
+    // 0 means the number of samples.
+    std::size_t capacity = 0;
+    // The identity of each sample position, oldest first, such as the frame it measured; empty numbers them
+    // from 1.
+    std::vector<std::uint64_t> keys;
+    std::optional<std::uint64_t> selected; // A key to mark and report.
+    std::vector<PlotReference> references;
+};
+// Where a LinePlot draws, in plot-area coordinates: the origin at the top left, y downward.
+struct LinePlotGeometry {
+    PlotRange range;                              // The resolved range.
+    std::vector<VectorPath> series;               // One path per series; one subpath per unbroken run of samples.
+    std::vector<std::optional<float>> references; // Each reference's y; absent outside the range.
+    std::optional<float> selected;                // The selected position's x.
+    bool operator==(const LinePlotGeometry&) const = default;
+};
+// The plot's geometry, independent of any backend. Several samples in one logical-unit column of an unbroken
+// run collapse to their lowest and highest values in sample order, so a spike survives while the path stays
+// bounded by the area's width. An isolated sample is a zero-length subpath, drawn as a dot by a round cap.
+// Reports the diagnostics LinePlot reports for its series and props.
+Result<LinePlotGeometry> line_plot_geometry(std::span<const PlotSeries>, const LinePlotProps&);
 // A Spinner's ring holds spinner_dots dots; its head moves one dot clockwise every spinner_step_seconds,
 // so one turn takes 0.8 seconds.
 inline constexpr std::uint32_t spinner_dots = 8;
@@ -725,6 +780,7 @@ private:
     friend Element Slider(std::string, int, SliderRange, std::string, SliderProps);
     friend Element ProgressBar(std::string, std::optional<double>, ProgressBarProps);
     friend Element Spinner(std::string, std::uint32_t, SpinnerProps);
+    friend Element LinePlot(std::string, std::vector<PlotSeries>, LinePlotProps);
     friend Element ToastStack(std::vector<Toast>, ToastStackProps);
     friend Element StatusBar(std::string, std::vector<StatusItem>, StatusBarProps);
     friend Element Breadcrumb(std::string, std::vector<BreadcrumbItem>, BreadcrumbProps);
@@ -1262,6 +1318,15 @@ Element ProgressBar(std::string label, std::optional<double> progress, ProgressB
 // at `step` modulo spinner_dots is the opaque head and the dots behind it fade, so recomposing with
 // spinner_step(elapsed) turns it. No focus, actions or clock; the step changes no semantics.
 Element Spinner(std::string label, std::uint32_t step, SpinnerProps = {});
+// Controlled line plot of bounded host-owned samples, such as frame durations. A Column <id> projected as a
+// `group` named by its <id>-label Text. It holds the label, the <id>-body Row of the <id>-axis Column (the
+// <id>-maximum and <id>-minimum range Texts) and the <id>-area Box, which paints line_plot_geometry as one vector
+// image: references, then the selected position's marker, then the series in order; the <id>-legend Row of
+// <id>-series-<key> and <id>-reference-<n> Texts, each led by a colored mark, so series are told apart by name
+// and not by color alone; and the <id>-summary Text, which reports each series' latest and highest available
+// value and missing count, and the selected key's values. No focus, actions or clock: the host composes it again
+// when its samples change, and selects a sample through its own controls, such as a frame table.
+Element LinePlot(std::string label, std::vector<PlotSeries>, LinePlotProps = {});
 // Controlled notifications in a corner: an absolute Column <id>, `inset` units from its parent's right and
 // bottom padding edges and `width` units wide, holding the toasts in order from top to bottom, 8 units apart.
 // Compose it directly under the root after ordinary content and before popups, so popups and a Modal cover
