@@ -95,22 +95,31 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     env:
-      # The vcpkg commit whose ports give the adopted HarfBuzz 10.2.0#3 and
-      # FreeType 2.13.3 (docs/reference/dependencies.md#adopted-text-choices).
-      VCPKG_COMMIT: 41c447cc210dc39aa85d4a5f58b4a1b9e573b3dc
+      # The vcpkg commit whose freetype and harfbuzz ports give the adopted
+      # FreeType 2.13.3 and HarfBuzz 10.2.0#3
+      # (docs/reference/dependencies.md#adopted-text-choices). They are used
+      # as overlay ports of a later vcpkg, whose helper ports and MSYS2
+      # package list can still be downloaded.
+      VCPKG_PORTS_COMMIT: 41c447cc210dc39aa85d4a5f58b4a1b9e573b3dc
+      VCPKG_COMMIT: db20020a4860fff83f4345c0f67f24eba553b7d7
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install static HarfBuzz and FreeType
         run: |
           $vcpkg = "$env:RUNNER_TEMP/vcpkg"
-          git init --quiet $vcpkg
-          git -C $vcpkg fetch --quiet --depth 1 https://github.com/microsoft/vcpkg.git $env:VCPKG_COMMIT
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git -C $vcpkg checkout --quiet FETCH_HEAD
+          $ports = "$env:RUNNER_TEMP/vcpkg-ports"
+          foreach ($pair in @(@($vcpkg, $env:VCPKG_COMMIT), @($ports, $env:VCPKG_PORTS_COMMIT))) {
+            git init --quiet $pair[0]
+            git -C $pair[0] fetch --quiet --depth 1 https://github.com/microsoft/vcpkg.git $pair[1]
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            git -C $pair[0] checkout --quiet FETCH_HEAD
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           & "$vcpkg/bootstrap-vcpkg.bat" -disableMetrics
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$vcpkg/vcpkg.exe" install "freetype[core]:x64-windows-static-md" "harfbuzz[core]:x64-windows-static-md"
+          & "$vcpkg/vcpkg.exe" install "--overlay-ports=$ports/ports/freetype" "--overlay-ports=$ports/ports/harfbuzz" `
+            "freetype[core]:x64-windows-static-md" "harfbuzz[core]:x64-windows-static-md"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # Only the Kumihimo build sees the vcpkg toolchain; the host links the
