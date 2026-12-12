@@ -45,9 +45,9 @@ struct ViewPropertyDescriptor {
     std::string_view name;
     ViewValueType type = ViewValueType::string;
     bool required = false;
-    bool event = false;           // Given as `on <name>: <command>`.
-    std::string_view fallback;    // The value an absent optional property takes, as a view writes it; empty if none.
-    std::string_view accepts;     // What the property takes, in words, such as "an int or float state".
+    bool event = false;        // Given as `on <name>: <command>`.
+    std::string_view fallback; // The value an absent optional property takes, as a view writes it; empty if none.
+    std::string_view accepts;  // What the property takes, in words, such as "an int or float state".
     ViewStateTypes states = ViewStateTypes::none; // For a state property, the state types it binds.
 };
 
