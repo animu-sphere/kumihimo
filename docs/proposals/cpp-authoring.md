@@ -190,9 +190,9 @@ These guide selection; they are not a fixed roadmap, and version or tag plans ar
 | First | State and ID identity, interaction styles, IME | Correctness and operability of practical UI |
 | High | Shape, Slang and animation facade | Makes Kumihimo's distinctive rendering directly usable |
 | High | `When` / `ForEach`, overlay and modal | Simplifies writing complex applications |
-| When needed | Slots, `.kumihimo` sharing, IDE extensions | Designed after real use shows what is missing |
+| When needed | Slots, IDE extensions | Designed after real use shows what is missing |
 
-Agree on the props and identity rules first, since every other area depends on them. The rendering and input facades can proceed in parallel when they can be verified independently. An already implemented item is checked and improved for consistency rather than built again.
+Agree on the props and identity rules first, since every other area depends on them. The rendering and input facades can proceed in parallel when they can be verified independently. An already implemented item is checked and improved for consistency rather than built again. Sharing widget descriptions, types and identity with `.kumihimo` follows the [language priorities](kumihimo-language.md#priorities).
 
 ## Verification
 
