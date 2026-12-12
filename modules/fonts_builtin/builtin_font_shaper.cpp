@@ -38,7 +38,7 @@ using detail::scalars;
 
 // stb_truetype reads offsets as int and asserts on CFF buffers of 1 GiB or more.
 constexpr std::size_t max_font_bytes = std::size_t(1) << 30;
-constexpr float curve_flatness = 0.1f;
+constexpr float curve_flatness = 0.05f;
 
 struct Face {
     // stb_truetype borrows these bytes; the vector's buffer never moves after admission.

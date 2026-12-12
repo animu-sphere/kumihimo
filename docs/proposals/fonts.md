@@ -31,7 +31,7 @@ Most of the stack this direction describes already exists. Each slice reuses it 
 | Atlas | [Frame-local glyph atlas](../architecture/rendering.md#implemented-frame-local-glyph-atlas) | Persistent pages, the [performance candidate](../roadmap/backlog.md#render-preparation-and-gpu-resources) |
 | Determinism | [Font profile JSON v1](../architecture/text.md#implemented-font-profile-json-v1), identified by digest in [Replay](../architecture/replay.md#implemented-replay-json-v1) | Backend identity, now that two backends exist |
 | Installed package | The `fonts` and `fonts_builtin` [package components](installed-sdk.md#package-components); the core archive carries `fonts_builtin`, and a second archive [bundles HarfBuzz and FreeType](../guides/development.md#bundled-font-dependencies) with `fonts` | The remaining [binary SDK](#binary-sdk) items |
-| Bundled fonts | None; Noto Sans and Noto Sans JP are [test fixtures](../reference/dependencies.md#adopted-text-choices) | The [default fonts](#default-fonts) |
+| Bundled fonts | Inter and JetBrains Mono compiled into the [`default_fonts`](../architecture/text.md#implemented-default-fonts) library with a manifest and license texts; Noto Sans and Noto Sans JP are [test fixtures](../reference/dependencies.md#adopted-text-choices) | The Japanese pack, and registration through [font roles](#font-roles-and-themes) |
 
 ## Components
 
@@ -93,11 +93,11 @@ The default configuration mixes **Inter**, **JetBrains Mono** and **Noto Sans JP
 
 | Font | Initial weights | Distribution | Use |
 | --- | --- | --- | --- |
-| Inter | Regular (400), SemiBold (600) | Embedded in the standard fonts | Buttons, menus, tabs, body text, headings |
-| JetBrains Mono | Regular (400), Bold (700) | Embedded in the standard fonts | Code, logs, numbers, profiler, Inspector |
+| Inter | Regular (400), SemiBold (600) | [Embedded](../architecture/text.md#implemented-default-fonts), release 4.1 | Buttons, menus, tabs, body text, headings |
+| JetBrains Mono | Regular (400), Bold (700) | [Embedded](../architecture/text.md#implemented-default-fonts), release 2.304 | Code, logs, numbers, profiler, Inspector |
 | Noto Sans JP | Regular (400), SemiBold (600) | Optional Japanese font pack | Japanese and mixed Latin/Japanese text |
 
-Prefer static TTF files for the Latin fonts at first. If only a variable font is available, generate fixed instances or validate variable-font support in the backend first. UI text defaults to 14 logical px and monospaced text to 13; themes change sizes, and glyphs rasterize for the current DPI.
+Both Latin families ship static TTFs at these weights, and the embedded files are those. UI text defaults to 14 logical px and monospaced text to 13; themes change sizes, and glyphs rasterize for the current DPI.
 
 ### Font roles and themes
 
@@ -128,15 +128,15 @@ The standard theme uses the mixed set. An all-monospace developer theme is a lat
 ```text
 Kumihimo SDK
   core                      # no font data required
-  fonts                     # embedded Inter and JetBrains Mono
+  default_fonts             # Inter and JetBrains Mono compiled in (implemented)
   font-packs/japanese       # Noto Sans JP, optional external asset
-  licenses/fonts/           # license and copyright notices of the adopted files
-  font-manifest             # version, source, SHA-256, face, weight
+  licenses/fonts/           # license and copyright notices of the adopted files (implemented)
+  fonts/manifest.json       # version, source, SHA-256, face, weight (implemented)
 ```
 
 The standard fonts work offline immediately. The Japanese pack ships as a separate SDK archive or as an application asset; nothing downloads it at run time. A configuration that disables the embedded fonts and registers its own stays available.
 
-All three families are candidates under SIL OFL 1.1. Before adoption, check each selected file's license text, copyright notice, Reserved Font Names and modification and subsetting terms, and keep the fonts' licenses separate from Kumihimo's Apache-2.0, as [font licensing](../reference/dependencies.md#font-licensing) requires. Pin upstream URL, version and SHA-256 so the generated data is reproducible. Measure raw, compressed-SDK and runtime-memory sizes once the files are chosen; no size limit is set yet.
+All three families are under SIL OFL 1.1, with no Reserved Font Name in the adopted Latin files. Before adopting the Japanese pack, check its file's license text, copyright notice, Reserved Font Names and modification and subsetting terms, and keep the fonts' licenses separate from Kumihimo's Apache-2.0, as [font licensing](../reference/dependencies.md#font-licensing) requires. The [manifest](../../third_party/fonts/manifest.json) pins upstream URL, version and SHA-256, so the embedded data is reproducible. The four Latin files are 1,383,112 bytes raw and 656,874 bytes deflated, and the Debug library holding them is 1.46 MB; the data is read-only and is not copied until a host registers a face. No size limit is set.
 
 ### Acceptance
 
@@ -252,7 +252,7 @@ Each slice is an independent pull request; the [backlog](../roadmap/backlog.md#u
 
 | Slice | Priority | Content | Done when |
 | --- | --- | --- | --- |
-| F3 | P1 | Font registry, roles, Inter and JetBrains Mono, Japanese pack | The [acceptance](#acceptance) criteria and ownership tests pass |
+| F3 | P1 | Font registry, roles, Japanese pack; Inter and JetBrains Mono are [embedded](../architecture/text.md#implemented-default-fonts) | The [acceptance](#acceptance) criteria and ownership tests pass |
 | F4 | P1 | Dynamic atlas and caches | First-miss generation, reuse and GPU lifetime are verified |
 | F5 | P1 | FreeType and HarfBuzz hardening | Complex shaping fixtures and metrics are verified on the existing implementation |
 | F6 | P1 | Snapshot and Inspector | Backend metadata, pinned fonts and measurements are observable |
@@ -261,9 +261,7 @@ Each slice is an independent pull request; the [backlog](../roadmap/backlog.md#u
 
 ## Open questions
 
-- Whether the embedded fonts compile into the library as data or install as asset files under the [runtime asset](installed-sdk.md#runtime-assets) rule.
 - Whether the 14 px role default replaces the current 16-unit [default text style](../architecture/styling.md), which would change existing layouts and fixtures.
-- Whether Inter and JetBrains Mono releases provide static TTF files at the selected weights.
 - The Japanese pack's format: a separate SDK archive, an application asset, or both.
 
 ## Non-goals and risks
