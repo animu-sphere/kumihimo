@@ -1,0 +1,125 @@
+# Host shader functions of the Vulkan backend: compile a host's Slang module
+# against the backend's shader ABI into a SPIR-V artifact with its parameter
+# manifest. Included by backends/vulkan/CMakeLists.txt in a source build and by
+# the installed vulkan package component; each sets, before including it:
+#   KUMIHIMO_VULKAN_SHADER_SOURCE_DIR  the ABI .slang headers
+#   KUMIHIMO_VULKAN_CMAKE_DIR          the directory holding shader_parameters.cmake
+#   KUMIHIMO_SHADER_MANIFEST_TOOL      the manifest tool target
+# KUMIHIMO_SLANGC names slangc 2026.8; when unset, the first function call finds
+# it on PATH or under $ENV{VULKAN_SDK}/Bin and checks its version.
+include_guard(GLOBAL)
+
+function(kumihimo_require_slangc)
+    get_property(checked GLOBAL PROPERTY KUMIHIMO_SLANGC_CHECKED)
+    if(checked)
+        return()
+    endif()
+    find_program(KUMIHIMO_SLANGC NAMES slangc HINTS "$ENV{VULKAN_SDK}/Bin")
+    if(NOT KUMIHIMO_SLANGC)
+        message(FATAL_ERROR "Kumihimo shader functions need slangc 2026.8; set KUMIHIMO_SLANGC to the installed compiler.")
+    endif()
+    execute_process(COMMAND "${KUMIHIMO_SLANGC}" -version
+        OUTPUT_VARIABLE version ERROR_VARIABLE error RESULT_VARIABLE result OUTPUT_STRIP_TRAILING_WHITESPACE)
+    string(STRIP "${version}${error}" version)
+    if(NOT result EQUAL 0 OR NOT version STREQUAL "2026.8")
+        message(FATAL_ERROR "Kumihimo shader functions expect slangc 2026.8, got '${version}' from ${KUMIHIMO_SLANGC}")
+    endif()
+    set_property(GLOBAL PROPERTY KUMIHIMO_SLANGC_CHECKED TRUE)
+endfunction()
+
+function(kumihimo_shader_metadata_options path out_options out_dependencies)
+    if(NOT path)
+        set(${out_options} "" PARENT_SCOPE)
+        set(${out_dependencies} "" PARENT_SCOPE)
+        return()
+    endif()
+    get_filename_component(path "${path}" ABSOLUTE)
+    set(${out_options} "-DEDITOR_METADATA=${path}"
+        "-DMANIFEST_TOOL=$<TARGET_FILE:${KUMIHIMO_SHADER_MANIFEST_TOOL}>" PARENT_SCOPE)
+    set(${out_dependencies} "${path}" ${KUMIHIMO_SHADER_MANIFEST_TOOL} PARENT_SCOPE)
+endfunction()
+
+# Compiles one host shader module against an ABI header in shaders/ to a SPIR-V fragment artifact and
+# reflects its Parameters struct into a parameter manifest beside it: <output> with its .spv
+# extension replaced by .parameters.json (see shaders/parameters.slang and cmake/shader_parameters.cmake).
+function(kumihimo_add_fragment_artifact target source output entry header profile)
+    kumihimo_require_slangc()
+    cmake_parse_arguments(PARSE_ARGV 6 args "" "EDITOR_METADATA" "")
+    if(args_UNPARSED_ARGUMENTS OR args_KEYWORDS_MISSING_VALUES)
+        message(FATAL_ERROR "${target}: expected optional EDITOR_METADATA <path>.")
+    endif()
+    kumihimo_shader_metadata_options("${args_EDITOR_METADATA}" metadata_options metadata_dependencies)
+    get_filename_component(source "${source}" ABSOLUTE)
+    get_filename_component(directory "${output}" DIRECTORY)
+    string(REGEX REPLACE "[.]spv$" "" stem "${output}")
+    set(abi "${KUMIHIMO_VULKAN_SHADER_SOURCE_DIR}")
+    set(script "${KUMIHIMO_VULKAN_CMAKE_DIR}/shader_parameters.cmake")
+    add_custom_command(OUTPUT "${output}" "${stem}.parameters.json"
+        BYPRODUCTS "${stem}.reflection.json"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${directory}"
+        COMMAND "${KUMIHIMO_SLANGC}" "${source}" -I "${abi}"
+            -target spirv -profile spirv_1_3 -entry ${entry} -stage fragment
+            -fvk-use-entrypoint-name
+            -o "${output}" -reflection-json "${stem}.reflection.json"
+        COMMAND ${CMAKE_COMMAND} "-DREFLECTION=${stem}.reflection.json" "-DMANIFEST=${stem}.parameters.json"
+            "-DPROFILE=${profile}" "-DSOURCE=${source}" "-DARTIFACT=${output}" ${metadata_options} -P "${script}"
+        DEPENDS "${source}" "${abi}/${header}" "${abi}/parameters.slang" "${abi}/primitive_common.slang" "${script}"
+            ${metadata_dependencies}
+        VERBATIM)
+    add_custom_target(${target} DEPENDS "${output}" "${stem}.parameters.json")
+endfunction()
+# Compiles one Slang procedural fill (fill-v1 ABI in shaders/procedural.slang) to a SPIR-V fragment
+# artifact exposing `proceduralMain` and its parameter manifest; the host loads the manifest with
+# load_shader_parameters and passes both to register_procedural_fill.
+function(kumihimo_add_procedural_fill target source output)
+    kumihimo_add_fragment_artifact(${target} "${source}" "${output}" proceduralMain procedural.slang fill-v1 ${ARGN})
+endfunction()
+# Compiles one Slang custom shape (sdf-v1 ABI in shaders/shape.slang) to a SPIR-V fragment artifact
+# exposing `shapeEffectsMain` and its parameter manifest; the host passes both to register_custom_shape.
+function(kumihimo_add_custom_shape target source output)
+    kumihimo_add_fragment_artifact(${target} "${source}" "${output}" shapeEffectsMain shape.slang sdf-v1 ${ARGN})
+endfunction()
+# Compiles one custom shape source and one procedural fill source, unchanged, into a single-pass SPIR-V
+# fragment artifact exposing `shapedFillEffectsMain` (shaders/shaped_fill.slang), with the shape's manifest
+# <stem>.shape.parameters.json and the fill's <stem>.fill.parameters.json beside it. The two sources
+# share one generated module, so their top-level names must differ. The host passes the words and both
+# manifests to register_shaped_fill.
+function(kumihimo_add_shaped_fill target shape fill output)
+    kumihimo_require_slangc()
+    cmake_parse_arguments(PARSE_ARGV 4 args "" "SHAPE_METADATA;FILL_METADATA" "")
+    if(args_UNPARSED_ARGUMENTS OR args_KEYWORDS_MISSING_VALUES)
+        message(FATAL_ERROR "${target}: expected optional SHAPE_METADATA <path> and FILL_METADATA <path>.")
+    endif()
+    kumihimo_shader_metadata_options("${args_SHAPE_METADATA}" shape_options shape_dependencies)
+    kumihimo_shader_metadata_options("${args_FILL_METADATA}" fill_options fill_dependencies)
+    get_filename_component(shape "${shape}" ABSOLUTE)
+    get_filename_component(fill "${fill}" ABSOLUTE)
+    get_filename_component(directory "${output}" DIRECTORY)
+    string(REGEX REPLACE "[.]spv$" "" stem "${output}")
+    set(abi "${KUMIHIMO_VULKAN_SHADER_SOURCE_DIR}")
+    set(script "${KUMIHIMO_VULKAN_CMAKE_DIR}/shader_parameters.cmake")
+    set(module "${stem}.slang")
+    file(CONFIGURE OUTPUT "${module}" CONTENT
+        "// Generated by kumihimo_add_shaped_fill: @shape@ painted with @fill@.\n#include \"shaped_fill.slang\"\n#include \"@shape@\"\n#include \"@fill@\"\nKUMIHIMO_SHAPED_FILL\n"
+        @ONLY NEWLINE_STYLE UNIX)
+    add_custom_command(OUTPUT "${output}" "${stem}.shape.parameters.json" "${stem}.fill.parameters.json"
+        BYPRODUCTS "${stem}.reflection.json"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${directory}"
+        COMMAND "${KUMIHIMO_SLANGC}" "${module}" -I "${abi}"
+            -target spirv -profile spirv_1_3 -entry shapedFillEffectsMain -stage fragment
+            -fvk-use-entrypoint-name
+            -o "${output}" -reflection-json "${stem}.reflection.json"
+        COMMAND ${CMAKE_COMMAND} "-DREFLECTION=${stem}.reflection.json" "-DMANIFEST=${stem}.shape.parameters.json"
+            -DPROFILE=sdf-v1 "-DSOURCE=${shape}" "-DARTIFACT=${output}" -DDECLARATION=kumihimoShapeParameterDeclaration
+            ${shape_options}
+            -P "${script}"
+        COMMAND ${CMAKE_COMMAND} "-DREFLECTION=${stem}.reflection.json" "-DMANIFEST=${stem}.fill.parameters.json"
+            -DPROFILE=fill-v1 "-DSOURCE=${fill}" "-DARTIFACT=${output}" -DDECLARATION=kumihimoFillParameterDeclaration
+            ${fill_options}
+            -P "${script}"
+        DEPENDS "${module}" "${shape}" "${fill}" "${abi}/shaped_fill.slang" "${abi}/shape.slang"
+            "${abi}/procedural.slang" "${abi}/parameters.slang" "${abi}/primitive_common.slang" "${script}"
+            ${shape_dependencies} ${fill_dependencies}
+        VERBATIM)
+    add_custom_target(${target} DEPENDS "${output}" "${stem}.shape.parameters.json" "${stem}.fill.parameters.json")
+endfunction()

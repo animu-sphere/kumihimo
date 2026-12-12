@@ -13,4 +13,12 @@ if(NOT TARGET Vulkan::Vulkan)
     return()
 endif()
 include("${CMAKE_CURRENT_LIST_DIR}/kumihimoVulkanTargets.cmake")
+# The primitive SPIR-V for RendererConfig, and the host shader functions
+# (kumihimo_add_procedural_fill, kumihimo_add_custom_shape,
+# kumihimo_add_shaped_fill) compiling against the installed shader ABI.
+set(kumihimo_VULKAN_SHADER_DIR "${PACKAGE_PREFIX_DIR}/@KUMIHIMO_INSTALL_DATADIR@/shaders")
+set(KUMIHIMO_VULKAN_SHADER_SOURCE_DIR "${PACKAGE_PREFIX_DIR}/@KUMIHIMO_INSTALL_DATADIR@/slang")
+set(KUMIHIMO_VULKAN_CMAKE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+set(KUMIHIMO_SHADER_MANIFEST_TOOL kumihimo::shader_parameter_manifest)
+include("${CMAKE_CURRENT_LIST_DIR}/KumihimoShaders.cmake")
 set(kumihimo_vulkan_FOUND TRUE)

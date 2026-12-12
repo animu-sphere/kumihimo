@@ -7,6 +7,8 @@ cmake_minimum_required(VERSION 3.20)
 #         -DLIBRARY=<core library file name> -DLIBDIR=<lib> -DINCLUDEDIR=<include> -DDATADIR=<share>
 #         -DINCLUDE_ROOTS=<root>[|<root>...] -P tests/cmake/check-install.cmake
 # INCLUDE_ROOTS are the public include directories of every installed library.
+# With -DVULKAN=ON it also checks the primitive SPIR-V, the shader ABI and the
+# host shader functions of the vulkan component.
 # The directories are the build's GNUInstallDirs values, relative to the prefix.
 foreach(input IN ITEMS BUILD CONFIG SOURCE PREFIX LIBRARY LIBDIR INCLUDEDIR DATADIR INCLUDE_ROOTS)
     if(NOT ${input})
@@ -28,6 +30,20 @@ foreach(file IN ITEMS "${LIBDIR}/${LIBRARY}" "${LIBDIR}/cmake/kumihimo/kumihimoC
         list(APPEND problems "missing ${file}")
     endif()
 endforeach()
+if(VULKAN)
+    set(vulkan_files "${LIBDIR}/cmake/kumihimo/KumihimoShaders.cmake" "${LIBDIR}/cmake/kumihimo/shader_parameters.cmake")
+    foreach(stage IN ITEMS vertex batch fragment image backdrop)
+        list(APPEND vulkan_files "${DATADIR}/kumihimo/shaders/primitive.${stage}.spv")
+    endforeach()
+    foreach(header IN ITEMS parameters primitive_common procedural shape shaped_fill)
+        list(APPEND vulkan_files "${DATADIR}/kumihimo/slang/${header}.slang")
+    endforeach()
+    foreach(file IN LISTS vulkan_files)
+        if(NOT EXISTS "${PREFIX}/${file}")
+            list(APPEND problems "missing ${file}")
+        endif()
+    endforeach()
+endif()
 file(GLOB config_targets "${cmake_dir}/kumihimoCoreTargets-*.cmake")
 if(NOT config_targets)
     list(APPEND problems "missing the per-configuration kumihimoCoreTargets-<config>.cmake")
