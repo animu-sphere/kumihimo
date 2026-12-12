@@ -1,6 +1,6 @@
 # Installed SDK (CMake package)
 
-> Proposed design, partly implemented: `KUMIHIMO_INSTALL`, the [install rules](../guides/development.md#install-workflow) for the static core, its headers, export targets and licenses, and the package configuration with its version file and component diagnostics. Everything else on this page is proposed; Kumihimo is consumed from source through the [source-consumption workflow](../guides/development.md#source-consumption-workflow). The initial milestone is in [current work](../roadmap/current.md#installed-sdk); later slices are in the [backlog](../roadmap/backlog.md#unscheduled--installed-sdk).
+> Proposed design, partly implemented: `KUMIHIMO_INSTALL`, the [install rules](../guides/development.md#install-workflow) for the static core, its headers, export targets and licenses, and the package configuration with its version file and component diagnostics, checked from a moved prefix holding Debug and Release. Everything else on this page is proposed; Kumihimo is consumed from source through the [source-consumption workflow](../guides/development.md#source-consumption-workflow). Selected slices are in [current work](../roadmap/current.md#installed-sdk), the rest in the [backlog](../roadmap/backlog.md#unscheduled--installed-sdk).
 
 ## Goal
 
@@ -113,25 +113,20 @@ The backend's primitive shaders are compiled at build time; the installed `vulka
 
 ## Verification
 
-Tests inside the source tree cannot show that an install works, so an independent consumer project checks it: build Kumihimo, install to a staging prefix, move the prefix, configure an isolated consumer against it alone, build it and run a smoke test. Each run uses fresh build directories and disables the user package registry so no other Kumihimo is found, and the installed export files are scanned for source and build paths.
+The [installed consumer](../guides/development.md#install-workflow) checks core. Each later slice extends it:
 
-| Check | Milestone |
+| Check | Slice |
 | --- | --- |
-| Core-only install, `find_package`, link and run | Initial |
-| Consumer build with the source and build trees unreachable, after moving the prefix | Initial |
-| Required, optional and unknown component behavior; version mismatch; repeated `find_package` | Initial |
-| Debug and Release installed into one prefix, consumed with a multi-config generator | Initial |
-| Vulkan and fonts, alone and together; configure and link without a GPU | Later |
-| Shaders, schemas and CLIs used from a moved prefix | Later |
-| Binary SDK archive extraction | Later |
+| Vulkan and fonts, alone and together; configure and link without a GPU | 4 |
+| Shaders, schemas and CLIs used from a moved prefix | 5 |
+| Binary SDK archive extraction | 6 |
 
 ## Slices
 
-Each slice is an independent pull request. Slice 3 completes the initial milestone; the rest follow demand.
+Each slice is an independent pull request. Slices 4 to 6 are [current work](../roadmap/current.md#installed-sdk); the rest follow demand.
 
 | Slice | Content | Done when |
 | --- | --- | --- |
-| 3 | Relocation, both configurations in one prefix, component and version checks, CI and consumer guide | The initial checks above pass in CI and the guide documents installed consumption |
 | 4 | `vulkan` and `fonts` components | Each installs and is found alone or together |
 | 5 | Shaders, schemas, tools and license distribution | Nothing at run time needs the original tree |
 | 6 | Binary SDK archives (CPack or equivalent) | Archives per supported environment with their verification |
