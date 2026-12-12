@@ -840,6 +840,35 @@ void glyph_fixtures(Host& host, bool batched = false) {
     pixel(transformed_pixels, 48, 45, 8, {255, 0, 0, 255}, "Rotated glyph");
     pixel(transformed_pixels, 48, 1, 41, {255, 255, 255, 255}, "Clip/transform restoration after glyphs");
 
+    // Placeholder runs pass through the atlas beside a real face's lowered images.
+    struct SolidFace : kumihimo::GlyphRasterizer {
+        std::uint64_t face_revision(kumihimo::FontId) const override { return 1; }
+        kumihimo::Result<kumihimo::GlyphBitmap> rasterize(const kumihimo::GlyphRasterRequest&) override {
+            return {kumihimo::GlyphBitmap{4, 4, 0, 4, std::vector<std::uint8_t>(16, 255)}, {}};
+        }
+    } solid_face;
+    kumihimo::GlyphCache solid_cache(solid_face);
+    const kumihimo::GlyphRun real{{3}, 20, {{1, 0, {0, 0}, {3}}}, {}};
+    kumihimo::GlyphAtlasLimits pass_placeholder;
+    pass_placeholder.pass_through_fonts = {{0}};
+    const auto mixed = kumihimo::prepare_glyph_atlas({{red, kumihimo::DrawGlyphRun{{30, 30}, real, {0, 1, 0, 1}}}},
+                                                     solid_cache, 1, {200}, pass_placeholder);
+    check(mixed && mixed.value->pages.size() == 1 &&
+              std::holds_alternative<kumihimo::DrawGlyphRun>(mixed.value->draw_list.commands[0]),
+          "Mixed atlas preparation failed");
+    host.upload_atlas(*mixed.value);
+    check(renderer.bind_image({200}, host.atlas_images[0].view, host.sampler).empty(), "Mixed atlas binding failed");
+    host.resize({48, 56});
+    host.begin(renderer);
+    check(renderer.submit({frame, {48, 56}, 1}, mixed.value->draw_list).empty(), "Mixed placeholder/atlas rejected");
+    const auto mixed_pixels = host.finish("glyph-mixed.ppm");
+    renderer.retire(frame++);
+    pixel(mixed_pixels, 48, 4, 2, {255, 0, 0, 255}, "Placeholder run beside atlas");
+    pixel(mixed_pixels, 48, 31, 27, {0, 255, 0, 255}, "Atlas glyph beside placeholder run");
+    pixel(mixed_pixels, 48, 20, 20, {0, 0, 0, 255}, "Mixed frame background");
+    check(renderer.unbind_image({200}).empty(), "Mixed atlas retirement failed");
+    host.clear_atlas();
+
     // Full JSON -> tree -> layout -> paint -> GPU, retaining backend-neutral Text.
     const auto document = kumihimo::load_document(
         R"({"version":1,"root":{"type":"Box","id":"menu","children":[{"type":"Text","id":"start","properties":{"text":"Start"}},{"type":"Text","id":"quit","properties":{"text":"Quit"}}]}})");

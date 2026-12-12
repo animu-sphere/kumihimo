@@ -62,6 +62,32 @@ void packing_and_lifetime() {
               saved.pages[0].coverage[9] == 1,
           "Replacement altered retained frame or page overflow failed");
 }
+void pass_through() {
+    Rasterizer rasterizer;
+    GlyphCache cache(rasterizer);
+    auto list = source();
+    // A placeholder run of face 5 the backend draws itself, with a size no raster accepts.
+    GlyphRun placeholder{{5}, 0.5f, {{65, 0, {0, 0}, {5}}, {66, 1, {4, 0}, {5}}, {67, 2, {8, 0}, {5}}}, {}};
+    const DrawGlyphRun kept{{1, 2}, placeholder, {1, 1, 1, 1}};
+    list.commands.insert(list.commands.begin() + 2, kept);
+    list.commands.push_back(kept);
+    GlyphAtlasLimits limits{8, 2, 4};
+    check(has(prepare_glyph_atlas(list, cache, 1, {10}, limits).diagnostics, "out_of_range", "/commands/2/run/size"),
+          "Unlisted face passed through");
+    check(rasterizer.calls == 0, "Rejected list called rasterizer");
+    limits.pass_through_fonts = {{5}};
+    const auto prepared = prepare_glyph_atlas(list, cache, 1.25f, {10}, limits);
+    check(prepared && prepared.diagnostics.empty(), "Pass-through preparation failed");
+    check(rasterizer.calls == 3, "Pass-through run requested rasters");
+    const auto& commands = prepared.value->draw_list.commands;
+    check(commands.size() == 10 && commands[2] == list.commands[2] && commands.back() == list.commands.back() &&
+              std::holds_alternative<DrawImage>(commands[3]) && std::holds_alternative<PopTransform>(commands[6]),
+          "Pass-through run moved or lowered real-face runs out of order");
+    auto lowered = *prepare_glyph_atlas(source(), cache, 1.25f, {10}, {8, 2, 4}).value;
+    lowered.draw_list.commands.insert(lowered.draw_list.commands.begin() + 2, kept);
+    lowered.draw_list.commands.push_back(kept);
+    check(lowered == *prepared.value, "Pass-through changed the lowered runs or pages");
+}
 void failures() {
     Rasterizer rasterizer;
     GlyphCache cache(rasterizer);
@@ -132,6 +158,7 @@ void failures() {
 int main() {
     try {
         packing_and_lifetime();
+        pass_through();
         failures();
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

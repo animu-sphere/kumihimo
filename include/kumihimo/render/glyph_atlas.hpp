@@ -9,6 +9,10 @@ struct GlyphAtlasLimits {
     std::uint32_t page_size = 256; // Square physical pixels, inclusive [4, 2048].
     std::uint32_t pages = 16;      // Inclusive [1, 64].
     std::size_t glyphs = 4096;     // Maximum glyph occurrences, including whitespace.
+    // Runs whose requested font (GlyphRun::font) is listed stay DrawGlyphRun commands in
+    // place, for a backend that draws them itself, such as placeholder text in Vulkan. They
+    // request no raster and count against no limit.
+    std::vector<FontId> pass_through_fonts;
 };
 
 // Immutable after preparation. Upload as white RGB with coverage in straight alpha,
@@ -26,7 +30,7 @@ struct GlyphAtlasFrame {
 };
 
 // Frame-local shelf packing, independent of any backend. Replaces each DrawGlyphRun
-// with DrawImages, preserving order, clips, transforms, baselines and tint. Empty
+// not passed through with DrawImages, preserving order, clips, transforms, baselines and tint. Empty
 // bitmaps draw nothing. The host supplies a nonzero consecutive handle range unused
 // by the source list and binds/uploads pages before submission. Do not replace faces
 // during preparation; reshape old runs after face replacement. No baseline snapping.
