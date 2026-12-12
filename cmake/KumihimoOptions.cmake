@@ -12,6 +12,14 @@ option(KUMIHIMO_BUILD_TOOLS "Build the snapshot bundle library and kumihimo_snap
 if(KUMIHIMO_BUILD_EXAMPLES AND NOT KUMIHIMO_BUILD_TOOLS)
     message(FATAL_ERROR "KUMIHIMO_BUILD_EXAMPLES requires KUMIHIMO_BUILD_TOOLS (examples emit snapshot bundles)")
 endif()
+# The installed package is static only (cmake/KumihimoInstall.cmake), so a
+# shared standalone configure keeps building without install rules by default.
+set(kumihimo_install_default ${kumihimo_development_defaults})
+if(BUILD_SHARED_LIBS)
+    set(kumihimo_install_default OFF)
+endif()
+option(KUMIHIMO_INSTALL "Register install rules for the static core library, headers and export targets"
+    ${kumihimo_install_default})
 option(KUMIHIMO_BUILD_VULKAN "Build the optional Vulkan renderer and GPU fixtures" OFF)
 option(KUMIHIMO_BUILD_FONTS "Build the optional HarfBuzz/FreeType text services and font fixtures" OFF)
 if(WIN32 AND KUMIHIMO_BUILD_EXAMPLES)

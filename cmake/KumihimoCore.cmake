@@ -78,9 +78,9 @@ add_library(kumihimo_core
     src/inspection/profiling.cpp
 )
 add_library(kumihimo::core ALIAS kumihimo_core)
-target_include_directories(kumihimo_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_include_directories(kumihimo_core PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_compile_features(kumihimo_core PUBLIC cxx_std_20)
-set_target_properties(kumihimo_core PROPERTIES CXX_EXTENSIONS OFF)
+set_target_properties(kumihimo_core PROPERTIES CXX_EXTENSIONS OFF EXPORT_NAME core)
 if(MSVC)
     target_compile_options(kumihimo_core PUBLIC /utf-8 PRIVATE /W4 /permissive-)
 else()

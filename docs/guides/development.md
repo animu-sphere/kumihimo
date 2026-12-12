@@ -247,7 +247,18 @@ cmake -S . -B build-core -G "Visual Studio 18 2026" -A x64 -DBUILD_TESTING=OFF -
 cmake --build build-core --config Debug
 ```
 
-This produces `build-core/Debug/kumihimo_core.lib`. Test and tool options are independently selectable; examples require `KUMIHIMO_BUILD_TOOLS`. Build directories are ignored by Git.
+This produces `build-core/Debug/kumihimo_cored.lib`; Debug libraries take a `d` postfix while [install rules](#install-workflow) are registered. Test and tool options are independently selectable; examples require `KUMIHIMO_BUILD_TOOLS`. Build directories are ignored by Git.
+
+## Install workflow
+
+`KUMIHIMO_INSTALL` registers install rules for the static core. It defaults ON in a standalone configure and OFF when embedded or when `BUILD_SHARED_LIBS` is ON; setting it ON with a shared core fails configure, since no public symbol carries an export annotation. [KumihimoInstall.cmake](../../cmake/KumihimoInstall.cmake) owns the rules. Install each built configuration into the same prefix:
+
+```powershell
+cmake --build build --config Debug --target kumihimo_core
+cmake --install build --config Debug --prefix C:/sdk/kumihimo
+```
+
+The prefix receives the public headers under `include/kumihimo`, the library under `lib` (`kumihimo_cored.lib` for Debug), the `kumihimo::core` export targets under `lib/cmake/kumihimo` with their paths relative to the prefix, and `LICENSE` and `THIRD_PARTY_NOTICES.md` under `share/kumihimo`; directory names follow `GNUInstallDirs`. The package configuration that lets `find_package(kumihimo)` load these targets is not installed yet; the [installed SDK](../roadmap/current.md#installed-sdk) milestone owns the rest. The `install_core` check installs the tested configuration into `<build>/install-checks/<configuration>`.
 
 ## Source-consumption workflow
 
@@ -271,7 +282,7 @@ FetchContent_MakeAvailable(kumihimo)
 
 These forms use local source without a network fetch. Consumers can acquire and pin a source revision under their own policy. Enable `KUMIHIMO_BUILD_VULKAN=ON` before inclusion to link `kumihimo::vulkan`, using the installed [optional backend prerequisites](#optional-vulkan-workflow). The backend target builds its shader artifacts; the host supplies shader words and Vulkan objects under the [renderer contract](../architecture/rendering.md#implemented-vulkan-primitive-boundary).
 
-`KUMIHIMO_BUILD_TESTING` and `KUMIHIMO_BUILD_EXAMPLES` default ON in a standalone configure and OFF when embedded. Host cache values set before inclusion override these defaults. Kumihimo tests require both `BUILD_TESTING` and `KUMIHIMO_BUILD_TESTING`; an embedded host opting into them enables CTest in its own root. `BUILD_TESTING=OFF` continues to exclude all Kumihimo checks in standalone library-only builds. Fonts and Vulkan retain their explicit OFF defaults in either mode. [CMakeLists.txt](../../CMakeLists.txt) owns these controls; they do not modify the host's testing option.
+`KUMIHIMO_BUILD_TESTING`, `KUMIHIMO_BUILD_EXAMPLES`, `KUMIHIMO_BUILD_TOOLS` and `KUMIHIMO_INSTALL` default ON in a standalone configure and OFF when embedded. Host cache values set before inclusion override these defaults. Kumihimo tests require both `BUILD_TESTING` and `KUMIHIMO_BUILD_TESTING`; an embedded host opting into them enables CTest in its own root. `BUILD_TESTING=OFF` continues to exclude all Kumihimo checks in standalone library-only builds. Fonts and Vulkan retain their explicit OFF defaults in either mode. [CMakeLists.txt](../../CMakeLists.txt) owns these controls; they do not modify the host's testing option.
 
 The [minimal consumer fixture](../../tests/cmake/consumer/CMakeLists.txt) has no manually supplied public include paths, C++ language settings or transitive dependencies. To run it separately:
 
@@ -288,7 +299,7 @@ Automatic CTest imports use add_subdirectory only, including when Vulkan is enab
 
 | Consumer | Verification responsibility |
 | --- | --- |
-| `source_consumer` | Public alias compile/link requirements, embedded development defaults, host project/testing ownership, no core-only Vulkan/Slang discovery, document/tree use |
+| `source_consumer` | Public alias compile/link requirements, embedded development defaults including no install rules, host project/testing ownership, no core-only Vulkan/Slang discovery, document/tree use |
 | `first_app_consumer` | Copied three-file CMake application and its state/composition/input/CPU smoke |
 | `settings_starter_consumer` | Copied four-file application with its view, Windows host libraries and window-free edit/Apply/Cancel smoke on the C++ composition and the view |
 | `renderer_diagnostics_consumer` | Copied panel/host/sample sources and synthetic telemetry/settings smoke |
