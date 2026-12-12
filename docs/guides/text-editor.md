@@ -18,7 +18,7 @@ The state must be created with `TextLines::multiple`. Lowering rejects a single-
 
 A multiple-line buffer accepts LF only. Insertions, preedit and commit text containing CR fail with `carriage_return`; hosts normalize CRLF and lone CR to LF before submitting text, for example on paste. The 4096-byte UTF-8 limit covers the whole buffer, including its line breaks. Selection and caret offsets stay UTF-8 bytes at scalar boundaries, and an LF is one ordinary byte: Backspace at a line start joins the lines.
 
-Home and End in a `TextEditMove` still address the buffer ends. Row-aware movement is geometric and belongs to the host, below.
+Home and End in a `TextEditMove` still address the buffer ends. Row-aware movement is geometric: the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) routes it, and a host without the runtime maps it as below.
 
 ## Words
 
@@ -60,6 +60,8 @@ A TextEditor projects the additive `text_editor` role, named by its label throug
 In UI JSON v1, `edit_role` gains `text_editor` with the same `edit_value` and activate requirements as the other edit roles. The role and its value round trip in Semantic JSON v1, Replay v1/v2 and inspection/invariant targets; JSON strings escape LF as `\u000a`. Older readers reject the new role.
 
 ## Wire input
+
+On the runtime facade the runtime routes every key below to the editor's command as `Change::edited()`, including Home/End and Up/Down by presented row from the caret layout and the column that successive Up/Down keep. A host without the runtime maps them itself:
 
 - Keep the ordinary `PointerDispatcher` and `FocusDispatcher`. The editor is one Tab stop, and Tab still moves focus rather than inserting text. Activating it supplies no edit payload.
 - While it is focused, map committed `TextInput`, Backspace/Delete, Left/Right and Control+A to revision-addressed `TextEditRequest`s as for a TextInput, before navigation. Control+Left/Right map to word moves, extending with Shift, and Control+Backspace/Delete to word erasure.

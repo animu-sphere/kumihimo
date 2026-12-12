@@ -3104,21 +3104,6 @@ public:
                 return;
             }
             const auto selected = state.selected;
-            std::optional<float> goal;
-            if (*field == TextField::notes)
-                if (auto request = notes_request(event, goal)) {
-                    typing = true;
-                    const auto outcome = try_text(*field, std::move(*request), source);
-                    typing = false;
-                    edit_diagnostics = outcome.diagnostics;
-                    // Successive Up/Down keep the column they started from until another edit.
-                    const auto& notes = state.item().notes;
-                    vertical_goal.reset();
-                    if (goal && outcome.status == CommandOutcomeStatus::success)
-                        vertical_goal = VerticalGoal{notes.owner, notes.revision, *goal};
-                    report("Notes edit", selected, edit_diagnostics);
-                    return;
-                }
             // The runtime edits the focused field and copies, cuts and pastes through the clipboard services.
             const bool clip = key && (key->key == Key::c || key->key == Key::x || key->key == Key::v) &&
                               key->modifiers == Modifiers{.control = true} && !key->repeat;
@@ -3135,7 +3120,6 @@ public:
             }
             if (!result || !result.value->executions.empty()) {
                 edit_diagnostics = problems(result);
-                vertical_goal.reset();
                 report(std::string(info(*field).subject) + " edit", selected, edit_diagnostics);
                 return;
             }
@@ -3274,39 +3258,6 @@ public:
         if (!carets) return std::nullopt;
         return std::pair{std::move(*carets.value), content.origin};
     }
-    // Notes keys that need the presented rows: Home/End address the visual line and Up/Down move by row toward
-    // `goal` x, the column where vertical movement began; Control+Home/End address the buffer ends. The runtime
-    // takes every other key, Enter included as a line break.
-    std::optional<TextEditRequest> notes_request(const InputEvent& event, std::optional<float>& goal) {
-        const auto& notes = state.item().notes;
-        const auto* key = std::get_if<KeyDown>(&event.data);
-        if (!key) return std::nullopt;
-        const auto request = [&](decltype(TextEditRequest::operation) operation) {
-            return TextEditRequest{notes.owner, notes.revision, std::move(operation)};
-        };
-        const auto mods = key->modifiers;
-        if (mods.alt || mods.super) return std::nullopt;
-        const bool home = key->key == Key::home, end = key->key == Key::end;
-        if ((home || end) && mods.control)
-            return request(TextEditMove{home ? TextMove::home : TextMove::end, mods.shift});
-        if (mods.control || (!home && !end && key->key != Key::up && key->key != Key::down)) return std::nullopt;
-        const auto layout = caret_layout(TextField::notes, notes.text);
-        if (!layout) return std::nullopt;
-        const auto& carets = layout->first;
-        const auto line = carets.line_of(notes.caret);
-        std::size_t target = 0;
-        if (home)
-            target = carets.lines[line].begin;
-        else if (end)
-            target = carets.line_end(line);
-        else {
-            goal = vertical_goal && vertical_goal->owner == notes.owner && vertical_goal->revision == notes.revision
-                       ? vertical_goal->x
-                       : carets.caret(notes.caret).origin.x;
-            target = carets.offset_at(key->key == Key::up ? (line ? line - 1 : 0) : line + 1, *goal);
-        }
-        return request(TextEditSelection{mods.shift ? notes.anchor : target, target});
-    }
     // The numeric field whose editor holds focus, if any.
     std::optional<std::size_t> focused_number(std::optional<NodeHandle> focused) const {
         if (!focused) return std::nullopt;
@@ -3440,12 +3391,6 @@ private:
     std::optional<TextEditRequest> edit;
     std::optional<int> amount;
     std::optional<SelectionGesture> selection_request; // How the next select.<key> combines with the selection.
-    // The notes column where Up/Down began, valid while the notes keep the revision it produced.
-    struct VerticalGoal {
-        std::uint64_t owner = 0, revision = 0;
-        float x = 0;
-    };
-    std::optional<VerticalGoal> vertical_goal;
     // History merging: the input gesture an edit belongs to, pressed pointers and typed text edits.
     std::uint64_t gesture_serial = 0;
     std::set<std::uint32_t> pressed_pointers;

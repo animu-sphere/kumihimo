@@ -797,8 +797,8 @@ Element TextInput(Value<std::string> label, Binding<TextEditState> value, TextIn
 // Controlled multiple-line observation with TextInput's parts: <id>-label, <id>-value (the
 // presented text, one visual line per LF and wrapped to the field width) and the byte
 // selection Text. Requires a TextLines::multiple state and a stable ID. Projects a
-// text_editor named by its label whose value is the presented text. The host routes edits,
-// including Enter as an LF insertion and geometric Up/Down, through this activate owner.
+// text_editor named by its label whose value is the presented text. ui::Runtime routes edits,
+// including Enter as an LF insertion and row-wise Home/End and Up/Down, through this activate owner.
 Element TextEditor(Value<std::string> label, Value<TextEditState> value, std::string action, TextEditorProps = {});
 Element TextEditor(Value<std::string> label, Binding<TextEditState> value, TextEditorProps = {}); // As TextInput.
 // Controlled numeric draft: a row with <id>-label, an <id>-field holding the <id>-value
