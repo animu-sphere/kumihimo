@@ -1,6 +1,6 @@
 # Installed SDK (CMake package)
 
-> Proposed design, partly implemented: `KUMIHIMO_INSTALL`, the [install rules](../guides/development.md#install-workflow) for the static core, its headers, export targets and licenses, the package configuration with its version file and component diagnostics, checked from a moved prefix holding Debug and Release, and the `vulkan`, `fonts` and `tools` package components, the `vulkan` one with its primitive SPIR-V, shader ABI and host shader functions. Everything else on this page is proposed; Kumihimo is consumed from source through the [source-consumption workflow](../guides/development.md#source-consumption-workflow). Selected slices are in [current work](../roadmap/current.md#installed-sdk), the rest in the [backlog](../roadmap/backlog.md#unscheduled--installed-sdk).
+> Proposed design, partly implemented: `KUMIHIMO_INSTALL`, the [install rules](../guides/development.md#install-workflow) for the static core, its headers, export targets and licenses, the package configuration with its version file and component diagnostics, checked from a moved prefix holding Debug and Release, and the `vulkan`, `fonts` and `tools` package components, the `vulkan` one with its primitive SPIR-V, shader ABI and host shader functions, and the binary SDK archive the release workflow attaches. Everything else on this page is proposed; Kumihimo is consumed from source through the [source-consumption workflow](../guides/development.md#source-consumption-workflow). Selected slices are in [current work](../roadmap/current.md#installed-sdk), the rest in the [backlog](../roadmap/backlog.md#unscheduled--installed-sdk).
 
 ## Goal
 
@@ -106,19 +106,14 @@ The backend's primitive shaders are installed as files under `share/kumihimo/sha
 
 ## Verification
 
-The [installed consumer](../guides/development.md#install-workflow) checks core. Each later slice extends it:
-
-| Check | Slice |
-| --- | --- |
-| Binary SDK archive extraction | 6 |
+The [installed consumer](../guides/development.md#install-workflow) checks every component from an extracted archive; a later slice extends it.
 
 ## Slices
 
-Each slice is an independent pull request. Slice 6 is [current work](../roadmap/current.md#installed-sdk); the rest follow demand.
+Each slice is an independent pull request. The remaining slices follow demand from the [backlog](../roadmap/backlog.md#unscheduled--installed-sdk).
 
 | Slice | Content | Done when |
 | --- | --- | --- |
-| 6 | Binary SDK archives (CPack or equivalent) | Archives per supported environment with their verification |
 | 7 | `.kumihimo` CMake integration | Documents compile incrementally at build time, with host tools separate from the target |
 | 8 | vcpkg and Conan recipes | The same public targets through the package managers |
 | 9 | Shared library and ABI contract | Exported symbols and a compatibility policy exist |
@@ -136,7 +131,7 @@ An illustrative shape, not an API: checks documents and their imports, compiles 
 ## Open questions
 
 - When `ExactVersion` relaxes to `SameMinorVersion` or `SameMajorVersion`, after a compatibility policy exists.
-- The supported environments a binary archive names: OS, architecture, compiler, C++ runtime and configuration.
+- Which further environments a binary archive names, and whether it carries the `vulkan` and `fonts` components.
 
 ## Non-goals
 

@@ -75,6 +75,30 @@ endif()
 install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" "${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
     DESTINATION "${KUMIHIMO_INSTALL_DATADIR}")
 
+# The binary SDK archive name, kumihimo-<version>-<environment>, which
+# cmake/pack-sdk.cmake gives the archive and its top-level directory.
+set(KUMIHIMO_PACKAGE_ENVIRONMENT "" CACHE STRING
+    "Environment a binary SDK archive names, such as windows-x64-msvc; empty derives it")
+set(kumihimo_environment "${KUMIHIMO_PACKAGE_ENVIRONMENT}")
+if(NOT kumihimo_environment)
+    string(TOLOWER "${CMAKE_SYSTEM_NAME}" kumihimo_system)
+    set(kumihimo_arch "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")
+    if(NOT kumihimo_arch)
+        set(kumihimo_arch "${CMAKE_SYSTEM_PROCESSOR}")
+    endif()
+    string(TOLOWER "${kumihimo_arch}" kumihimo_arch)
+    if(kumihimo_arch MATCHES "^(amd64|x86_64)$")
+        set(kumihimo_arch x64)
+    endif()
+    if(MSVC)
+        set(kumihimo_compiler msvc)
+    else()
+        string(TOLOWER "${CMAKE_CXX_COMPILER_ID}" kumihimo_compiler)
+    endif()
+    set(kumihimo_environment "${kumihimo_system}-${kumihimo_arch}-${kumihimo_compiler}")
+endif()
+set(KUMIHIMO_PACKAGE_NAME "kumihimo-${PROJECT_VERSION}-${kumihimo_environment}" CACHE INTERNAL "")
+
 # find_package(kumihimo CONFIG): core always, optional components on request.
 # A component this build did not install is reported as such, not as unknown.
 include(CMakePackageConfigHelpers)
