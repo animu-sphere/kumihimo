@@ -327,13 +327,16 @@ public:
     Runtime& operator=(const Runtime&) = delete;
 
     // Named UI observations. Handles are weak and expire with the runtime. A loaded view reaches a state a control
-    // can bind, a string computed value and a list of strings or records, state or computed, by its name.
+    // can bind, a string computed value and a list of strings or records, state or computed, by its name, and any
+    // other state or computed value as host data a widget property reads, such as a LinePlot's series.
     template<class T> Signal<T> state(std::string name, T initial) {
         auto state = session_.state(name, std::move(initial));
         if constexpr (BindableState<T>)
             names_.state(std::move(name), state);
         else if constexpr (std::is_same_v<T, std::vector<std::string>> || std::is_same_v<T, std::vector<ViewRecord>>)
             names_.list(std::move(name), Value<T>(state));
+        else if constexpr (std::copy_constructible<T>)
+            names_.data(std::move(name), Value<T>(state));
         return state;
     }
     template<class Calculate> auto computed(std::string name, Calculate calculate) {
@@ -343,6 +346,8 @@ public:
         else if constexpr (std::is_same_v<decltype(value), Computed<std::vector<std::string>>> ||
                            std::is_same_v<decltype(value), Computed<std::vector<ViewRecord>>>)
             names_.list(std::move(name), Value(value));
+        else if constexpr (std::copy_constructible<std::decay_t<decltype(value.read())>>)
+            names_.data(std::move(name), Value(value));
         return value;
     }
     // Checks every value a change stages for this state, whoever proposes it: a bound control's generated command,

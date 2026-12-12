@@ -1,10 +1,12 @@
 #pragma once
 
 #include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/ui/view_schema.hpp>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
+#include <typeindex>
 #include <variant>
 
 namespace kumihimo::authoring {
@@ -49,6 +51,13 @@ public:
         lists_.insert_or_assign(std::move(name), List(std::move(items)));
         return *this;
     }
+    // Host data of the C++ type a widget property reads, such as the std::vector<PlotSeries> a LinePlot's `series`
+    // names; view_widgets() lists each property's type. The property reads the value when the view is composed.
+    template<class T> ViewScope& data(std::string name, Value<T> value) {
+        data_.insert_or_assign(std::move(name),
+                               Data{std::type_index(typeid(T)), std::make_shared<const Value<T>>(std::move(value))});
+        return *this;
+    }
     // A registered command, which `on activate: <command ID>` requests.
     ViewScope& command(const CommandHandle& command) { return this->command(command.id(), command); }
     // A registered command under a name of the view's own, which `on activate: <name>` requests.
@@ -58,7 +67,8 @@ public:
     }
     // Whether the scope holds anything under this name.
     bool contains(std::string_view name) const {
-        return values_.contains(name) || states_.contains(name) || lists_.contains(name) || commands_.contains(name);
+        return values_.contains(name) || states_.contains(name) || lists_.contains(name) || commands_.contains(name) ||
+               data_.contains(name);
     }
     // Where a scrollbar finds the scroll box it targets, by author ID, when it is composed; without one, a scrollbar
     // is composed from an empty box. Runtime::mount supplies the runtime's scroll().
@@ -74,6 +84,11 @@ private:
     using List = std::variant<Value<std::vector<std::string>>, Value<std::vector<ViewRecord>>>;
     std::map<std::string, List, std::less<>> lists_;
     std::map<std::string, CommandHandle, std::less<>> commands_;
+    struct Data {
+        std::type_index type;
+        std::shared_ptr<const void> value; // The Value<T> of that type.
+    };
+    std::map<std::string, Data, std::less<>> data_;
     std::function<std::optional<ScrollBox>(std::string_view)> scroll_boxes_;
     friend struct detail::ViewLoader;
 };
@@ -94,8 +109,8 @@ std::optional<std::string> import_path(std::string_view path, std::string_view f
 // UTF-8, nested at most max_document_depth deep, and composes at most max_document_nodes elements. Elements are
 // Column, Row and ScrollView, which hold child elements, Text, Button, Checkbox, TextInput, Slider, Tabs of Tab
 // entries, Dropdown and ComboBox of Option entries, Horizontal and VerticalSplitPane of two panes, Vertical and
-// HorizontalScrollbar, and components, as docs/architecture/ui-model.md lists their properties; every element takes
-// `id`, `classes`, `padding`, `gap`, `width`, `height`, `grow`, `background`, `color` and `font_size`. Children can be
+// HorizontalScrollbar, LinePlot, and components; view_widgets() describes each built-in kind's properties and
+// children, and view_element_properties() those every element takes, such as `id`, `padding` and `background`. Children can be
 // chosen with `if`/`else if`/`else` and repeated with `for <item> in <list>` over strings or records, whose fields
 // `<item>.<field>` reads, each repeated element taking a distinct `key`, which records need; a component places the
 // elements written inside its invocation at its Slot, what `slot <name> { }` fills at `Slot { name: <name> }`, and
@@ -151,6 +166,10 @@ public:
     }
     LoadedView& list(std::string name, Value<std::vector<ViewRecord>> items) {
         scope_.list(std::move(name), std::move(items));
+        return *this;
+    }
+    template<class T> LoadedView& data(std::string name, Value<T> value) {
+        scope_.data(std::move(name), std::move(value));
         return *this;
     }
     // `on activate: <name>` requests this command. A name the view does not bind is a command ID the fallback holds.

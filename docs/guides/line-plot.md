@@ -32,6 +32,25 @@ Each `PlotSeries` holds a key, a label, one value per sample position, oldest fi
 
 The host owns the samples, their bound and the selection. It composes the plot again when they change, ideally at a display rate of its own, such as 10 Hz, rather than every measured frame. The plot has no focus, actions, input or clock: select a sample through the host's own controls, such as a frame table beside it.
 
+## Write it in a view
+
+A [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views) writes the same plot. The series, keys and references are host data the view names, and `width` and `height` are `area_width` and `area_height`, because every element's `width` and `height` size its whole box:
+
+```text
+LinePlot {
+    id: "frame-time"
+    label: "Frame time"
+    series: frames
+    unit: "ms"
+    capacity: 600
+    keys: frame_keys
+    selected: chosen
+    references: budget
+}
+```
+
+A runtime offers its `std::vector<PlotSeries>`, `std::vector<std::uint64_t>` and `std::vector<PlotReference>` states and computed values by name; a host binds others with `LoadedView::data` or `ViewScope::data`. The view composes again when they change.
+
 ## Parts
 
 The plot requires a stable nonempty ID (`line_plot_id`) and a nonempty label (`line_plot_label`). Reserve the generated IDs:
@@ -64,4 +83,4 @@ One line style per series: no area, bar, scatter or stacked forms, dashes, marke
 
 ## Check it
 
-`kumihimo_line_plot_tests` checks the automatic and declared ranges, positions across a filling capacity, gaps and dots, spike-preserving collapse, references, selection by key, diagnostics, the parts and summary, the `group` role and a CPU frame.
+`kumihimo_line_plot_tests` checks the automatic and declared ranges, positions across a filling capacity, gaps and dots, spike-preserving collapse, references, selection by key, diagnostics, the parts and summary, the `group` role and a CPU frame; `kumihimo_view_source_tests` compares a LinePlot written in a view with the same C++ LinePlot.

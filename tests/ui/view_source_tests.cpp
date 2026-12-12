@@ -1081,6 +1081,228 @@ void composition_diagnostics() {
 }
 
 // Imported files supply components, each file using its own and those it imports, located in their own files.
+// A runtime holding a name of every type a built-in widget reads, so each kind's smallest source composes.
+struct SchemaRun {
+    PlaceholderTextShaper text;
+    Runtime app{{.viewport = {480, 240}, .text = &text}};
+    SchemaRun() {
+        (void)app.state("on", false);
+        (void)app.state("name", std::string("a"));
+        (void)app.state("count", 5);
+        (void)app.state("scale", 120.0f);
+        (void)app.state("draft", take(make_text_edit_state(1, "Ada")));
+        (void)app.state("frames", std::vector<PlotSeries>{{.key = "cpu", .label = "CPU", .values = {4, 6, 5}}});
+        (void)take(app.command(Command("app.press", "Press")));
+    }
+    Result<RuntimeUpdate> mount(const std::string& source) {
+        return app.mount(take(Runtime::load_view(source, "test.kumihimo")));
+    }
+};
+// The smallest valid element of a built-in kind: its required properties and the children it needs.
+std::string smallest(std::string_view kind) {
+    const std::map<std::string_view, std::string> bodies{
+        {"Text", "text: \"T\""},
+        {"Button", "id: w label: \"B\" on activate: app.press"},
+        {"Checkbox", "id: w label: \"C\" checked: bind(on)"},
+        {"TextInput", "id: w label: \"T\" value: bind(draft)"},
+        {"Slider", "id: w label: \"S\" value: bind(count)"},
+        {"Tabs", "id: w label: \"T\" selected: bind(name) Tab { key: a label: \"A\" }"},
+        {"Dropdown", "id: w label: \"D\" selected: bind(name) open: bind(on) Option { key: a label: \"A\" }"},
+        {"ComboBox", "id: w label: \"D\" selected: bind(name) open: bind(on) Option { key: a label: \"A\" }"},
+        {"HorizontalSplitPane", "id: w size: bind(scale) Column { } Column { }"},
+        {"VerticalSplitPane", "id: w size: bind(scale) Column { } Column { }"},
+        {"VerticalScrollbar", "id: w label: \"V\" target: box on activate: app.press"},
+        {"HorizontalScrollbar", "id: w label: \"H\" target: box on activate: app.press"},
+        {"LinePlot", "id: w label: \"P\" series: frames"},
+    };
+    const auto found = bodies.find(kind);
+    return std::string(kind) + " { " + (found == bodies.end() ? std::string("id: w") : found->second) + " }";
+}
+std::string in_view(const std::string& element) { return "view V { Column { id: root " + element + " } }"; }
+bool mentions(const std::vector<Diagnostic>& diagnostics, std::string_view code, std::string_view text) {
+    return std::any_of(diagnostics.begin(), diagnostics.end(), [&](const Diagnostic& diagnostic) {
+        return diagnostic.code == code && diagnostic.message.find(text) != std::string::npos;
+    });
+}
+
+// The published descriptors are what the loader accepts: each kind's smallest source composes, each required
+// property is needed, each written default presents what its absence presents, and every element takes the
+// properties every element takes.
+void schema() {
+    const auto everywhere = view_element_properties();
+    const auto takes_everywhere = [&](std::string_view name) {
+        return std::any_of(everywhere.begin(), everywhere.end(),
+                           [&](const ViewPropertyDescriptor& property) { return property.name == name; });
+    };
+    check(view_widgets().size() == 16 && find_view_widget("LinePlot") == &view_widgets().back() &&
+              !find_view_widget("Grid") && !find_view_widget("slider"),
+          "The schema must list each built-in kind once, found by its exact name");
+    check(view_entry_properties().size() == 2 && view_entry_properties()[0].required &&
+              view_entry_properties()[1].required,
+          "An entry must need its key and label");
+    for (const auto& widget : view_widgets()) {
+        const std::string kind(widget.kind);
+        const auto base = smallest(kind);
+        SchemaRun reference;
+        const auto mounted = reference.mount(in_view(base));
+        check(mounted.diagnostics.empty(),
+              kind + "'s smallest source must compose" +
+                  (mounted.diagnostics.empty() ? "" : ": " + mounted.diagnostics[0].message));
+        for (const auto& property : widget.properties) {
+            const auto key = (property.event ? "on " : "") + std::string(property.name);
+            const auto named = kind + " `" + key + "`";
+            check(!takes_everywhere(property.name), named + " must not hide a property every element takes");
+            check(property.type != ViewValueType::keyword && property.type != ViewValueType::numbers &&
+                      property.type != ViewValueType::strings && property.type != ViewValueType::size,
+                  named + " must use a type its lowering converts");
+            check(!property.required || property.fallback.empty(), named + " must not both be required and default");
+            check((property.type == ViewValueType::state) == (property.states != ViewStateTypes::none),
+                  named + " must list the states it binds exactly when it binds one");
+            check(property.event == (property.type == ViewValueType::command),
+                  named + " must be an event if a command");
+            check(!property.accepts.empty(), named + " must say what it takes");
+            if (property.required) {
+                // The smallest source without the property.
+                auto source = base;
+                const auto at = source.find(" " + key + ": ");
+                check(at != std::string::npos, named + " must be in the smallest source");
+                source.erase(at, source.find(' ', at + key.size() + 3) - at);
+                SchemaRun without;
+                check(mentions(without.mount(in_view(source)).diagnostics, "view_property", "needs `" + key + "`"),
+                      named + " must be needed");
+            }
+            if (!property.fallback.empty()) {
+                auto source = base;
+                source.insert(kind.size() + 3, key + ": " + std::string(property.fallback) + " ");
+                SchemaRun written;
+                check(written.mount(in_view(source)).diagnostics.empty(), named + "'s default must compose");
+                same(reference.app, written.app,
+                     (named + "'s written default must present what its absence presents").c_str());
+            }
+        }
+        // A property the kind does not take, which tooling would not offer either.
+        SchemaRun unknown;
+        auto source = base;
+        source.insert(kind.size() + 3, "undeclared: 1 ");
+        check(mentions(unknown.mount(in_view(source)).diagnostics, "view_property", "has no `undeclared`"),
+              kind + " must reject a property its descriptor does not list");
+    }
+    for (const auto& property : everywhere) {
+        if (property.name == "key") continue; // Only an element a `for` repeats takes it.
+        std::string sample = property.type == ViewValueType::identifier ? "x"
+                             : property.type == ViewValueType::strings  ? "\"a\""
+                             : property.type == ViewValueType::color    ? "#102030"
+                             : property.type == ViewValueType::keyword
+                                 ? std::string(property.accepts.substr(0, property.accepts.find(',')))
+                                 : "4";
+        const auto source = "view V { Column { " + std::string(property.name) + ": " + sample + " } }";
+        check(load_view(source, "test.kumihimo", {}).diagnostics.empty(),
+              "Every element must take `" + std::string(property.name) + "`");
+    }
+}
+
+// The C++ LinePlot written in C++, with every option.
+Element FramePlot(std::vector<PlotSeries> series) {
+    return Column({LinePlot("Frame time", std::move(series),
+                            {.node = {.id = "plot"},
+                             .unit = "ms",
+                             .width = 200,
+                             .height = 60,
+                             .range = PlotRange{0, 20},
+                             .capacity = 6,
+                             .keys = {10, 11, 12, 13},
+                             .selected = 12,
+                             .references = {{.label = "Budget", .value = 16.67}}})})
+        .id("root");
+}
+const char* const frame_plot_view = R"view(
+view Frames {
+    Column {
+        id: root
+        LinePlot {
+            id: plot
+            label: "Frame time"
+            series: frames
+            unit: "ms"
+            area_width: 200
+            area_height: 60
+            range: 0 20
+            capacity: 6
+            keys: frame_keys
+            selected: chosen
+            references: budget
+        }
+    }
+}
+)view";
+
+// A LinePlot written in a view presents what the same C++ LinePlot presents, from the runtime's names or the
+// view's own, and follows its series when they change.
+void line_plot_parity() {
+    const std::vector<PlotSeries> first{
+        {.key = "cpu", .label = "CPU", .values = {4.0, std::nullopt, 6.5, 5.0}},
+        {.key = "gpu", .label = "GPU", .values = {2.0, 3.0, 2.5, 3.0}, .color = Color{0.2f, 0.7f, 0.4f, 1}}};
+    auto second = first;
+    second[0].values[3] = 9.0;
+    second[1].values[3] = 4.0;
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {480, 240}, .text = &text}), view({.viewport = {480, 240}, .text = &text});
+    const auto series = cpp.state("series", first);
+    take(cpp.mount([series] { return FramePlot(series.read()); }));
+    const auto frames = view.state("frames", first);
+    (void)view.state("frame_keys", std::vector<std::uint64_t>{10, 11, 12, 13});
+    (void)view.state("budget", std::vector<PlotReference>{{.label = "Budget", .value = 16.67}});
+    (void)view.state("chosen", 12);
+    take(view.mount(take(Runtime::load_view(frame_plot_view, "frames.kumihimo"))));
+    same(cpp, view, "A view's LinePlot must present what the C++ LinePlot presents");
+    check(take(view.semantic("plot-summary")).name == take(cpp.semantic("plot-summary")).name,
+          "A view's LinePlot must summarize the same samples");
+    (void)take(cpp.update([&](Change& change) { change.set(series, second); }));
+    (void)take(view.update([&](Change& change) { change.set(frames, second); }));
+    same(cpp, view, "A view's LinePlot must follow its series when they change");
+
+    // The view binds its own data, which hides the runtime's.
+    Runtime bound({.viewport = {480, 240}, .text = &text});
+    (void)bound.state("frames", std::vector<PlotSeries>{});
+    auto loaded = take(Runtime::load_view(frame_plot_view, "frames.kumihimo"));
+    loaded.data("frames", Value<std::vector<PlotSeries>>(second))
+        .data("frame_keys", Value<std::vector<std::uint64_t>>(std::vector<std::uint64_t>{10, 11, 12, 13}))
+        .data("budget",
+              Value<std::vector<PlotReference>>(std::vector<PlotReference>{{.label = "Budget", .value = 16.67}}));
+    (void)bound.state("chosen", 12);
+    take(bound.mount(loaded));
+    same(cpp, bound, "A LinePlot must read the data its view binds");
+}
+
+void line_plot_diagnostics() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 160}, .text = &text});
+    const auto scope = ViewScope()
+                           .data("frames", Value<std::vector<PlotSeries>>(std::vector<PlotSeries>{}))
+                           .data("numbers", Value<std::vector<double>>(std::vector<double>{1, 2}))
+                           .state("name", app.state("name", std::string("a")));
+    const auto expect = [&](std::string_view source, std::string_view code, std::string_view covered,
+                            const char* message) {
+        check(reports(load(source, scope), code, source, covered), message);
+    };
+    expect("view V { LinePlot { id: p label: \"P\" } }", "view_property", "LinePlot { id: p label: \"P\" }",
+           "A LinePlot without series must be rejected");
+    expect("view V { LinePlot { id: p label: \"P\" series: missing } }", "view_name", "missing",
+           "Series the view does not reach must be rejected");
+    expect("view V { LinePlot { id: p label: \"P\" series: numbers } }", "view_name", "numbers",
+           "Host data of another type must be rejected");
+    expect("view V { LinePlot { id: p label: \"P\" series: name } }", "view_name", "name",
+           "A state must not stand for host data");
+    expect("view V { LinePlot { id: p label: \"P\" series: \"frames\" } }", "view_value", "\"frames\"",
+           "Host data must be named, not quoted");
+    expect("view V { LinePlot { id: p label: \"P\" series: frames range: 5 } }", "view_value", "5",
+           "A range must take two numbers");
+    expect("view V { LinePlot { id: p label: \"P\" series: frames capacity: -1 } }", "view_value", "-1",
+           "A negative capacity must be rejected");
+    expect("view V { LinePlot { id: p label: \"P\" series: frames width: 50% Text { text: \"x\" } } }", "view_property",
+           "Text { text: \"x\" }", "A LinePlot must hold no children");
+}
+
 void imports() {
     check(import_path("./a.kumihimo", "views/main.kumihimo") == "views/a.kumihimo" &&
               import_path("../shared/b.kumihimo", "views/main.kumihimo") == "shared/b.kumihimo" &&
@@ -1312,10 +1534,13 @@ int main() {
         record_diagnostics();
         slot_parity();
         slot_diagnostics();
+        schema();
+        line_plot_parity();
+        line_plot_diagnostics();
         imports();
         formatting();
         std::cout << ".kumihimo view parity, Settings widget, name binding, reload, composition, record, "
-                     "slot, diagnostic, location, import and formatting checks passed\n";
+                     "slot, schema, LinePlot, diagnostic, location, import and formatting checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

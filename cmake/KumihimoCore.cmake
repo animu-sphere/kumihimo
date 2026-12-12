@@ -14,6 +14,7 @@ add_library(kumihimo_core
     src/ui/performance_panel.cpp
     src/ui/runtime.cpp
     src/ui/view_format.cpp
+    src/ui/view_schema.cpp
     src/ui/view_source.cpp
     src/ui/dock_layout.cpp
     src/ui/component.cpp

@@ -1,0 +1,131 @@
+#pragma once
+
+// The descriptors of the built-in `.kumihimo` element kinds, which view_schema.hpp publishes and the view loader
+// validates and lowers every element through. The loader's lowering table lists the same kinds in the same order,
+// which a static_assert checks.
+
+#include <kumihimo/ui/view_schema.hpp>
+#include <array>
+
+namespace kumihimo::authoring::widget_table {
+
+using enum ViewValueType;
+using P = ViewPropertyDescriptor;
+using S = ViewStateTypes;
+
+inline constexpr P element_properties[] = {
+    {.name = "id", .type = identifier, .accepts = "a name or a string, unique among the view's author IDs"},
+    {.name = "key",
+     .type = string,
+     .accepts = "a string or a number distinct among the elements one `for` repeats; only those elements take it"},
+    {.name = "classes", .type = strings, .accepts = "one or more strings"},
+    {.name = "padding",
+     .type = numbers,
+     .accepts = "one number, vertical and horizontal, or top, right, bottom and left"},
+    {.name = "gap", .type = number, .accepts = "points"},
+    {.name = "width", .type = size, .accepts = "points, a percentage of the parent, min_content, max_content or fit_content"},
+    {.name = "height", .type = size, .accepts = "points, a percentage of the parent, min_content, max_content or fit_content"},
+    {.name = "grow", .type = number, .accepts = "a share of the free space"},
+    {.name = "aspect_ratio", .type = number, .accepts = "width over height"},
+    {.name = "align", .type = keyword, .accepts = "start, center, end, stretch or baseline"},
+    {.name = "align_self", .type = keyword, .accepts = "auto, start, center, end, stretch or baseline"},
+    {.name = "font_size", .type = number, .accepts = "points"},
+    {.name = "background", .type = color, .accepts = "a color"},
+    {.name = "color", .type = color, .accepts = "a color"},
+};
+
+inline constexpr P entry_properties[] = {
+    {.name = "key", .type = identifier, .required = true, .accepts = "a name or a string, distinct among the entries"},
+    {.name = "label", .type = string, .required = true, .accepts = "a string"},
+};
+
+inline constexpr P text_properties[] = {
+    {.name = "text", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
+};
+inline constexpr P button_properties[] = {
+    {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
+    {.name = "activate", .type = command, .required = true, .event = true, .accepts = "a registered command"},
+};
+inline constexpr P checkbox_properties[] = {
+    {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
+    {.name = "checked", .type = state, .required = true, .accepts = "a bool state", .states = S::boolean},
+};
+inline constexpr P text_input_properties[] = {
+    {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
+    {.name = "value", .type = state, .required = true, .accepts = "a text edit state", .states = S::text_edit},
+};
+inline constexpr P slider_properties[] = {
+    {.name = "label", .type = string, .required = true, .accepts = "a string"},
+    {.name = "value",
+     .type = state,
+     .required = true,
+     .accepts = "an int or float state",
+     .states = S::integer | S::decimal},
+    {.name = "min", .type = number, .fallback = "0", .accepts = "a number, whole for an int state"},
+    {.name = "max", .type = number, .fallback = "100", .accepts = "a number, whole for an int state"},
+    {.name = "step", .type = number, .fallback = "1", .accepts = "a number, whole for an int state"},
+};
+inline constexpr P choice_properties[] = {
+    {.name = "label", .type = string, .required = true, .accepts = "a string"},
+    {.name = "selected", .type = state, .required = true, .accepts = "a string state", .states = S::string},
+    {.name = "open", .type = state, .required = true, .accepts = "a bool state", .states = S::boolean},
+};
+inline constexpr P tabs_properties[] = {
+    {.name = "label", .type = string, .required = true, .accepts = "a string"},
+    {.name = "selected", .type = state, .required = true, .accepts = "a string state", .states = S::string},
+};
+inline constexpr P split_pane_properties[] = {
+    {.name = "label", .type = string, .fallback = "\"Resize panes\"", .accepts = "a string"},
+    {.name = "min_first", .type = number, .fallback = "80", .accepts = "points"},
+    {.name = "min_second", .type = number, .fallback = "80", .accepts = "points"},
+    {.name = "handle_size", .type = number, .fallback = "8", .accepts = "points"},
+    {.name = "size", .type = state, .required = true, .accepts = "a float state", .states = S::decimal},
+};
+inline constexpr P scrollbar_properties[] = {
+    {.name = "label", .type = string, .required = true, .accepts = "a string"},
+    {.name = "target", .type = identifier, .required = true, .accepts = "the scroll box's author ID"},
+    {.name = "activate", .type = command, .required = true, .event = true, .accepts = "a registered command"},
+    {.name = "hovered", .type = boolean, .fallback = "false", .accepts = "a bool"},
+    {.name = "focused", .type = boolean, .fallback = "false", .accepts = "a bool"},
+};
+inline constexpr P line_plot_properties[] = {
+    {.name = "label", .type = string, .required = true, .accepts = "a string"},
+    {.name = "series", .type = data, .required = true, .accepts = "std::vector<PlotSeries>"},
+    {.name = "unit", .type = string, .accepts = "a string that follows every presented value"},
+    {.name = "area_width", .type = number, .fallback = "320", .accepts = "the plot area's width in points, at least 1"},
+    {.name = "area_height", .type = number, .fallback = "96", .accepts = "the plot area's height in points, at least 1"},
+    {.name = "range", .type = range, .accepts = "the values at the bottom and top; automatic when absent"},
+    {.name = "capacity", .type = whole, .fallback = "0", .accepts = "sample positions; 0 is the number of samples"},
+    {.name = "keys", .type = data, .accepts = "std::vector<std::uint64_t>"},
+    {.name = "selected", .type = whole, .accepts = "the key of a sample to mark"},
+    {.name = "references", .type = data, .accepts = "std::vector<PlotReference>"},
+};
+
+using enum ViewChildren;
+using W = ViewWidgetDescriptor;
+inline constexpr W widgets[] = {
+    {"Column", {}, elements},
+    {"Row", {}, elements},
+    {"ScrollView", {}, elements},
+    {"Text", text_properties, none},
+    {"Button", button_properties, none},
+    {"Checkbox", checkbox_properties, none},
+    {"TextInput", text_input_properties, none},
+    {"Slider", slider_properties, none},
+    {"Tabs", tabs_properties, tabs},
+    {"Dropdown", choice_properties, options},
+    {"ComboBox", choice_properties, options},
+    {"HorizontalSplitPane", split_pane_properties, two_panes},
+    {"VerticalSplitPane", split_pane_properties, two_panes},
+    {"VerticalScrollbar", scrollbar_properties, none},
+    {"HorizontalScrollbar", scrollbar_properties, none},
+    {"LinePlot", line_plot_properties, none},
+};
+
+constexpr const W* find(std::string_view kind) {
+    for (const auto& widget : widgets)
+        if (widget.kind == kind) return &widget;
+    return nullptr;
+}
+
+} // namespace kumihimo::authoring::widget_table
