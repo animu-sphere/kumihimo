@@ -1,0 +1,7 @@
+{
+  "alpha": {
+    "label": "Opacity",
+    "default": 0.5,
+    "range": {"min": 0, "max": 1}
+  }
+}

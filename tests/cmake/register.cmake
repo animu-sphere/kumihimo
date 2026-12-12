@@ -56,10 +56,11 @@ if(KUMIHIMO_INSTALL)
         "-DPREFIX=${CMAKE_CURRENT_BINARY_DIR}/install-checks/$<CONFIG>"
         "-DLIBRARY=$<TARGET_FILE_NAME:kumihimo_core>" "-DLIBDIR=${CMAKE_INSTALL_LIBDIR}"
         "-DINCLUDEDIR=${CMAKE_INSTALL_INCLUDEDIR}" "-DDATADIR=${CMAKE_INSTALL_DATADIR}"
-        "-DINCLUDE_ROOTS=${kumihimo_include_roots}" -P "${CMAKE_CURRENT_LIST_DIR}/check-install.cmake")
+        "-DINCLUDE_ROOTS=${kumihimo_include_roots}" "-DVULKAN=${KUMIHIMO_BUILD_VULKAN}"
+        -P "${CMAKE_CURRENT_LIST_DIR}/check-install.cmake")
     # The check installs every built library; its suite target builds them.
     add_dependencies(kumihimo_suite_core kumihimo_core)
-    foreach(module IN ITEMS kumihimo_vulkan kumihimo_fonts kumihimo_snapshot kumihimo_snapshot_cli kumihimo_view)
+    foreach(module IN ITEMS kumihimo_vulkan kumihimo_shader_parameter_manifest kumihimo_fonts kumihimo_snapshot kumihimo_snapshot_cli kumihimo_view)
         if(TARGET ${module})
             add_dependencies(kumihimo_suite_core ${module})
         endif()

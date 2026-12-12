@@ -56,6 +56,19 @@ add_test(NAME installed_consumer COMMAND installed_consumer)
 if("vulkan" IN_LIST KUMIHIMO_CONSUMER_COMPONENTS)
     add_executable(installed_vulkan_consumer vulkan.cpp)
     target_link_libraries(installed_vulkan_consumer PRIVATE kumihimo::vulkan)
+    # The installed host shader functions compile against the installed ABI;
+    # editor metadata runs the installed manifest tool.
+    set(shaders "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+    kumihimo_add_procedural_fill(installed_consumer_fill consumer_fill.slang "${shaders}/fill.spv"
+        EDITOR_METADATA consumer_fill.editor.json)
+    kumihimo_add_shaped_fill(installed_consumer_shaped consumer_shape.slang consumer_fill.slang "${shaders}/shaped.spv")
+    add_dependencies(installed_vulkan_consumer installed_consumer_fill installed_consumer_shaped)
+    string(FIND "${kumihimo_VULKAN_SHADER_DIR}" "${prefix}/" at)
+    if(NOT at EQUAL 0)
+        message(FATAL_ERROR "kumihimo_VULKAN_SHADER_DIR is outside the package: ${kumihimo_VULKAN_SHADER_DIR}")
+    endif()
+    target_compile_definitions(installed_vulkan_consumer PRIVATE
+        KUMIHIMO_PRIMITIVE_SHADER_DIR="${kumihimo_VULKAN_SHADER_DIR}" KUMIHIMO_CONSUMER_SHADER_DIR="${shaders}")
     add_test(NAME installed_vulkan_consumer COMMAND installed_vulkan_consumer)
 endif()
 if("tools" IN_LIST KUMIHIMO_CONSUMER_COMPONENTS)

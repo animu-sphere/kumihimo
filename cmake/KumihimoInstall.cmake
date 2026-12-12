@@ -28,15 +28,39 @@ function(kumihimo_install_component target component export include_root)
     install(DIRECTORY "${include_root}/kumihimo" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
     install(EXPORT kumihimo${export}Targets NAMESPACE kumihimo:: FILE kumihimo${export}Targets.cmake
         DESTINATION "${KUMIHIMO_INSTALL_CMAKEDIR}")
+    set(component_file "${PROJECT_SOURCE_DIR}/cmake/package/kumihimo-${component}.cmake")
+    if(EXISTS "${component_file}.in")
+        configure_file("${component_file}.in" "${PROJECT_BINARY_DIR}/package/kumihimo-${component}.cmake" @ONLY)
+        set(component_file "${PROJECT_BINARY_DIR}/package/kumihimo-${component}.cmake")
+    endif()
     if(NOT component STREQUAL "core")
-        install(FILES "${PROJECT_SOURCE_DIR}/cmake/package/kumihimo-${component}.cmake"
-            DESTINATION "${KUMIHIMO_INSTALL_CMAKEDIR}")
+        install(FILES "${component_file}" DESTINATION "${KUMIHIMO_INSTALL_CMAKEDIR}")
     endif()
 endfunction()
+
+if(IS_ABSOLUTE "${CMAKE_INSTALL_DATADIR}")
+    message(FATAL_ERROR "KUMIHIMO_INSTALL needs a relative CMAKE_INSTALL_DATADIR so the package can move.")
+endif()
+set(KUMIHIMO_INSTALL_DATADIR "${CMAKE_INSTALL_DATADIR}/kumihimo")
 
 kumihimo_install_component(kumihimo_core core Core "${PROJECT_SOURCE_DIR}/include")
 if(TARGET kumihimo_vulkan)
     kumihimo_install_component(kumihimo_vulkan vulkan Vulkan "${PROJECT_SOURCE_DIR}/backends/vulkan/include")
+    # The primitive SPIR-V a host loads into RendererConfig, the shader ABI its
+    # own Slang modules include, and the host shader functions with the
+    # manifest tool they run.
+    install(FILES ${KUMIHIMO_VULKAN_PRIMITIVE_SHADERS} DESTINATION "${KUMIHIMO_INSTALL_DATADIR}/shaders")
+    install(FILES
+        "${KUMIHIMO_VULKAN_SHADER_SOURCE_DIR}/parameters.slang"
+        "${KUMIHIMO_VULKAN_SHADER_SOURCE_DIR}/primitive_common.slang"
+        "${KUMIHIMO_VULKAN_SHADER_SOURCE_DIR}/procedural.slang"
+        "${KUMIHIMO_VULKAN_SHADER_SOURCE_DIR}/shape.slang"
+        "${KUMIHIMO_VULKAN_SHADER_SOURCE_DIR}/shaped_fill.slang"
+        DESTINATION "${KUMIHIMO_INSTALL_DATADIR}/slang")
+    install(FILES "${KUMIHIMO_VULKAN_CMAKE_DIR}/KumihimoShaders.cmake" "${KUMIHIMO_VULKAN_CMAKE_DIR}/shader_parameters.cmake"
+        DESTINATION "${KUMIHIMO_INSTALL_CMAKEDIR}")
+    install(TARGETS kumihimo_shader_parameter_manifest EXPORT kumihimoVulkanTargets
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 endif()
 if(TARGET kumihimo_fonts)
     kumihimo_install_component(kumihimo_fonts fonts Fonts "${PROJECT_SOURCE_DIR}/modules/fonts/include")
@@ -49,7 +73,7 @@ if(TARGET kumihimo_snapshot)
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 endif()
 install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" "${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
-    DESTINATION "${CMAKE_INSTALL_DATADIR}/kumihimo")
+    DESTINATION "${KUMIHIMO_INSTALL_DATADIR}")
 
 # find_package(kumihimo CONFIG): core always, optional components on request.
 # A component this build did not install is reported as such, not as unknown.

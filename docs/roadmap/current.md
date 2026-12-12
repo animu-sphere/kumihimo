@@ -10,11 +10,10 @@ Choose the next bounded editing or observation need from the [Hierarchy / Inspec
 
 ### Installed SDK
 
-Complete the [installed package](../guides/development.md#install-workflow) and publish it, following slices 5 and 6 of the [installed SDK proposal](../proposals/installed-sdk.md#slices). The reference consumer is the [installed consumer](../guides/development.md#install-workflow), extended to each new component.
+Publish the [installed package](../guides/development.md#install-workflow), following slice 6 of the [installed SDK proposal](../proposals/installed-sdk.md#slices). The reference consumer is the [installed consumer](../guides/development.md#install-workflow), run against the extracted archive.
 
 Exit criteria:
 
-- The Vulkan primitive shaders and host shader functions work from a moved prefix.
 - Binary SDK archives for the supported environment are attached to GitHub Releases with their extraction checks.
 
 Implemented capabilities and limits: [support matrix](../reference/support-matrix.md).
