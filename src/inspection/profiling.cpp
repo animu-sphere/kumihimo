@@ -21,8 +21,8 @@ std::uint64_t saturating_add(std::uint64_t a, std::uint64_t b) noexcept {
 }
 
 bool missing(SampleStatus status) {
-    return status == SampleStatus::pending || status == SampleStatus::unsupported ||
-           status == SampleStatus::dropped || status == SampleStatus::failed;
+    return status == SampleStatus::pending || status == SampleStatus::unsupported || status == SampleStatus::dropped ||
+           status == SampleStatus::failed;
 }
 
 // Nearest rank of a share in percent among n sorted samples.
@@ -61,43 +61,68 @@ template<class Read> DurationSummary summarize(const std::vector<FrameProfile>& 
 
 std::string_view to_string(SampleStatus status) {
     switch (status) {
-    case SampleStatus::not_applicable: return "not_applicable";
-    case SampleStatus::available: return "available";
-    case SampleStatus::pending: return "pending";
-    case SampleStatus::unsupported: return "unsupported";
-    case SampleStatus::skipped: return "skipped";
-    case SampleStatus::dropped: return "dropped";
-    case SampleStatus::failed: return "failed";
+        case SampleStatus::not_applicable:
+            return "not_applicable";
+        case SampleStatus::available:
+            return "available";
+        case SampleStatus::pending:
+            return "pending";
+        case SampleStatus::unsupported:
+            return "unsupported";
+        case SampleStatus::skipped:
+            return "skipped";
+        case SampleStatus::dropped:
+            return "dropped";
+        case SampleStatus::failed:
+            return "failed";
     }
     return "unknown";
 }
 
 std::string_view to_string(CpuStage stage) {
     switch (stage) {
-    case CpuStage::document_update: return "document_update";
-    case CpuStage::reactive: return "reactive";
-    case CpuStage::commands: return "commands";
-    case CpuStage::style: return "style";
-    case CpuStage::layout: return "layout";
-    case CpuStage::text: return "text";
-    case CpuStage::semantics: return "semantics";
-    case CpuStage::paint: return "paint";
-    case CpuStage::render_prepare: return "render_prepare";
-    case CpuStage::command_record: return "command_record";
-    case CpuStage::scalar_raster: return "scalar_raster";
-    case CpuStage::count: break;
+        case CpuStage::document_update:
+            return "document_update";
+        case CpuStage::reactive:
+            return "reactive";
+        case CpuStage::commands:
+            return "commands";
+        case CpuStage::style:
+            return "style";
+        case CpuStage::layout:
+            return "layout";
+        case CpuStage::text:
+            return "text";
+        case CpuStage::semantics:
+            return "semantics";
+        case CpuStage::paint:
+            return "paint";
+        case CpuStage::render_prepare:
+            return "render_prepare";
+        case CpuStage::command_record:
+            return "command_record";
+        case CpuStage::scalar_raster:
+            return "scalar_raster";
+        case CpuStage::count:
+            break;
     }
     return "unknown";
 }
 
 std::string_view to_string(WorkCounter counter) {
     switch (counter) {
-    case WorkCounter::commands: return "commands";
-    case WorkCounter::nodes: return "nodes";
-    case WorkCounter::layout_passes: return "layout_passes";
-    case WorkCounter::semantic_nodes: return "semantic_nodes";
-    case WorkCounter::draw_commands: return "draw_commands";
-    case WorkCounter::count: break;
+        case WorkCounter::commands:
+            return "commands";
+        case WorkCounter::nodes:
+            return "nodes";
+        case WorkCounter::layout_passes:
+            return "layout_passes";
+        case WorkCounter::semantic_nodes:
+            return "semantic_nodes";
+        case WorkCounter::draw_commands:
+            return "draw_commands";
+        case WorkCounter::count:
+            break;
     }
     return "unknown";
 }

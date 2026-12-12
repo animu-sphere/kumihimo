@@ -201,8 +201,8 @@ private:
     std::size_t capacity_ = default_profile_history;
     std::uint64_t session_ = 1;
     std::uint64_t tokens_ = 0; // Identifies each opened scope, so a stale one closes nothing.
-    std::size_t depth_ = 0;   // Nested begin() calls; 0 when no frame is open.
-    bool active_ = false;     // Whether the open frame records.
+    std::size_t depth_ = 0;    // Nested begin() calls; 0 when no frame is open.
+    bool active_ = false;      // Whether the open frame records.
     std::optional<std::uint64_t> origin_;
     FrameProfile frame_;
     std::uint64_t frame_start_ = 0;

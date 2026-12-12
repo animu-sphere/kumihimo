@@ -105,7 +105,9 @@ void zero_is_measured_and_absence_is_not() {
     ManualClock clock;
     auto p = profiler(clock);
     p.begin();
-    { auto style = p.stage(CpuStage::style); }
+    {
+        auto style = p.stage(CpuStage::style);
+    }
     {
         auto style = p.stage(CpuStage::style);
         clock.time += 8;
@@ -115,7 +117,9 @@ void zero_is_measured_and_absence_is_not() {
     p.count(WorkCounter::draw_commands, 4);
     p.end(FrameOutcome::unchanged);
     p.begin();
-    { auto paint = p.stage(CpuStage::paint); }
+    {
+        auto paint = p.stage(CpuStage::paint);
+    }
     p.end(FrameOutcome::unchanged);
     const auto snapshot = p.snapshot();
     const auto& first = snapshot.frames.at(0);
@@ -282,8 +286,7 @@ void clear_starts_a_new_session() {
     open.reset();
     check(!p.end(FrameOutcome::accepted), "The discarded frame's end records nothing");
     auto snapshot = p.snapshot();
-    check(snapshot.session == session + 1 && snapshot.recorded == 0 && snapshot.evicted == 0 &&
-              snapshot.frames.empty(),
+    check(snapshot.session == session + 1 && snapshot.recorded == 0 && snapshot.evicted == 0 && snapshot.frames.empty(),
           "Clearing starts an empty session");
     clock.time += 50;
     p.begin();
