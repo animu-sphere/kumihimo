@@ -1,6 +1,6 @@
 # Installed SDK (CMake package)
 
-> Proposed design, partly implemented: `KUMIHIMO_INSTALL`, the [install rules](../guides/development.md#install-workflow) for the static core, its headers, export targets and licenses, the package configuration with its version file and component diagnostics, checked from a moved prefix holding Debug and Release, and the `vulkan`, `fonts` and `tools` package components, the `vulkan` one with its primitive SPIR-V, shader ABI and host shader functions, and the binary SDK archive the release workflow attaches. Everything else on this page is proposed; the remaining slices are in the [backlog](../roadmap/backlog.md#unscheduled--installed-sdk).
+> Proposed design, partly implemented: `KUMIHIMO_INSTALL`, the [install rules](../guides/development.md#install-workflow) for the static core, its headers, export targets and licenses, the package configuration with its version file and component diagnostics, checked from a moved prefix holding Debug and Release, and the `vulkan`, `fonts` and `tools` package components, the `vulkan` one with its primitive SPIR-V, shader ABI and host shader functions, `kumihimo_add_documents` in the `tools` one, and the binary SDK archive the release workflow attaches. Everything else on this page is proposed; the remaining slices are in the [backlog](../roadmap/backlog.md#unscheduled--installed-sdk).
 
 ## Goal
 
@@ -114,19 +114,8 @@ Each slice is an independent pull request. The remaining slices follow demand fr
 
 | Slice | Content | Done when |
 | --- | --- | --- |
-| 7 | `.kumihimo` CMake integration | Documents compile incrementally at build time, with host tools separate from the target |
 | 8 | vcpkg and Conan recipes | The same public targets through the package managers |
 | 9 | Shared library and ABI contract | Exported symbols and a compatibility policy exist |
-
-### `.kumihimo` CMake integration
-
-```cmake
-find_package(kumihimo CONFIG REQUIRED COMPONENTS vulkan tools)
-target_link_libraries(my_game PRIVATE kumihimo::vulkan)
-kumihimo_add_documents(my_game FILES ui/hud.kumihimo ui/inventory.kumihimo)
-```
-
-An illustrative shape, not an API: checks documents and their imports, compiles or packages them at build time through `add_custom_command(OUTPUT ...)` with imports tracked as dependencies, writes into the consumer's binary directory, and under cross compilation runs host tools only, never a target executable on the host.
 
 ## Open questions
 

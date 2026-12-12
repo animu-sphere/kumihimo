@@ -2,6 +2,10 @@
 
 Dated delivery history and release records. Each release is a `## vX.Y.Z — YYYY-MM-DD` section matching [VERSION](VERSION); unreleased entries collect under `## Unreleased`. Live capability status is in the [support matrix](docs/reference/support-matrix.md), and active scope is in [current work](docs/roadmap/current.md).
 
+## Unreleased
+
+- `kumihimo_add_documents(<target> FILES <view>...)` [checks a host's `.kumihimo` views at build time](docs/guides/development.md#install-workflow), from the installed `tools` component or a source build with `KUMIHIMO_BUILD_TOOLS`. Before the target builds, `kumihimo_view check` checks each view with the files it imports and writes them into the build, where the target's `KUMIHIMO_DOCUMENT_DIR` property names them. A dependency file names every import, so only an edited view or import checks them again, and a problem fails the build at its file, line and column. A cross-compiling build sets `KUMIHIMO_VIEW_EXECUTABLE` to a `kumihimo_view` for the build machine. `kumihimo_view check` gains `--output` and `--depfile` for this.
+
 ## v0.7.0 — 2026-12-12
 
 - First release as Kumihimo, renamed from Tessera. It adds the C++ runtime facade with state binding, the `.kumihimo` view language, many new widgets (tables, docking, menus and a menu bar, a command palette, a color picker and more), new layout features (wrapping, sticky and intrinsic sizing, layout explanations), Vulkan shader features (procedural fills, custom shapes, backdrop blur, hot reload), snapshot bundles and a frame profiler. Kumihimo now installs as a CMake package, and this release attaches a binary SDK archive of core and tools for Windows x64 MSVC. This 0.x release carries no API/ABI compatibility guarantee; capability scope and validation limits are in the [support matrix](docs/reference/support-matrix.md).

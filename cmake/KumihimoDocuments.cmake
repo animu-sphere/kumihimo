@@ -1,0 +1,88 @@
+# .kumihimo documents of a host target: checked at build time by kumihimo_view
+# and written into the consumer's binary directory. Included by
+# cmake/KumihimoTools.cmake in a source build with KUMIHIMO_BUILD_TOOLS and by
+# the installed tools component.
+#
+#   kumihimo_add_documents(<target> FILES <view>... [ROOT <dir>] [OUTPUT_DIRECTORY <dir>])
+#
+# Each view is checked with every file it imports, which resolve within ROOT
+# (default: the current source directory). When none has problems, the views
+# and their imports are written under OUTPUT_DIRECTORY (default:
+# <current binary dir>/kumihimo/<target>) at their paths within ROOT, and the
+# target's KUMIHIMO_DOCUMENT_DIR property names that directory. A dependency
+# file records the imports, so editing a view or anything it imports checks the
+# documents again and nothing else does. A problem fails the build with
+# <file>:<line>:<column>: <code>: <message>.
+#
+# The check runs on the build machine: KUMIHIMO_VIEW_EXECUTABLE names a
+# kumihimo_view built for it, and is required when cross compiling, where
+# kumihimo::view_cli is built for the target. Otherwise kumihimo::view_cli runs.
+include_guard(GLOBAL)
+
+set(KUMIHIMO_VIEW_EXECUTABLE "" CACHE FILEPATH
+    "kumihimo_view for the build machine that checks .kumihimo documents; required when cross compiling")
+
+function(kumihimo_add_documents target)
+    cmake_parse_arguments(PARSE_ARGV 1 args "" "ROOT;OUTPUT_DIRECTORY" "FILES")
+    if(args_UNPARSED_ARGUMENTS OR args_KEYWORDS_MISSING_VALUES OR NOT args_FILES)
+        message(FATAL_ERROR "kumihimo_add_documents(${target}): expected FILES <view>... "
+            "[ROOT <dir>] [OUTPUT_DIRECTORY <dir>].")
+    endif()
+    if(NOT TARGET ${target})
+        message(FATAL_ERROR "kumihimo_add_documents(${target}): ${target} is not a target.")
+    endif()
+    if(TARGET ${target}_kumihimo_documents)
+        message(FATAL_ERROR "kumihimo_add_documents(${target}): call it once per target, with every view.")
+    endif()
+    # Visual Studio and Xcode read a custom command's dependency file from CMake 3.21.
+    if(CMAKE_VERSION VERSION_LESS 3.21 AND CMAKE_GENERATOR MATCHES "^(Visual Studio|Xcode)")
+        message(FATAL_ERROR "kumihimo_add_documents needs CMake 3.21 or later with ${CMAKE_GENERATOR}.")
+    endif()
+
+    if(KUMIHIMO_VIEW_EXECUTABLE)
+        set(tool "${KUMIHIMO_VIEW_EXECUTABLE}")
+    elseif(CMAKE_CROSSCOMPILING)
+        message(FATAL_ERROR "kumihimo_add_documents(${target}): when cross compiling, set KUMIHIMO_VIEW_EXECUTABLE "
+            "to a kumihimo_view built for the build machine; kumihimo::view_cli is built for the target.")
+    elseif(TARGET kumihimo::view_cli)
+        set(tool kumihimo::view_cli)
+    else()
+        message(FATAL_ERROR "kumihimo_add_documents(${target}) runs kumihimo_view: request "
+            "find_package(kumihimo COMPONENTS tools), build Kumihimo with KUMIHIMO_BUILD_TOOLS, "
+            "or set KUMIHIMO_VIEW_EXECUTABLE.")
+    endif()
+
+    set(root "${CMAKE_CURRENT_SOURCE_DIR}")
+    if(args_ROOT)
+        get_filename_component(root "${args_ROOT}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+    endif()
+    set(output "${CMAKE_CURRENT_BINARY_DIR}/kumihimo/${target}")
+    if(args_OUTPUT_DIRECTORY)
+        get_filename_component(output "${args_OUTPUT_DIRECTORY}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
+    set(views "")
+    set(copies "")
+    foreach(view IN LISTS args_FILES)
+        get_filename_component(view "${view}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+        file(RELATIVE_PATH relative "${root}" "${view}")
+        if(relative MATCHES "^[.][.]/" OR IS_ABSOLUTE "${relative}")
+            message(FATAL_ERROR "kumihimo_add_documents(${target}): ${view} is not inside ROOT ${root}.")
+        endif()
+        list(APPEND views "${view}")
+        list(APPEND copies "${output}/${relative}")
+    endforeach()
+    # The imports are known only to the check, which names them in this file with
+    # absolute paths; CMP0116 has every generator read them so, whatever the
+    # policies of the caller.
+    cmake_policy(SET CMP0116 NEW)
+    set(depfile "${CMAKE_CURRENT_BINARY_DIR}/kumihimo/${target}.d")
+    add_custom_command(OUTPUT ${copies}
+        COMMAND ${tool} check --root "${root}" --output "${output}" --depfile "${depfile}" ${views}
+        DEPENDS ${views} ${tool}
+        DEPFILE "${depfile}"
+        COMMENT "Checking the .kumihimo documents of ${target}"
+        VERBATIM)
+    add_custom_target(${target}_kumihimo_documents DEPENDS ${copies})
+    add_dependencies(${target} ${target}_kumihimo_documents)
+    set_property(TARGET ${target} PROPERTY KUMIHIMO_DOCUMENT_DIR "${output}")
+endfunction()
