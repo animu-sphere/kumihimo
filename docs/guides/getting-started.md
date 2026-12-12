@@ -48,9 +48,33 @@ cmake --build build-first-app --config Release --parallel 4 -- /nodeReuse:false
 ctest --test-dir build-first-app -C Release --output-on-failure --no-tests=error
 ```
 
-Replace `C:/dev/kumihimo` with the absolute path of your checkout. The copy and build directories may live outside it; `main.cpp` reads only the view beside it, whose path the copied `CMakeLists.txt` passes in. The standalone project imports the local source, links only `kumihimo::core`, and receives C++20 and public include/link requirements from that target. Kumihimo's embedded defaults exclude its own tests/examples. The host's `first_app` check belongs to the copied project.
+Replace `C:/dev/kumihimo` with the absolute path of your checkout. The copy and build directories may live outside it; `main.cpp` reads only the view beside it, whose path the copied `CMakeLists.txt` passes in. With `KUMIHIMO_SOURCE_DIR` set, the project imports the local source, links only `kumihimo::core`, and receives C++20 and public include/link requirements from that target. Kumihimo's embedded defaults exclude its own tests/examples. The host's `first_app` check belongs to the copied project.
 
 The project also accepts `-DKUMIHIMO_IMPORT_MODE=FetchContent` in a separate build directory; it uses the same local checkout without fetching from a network. See [source consumption](development.md#source-consumption-workflow) for both import forms and embedded options. Automatic independent checks copy these same three files and build/run add_subdirectory in the selected configuration; FetchContent verification is manual.
+
+## Use an installed Kumihimo
+
+The same project finds an installed Kumihimo when `KUMIHIMO_SOURCE_DIR` is left unset. Install the core once, in each configuration you build, into one prefix outside your project:
+
+```powershell
+cmake -S C:/dev/kumihimo -B build-kumihimo -G "Visual Studio 18 2026" -A x64 `
+    -DBUILD_TESTING=OFF -DKUMIHIMO_BUILD_EXAMPLES=OFF -DKUMIHIMO_BUILD_TOOLS=OFF
+cmake --build build-kumihimo --config Debug --target kumihimo_core --parallel 4 -- /nodeReuse:false
+cmake --build build-kumihimo --config Release --target kumihimo_core --parallel 4 -- /nodeReuse:false
+cmake --install build-kumihimo --config Debug --prefix C:/sdk/kumihimo
+cmake --install build-kumihimo --config Release --prefix C:/sdk/kumihimo
+```
+
+Then configure the copied project with the prefix instead of the checkout, and build and run it as above:
+
+```powershell
+cmake -S build-first-app-source -B build-first-app-installed -G "Visual Studio 18 2026" -A x64 `
+    -DCMAKE_PREFIX_PATH=C:/sdk/kumihimo
+cmake --build build-first-app-installed --config Debug --parallel 4 -- /nodeReuse:false
+ctest --test-dir build-first-app-installed -C Debug --output-on-failure --no-tests=error
+```
+
+The prefix holds headers, the static library for each installed configuration, the CMake package and the license files, and keeps working after it is moved; the checkout and its build directory are no longer needed. The project's `find_package(kumihimo CONFIG REQUIRED)` accepts any installed version; ask for one with `find_package(kumihimo 0.6.0 EXACT CONFIG REQUIRED)`. Link the configurations your project builds: an MSVC Debug build needs the Debug library. [Install workflow](development.md#install-workflow) has the package's components and diagnostics; automatic checks build this copied project against a moved prefix.
 
 ## Migration from Tessera
 

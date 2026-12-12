@@ -212,13 +212,10 @@ Keep candidates independent where possible; the binding and change contract unde
 
 ## Unscheduled — Installed SDK
 
-Slices of the [installed SDK proposal](../proposals/installed-sdk.md#slices) after its [initial milestone](current.md#installed-sdk); the proposal owns their design.
+Slices of the [installed SDK proposal](../proposals/installed-sdk.md#slices) not selected in [current work](current.md#installed-sdk); the proposal owns their design.
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| Optional components | `vulkan` and `fonts` package components with their dependency resolution | Each installs and is found alone or together, without a GPU at configure and link |
-| Installed assets and tools | Primitive SPIR-V, host shader functions, schemas, `kumihimo_snapshot` and `kumihimo_view` as imported executables | Nothing at run time or shader build time needs the original tree |
-| Binary SDK archives | CPack or equivalent archives naming OS, architecture, compiler, C++ runtime and configuration | Archives are published with their extraction checks |
 | `.kumihimo` CMake integration | Build-time checking and packaging of documents with tracked imports | Documents rebuild incrementally, with host tools separate from the target |
 | Package managers | vcpkg and Conan recipes | The same public targets through either manager |
 | Shared library and ABI | Symbol export, visibility, RPATH and a compatibility policy | A shared core installs and its compatibility rule is stated |

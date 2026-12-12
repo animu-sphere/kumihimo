@@ -1,9 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
 # Configures, builds and tests one independent host project that imports this
 # checkout. Registered CTest entries pass SETTINGS from the parent configure.
-# CONSUMER=installed instead builds the core alone, installs it into a staging
-# prefix, checks find_package diagnostics there and builds a host that finds
-# the prefix through CMAKE_PREFIX_PATH only.
+# CONSUMER=installed instead builds the core alone in CONFIG and one other
+# configuration, installs both into a staging prefix, moves the prefix and
+# deletes the Kumihimo build, checks find_package diagnostics there, and builds
+# a host and the copied first app that find the moved prefix through
+# CMAKE_PREFIX_PATH only.
 # Without SETTINGS the driver runs directly, without configuring Kumihimo itself:
 #   cmake -DCONSUMER=first-app -DCONFIG=Debug -P tests/cmake/run-consumer.cmake
 # Optional: CONSUMER_ROOT, PARALLEL, GENERATOR, PLATFORM, TOOLSET, TOOLCHAIN and,
@@ -153,7 +155,9 @@ if(CONSUMER STREQUAL "installed")
     # The prefix alone: no user or system package registry, no source checkout.
     file(STRINGS "${kumihimo_source}/VERSION" kumihimo_version LIMIT_COUNT 1)
     set(installed_build "${consumer_binary}/kumihimo-build")
-    set(installed_prefix "${consumer_binary}/prefix")
+    set(installed_staging "${consumer_binary}/staging")
+    # Where the staged prefix is moved before anything consumes it.
+    set(installed_prefix "${consumer_binary}/moved/kumihimo-sdk")
     set(package_args "-DCMAKE_PREFIX_PATH:PATH=${installed_prefix}"
         -DCMAKE_FIND_USE_PACKAGE_REGISTRY:BOOL=OFF -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY:BOOL=OFF
         "-DKUMIHIMO_EXPECTED_VERSION:STRING=${kumihimo_version}")
@@ -295,25 +299,80 @@ macro(consumer_step phase)
         message(FATAL_ERROR "Consumer ${phase} failed (${result}).\n${output}")
     endif()
 endmacro()
+# Fails when a file under directory names one of the paths, in either slash
+# direction or case: a consumer of a moved prefix must not reach the source
+# headers or the deleted Kumihimo build.
+function(check_no_paths directory)
+    set(forbidden "")
+    foreach(path IN LISTS ARGN)
+        file(TO_CMAKE_PATH "${path}" path)
+        string(TOLOWER "${path}" path)
+        string(REPLACE "/" "\\" native "${path}")
+        list(APPEND forbidden "${path}" "${native}")
+    endforeach()
+    file(GLOB_RECURSE files "${directory}/CMakeCache.txt" "${directory}/*.ninja" "${directory}/*.vcxproj"
+        "${directory}/*.rsp" "${directory}/*.make" "${directory}/*flags.make")
+    foreach(file IN LISTS files)
+        file(READ "${file}" text)
+        string(TOLOWER "${text}" text)
+        foreach(path IN LISTS forbidden)
+            string(FIND "${text}" "${path}" found)
+            if(NOT found EQUAL -1)
+                message(FATAL_ERROR "${file} names ${path}, outside the moved prefix.")
+            endif()
+        endforeach()
+    endforeach()
+    if(NOT files)
+        message(FATAL_ERROR "${directory} holds no build files to check.")
+    endif()
+endfunction()
 if(CONSUMER STREQUAL "installed")
     # A fresh core-only Kumihimo build and a fresh prefix every run.
-    file(REMOVE_RECURSE "${installed_build}" "${installed_prefix}" "${consumer_binary}/diagnostics")
-    consumer_step(kumihimo-configure "${CMAKE_COMMAND}" -S "${kumihimo_source}" -B "${installed_build}"
-        ${toolchain_args} -DBUILD_SHARED_LIBS:BOOL=OFF -DBUILD_TESTING:BOOL=OFF -DKUMIHIMO_BUILD_TESTING:BOOL=OFF
-        -DKUMIHIMO_BUILD_EXAMPLES:BOOL=OFF -DKUMIHIMO_BUILD_TOOLS:BOOL=OFF -DKUMIHIMO_INSTALL:BOOL=ON)
-    set(kumihimo_build_args --build "${installed_build}" --config "${CONFIG}" --parallel "${PARALLEL}")
-    file(STRINGS "${installed_build}/CMakeCache.txt" generator_entry REGEX "^CMAKE_GENERATOR:INTERNAL=")
-    if(generator_entry MATCHES "=Visual Studio")
-        list(APPEND kumihimo_build_args -- /nodeReuse:false)
+    file(REMOVE_RECURSE "${installed_build}" "${installed_build}-other" "${installed_staging}"
+        "${consumer_binary}/moved" "${consumer_binary}/diagnostics" "${consumer_binary}/first-app")
+    # Debug and Release share the prefix; the run consumes CONFIG.
+    set(other_config Debug)
+    if(CONFIG STREQUAL "Debug")
+        set(other_config Release)
     endif()
-    consumer_step(kumihimo-build "${CMAKE_COMMAND}" ${kumihimo_build_args})
+    set(kumihimo_args -S "${kumihimo_source}" -DBUILD_SHARED_LIBS:BOOL=OFF -DBUILD_TESTING:BOOL=OFF
+        -DKUMIHIMO_BUILD_TESTING:BOOL=OFF -DKUMIHIMO_BUILD_EXAMPLES:BOOL=OFF -DKUMIHIMO_BUILD_TOOLS:BOOL=OFF
+        -DKUMIHIMO_INSTALL:BOOL=ON)
+    consumer_step(kumihimo-configure "${CMAKE_COMMAND}" -B "${installed_build}" ${toolchain_args} ${kumihimo_args})
+    file(STRINGS "${installed_build}/CMakeCache.txt" generator_entry REGEX "^CMAKE_GENERATOR:INTERNAL=")
+    file(STRINGS "${installed_build}/CMakeCache.txt" types_entry REGEX "^CMAKE_CONFIGURATION_TYPES:")
+    set(native_args "")
+    if(generator_entry MATCHES "=Visual Studio")
+        set(native_args -- /nodeReuse:false)
+    endif()
+    # A multi-config build builds both configurations; otherwise a second
+    # single-configuration build provides the other one.
+    set(other_build "${installed_build}")
+    if(NOT types_entry)
+        set(other_build "${installed_build}-other")
+        consumer_step(kumihimo-configure-other "${CMAKE_COMMAND}" -B "${other_build}" ${toolchain_args}
+            "-DCMAKE_BUILD_TYPE:STRING=${other_config}" ${kumihimo_args})
+    endif()
+    consumer_step(kumihimo-build "${CMAKE_COMMAND}" --build "${installed_build}" --config "${CONFIG}"
+        --parallel "${PARALLEL}" ${native_args})
+    consumer_step(kumihimo-build-other "${CMAKE_COMMAND}" --build "${other_build}" --config "${other_config}"
+        --parallel "${PARALLEL}" ${native_args})
     consumer_step(install "${CMAKE_COMMAND}" --install "${installed_build}" --config "${CONFIG}"
-        --prefix "${installed_prefix}")
+        --prefix "${installed_staging}")
+    consumer_step(install-other "${CMAKE_COMMAND}" --install "${other_build}" --config "${other_config}"
+        --prefix "${installed_staging}")
+    # Relocate, and leave no Kumihimo build to fall back on.
+    file(MAKE_DIRECTORY "${consumer_binary}/moved")
+    file(RENAME "${installed_staging}" "${installed_prefix}")
+    file(REMOVE_RECURSE "${installed_build}" "${installed_build}-other")
     # Needs no compiler, so only the generator is passed.
     consumer_step(diagnostics "${CMAKE_COMMAND}" -S "${kumihimo_source}/tests/cmake/installed-diagnostics"
         -B "${consumer_binary}/diagnostics" ${generator_args} ${package_args})
 endif()
 consumer_step(configure "${CMAKE_COMMAND}" ${configure_args})
+if(CONSUMER STREQUAL "installed")
+    check_no_paths("${consumer_binary}" "${kumihimo_source}/include" "${kumihimo_source}/src" "${installed_build}")
+endif()
 # The generator is known once the host project's cache exists.
 file(STRINGS "${consumer_binary}/CMakeCache.txt" generator_entry REGEX "^CMAKE_GENERATOR:INTERNAL=")
 string(REGEX REPLACE "^CMAKE_GENERATOR:INTERNAL=" "" consumer_generator "${generator_entry}")
@@ -346,4 +405,18 @@ if(consumer_sccache)
 endif()
 consumer_step(build "${CMAKE_COMMAND}" ${build_args})
 consumer_step(test "${consumer_ctest}" --test-dir "${consumer_binary}" -C "${CONFIG}" --output-on-failure --no-tests=error)
+if(CONSUMER STREQUAL "installed")
+    # The getting-started application, copied as documented, on the moved prefix.
+    set(first_app "${consumer_binary}/first-app")
+    foreach(file IN ITEMS CMakeLists.txt main.cpp first-app.kumihimo)
+        configure_file("${kumihimo_source}/examples/first-app/${file}" "${first_app}/source/${file}" COPYONLY)
+    endforeach()
+    consumer_step(first-app-configure "${CMAKE_COMMAND}" -S "${first_app}/source" -B "${first_app}/build"
+        ${toolchain_args} ${package_args})
+    check_no_paths("${first_app}/build" "${kumihimo_source}/include" "${kumihimo_source}/src" "${installed_build}")
+    consumer_step(first-app-build "${CMAKE_COMMAND}" --build "${first_app}/build" --config "${CONFIG}"
+        --parallel "${PARALLEL}" ${native_args})
+    consumer_step(first-app-test "${consumer_ctest}" --test-dir "${first_app}/build" -C "${CONFIG}"
+        --output-on-failure --no-tests=error)
+endif()
 message(STATUS "${CONSUMER} ${MODE} consumer passed (Vulkan=${WITH_VULKAN}, ${CONFIG}); logs: ${consumer_binary}")
