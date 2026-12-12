@@ -244,6 +244,17 @@ struct detail::ViewLoader {
         }
     }
 
+    // The font the host registered under this name, preferring what the view binds. A host table, not a scope
+    // name: interfaces declare no fonts, and check_view, which has no host, leaves them unchecked.
+    std::optional<FontId> font(std::string_view name, SourceSpan span) {
+        for (const auto* names : {&bound, &fallback})
+            if (const auto found = names->fonts_.find(name); found != names->fonts_.end()) return found->second;
+        if (!checking)
+            report("view_name", span,
+                   "No font is registered as '" + std::string(name) +
+                       "'; the host names its fonts with ViewScope::font or Runtime::font.");
+        return std::nullopt;
+    }
     // The value a name holds now.
     std::optional<Scalar> read(const std::string& name, SourceSpan span) {
         if (name == "true" || name == "false") return Scalar(name == "true");
@@ -525,6 +536,9 @@ struct detail::ViewLoader {
             if (const auto value = keyword(property, align_words)) style.align = *value;
         } else if (name == "align_self") {
             if (const auto value = keyword(property, align_self_words)) style.align_self = *value;
+        } else if (name == "font") {
+            if (auto value = identifier(property))
+                if (const auto found = font(*value, property.value.span)) style.text.font = *found;
         } else if (name == "font_size") {
             if (const auto value = number(property)) style.text.size = *value;
         } else if (name == "background") {

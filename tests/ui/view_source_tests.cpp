@@ -447,6 +447,59 @@ view Ratio {
           "A view's aspect ratio must give the height from the stretched width");
 }
 
+// `font: <name>` selects the FontId the host registered under that name, as the C++ style does.
+void fonts() {
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {320, 160}, .text = &text}), view({.viewport = {320, 160}, .text = &text});
+    take(cpp.mount(Column({Text("Ready").id("title").style({.text = {.font = FontId{3}}}),
+                           Text("16.67 ms").id("timing").style({.text = {.font = FontId{4}, .size = 13.0f}})})
+                       .id("frame")));
+    view.font("ui", FontId{3});
+    view.font("mono", FontId{4});
+    const auto source = R"view(
+component Timing {
+    prop face: string
+    Text { id: timing text: "16.67 ms" font: face font_size: 13 }
+}
+view Fonts {
+    Column {
+        id: frame
+        Text { id: title text: "Ready" font: ui }
+        Timing { face: "mono" }
+    }
+}
+)view";
+    take(view.mount(take(Runtime::load_view(source, "fonts.kumihimo"))));
+    same(cpp, view, "A view's font must present what the C++ style presents");
+    const auto font_of = [](const Runtime& runtime, std::string_view id) {
+        const auto& inspection = runtime.inspection();
+        return inspection.elements[take(resolve_target(inspection, AuthorIdTarget{std::string(id)})).index]
+            .style.text.font;
+    };
+    check(font_of(view, "title") == FontId{3} && font_of(view, "timing") == FontId{4},
+          "A view's font names must resolve to the registered FontIds");
+
+    // What the view binds hides the runtime's font of that name.
+    Runtime bound({.viewport = {320, 160}, .text = &text});
+    bound.font("ui", FontId{3});
+    bound.font("mono", FontId{4});
+    auto loaded = take(Runtime::load_view(source, "fonts.kumihimo"));
+    loaded.font("ui", FontId{7});
+    take(bound.mount(loaded));
+    check(font_of(bound, "title") == FontId{7}, "A view's own font must take precedence over the runtime's");
+
+    // A name the host did not register is reported where the view writes it, not replaced by the default font.
+    const std::string missing = "view V { Text { text: \"A\" font: serif } }";
+    check(reports(load(missing, ViewScope().font("ui", FontId{3})), "view_name", missing, "serif"),
+          "An unregistered font must be reported at its name");
+    const std::string numeric = "view V { Text { text: \"A\" font: 3 } }";
+    check(reports(load(numeric), "view_value", numeric, "3"), "A font must be a name, not a FontId");
+    // check_view has no host, so it leaves font names unchecked.
+    const auto checked = take(
+        LoadedView::parse("view V { input caption: string\n Text { text: caption font: serif } }", "test.kumihimo"));
+    check(checked.declares_interface() && check_view(checked).empty(), "check_view must not report a host font");
+}
+
 void diagnostics() {
     PlaceholderTextShaper text;
     Runtime app({.viewport = {320, 160}, .text = &text});
@@ -1197,7 +1250,8 @@ void schema() {
                                  ? std::string(property.accepts.substr(0, property.accepts.find(',')))
                                  : "4";
         const auto source = "view V { Column { " + std::string(property.name) + ": " + sample + " } }";
-        check(load_view(source, "test.kumihimo", {}).diagnostics.empty(),
+        // `font` names a font the host registered; the sample registers the name it writes.
+        check(load_view(source, "test.kumihimo", ViewScope().font("x", FontId{1})).diagnostics.empty(),
               "Every element must take `" + std::string(property.name) + "`");
     }
 }
@@ -1754,6 +1808,7 @@ int main() {
         percent_parity();
         intrinsic_parity();
         aspect_ratio_parity();
+        fonts();
         diagnostics();
         runtime_names();
         reload();

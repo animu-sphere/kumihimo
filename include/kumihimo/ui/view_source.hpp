@@ -65,6 +65,13 @@ public:
         commands_.insert_or_assign(std::move(name), command);
         return *this;
     }
+    // A font `font: <name>` selects for an element's text, as the host registered it with its text service, such as
+    // "mono" for the FontId of its monospaced face. Fonts have names of their own, apart from the names above, and
+    // a view never sees a FontId.
+    ViewScope& font(std::string name, FontId font) {
+        fonts_.insert_or_assign(std::move(name), font);
+        return *this;
+    }
     // Whether the scope holds anything under this name.
     bool contains(std::string_view name) const {
         return values_.contains(name) || states_.contains(name) || lists_.contains(name) || commands_.contains(name) ||
@@ -89,6 +96,7 @@ private:
         std::shared_ptr<const void> value; // The Value<T> of that type.
     };
     std::map<std::string, Data, std::less<>> data_;
+    std::map<std::string, FontId, std::less<>> fonts_;
     std::function<std::optional<ScrollBox>(std::string_view)> scroll_boxes_;
     friend struct detail::ViewLoader;
 };
@@ -181,6 +189,11 @@ public:
     // `on activate: <name>` requests this command. A name the view does not bind is a command ID the fallback holds.
     LoadedView& command(std::string name, const CommandHandle& command) {
         scope_.command(std::move(name), command);
+        return *this;
+    }
+    // `font: <name>` selects this font; it hides a font of that name the fallback holds.
+    LoadedView& font(std::string name, FontId font) {
+        scope_.font(std::move(name), font);
         return *this;
     }
     // Composes the view as load_view does: each name resolves first to what this view binds, then to the
