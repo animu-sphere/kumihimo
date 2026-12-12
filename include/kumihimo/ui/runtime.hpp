@@ -38,6 +38,15 @@ struct Scrub {
     int steps = 0;
     bool operator==(const Scrub&) const = default;
 };
+// What a key or step part of a NumberInput or VectorInput component requests of the field's draft: Enter applies
+// it, Escape reverts it to the accepted value, and Up, Down and a press on the decrease or increase part step it by
+// `steps`, one down or up.
+struct NumberAdjust {
+    enum class Kind { apply, revert, step };
+    Kind kind = Kind::step;
+    int steps = 0;
+    bool operator==(const NumberAdjust&) const = default;
+};
 // A typed drag between nodes in progress, as the runtime stages it on DragDropRoute::drag: the dragged source, the
 // pointer for a DragPreview, the accepting target under it and every target a drop could reach, as
 // DragDropDispatcher reports them.
@@ -103,6 +112,10 @@ public:
     // Parse the origin with the field's range and step from it, then set the value and its text to accept it;
     // failing the change, such as for an origin that is not a number, ends the scrub.
     const Scrub* scrub() const noexcept { return scrub_ ? &*scrub_ : nullptr; }
+    // What a key or step part of a NumberInput or VectorInput component requested; absent for other requests, such
+    // as its edits. Parse the draft with the field's range, step or revert it, then set the value and its text to
+    // accept it; failing the change, such as for a draft that is not a number, keeps the draft as typed.
+    std::optional<NumberAdjust> adjust() const noexcept { return adjust_; }
     // The author ID of the control whose input or semantic activation requested this command, such as the
     // SplitPane handle of several that share one action; empty for node-free requests, host updates and controls
     // without an author ID.
@@ -172,6 +185,7 @@ private:
     std::optional<int> value_;
     std::optional<float> size_;
     std::optional<Scrub> scrub_;
+    std::optional<NumberAdjust> adjust_;
     std::optional<HsvColor> color_;
     std::optional<std::string> active_;
     std::optional<Point> position_;
@@ -417,7 +431,11 @@ public:
     // captures that pointer until its release or cancellation, and moves request a new value, size or offset
     // through the control's command; keys on the focused control adjust it the same way. Home and End outside a
     // text field move focus to the first or last item of a collection or control of a toolbar, as focus input
-    // does. Other keys, and keys without such a focused control, change nothing. When pointer or focus input changes which interaction
+    // does. Up and Down, Enter and Escape without modifiers on a focused NumberInput or VectorInput component, and a
+    // primary press on a NumberInput's decrease or increase part, request the field's command with
+    // Change::adjust() instead of an edit; the press focuses the field, and its release activates nothing. Enter and
+    // Escape repeats are taken without a request. A bound NumberInput's generated command ignores the request, as it
+    // ignores a scrub. Other keys, and keys without such a focused control, change nothing. When pointer or focus input changes which interaction
     // rules match, the accepted tree is restyled before any command runs; if that fails, the input is rejected
     // and the pointer and focus state stay as they were.
     // Each open CommandPalette with actions sees the input first, as ModalDispatcher routes its Modal: background
@@ -665,6 +683,8 @@ private:
                                CommandSource, bool reveal = true);
     // Control+C, X or V in the focused text field.
     Result<RuntimeUpdate> clip(NodeHandle, TextEditState, Key, RuntimeUpdate, CommandSource);
+    // A primary press on a NumberInput's decrease or increase part.
+    std::optional<Result<RuntimeUpdate>> step(const InputEvent&, CommandSource);
     // A text field's caret placement and drag selection by pointer.
     std::optional<Result<RuntimeUpdate>> place(const InputEvent&, CommandSource);
     Result<RuntimeUpdate> route(const InputEvent&, CommandSource);

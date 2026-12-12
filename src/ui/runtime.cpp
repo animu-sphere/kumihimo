@@ -118,6 +118,30 @@ TextKey text_key(const InputEvent& event, const TextEditState& state) {
     return {character, {}};
 }
 
+bool number_input(const UiNode& node) {
+    const auto* role = effective_property(node, property_names::edit_role);
+    return role && std::holds_alternative<std::string>(*role) && std::get<std::string>(*role) == "number_input";
+}
+// What a key requests of a focused NumberInput or VectorInput component: absent when it is not one of its keys, and
+// an empty request for an Enter or Escape repeat, which it takes without acting.
+std::optional<std::optional<NumberAdjust>> number_key(const InputEvent& event, const UiNode& field) {
+    const auto* key = std::get_if<KeyDown>(&event.data);
+    if (!key || key->modifiers != Modifiers{} || !number_input(field)) return std::nullopt;
+    using Kind = NumberAdjust::Kind;
+    switch (key->key) {
+        case Key::up:
+            return std::optional{NumberAdjust{Kind::step, 1}};
+        case Key::down:
+            return std::optional{NumberAdjust{Kind::step, -1}};
+        case Key::enter:
+            return key->repeat ? std::optional<NumberAdjust>{} : NumberAdjust{Kind::apply};
+        case Key::escape:
+            return key->repeat ? std::optional<NumberAdjust>{} : NumberAdjust{Kind::revert};
+        default:
+            return std::nullopt;
+    }
+}
+
 bool pointer_input(const InputEvent& event) {
     return std::holds_alternative<PointerMove>(event.data) || std::holds_alternative<PointerDown>(event.data) ||
            std::holds_alternative<PointerUp>(event.data) || std::holds_alternative<PointerCancel>(event.data);
@@ -1252,6 +1276,7 @@ Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource sour
     if (popped.done) return std::move(*popped.done);
     if (auto captured = capture(event, source)) return after(std::move(popped.update), std::move(*captured));
     if (auto slid = slide(event, source)) return after(std::move(popped.update), std::move(*slid));
+    if (auto stepped = step(event, source)) return after(std::move(popped.update), std::move(*stepped));
     if (auto placed = place(event, source)) return after(std::move(popped.update), std::move(*placed));
     if (const auto* wheel = std::get_if<Scroll>(&event.data)) {
         auto routed = route_scroll(accepted_->hit(), *wheel);
@@ -2086,6 +2111,13 @@ Result<RuntimeUpdate> Runtime::edit(const InputEvent& event, CommandSource sourc
         key && (key->key == Key::c || key->key == Key::x || key->key == Key::v) &&
         key->modifiers == Modifiers{.control = true} && !key->repeat)
         return clip(*focused, state->second, key->key, std::move(update), source);
+    if (const auto adjust = number_key(event, *accepted_->tree->get(*focused))) {
+        update.consumed = true;
+        if (!*adjust) return {std::move(update), {}};
+        Change change;
+        change.adjust_ = **adjust;
+        return request(*focused, std::move(update), std::move(change), source, true);
+    }
     auto key = text_key(event, state->second);
     update.consumed = key.taken;
     if (!key.operation) return {std::move(update), {}};
@@ -2158,6 +2190,43 @@ Result<RuntimeUpdate> Runtime::clip(NodeHandle field, TextEditState state, Key k
         *text.value = std::move(lines);
     }
     return edit(*current, state, TextEditInsert{std::move(*text.value)}, std::move(update), source);
+}
+
+// A primary press on a NumberInput's decrease or increase part focuses the input and requests one step through its
+// command. The press ends the other drags and pointer presses, as a Slider's does, so its release activates nothing.
+std::optional<Result<RuntimeUpdate>> Runtime::step(const InputEvent& event, CommandSource source) {
+    const auto* down = std::get_if<PointerDown>(&event.data);
+    if (!down || down->button != PointerButton::primary) return std::nullopt;
+    auto& view = *accepted_;
+    // hit_test applies clipping, inherited disabled state and occlusion.
+    auto hit = hit_test(view.hit(), down->position);
+    if (!hit) return fail<RuntimeUpdate>(hit);
+    const auto* box = hit.value->target ? view.box(*hit.value->target) : nullptr;
+    // Walk toward the root, remembering the input's child that holds the hit.
+    const std::optional<std::string>* part = nullptr;
+    for (; box; box = box->parent == no_layout_parent ? nullptr : &view.layout.boxes[box->parent]) {
+        const auto& node = *view.tree->get(box->node);
+        if (!number_input(node)) {
+            part = &node.id;
+            continue;
+        }
+        if (!part || !*part || !node.id || !node.events.contains("activate") || !view.enabled(box->node))
+            return std::nullopt;
+        const int steps = **part == *node.id + "-decrease" ? -1 : **part == *node.id + "-increase" ? 1 : 0;
+        if (!steps) return std::nullopt;
+        RuntimeUpdate update;
+        update.consumed = true;
+        auto grabbed = grab(view, box->node);
+        if (!grabbed) return fail<RuntimeUpdate>(grabbed);
+        update.replaced = *grabbed.value;
+        view.end_captures();
+        text_pointer_.reset();
+        slider_.reset();
+        Change change;
+        change.adjust_ = NumberAdjust{NumberAdjust::Kind::step, steps};
+        return request(box->node, std::move(update), std::move(change), source, false);
+    }
+    return std::nullopt;
 }
 
 // A primary press on a text field focuses it and places the caret; moves of that pointer extend the selection.
