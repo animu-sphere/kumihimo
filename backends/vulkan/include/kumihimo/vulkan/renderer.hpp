@@ -1,5 +1,6 @@
 #pragma once
 
+#include <kumihimo/inspection/profiling.hpp>
 #include <kumihimo/render/renderer.hpp>
 #include <kumihimo/style/shader_parameters.hpp>
 #include <vulkan/vulkan.h>
@@ -118,6 +119,10 @@ public:
     ~VulkanRenderer() override;
 
     void set_target(VulkanTarget); // Call at an update point, including after resize.
+    // Optional and host-owned. Each submit's CPU work is timed as command_record in the profiler's open frame; a
+    // successful one also records its frame number, draw calls, primitives, upload bytes and layers, and sets the
+    // pending uploads and retiring shaders. A rejected one records only time.
+    void set_profiler(FrameProfiler*);
     // Host keeps view/sampler/image alive and shader-readable through retirement. DrawImage commands
     // and procedural texture parameters both reference bound handles; a handle cannot be rebound or
     // unbound while its last referencing frame is in flight.

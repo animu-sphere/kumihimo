@@ -1059,6 +1059,45 @@ void glyphs_and_runner() {
     check(!capture(bounded, pages).pixels.empty(), "Rejected partial atlas leaked a temporary binding");
 }
 }
+// A profiler times every submission and records only successful ones, without changing a pixel.
+void profiling() {
+    class Ticking final : public ProfileClock {
+    public:
+        std::uint64_t now() noexcept override { return ++time; }
+        std::uint64_t time = 0;
+    } clock;
+    auto profiler = std::move(*FrameProfiler::create({.enabled = true, .clock = &clock}).value);
+    const UiDrawList list{{DrawRect{{{0, 0}, {6, 4}}, {1, 0, 0, 1}}, PushLayer{.5f},
+                           DrawRect{{{2, 2}, {4, 4}}, {0, 0, 1, 1}}, PopLayer{}}};
+    std::vector<std::uint8_t> profiled(8 * 4 * 4), plain(8 * 4 * 4);
+    CpuRenderer renderer, reference;
+    renderer.set_target({{8, 4}, profiled});
+    reference.set_target({{8, 4}, plain});
+    renderer.set_profiler(&profiler);
+    profiler.begin(1);
+    check(renderer.submit({5, {8, 4}, 1}, list).empty() && reference.submit({5, {8, 4}, 1}, list).empty(),
+          "Both renderers accept the list");
+    profiler.end(FrameOutcome::unchanged);
+    check(profiled == plain, "Profiling changes no pixel");
+    profiler.begin(2);
+    check(has(renderer.submit({5, {8, 4}, 1}, list), "stale_frame", "/frame"), "A stale frame is rejected");
+    profiler.end(FrameOutcome::unchanged);
+    const auto readings = clock.time;
+    check(renderer.submit({6, {8, 4}, 1}, list).empty() && clock.time == readings,
+          "A submission outside a frame reads no clock");
+    const auto snapshot = profiler.snapshot();
+    const auto& accepted = snapshot.frames.at(0);
+    check(accepted.submission == 5u && accepted.counter(WorkCounter::submissions) == 1u &&
+              accepted.counter(WorkCounter::raster_pixels) == 32u && accepted.counter(WorkCounter::layers) == 1u &&
+              accepted.stage(CpuStage::scalar_raster).calls == 1 &&
+              accepted.stage(CpuStage::scalar_raster).exclusive.status == SampleStatus::available,
+          "A successful submission records its frame, pixels, layers and raster time");
+    const auto& rejected = snapshot.frames.at(1);
+    check(!rejected.submission && !rejected.counter(WorkCounter::submissions) &&
+              !rejected.counter(WorkCounter::raster_pixels) && rejected.stage(CpuStage::scalar_raster).calls == 1,
+          "A rejected submission records its time and nothing else");
+}
+
 int main() {
     try {
         layers();
@@ -1079,7 +1118,8 @@ int main() {
         images_and_lifetime();
         rejection_is_atomic();
         glyphs_and_runner();
-        std::cout << "CPU scalar pixels, resources, rejection, glyph capture and replay checks passed.\n";
+        profiling();
+        std::cout << "CPU scalar pixels, resources, rejection, glyph capture, replay and profiling checks passed.\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

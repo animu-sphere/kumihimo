@@ -421,6 +421,7 @@ std::vector<Diagnostic> CpuRenderer::unbind_image(ImageHandle handle) {
 void CpuRenderer::retire(std::uint64_t frame) { retired_ = std::max(retired_, std::min(frame, submitted_)); }
 
 std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDrawList& list) {
+    auto scope = profile_stage(profiler_, CpuStage::scalar_raster);
     auto errors = validate(frame);
     auto draw_errors = validate(list);
     errors.insert(errors.end(), draw_errors.begin(), draw_errors.end());
@@ -820,6 +821,11 @@ std::vector<Diagnostic> CpuRenderer::submit(const FrameInfo& frame, const UiDraw
         }
     }
     submitted_ = frame.frame;
+    if (profiler_) {
+        profiler_->submitted(frame.frame);
+        profiler_->count(WorkCounter::raster_pixels, std::uint64_t(target_.extent.width) * target_.extent.height);
+        profiler_->count(WorkCounter::layers, layers);
+    }
     return {};
 }
 

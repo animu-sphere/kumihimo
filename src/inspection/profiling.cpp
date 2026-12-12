@@ -121,6 +121,22 @@ std::string_view to_string(WorkCounter counter) {
             return "semantic_nodes";
         case WorkCounter::draw_commands:
             return "draw_commands";
+        case WorkCounter::submissions:
+            return "submissions";
+        case WorkCounter::draw_calls:
+            return "draw_calls";
+        case WorkCounter::primitives:
+            return "primitives";
+        case WorkCounter::upload_bytes:
+            return "upload_bytes";
+        case WorkCounter::layers:
+            return "layers";
+        case WorkCounter::raster_pixels:
+            return "raster_pixels";
+        case WorkCounter::pending_uploads:
+            return "pending_uploads";
+        case WorkCounter::retiring_shaders:
+            return "retiring_shaders";
         case WorkCounter::count:
             break;
     }
@@ -223,6 +239,12 @@ void FrameProfiler::count(WorkCounter counter, std::uint64_t amount) noexcept {
 void FrameProfiler::set(WorkCounter counter, std::uint64_t value) noexcept {
     if (depth_ == 0 || !active_) return;
     frame_.counters[std::size_t(counter)] = value;
+}
+
+void FrameProfiler::submitted(std::uint64_t frame) noexcept {
+    if (depth_ == 0 || !active_) return;
+    frame_.submission = frame;
+    count(WorkCounter::submissions);
 }
 
 std::optional<std::uint64_t> FrameProfiler::end(FrameOutcome outcome, std::optional<std::uint64_t> generation) {

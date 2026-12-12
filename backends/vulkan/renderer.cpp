@@ -208,6 +208,7 @@ std::optional<std::string> abi_problem(std::span<const std::uint32_t> code, cons
 }
 
 struct VulkanRenderer::Impl {
+    FrameProfiler* profiler = nullptr;
     VkDevice device = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkDescriptorSetLayout image_layout = VK_NULL_HANDLE;
@@ -956,9 +957,11 @@ void VulkanRenderer::retire(std::uint64_t frame) {
 std::size_t VulkanRenderer::retiring_shaders() const { return impl_->retiring.size(); }
 VulkanSubmissionStats VulkanRenderer::submission_stats() const { return impl_->stats; }
 std::size_t VulkanRenderer::pending_uploads() const { return impl_->uploads.size(); }
+void VulkanRenderer::set_profiler(FrameProfiler* profiler) { impl_->profiler = profiler; }
 
 std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiDrawList& list) {
     auto& p = *impl_;
+    auto scope = profile_stage(p.profiler, CpuStage::command_record);
     auto errors = validate(frame);
     auto list_errors = validate(list);
     errors.insert(errors.end(), list_errors.begin(), list_errors.end());
@@ -2209,6 +2212,15 @@ std::vector<Diagnostic> VulkanRenderer::submit(const FrameInfo& frame, const UiD
     for (auto* fill : referenced_fills) fill->last_use = frame.frame;
     p.last_frame = frame.frame;
     p.stats = stats;
+    if (auto* profiler = p.profiler) {
+        profiler->submitted(frame.frame);
+        profiler->count(WorkCounter::draw_calls, stats.draw_calls);
+        profiler->count(WorkCounter::primitives, stats.primitives);
+        profiler->count(WorkCounter::upload_bytes, stats.upload_bytes);
+        profiler->count(WorkCounter::layers, stats.layers);
+        profiler->set(WorkCounter::pending_uploads, p.uploads.size());
+        profiler->set(WorkCounter::retiring_shaders, p.retiring.size());
+    }
     return {};
 }
 } // namespace kumihimo
