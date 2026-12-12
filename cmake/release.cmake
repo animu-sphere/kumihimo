@@ -3,7 +3,8 @@
 #         [-DKUMIHIMO_NOTES_OUTPUT=<file> -DKUMIHIMO_REPOSITORY_URL=<url>] -P cmake/release.cmake
 # The source directory defaults to this script's repository and the tag to v<VERSION>.
 # The check requires the tag to equal v<VERSION> and CHANGELOG.md to contain a dated
-# "## vX.Y.Z — YYYY-MM-DD" section with content.
+# "## vX.Y.Z — YYYY-MM-DD" section with content. Notes over GitHub's release body
+# limit are the section's first paragraph and a link to the whole section.
 cmake_minimum_required(VERSION 3.20)
 
 if(NOT DEFINED KUMIHIMO_SOURCE_DIR OR KUMIHIMO_SOURCE_DIR STREQUAL "")
@@ -55,6 +56,20 @@ if(DEFINED KUMIHIMO_NOTES_OUTPUT)
     string(REPLACE "](" "](${base}" notes "${notes}")
     string(REPLACE "](${base}http" "](http" notes "${notes}")
     string(REPLACE "](${base}#" "](#" notes "${notes}")
+    # GitHub rejects a release body over 125000 characters. A longer section is
+    # published as its first paragraph, the release summary, with a link to the
+    # whole section.
+    string(LENGTH "${notes}" notes_length)
+    if(notes_length GREATER 125000)
+        string(FIND "${notes}" "\n\n" summary_end)
+        if(summary_end LESS 0)
+            message(FATAL_ERROR "CHANGELOG.md section v${version} is too long for a release body and has no summary paragraph")
+        endif()
+        string(SUBSTRING "${notes}" 0 ${summary_end} notes)
+        string(REGEX MATCH "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]" date "${heading}")
+        string(REPLACE "." "" anchor "v${version}")
+        string(APPEND notes "\n\nThe full list of changes is in the [changelog](${base}CHANGELOG.md#${anchor}--${date}).")
+    endif()
     file(WRITE ${KUMIHIMO_NOTES_OUTPUT} "${notes}\n")
 endif()
 message(STATUS "Release metadata agrees: ${KUMIHIMO_RELEASE_TAG}")

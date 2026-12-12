@@ -2,6 +2,7 @@
 
 Versioned entry points; [CHANGELOG](../../CHANGELOG.md) owns detailed delivery history. Publication dates and source archives are on [GitHub Releases](https://github.com/animu-sphere/kumihimo/releases).
 
+- [v0.7.0](v0.7.0.md)
 - [v0.6.0](v0.6.0.md)
 - [v0.5.0](v0.5.0.md)
 - [v0.4.0](v0.4.0.md)

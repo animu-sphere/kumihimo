@@ -261,14 +261,14 @@ cmake --install build --config Debug --prefix C:/sdk/kumihimo
 The prefix receives the public headers under `include/kumihimo`, the library under `lib` (`kumihimo_cored.lib` for Debug), the `kumihimo::core` export targets under `lib/cmake/kumihimo` with their paths relative to the prefix, and `LICENSE` and `THIRD_PARTY_NOTICES.md` under `share/kumihimo`; directory names follow `GNUInstallDirs`. `lib/cmake/kumihimo` also holds `kumihimoConfig.cmake` and its version file, so a host finds the prefix through `CMAKE_PREFIX_PATH`:
 
 ```cmake
-find_package(kumihimo 0.6.0 EXACT CONFIG REQUIRED)
+find_package(kumihimo 0.7.0 EXACT CONFIG REQUIRED)
 target_link_libraries(my_app PRIVATE kumihimo::core)
 ```
 
 The version must match exactly: 0.x releases promise no compatibility between versions, and a request without a version accepts any. Core is always loaded and searches for no optional dependency. A configure with `KUMIHIMO_BUILD_VULKAN` or `KUMIHIMO_BUILD_FONTS` also installs that module as a package component, with its headers under `include/kumihimo/vulkan` or `include/kumihimo/fonts`:
 
 ```cmake
-find_package(kumihimo 0.6.0 EXACT CONFIG REQUIRED COMPONENTS vulkan fonts)
+find_package(kumihimo 0.7.0 EXACT CONFIG REQUIRED COMPONENTS vulkan fonts)
 target_link_libraries(my_app PRIVATE kumihimo::vulkan kumihimo::fonts)
 ```
 
@@ -277,7 +277,7 @@ Only a requested component searches for its dependencies. `vulkan` needs CMake 3
 The `vulkan` component also carries the backend's shader assets. The primitive SPIR-V a host loads into `RendererConfig` is installed under `share/kumihimo/shaders` (`primitive.vertex.spv`, `primitive.batch.spv`, `primitive.fragment.spv`, `primitive.image.spv`, `primitive.backdrop.spv`), and the component sets `kumihimo_VULKAN_SHADER_DIR` to that directory in the moved prefix; the host reads or copies the files from there. Requesting the component also defines the host shader functions of [KumihimoShaders.cmake](../../backends/vulkan/cmake/KumihimoShaders.cmake), `kumihimo_add_procedural_fill`, `kumihimo_add_custom_shape` and `kumihimo_add_shaped_fill`, which compile the host's Slang modules against the shader ABI installed under `share/kumihimo/slang` and run the installed `kumihimo::shader_parameter_manifest` for editor metadata:
 
 ```cmake
-find_package(kumihimo 0.6.0 EXACT CONFIG REQUIRED COMPONENTS vulkan)
+find_package(kumihimo 0.7.0 EXACT CONFIG REQUIRED COMPONENTS vulkan)
 kumihimo_add_procedural_fill(my_fill fill.slang "${CMAKE_CURRENT_BINARY_DIR}/shaders/fill.spv"
     EDITOR_METADATA fill.editor.json)
 add_dependencies(my_app my_fill)
@@ -294,7 +294,7 @@ cmake -DCONSUMER=installed -DCONFIG=Debug -P tests/cmake/run-consumer.cmake
 Its phases and logs are under `build/source-consumers/installed/<configuration>`, and the archive under `package/` there: `kumihimo-<version>-<environment>.zip` with its `.zip.sha256`. [pack-sdk.cmake](../../cmake/pack-sdk.cmake) writes the archive, whose only top-level entry is the prefix directory of the same name. The executables keep one name in both configurations, so the driver installs Release last and the script rejects an executable that imports the MSVC debug runtime, which machines without Visual Studio lack; install Release last into a prefix of your own for the same reason. `KUMIHIMO_PACKAGE_ENVIRONMENT` names the environment; left empty it is `<system>-<architecture>-<compiler>`, such as `windows-x64-msvc`. `PACKAGE_OUTPUT=<directory>` writes the archive elsewhere, and `ARCHIVE=<zip>` checks a core and tools archive already packed, without building Kumihimo:
 
 ```powershell
-cmake -DCONSUMER=installed -DCONFIG=Debug -DARCHIVE=C:/sdk/kumihimo-0.6.0-windows-x64-msvc.zip -P tests/cmake/run-consumer.cmake
+cmake -DCONSUMER=installed -DCONFIG=Debug -DARCHIVE=C:/sdk/kumihimo-0.7.0-windows-x64-msvc.zip -P tests/cmake/run-consumer.cmake
 ```
 
 The driver's Kumihimo build embeds Debug debug information in the libraries (`/Z7`, through `CMAKE_POLICY_DEFAULT_CMP0141=NEW` and `CMAKE_MSVC_DEBUG_INFORMATION_FORMAT`), and the host build fails on LNK4099, so a Debug consumer of the archive misses no PDB. A local install configured without those two settings leaves the compiler PDB in its build tree, and Debug consumers then warn LNK4099. A configure with the optional modules also registers `installed_consumer_vulkan` (vulkan suite), `installed_consumer_fonts` (fonts suite) and, with both, `installed_consumer_vulkan_fonts` (vulkan suite): they install the components, check that a missing Vulkan or HarfBuzz is reported, and link and run a host of each component without a GPU or font file, under `installed-vulkan`, `installed-fonts` and `installed-vulkan-fonts`. The Vulkan host compiles a fill with editor metadata and a shaped fill through the installed shader functions, then checks the primitive SPIR-V it found through `kumihimo_VULKAN_SHADER_DIR`, the merged editor metadata and each manifest's artifact digest.
@@ -553,7 +553,7 @@ cmake --build build-atlas-core --config Debug --parallel 4
 [VERSION](../../VERSION) holds the single `MAJOR.MINOR.PATCH` value; CMake reads it as the project version. A release is cut only after the active milestone's exit criteria are accepted against [support](../reference/support-matrix.md); 0.x versions carry no API/ABI compatibility guarantee. Patch releases fix defects in released scope; otherwise development continues on `main` without maintenance branches.
 
 1. Rerun full core Debug/Release, including the extended checks, and independent add_subdirectory consumers in fresh build directories, plus manual FetchContent checks when that import path is affected or recertified and the optional Vulkan/font/native workflows needed by the release's claims. Keep executed results in the release PR/CI and update support only for changed claims or limits. Resolve persistent integration/periodic-suite failures before acceptance; the [tier policy](testing.md#validation-tiers) owns gate responsibilities.
-2. In the release pull request, set `VERSION` and turn the changelog's `## Unreleased` section into `## vX.Y.Z — YYYY-MM-DD`. Add `docs/releases/vX.Y.Z.md` with links to that entry and the published release, and link it from the [release index](../releases/README.md).
+2. In the release pull request, set `VERSION` and turn the changelog's `## Unreleased` section into `## vX.Y.Z — YYYY-MM-DD`. Start the section with a one-paragraph summary, which becomes the release notes when the section is too long for them. Add `docs/releases/vX.Y.Z.md` with links to that entry and the published release, and link it from the [release index](../releases/README.md).
 3. Before merging, check the metadata locally:
 
    ```powershell
@@ -567,7 +567,7 @@ cmake --build build-atlas-core --config Debug --parallel 4
    git push origin vX.Y.Z
    ```
 
-The [release workflow](../../.github/workflows/release.yml) then checks that the tag matches `VERSION` and has a dated changelog section, runs the [integration workflow](../../.github/workflows/integration.yml) with full Debug coverage (every hosted suite and add_subdirectory consumer in Debug and Release, including the extended checks), builds the binary SDK archive of core and tools with the [installed consumer](#install-workflow) in Release, checks the same archive in Debug, and publishes a GitHub Release whose notes are that changelog section, with `kumihimo-<version>-windows-x64-msvc.zip` and its `.zip.sha256` attached as public assets. 0.x releases are marked as pre-releases. Hosted runners have no GPU or interactive session, so the GPU fixtures and native menu smoke are not part of this gate; their evidence comes from step 1. Manual dispatch performs the same verification and keeps the archive as the `kumihimo-sdk` workflow artifact without publishing. PR metadata/core checks use the [PR workflow](../../.github/workflows/ci.yml). FetchContent remains manual only.
+The [release workflow](../../.github/workflows/release.yml) then checks that the tag matches `VERSION` and has a dated changelog section, runs the [integration workflow](../../.github/workflows/integration.yml) with full Debug coverage (every hosted suite and add_subdirectory consumer in Debug and Release, including the extended checks), builds the binary SDK archive of core and tools with the [installed consumer](#install-workflow) in Release, checks the same archive in Debug, and publishes a GitHub Release whose notes are that changelog section (or, past GitHub's 125,000-character limit, its first paragraph and a link to it), with `kumihimo-<version>-windows-x64-msvc.zip` and its `.zip.sha256` attached as public assets. 0.x releases are marked as pre-releases. Hosted runners have no GPU or interactive session, so the GPU fixtures and native menu smoke are not part of this gate; their evidence comes from step 1. Manual dispatch performs the same verification and keeps the archive as the `kumihimo-sdk` workflow artifact without publishing. PR metadata/core checks use the [PR workflow](../../.github/workflows/ci.yml). FetchContent remains manual only.
 
 The archive holds what the [install workflow](#install-workflow) installs for core and tools in Debug and Release, built by the runner image's MSVC; link it with that toolset or a newer one. It holds no `vulkan` or `fonts` component: hosted runners have no pinned Slang, and the font libraries have to match the consumer's. The [backlog](../roadmap/backlog.md#unscheduled--installed-sdk) owns further packaging scope.
 
