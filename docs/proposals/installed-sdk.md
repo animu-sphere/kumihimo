@@ -1,6 +1,6 @@
 # Installed SDK (CMake package)
 
-> Proposed design, partly implemented: `KUMIHIMO_INSTALL`, the [install rules](../guides/development.md#install-workflow) for the static core, its headers, export targets and licenses, the package configuration with its version file and component diagnostics, checked from a moved prefix holding Debug and Release, and the `vulkan` and `fonts` package components. Everything else on this page is proposed; Kumihimo is consumed from source through the [source-consumption workflow](../guides/development.md#source-consumption-workflow). Selected slices are in [current work](../roadmap/current.md#installed-sdk), the rest in the [backlog](../roadmap/backlog.md#unscheduled--installed-sdk).
+> Proposed design, partly implemented: `KUMIHIMO_INSTALL`, the [install rules](../guides/development.md#install-workflow) for the static core, its headers, export targets and licenses, the package configuration with its version file and component diagnostics, checked from a moved prefix holding Debug and Release, and the `vulkan`, `fonts` and `tools` package components. Everything else on this page is proposed; Kumihimo is consumed from source through the [source-consumption workflow](../guides/development.md#source-consumption-workflow). Selected slices are in [current work](../roadmap/current.md#installed-sdk), the rest in the [backlog](../roadmap/backlog.md#unscheduled--installed-sdk).
 
 ## Goal
 
@@ -36,8 +36,8 @@ A component that requires core links it through its own interface, as the source
 | `kumihimo::core` | Runtime, UI model, layout, style, input, commands, CPU renderer, inspection | Always loaded |
 | `kumihimo::vulkan` | Vulkan backend | `vulkan` |
 | `kumihimo::fonts` | HarfBuzz/FreeType text services | `fonts` |
-| `kumihimo::snapshot` | Snapshot bundle tooling library | `tools` (later) |
-| `kumihimo::snapshot_cli`, `kumihimo::view_cli` | The `kumihimo_snapshot` and `kumihimo_view` executables as imported targets | `tools` (later) |
+| `kumihimo::snapshot` | Snapshot bundle tooling library | `tools` |
+| `kumihimo::snapshot_cli`, `kumihimo::view_cli` | The `kumihimo_snapshot` and `kumihimo_view` executables as imported targets | `tools` |
 
 Executables stay executables: they are imported executable targets, never libraries. `kumihimo::snapshot` already names the tooling library, so the CLIs take the `_cli` names of their build targets.
 
@@ -52,8 +52,8 @@ What an installed package has to account for, read from the build files and publ
 | `kumihimo_core` (`kumihimo::core`) | Library, always built; type follows `BUILD_SHARED_LIBS` | `include/` | None; `cxx_std_20`; `/utf-8` public under MSVC | Installed as the `core` package component |
 | `kumihimo_vulkan` (`kumihimo::vulkan`) | Library, `KUMIHIMO_BUILD_VULKAN`; needs CMake 3.23 | `backends/vulkan/include/` (includes `vulkan/vulkan.h`) | core and `Vulkan::Vulkan`, public | Installed as the `vulkan` component; primitive SPIR-V exists only in the build tree |
 | `kumihimo_fonts` (`kumihimo::fonts`) | Library, `KUMIHIMO_BUILD_FONTS` | `modules/fonts/include/` | core public; `harfbuzz::harfbuzz`, `Freetype::Freetype` private | Installed as the `fonts` component |
-| `kumihimo_snapshot` (`kumihimo::snapshot`) | Library, `KUMIHIMO_BUILD_TOOLS` | `tools/snapshot/include/` | core | Development tooling |
-| `kumihimo_snapshot_cli`, `kumihimo_view` | Executables, `KUMIHIMO_BUILD_TOOLS` | — | core, snapshot | Tools, not link dependencies |
+| `kumihimo_snapshot` (`kumihimo::snapshot`) | Library, `KUMIHIMO_BUILD_TOOLS` | `tools/snapshot/include/` | core | Installed as the `tools` component |
+| `kumihimo_snapshot_cli`, `kumihimo_view` | Executables, `KUMIHIMO_BUILD_TOOLS` | — | core, snapshot | Installed in `tools` as imported executables |
 | `kumihimo_shader_parameter_manifest` | Build tool, Vulkan only, excluded from all | — | core | Run by the host shader functions below |
 | `kumihimo_pch` | Object library for `KUMIHIMO_PRECOMPILE_HEADERS=std` | — | — | Never exported |
 
@@ -63,7 +63,7 @@ What an installed package has to account for, read from the build files and publ
 - **Compile requirements.** `cxx_std_20` is a public compile feature and `/utf-8` a public MSVC option, needed by consumers compiling headers with UTF-8 literals. Warning levels and `CXX_EXTENSIONS OFF` stay private to Kumihimo.
 - **Configurations.** The MSVC runtime library follows CMake's default (`/MD`, `/MDd` for Debug), so a consumer must link the configuration that matches its own.
 - **Version.** `VERSION` is the only version source and already becomes the project version; the package version file reads it from there.
-- **Runtime assets of core.** None. Documents, `.kumihimo` views and replays are text or files the host names; `kumihimo_view schema` prints its schema from code.
+- **Runtime assets of core.** None. Documents, `.kumihimo` views and replays are text or files the host names; `kumihimo_view schema` prints its schema from code, so no schema file is installed.
 - **Vulkan assets.** The renderer takes SPIR-V words from the host. The primitive shaders are compiled to `<build>/backends/vulkan/shaders/primitive.*.spv`, and the Vulkan menu reads them from that build path. The host shader functions `kumihimo_add_procedural_fill`, `kumihimo_add_custom_shape`, `kumihimo_add_shaped_fill` and `kumihimo_add_fragment_artifact` need `slangc`, the ABI `.slang` headers in `backends/vulkan/shaders`, `backends/vulkan/cmake/shader_parameters.cmake` and the manifest tool, all found through source-tree cache variables.
 - **Text assets.** The Noto fonts are test fixtures, not a bundled default, and are not installed.
 - **Embedding.** Embedded configures already default tests, examples and tools OFF, and the [source consumer](../../tests/cmake/consumer/CMakeLists.txt) checks that core-only inclusion performs no Vulkan or Slang discovery and leaves the host's testing and project ownership alone.
@@ -84,8 +84,9 @@ The [install workflow](../guides/development.md#install-workflow) owns what the 
       kumihimoConfigVersion.cmake
       kumihimoCoreTargets.cmake, kumihimoCoreTargets-<config>.cmake
       kumihimoVulkanTargets*.cmake, kumihimoFontsTargets*.cmake
-      kumihimo-vulkan.cmake, kumihimo-fonts.cmake
-  bin/                                        (tools, later)
+      kumihimoToolsTargets*.cmake
+      kumihimo-vulkan.cmake, kumihimo-fonts.cmake, kumihimo-tools.cmake
+  bin/kumihimo_snapshot.exe, kumihimo_view.exe
   share/kumihimo/
     LICENSE, THIRD_PARTY_NOTICES.md
     shaders/, schemas/                        (when installed; later)
@@ -107,7 +108,7 @@ The [installed consumer](../guides/development.md#install-workflow) checks core.
 
 | Check | Slice |
 | --- | --- |
-| Shaders, schemas and CLIs used from a moved prefix | 5 |
+| Vulkan shaders and host shader functions used from a moved prefix | 5 |
 | Binary SDK archive extraction | 6 |
 
 ## Slices
@@ -116,7 +117,7 @@ Each slice is an independent pull request. Slices 5 and 6 are [current work](../
 
 | Slice | Content | Done when |
 | --- | --- | --- |
-| 5 | Shaders, schemas, tools and license distribution | Nothing at run time needs the original tree |
+| 5 | Vulkan primitive shaders and host shader functions | Nothing at run time or shader build time needs the original tree |
 | 6 | Binary SDK archives (CPack or equivalent) | Archives per supported environment with their verification |
 | 7 | `.kumihimo` CMake integration | Documents compile incrementally at build time, with host tools separate from the target |
 | 8 | vcpkg and Conan recipes | The same public targets through the package managers |

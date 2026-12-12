@@ -48,6 +48,9 @@ if(KUMIHIMO_INSTALL)
     if(KUMIHIMO_BUILD_FONTS)
         string(APPEND kumihimo_include_roots "|${PROJECT_SOURCE_DIR}/modules/fonts/include")
     endif()
+    if(KUMIHIMO_BUILD_TOOLS)
+        string(APPEND kumihimo_include_roots "|${PROJECT_SOURCE_DIR}/tools/snapshot/include")
+    endif()
     kumihimo_add_command_check(install_core contract core "${CMAKE_COMMAND}"
         "-DBUILD=${CMAKE_BINARY_DIR}" "-DCONFIG=$<CONFIG>" "-DSOURCE=${PROJECT_SOURCE_DIR}"
         "-DPREFIX=${CMAKE_CURRENT_BINARY_DIR}/install-checks/$<CONFIG>"
@@ -56,7 +59,7 @@ if(KUMIHIMO_INSTALL)
         "-DINCLUDE_ROOTS=${kumihimo_include_roots}" -P "${CMAKE_CURRENT_LIST_DIR}/check-install.cmake")
     # The check installs every built library; its suite target builds them.
     add_dependencies(kumihimo_suite_core kumihimo_core)
-    foreach(module IN ITEMS kumihimo_vulkan kumihimo_fonts)
+    foreach(module IN ITEMS kumihimo_vulkan kumihimo_fonts kumihimo_snapshot kumihimo_snapshot_cli kumihimo_view)
         if(TARGET ${module})
             add_dependencies(kumihimo_suite_core ${module})
         endif()

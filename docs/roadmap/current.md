@@ -14,7 +14,7 @@ Complete the [installed package](../guides/development.md#install-workflow) and 
 
 Exit criteria:
 
-- The Vulkan primitive shaders, host shader functions, schemas and the `kumihimo_snapshot` and `kumihimo_view` tools work from a moved prefix.
+- The Vulkan primitive shaders and host shader functions work from a moved prefix.
 - Binary SDK archives for the supported environment are attached to GitHub Releases with their extraction checks.
 
 Implemented capabilities and limits: [support matrix](../reference/support-matrix.md).

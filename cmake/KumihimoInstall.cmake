@@ -41,13 +41,20 @@ endif()
 if(TARGET kumihimo_fonts)
     kumihimo_install_component(kumihimo_fonts fonts Fonts "${PROJECT_SOURCE_DIR}/modules/fonts/include")
 endif()
+if(TARGET kumihimo_snapshot)
+    kumihimo_install_component(kumihimo_snapshot tools Tools "${PROJECT_SOURCE_DIR}/tools/snapshot/include")
+    # The CLIs join the tools export set as imported executables. They keep one
+    # name: either configuration's executable serves every consumer.
+    install(TARGETS kumihimo_snapshot_cli kumihimo_view EXPORT kumihimoToolsTargets
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+endif()
 install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" "${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/kumihimo")
 
 # find_package(kumihimo CONFIG): core always, optional components on request.
 # A component this build did not install is reported as such, not as unknown.
 include(CMakePackageConfigHelpers)
-set(KUMIHIMO_PACKAGE_OPTIONAL_COMPONENTS vulkan fonts)
+set(KUMIHIMO_PACKAGE_OPTIONAL_COMPONENTS vulkan fonts tools)
 configure_package_config_file("${CMAKE_CURRENT_LIST_DIR}/package/kumihimoConfig.cmake.in"
     "${PROJECT_BINARY_DIR}/kumihimoConfig.cmake" INSTALL_DESTINATION "${KUMIHIMO_INSTALL_CMAKEDIR}")
 # 0.x releases promise no compatibility between versions.
