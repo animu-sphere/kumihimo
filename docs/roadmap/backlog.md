@@ -185,15 +185,14 @@ The [language proposal](../proposals/kumihimo-language.md) holds the design and 
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| Shared widget schema | Typed widget descriptors shared by C++ authoring, view lowering, tooling and the Inspector; custom widget consumption reuses them | Slider and a richer widget such as LinePlot have C++/view parity and shared diagnostics; a new widget needs no parser branch of its own |
-| Typed view interface | Declared read inputs, writable bindings and commands, and the migration from implicit name resolution | Mount rejects missing or mismatched host contracts before publication |
+| Shared widget schema | Descriptors registered by the code that owns each widget; a compound widget with commands and parts such as ColorPicker; Inspector, Path-finder and agent metadata and custom widget consumption from the same descriptors | A compound widget has C++/view parity, and a tool reads kinds, properties and types without a table of its own |
 | Component authoring | Writable props, IDs scoped by owner path and key, slot props and UI-local state as needed | Multiple keyed instances keep identity, focus and validated edits without colliding IDs, state or commands |
 | Structured values and command arguments | Record, list, optional and resource types and command parameters in views, over the facade's typed command arguments | Inspector collection operations use no shadow state and replay correctly |
 | Style and theme sources | `style` declarations, typed token references and `part` blocks lowering into the shared cascade and widget styling | A HUD presentation written as a view and in C++ lowers alike; undefined tokens and type errors are located |
 | Slang and resource sources | Host-resolved shader and resource imports, reflection-checked parameter bindings | A Slang HUD written as a view updates its parameters and keeps the accepted paint on rejection |
 | Motion declarations | `transition` and `animation` declarations over the shared transitions and host-clock animation | A reference HUD reproduces timed observations and interruption behavior |
 | Imports and exports | Aliases, selective imports and exports once a multi-file consumer collides on names | Two components of one name are used together; unexported and ambiguous names are located |
-| Language tooling | Check and schema commands beside `kumihimo_view format`, then a language server on the compiler's resolver | CI and an editor validate the same view and locate its errors alike |
+| Language tooling | A language server on the compiler's resolver and the published widget descriptors, after the [current](current.md) check command | An editor locates the errors CI's check reports, at the same places |
 | Source-aware editing | Source maps, comment-preserving CST or structured patches, revision checks | Path-finder applies a minimal edit and rejects a conflicting one |
 | Distribution and host parity | Typed code generation, prevalidated IR, Web host mapping | Source and ahead-of-time loads, and supported native and Web observations, agree |
 
