@@ -1,6 +1,6 @@
 # Performance Inspector
 
-> Proposed design, partly implemented. The [frame profiler](../architecture/inspection.md#implemented-frame-profiling) and its [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) frames are the implemented part; active scope is in [current work](../roadmap/current.md).
+> Proposed design, partly implemented. The [frame profiler](../architecture/inspection.md#implemented-frame-profiling), its [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) frames and renderer submission records are the implemented part; active scope is in [current work](../roadmap/current.md).
 
 ## Goal
 
@@ -22,17 +22,16 @@ One generation can be drawn by several submissions, and one host frame can hold 
 
 ## Remaining slices
 
-Each slice is an independent pull request. Slices 1 to 4 make the first usable version; the rest follow measured demand.
+Each slice is an independent pull request. Slices 1 to 3 make the first usable version; the rest follow measured demand.
 
 | Slice | Content | Done when |
 | --- | --- | --- |
-| 1 | Renderer statistics and scalar CPU raster timing | Statistics join the successful submission they describe; a rejected submission never reuses the last successful `submission_stats()` |
-| 2 | A reusable line plot and a live Performance Inspector panel | Fixed-sample and live CPU history with a budget line, gaps for missing samples, pause and semantic selection |
-| 3 | Asynchronous Vulkan timestamps | Feature detection, non-blocking reads, several frames in flight, retirement after host-confirmed completion and failure paths are tested |
-| 4 | Combined CPU/GPU view and stacked CPU-stage bars | Late GPU results update the right frame; no CPU stage is counted twice |
-| 5 | Benchmark scenarios and regression tooling | Repeatable workloads with recorded conditions, work-counter comparison and profiling off/on overhead |
-| 6 | Timeline, trace export and histogram | Only what a concrete consumer needs |
-| 7 | Invalidation explanation | Follows stage-based invalidation, showing causes and reduced work |
+| 1 | A reusable line plot and a live Performance Inspector panel | Fixed-sample and live CPU history with a budget line, gaps for missing samples, pause and semantic selection |
+| 2 | Asynchronous Vulkan timestamps | Feature detection, non-blocking reads, several frames in flight, retirement after host-confirmed completion and failure paths are tested |
+| 3 | Combined CPU/GPU view and stacked CPU-stage bars | Late GPU results update the right frame; no CPU stage is counted twice |
+| 4 | Benchmark scenarios and regression tooling | Repeatable workloads with recorded conditions, work-counter comparison and profiling off/on overhead |
+| 5 | Timeline, trace export and histogram | Only what a concrete consumer needs |
+| 6 | Invalidation explanation | Follows stage-based invalidation, showing causes and reduced work |
 
 ## CPU measurement
 

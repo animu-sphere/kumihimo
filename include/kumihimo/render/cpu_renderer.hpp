@@ -1,5 +1,6 @@
 #pragma once
 
+#include <kumihimo/inspection/profiling.hpp>
 #include <kumihimo/render/capture.hpp>
 #include <kumihimo/render/glyph_atlas.hpp>
 #include <kumihimo/render/renderer.hpp>
@@ -26,6 +27,9 @@ struct CpuTarget {
 class CpuRenderer final : public UiRenderer {
 public:
     void set_target(CpuTarget target) { target_ = target; }
+    // Optional and host-owned. Each submit is timed as scalar_raster in the profiler's open frame; a successful
+    // one also records its frame number, its target pixels and its layers there. A rejected one records only time.
+    void set_profiler(FrameProfiler* profiler) { profiler_ = profiler; }
     // Copies image bytes. Replacement/removal requires retirement, even if clipped.
     std::vector<Diagnostic> bind_image(ImageHandle, CpuImage);
     std::vector<Diagnostic> unbind_image(ImageHandle);
@@ -52,6 +56,7 @@ private:
         std::uint64_t last_frame = 0;
     };
     CpuTarget target_;
+    FrameProfiler* profiler_ = nullptr;
     std::map<std::uint64_t, Image> images_;
     std::uint64_t submitted_ = 0, retired_ = 0, procedural_fallbacks_ = 0, custom_shape_fallbacks_ = 0, layers_ = 0;
 };
@@ -65,6 +70,7 @@ public:
     std::vector<Diagnostic> bind_image(ImageHandle, CpuImage);
     std::vector<Diagnostic> unbind_image(ImageHandle);
     Result<CapturedImage> capture(const CaptureRequest&) override;
+    void set_profiler(FrameProfiler* profiler) { renderer_.set_profiler(profiler); } // As CpuRenderer's.
 
 private:
     CpuRenderer renderer_;

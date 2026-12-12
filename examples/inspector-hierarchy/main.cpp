@@ -8773,9 +8773,16 @@ int benchmark(std::span<char*> args) {
                 SnapshotMarks glyphs;
                 GlyphCache cache(glyphs);
                 CpuFrameCapture frames(&cache);
+                frames.set_profiler(sample.profiler);
                 const CaptureRequest request{app.view.commands.generation(), app.viewport, 1,
                                              take(capture_extent(app.viewport, 1)), &app.view.paint};
-                auto image = take(sample.time([&] { return frames.capture(request); }));
+                // A profiled capture is one frame of its own, since no runtime call opens one around it.
+                auto image = take(sample.time([&] {
+                    if (sample.profiler) sample.profiler->begin();
+                    auto captured = frames.capture(request);
+                    if (sample.profiler) sample.profiler->end(FrameOutcome::unchanged);
+                    return captured;
+                }));
                 const auto pixels = static_cast<std::size_t>(request.extent.width) * request.extent.height;
                 require(image.extent == request.extent && image.pixels.size() == pixels * 4 && image.pixels[3] == 255,
                         "Benchmark CPU capture must render the full Inspector target");

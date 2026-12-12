@@ -1122,6 +1122,8 @@ void batch_fixtures(Host& host) {
     }};
     const kumihimo::UiDrawList overlay{{kumihimo::DrawRect{{{0, 0}, {64, 64}}, {0, 0, 1, 0.125f}}}};
     std::uint64_t frame = 1;
+    auto profiler = std::move(*kumihimo::FrameProfiler::create({.enabled = true}).value);
+    renderer.set_profiler(&profiler);
     for (float scale : {1.0f, 1.25f, 1.5f, 2.0f}) {
         host.resize({unsigned(64 * scale), unsigned(64 * scale)});
         host.begin(reference);
@@ -1134,15 +1136,37 @@ void batch_fixtures(Host& host) {
         reference.retire(frame + 1);
 
         host.begin(renderer);
+        profiler.begin(frame);
         check(renderer.submit({frame, {64, 64}, scale}, list).empty(), "Adjacent batch submission failed");
+        profiler.end(kumihimo::FrameOutcome::unchanged);
         const auto stats = renderer.submission_stats();
         check(stats.primitives == 12 && stats.draw_calls == 7 && stats.upload_bytes == 12 * 112,
               "Adjacent batches must split at scissor, pipeline and image changes without sorting");
         check(renderer.pending_uploads() == 1, "Batch upload was not retained");
         const kumihimo::UiDrawList bad{
             {kumihimo::DrawRect{{{0, 0}, {64, 64}}, {1, 1, 1, 1}}, kumihimo::DrawImage{{{0, 0}, {64, 64}}, {3}}}};
+        profiler.begin(frame + 1);
         check(has(renderer.submit({frame + 1, {64, 64}, scale}, bad), "invalid_handle", "/commands/1/image"),
               "Invalid batched image accepted");
+        profiler.end(kumihimo::FrameOutcome::unchanged);
+        {
+            const auto profiled = profiler.snapshot(2);
+            const auto& accepted = profiled.frames.at(0);
+            const auto& rejected = profiled.frames.at(1);
+            using kumihimo::WorkCounter;
+            check(accepted.submission == frame && accepted.counter(WorkCounter::submissions) == 1u &&
+                      accepted.counter(WorkCounter::draw_calls) == stats.draw_calls &&
+                      accepted.counter(WorkCounter::primitives) == stats.primitives &&
+                      accepted.counter(WorkCounter::upload_bytes) == stats.upload_bytes &&
+                      accepted.counter(WorkCounter::pending_uploads) == 1u &&
+                      accepted.counter(WorkCounter::retiring_shaders) == 0u &&
+                      accepted.stage(kumihimo::CpuStage::command_record).exclusive.status ==
+                          kumihimo::SampleStatus::available,
+                  "A profiled submission records its frame, statistics, resources and recording time");
+            check(!rejected.submission && !rejected.counter(WorkCounter::draw_calls) &&
+                      rejected.stage(kumihimo::CpuStage::command_record).calls == 1,
+                  "A rejected submission records its time and never the last successful statistics");
+        }
         check(renderer.pending_uploads() == 1 && renderer.submission_stats().draw_calls == stats.draw_calls &&
                   renderer.submission_stats().upload_bytes == stats.upload_bytes,
               "Rejected batch changed uploads/counters");

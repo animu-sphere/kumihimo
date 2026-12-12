@@ -62,6 +62,16 @@ enum class WorkCounter : std::uint8_t {
     layout_passes,  // Layout computations.
     semantic_nodes, // Semantic entries captured.
     draw_commands,  // Paint commands built.
+    // Successful renderer submissions and what they drew, counted only when a submission succeeds.
+    submissions,
+    draw_calls,    // GPU draw calls recorded.
+    primitives,    // GPU primitives recorded.
+    upload_bytes,  // Bytes a GPU submission uploads.
+    layers,        // Layer surfaces composed.
+    raster_pixels, // Target pixels the scalar CPU backend rasterized.
+    // Resources held for frames the host has not retired, set at each successful submission.
+    pending_uploads,
+    retiring_shaders,
     count,
 };
 inline constexpr std::size_t work_counter_count = std::size_t(WorkCounter::count);
@@ -104,8 +114,9 @@ struct FrameProfile {
     std::optional<std::uint64_t> host_frame; // The host's logical frame, when it declared one.
     std::optional<std::uint64_t> generation; // The accepted presentation's generation, when it declared one.
     FrameOutcome outcome = FrameOutcome::unchanged;
-    std::uint64_t started = 0; // Nanoseconds from the session's first frame to this one's begin().
-    DurationSample total;      // begin() to end().
+    std::optional<std::uint64_t> submission; // The renderer's frame number of the last successful submission.
+    std::uint64_t started = 0;               // Nanoseconds from the session's first frame to this one's begin().
+    DurationSample total;                    // begin() to end().
     std::array<StageProfile, cpu_stage_count> stages{};
     std::array<std::optional<std::uint64_t>, work_counter_count> counters{};
     std::uint32_t dropped_scopes = 0; // Scopes past max_profile_depth, left open at end() or closed out of order.
@@ -178,6 +189,8 @@ public:
     ProfileScope stage(CpuStage);
     void count(WorkCounter, std::uint64_t amount = 1) noexcept; // Adds to the open frame's counter.
     void set(WorkCounter, std::uint64_t value) noexcept;        // Replaces the open frame's counter.
+    // Records a renderer's successful submission of this frame number in the open frame and counts it.
+    void submitted(std::uint64_t frame) noexcept;
     // Ends the outermost frame and records it; the sequence it recorded, or nothing for an inner or inactive end.
     std::optional<std::uint64_t> end(FrameOutcome, std::optional<std::uint64_t> generation = std::nullopt);
     bool open() const noexcept { return depth_ > 0; }

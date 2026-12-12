@@ -141,6 +141,8 @@ void nested_updates_record_one_frame() {
     p.begin(2);
     p.count(WorkCounter::nodes, 4);
     p.set(WorkCounter::nodes, 9);
+    p.submitted(11);
+    p.submitted(12);
     check(!p.end(FrameOutcome::rejected), "An inner end records nothing");
     check(p.open(), "The outer frame stays open");
     p.begin();
@@ -160,6 +162,9 @@ void nested_updates_record_one_frame() {
     check(snapshot.frames[0].outcome == FrameOutcome::accepted && snapshot.frames[0].generation == 5u,
           "A part that accepted makes the frame accepted with its generation");
     check(snapshot.frames[0].counter(WorkCounter::nodes) == 9u, "set replaces a counter");
+    check(snapshot.frames[0].submission == 12u && snapshot.frames[0].counter(WorkCounter::submissions) == 2u &&
+              !snapshot.frames[1].submission,
+          "A frame keeps its last submission and counts every one");
     check(snapshot.frames[1].outcome == FrameOutcome::rejected && !snapshot.frames[1].generation,
           "A rejected part without an accepted one makes the frame rejected, without a generation");
     check(snapshot.frames[2].outcome == FrameOutcome::unchanged, "Unchanged parts leave the frame unchanged");
