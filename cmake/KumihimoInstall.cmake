@@ -16,7 +16,8 @@ set(KUMIHIMO_INSTALL_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/kumihimo")
 # installed into one prefix keep distinct files), the public headers under
 # include_root/kumihimo and kumihimo<Export>Targets.cmake. An optional
 # component also installs package/kumihimo-<component>.cmake, which the
-# package configuration includes when the component is requested.
+# package configuration includes when the component is requested; an optional
+# fifth argument names a generated file to install in its place.
 function(kumihimo_install_component target component export include_root)
     set_target_properties(${target} PROPERTIES DEBUG_POSTFIX d)
     install(TARGETS ${target} EXPORT kumihimo${export}Targets
@@ -29,7 +30,9 @@ function(kumihimo_install_component target component export include_root)
     install(EXPORT kumihimo${export}Targets NAMESPACE kumihimo:: FILE kumihimo${export}Targets.cmake
         DESTINATION "${KUMIHIMO_INSTALL_CMAKEDIR}")
     set(component_file "${PROJECT_SOURCE_DIR}/cmake/package/kumihimo-${component}.cmake")
-    if(EXISTS "${component_file}.in")
+    if(ARGC GREATER 4)
+        set(component_file "${ARGV4}")
+    elseif(EXISTS "${component_file}.in")
         configure_file("${component_file}.in" "${PROJECT_BINARY_DIR}/package/kumihimo-${component}.cmake" @ONLY)
         set(component_file "${PROJECT_BINARY_DIR}/package/kumihimo-${component}.cmake")
     endif()
@@ -63,7 +66,13 @@ if(TARGET kumihimo_vulkan)
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 endif()
 if(TARGET kumihimo_fonts)
-    kumihimo_install_component(kumihimo_fonts fonts Fonts "${PROJECT_SOURCE_DIR}/modules/fonts/include")
+    if(KUMIHIMO_BUNDLE_FONT_DEPENDENCIES)
+        kumihimo_install_font_bundle(kumihimo_fonts_component_file)
+        kumihimo_install_component(kumihimo_fonts fonts Fonts "${PROJECT_SOURCE_DIR}/modules/fonts/include"
+            "${kumihimo_fonts_component_file}")
+    else()
+        kumihimo_install_component(kumihimo_fonts fonts Fonts "${PROJECT_SOURCE_DIR}/modules/fonts/include")
+    endif()
 endif()
 if(TARGET kumihimo_snapshot)
     kumihimo_install_component(kumihimo_snapshot tools Tools "${PROJECT_SOURCE_DIR}/tools/snapshot/include")
@@ -98,7 +107,12 @@ if(NOT kumihimo_environment)
     endif()
     set(kumihimo_environment "${kumihimo_system}-${kumihimo_arch}-${kumihimo_compiler}")
 endif()
-set(KUMIHIMO_PACKAGE_NAME "kumihimo-${PROJECT_VERSION}-${kumihimo_environment}" CACHE INTERNAL "")
+set(kumihimo_package_name "kumihimo-${PROJECT_VERSION}-${kumihimo_environment}")
+if(KUMIHIMO_BUNDLE_FONT_DEPENDENCIES)
+    # The archive that carries the fonts component and its libraries.
+    string(APPEND kumihimo_package_name "-fonts")
+endif()
+set(KUMIHIMO_PACKAGE_NAME "${kumihimo_package_name}" CACHE INTERNAL "")
 
 # find_package(kumihimo CONFIG): core always, optional components on request.
 # A component this build did not install is reported as such, not as unknown.

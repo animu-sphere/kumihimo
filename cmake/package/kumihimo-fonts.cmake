@@ -48,6 +48,8 @@ else()
     endif()
     include("${CMAKE_CURRENT_LIST_DIR}/kumihimoFontsTargets.cmake")
     set(kumihimo_fonts_FOUND TRUE)
+    # kumihimo-fonts-bundled.cmake.in sets TRUE when the prefix carries them.
+    set(kumihimo_fonts_BUNDLED FALSE)
 endif()
 unset(_kumihimo_fonts_missing)
 unset(_kumihimo_hb_include)

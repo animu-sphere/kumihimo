@@ -22,6 +22,13 @@ option(KUMIHIMO_INSTALL "Register install rules for the static core library, hea
     ${kumihimo_install_default})
 option(KUMIHIMO_BUILD_VULKAN "Build the optional Vulkan renderer and GPU fixtures" OFF)
 option(KUMIHIMO_BUILD_FONTS "Build the optional HarfBuzz/FreeType text services and font fixtures" OFF)
+# cmake/KumihimoFontBundle.cmake: the installed fonts component carries the
+# static HarfBuzz and FreeType libraries it was built with.
+option(KUMIHIMO_BUNDLE_FONT_DEPENDENCIES
+    "Install the static HarfBuzz and FreeType libraries with the fonts component" OFF)
+if(KUMIHIMO_BUNDLE_FONT_DEPENDENCIES AND NOT (KUMIHIMO_BUILD_FONTS AND KUMIHIMO_INSTALL))
+    message(FATAL_ERROR "KUMIHIMO_BUNDLE_FONT_DEPENDENCIES requires KUMIHIMO_BUILD_FONTS and KUMIHIMO_INSTALL.")
+endif()
 if(WIN32 AND KUMIHIMO_BUILD_EXAMPLES)
     option(KUMIHIMO_TEST_NATIVE_HOST "Run application native smokes (requires a desktop session)" OFF)
 endif()

@@ -10,6 +10,13 @@ cmake_minimum_required(VERSION 3.20)
 # archive is written to (default <run>/package); ARCHIVE=<zip> instead checks an
 # archive already packed, without building Kumihimo:
 #   cmake -DCONSUMER=installed -DCONFIG=Debug -DARCHIVE=<zip> -P tests/cmake/run-consumer.cmake
+# A direct installed run with WITH_FONTS=ON builds the fonts archive, which
+# carries static HarfBuzz and FreeType (KUMIHIMO_BUNDLE_FONT_DEPENDENCIES):
+# FONTS_TOOLCHAIN and FONTS_TRIPLET give the vcpkg toolchain file and static
+# triplet for the Kumihimo build only, and the host finds neither library.
+# With ARCHIVE, WITH_FONTS=ON checks such an archive.
+#   cmake -DCONSUMER=installed -DCONFIG=Release -DWITH_FONTS=ON -DFONTS_TOOLCHAIN=<vcpkg>/scripts/buildsystems/vcpkg.cmake
+#     -DFONTS_TRIPLET=x64-windows-static-md -P tests/cmake/run-consumer.cmake
 # Without SETTINGS the driver runs directly, without configuring Kumihimo itself:
 #   cmake -DCONSUMER=first-app -DCONFIG=Debug -P tests/cmake/run-consumer.cmake
 # Optional: CONSUMER_ROOT, PARALLEL, GENERATOR, PLATFORM, TOOLSET, TOOLCHAIN and,
@@ -40,8 +47,24 @@ else()
         set(consumer_debug_format "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
     endif()
     set(consumer_ctest "${CMAKE_CTEST_COMMAND}")
-    if(WITH_VULKAN OR WITH_FONTS)
-        message(FATAL_ERROR "Vulkan and fonts consumers need SETTINGS from a configure that enables them.")
+    if(WITH_VULKAN)
+        message(FATAL_ERROR "Vulkan consumers need SETTINGS from a configure that enables them.")
+    endif()
+    # Without SETTINGS, fonts are bundled: built from FONTS_TOOLCHAIN, or checked in ARCHIVE.
+    if(WITH_FONTS)
+        set(bundled_fonts ON)
+        if(NOT ARCHIVE AND NOT (FONTS_TOOLCHAIN AND FONTS_TRIPLET))
+            message(FATAL_ERROR "A fonts consumer without SETTINGS needs FONTS_TOOLCHAIN and FONTS_TRIPLET, or ARCHIVE.")
+        endif()
+        if(TOOLCHAIN)
+            message(FATAL_ERROR "TOOLCHAIN would let the host find the libraries the fonts archive bundles.")
+        endif()
+    endif()
+endif()
+if(NOT bundled_fonts)
+    set(bundled_fonts OFF)
+    if(FONTS_TOOLCHAIN OR FONTS_TRIPLET)
+        message(FATAL_ERROR "FONTS_TOOLCHAIN and FONTS_TRIPLET apply to a direct installed fonts run only.")
     endif()
 endif()
 if(NOT MODE)
@@ -73,8 +96,8 @@ if(ARCHIVE OR PACKAGE_OUTPUT)
     if(NOT CONSUMER STREQUAL "installed")
         message(FATAL_ERROR "ARCHIVE and PACKAGE_OUTPUT apply to the installed consumer only.")
     endif()
-    if(ARCHIVE AND (WITH_VULKAN OR WITH_FONTS OR PACKAGE_OUTPUT))
-        message(FATAL_ERROR "ARCHIVE checks a core and tools archive as it is, without other inputs.")
+    if(ARCHIVE AND (WITH_VULKAN OR PACKAGE_OUTPUT OR FONTS_TOOLCHAIN))
+        message(FATAL_ERROR "ARCHIVE checks an archive as it is, without other inputs.")
     endif()
 endif()
 if(NOT CONFIG)
@@ -202,6 +225,15 @@ if(CONSUMER STREQUAL "installed")
     if(WITH_FONTS)
         list(APPEND installed_components fonts)
         list(APPEND kumihimo_component_args -DKUMIHIMO_BUILD_FONTS:BOOL=ON)
+    endif()
+    if(bundled_fonts)
+        # The dependency toolchain reaches the Kumihimo build alone; the host
+        # is told not to search, so only the bundled copies can satisfy it.
+        list(APPEND kumihimo_component_args -DKUMIHIMO_BUNDLE_FONT_DEPENDENCIES:BOOL=ON
+            "-DCMAKE_TOOLCHAIN_FILE:FILEPATH=${FONTS_TOOLCHAIN}" "-DVCPKG_TARGET_TRIPLET:STRING=${FONTS_TRIPLET}")
+        list(APPEND configure_args -DKUMIHIMO_EXPECT_BUNDLED_FONTS:BOOL=ON
+            -DCMAKE_DISABLE_FIND_PACKAGE_harfbuzz:BOOL=TRUE -DCMAKE_DISABLE_FIND_PACKAGE_Freetype:BOOL=TRUE
+            -DCMAKE_DISABLE_FIND_PACKAGE_freetype:BOOL=TRUE)
     endif()
     list(JOIN installed_components "," installed_components)
     list(APPEND package_args "-DKUMIHIMO_INSTALLED_COMPONENTS:STRING=${installed_components}")
@@ -458,7 +490,8 @@ if(CONSUMER STREQUAL "installed")
     file(REMOVE_RECURSE "${extracted}")
     # Needs no compiler, so only the generator is passed.
     consumer_step(diagnostics "${CMAKE_COMMAND}" -S "${kumihimo_source}/tests/cmake/installed-diagnostics"
-        -B "${consumer_binary}/diagnostics" ${generator_args} ${package_args})
+        -B "${consumer_binary}/diagnostics" ${generator_args} ${package_args}
+        "-DKUMIHIMO_BUNDLED_FONTS:BOOL=${bundled_fonts}")
 endif()
 consumer_step(configure "${CMAKE_COMMAND}" ${configure_args})
 if(CONSUMER STREQUAL "installed")
@@ -519,4 +552,4 @@ if(CONSUMER STREQUAL "installed")
     consumer_step(first-app-test "${consumer_ctest}" --test-dir "${first_app}/build" -C "${CONFIG}"
         --output-on-failure --no-tests=error)
 endif()
-message(STATUS "${CONSUMER} ${MODE} consumer passed (Vulkan=${WITH_VULKAN}, fonts=${WITH_FONTS}, ${CONFIG}); logs: ${consumer_binary}")
+message(STATUS "${CONSUMER} ${MODE} consumer passed (Vulkan=${WITH_VULKAN}, fonts=${WITH_FONTS}, bundled fonts=${bundled_fonts}, ${CONFIG}); logs: ${consumer_binary}")

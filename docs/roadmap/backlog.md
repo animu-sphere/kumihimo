@@ -221,11 +221,10 @@ Remaining slices of the [installed SDK proposal](../proposals/installed-sdk.md#s
 
 ## Unscheduled — Fonts and default typography
 
-Slices of the [fonts proposal](../proposals/fonts.md#slices), which owns their design. SDK dependency resolution goes first; the builtin backend must not delay the Advanced SDK.
+Slices of the [fonts proposal](../proposals/fonts.md#slices), which owns their design.
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| F1 SDK dependency resolution | A binary SDK that carries static FreeType and HarfBuzz for the `fonts` component, beside the core-only archive | An external project builds each offered profile from the extracted SDK alone, without preinstalled dependency packages |
 | F2 Builtin backend | Vendored stb_truetype and a basic shaper behind the existing `TextShaper` and `GlyphRasterizer` | Basic UI draws without FreeType or HarfBuzz; existing `fonts` behavior does not regress |
 | F3 Default fonts and roles | Embedded Inter and JetBrains Mono, an optional Noto Sans JP pack, font roles as theme tokens shared by C++ and `.kumihimo`, license manifest | The proposal's [acceptance](../proposals/fonts.md#acceptance) criteria and ownership tests pass |
 | F5 FreeType and HarfBuzz hardening | Complex shaping fixtures and metrics on the existing [font shaper](../architecture/text.md#implemented-font-shaper) | Combining marks, Arabic and mixed-direction fixtures verify within declared support |
