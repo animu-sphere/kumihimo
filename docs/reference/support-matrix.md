@@ -1,6 +1,6 @@
 # Support matrix
 
-What is implemented, where it is validated, and what is excluded or still unvalidated. The linked contracts and guides describe behavior; this page does not repeat it. Evidence names the pull request or pinned record where the stated checks ran; routine new results belong in PR/CI. History is kept in pinned records: [checks up to v0.6.0](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md), with fresh v0.6.0 validation in [release PR #152][#152], and the [2026-11-30 CI and build measurements](https://github.com/animu-sphere/kumihimo/blob/fde66994902f2bdb8b98570944db60b6402bbadc/docs/reference/support-matrix.md#hosted-ci-parallelism-2026-11-30).
+What is implemented, where it is validated, and what is excluded or still unvalidated. The linked contracts and guides describe behavior; this page does not repeat it. Evidence names the pull request or pinned record where the stated checks ran; routine new results belong in PR/CI. History is kept in pinned records: [checks up to v0.6.0](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md), with fresh v0.6.0 validation in [release PR #152][#152] and v0.7.0 validation in [release PR #376](https://github.com/animu-sphere/kumihimo/pull/376), and the [2026-11-30 CI and build measurements](https://github.com/animu-sphere/kumihimo/blob/fde66994902f2bdb8b98570944db60b6402bbadc/docs/reference/support-matrix.md#hosted-ci-parallelism-2026-11-30).
 
 ## Reading the table
 
