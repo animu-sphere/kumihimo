@@ -25,7 +25,7 @@ Capabilities without a row have no claim here. Planned work lives in the [backlo
 | `fonts` | Optional fonts | HarfBuzz 10.2.0 / FreeType 2.13.3 from vcpkg classic `x64-windows`, with committed Noto fixtures; other acquisitions and triplets unvalidated |
 | `phys` | Physical input | The Win32 menu with one mouse, a USB DualSense and an original Bluetooth Joy-Con L/R pair |
 | — | Other platforms | Linux, macOS and other Windows toolchains unvalidated |
-| — | Distribution | Source; `cmake --install` writes the static core as a CMake package that `find_package(kumihimo)` loads, checked from a moved prefix holding Debug and Release: `core` and `tools` in hosted Integration, `vulkan` and `fonts` components alone and together on the `vk` and `fonts` configurations without a GPU or font file, the `vulkan` one with its primitive SPIR-V and the host shader functions compiling against the installed ABI. Releases attach a `windows-x64-msvc` archive of core and tools in Debug and Release, built and checked from its extracted prefix in both configurations by the release workflow; no other prebuilt binaries; [release records](../releases/README.md) |
+| — | Distribution | Source; `cmake --install` writes the static core as a CMake package that `find_package(kumihimo)` loads, checked from a moved prefix holding Debug and Release: `core` and `tools` in hosted Integration, `vulkan` and `fonts` components alone and together on the `vk` and `fonts` configurations without a GPU or font file, the `vulkan` one with its primitive SPIR-V and the host shader functions compiling against the installed ABI. Releases attach a `windows-x64-msvc` archive of core and tools in Debug and Release, and a `windows-x64-msvc-fonts` archive that adds the `fonts` component with its static HarfBuzz and FreeType (`x64-windows-static-md`) and their licenses, each built and checked from its extracted prefix in both configurations by the release workflow, the fonts one by a host with no toolchain or font packages ([#390][]); no other prebuilt binaries; [release records](../releases/README.md) |
 
 The source uses Kumihimo names for headers, namespaces, CMake targets, options and tools. Snapshot bundle and shader parameter manifest readers accept both the Tessera and Kumihimo version 1 format identifiers; see the [migration guide](../guides/getting-started.md#migration-from-tessera).
 
@@ -298,4 +298,5 @@ A row claims the `win` host, `vk` or `menu` only where it names them. Native acc
 [#360]: https://github.com/animu-sphere/kumihimo/pull/360
 [#361]: https://github.com/animu-sphere/kumihimo/pull/361
 [#363]: https://github.com/animu-sphere/kumihimo/pull/363
+[#390]: https://github.com/animu-sphere/kumihimo/pull/390
 [#271]: https://github.com/animu-sphere/kumihimo/pull/271
