@@ -10,7 +10,7 @@ Choose the next bounded editing or observation need from the [Hierarchy / Inspec
 
 ### Installed SDK
 
-Publish the [installed package](../guides/development.md#install-workflow), following slice 6 of the [installed SDK proposal](../proposals/installed-sdk.md#slices). The reference consumer is the [installed consumer](../guides/development.md#install-workflow), run against the extracted archive.
+Release the [installed package](../guides/development.md#install-workflow): the [release workflow](../guides/development.md#release-workflow) builds the binary SDK archive, checks it with the [installed consumer](../guides/development.md#install-workflow) and attaches it to the release. What remains is the release itself.
 
 Exit criteria:
 

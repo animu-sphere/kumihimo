@@ -1,11 +1,15 @@
 cmake_minimum_required(VERSION 3.20)
 # Configures, builds and tests one independent host project that imports this
 # checkout. Registered CTest entries pass SETTINGS from the parent configure.
-# CONSUMER=installed instead builds the core alone in CONFIG and one other
-# configuration, installs both into a staging prefix, moves the prefix and
-# deletes the Kumihimo build, checks find_package diagnostics there, and builds
-# a host and the copied first app that find the moved prefix through
-# CMAKE_PREFIX_PATH only.
+# CONSUMER=installed instead builds Kumihimo with tools in CONFIG and one other
+# configuration, installs both into a staging prefix, packs it into the binary
+# SDK archive (cmake/pack-sdk.cmake) and deletes the Kumihimo build and the
+# staging prefix. It extracts the archive, checks find_package diagnostics
+# there, and builds a host and the copied first app that find the extracted
+# prefix through CMAKE_PREFIX_PATH only. PACKAGE_OUTPUT names the directory the
+# archive is written to (default <run>/package); ARCHIVE=<zip> instead checks an
+# archive already packed, without building Kumihimo:
+#   cmake -DCONSUMER=installed -DCONFIG=Debug -DARCHIVE=<zip> -P tests/cmake/run-consumer.cmake
 # Without SETTINGS the driver runs directly, without configuring Kumihimo itself:
 #   cmake -DCONSUMER=first-app -DCONFIG=Debug -P tests/cmake/run-consumer.cmake
 # Optional: CONSUMER_ROOT, PARALLEL, GENERATOR, PLATFORM, TOOLSET, TOOLCHAIN and,
@@ -64,6 +68,14 @@ if(CONSUMER STREQUAL "installed")
     set(MODE install)
 elseif(WITH_FONTS)
     message(FATAL_ERROR "Only the installed consumer has a fonts variant.")
+endif()
+if(ARCHIVE OR PACKAGE_OUTPUT)
+    if(NOT CONSUMER STREQUAL "installed")
+        message(FATAL_ERROR "ARCHIVE and PACKAGE_OUTPUT apply to the installed consumer only.")
+    endif()
+    if(ARCHIVE AND (WITH_VULKAN OR WITH_FONTS OR PACKAGE_OUTPUT))
+        message(FATAL_ERROR "ARCHIVE checks a core and tools archive as it is, without other inputs.")
+    endif()
 endif()
 if(NOT CONFIG)
     message(FATAL_ERROR "Supply CONFIG, for example Debug or Release.")
@@ -162,7 +174,17 @@ if(CONSUMER STREQUAL "installed")
     file(STRINGS "${kumihimo_source}/VERSION" kumihimo_version LIMIT_COUNT 1)
     set(installed_build "${consumer_binary}/kumihimo-build")
     set(installed_staging "${consumer_binary}/staging")
-    # Where the staged prefix is moved before anything consumes it.
+    set(installed_package "${consumer_binary}/package")
+    if(PACKAGE_OUTPUT)
+        get_filename_component(installed_package "${PACKAGE_OUTPUT}" ABSOLUTE)
+    endif()
+    if(ARCHIVE)
+        get_filename_component(installed_archive "${ARCHIVE}" ABSOLUTE)
+        if(NOT EXISTS "${installed_archive}" OR NOT installed_archive MATCHES "[.]zip$")
+            message(FATAL_ERROR "ARCHIVE must name an existing .zip archive: ${installed_archive}")
+        endif()
+    endif()
+    # Where the extracted prefix is moved before anything consumes it.
     set(installed_prefix "${consumer_binary}/moved/kumihimo-sdk")
     set(package_args "-DCMAKE_PREFIX_PATH:PATH=${installed_prefix}"
         -DCMAKE_FIND_USE_PACKAGE_REGISTRY:BOOL=OFF -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY:BOOL=OFF
@@ -359,22 +381,33 @@ function(check_no_paths directory)
     endif()
 endfunction()
 if(CONSUMER STREQUAL "installed")
-    # A fresh core-only Kumihimo build and a fresh prefix every run.
+    # A fresh Kumihimo build, archive and prefix every run.
     # The host's cache too: a kept kumihimo_DIR would bypass the prefix under test.
     file(REMOVE_RECURSE "${installed_build}" "${installed_build}-other" "${installed_staging}"
-        "${consumer_binary}/moved" "${consumer_binary}/diagnostics" "${consumer_binary}/first-app"
-        "${consumer_binary}/CMakeCache.txt" "${consumer_binary}/CMakeFiles")
+        "${consumer_binary}/package" "${consumer_binary}/moved" "${consumer_binary}/diagnostics"
+        "${consumer_binary}/first-app" "${consumer_binary}/CMakeCache.txt" "${consumer_binary}/CMakeFiles")
+endif()
+if(CONSUMER STREQUAL "installed" AND NOT ARCHIVE)
     # Debug and Release share the prefix; the run consumes CONFIG.
     set(other_config Debug)
     if(CONFIG STREQUAL "Debug")
         set(other_config Release)
     endif()
+    # Debug information inside the installed libraries (/Z7): a compiler PDB
+    # left in the deleted build would make Debug consumers warn LNK4099.
     set(kumihimo_args -S "${kumihimo_source}" -DBUILD_SHARED_LIBS:BOOL=OFF -DBUILD_TESTING:BOOL=OFF
         -DKUMIHIMO_BUILD_TESTING:BOOL=OFF -DKUMIHIMO_BUILD_EXAMPLES:BOOL=OFF -DKUMIHIMO_BUILD_TOOLS:BOOL=ON
-        -DKUMIHIMO_INSTALL:BOOL=ON ${kumihimo_component_args} ${vulkan_args})
+        -DKUMIHIMO_INSTALL:BOOL=ON -DCMAKE_POLICY_DEFAULT_CMP0141:STRING=NEW
+        "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT:STRING=$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>"
+        ${kumihimo_component_args} ${vulkan_args})
     consumer_step(kumihimo-configure "${CMAKE_COMMAND}" -B "${installed_build}" ${toolchain_args} ${kumihimo_args})
     file(STRINGS "${installed_build}/CMakeCache.txt" generator_entry REGEX "^CMAKE_GENERATOR:INTERNAL=")
     file(STRINGS "${installed_build}/CMakeCache.txt" types_entry REGEX "^CMAKE_CONFIGURATION_TYPES:")
+    file(STRINGS "${installed_build}/CMakeCache.txt" name_entry REGEX "^KUMIHIMO_PACKAGE_NAME:")
+    string(REGEX REPLACE "^[^=]*=" "" package_name "${name_entry}")
+    if(NOT package_name)
+        message(FATAL_ERROR "The Kumihimo configure recorded no KUMIHIMO_PACKAGE_NAME.")
+    endif()
     set(native_args "")
     if(generator_entry MATCHES "=Visual Studio")
         set(native_args -- /nodeReuse:false)
@@ -391,14 +424,37 @@ if(CONSUMER STREQUAL "installed")
         --parallel "${PARALLEL}" ${native_args})
     consumer_step(kumihimo-build-other "${CMAKE_COMMAND}" --build "${other_build}" --config "${other_config}"
         --parallel "${PARALLEL}" ${native_args})
-    consumer_step(install "${CMAKE_COMMAND}" --install "${installed_build}" --config "${CONFIG}"
-        --prefix "${installed_staging}")
+    # The executables keep one name, so the configuration installed last
+    # supplies them: Release, which needs no debug runtime.
+    if(CONFIG STREQUAL "Debug")
+        consumer_step(install "${CMAKE_COMMAND}" --install "${installed_build}" --config "${CONFIG}"
+            --prefix "${installed_staging}/${package_name}")
+    endif()
     consumer_step(install-other "${CMAKE_COMMAND}" --install "${other_build}" --config "${other_config}"
-        --prefix "${installed_staging}")
-    # Relocate, and leave no Kumihimo build to fall back on.
-    file(MAKE_DIRECTORY "${consumer_binary}/moved")
-    file(RENAME "${installed_staging}" "${installed_prefix}")
-    file(REMOVE_RECURSE "${installed_build}" "${installed_build}-other")
+        --prefix "${installed_staging}/${package_name}")
+    if(NOT CONFIG STREQUAL "Debug")
+        consumer_step(install "${CMAKE_COMMAND}" --install "${installed_build}" --config "${CONFIG}"
+            --prefix "${installed_staging}/${package_name}")
+    endif()
+    consumer_step(pack "${CMAKE_COMMAND}" "-DPREFIX=${installed_staging}/${package_name}"
+        "-DOUTPUT=${installed_package}" -P "${kumihimo_source}/cmake/pack-sdk.cmake")
+    set(installed_archive "${installed_package}/${package_name}.zip")
+    # Leave no Kumihimo build or staged prefix to fall back on.
+    file(REMOVE_RECURSE "${installed_build}" "${installed_build}-other" "${installed_staging}")
+endif()
+if(CONSUMER STREQUAL "installed")
+    # Extract the archive and move its one top-level directory: the prefix
+    # a host unpacks wherever it likes.
+    string(REGEX REPLACE "[.]zip$" "" package_name "${installed_archive}")
+    get_filename_component(package_name "${package_name}" NAME)
+    set(extracted "${consumer_binary}/moved/extracted")
+    file(ARCHIVE_EXTRACT INPUT "${installed_archive}" DESTINATION "${extracted}")
+    file(GLOB top_level RELATIVE "${extracted}" "${extracted}/*")
+    if(NOT top_level STREQUAL package_name)
+        message(FATAL_ERROR "${installed_archive} holds '${top_level}', not the single directory ${package_name}/.")
+    endif()
+    file(RENAME "${extracted}/${package_name}" "${installed_prefix}")
+    file(REMOVE_RECURSE "${extracted}")
     # Needs no compiler, so only the generator is passed.
     consumer_step(diagnostics "${CMAKE_COMMAND}" -S "${kumihimo_source}/tests/cmake/installed-diagnostics"
         -B "${consumer_binary}/diagnostics" ${generator_args} ${package_args})
@@ -414,6 +470,7 @@ set(build_args --build "${consumer_binary}" --config "${CONFIG}" --parallel "${P
 if(consumer_generator MATCHES "^Visual Studio")
     # Reusable MSBuild workers must not outlive the nested build invocation.
     list(APPEND build_args -- /nodeReuse:false)
+    set(native_args -- /nodeReuse:false)
 elseif(NOT consumer_generator STREQUAL "Xcode")
     # Only these generators honour the launcher; statistics come from sccache.
     file(STRINGS "${consumer_binary}/CMakeCache.txt" launcher_entry REGEX "^CMAKE_CXX_COMPILER_LAUNCHER:[A-Z]+=")
@@ -438,6 +495,14 @@ if(consumer_sccache)
     endif()
 endif()
 consumer_step(build "${CMAKE_COMMAND}" ${build_args})
+if(CONSUMER STREQUAL "installed")
+    # Every library in the prefix carries its own debug information.
+    file(STRINGS "${consumer_binary}/build.log" missing_pdb REGEX "LNK4099")
+    if(missing_pdb)
+        list(GET missing_pdb 0 first)
+        message(FATAL_ERROR "Linking the installed libraries looked for a missing PDB: ${first}")
+    endif()
+endif()
 consumer_step(test "${consumer_ctest}" --test-dir "${consumer_binary}" -C "${CONFIG}" --output-on-failure --no-tests=error)
 if(CONSUMER STREQUAL "installed")
     # The getting-started application, copied as documented, on the moved prefix.

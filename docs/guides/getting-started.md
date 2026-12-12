@@ -54,7 +54,7 @@ The project also accepts `-DKUMIHIMO_IMPORT_MODE=FetchContent` in a separate bui
 
 ## Use an installed Kumihimo
 
-The same project finds an installed Kumihimo when `KUMIHIMO_SOURCE_DIR` is left unset. Install the core once, in each configuration you build, into one prefix outside your project:
+The same project finds an installed Kumihimo when `KUMIHIMO_SOURCE_DIR` is left unset. A GitHub Release attaches the core and tools for Windows x64 MSVC, Debug and Release, as `kumihimo-<version>-windows-x64-msvc.zip`: extract it anywhere and use its one top-level directory as the prefix. To build the prefix yourself instead, install the core once, in each configuration you build, into one prefix outside your project:
 
 ```powershell
 cmake -S C:/dev/kumihimo -B build-kumihimo -G "Visual Studio 18 2026" -A x64 `

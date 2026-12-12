@@ -3,9 +3,11 @@ name: Release
 # A vX.Y.Z tag push verifies the tag against VERSION and CHANGELOG.md, runs the
 # Integration workflow with full Debug coverage (every suite and source
 # consumer in Debug and Release, including the extended checks Integration
-# Debug leaves out), and publishes a source-only GitHub Release from the
-# changelog section. Manual runs perform the same checks against v<VERSION>
-# without publishing. PR metadata and core checks live in ci.yml. GPU fixtures
+# Debug leaves out), builds the binary SDK archive and checks it in Release and
+# Debug, and publishes a GitHub Release from the changelog section with the
+# archive and its checksum attached. Manual runs perform the same checks
+# against v<VERSION> and keep the archive as a workflow artifact without
+# publishing. PR metadata and core checks live in ci.yml. GPU fixtures
 # and the Win32 native smokes need a device and desktop session; their evidence
 # is recorded locally in docs/reference/support-matrix.md.
 on:
@@ -43,9 +45,52 @@ jobs:
     with:
       debug_coverage: full
 
+  sdk:
+    name: Binary SDK / windows-x64-msvc
+    needs: metadata
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The installed consumer builds core and tools in Release and Debug,
+      # packs both into one archive and checks the extracted archive.
+      - name: Build, pack and check the archive in Release
+        run: >-
+          cmake -DCONSUMER=installed -DCONFIG=Release -DPLATFORM=x64 -DPARALLEL=4
+          -DCONSUMER_ROOT=build/sdk "-DPACKAGE_OUTPUT=${{ runner.temp }}/sdk" -P tests/cmake/run-consumer.cmake
+
+      - name: Check the same archive in Debug
+        run: |
+          $archive = @(Get-ChildItem "$env:RUNNER_TEMP/sdk/*.zip")
+          if ($archive.Count -ne 1) { throw "Expected one SDK archive, found $($archive.Count)" }
+          cmake -DCONSUMER=installed -DCONFIG=Debug -DPLATFORM=x64 -DPARALLEL=4 `
+            -DCONSUMER_ROOT=build/sdk-archive "-DARCHIVE=$($archive[0].FullName.Replace('\', '/'))" `
+            -P tests/cmake/run-consumer.cmake
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Keep the archive
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: kumihimo-sdk
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/sdk/*.zip
+            ${{ runner.temp }}/sdk/*.zip.sha256
+
+      - name: Upload SDK logs
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: kumihimo-sdk-logs
+          if-no-files-found: warn
+          path: |
+            build/sdk*/**/phases.json
+            build/sdk*/**/*.log
+
   publish:
     name: Publish GitHub Release
-    needs: [metadata, validate]
+    needs: [metadata, validate, sdk]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
@@ -63,7 +108,13 @@ jobs:
           "-DKUMIHIMO_REPOSITORY_URL=${{ github.server_url }}/${{ github.repository }}"
           -P cmake/release.cmake
 
-      - name: Create source-only release
+      - name: Download the checked archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kumihimo-sdk
+          path: ${{ runner.temp }}/sdk
+
+      - name: Create release with the SDK archive
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -71,5 +122,7 @@ jobs:
           # 0.x releases carry no compatibility guarantee and are marked as pre-releases.
           prerelease=()
           case "$RELEASE_TAG" in v0.*) prerelease=(--prerelease) ;; esac
+          (cd "$RUNNER_TEMP/sdk" && sha256sum --check ./*.zip.sha256)
           gh release create "$RELEASE_TAG" --verify-tag "${prerelease[@]}" \
-            --title "Kumihimo $RELEASE_TAG" --notes-file "$RUNNER_TEMP/notes.md"
+            --title "Kumihimo $RELEASE_TAG" --notes-file "$RUNNER_TEMP/notes.md" \
+            "$RUNNER_TEMP"/sdk/*.zip "$RUNNER_TEMP"/sdk/*.zip.sha256
