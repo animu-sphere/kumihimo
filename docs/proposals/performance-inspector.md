@@ -1,6 +1,6 @@
 # Performance Inspector
 
-> Proposed design, partly implemented. The [frame profiler](../architecture/inspection.md#implemented-frame-profiling), its [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) frames, renderer submission records and the [LinePlot](../guides/line-plot.md) are the implemented part; active scope is in [current work](../roadmap/current.md).
+> Proposed design, partly implemented. The [frame profiler](../architecture/inspection.md#implemented-frame-profiling), its [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) frames, renderer submission records, the [LinePlot](../guides/line-plot.md) and the live [PerformancePanel](../guides/performance-panel.md) of CPU update history are the implemented part; active scope is in [current work](../roadmap/current.md).
 
 ## Goal
 
@@ -22,16 +22,15 @@ One generation can be drawn by several submissions, and one host frame can hold 
 
 ## Remaining slices
 
-Each slice is an independent pull request. Slices 1 to 3 make the first usable version; the rest follow measured demand.
+Each slice is an independent pull request. Slices 1 and 2 complete the first usable version; the rest follow measured demand.
 
 | Slice | Content | Done when |
 | --- | --- | --- |
-| 1 | A live Performance Inspector panel built on the LinePlot | Fixed-sample and live CPU history with a budget line, gaps for missing samples, pause and semantic selection |
-| 2 | Asynchronous Vulkan timestamps | Feature detection, non-blocking reads, several frames in flight, retirement after host-confirmed completion and failure paths are tested |
-| 3 | Combined CPU/GPU view and stacked CPU-stage bars | Late GPU results update the right frame; no CPU stage is counted twice |
-| 4 | Benchmark scenarios and regression tooling | Repeatable workloads with recorded conditions, work-counter comparison and profiling off/on overhead |
-| 5 | Timeline, trace export and histogram | Only what a concrete consumer needs |
-| 6 | Invalidation explanation | Follows stage-based invalidation, showing causes and reduced work |
+| 1 | Asynchronous Vulkan timestamps | Feature detection, non-blocking reads, several frames in flight, retirement after host-confirmed completion and failure paths are tested |
+| 2 | Combined CPU/GPU view and stacked CPU-stage bars in the PerformancePanel, hosted in the [Vulkan menu](../../examples/vulkan-menu/main.cpp) | Late GPU results update the right frame; no CPU stage is counted twice |
+| 3 | Benchmark scenarios and regression tooling | Repeatable workloads with recorded conditions, work-counter comparison and profiling off/on overhead |
+| 4 | Timeline, trace export and histogram | Only what a concrete consumer needs |
+| 5 | Invalidation explanation | Follows stage-based invalidation, showing causes and reduced work |
 
 ## CPU measurement
 
@@ -52,9 +51,9 @@ Timestamp queries measure a coarse GPU execution interval of the UI commands, wh
 
 ## Aggregation and display
 
-Summaries use available samples only, with nearest-rank percentiles and their sample count and window. A frame rate counts declared host frame intervals over their total time and adds no virtual zero-length frames while idle. Pending GPU values are filled in later, and missing samples are gaps in a plot. Pausing the display and stopping capture are separate controls. The Inspector's own runtime and renderer cost is a separate stream where it can be; where it cannot, the figures are labelled inclusive and nothing is subtracted by estimate. The display refreshes at about 10 Hz independently of measurement and does not rebuild its whole tree every frame.
+A frame rate counts declared host frame intervals over their total time and adds no virtual zero-length frames while idle. Pending GPU values are filled in later and show as pending until they arrive. The Inspector's own runtime and renderer cost becomes a separate stream where it can be; until then the [PerformancePanel](../guides/performance-panel.md) labels shared figures inclusive and subtracts nothing by estimate.
 
-The panel shows the frame interval, CPU update and GPU interval with a budget line, CPU stage bars per frame, GPU and resource plots, a frame table and the selected frame's stages and counters. Plots draw with the existing paths, rectangles, clips, text, styles and input, without a chart renderer or second widget runtime of their own. A series is a bounded owned model, not a node per sample; long series downsample by per-pixel minimum and maximum so spikes survive. Axis, grid and label computation is independent of the backend and handles empty series, equal values, non-finite input, narrow viewports and scale. Hover and keyboard selection return a frame, and the semantic tree carries the chart's name, unit, summary and selection, with the frame table as an alternative view. Series are not told apart by color alone, and the 16.67 ms budget is a configurable reference, not a guarantee.
+Beside the PerformancePanel's CPU update plot, frame table and selected-frame stages and counters, the panel adds the frame interval and GPU interval against the budget, CPU stage bars per frame and GPU and resource plots. New plots draw with the existing paths, rectangles, clips, text, styles and input, without a chart renderer or second widget runtime of their own, and keep each series a bounded owned model rather than a node per sample. Hover and keyboard selection in a plot return a frame, and series are not told apart by color alone.
 
 ## Benchmarks and export
 

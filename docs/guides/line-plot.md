@@ -1,6 +1,6 @@
 # LinePlot
 
-`authoring::LinePlot` draws bounded host-owned samples as lines: frame durations, a counter over time, any value per sample position. It is the first plot of the [Performance Inspector](../proposals/performance-inspector.md), which records with the [frame profiler](../architecture/inspection.md#implemented-frame-profiling). Missing samples are gaps, never zero.
+`authoring::LinePlot` draws bounded host-owned samples as lines: frame durations, a counter over time, any value per sample position. It is the first plot of the [Performance Inspector](../proposals/performance-inspector.md), which records with the [frame profiler](../architecture/inspection.md#implemented-frame-profiling); the [PerformancePanel](performance-panel.md) plots a profiler's CPU update history with it. Missing samples are gaps, never zero.
 
 ## Compose a plot
 
@@ -44,7 +44,7 @@ The plot requires a stable nonempty ID (`line_plot_id`) and a nonempty label (`l
 - `<id>-legend`: a wrapping Row (gap 12) of `<id>-series-<key>` and `<id>-reference-<n>` Rows. Each holds a 12-by-3 `-mark` in the line's color and a `-label` Text: the series label, or the reference label with its value. Series are told apart by their names, not by color alone.
 - `<id>-summary`: a Text reporting, per series, its sample count, latest value (or `missing`), highest available value and missing count, then the selected key's values, for example `CPU update: 5 samples, latest 4 ms, highest 9.2 ms, 1 missing. Selected 104: CPU update 9.2 ms`.
 
-Values present with at most two decimals and no trailing zeros.
+Values present with at most two decimals and no trailing zeros, as `format_plot_value(value)` returns them.
 
 ## Geometry
 

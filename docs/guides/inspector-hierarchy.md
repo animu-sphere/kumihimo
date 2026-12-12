@@ -224,19 +224,29 @@ The Hierarchy and the Inspector are panels of a [DockSpace](docking.md) (`dock`)
 - A panel can also leave its own group when that group holds both panels: drag its tab to an edge of the group.
 - In a group with both panels, click a tab, or focus it and press Left/Right/Home/End, to show that panel. Only the shown panel's controls exist, so the hidden one's Tab stops are gone until it is shown again.
 - Drag a handle between stacked groups up or down, or focus it and press Up/Down, to resize them. The native window shows the vertical resize cursor over it.
-- Reset panel layout (`dock.reset`, View) in the palette restores the default arrangement. It is disabled with "The panels are in their default layout." when there is nothing to reset.
+- Reset panel layout (`dock.reset`, View) in the palette restores the default arrangement, which closes the [Performance panel](#performance-panel). It is disabled with "The panels are in their default layout." when there is nothing to reset.
 
 Every move goes through one node-free typed command, `dock.move` (Move panel):
 
 | Argument | Type | Meaning |
 | --- | --- | --- |
-| `panel` | enumeration `hierarchy` / `inspector` | The moved panel |
+| `panel` | enumeration `hierarchy` / `inspector` / `performance` | The moved panel |
 | `target` | string | The key of the group it lands on, such as `left`, `right` or a generated `stack-<n>` |
 | `placement` | enumeration `center` / `left` / `right` / `top` / `bottom` | Join the group's tabs, or split the group and take that side |
 
 The runtime routes the tab drags through the DockSpace's `DockRearrange` and stages each on a `tab_drag` state, which the composition reads for the blue rectangle and the title chip, after the Inspector's popup and other drag dispatchers and before the Hierarchy row drags; a drop clears it and requests `dock.move`. The host computes a new split's size as half of the target group's accepted extent, so a drop and an agent's request with the same arguments give the same layout. A missing group, a `center` move into the panel's own group and an edge of a group holding only the moved panel reject with `dock_move`. Each tab requests `dock.show.<panel>` (Show Hierarchy panel, Show Inspector panel), and every split handle requests `dock.resize`, which carries the size from that split's dispatcher.
 
 The window-free smoke checks the default layout, names and the typed descriptor, a tab click without a move, the center and bottom previews and the indicator's geometry and pointer transparency, the title chip's position, text, pointer transparency and missing semantic entry, its flip above the pointer near the window's bottom edge and its removal on drop and Escape, one `dock.move` per drop with edits, selection and history kept, the stacked groups' shared width and resolved size, keyboard and pointer resizing with the vertical cursor, Escape and an outside release, rejected agent moves, joining tabs and switching them by click and arrow keys, splitting a panel out of its own group, Reset panel layout, and Undo leaving the layout alone. The [`dock-drag`, `docked` and `tabbed` snapshots](#snapshot-bundles) show a preview and both kinds of result. The injected native smoke drags the Inspector tab below the Hierarchy under OS capture, checks the vertical cursor and resets the layout.
+
+## Performance panel
+
+Show Performance panel (`dock.show.performance`, View > Panels and the palette) opens a [PerformancePanel](performance-panel.md) as a tab beside the Inspector, or shows its tab when it is already open. It observes the Inspector's own runtime through its `FrameProfiler`, so its figures include the panel's own updates and say so. The native window starts capture at launch and shows a new snapshot of the newest 120 frames every 100 ms while the panel is shown and live, through its poll timer; a hidden or paused panel takes no snapshot. Window-free runs keep capture off until a scenario starts it.
+
+- Capture (`performance.capture`, Toggle profiling capture) starts or stops recording. Pause display (`performance.pause`) holds the shown frames while recording continues; resuming shows the newest frames at once. Clear (`performance.clear`, Clear frame history) drops the history and the selection.
+- Older, Newer and Latest (`performance.older`, `performance.newer`, `performance.latest`) select a frame, which the plot marks and the detail tables show with its stages and work counters.
+- The panel's state stays out of the items' state: its commands make no [history](#undo-and-redo) entries, and Reset panel layout closes it.
+
+The window-free `performance` smoke records with a clock that advances 0.25 ms at every reading, so every duration is repeatable. It checks that the panel starts closed and opens beside the Inspector, that a refresh shows the recorded frames labelled inclusive and a second one within 100 ms changes nothing, that a paused display holds its frames while an item edit is recorded and resuming shows them, Latest and Older selection with the plot's summary and the stage table, stopped capture recording nothing, Clear, no history entries and Reset panel layout closing the panel. The [`performance` snapshot](#snapshot-bundles) shows the panel with a selected frame.
 
 ## Undo and Redo
 
@@ -652,6 +662,7 @@ An unknown name prints the scenario list. The scenarios are:
 | `check-done` | Cube hidden from the palette, then a finished check listing `Cube casts shadows while hidden` |
 | `notices` | Cube turned off and reset from the palette, then `2,5` applied in Scale: the `Reset Cube's properties.` notice with Undo above the Scale error notice |
 | `narrow` | The 492×384 minimum window: header tools without the heading and the narrow Inspector pane |
+| `performance` | In a 960×864 window, capture started with a clock that advances 0.25 ms at every reading, Sphere and Cube clicked, the Performance panel opened from the palette and refreshed, then Latest and Older: the frame before the newest selected and detailed |
 
 Start with `g<n>/tree.txt` for roles, IDs, names, geometry and state, then open `g<n>/frame.png` for the pixels; `manifest.json` says which generation `<n>` is.
 

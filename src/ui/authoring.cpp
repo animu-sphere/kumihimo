@@ -3640,6 +3640,8 @@ Result<LinePlotGeometry> line_plot_geometry(std::span<const PlotSeries> series, 
     return {std::move(geometry), {}};
 }
 
+std::string format_plot_value(double value) { return plot_number(value); }
+
 Element LinePlot(std::string label, std::vector<PlotSeries> series, LinePlotProps props) {
     const auto again = detail::again(props, [=](LinePlotProps p) { return LinePlot(label, series, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();

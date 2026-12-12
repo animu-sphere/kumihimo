@@ -303,6 +303,8 @@ struct LinePlotGeometry {
 // bounded by the area's width. An isolated sample is a zero-length subpath, drawn as a dot by a round cap.
 // Reports the diagnostics LinePlot reports for its series and props.
 Result<LinePlotGeometry> line_plot_geometry(std::span<const PlotSeries>, const LinePlotProps&);
+// A value as plots present it: at most two decimals and no trailing zeros, such as 16.67 or 4.
+std::string format_plot_value(double);
 // A Spinner's ring holds spinner_dots dots; its head moves one dot clockwise every spinner_step_seconds,
 // so one turn takes 0.8 seconds.
 inline constexpr std::uint32_t spinner_dots = 8;
