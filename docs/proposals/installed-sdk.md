@@ -36,6 +36,7 @@ A component that requires core links it through its own interface, as the source
 | `kumihimo::core` | Runtime, UI model, layout, style, input, commands, CPU renderer, inspection | Always loaded |
 | `kumihimo::vulkan` | Vulkan backend | `vulkan` |
 | `kumihimo::fonts` | HarfBuzz/FreeType text services | `fonts` |
+| `kumihimo::fonts_builtin` | stb_truetype text services | `fonts_builtin` |
 | `kumihimo::snapshot` | Snapshot bundle tooling library | `tools` |
 | `kumihimo::snapshot_cli`, `kumihimo::view_cli` | The `kumihimo_snapshot` and `kumihimo_view` executables as imported targets | `tools` |
 
@@ -52,6 +53,7 @@ What an installed package has to account for, read from the build files and publ
 | `kumihimo_core` (`kumihimo::core`) | Library, always built; type follows `BUILD_SHARED_LIBS` | `include/` | None; `cxx_std_20`; `/utf-8` public under MSVC | Installed as the `core` package component |
 | `kumihimo_vulkan` (`kumihimo::vulkan`) | Library, `KUMIHIMO_BUILD_VULKAN`; needs CMake 3.23 | `backends/vulkan/include/` (includes `vulkan/vulkan.h`) | core and `Vulkan::Vulkan`, public | Installed as the `vulkan` component with its primitive SPIR-V |
 | `kumihimo_fonts` (`kumihimo::fonts`) | Library, `KUMIHIMO_BUILD_FONTS` | `modules/fonts/include/` | core public; `harfbuzz::harfbuzz`, `Freetype::Freetype` private | Installed as the `fonts` component |
+| `kumihimo_fonts_builtin` (`kumihimo::fonts_builtin`) | Library, `KUMIHIMO_BUILD_FONTS_BUILTIN` (default ON) | `modules/fonts_builtin/include/` | core public; stb_truetype compiled in | Installed as the `fonts_builtin` component |
 | `kumihimo_snapshot` (`kumihimo::snapshot`) | Library, `KUMIHIMO_BUILD_TOOLS` | `tools/snapshot/include/` | core | Installed as the `tools` component |
 | `kumihimo_snapshot_cli`, `kumihimo_view` | Executables, `KUMIHIMO_BUILD_TOOLS` | — | core, snapshot | Installed in `tools` as imported executables |
 | `kumihimo_shader_parameter_manifest` | Build tool, Vulkan only; built by default with `KUMIHIMO_INSTALL` | — | core | Installed in `vulkan` as the imported `kumihimo::shader_parameter_manifest`, run by the host shader functions |

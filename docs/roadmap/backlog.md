@@ -225,7 +225,6 @@ Slices of the [fonts proposal](../proposals/fonts.md#slices), which owns their d
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| F2 Builtin backend | Vendored stb_truetype and a basic shaper behind the existing `TextShaper` and `GlyphRasterizer` | Basic UI draws without FreeType or HarfBuzz; existing `fonts` behavior does not regress |
 | F3 Default fonts and roles | Embedded Inter and JetBrains Mono, an optional Noto Sans JP pack, font roles as theme tokens shared by C++ and `.kumihimo`, license manifest | The proposal's [acceptance](../proposals/fonts.md#acceptance) criteria and ownership tests pass |
 | F5 FreeType and HarfBuzz hardening | Complex shaping fixtures and metrics on the existing [font shaper](../architecture/text.md#implemented-font-shaper) | Combining marks, Arabic and mixed-direction fixtures verify within declared support |
 | F6 Snapshot and Inspector | Backend identity in snapshot manifests; resolved face, fallback, missing glyphs, cache and atlas measurements in the Inspector | Backend metadata, pinned fonts and measurements are observable from a bundle and the live panel |

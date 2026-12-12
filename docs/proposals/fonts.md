@@ -1,6 +1,6 @@
 # Fonts and default typography
 
-> Proposed design, not yet implemented. Type, target and option names below are candidates, not current APIs; each slice checks them against the existing ones when it starts. The [backlog](../roadmap/backlog.md#unscheduled--fonts-and-default-typography) orders the work; [text](../architecture/text.md) owns the implemented contracts this page builds on.
+> Proposed design; the [installed fonts archive](../guides/development.md#bundled-font-dependencies) and the [builtin font shaper](../architecture/text.md#implemented-builtin-font-shaper) are implemented. Other type, target and option names below are candidates, not current APIs; each slice checks them against the existing ones when it starts. The [backlog](../roadmap/backlog.md#unscheduled--fonts-and-default-typography) orders the work; [text](../architecture/text.md) owns the implemented contracts this page builds on.
 
 ## Goal
 
@@ -25,12 +25,12 @@ Most of the stack this direction describes already exists. Each slice reuses it 
 | Shaper interface | [`TextShaper`](../architecture/text.md#implemented-boundary) in core | — |
 | Headless shaping | [`PlaceholderTextShaper`](../architecture/text.md#implemented-boundary), no font data | A real-font headless profile is the [font profile](../architecture/text.md#implemented-in-process-font-profile) |
 | Advanced shaping and rasterization | [`FontShaper`](../architecture/text.md#implemented-font-shaper): HarfBuzz 10.2.0 and FreeType 2.13.3 together in optional `kumihimo::fonts` | Complex-script fixtures and distribution |
-| Basic shaping and rasterization without external libraries | None | The [builtin backend](#builtin-backend) |
+| Basic shaping and rasterization without external libraries | [`BuiltinFontShaper`](../architecture/text.md#implemented-builtin-font-shaper) in `kumihimo::fonts_builtin`, over vendored stb_truetype | Families and aliases, through the shared registry |
 | Registry and resolver | Faces, fallback stacks, [families and logical aliases](../architecture/text.md#implemented-family-and-logical-alias-selection) inside `FontShaper`; sealed [profiles](../architecture/text.md#implemented-in-process-font-profile) | A registry shared by every backend, and [font roles](#font-roles-and-themes) that carry a size |
 | Glyph cache | [`GlyphCache`](../architecture/text.md#implemented-grayscale-raster-and-cache-contract) in core | Variation, hinting and render-mode keys when those policies become configurable |
 | Atlas | [Frame-local glyph atlas](../architecture/rendering.md#implemented-frame-local-glyph-atlas) | Persistent pages, the [performance candidate](../roadmap/backlog.md#render-preparation-and-gpu-resources) |
-| Determinism | [Font profile JSON v1](../architecture/text.md#implemented-font-profile-json-v1), identified by digest in [Replay](../architecture/replay.md#implemented-replay-json-v1) | Backend identity once a second backend exists |
-| Installed package | The `fonts` [package component](installed-sdk.md#package-components), and a release archive that [bundles HarfBuzz and FreeType](../guides/development.md#bundled-font-dependencies) with it | A builtin archive, the remaining [binary SDK](#binary-sdk) items |
+| Determinism | [Font profile JSON v1](../architecture/text.md#implemented-font-profile-json-v1), identified by digest in [Replay](../architecture/replay.md#implemented-replay-json-v1) | Backend identity, now that two backends exist |
+| Installed package | The `fonts` and `fonts_builtin` [package components](installed-sdk.md#package-components); the core archive carries `fonts_builtin`, and a second archive [bundles HarfBuzz and FreeType](../guides/development.md#bundled-font-dependencies) with `fonts` | The remaining [binary SDK](#binary-sdk) items |
 | Bundled fonts | None; Noto Sans and Noto Sans JP are [test fixtures](../reference/dependencies.md#adopted-text-choices) | The [default fonts](#default-fonts) |
 
 ## Components
@@ -85,9 +85,7 @@ Standard and Advanced are product choices, not necessarily separate libraries. T
 
 ### Builtin backend
 
-Minimal needs no external font library. stb_truetype is vendored at a pinned version with its license and an update procedure; this would be the repository's first vendored library and needs a [dependency decision](../reference/dependencies.md#proposed-font-choices). It implements the existing `TextShaper` and `GlyphRasterizer` contracts, so layout, paint and the glyph cache do not change.
-
-The basic shaper maps characters to glyphs and applies advances; it does not promise complete support for complex scripts. Displaying basic Japanese and bundling a Japanese font are separate questions. stb_truetype is not a sandbox: untrusted fonts need input size limits and error handling on every backend.
+Minimal is the [builtin font shaper](../architecture/text.md#implemented-builtin-font-shaper): vendored stb_truetype behind the existing `TextShaper` and `GlyphRasterizer` contracts, so layout, paint and the glyph cache do not change. Its basic shaper maps scalars to glyphs, applies advances and pair kerning, keeps combining marks in their base's cluster and wraps under the menu profile; it promises no complex-script support. Displaying basic Japanese and bundling a Japanese font are separate questions. stb_truetype is not a sandbox, so the builtin backend serves fonts the application trusts; untrusted fonts need input size limits and error handling on every backend.
 
 ## Default fonts
 
@@ -157,13 +155,12 @@ All three families are candidates under SIL OFL 1.1. Before adoption, check each
 | Target | Dependencies |
 | --- | --- |
 | `kumihimo::core` | No font library |
-| `kumihimo::fonts_builtin` | Vendored stb_truetype |
+| `kumihimo::fonts_builtin` | Vendored stb_truetype, compiled in |
 | `kumihimo::fonts` | HarfBuzz and FreeType, as today |
 
 The existing `fonts` component and target stay; further targets follow the naming and granularity of the existing [package components](installed-sdk.md#package-components). `kumihimo::fonts` splits into FreeType and HarfBuzz targets only for the Standard profile.
 
 ```cmake
-# Candidate usage, not a current API
 find_package(kumihimo CONFIG REQUIRED COMPONENTS fonts_builtin)
 target_link_libraries(my_app PRIVATE kumihimo::core kumihimo::fonts_builtin)
 ```
@@ -180,7 +177,6 @@ target_link_libraries(my_app PRIVATE kumihimo::core kumihimo::fonts_builtin)
 
 The Advanced archive [bundles](../guides/development.md#bundled-font-dependencies) static HarfBuzz and FreeType with the `fonts` component. Remaining:
 
-- The builtin backend joins the core archive once it exists, so Latin UI text needs no Advanced archive.
 - Architectures, compilers and a static MSVC runtime (`/MT`) beyond the one `/MD` Windows x64 MSVC archive.
 - A shared-library configuration, if offered, also manages DLL placement, runtime search paths and redistribution terms.
 - SDK size is measured and published, with font data, libraries and debug symbols measured separately.
@@ -256,7 +252,6 @@ Each slice is an independent pull request; the [backlog](../roadmap/backlog.md#u
 
 | Slice | Priority | Content | Done when |
 | --- | --- | --- | --- |
-| F2 | P0 | Builtin backend | Basic UI draws without FreeType or HarfBuzz; existing `fonts` behavior does not regress |
 | F3 | P1 | Font registry, roles, Inter and JetBrains Mono, Japanese pack | The [acceptance](#acceptance) criteria and ownership tests pass |
 | F4 | P1 | Dynamic atlas and caches | First-miss generation, reuse and GPU lifetime are verified |
 | F5 | P1 | FreeType and HarfBuzz hardening | Complex shaping fixtures and metrics are verified on the existing implementation |
@@ -266,7 +261,6 @@ Each slice is an independent pull request; the [backlog](../roadmap/backlog.md#u
 
 ## Open questions
 
-- How much the basic shaper does beyond character mapping and advances: `kern` pairs, the menu wrapping profile, combining marks.
 - Whether the embedded fonts compile into the library as data or install as asset files under the [runtime asset](installed-sdk.md#runtime-assets) rule.
 - Whether the 14 px role default replaces the current 16-unit [default text style](../architecture/styling.md), which would change existing layouts and fixtures.
 - Whether Inter and JetBrains Mono releases provide static TTF files at the selected weights.

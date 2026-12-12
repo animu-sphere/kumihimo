@@ -65,6 +65,10 @@ if(TARGET kumihimo_vulkan)
     install(TARGETS kumihimo_shader_parameter_manifest EXPORT kumihimoVulkanTargets
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 endif()
+if(TARGET kumihimo_fonts_builtin)
+    kumihimo_install_component(kumihimo_fonts_builtin fonts_builtin FontsBuiltin
+        "${PROJECT_SOURCE_DIR}/modules/fonts_builtin/include")
+endif()
 if(TARGET kumihimo_fonts)
     if(KUMIHIMO_BUNDLE_FONT_DEPENDENCIES)
         kumihimo_install_font_bundle(kumihimo_fonts_component_file)
@@ -117,7 +121,7 @@ set(KUMIHIMO_PACKAGE_NAME "${kumihimo_package_name}" CACHE INTERNAL "")
 # find_package(kumihimo CONFIG): core always, optional components on request.
 # A component this build did not install is reported as such, not as unknown.
 include(CMakePackageConfigHelpers)
-set(KUMIHIMO_PACKAGE_OPTIONAL_COMPONENTS vulkan fonts tools)
+set(KUMIHIMO_PACKAGE_OPTIONAL_COMPONENTS vulkan fonts fonts_builtin tools)
 configure_package_config_file("${CMAKE_CURRENT_LIST_DIR}/package/kumihimoConfig.cmake.in"
     "${PROJECT_BINARY_DIR}/kumihimoConfig.cmake" INSTALL_DESTINATION "${KUMIHIMO_INSTALL_CMAKEDIR}")
 # 0.x releases promise no compatibility between versions.
