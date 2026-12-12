@@ -1,6 +1,8 @@
 #include "view_syntax.hpp"
 #include "view_widgets.hpp"
 #include <kumihimo/ui/view_source.hpp>
+#include <kumihimo/text/text.hpp>
+#include <kumihimo/ui/runtime.hpp>
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -93,6 +95,10 @@ struct detail::ViewLoader {
     std::vector<const Component*> active; // Components being composed, to reject one that uses itself.
     std::vector<std::size_t> modules{0};  // The file whose elements are being composed, innermost last.
     std::size_t expanded = 0;             // Elements composed, bounded by max_document_nodes.
+    // check_view composes against values made from the view's interface: every `if` arm and every `for` body once,
+    // and what those values cannot know, such as a record's fields, a command family's members and host data's
+    // C++ type, is left unchecked rather than reported.
+    bool checking = false;
 
     const std::string& file() const { return tree.files[modules.back()]; }
     void report(const char* code, SourceSpan span, std::string message) {
@@ -162,6 +168,13 @@ struct detail::ViewLoader {
                            "', which its interface declares otherwise; declare it as `" + example + "`."
                      : "Declare '" + text + "' in the view's interface, such as `" + example + "`.");
         return false;
+    }
+    // Whether a command family of the view's interface names this command.
+    bool family_member(std::string_view name) const {
+        return std::any_of(tree.interface.begin(), tree.interface.end(), [&](const Requirement& requirement) {
+            return requirement.family && name.size() > requirement.name.size() + 1 &&
+                   name.starts_with(requirement.name) && name[requirement.name.size()] == '.';
+        });
     }
     // Checks every name the view's interface declares against what the host supplies, at its declaration, before
     // anything is composed. A command family's members are checked where the view requests them.
@@ -245,8 +258,9 @@ struct detail::ViewLoader {
             return std::nullopt;
         }
         if (const auto record = record_of(name)) {
-            report("view_name", span,
-                   "'" + std::string(*record) + "' has no field '" + name.substr(record->size() + 1) + "'.");
+            if (!checking)
+                report("view_name", span,
+                       "'" + std::string(*record) + "' has no field '" + name.substr(record->size() + 1) + "'.");
             return std::nullopt;
         }
         if (!reaches(name, span, Reach::read)) return std::nullopt;
@@ -420,6 +434,7 @@ struct detail::ViewLoader {
             if (resolved) *resolved = *name;
             return &found->second;
         }
+        if (checking && family_member(*name)) return nullptr;
         report("view_name", written.span, "No command the view reaches is named '" + *name + "'.");
         return nullptr;
     }
@@ -527,7 +542,16 @@ struct detail::ViewLoader {
     void children(const std::vector<Node>& nodes, std::vector<Element>& out) {
         for (const auto& node : nodes) {
             if (expanded > max_document_nodes) return;
-            if (node.shape == Node::Shape::branch) {
+            if (node.shape == Node::Shape::branch && checking) {
+                // Every arm, each condition checked for a bool where its value is known.
+                for (std::size_t i = 0; i < node.arms.size(); ++i) {
+                    if (node.conditions[i])
+                        if (const auto chosen = evaluate(*node.conditions[i]); chosen && !std::get_if<bool>(&*chosen))
+                            report("view_value", node.conditions[i]->span,
+                                   "Give `if` a bool condition, not " + type_of(*chosen) + ".");
+                    children(node.arms[i], out);
+                }
+            } else if (node.shape == Node::Shape::branch) {
                 for (std::size_t i = 0; i < node.arms.size(); ++i) {
                     if (node.conditions[i]) {
                         const auto chosen = evaluate(*node.conditions[i]);
@@ -612,7 +636,7 @@ struct detail::ViewLoader {
             return;
         }
         const auto [found, added] = invocation.fills.try_emplace(node.variable);
-        if (!added) {
+        if (!added && !checking) {
             report("view_property", node.span, "Fill slot `" + node.variable + "` once.");
             return;
         }
@@ -691,7 +715,8 @@ struct detail::ViewLoader {
             report("view_value", found->value.span, "Give `key` a string or a number, not a bool.");
             return;
         }
-        if (std::find(repetition->keys.begin(), repetition->keys.end(), *key) != repetition->keys.end()) {
+        // Every arm composes when checking, so arms that each key an element alike are not repeats.
+        if (!checking && std::find(repetition->keys.begin(), repetition->keys.end(), *key) != repetition->keys.end()) {
             const auto* text = std::get_if<std::string>(&*key);
             report("view_value", found->value.span,
                    "Give each element " + loop() + " repeats its own key" +
@@ -956,6 +981,10 @@ struct detail::ViewLoader {
         if (!found) return std::nullopt;
         const auto& written = argument.property->value;
         if ((*found)->type != std::type_index(typeid(T))) {
+            if (checking) {
+                arguments.valid = false;
+                return std::nullopt;
+            }
             report("view_name", written.span,
                    "'" + written.text + "' is not a " + std::string(argument.descriptor->accepts) + "; `" +
                        argument.property->name + "` reads one.");
@@ -1343,6 +1372,7 @@ Result<LoadedView> LoadedView::parse(std::string_view source, std::string file, 
 const std::string& LoadedView::name() const noexcept { return tree_->name; }
 const std::string& LoadedView::file() const noexcept { return tree_->files.front(); }
 const std::vector<std::string>& LoadedView::files() const noexcept { return tree_->files; }
+bool LoadedView::declares_interface() const noexcept { return !tree_->interface.empty(); }
 
 Result<Element> LoadedView::compose(const ViewScope& fallback) const {
     detail::ViewLoader loader{scope_, fallback, *tree_};
@@ -1358,6 +1388,114 @@ Result<Element> LoadedView::compose(const ViewScope& fallback) const {
     }
     if (!loader.errors.empty()) return {std::nullopt, std::move(loader.errors)};
     return {std::move(*element), {}};
+}
+
+namespace {
+// Whether a command ID, or a family's prefix, has the form the command registry accepts: dot-separated
+// `[a-z][a-z0-9_]*` segments, at least two in an ID, within 128 bytes.
+bool command_id(std::string_view id, bool prefix) {
+    if (id.empty() || id.size() > 128) return false;
+    std::size_t segments = 0;
+    for (std::size_t at = 0; at <= id.size();) {
+        const auto dot = std::min(id.find('.', at), id.size());
+        const auto segment = id.substr(at, dot - at);
+        if (segment.empty() || segment.front() < 'a' || segment.front() > 'z') return false;
+        for (const char c : segment)
+            if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return false;
+        ++segments;
+        at = dot + 1;
+    }
+    return prefix || segments >= 2;
+}
+} // namespace
+
+std::vector<Diagnostic> check_view(const LoadedView& view) {
+    const auto& tree = *view.tree_;
+    if (tree.interface.empty()) return {};
+    // Host data of a C++ type the checker cannot know, which the widget reading it leaves unchecked.
+    struct Unknown {
+        bool operator==(const Unknown&) const = default;
+    };
+    PlaceholderTextShaper text;
+    Runtime probe({.viewport = {640, 480}, .text = &text});
+    ViewScope scope;
+    std::vector<Diagnostic> errors;
+    using K = Requirement::Kind;
+    using T = Requirement::Type;
+    for (const auto& requirement : tree.interface) {
+        const auto& name = requirement.name;
+        if (requirement.kind == K::command) {
+            if (!command_id(name, requirement.family)) {
+                errors.push_back(view_error("view_interface", tree.files.front(), requirement.span,
+                                            "'" + name + (requirement.family ? ".*" : "") +
+                                                "' is not a command ID: use at least two dot-separated lower-case "
+                                                "identifier segments, within 128 bytes."));
+                continue;
+            }
+            if (requirement.family) continue;
+            if (auto handle = probe.command(Command(name, name))) scope.command(*handle.value);
+            continue;
+        }
+        try {
+            switch (requirement.type) {
+                case T::string:
+                    if (requirement.kind == K::binding)
+                        scope.state(name, probe.state(name, std::string()));
+                    else
+                        scope.value(name, Value<std::string>(std::string()));
+                    break;
+                case T::boolean:
+                    scope.state(name, probe.state(name, false));
+                    break;
+                case T::integer:
+                    scope.state(name, probe.state(name, 0));
+                    break;
+                case T::decimal:
+                case T::number:
+                    scope.state(name, probe.state(name, 0.0f));
+                    break;
+                case T::text_edit:
+                    if (auto edit = make_text_edit_state(1, "")) scope.state(name, probe.state(name, *edit.value));
+                    break;
+                case T::strings:
+                    scope.list(name, Value<std::vector<std::string>>(std::vector<std::string>{"item"}));
+                    break;
+                case T::records:
+                    scope.list(name, Value<std::vector<ViewRecord>>(std::vector<ViewRecord>{ViewRecord{}}));
+                    break;
+                case T::data:
+                case T::command:
+                    scope.data(name, Value<Unknown>(Unknown{}));
+                    break;
+            }
+        } catch (const ReactiveError& error) {
+            auto diagnostic = error.diagnostic();
+            diagnostic.byte_offset = requirement.span.begin;
+            diagnostic.source = DiagnosticSource{{tree.files.front(), requirement.span}, DiagnosticOrigin::value};
+            errors.push_back(std::move(diagnostic));
+        }
+    }
+    if (!errors.empty()) return errors;
+    detail::ViewLoader loader{scope, scope, tree};
+    loader.checking = true;
+    loader.check_interface();
+    (void)loader.element(tree.root, true);
+    if (!loader.lists.empty()) {
+        loader.modules = {loader.list_owner->first};
+        loader.report(
+            "view_property", loader.list_owner->second,
+            "A ComboBox's list is composed under the view's root: make the root a Column, Row or ScrollView.");
+    }
+    // A component composed several times reports a problem of its body once.
+    std::vector<Diagnostic> unique;
+    for (auto& diagnostic : loader.errors) {
+        const auto same = [&](const Diagnostic& earlier) {
+            return earlier.code == diagnostic.code && earlier.message == diagnostic.message &&
+                   earlier.byte_offset == diagnostic.byte_offset && earlier.source == diagnostic.source;
+        };
+        if (std::none_of(unique.begin(), unique.end(), same)) unique.push_back(std::move(diagnostic));
+    }
+    return unique;
 }
 
 Result<Element> load_view(std::string_view source, std::string file, const ViewScope& scope,

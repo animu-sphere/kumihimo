@@ -1450,6 +1450,88 @@ view Undeclared {
           "The formatter must write an interface one declaration per line");
 }
 
+// check_view checks a view without a host: a view that declares its interface passes when it is right, and reports
+// mistakes in every arm, loop body and component once, where they stand; a view without one reports nothing.
+void checking() {
+    const auto folder = std::string(KUMIHIMO_EXAMPLES_DIR) + "/settings-starter/";
+    const ViewSources sources = [&](std::string_view file) -> std::optional<std::string> {
+        return read(folder + std::string(file));
+    };
+    const auto settings = take(LoadedView::parse(read(folder + "settings.kumihimo"), "settings.kumihimo", sources));
+    check(settings.declares_interface() && check_view(settings).empty(),
+          "The Settings starter's view must declare its interface and pass the check");
+    const auto first = take(LoadedView::parse(read(first_app_view), "first-app.kumihimo"));
+    check(!first.declares_interface() && check_view(first).empty(), "A view without an interface must report nothing");
+
+    // What made-up values cannot know is not reported: record fields, family members, host data and arms that
+    // key an element alike, with a fractional Slider bound to a number.
+    const std::string right = R"(view Right {
+    input rows: list<record>
+    input frames: data
+    binding scale: number
+    binding mode: string
+    command app.select.*
+    Column {
+        id: root
+        for row in rows {
+            if row.open {
+                Button { key: row.id  id: "open-" + row.id  label: row.label  on activate: "app.select." + row.id }
+            } else {
+                Button { key: row.id  id: "row-" + row.id  label: row.label  on activate: "app.select." + row.id }
+            }
+        }
+        Slider { id: scale  label: "Scale"  value: bind(scale)  min: 0.5  max: 2  step: 0.25 }
+        Text { text: "Mode " + mode }
+        LinePlot { id: plot  label: "Plot"  series: frames }
+    }
+})";
+    const auto right_view = take(LoadedView::parse(right, "test.kumihimo"));
+    const auto clean = check_view(right_view);
+    check(clean.empty(), "Values the check makes up must not be reported" +
+                             (clean.empty() ? std::string() : ": " + clean.front().message));
+
+    const std::string wrong = R"(component Labelled {
+    prop title: string
+    Row { Text { txt: title }  Slot { } }
+}
+view Wrong {
+    input advanced: bool
+    input rows: list<string>
+    binding on: bool
+    command app.apply
+    Column {
+        id: root
+        if advanced {
+            Checkbox { id: flag  label: "Flag"  checked: bind(of) }
+        } else {
+            Labelled { title: "Basic"  Text { text: "x" } }
+        }
+        for row in rows {
+            Labelled { title: row  Button { key: row  id: row  label: row  on activate: app.aply } }
+        }
+        if rows { Text { text: "x" } }
+        Grid { }
+    }
+})";
+    const auto mistakes = check_view(take(LoadedView::parse(wrong, "test.kumihimo")));
+    const Result<Element> found{std::nullopt, mistakes};
+    for (const auto& [code, covered] :
+         {std::pair{"view_name", "bind(of)"}, std::pair{"view_name", "app.aply"},
+          std::pair{"view_property", "txt: title"}, std::pair{"view_name", "rows"}, std::pair{"view_kind", "Grid { }"}})
+        check(reports(found, code, wrong, covered), std::string("The check must report `") + covered + "`");
+    check(std::count_if(mistakes.begin(), mistakes.end(),
+                        [](const Diagnostic& error) { return error.message == "Labelled has no `txt`."; }) <= 1 &&
+              std::count_if(mistakes.begin(), mistakes.end(),
+                            [](const Diagnostic& error) { return error.message.find("`txt`") != std::string::npos; }) ==
+                  1,
+          "A component composed twice must report a problem of its body once");
+
+    const std::string invalid = "view V { command Not.Valid  Column { id: root } }";
+    check(reports(Result<Element>{std::nullopt, check_view(take(LoadedView::parse(invalid, "test.kumihimo")))},
+                  "view_interface", invalid, "command Not.Valid"),
+          "A declared command that is not a command ID must be reported at its declaration");
+}
+
 void imports() {
     check(import_path("./a.kumihimo", "views/main.kumihimo") == "views/a.kumihimo" &&
               import_path("../shared/b.kumihimo", "views/main.kumihimo") == "shared/b.kumihimo" &&
@@ -1685,10 +1767,12 @@ int main() {
         line_plot_parity();
         line_plot_diagnostics();
         view_interface();
+        checking();
         imports();
         formatting();
-        std::cout << ".kumihimo view parity, Settings widget, name binding, reload, composition, record, "
-                     "slot, schema, LinePlot, interface, diagnostic, location, import and formatting checks passed\n";
+        std::cout
+            << ".kumihimo view parity, Settings widget, name binding, reload, composition, record, "
+               "slot, schema, LinePlot, interface, host-free check, diagnostic, location, import and formatting checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

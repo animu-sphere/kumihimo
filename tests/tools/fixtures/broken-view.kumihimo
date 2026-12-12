@@ -1,0 +1,11 @@
+// A view whose mistake stands in an arm the host does not show at first, which kumihimo_view check reports.
+view Broken {
+    input advanced: bool
+    binding on: bool
+
+    Column {
+        if advanced {
+            Checkbox { id: flag  label: "Flag"  checked: bind(of) }
+        }
+    }
+}
