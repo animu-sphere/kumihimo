@@ -350,6 +350,8 @@ public:
             names_.data(std::move(name), Value(value));
         return value;
     }
+    // Names a font for the views this runtime mounts, which `font: <name>` selects; see ViewScope::font.
+    void font(std::string name, FontId font) { names_.font(std::move(name), font); }
     // Checks every value a change stages for this state, whoever proposes it: a bound control's generated command,
     // a registered command or a host update. The check can normalize the value in place, such as clamping or
     // trimming it, or reject the whole change with Change::fail, so a bound control validates its value without a

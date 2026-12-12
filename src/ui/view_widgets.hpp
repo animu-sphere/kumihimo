@@ -33,6 +33,7 @@ inline constexpr P element_properties[] = {
     {.name = "aspect_ratio", .type = number, .accepts = "width over height"},
     {.name = "align", .type = keyword, .accepts = "start, center, end, stretch or baseline"},
     {.name = "align_self", .type = keyword, .accepts = "auto, start, center, end, stretch or baseline"},
+    {.name = "font", .type = identifier, .accepts = "a name or a string the host registered as a font"},
     {.name = "font_size", .type = number, .accepts = "points"},
     {.name = "background", .type = color, .accepts = "a color"},
     {.name = "color", .type = color, .accepts = "a color"},

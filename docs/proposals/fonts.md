@@ -223,7 +223,7 @@ Choose a Unicode library by comparing the needed features with distribution size
 
 ## `.kumihimo`, themes and Inspector
 
-Declarative UI names logical families or tokens, never a font file path or a backend. Themes and the font registry resolve them with the same metrics as the C++ API, and hot reload advances the registry revision.
+Declarative UI names logical families or tokens, never a font file path or a backend: a `.kumihimo` element already selects a [host-registered font name](../architecture/ui-model.md#implemented-kumihimo-views) with `font: <name>`. Themes and the font registry resolve them with the same metrics as the C++ API, and hot reload advances the registry revision.
 
 The Inspector shows the resolved face, fallback, missing glyphs, glyph cache hits and misses, atlas usage, and shape, rasterize and upload times, reusing the [Performance Inspector](performance-inspector.md) measurements.
 
