@@ -1,6 +1,6 @@
 # Menu and ContextMenu
 
-The [asset-actions example](../../examples/menu-context/main.cpp) implements single-level command menus with public `kumihimo::core` APIs. It is a deterministic scripted/headless example with placeholder text, not a native desktop window.
+Menu and ContextMenu compose single-level command menus with public `kumihimo::core` APIs. The [Inspector](inspector-hierarchy.md#operate) opens its Item actions and the selected item's context menu with them, and the [asset-actions fixture](../../tests/render/latest_ui/menu_context.cpp) of the [latest-UI GPU regression](development.md#latest-ui-gpu-regression) scripts the same operations.
 
 ## Compose controlled menus
 
@@ -57,15 +57,11 @@ Do not rebuild between an ordinary primary press/release pair unless intentional
 
 The menus are non-modal, not a general focus trap. Hosts arbitrate other overlays, external focus changes, window-focus loss and owner-free shortcuts. Menu scopes do not block unrelated semantic commands. A [MenuBar](menu-bar.md) composes these menus along the top of a window, with its own dispatcher, and only its menus can hold [submenus](menu-bar.md#submenus). Menu and ContextMenu have no submenu, separator/check/radio item, typeahead, touch long-press, generalized Portal, native accessibility adapter or native/device validation in this slice.
 
-## Build and run
-
-From the repository root with the documented [core toolchain](development.md#core-build-workflow):
+## Check it
 
 ```powershell
-cmake -S . -B build
-cmake --build build --config Debug --target kumihimo_menu_tests kumihimo_menu_context --parallel 4
-ctest --test-dir build -C Debug -R '^(menu|menu_context)$' --output-on-failure
-& .\build\Debug\kumihimo_menu_context.exe
+cmake --build build --config Debug --target kumihimo_menu_tests --parallel 4
+ctest --test-dir build -C Debug -R '^menu$' --output-on-failure --no-tests=error
 ```
 
 [Owner checks](../../tests/input/menu_tests.cpp) cover placement/pixel/hit agreement, ordered focus/scroll reveal, input/semantic parity, controlled dismissal, disabled/modal eligibility, lifecycle/rejection and UI/Semantic JSON v1 plus Replay v1/v2. [Support](../reference/support-matrix.md) owns validation scope.

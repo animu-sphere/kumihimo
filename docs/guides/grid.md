@@ -19,7 +19,7 @@ auto inspector = ui::Grid({
         .column_gap = 8.f, .row_gap = 8.f}});
 ```
 
-`name_value` and `category_value` are host/session-owned `TextEditState` observations. Register the two ordinary action names and route committed text through their commands, as in the [example](../../examples/grid-inspector/main.cpp). Grid adds no editing policy or application state.
+`name_value` and `category_value` are host/session-owned `TextEditState` observations. Register the two ordinary action names and route committed text through their commands, as in the [Grid Inspector fixture](../../tests/render/latest_ui/grid_inspector.cpp). Grid adds no editing policy or application state.
 
 The first column uses the widest label, capped at 80 logical units; the second receives remaining width with a 32-unit minimum. Shortening the longest label resizes the shared column for every row rather than requiring copied Row widths. For a fixed label column instead, use `GridTrack::points(80)`. Each automatic row uses the tallest child after measuring at the assigned column width, so labels and input content wrap without moving the next row over them. At widths below the content/fixed columns plus flexible minima, gaps and padding, the layout overflows rather than silently shrinking; choose ordinary `overflow: clip` or `scroll` to define the application's policy.
 
@@ -104,17 +104,9 @@ auto properties = ui::PropertyGrid({
 
 Each captioned row generates a Label `<target>-caption` that focuses its control on a press; set the caption props' `id` when the target varies, as for a radio group's checked option. Pass an element as the caption, such as a Row holding a status mark and a Label, to compose it unchanged. A row built from one element spans both columns. Gaps default to 8 units. The [authoring contract](../architecture/ui-model.md#implemented-c-form-authoring) owns the generated parts; the [Inspector](inspector-hierarchy.md#property-captions) uses it for both property sections.
 
-## Run the application operation
+## Application operation
 
-After the [core configure procedure](development.md#core-build-workflow), with examples enabled:
-
-```powershell
-cmake --build build --config Debug --target kumihimo_grid_inspector --parallel 4 -- /nodeReuse:false
-& .\build\Debug\kumihimo_grid_inspector.exe
-ctest --test-dir build -C Debug -R '^grid_inspector$' --output-on-failure --no-tests=error
-```
-
-The window-free [Inspector](../../examples/grid-inspector/main.cpp) verifies:
+The [Grid Inspector fixture](../../tests/render/latest_ui/grid_inspector.cpp) of the [latest-UI GPU regression](development.md#latest-ui-gpu-regression) runs this operation, and the regression compares its frames with the CPU reference. It verifies:
 
 1. Two properties share label and editable-value columns at a 320-unit viewport width.
 2. Keyboard focus and normalized committed text edit the display name without changing Category.

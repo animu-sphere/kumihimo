@@ -188,12 +188,12 @@ if(BUILD_TESTING AND KUMIHIMO_BUILD_TESTING)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/render/procedural/invalid/check.cmake")
     if(KUMIHIMO_BUILD_EXAMPLES)
         target_sources(kumihimo_vulkan_tests PRIVATE
-            ../../examples/viewport-toolbar/main.cpp
-            ../../examples/grid-inspector/main.cpp
-            ../../examples/popup-tooltip/main.cpp
-            ../../examples/modal-dialog/main.cpp
-            ../../examples/tree-list/main.cpp
-            ../../examples/menu-context/main.cpp
+            ../../tests/render/latest_ui/viewport_toolbar.cpp
+            ../../tests/render/latest_ui/grid_inspector.cpp
+            ../../tests/render/latest_ui/popup_tooltip.cpp
+            ../../tests/render/latest_ui/modal_dialog.cpp
+            ../../tests/render/latest_ui/tree_list.cpp
+            ../../tests/render/latest_ui/menu_context.cpp
             ../../examples/settings-starter/main.cpp)
         target_compile_definitions(kumihimo_vulkan_tests PRIVATE
             KUMIHIMO_EXAMPLE_LIBRARY=1 KUMIHIMO_UI_FIXTURES=1)

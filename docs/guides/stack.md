@@ -26,17 +26,9 @@ Declare background content first and the toolbar last. Later sibling subtrees pa
 
 The toolbar Row's `gap` arranges its buttons normally. A Stack's own gap/direction/justify/align and its children's grow/shrink do not distribute its overlapping layers. Horizontal/vertical Stack placement is independent of each child's internal Flex alignment.
 
-## Run the application operation
+## Application operation
 
-After the [core configure procedure](development.md#core-build-workflow), with examples enabled:
-
-```powershell
-cmake --build build --config Debug --target kumihimo_viewport_toolbar --parallel 4 -- /nodeReuse:false
-& .\build\Debug\kumihimo_viewport_toolbar.exe
-ctest --test-dir build -C Debug -R '^viewport_toolbar$' --output-on-failure --no-tests=error
-```
-
-The [window-free example](../../examples/viewport-toolbar/main.cpp) composes a selectable scene, a bottom-center reactive zoom caption and a top/end toolbar through public C++ APIs. Its synthetic normalized input:
+The [viewport toolbar fixture](../../tests/render/latest_ui/viewport_toolbar.cpp) of the [latest-UI GPU regression](development.md#latest-ui-gpu-regression) composes a selectable scene, a bottom-center reactive zoom caption and a top/end toolbar through public C++ APIs. Its synthetic normalized input:
 
 1. Clicks Zoom in above the scene, without selecting the scene underneath.
 2. Uses sequential keyboard focus and activation to zoom again.
@@ -44,4 +36,4 @@ The [window-free example](../../examples/viewport-toolbar/main.cpp) composes a s
 4. Resizes the logical viewport and verifies the toolbar's edge alignment and the ordinary reactive caption.
 5. Clicks uncovered scene content and verifies it remains interactive.
 
-The host registers action names, owns application state and executes requests through `CommandSnapshot`/`CommandExecutor`. Layout replacement refreshes pointer state and restores focus by author ID. This standalone entry point is a deterministic application smoke, not a native window or physical-input session. The optional [latest-UI Vulkan regression](development.md#latest-ui-gpu-regression) observes this same operation's initial, zoomed and resized paint. Geometry, selected CPU pixels, clip/hit agreement and Replay preservation are covered by the [owner checks](../architecture/layout.md#implemented-stack-placement); actual tested configurations belong to [support](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#stack-evidence--2026-11-04).
+The host registers action names, owns application state and executes requests through `CommandSnapshot`/`CommandExecutor`. Layout replacement refreshes pointer state and restores focus by author ID. The fixture has no entry point of its own: the regression runs it and compares its initial, zoomed and resized paint with the CPU reference. The [Inspector](inspector-hierarchy.md) layers its Hierarchy area with Stack. Geometry, selected CPU pixels, clip/hit agreement and Replay preservation are covered by the [owner checks](../architecture/layout.md#implemented-stack-placement); actual tested configurations belong to [support](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#stack-evidence--2026-11-04).

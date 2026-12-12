@@ -1,7 +1,7 @@
 #include <kumihimo/ui/authoring.hpp>
 #include <kumihimo/commands/execution.hpp>
 #include <kumihimo/input/focus.hpp>
-#include "../fixtures.hpp"
+#include "fixtures.hpp"
 #include <iostream>
 #include <stdexcept>
 
@@ -171,7 +171,3 @@ int kumihimo::examples::run_viewport_toolbar(const FrameObserver& observer) {
         return 1;
     }
 }
-
-#ifndef KUMIHIMO_EXAMPLE_LIBRARY
-int main() { return kumihimo::examples::run_viewport_toolbar({}); }
-#endif

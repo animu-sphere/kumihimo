@@ -19,6 +19,6 @@ An integration requirement needs explicit promotion to [current work](../roadmap
 
 ## Learning and example intent
 
-Examples should each answer one developer question and be copyable starting points. A hello UI, counter and Settings app establish onboarding; custom-component, styling, async-data, inspector, asset-browser, Vulkan-host and editor examples serve their own consumer questions. These are example roles rather than required directory names or an implementation queue.
+Examples should each answer one developer question and be copyable starting points. A first app and a Settings app establish onboarding; a few reference applications, such as the Inspector and editor, and host integrations, such as a Vulkan host, serve consumer questions. Widgets, styling and async data are shown through their guides and those applications rather than through examples of their own; [development](../guides/development.md#examples) owns which examples exist. These are example roles rather than required directory names or an implementation queue.
 
 The user documentation path should start with Getting Started and a first app, then explain layout, state/reactivity, components, styling, input/commands, text input, lists/selection, custom components, hosting and testing/replay. Guides describe supported behavior; API sketches stay in proposals until implementation establishes the contract. Architecture documentation serves implementers and advanced readers alongside that application-facing path.

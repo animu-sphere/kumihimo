@@ -1,6 +1,6 @@
 # VirtualListView and VirtualTreeView
 
-The [virtual list example](../../examples/virtual-list/main.cpp) browses a 50,000-row event log and a 20,400-item scene outline through public `kumihimo::core` APIs while realizing about a hundred nodes per frame. It is a scripted/headless consumer, not a native window.
+VirtualListView and VirtualTreeView present collections too large to realize, such as a 50,000-row event log, through public `kumihimo::core` APIs while realizing only the rows near the window. No application uses them yet; the [owner fixture](../../tests/input/virtual_collection_tests.cpp) is the evidence.
 
 Use these collections when the rows of a [ListView or TreeView](tree-list.md) would exceed the document node limit or make every update proportional to the whole data set. Items, generated IDs, roles, selection, disclosure, commands and keyboard/gamepad navigation are the same; only the realized rows differ.
 
@@ -60,15 +60,14 @@ The anchor is the key of the row at the viewport's leading edge plus the offset 
 
 Only realized rows are semantic entries. The collection reports `item_count`, the number of visible logical rows, and each displayed row its 1-based `item_position`. Both reach [semantics and owned snapshots](../architecture/semantics.md#implemented-prototype-projection), inspection, Semantic JSON v1 and Replay observations, and round trip through UI JSON v1. An agent or test can tell how many rows exist and where each realized row sits, then use a host reveal operation to reach the rest. Semantic actions, replay steps and inspection targets address realized rows only.
 
-## Build and run
+## Check it
 
 ```powershell
 cmake -S . -B build
-cmake --build build --config Debug --target kumihimo_virtual_collection_tests kumihimo_virtual_list --parallel 4
-ctest --test-dir build -C Debug -R '^(virtual_collection|virtual_list)$' --output-on-failure --no-tests=error
-& .\build\Debug\kumihimo_virtual_list.exe
+cmake --build build --config Debug --target kumihimo_virtual_collection_tests --parallel 4
+ctest --test-dir build -C Debug -R '^virtual_collection$' --output-on-failure --no-tests=error
 ```
 
-The [owner fixture](../../tests/input/virtual_collection_tests.cpp) covers the bounded realized set beyond the ordinary node limit, window arithmetic, anchors and reveal, CPU pixel and geometry parity with a fully realized collection at several offsets, navigation through pinned neighbors and disabled runs, Home/End, offscreen focus, removal, tree ancestors, collapse recovery, codecs, replay and rejection. The example checks pointer, keyboard, wheel, prepend anchoring, collapse, semantic actions and resize on a real host loop.
+The [owner fixture](../../tests/input/virtual_collection_tests.cpp) covers the bounded realized set beyond the ordinary node limit, window arithmetic, anchors and reveal, CPU pixel and geometry parity with a fully realized collection at several offsets, navigation through pinned neighbors and disabled runs, Home/End, offscreen focus, removal, tree ancestors, collapse recovery, codecs, replay and rejection.
 
 Measured or estimated row extents, rows of different heights, recycled row instances, a follow-end policy for growing logs, horizontal or two-dimensional virtualization (grids and tables), drag reordering with `CollectionDragDispatcher`, automatic scrolling while dragging, lazy loading, native accessibility and physical-input validation are not included. [Support](../reference/support-matrix.md) owns validation scope.

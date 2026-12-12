@@ -2,7 +2,7 @@
 #include <kumihimo/input/popup.hpp>
 #include <kumihimo/commands/execution.hpp>
 #include <kumihimo/render/paint.hpp>
-#include "../fixtures.hpp"
+#include "fixtures.hpp"
 #include <iostream>
 #include <stdexcept>
 
@@ -263,7 +263,3 @@ int kumihimo::examples::run_menu_context(const FrameObserver& observer) {
         return 1;
     }
 }
-
-#ifndef KUMIHIMO_EXAMPLE_LIBRARY
-int main() { return kumihimo::examples::run_menu_context({}); }
-#endif

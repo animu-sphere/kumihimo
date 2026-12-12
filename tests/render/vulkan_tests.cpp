@@ -7,7 +7,7 @@
 #include <kumihimo/replay/replay_serialization.hpp>
 #include <kumihimo/ui/serialization.hpp>
 #ifdef KUMIHIMO_UI_FIXTURES
-#include "../../examples/fixtures.hpp"
+#include "latest_ui/fixtures.hpp"
 #include "../../backends/vulkan/placeholder_glyph.hpp"
 #include <map>
 #include <set>

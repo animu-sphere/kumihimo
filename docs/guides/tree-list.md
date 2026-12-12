@@ -1,6 +1,6 @@
 # TreeView and ListView
 
-The [browser example](../../examples/tree-list/main.cpp) connects folder expansion, single selection, a dependent asset list and detail text through public `kumihimo::core` APIs. It is a scripted/headless consumer, not a native window.
+TreeView and ListView present controlled collections with public `kumihimo::core` APIs. The [Inspector's Hierarchy](inspector-hierarchy.md#multiple-selection) is a multiselectable TreeView, and the [browser fixture](../../tests/render/latest_ui/tree_list.cpp) of the [latest-UI GPU regression](development.md#latest-ui-gpu-regression) connects folder expansion, single selection, a dependent asset list and detail text.
 
 ## Compose controlled collections
 
@@ -84,15 +84,14 @@ Include [collection_drag.hpp](../../include/kumihimo/input/collection_drag.hpp) 
 
 `collection_drop_target(input, id, position)` computes the same insertion point without a dispatcher. Disabled rows remain targets, while disabled rows and disabled collections cannot be dragged. In a TreeView, `after` an expanded branch and `before` its first child are distinct targets; map them to your hierarchy. Offer a keyboard equivalent, such as the Inspector's Alt+Up/Down.
 
-## Build and run
+## Check it
 
 ```powershell
 cmake -S . -B build
-cmake --build build --config Debug --target kumihimo_collection_tests kumihimo_tree_list --parallel 4
-ctest --test-dir build -C Debug -R '^(collection|tree_list)$' --output-on-failure --no-tests=error
-& .\build\Debug\kumihimo_tree_list.exe
+cmake --build build --config Debug --target kumihimo_collection_tests --parallel 4
+ctest --test-dir build -C Debug -R '^collection$' --output-on-failure --no-tests=error
 ```
 
-The [selection fixture](../../tests/input/collection_selection_tests.cpp) covers every gesture, kept and dropped hidden keys, selectable keys, the multiselectable projection through UI JSON, Semantic JSON and Replay, and rejection. The [drag fixture](../../tests/input/collection_drag_tests.cpp) covers insertion points, the threshold, click pass-through, cancellation, replacement and rejection. The [owner fixture](../../tests/input/collection_tests.cpp) covers logical hierarchy, state/actions, disabled ancestry, navigation/recovery, scroll, modal exclusion, rejection and UI/Semantic JSON and Replay v1/v2. The consumer verifies pointer/keyboard/gamepad command parity, dependent list/details, retained hidden selection, resize and focus reveal.
+The [selection fixture](../../tests/input/collection_selection_tests.cpp) covers every gesture, kept and dropped hidden keys, selectable keys, the multiselectable projection through UI JSON, Semantic JSON and Replay, and rejection. The [drag fixture](../../tests/input/collection_drag_tests.cpp) covers insertion points, the threshold, click pass-through, cancellation, replacement and rejection. The [owner fixture](../../tests/input/collection_tests.cpp) covers logical hierarchy, state/actions, disabled ancestry, navigation/recovery, scroll, modal exclusion, rejection and UI/Semantic JSON and Replay v1/v2. The browser fixture verifies pointer/keyboard/gamepad command parity, dependent list/details, retained hidden selection, resize and focus reveal.
 
-Selection that follows focus, a separate keyboard cursor that Control+arrows move without focus, lazy loading, filtering, type-ahead, dragging between collections or into other targets, automatic scrolling while dragging, horizontal trees, automatic selection-on-focus, native accessibility and physical-input validation are not included. For collections too large to realize every row, use [VirtualListView/VirtualTreeView](virtual-list.md). The optional [latest-UI Vulkan regression](development.md#latest-ui-gpu-regression) captures expansion, selection, collapse, scroll and resize through this same example. [Support](../reference/support-matrix.md) owns validation scope.
+Selection that follows focus, a separate keyboard cursor that Control+arrows move without focus, lazy loading, filtering, type-ahead, dragging between collections or into other targets, automatic scrolling while dragging, horizontal trees, automatic selection-on-focus, native accessibility and physical-input validation are not included. For collections too large to realize every row, use [VirtualListView/VirtualTreeView](virtual-list.md). The optional [latest-UI Vulkan regression](development.md#latest-ui-gpu-regression) captures expansion, selection, collapse, scroll and resize through that fixture. [Support](../reference/support-matrix.md) owns validation scope.

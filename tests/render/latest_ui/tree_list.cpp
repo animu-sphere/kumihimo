@@ -3,7 +3,7 @@
 #include <kumihimo/input/scroll.hpp>
 #include <kumihimo/input/focus.hpp>
 #include <kumihimo/render/paint.hpp>
-#include "../fixtures.hpp"
+#include "fixtures.hpp"
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
@@ -240,7 +240,3 @@ int kumihimo::examples::run_tree_list(const FrameObserver& observer) {
         return 1;
     }
 }
-
-#ifndef KUMIHIMO_EXAMPLE_LIBRARY
-int main() { return kumihimo::examples::run_tree_list({}); }
-#endif
