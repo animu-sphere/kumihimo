@@ -1,6 +1,6 @@
 # Installed SDK (CMake package)
 
-> Proposed design, partly implemented: `KUMIHIMO_INSTALL`, the [install rules](../guides/development.md#install-workflow) for the static core, its headers, export targets and licenses, and the package configuration with its version file and component diagnostics, checked from a moved prefix holding Debug and Release. Everything else on this page is proposed; Kumihimo is consumed from source through the [source-consumption workflow](../guides/development.md#source-consumption-workflow). Selected slices are in [current work](../roadmap/current.md#installed-sdk), the rest in the [backlog](../roadmap/backlog.md#unscheduled--installed-sdk).
+> Proposed design, partly implemented: `KUMIHIMO_INSTALL`, the [install rules](../guides/development.md#install-workflow) for the static core, its headers, export targets and licenses, the package configuration with its version file and component diagnostics, checked from a moved prefix holding Debug and Release, and the `vulkan` and `fonts` package components. Everything else on this page is proposed; Kumihimo is consumed from source through the [source-consumption workflow](../guides/development.md#source-consumption-workflow). Selected slices are in [current work](../roadmap/current.md#installed-sdk), the rest in the [backlog](../roadmap/backlog.md#unscheduled--installed-sdk).
 
 ## Goal
 
@@ -50,8 +50,8 @@ What an installed package has to account for, read from the build files and publ
 | Build target | Kind and option | Public include root | Link interface | Install concern |
 | --- | --- | --- | --- | --- |
 | `kumihimo_core` (`kumihimo::core`) | Library, always built; type follows `BUILD_SHARED_LIBS` | `include/` | None; `cxx_std_20`; `/utf-8` public under MSVC | Installed as the `core` package component |
-| `kumihimo_vulkan` (`kumihimo::vulkan`) | Library, `KUMIHIMO_BUILD_VULKAN`; needs CMake 3.23 | `backends/vulkan/include/` (includes `vulkan/vulkan.h`) | core and `Vulkan::Vulkan`, public | `find_dependency(Vulkan 1.3)`; primitive SPIR-V exists only in the build tree |
-| `kumihimo_fonts` (`kumihimo::fonts`) | Library, `KUMIHIMO_BUILD_FONTS` | `modules/fonts/include/` | core public; `harfbuzz::harfbuzz`, `Freetype::Freetype` private | A static link exports both as link-only dependencies at their pinned versions; their runtime DLLs stay the host's |
+| `kumihimo_vulkan` (`kumihimo::vulkan`) | Library, `KUMIHIMO_BUILD_VULKAN`; needs CMake 3.23 | `backends/vulkan/include/` (includes `vulkan/vulkan.h`) | core and `Vulkan::Vulkan`, public | Installed as the `vulkan` component; primitive SPIR-V exists only in the build tree |
+| `kumihimo_fonts` (`kumihimo::fonts`) | Library, `KUMIHIMO_BUILD_FONTS` | `modules/fonts/include/` | core public; `harfbuzz::harfbuzz`, `Freetype::Freetype` private | Installed as the `fonts` component |
 | `kumihimo_snapshot` (`kumihimo::snapshot`) | Library, `KUMIHIMO_BUILD_TOOLS` | `tools/snapshot/include/` | core | Development tooling |
 | `kumihimo_snapshot_cli`, `kumihimo_view` | Executables, `KUMIHIMO_BUILD_TOOLS` | — | core, snapshot | Tools, not link dependencies |
 | `kumihimo_shader_parameter_manifest` | Build tool, Vulkan only, excluded from all | — | core | Run by the host shader functions below |
@@ -72,18 +72,19 @@ What an installed package has to account for, read from the build files and publ
 
 ### Export and layout
 
-The [install workflow](../guides/development.md#install-workflow) owns what core installs today. Each optional library follows it: a build-interface include directory with the installed one added by `install(TARGETS ... INCLUDES DESTINATION)`, an `EXPORT_NAME` equal to its alias suffix, a Debug postfix, and its own export set and targets file.
+The [install workflow](../guides/development.md#install-workflow) owns what the libraries install today. A later installed library follows them: a build-interface include directory with the installed one added by `install(TARGETS ... INCLUDES DESTINATION)`, an `EXPORT_NAME` equal to its alias suffix, a Debug postfix, and its own export set and targets file.
 
 ```text
 <prefix>/
   include/kumihimo/...
   lib/
-    kumihimo_core.lib, kumihimo_cored.lib
+    kumihimo_core.lib, kumihimo_cored.lib, and the same for vulkan and fonts
     cmake/kumihimo/
       kumihimoConfig.cmake
       kumihimoConfigVersion.cmake
       kumihimoCoreTargets.cmake, kumihimoCoreTargets-<config>.cmake
-      kumihimoVulkanTargets*.cmake, kumihimoFontsTargets*.cmake   (later)
+      kumihimoVulkanTargets*.cmake, kumihimoFontsTargets*.cmake
+      kumihimo-vulkan.cmake, kumihimo-fonts.cmake
   bin/                                        (tools, later)
   share/kumihimo/
     LICENSE, THIRD_PARTY_NOTICES.md
@@ -94,18 +95,7 @@ Directory names follow `GNUInstallDirs`.
 
 ### Package components
 
-The [installed package](../guides/development.md#install-workflow) loads core and reports unknown and uninstalled components. Each optional component installs `kumihimo-<component>.cmake` beside the package configuration, which includes it on request: it resolves the component's dependencies with `find_dependency` when required or `find_package(... QUIET)` when optional, includes the component's targets file, and sets `kumihimo_<component>_FOUND` and, on failure, `kumihimo_<component>_NOT_FOUND_MESSAGE`. `ExactVersion` relaxes only after a compatibility policy exists.
-
-### Dependencies
-
-| Dependency | Installed package |
-| --- | --- |
-| Vulkan headers and loader | `find_dependency(Vulkan 1.3)` in the `vulkan` component |
-| HarfBuzz, FreeType | `find_dependency(harfbuzz CONFIG)` and `find_dependency(Freetype 2.13.3 EXACT)` in the `fonts` component, for the static link |
-| Slang | Build-time only for the backend's own shaders; host shader functions need it only when a host compiles shaders |
-| CMake, compiler | The consumer's own; not recorded in the package |
-
-Exported files name dependencies by imported target, never by absolute path, FetchContent directory or local SDK location.
+The [installed package](../guides/development.md#install-workflow) owns its components and their dependency resolution. A later component installs `kumihimo-<component>.cmake` the same way, setting `kumihimo_<component>_FOUND` or `kumihimo_<component>_NOT_FOUND_MESSAGE`; Slang stays a build-time dependency, needed by a consumer only when it compiles host shaders. `ExactVersion` relaxes only after a compatibility policy exists.
 
 ### Runtime assets
 
@@ -117,17 +107,15 @@ The [installed consumer](../guides/development.md#install-workflow) checks core.
 
 | Check | Slice |
 | --- | --- |
-| Vulkan and fonts, alone and together; configure and link without a GPU | 4 |
 | Shaders, schemas and CLIs used from a moved prefix | 5 |
 | Binary SDK archive extraction | 6 |
 
 ## Slices
 
-Each slice is an independent pull request. Slices 4 to 6 are [current work](../roadmap/current.md#installed-sdk); the rest follow demand.
+Each slice is an independent pull request. Slices 5 and 6 are [current work](../roadmap/current.md#installed-sdk); the rest follow demand.
 
 | Slice | Content | Done when |
 | --- | --- | --- |
-| 4 | `vulkan` and `fonts` components | Each installs and is found alone or together |
 | 5 | Shaders, schemas, tools and license distribution | Nothing at run time needs the original tree |
 | 6 | Binary SDK archives (CPack or equivalent) | Archives per supported environment with their verification |
 | 7 | `.kumihimo` CMake integration | Documents compile incrementally at build time, with host tools separate from the target |

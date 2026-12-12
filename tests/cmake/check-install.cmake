@@ -5,9 +5,10 @@ cmake_minimum_required(VERSION 3.20)
 # CMake file naming the source tree, the build tree or the prefix itself.
 #   cmake -DBUILD=<build> -DCONFIG=<config> -DSOURCE=<repo> -DPREFIX=<empty directory>
 #         -DLIBRARY=<core library file name> -DLIBDIR=<lib> -DINCLUDEDIR=<include> -DDATADIR=<share>
-#         -P tests/cmake/check-install.cmake
+#         -DINCLUDE_ROOTS=<root>[|<root>...] -P tests/cmake/check-install.cmake
+# INCLUDE_ROOTS are the public include directories of every installed library.
 # The directories are the build's GNUInstallDirs values, relative to the prefix.
-foreach(input IN ITEMS BUILD CONFIG SOURCE PREFIX LIBRARY LIBDIR INCLUDEDIR DATADIR)
+foreach(input IN ITEMS BUILD CONFIG SOURCE PREFIX LIBRARY LIBDIR INCLUDEDIR DATADIR INCLUDE_ROOTS)
     if(NOT ${input})
         message(FATAL_ERROR "Supply ${input}.")
     endif()
@@ -32,12 +33,18 @@ if(NOT config_targets)
     list(APPEND problems "missing the per-configuration kumihimoCoreTargets-<config>.cmake")
 endif()
 
-# The installed include tree is exactly the public one.
-execute_process(COMMAND "${CMAKE_COMMAND}" "-DEXPECTED=${SOURCE}/include" "-DACTUAL=${PREFIX}/${INCLUDEDIR}"
+# The installed include tree is exactly the union of the public ones.
+set(expected_include "${PREFIX}-expected-include")
+file(REMOVE_RECURSE "${expected_include}")
+string(REPLACE "|" ";" INCLUDE_ROOTS "${INCLUDE_ROOTS}")
+foreach(root IN LISTS INCLUDE_ROOTS)
+    file(COPY "${root}/" DESTINATION "${expected_include}")
+endforeach()
+execute_process(COMMAND "${CMAKE_COMMAND}" "-DEXPECTED=${expected_include}" "-DACTUAL=${PREFIX}/${INCLUDEDIR}"
     -P "${CMAKE_CURRENT_LIST_DIR}/compare-directories.cmake" RESULT_VARIABLE result OUTPUT_VARIABLE output
     ERROR_VARIABLE output)
 if(NOT result EQUAL 0)
-    list(APPEND problems "installed headers differ from include/:\n${output}")
+    list(APPEND problems "installed headers differ from the public include directories:\n${output}")
 endif()
 
 set(targets "")

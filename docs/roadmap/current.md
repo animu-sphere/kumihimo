@@ -10,11 +10,10 @@ Choose the next bounded editing or observation need from the [Hierarchy / Inspec
 
 ### Installed SDK
 
-Extend the [installed core package](../guides/getting-started.md#use-an-installed-kumihimo) to the optional modules and publish it, following slices 4 to 6 of the [installed SDK proposal](../proposals/installed-sdk.md#slices). The reference consumer is the [installed consumer](../guides/development.md#install-workflow), extended to each new component.
+Complete the [installed package](../guides/development.md#install-workflow) and publish it, following slices 5 and 6 of the [installed SDK proposal](../proposals/installed-sdk.md#slices). The reference consumer is the [installed consumer](../guides/development.md#install-workflow), extended to each new component.
 
 Exit criteria:
 
-- `vulkan` and `fonts` package components install and are found alone or together, configuring and linking without a GPU.
 - The Vulkan primitive shaders, host shader functions, schemas and the `kumihimo_snapshot` and `kumihimo_view` tools work from a moved prefix.
 - Binary SDK archives for the supported environment are attached to GitHub Releases with their extraction checks.
 

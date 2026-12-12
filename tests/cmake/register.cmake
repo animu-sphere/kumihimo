@@ -8,30 +8,57 @@ configure_file("${CMAKE_CURRENT_LIST_DIR}/consumer-settings.cmake.in"
 # Integration runs each consumers-suite host as its own job; the suite check
 # fails if a -DCONSUMER value here is missing from that job's matrix. The Vulkan
 # host belongs to the opt-in vulkan suite.
+# An optional fifth argument ON adds the fonts module, for the installed consumer only.
 function(kumihimo_add_consumer_check name consumer with_vulkan suite)
+    set(with_fonts OFF)
+    if(ARGC GREATER 4)
+        set(with_fonts ${ARGV4})
+    endif()
     kumihimo_add_command_check(${name} import ${suite} "${CMAKE_COMMAND}"
         "-DSETTINGS=${CMAKE_CURRENT_BINARY_DIR}/consumer-settings.cmake"
         -DMODE=add_subdirectory "-DCONFIG=$<CONFIG>" -DCONSUMER=${consumer} -DWITH_VULKAN=${with_vulkan}
-        -P "${CMAKE_CURRENT_LIST_DIR}/run-consumer.cmake")
+        -DWITH_FONTS=${with_fonts} -P "${CMAKE_CURRENT_LIST_DIR}/run-consumer.cmake")
     set_tests_properties(${name} PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE)
 endfunction()
 kumihimo_add_consumer_check(renderer_diagnostics_consumer_add_subdirectory renderer-diagnostics OFF consumers)
 kumihimo_add_consumer_check(settings_starter_consumer_add_subdirectory settings-starter OFF consumers)
 kumihimo_add_consumer_check(first_app_consumer_add_subdirectory first-app OFF consumers)
 kumihimo_add_consumer_check(source_consumer_add_subdirectory core OFF consumers)
-# Builds and installs its own core, then finds it with find_package.
+# Builds and installs its own core, then finds it with find_package; the
+# optional modules' variants install and require their package components.
 kumihimo_add_consumer_check(installed_consumer installed OFF consumers)
+if(KUMIHIMO_BUILD_VULKAN)
+    kumihimo_add_consumer_check(installed_consumer_vulkan installed ON vulkan)
+endif()
+if(KUMIHIMO_BUILD_FONTS)
+    kumihimo_add_consumer_check(installed_consumer_fonts installed OFF fonts ON)
+endif()
+if(KUMIHIMO_BUILD_VULKAN AND KUMIHIMO_BUILD_FONTS)
+    kumihimo_add_consumer_check(installed_consumer_vulkan_fonts installed ON vulkan ON)
+endif()
 if(KUMIHIMO_BUILD_VULKAN)
     kumihimo_add_consumer_check(source_consumer_vulkan_add_subdirectory core ON vulkan)
 endif()
 # The installed core: what cmake --install writes for the tested configuration.
 if(KUMIHIMO_INSTALL)
+    set(kumihimo_include_roots "${PROJECT_SOURCE_DIR}/include")
+    if(KUMIHIMO_BUILD_VULKAN)
+        string(APPEND kumihimo_include_roots "|${PROJECT_SOURCE_DIR}/backends/vulkan/include")
+    endif()
+    if(KUMIHIMO_BUILD_FONTS)
+        string(APPEND kumihimo_include_roots "|${PROJECT_SOURCE_DIR}/modules/fonts/include")
+    endif()
     kumihimo_add_command_check(install_core contract core "${CMAKE_COMMAND}"
         "-DBUILD=${CMAKE_BINARY_DIR}" "-DCONFIG=$<CONFIG>" "-DSOURCE=${PROJECT_SOURCE_DIR}"
         "-DPREFIX=${CMAKE_CURRENT_BINARY_DIR}/install-checks/$<CONFIG>"
         "-DLIBRARY=$<TARGET_FILE_NAME:kumihimo_core>" "-DLIBDIR=${CMAKE_INSTALL_LIBDIR}"
         "-DINCLUDEDIR=${CMAKE_INSTALL_INCLUDEDIR}" "-DDATADIR=${CMAKE_INSTALL_DATADIR}"
-        -P "${CMAKE_CURRENT_LIST_DIR}/check-install.cmake")
-    # The check installs the built library; its suite target builds it.
+        "-DINCLUDE_ROOTS=${kumihimo_include_roots}" -P "${CMAKE_CURRENT_LIST_DIR}/check-install.cmake")
+    # The check installs every built library; its suite target builds them.
     add_dependencies(kumihimo_suite_core kumihimo_core)
+    foreach(module IN ITEMS kumihimo_vulkan kumihimo_fonts)
+        if(TARGET ${module})
+            add_dependencies(kumihimo_suite_core ${module})
+        endif()
+    endforeach()
 endif()

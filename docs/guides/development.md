@@ -265,7 +265,14 @@ find_package(kumihimo 0.6.0 EXACT CONFIG REQUIRED)
 target_link_libraries(my_app PRIVATE kumihimo::core)
 ```
 
-The version must match exactly: 0.x releases promise no compatibility between versions, and a request without a version accepts any. Core is always loaded and searches for no optional dependency. `COMPONENTS` may name `core`; the known optional components `vulkan` and `fonts` are not installed yet, so requiring one fails with a message saying so, and an unknown name fails as unknown. `OPTIONAL_COMPONENTS` never fails the package and sets `kumihimo_<component>_FOUND` instead. The [installed SDK](../roadmap/current.md#installed-sdk) milestone owns the rest.
+The version must match exactly: 0.x releases promise no compatibility between versions, and a request without a version accepts any. Core is always loaded and searches for no optional dependency. A configure with `KUMIHIMO_BUILD_VULKAN` or `KUMIHIMO_BUILD_FONTS` also installs that module as a package component, with its headers under `include/kumihimo/vulkan` or `include/kumihimo/fonts`:
+
+```cmake
+find_package(kumihimo 0.6.0 EXACT CONFIG REQUIRED COMPONENTS vulkan fonts)
+target_link_libraries(my_app PRIVATE kumihimo::vulkan kumihimo::fonts)
+```
+
+Only a requested component searches for its dependencies. `vulkan` needs CMake 3.23 and `find_package(Vulkan 1.3)` to succeed; give it the SDK as the [Vulkan workflow](#optional-vulkan-workflow) does. `fonts` needs HarfBuzz 10.2.0 through `find_package(harfbuzz CONFIG)` and FreeType 2.13.3, the versions the library was built with, because the static library links both privately and the consumer's link supplies them; with the [vcpkg acquisition](#optional-fonts-workflow), configure the consumer through the same toolchain file, which also copies their DLLs beside its executables. A requested component that is unknown, was not installed, or whose dependency is missing fails with a message naming the reason. `OPTIONAL_COMPONENTS` never fails the package and sets `kumihimo_<component>_FOUND` instead. The `vulkan` component installs no primitive shaders yet; the [installed SDK](../roadmap/current.md#installed-sdk) milestone owns the rest.
 
 The `install_core` check installs the tested configuration into `<build>/install-checks/<configuration>`. The `installed_consumer` check runs the [consumer driver](../../tests/cmake/run-consumer.cmake) with `CONSUMER=installed`: it configures and builds a fresh core-only Kumihimo with the same toolchain in the run's configuration and the other of Debug and Release (one multi-config build, or two single-configuration builds), installs both into one staging prefix, moves the prefix and deletes the Kumihimo builds. Against the moved prefix it checks the [diagnostics](../../tests/cmake/installed-diagnostics/CMakeLists.txt) for unknown, uninstalled and optional components and other versions, then configures the [installed host](../../tests/cmake/installed-consumer/CMakeLists.txt) and a copy of the [first app](../../examples/first-app/CMakeLists.txt) with that prefix as the only package location and both package registries off, fails if their build files name the source headers or the deleted build, builds them and runs them. Linking the run's configuration against a prefix holding both proves the configurations do not collide: MSVC rejects a Debug runtime mixed with a Release one. Run it directly as Integration does:
 
@@ -273,7 +280,7 @@ The `install_core` check installs the tested configuration into `<build>/install
 cmake -DCONSUMER=installed -DCONFIG=Debug -P tests/cmake/run-consumer.cmake
 ```
 
-Its phases and logs are under `build/source-consumers/installed/<configuration>`.
+Its phases and logs are under `build/source-consumers/installed/<configuration>`. A configure with the optional modules also registers `installed_consumer_vulkan` (vulkan suite), `installed_consumer_fonts` (fonts suite) and, with both, `installed_consumer_vulkan_fonts` (vulkan suite): they install the components, check that a missing Vulkan or HarfBuzz is reported, and link and run a host of each component without a GPU or font file, under `installed-vulkan`, `installed-fonts` and `installed-vulkan-fonts`.
 
 ## Source-consumption workflow
 

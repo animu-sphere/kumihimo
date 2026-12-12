@@ -1,7 +1,6 @@
 # Install rules for an installed SDK, registered only with KUMIHIMO_INSTALL
 # (ON standalone, OFF when embedded). Included after the targets it installs.
-# docs/proposals/installed-sdk.md owns the remaining design; the optional
-# components follow in later slices.
+# docs/proposals/installed-sdk.md owns the remaining design.
 include(GNUInstallDirs)
 
 get_target_property(kumihimo_core_type kumihimo_core TYPE)
@@ -13,17 +12,35 @@ if(NOT kumihimo_core_type STREQUAL "STATIC_LIBRARY")
 endif()
 
 set(KUMIHIMO_INSTALL_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/kumihimo")
-# Debug and Release installed into one prefix keep distinct library files.
-set_target_properties(kumihimo_core PROPERTIES DEBUG_POSTFIX d)
-install(TARGETS kumihimo_core EXPORT kumihimoCoreTargets
-    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
-    LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
-    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
-    INCLUDES DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
-# Every header under include/kumihimo is public; internal headers stay in src/.
-install(DIRECTORY "${PROJECT_SOURCE_DIR}/include/kumihimo" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
-install(EXPORT kumihimoCoreTargets NAMESPACE kumihimo:: FILE kumihimoCoreTargets.cmake
-    DESTINATION "${KUMIHIMO_INSTALL_CMAKEDIR}")
+# Installs one library as a package component: the library (Debug and Release
+# installed into one prefix keep distinct files), the public headers under
+# include_root/kumihimo and kumihimo<Export>Targets.cmake. An optional
+# component also installs package/kumihimo-<component>.cmake, which the
+# package configuration includes when the component is requested.
+function(kumihimo_install_component target component export include_root)
+    set_target_properties(${target} PROPERTIES DEBUG_POSTFIX d)
+    install(TARGETS ${target} EXPORT kumihimo${export}Targets
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+        INCLUDES DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+    # Every header under include_root/kumihimo is public; internal ones stay beside the sources.
+    install(DIRECTORY "${include_root}/kumihimo" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+    install(EXPORT kumihimo${export}Targets NAMESPACE kumihimo:: FILE kumihimo${export}Targets.cmake
+        DESTINATION "${KUMIHIMO_INSTALL_CMAKEDIR}")
+    if(NOT component STREQUAL "core")
+        install(FILES "${PROJECT_SOURCE_DIR}/cmake/package/kumihimo-${component}.cmake"
+            DESTINATION "${KUMIHIMO_INSTALL_CMAKEDIR}")
+    endif()
+endfunction()
+
+kumihimo_install_component(kumihimo_core core Core "${PROJECT_SOURCE_DIR}/include")
+if(TARGET kumihimo_vulkan)
+    kumihimo_install_component(kumihimo_vulkan vulkan Vulkan "${PROJECT_SOURCE_DIR}/backends/vulkan/include")
+endif()
+if(TARGET kumihimo_fonts)
+    kumihimo_install_component(kumihimo_fonts fonts Fonts "${PROJECT_SOURCE_DIR}/modules/fonts/include")
+endif()
 install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" "${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/kumihimo")
 
@@ -31,7 +48,7 @@ install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" "${PROJECT_SOURCE_DIR}/THIRD_PARTY
 # A component this build did not install is reported as such, not as unknown.
 include(CMakePackageConfigHelpers)
 set(KUMIHIMO_PACKAGE_OPTIONAL_COMPONENTS vulkan fonts)
-configure_package_config_file("${CMAKE_CURRENT_LIST_DIR}/kumihimoConfig.cmake.in"
+configure_package_config_file("${CMAKE_CURRENT_LIST_DIR}/package/kumihimoConfig.cmake.in"
     "${PROJECT_BINARY_DIR}/kumihimoConfig.cmake" INSTALL_DESTINATION "${KUMIHIMO_INSTALL_CMAKEDIR}")
 # 0.x releases promise no compatibility between versions.
 write_basic_package_version_file("${PROJECT_BINARY_DIR}/kumihimoConfigVersion.cmake"
