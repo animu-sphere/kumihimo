@@ -74,7 +74,7 @@ cmake --build build-first-app-installed --config Debug --parallel 4 -- /nodeReus
 ctest --test-dir build-first-app-installed -C Debug --output-on-failure --no-tests=error
 ```
 
-The prefix holds headers, the static library for each installed configuration, the CMake package and the license files, and keeps working after it is moved; the checkout and its build directory are no longer needed. The project's `find_package(kumihimo CONFIG REQUIRED)` accepts any installed version; ask for one with `find_package(kumihimo 0.6.0 EXACT CONFIG REQUIRED)`. Link the configurations your project builds: an MSVC Debug build needs the Debug library. [Install workflow](development.md#install-workflow) has the package's components and diagnostics; automatic checks build this copied project against a moved prefix.
+The prefix holds headers, the static library for each installed configuration, the CMake package and the license files, and keeps working after it is moved; the checkout and its build directory are no longer needed. The project's `find_package(kumihimo CONFIG REQUIRED)` accepts any installed version; ask for one with `find_package(kumihimo 0.7.0 EXACT CONFIG REQUIRED)`. Link the configurations your project builds: an MSVC Debug build needs the Debug library. [Install workflow](development.md#install-workflow) has the package's components and diagnostics; automatic checks build this copied project against a moved prefix.
 
 ## Migration from Tessera
 
