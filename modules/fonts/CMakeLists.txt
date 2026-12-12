@@ -18,7 +18,16 @@ add_library(kumihimo_fonts font_shaper.cpp font_profile.cpp font_profile_seriali
 add_library(kumihimo::fonts ALIAS kumihimo_fonts)
 target_include_directories(kumihimo_fonts PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 set_target_properties(kumihimo_fonts PROPERTIES EXPORT_NAME fonts)
-target_link_libraries(kumihimo_fonts PUBLIC kumihimo::core PRIVATE harfbuzz::harfbuzz Freetype::Freetype)
+if(KUMIHIMO_BUNDLE_FONT_DEPENDENCIES)
+    # The installed library links the copies in its own prefix instead.
+    include("${PROJECT_SOURCE_DIR}/cmake/KumihimoFontBundle.cmake")
+    kumihimo_resolve_font_bundle()
+    target_link_libraries(kumihimo_fonts PUBLIC kumihimo::core PRIVATE
+        $<BUILD_INTERFACE:harfbuzz::harfbuzz> $<BUILD_INTERFACE:Freetype::Freetype>
+        $<INSTALL_INTERFACE:kumihimo::font_dependencies>)
+else()
+    target_link_libraries(kumihimo_fonts PUBLIC kumihimo::core PRIVATE harfbuzz::harfbuzz Freetype::Freetype)
+endif()
 if(MSVC)
     target_compile_options(kumihimo_fonts PRIVATE /W4 /permissive-)
 else()

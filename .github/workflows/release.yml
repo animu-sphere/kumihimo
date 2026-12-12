@@ -3,10 +3,11 @@ name: Release
 # A vX.Y.Z tag push verifies the tag against VERSION and CHANGELOG.md, runs the
 # Integration workflow with full Debug coverage (every suite and source
 # consumer in Debug and Release, including the extended checks Integration
-# Debug leaves out), builds the binary SDK archive and checks it in Release and
-# Debug, and publishes a GitHub Release from the changelog section with the
-# archive and its checksum attached. Manual runs perform the same checks
-# against v<VERSION> and keep the archive as a workflow artifact without
+# Debug leaves out), builds the binary SDK archive and the fonts archive, which
+# also carries static HarfBuzz and FreeType, checks each in Release and Debug,
+# and publishes a GitHub Release from the changelog section with the archives
+# and their checksums attached. Manual runs perform the same checks
+# against v<VERSION> and keep the archives as workflow artifacts without
 # publishing. PR metadata and core checks live in ci.yml. GPU fixtures
 # and the Win32 native smokes need a device and desktop session; their evidence
 # is recorded locally in docs/reference/support-matrix.md.
@@ -88,9 +89,72 @@ jobs:
             build/sdk*/**/phases.json
             build/sdk*/**/*.log
 
+  sdk-fonts:
+    name: Binary SDK / windows-x64-msvc-fonts
+    needs: metadata
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      # The vcpkg commit whose ports give the adopted HarfBuzz 10.2.0#3 and
+      # FreeType 2.13.3 (docs/reference/dependencies.md#adopted-text-choices).
+      VCPKG_COMMIT: 41c447cc210dc39aa85d4a5f58b4a1b9e573b3dc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install static HarfBuzz and FreeType
+        run: |
+          $vcpkg = "$env:RUNNER_TEMP/vcpkg"
+          git init --quiet $vcpkg
+          git -C $vcpkg fetch --quiet --depth 1 https://github.com/microsoft/vcpkg.git $env:VCPKG_COMMIT
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $vcpkg checkout --quiet FETCH_HEAD
+          & "$vcpkg/bootstrap-vcpkg.bat" -disableMetrics
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$vcpkg/vcpkg.exe" install "freetype[core]:x64-windows-static-md" "harfbuzz[core]:x64-windows-static-md"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Only the Kumihimo build sees the vcpkg toolchain; the host links the
+      # copies the archive carries.
+      - name: Build, pack and check the fonts archive in Release
+        run: |
+          $toolchain = "$env:RUNNER_TEMP/vcpkg/scripts/buildsystems/vcpkg.cmake".Replace('\', '/')
+          $output = "$env:RUNNER_TEMP/sdk-fonts".Replace('\', '/')
+          cmake -DCONSUMER=installed -DCONFIG=Release -DPLATFORM=x64 -DPARALLEL=4 -DWITH_FONTS=ON `
+            "-DFONTS_TOOLCHAIN=$toolchain" -DFONTS_TRIPLET=x64-windows-static-md `
+            -DCONSUMER_ROOT=build/sdk-fonts "-DPACKAGE_OUTPUT=$output" -P tests/cmake/run-consumer.cmake
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check the same archive in Debug
+        run: |
+          $archive = @(Get-ChildItem "$env:RUNNER_TEMP/sdk-fonts/*.zip")
+          if ($archive.Count -ne 1) { throw "Expected one fonts SDK archive, found $($archive.Count)" }
+          cmake -DCONSUMER=installed -DCONFIG=Debug -DPLATFORM=x64 -DPARALLEL=4 -DWITH_FONTS=ON `
+            -DCONSUMER_ROOT=build/sdk-fonts-archive "-DARCHIVE=$($archive[0].FullName.Replace('\', '/'))" `
+            -P tests/cmake/run-consumer.cmake
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Keep the archive
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: kumihimo-sdk-fonts
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/sdk-fonts/*.zip
+            ${{ runner.temp }}/sdk-fonts/*.zip.sha256
+
+      - name: Upload SDK logs
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: kumihimo-sdk-fonts-logs
+          if-no-files-found: warn
+          path: |
+            build/sdk-fonts*/**/phases.json
+            build/sdk-fonts*/**/*.log
+
   publish:
     name: Publish GitHub Release
-    needs: [metadata, validate, sdk]
+    needs: [metadata, validate, sdk, sdk-fonts]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
@@ -114,7 +178,13 @@ jobs:
           name: kumihimo-sdk
           path: ${{ runner.temp }}/sdk
 
-      - name: Create release with the SDK archive
+      - name: Download the checked fonts archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kumihimo-sdk-fonts
+          path: ${{ runner.temp }}/sdk
+
+      - name: Create release with the SDK archives
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

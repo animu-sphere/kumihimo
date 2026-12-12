@@ -5,6 +5,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 ## Unreleased
 
 - `kumihimo_add_documents(<target> FILES <view>...)` [checks a host's `.kumihimo` views at build time](docs/guides/development.md#install-workflow), from the installed `tools` component or a source build with `KUMIHIMO_BUILD_TOOLS`. Before the target builds, `kumihimo_view check` checks each view with the files it imports and writes them into the build, where the target's `KUMIHIMO_DOCUMENT_DIR` property names them. A dependency file names every import, so only an edited view or import checks them again, and a problem fails the build at its file, line and column. A cross-compiling build sets `KUMIHIMO_VIEW_EXECUTABLE` to a `kumihimo_view` for the build machine. `kumihimo_view check` gains `--output` and `--depfile` for this.
+- Releases attach a second binary SDK archive, `kumihimo-<version>-windows-x64-msvc-fonts.zip`, whose `fonts` component [carries static HarfBuzz 10.2.0 and FreeType 2.13.3](docs/guides/development.md#bundled-font-dependencies) with their license texts: `find_package(kumihimo ... COMPONENTS fonts)` searches for neither, so a host links the text services from the extracted archive alone, without vcpkg or a toolchain file, and must not link another copy of either library. A source build produces the same with `KUMIHIMO_BUNDLE_FONT_DEPENDENCIES`, which accepts only static Debug and Release libraries of the dynamic MSVC runtime.
 
 ## v0.7.0 — 2026-12-12
 

@@ -30,7 +30,7 @@ Most of the stack this direction describes already exists. Each slice reuses it 
 | Glyph cache | [`GlyphCache`](../architecture/text.md#implemented-grayscale-raster-and-cache-contract) in core | Variation, hinting and render-mode keys when those policies become configurable |
 | Atlas | [Frame-local glyph atlas](../architecture/rendering.md#implemented-frame-local-glyph-atlas) | Persistent pages, the [performance candidate](../roadmap/backlog.md#render-preparation-and-gpu-resources) |
 | Determinism | [Font profile JSON v1](../architecture/text.md#implemented-font-profile-json-v1), identified by digest in [Replay](../architecture/replay.md#implemented-replay-json-v1) | Backend identity once a second backend exists |
-| Installed package | The `fonts` [package component](installed-sdk.md#package-components); the consumer supplies HarfBuzz and FreeType | A [self-contained archive](#binary-sdk) |
+| Installed package | The `fonts` [package component](installed-sdk.md#package-components), and a release archive that [bundles HarfBuzz and FreeType](../guides/development.md#bundled-font-dependencies) with it | A builtin archive, the remaining [binary SDK](#binary-sdk) items |
 | Bundled fonts | None; Noto Sans and Noto Sans JP are [test fixtures](../reference/dependencies.md#adopted-text-choices) | The [default fonts](#default-fonts) |
 
 ## Components
@@ -178,15 +178,11 @@ target_link_libraries(my_app PRIVATE kumihimo::core kumihimo::fonts_builtin)
 
 ### Binary SDK
 
-Ship a core and builtin SDK first, then an Advanced SDK. The Advanced SDK's first candidate carries static FreeType and HarfBuzz libraries and resolves them through CMake imported targets. This reverses the installed SDK's current [non-goal](installed-sdk.md#non-goals) of bundling external dependencies, and answers its open question about the `fonts` component in archives.
+The Advanced archive [bundles](../guides/development.md#bundled-font-dependencies) static HarfBuzz and FreeType with the `fonts` component. Remaining:
 
-Linking a static library `PRIVATE` to another does not merge their objects into one archive: the SDK provides every library the final link needs and the export metadata for them.
-
-- Bundled and external (`find_dependency()`) resolution are distinct, and one consumer never mixes them.
-- The package uses relative paths and exports no absolute path of the build machine.
-- Debug and Release, MSVC runtime (`/MD`, `/MT`), architecture and compiler ABI compatibility are stated.
+- The builtin backend joins the core archive once it exists, so Latin UI text needs no Advanced archive.
+- Architectures, compilers and a static MSVC runtime (`/MT`) beyond the one `/MD` Windows x64 MSVC archive.
 - A shared-library configuration, if offered, also manages DLL placement, runtime search paths and redistribution terms.
-- The SDK carries third-party licenses, notices, dependency versions and build settings.
 - SDK size is measured and published, with font data, libraries and debug symbols measured separately.
 
 ## Text API and caches
@@ -256,11 +252,10 @@ A snapshot manifest records font file hashes, backend and version, size and DPI,
 
 ## Slices
 
-Each slice is an independent pull request; the [backlog](../roadmap/backlog.md#unscheduled--fonts-and-default-typography) orders them. Where FreeType or HarfBuzz already provides something, a slice separates, distributes and verifies it instead of reimplementing it. SDK dependency resolution goes first, and adding the builtin backend must not delay the Advanced SDK.
+Each slice is an independent pull request; the [backlog](../roadmap/backlog.md#unscheduled--fonts-and-default-typography) orders them. Where FreeType or HarfBuzz already provides something, a slice separates, distributes and verifies it instead of reimplementing it.
 
 | Slice | Priority | Content | Done when |
 | --- | --- | --- | --- |
-| F1 | P0 | SDK dependency resolution | An external project builds each offered profile from the extracted SDK alone |
 | F2 | P0 | Builtin backend | Basic UI draws without FreeType or HarfBuzz; existing `fonts` behavior does not regress |
 | F3 | P1 | Font registry, roles, Inter and JetBrains Mono, Japanese pack | The [acceptance](#acceptance) criteria and ownership tests pass |
 | F4 | P1 | Dynamic atlas and caches | First-miss generation, reuse and GPU lifetime are verified |

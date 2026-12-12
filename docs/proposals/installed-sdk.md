@@ -1,6 +1,6 @@
 # Installed SDK (CMake package)
 
-> Proposed design, partly implemented: `KUMIHIMO_INSTALL`, the [install rules](../guides/development.md#install-workflow) for the static core, its headers, export targets and licenses, the package configuration with its version file and component diagnostics, checked from a moved prefix holding Debug and Release, and the `vulkan`, `fonts` and `tools` package components, the `vulkan` one with its primitive SPIR-V, shader ABI and host shader functions, `kumihimo_add_documents` in the `tools` one, and the binary SDK archive the release workflow attaches. Everything else on this page is proposed; the remaining slices are in the [backlog](../roadmap/backlog.md#unscheduled--installed-sdk).
+> Proposed design, partly implemented: `KUMIHIMO_INSTALL`, the [install rules](../guides/development.md#install-workflow) for the static core, its headers, export targets and licenses, the package configuration with its version file and component diagnostics, checked from a moved prefix holding Debug and Release, and the `vulkan`, `fonts` and `tools` package components, the `vulkan` one with its primitive SPIR-V, shader ABI and host shader functions, `kumihimo_add_documents` in the `tools` one, and the binary SDK archives the release workflow attaches, one of them [bundling HarfBuzz and FreeType](../guides/development.md#bundled-font-dependencies) with the `fonts` component. Everything else on this page is proposed; the remaining slices are in the [backlog](../roadmap/backlog.md#unscheduled--installed-sdk).
 
 ## Goal
 
@@ -120,11 +120,11 @@ Each slice is an independent pull request. The remaining slices follow demand fr
 ## Open questions
 
 - When `ExactVersion` relaxes to `SameMinorVersion` or `SameMajorVersion`, after a compatibility policy exists.
-- Which further environments a binary archive names, and whether it carries the `vulkan` component. The [fonts proposal](fonts.md#binary-sdk) proposes an Advanced archive with the `fonts` component and its dependencies.
+- Which further environments a binary archive names, and whether it carries the `vulkan` component.
 
 ## Non-goals
 
-Replacing the build system, registering with package managers in the initial milestone, a new document compiler, bundling external dependencies into the prefix (the [fonts proposal](fonts.md#binary-sdk) would make FreeType and HarfBuzz an exception), and binary compatibility across arbitrary environments.
+Replacing the build system, registering with package managers in the initial milestone, a new document compiler, bundling external dependencies into the prefix other than the fonts archive's HarfBuzz and FreeType, and binary compatibility across arbitrary environments.
 
 ## References
 
