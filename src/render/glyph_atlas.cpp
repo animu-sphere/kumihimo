@@ -34,6 +34,9 @@ Result<GlyphAtlasFrame> prepare_glyph_atlas(const UiDrawList& list, GlyphCache& 
         fail("out_of_range", "/limits", "Use page_size 4..2048, pages 1..64 and a positive glyph occurrence limit.");
     if (!first.value || !limits.pages || first.value > UINT64_MAX - (limits.pages - 1))
         fail("invalid_handle", "/first_image", "Reserve a nonzero consecutive image handle range without overflow.");
+    const auto passed = [&](const DrawGlyphRun& run) {
+        return std::ranges::find(limits.pass_through_fonts, run.run.font) != limits.pass_through_fonts.end();
+    };
     std::size_t occurrences = 0;
     for (std::size_t i = 0; i < list.commands.size(); ++i) {
         const auto path = "/commands/" + std::to_string(i);
@@ -60,7 +63,7 @@ Result<GlyphAtlasFrame> prepare_glyph_atlas(const UiDrawList& list, GlyphCache& 
                     if (const auto* texture = std::get_if<ImageHandle>(&value); texture && reserved(*texture))
                         report_collision(detail::pointer_token(name));
         }
-        if (const auto* run = std::get_if<DrawGlyphRun>(&list.commands[i])) {
+        if (const auto* run = std::get_if<DrawGlyphRun>(&list.commands[i]); run && !passed(*run)) {
             if (run->run.glyphs.size() > limits.glyphs - std::min(occurrences, limits.glyphs))
                 fail("glyph_limit", path + "/run/glyphs", "Reduce glyph occurrences or increase the declared limit.");
             else
@@ -79,7 +82,7 @@ Result<GlyphAtlasFrame> prepare_glyph_atlas(const UiDrawList& list, GlyphCache& 
     std::uint32_t x = 0, y = 0, row_height = 0;
     for (std::size_t i = 0; i < list.commands.size(); ++i) {
         const auto* run = std::get_if<DrawGlyphRun>(&list.commands[i]);
-        if (!run) {
+        if (!run || passed(*run)) {
             output.draw_list.commands.push_back(list.commands[i]);
             continue;
         }
