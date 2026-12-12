@@ -1,6 +1,6 @@
 # Popup and Tooltip
 
-The [dedicated example](../../examples/popup-tooltip/main.cpp) implements a theme selection Popup and explanatory Tooltip using public `kumihimo::core` APIs. It is a deterministic scripted/headless example, not a desktop window. [UI model](../architecture/ui-model.md#implemented-c-form-authoring), [layout](../architecture/layout.md#implemented-anchored-popups) and [input](../architecture/input.md#implemented-popup-and-tooltip-interaction) own the contracts; [support](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#popup-and-tooltip-evidence--2026-11-04) owns validation limits.
+Popup and Tooltip show a theme selection and an explanation with public `kumihimo::core` APIs. The [theme fixture](../../tests/render/latest_ui/popup_tooltip.cpp) of the [latest-UI GPU regression](development.md#latest-ui-gpu-regression) scripts both; the menus and combo boxes build on Popup. [UI model](../architecture/ui-model.md#implemented-c-form-authoring), [layout](../architecture/layout.md#implemented-anchored-popups) and [input](../architecture/input.md#implemented-popup-and-tooltip-interaction) own the contracts; [support](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#popup-and-tooltip-evidence--2026-11-04) owns validation limits.
 
 ## Compose at the root
 
@@ -36,17 +36,13 @@ Ordinary pointer dispatch cancels presses when a new `UiTree` identity replaces 
 
 Refresh closed views too, so selection, external closure and reopening have distinct transitions. Tooltip is noninteractive and does not consume Cancel itself; the host arbitrates overlapping transient UI. Popup is non-modal: Tab/directional movement uses ordinary global focus candidates, with no trap or newly introduced focus scope.
 
-## Build and run
-
-From the repository root with the documented [core toolchain](development.md#core-build-workflow):
+## Check it
 
 ```powershell
-cmake -S . -B build
-cmake --build build --config Debug --target kumihimo_popup_tooltip kumihimo_popup_tests --parallel 4
-ctest --test-dir build -C Debug -R '^(popup|popup_tooltip)$' --output-on-failure
-& .\build\Debug\kumihimo_popup_tooltip.exe
+cmake --build build --config Debug --target kumihimo_popup_tests --parallel 4
+ctest --test-dir build -C Debug -R '^popup$' --output-on-failure --no-tests=error
 ```
 
-The example checks pointer selection, keyboard opening, gamepad navigation/selection/Cancel, outside-click consumption, scroll/resize placement and anchor removal. The owner fixture additionally checks four sides, flip/shift, CPU background pixels against hit order, Tooltip transparency, suppression, stale input and serialized property validation.
+The fixture checks pointer selection, keyboard opening, gamepad navigation/selection/Cancel, outside-click consumption, scroll/resize placement and anchor removal. The owner fixture additionally checks four sides, flip/shift, CPU background pixels against hit order, Tooltip transparency, suppression, stale input and serialized property validation.
 
 No native window/device, real-font capture, automatic Tooltip timer, modal, Portal, nested popup anchoring or controller-specific replay event format is included. Dedicated [Menu/ContextMenu compositions](menu-context.md) add menu roles, ordered navigation and context triggers separately; ordinary Popup buttons do not acquire that policy implicitly.

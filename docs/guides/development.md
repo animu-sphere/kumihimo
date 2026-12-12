@@ -12,9 +12,7 @@ Run these PowerShell commands from the repository root, with the toolchain recor
 cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Debug
 ctest --test-dir build -C Debug --output-on-failure
-& .\build\Debug\kumihimo_hello_ui.exe
-& .\build\Debug\kumihimo_flex_layout.exe
-& .\build\Debug\kumihimo_pointer_menu.exe
+& .\build\Debug\kumihimo_first_app.exe
 & .\build\Debug\kumihimo_tool_panel.exe
 ```
 
@@ -35,7 +33,7 @@ The `ninja-debug` and `ninja-release` presets configure the same options as sing
 cmake --preset ninja-debug
 cmake --build --preset ninja-debug
 ctest --preset ninja-debug
-& .\build-ninja-debug\kumihimo_hello_ui.exe
+& .\build-ninja-debug\kumihimo_first_app.exe
 ```
 
 A Ninja build places executables directly in its build directory, not in a `Debug` or `Release` subdirectory; the paths elsewhere in this guide are those of the Visual Studio generator. Presets need CMake 3.21 or later; configuring without them keeps the declared 3.20 minimum.
@@ -45,6 +43,16 @@ A Ninja build places executables directly in its build directory, not in a `Debu
 The presets are a local convenience, not a platform support claim. Project option defaults live in [KumihimoOptions.cmake](../../cmake/KumihimoOptions.cmake); the [measurement script](../../scripts/measure-core-ci.ps1) remains the authority for CI configuration, suite selection and parallelism and chooses the installed default Visual Studio generator unless given `-Generator ninja`. The `core-dev` preset pins the documented local Visual Studio generator; no preset selects a CI suite, and each runs the full inventory. Use ordinary configure arguments for other toolchains or optional modules.
 
 The [tool-panel example](../../examples/tool-panel/main.cpp) is a scripted, core-only component/command host with placeholder text. Its source demonstrates keyed rows, reactive updates, explicit cleanup/publication and inspection; it opens no window.
+
+## Examples
+
+[examples](../../examples/) holds three kinds of program, each with an owning page and a CTest:
+
+- The getting-started path: the [first app](first-app.md) and the copyable [Settings starter](settings-starter.md).
+- Reference applications that grow with the library: the [Hierarchy / Inspector](inspector-hierarchy.md) and the consumer fixtures that the [integration pages](../integrations/) own, such as Settings, the tool panel, the editor prototype and the [renderer telemetry panel](renderer-diagnostics.md).
+- Host integrations, which show what a host owns around a backend: the [Vulkan menu](../../examples/vulkan-menu/main.cpp) and the [external texture host](external-texture.md).
+
+A widget or feature is shown by its contract test, its guide's code and its use in a reference application, not by an example of its own. Add an example only for a host, process or lifetime that no existing one can express; extend a reference application otherwise. The applications that the [latest-UI GPU regression](#latest-ui-gpu-regression) compares are [test fixtures](../../tests/render/latest_ui/fixtures.hpp), compiled only into that suite.
 
 ## Editor panel fixture
 
@@ -356,7 +364,7 @@ The same CTest workflow exercises reference and adjacent-batch paths. Use the co
 
 ### Latest UI GPU regression
 
-With examples enabled, `vulkan_ui` reuses the ordinary operations in the Stack toolbar, Grid Inspector, Popup/Tooltip, Modal/Dialog, TreeView/ListView, Menu/ContextMenu and Settings starter (Dropdown, Slider and SplitPane). Seven applications expose synchronous borrowed-frame observers only to the fixture build; their standalone core-only entry points and copied Settings starter remain independent of Vulkan.
+With examples enabled, `vulkan_ui` runs the ordinary operations of seven scripted applications: the Stack toolbar, Grid Inspector, Popup/Tooltip, Modal/Dialog, TreeView/ListView and Menu/ContextMenu [fixtures](../../tests/render/latest_ui/fixtures.hpp), and the Settings starter (Dropdown, Slider and SplitPane). They expose synchronous borrowed-frame observers to the fixture build. The six fixtures have no entry point of their own, and the copyable Settings starter stays independent of Vulkan.
 
 The fixture captures 31 named accepted states at scales 1, 1.25, 1.5 and 2: 124 cases in RGBA8 sRGB over opaque white. Procedural, scaled 5x7 marks use placeholder metrics, not real font shaping. Every case compares both Vulkan paths over the whole frame within 2/255 encoded channels, repeats the batch capture byte-for-byte, and compares with scalar CPU within the same encoded tolerance outside explicitly recorded raster-boundary pixels. Those exclusions are only pixel centers within one device subpixel unit of an axis-aligned outer/inner edge and, for hard rounded fills and borders (such as the Settings scrollbar thumb), centers within the larger of that unit and 2^-10 device pixels of the clamped rounded boundary (the inner border radius reduced by the widest side), restricted by the active clip; more than 95% of CPU pixels must remain. Transforms, ellipse, smooth and procedural fills, shadows and strokes require extending this oracle, rather than silently relaxing it. Each operation must change the initial capture.
 

@@ -1496,7 +1496,7 @@ std::optional<std::string> read_view(std::string_view name) {
 } // namespace
 
 #ifdef KUMIHIMO_EXAMPLE_LIBRARY
-#include "../fixtures.hpp"
+#include "../../tests/render/latest_ui/fixtures.hpp"
 int kumihimo::examples::run_settings_starter(const FrameObserver& observer) {
     try {
         std::vector<UiDrawList> frames;

@@ -16,7 +16,7 @@ Dispatch before ordinary input. Logical Cancel or unmodified Escape sets `dismis
 
 If dispatch itself first observes an open/close transition, that event is consumed rather than activating a newly recovered control or the background. Normal hosts refresh before routing so ordinary inside events pass through unchanged.
 
-`active` exposes host arbitration state, not OS capture or a global command filter. Hosts must gate world input, owner-free shortcuts and other transient UI themselves, and route panel scroll/focus reveal through the ordinary APIs. The [guide](../guides/modal-dialog.md), [owner fixture](../../tests/input/modal_tests.cpp) and [settings-reset consumer](../../examples/modal-dialog/main.cpp) define usage and checks. Nested/stacked modal lifetimes and Portal relocation remain unsupported/proposed.
+`active` exposes host arbitration state, not OS capture or a global command filter. Hosts must gate world input, owner-free shortcuts and other transient UI themselves, and route panel scroll/focus reveal through the ordinary APIs. The [guide](../guides/modal-dialog.md), [owner fixture](../../tests/input/modal_tests.cpp) and [settings-reset fixture](../../tests/render/latest_ui/modal_dialog.cpp) define usage and checks. Nested/stacked modal lifetimes and Portal relocation remain unsupported/proposed.
 
 ## Implemented Popup and Tooltip interaction
 
@@ -30,7 +30,7 @@ Dispatch runs before pointer/focus routing. Any pointer press outside the popup,
 
 `pointer_events: false` excludes a node and its descendants from pointer hits independently of disabled state. It does not suppress painting, semantic text, focus eligibility or semantic actions; Tooltip composition contains only nonfocusable Text. Thus help never intercepts the anchor or a control beneath it. Ordinary popup option buttons remain ordinary semantic buttons; no tooltip role, accessibility description relationship or native accessibility adapter is introduced.
 
-[Owner checks](../guides/testing.md#verification-ownership) for Popup and Tooltip are listed in testing, with the [dedicated example](../../examples/popup-tooltip/main.cpp) as the consumer. The [guide](../guides/popup-tooltip.md) owns the host procedure.
+[Owner checks](../guides/testing.md#verification-ownership) for Popup and Tooltip are listed in testing, with the [theme fixture](../../tests/render/latest_ui/popup_tooltip.cpp) of the latest-UI GPU regression as the consumer. The [guide](../guides/popup-tooltip.md) owns the host procedure.
 
 ## Implemented Menu and ContextMenu interaction
 
@@ -315,6 +315,6 @@ Drag-and-drop payloads are typed values, not bytes or strings. A payload declare
 
 ## Verification
 
-[Owner checks](../guides/testing.md#verification-ownership) for pointer, focus and scroll dispatch and for Win32 input normalization are listed in testing. They use synthetic events; rejected calls must leave state unchanged. The core-only [pointer-menu example](../../examples/pointer-menu/main.cpp) shows that clicks and logical commands request the same host actions.
+[Owner checks](../guides/testing.md#verification-ownership) for pointer, focus and scroll dispatch and for Win32 input normalization are listed in testing. They use synthetic events; rejected calls must leave state unchanged.
 
 The Win32 host smoke posts window messages and scripted gamepad samples in place of XInput, so none of it is physical-device evidence; physical sessions are recorded only in [support](../reference/support-matrix.md). Transformed targeting, full propagation, general focus scopes and native or external drag and drop require later fixtures; the bounded Modal has its own owner checks, not native evidence.

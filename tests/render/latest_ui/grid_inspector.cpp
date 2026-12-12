@@ -1,7 +1,7 @@
 #include <kumihimo/ui/authoring.hpp>
 #include <kumihimo/commands/execution.hpp>
 #include <kumihimo/input/focus.hpp>
-#include "../fixtures.hpp"
+#include "fixtures.hpp"
 #include <iostream>
 #include <stdexcept>
 
@@ -297,7 +297,3 @@ int kumihimo::examples::run_grid_inspector(const FrameObserver& observer) {
         return 1;
     }
 }
-
-#ifndef KUMIHIMO_EXAMPLE_LIBRARY
-int main() { return kumihimo::examples::run_grid_inspector({}); }
-#endif
