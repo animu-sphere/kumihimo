@@ -29,11 +29,11 @@ endif()
 if(NOT BUILD_TESTING OR NOT CMAKE_PROJECT_NAME STREQUAL "KumihimoSourceConsumer")
     message(FATAL_ERROR "Kumihimo changed the host's testing or project ownership.")
 endif()
-if(KUMIHIMO_BUILD_TESTING OR KUMIHIMO_BUILD_EXAMPLES OR KUMIHIMO_BUILD_TOOLS OR TARGET kumihimo_snapshot OR
+if(KUMIHIMO_BUILD_TESTING OR KUMIHIMO_BUILD_EXAMPLES OR KUMIHIMO_BUILD_TOOLS OR KUMIHIMO_INSTALL OR TARGET kumihimo_snapshot OR
    TARGET kumihimo_pr_tests OR TARGET kumihimo_fixture_tests OR TARGET kumihimo_wide_tests OR TARGET kumihimo_suite_core OR
    TARGET kumihimo_document_tests OR TARGET kumihimo_first_app OR TARGET kumihimo_vulkan_tests OR
    TARGET kumihimo_vulkan_menu OR TARGET kumihimo_fonts)
-    message(FATAL_ERROR "Embedded defaults must exclude Kumihimo tests/examples/tools and fonts.")
+    message(FATAL_ERROR "Embedded defaults must exclude Kumihimo tests/examples/tools, install rules and fonts.")
 endif()
 if(NOT CONSUMER_WITH_VULKAN AND (TARGET kumihimo::vulkan OR TARGET Vulkan::Vulkan OR KUMIHIMO_SLANGC))
     message(FATAL_ERROR "Core-only consumption must perform no Vulkan/Slang discovery.")

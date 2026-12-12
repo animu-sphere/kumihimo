@@ -1,10 +1,10 @@
 # Installed SDK (CMake package)
 
-> Proposed design; nothing on this page is implemented. Kumihimo is consumed from source today through the [source-consumption workflow](../guides/development.md#source-consumption-workflow), and [support](../reference/support-matrix.md) records distribution as source only. The initial milestone is in [current work](../roadmap/current.md#installed-sdk); later slices are in the [backlog](../roadmap/backlog.md#unscheduled--installed-sdk).
+> Proposed design, partly implemented: `KUMIHIMO_INSTALL` and the [install rules](../guides/development.md#install-workflow) for the static core, its headers, export targets and licenses. Everything else on this page is proposed; Kumihimo is consumed from source through the [source-consumption workflow](../guides/development.md#source-consumption-workflow). The initial milestone is in [current work](../roadmap/current.md#installed-sdk); later slices are in the [backlog](../roadmap/backlog.md#unscheduled--installed-sdk).
 
 ## Goal
 
-Let an independent C++ project use an installed Kumihimo through `cmake --install` and `find_package(kumihimo CONFIG REQUIRED)`, with the same public target names as `add_subdirectory` and FetchContent, without reaching Kumihimo's source or build tree and without knowing its internal structure. Source consumption stays supported and unchanged.
+Let an independent C++ project use an installed Kumihimo through `cmake --install` and `find_package(kumihimo CONFIG REQUIRED)`, with the same public target names as `add_subdirectory` and FetchContent, without reaching Kumihimo's source or build tree and without knowing its internal structure. Source consumption stays available, but no external source consumer exists yet, so its options and build layout carry no compatibility promise and may change with the package.
 
 ## Design rules
 
@@ -49,7 +49,7 @@ What an installed package has to account for, read from the build files and publ
 
 | Build target | Kind and option | Public include root | Link interface | Install concern |
 | --- | --- | --- | --- | --- |
-| `kumihimo_core` (`kumihimo::core`) | Library, always built; type follows `BUILD_SHARED_LIBS` | `include/` | None; `cxx_std_20`; `/utf-8` public under MSVC | Include directory is a plain source path; no install rules |
+| `kumihimo_core` (`kumihimo::core`) | Library, always built; type follows `BUILD_SHARED_LIBS` | `include/` | None; `cxx_std_20`; `/utf-8` public under MSVC | Exported and installed; no package configuration yet |
 | `kumihimo_vulkan` (`kumihimo::vulkan`) | Library, `KUMIHIMO_BUILD_VULKAN`; needs CMake 3.23 | `backends/vulkan/include/` (includes `vulkan/vulkan.h`) | core and `Vulkan::Vulkan`, public | `find_dependency(Vulkan 1.3)`; primitive SPIR-V exists only in the build tree |
 | `kumihimo_fonts` (`kumihimo::fonts`) | Library, `KUMIHIMO_BUILD_FONTS` | `modules/fonts/include/` | core public; `harfbuzz::harfbuzz`, `Freetype::Freetype` private | A static link exports both as link-only dependencies at their pinned versions; their runtime DLLs stay the host's |
 | `kumihimo_snapshot` (`kumihimo::snapshot`) | Library, `KUMIHIMO_BUILD_TOOLS` | `tools/snapshot/include/` | core | Development tooling |
@@ -60,31 +60,25 @@ What an installed package has to account for, read from the build files and publ
 ### Findings
 
 - **Public headers.** Every header under `include/kumihimo` (and each module's `include/kumihimo/<module>`) is public; internal headers live beside the sources in `src/` and module directories. Public headers include only the standard library, other Kumihimo headers and, in the Vulkan module, `vulkan/vulkan.h`. No header is generated. Installing the include trees whole therefore matches the public surface.
-- **Library type.** No symbol carries an export annotation, so a shared core is not a supported product: on Windows it would have no import library. The installed package is static until a shared library and ABI policy exists.
 - **Compile requirements.** `cxx_std_20` is a public compile feature and `/utf-8` a public MSVC option, needed by consumers compiling headers with UTF-8 literals. Warning levels and `CXX_EXTENSIONS OFF` stay private to Kumihimo.
-- **Configurations.** The MSVC runtime library follows CMake's default (`/MD`, `/MDd` for Debug), so a consumer must link the configuration that matches its own; Debug and Release installed into one prefix need distinct file names.
+- **Configurations.** The MSVC runtime library follows CMake's default (`/MD`, `/MDd` for Debug), so a consumer must link the configuration that matches its own.
 - **Version.** `VERSION` is the only version source and already becomes the project version; the package version file reads it from there.
 - **Runtime assets of core.** None. Documents, `.kumihimo` views and replays are text or files the host names; `kumihimo_view schema` prints its schema from code.
 - **Vulkan assets.** The renderer takes SPIR-V words from the host. The primitive shaders are compiled to `<build>/backends/vulkan/shaders/primitive.*.spv`, and the Vulkan menu reads them from that build path. The host shader functions `kumihimo_add_procedural_fill`, `kumihimo_add_custom_shape`, `kumihimo_add_shaped_fill` and `kumihimo_add_fragment_artifact` need `slangc`, the ABI `.slang` headers in `backends/vulkan/shaders`, `backends/vulkan/cmake/shader_parameters.cmake` and the manifest tool, all found through source-tree cache variables.
 - **Text assets.** The Noto fonts are test fixtures, not a bundled default, and are not installed.
-- **Licenses.** `LICENSE` and `THIRD_PARTY_NOTICES.md` are at the repository root.
 - **Embedding.** Embedded configures already default tests, examples and tools OFF, and the [source consumer](../../tests/cmake/consumer/CMakeLists.txt) checks that core-only inclusion performs no Vulkan or Slang discovery and leaves the host's testing and project ownership alone.
 
 ## Design
 
-### Install option
-
-`KUMIHIMO_INSTALL` defaults ON for a standalone configure and OFF when embedded; a host can set it before inclusion. Install rules, `GNUInstallDirs` and `CMakePackageConfigHelpers` are used only when it is ON, in a dedicated `cmake/KumihimoInstall.cmake` included after the targets it installs. With it ON, configure rejects a shared core.
-
 ### Export and layout
 
-Each library gets `$<BUILD_INTERFACE:...>`/`$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>` include directories and an `EXPORT_NAME` equal to its alias suffix, so the exported name and the source alias agree. Libraries take a Debug postfix. Each package component has its own export set and targets file.
+The [install workflow](../guides/development.md#install-workflow) owns what core installs today. Each optional library follows it: a build-interface include directory with the installed one added by `install(TARGETS ... INCLUDES DESTINATION)`, an `EXPORT_NAME` equal to its alias suffix, a Debug postfix, and its own export set and targets file.
 
 ```text
 <prefix>/
   include/kumihimo/...
   lib/
-    kumihimo_core.lib, kumihimo_cored.lib     (libkumihimo_core.a elsewhere)
+    kumihimo_core.lib, kumihimo_cored.lib
     cmake/kumihimo/
       kumihimoConfig.cmake
       kumihimoConfigVersion.cmake
@@ -127,7 +121,6 @@ Tests inside the source tree cannot show that an install works, so an independen
 | --- | --- |
 | Core-only install, `find_package`, link and run | Initial |
 | Consumer build with the source and build trees unreachable, after moving the prefix | Initial |
-| Existing `add_subdirectory` and FetchContent consumers unchanged | Initial |
 | Required, optional and unknown component behavior; version mismatch; repeated `find_package` | Initial |
 | Debug and Release installed into one prefix, consumed with a multi-config generator | Initial |
 | Vulkan and fonts, alone and together; configure and link without a GPU | Later |
@@ -136,11 +129,10 @@ Tests inside the source tree cannot show that an install works, so an independen
 
 ## Slices
 
-Each slice is an independent pull request. Slices 1 to 3 are the initial milestone; the rest follow demand.
+Each slice is an independent pull request. Slices 2 and 3 complete the initial milestone; the rest follow demand.
 
 | Slice | Content | Done when |
 | --- | --- | --- |
-| 1 | `KUMIHIMO_INSTALL`, `GNUInstallDirs`, core export, headers, licenses, Debug postfix, static-only guard | `cmake --install` writes the core library, headers and targets files, and the installed files name no source or build path |
 | 2 | Package configuration, version file and component resolution with diagnostics | An isolated consumer finds and links `kumihimo::core` from a staging prefix |
 | 3 | Relocation, both configurations in one prefix, component and version checks, CI and consumer guide | The initial checks above pass in CI and the guide documents installed consumption |
 | 4 | `vulkan` and `fonts` components | Each installs and is found alone or together |
