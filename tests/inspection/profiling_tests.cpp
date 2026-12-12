@@ -139,20 +139,36 @@ void nested_updates_record_one_frame() {
     auto p = profiler(clock);
     p.begin(1);
     p.begin(2);
-    check(!p.end(FrameOutcome::accepted, 5), "An inner end records nothing");
+    p.count(WorkCounter::nodes, 4);
+    p.set(WorkCounter::nodes, 9);
+    check(!p.end(FrameOutcome::rejected), "An inner end records nothing");
     check(p.open(), "The outer frame stays open");
-    check(p.end(FrameOutcome::rejected) == 1, "The outermost end records the frame");
+    p.begin();
+    p.end(FrameOutcome::accepted, 5);
+    p.begin();
+    p.end(FrameOutcome::rejected);
+    check(p.end(FrameOutcome::unchanged) == 1, "The outermost end records the frame");
     check(!p.end(FrameOutcome::accepted), "An end without a frame records nothing");
+    p.begin();
+    p.begin();
+    p.end(FrameOutcome::rejected);
+    p.end(FrameOutcome::unchanged);
+    p.begin();
+    p.end(FrameOutcome::unchanged);
     const auto snapshot = p.snapshot();
-    check(snapshot.frames.size() == 1 && snapshot.frames[0].host_frame == 1 &&
-              snapshot.frames[0].outcome == FrameOutcome::rejected && !snapshot.frames[0].generation,
-          "A rejected attempt keeps no generation");
+    check(snapshot.frames.size() == 3 && snapshot.frames[0].host_frame == 1, "Nested updates record one frame");
+    check(snapshot.frames[0].outcome == FrameOutcome::accepted && snapshot.frames[0].generation == 5u,
+          "A part that accepted makes the frame accepted with its generation");
+    check(snapshot.frames[0].counter(WorkCounter::nodes) == 9u, "set replaces a counter");
+    check(snapshot.frames[1].outcome == FrameOutcome::rejected && !snapshot.frames[1].generation,
+          "A rejected part without an accepted one makes the frame rejected, without a generation");
+    check(snapshot.frames[2].outcome == FrameOutcome::unchanged, "Unchanged parts leave the frame unchanged");
     const auto readings = clock.readings;
     {
         auto outside = p.stage(CpuStage::layout);
         p.count(WorkCounter::nodes);
     }
-    check(clock.readings == readings && p.snapshot().recorded == 1, "Scopes outside a frame are inactive");
+    check(clock.readings == readings && p.snapshot().recorded == 3, "Scopes outside a frame are inactive");
 }
 
 void history_is_bounded() {

@@ -3704,6 +3704,135 @@ void tab_rearrange() {
     rejected(own, "", "dock_space_rearrange");
 }
 
+namespace {
+// A clock that moves one nanosecond per reading, so every measured stage takes time.
+class TickingClock final : public ProfileClock {
+public:
+    std::uint64_t now() noexcept override { return ++time; }
+    std::uint64_t time = 0;
+};
+} // namespace
+
+// A host-owned profiler records each call as a frame with its stages, outcome and counters, and changes nothing the
+// runtime presents.
+void profiling() {
+    PlaceholderTextShaper text;
+    TickingClock clock;
+    auto profiler = take(FrameProfiler::create({.enabled = true, .clock = &clock}));
+    std::size_t prepared = 0;
+    const auto run = [&](FrameProfiler* recorder) {
+        auto app = std::make_unique<Runtime>(RuntimeOptions{.viewport = viewport,
+                                                            .text = &text,
+                                                            .prepare =
+                                                                [&](const UiDrawList&) {
+                                                                    ++prepared;
+                                                                    return std::vector<Diagnostic>{};
+                                                                },
+                                                            .profiler = recorder});
+        const auto broken = app->state("broken", false);
+        const auto count = app->state("count", 0);
+        (void)app->command(
+            Command("app.add", "Add").run([count](Change& change) { change.set(count, count.read() + 1); }));
+        (void)app->command(Command("app.break", "Break").run([broken](Change& change) { change.set(broken, true); }));
+        (void)app->command(Command("app.refuse", "Refuse").run([](Change& change) {
+            change.fail("app_refused", "The application refused the change.");
+        }));
+        (void)app->command(Command("app.idle", "Idle").run([](Change&) {}));
+        take(app->mount([count, broken] {
+            return Column({Text("Count " + std::to_string(count.read())).id("count"),
+                           Button("Add", "app.add").id("add"),
+                           Label("Name", broken.read() ? "" : "count").id("caption")});
+        }));
+        return app;
+    };
+    const auto frames = [&] { return profiler.snapshot().frames; };
+    const auto last = [&] { return frames().back(); };
+    const auto available = [](const FrameProfile& frame, CpuStage stage) {
+        return frame.stage(stage).calls > 0 && frame.stage(stage).exclusive.status == SampleStatus::available;
+    };
+    const auto skipped = [](const FrameProfile& frame, CpuStage stage) {
+        return frame.stage(stage).calls == 0 && frame.stage(stage).exclusive.status == SampleStatus::skipped;
+    };
+
+    auto app = run(&profiler);
+    auto frame = last();
+    check(frames().size() == 1 && frame.outcome == FrameOutcome::accepted &&
+              frame.generation == app->inspection().generation,
+          "Mounting records one accepted frame with the presentation's generation");
+    check(frame.counter(WorkCounter::nodes) == app->presentation().tree.size() &&
+              frame.counter(WorkCounter::draw_commands) == app->frame().commands.size() &&
+              frame.counter(WorkCounter::semantic_nodes) == app->inspection().semantics.nodes.size() &&
+              frame.counter(WorkCounter::layout_passes) >= 1u && !frame.counter(WorkCounter::commands),
+          "Mounting counts the presentation's nodes, paint, semantics and layout passes, and no commands");
+    for (const auto stage : {CpuStage::document_update, CpuStage::style, CpuStage::layout, CpuStage::semantics,
+                             CpuStage::paint, CpuStage::render_prepare})
+        check(available(frame, stage), "Mounting times every presentation stage");
+    for (const auto stage :
+         {CpuStage::commands, CpuStage::reactive, CpuStage::text, CpuStage::command_record, CpuStage::scalar_raster})
+        check(skipped(frame, stage), "Stages the runtime does not run or separate are skipped");
+    check(frame.stage(CpuStage::document_update).inclusive == frame.stage(CpuStage::document_update).exclusive,
+          "The document update stage closes before styles resolve");
+
+    check(take(app->invoke("app.add")).replaced, "The command replaces the presentation");
+    frame = last();
+    check(frame.outcome == FrameOutcome::accepted && available(frame, CpuStage::commands) &&
+              frame.counter(WorkCounter::commands) == 1u && frame.generation == app->inspection().generation,
+          "A command's frame times its handler and counts it");
+
+    const auto generation = app->inspection().generation;
+    check(!app->invoke("app.break"), "A replacement that fails lowering is rejected");
+    frame = last();
+    check(frame.outcome == FrameOutcome::rejected && !frame.generation && !frame.counter(WorkCounter::nodes) &&
+              frame.counter(WorkCounter::commands) == 1u && available(frame, CpuStage::document_update) &&
+              app->inspection().generation == generation,
+          "A rejected attempt records its work without a generation");
+    check(!take(app->invoke("app.refuse")).replaced && last().outcome == FrameOutcome::unchanged &&
+              skipped(last(), CpuStage::document_update),
+          "A failed command changes nothing and composes nothing");
+    check(!take(app->dispatch({1us, KeyDown{Key::a}}, CommandSource::keyboard)).replaced &&
+              last().outcome == FrameOutcome::unchanged,
+          "Input that changes nothing is an unchanged frame");
+    const auto focused = take(app->dispatch({2us, FocusNext{}}, CommandSource::keyboard));
+    check(app->focused() == "add" && !focused.replaced && last().outcome == FrameOutcome::unchanged &&
+              available(last(), CpuStage::semantics) && skipped(last(), CpuStage::paint),
+          "A focus move without focus rules resolves styles, paints nothing new and captures semantics again");
+    // Nothing here follows time, so a new time paints the same frame.
+    check(!take(app->advance(.5)).replaced && !take(app->advance(.5)).replaced, "Advancing keeps a static frame");
+    const auto all = frames();
+    const auto& advanced = all[all.size() - 2];
+    check(advanced.outcome == FrameOutcome::unchanged && available(advanced, CpuStage::paint) &&
+              skipped(advanced, CpuStage::style) && skipped(advanced, CpuStage::layout) &&
+              skipped(advanced, CpuStage::render_prepare) && skipped(all.back(), CpuStage::paint),
+          "Advancing times paint alone, and the same time paints nothing");
+
+    // A host frame around several calls records one frame, accepted when any call accepted.
+    const auto recorded = profiler.snapshot().recorded;
+    profiler.begin(77);
+    (void)take(app->invoke("app.add"));
+    (void)take(app->invoke("app.idle"));
+    profiler.end(FrameOutcome::unchanged);
+    frame = last();
+    check(profiler.snapshot().recorded == recorded + 1 && frame.host_frame == 77u &&
+              frame.outcome == FrameOutcome::accepted && frame.counter(WorkCounter::commands) == 2u &&
+              frame.stage(CpuStage::commands).calls == 2,
+          "A host frame around several calls records one frame with both calls' work");
+
+    // Profiling off, and no profiler, present the same.
+    profiler.enable(false);
+    const auto readings = clock.time;
+    (void)take(app->invoke("app.add"));
+    check(clock.time == readings && profiler.snapshot().recorded == recorded + 1,
+          "A disabled profiler reads no clock and records nothing");
+    auto plain = run(nullptr);
+    for (int i = 0; i < 3; ++i) (void)take(plain->invoke("app.add"));
+    (void)take(plain->dispatch({2us, FocusNext{}}, CommandSource::keyboard));
+    (void)take(plain->advance(.5));
+    check(plain->frame() == app->frame() && take(plain->semantic("count")).name == "Count 3" &&
+              take(app->semantic("count")).name == "Count 3" && plain->focused() == app->focused(),
+          "Profiling changes neither paint nor semantics");
+    check(prepared > 0, "The host's preparation ran");
+}
+
 int main() {
     try {
         commands_and_routes();
@@ -3746,9 +3875,10 @@ int main() {
         ime_routing();
         replay_recording();
         host_integration();
+        profiling();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, clipboard, caret placement, capture, focus, "
-               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal, tab and radio binding, ComboBox popup and binding, ColorPicker, SearchableComboBox, menu, menu bar, command palette, number scrub and adjustment, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording and host integration "
+               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal, tab and radio binding, ComboBox popup and binding, ColorPicker, SearchableComboBox, menu, menu bar, command palette, number scrub and adjustment, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording, host integration and profiling "
                "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

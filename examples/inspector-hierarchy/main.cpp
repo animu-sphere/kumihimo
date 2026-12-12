@@ -2189,6 +2189,7 @@ public:
 
 private:
     StyleSheet sheet = appearance(state, {}); // The first presentation's; later states bring their own.
+    FrameProfiler* profiler = nullptr;        // The benchmark's, when it profiles.
     ui::Runtime runtime{{.viewport = viewport,
                          .text = &text,
                          .sheet = &sheet,
@@ -2208,7 +2209,8 @@ private:
                          .marks = [this](const UiTree& tree, InteractionState& marks) { mark(tree, marks); },
                          .prepare = [this](const UiDrawList& paint) -> std::vector<Diagnostic> {
                              return prepare_paint ? prepare_paint(paint) : std::vector<Diagnostic>{};
-                         }}};
+                         },
+                         .profiler = profiler}};
     // The state the runtime presents: the accepted state, or a change's candidate while it is prepared.
     Signal<std::shared_ptr<const State>> shown = runtime.state("inspector", std::make_shared<const State>(state));
     // The Hierarchy row drag the runtime routes and presents through this state.
@@ -2221,7 +2223,8 @@ private:
 public:
     View view{take(CommandSnapshot::publish(registry, 1, CommandMode::production, eligibility))};
 
-    explicit App(std::size_t extra_items = default_extra_items) : state(initial_state(extra_items)) {
+    explicit App(std::size_t extra_items = default_extra_items, FrameProfiler* profiler = nullptr)
+        : state(initial_state(extra_items)), profiler(profiler) {
         present_material(state);
         sheet = appearance(state, {});
         (void)shown.write(std::make_shared<const State>(state));
@@ -8657,7 +8660,7 @@ inspector_benchmark::Counters benchmark_counts(const App& app) {
 }
 
 inspector_benchmark::Counters benchmark_name_edit(inspector_benchmark::Sample& sample, std::size_t extra_items) {
-    App app(extra_items);
+    App app(extra_items, sample.profiler);
     app.focus_id("name");
     app.input({1us, KeyDown{Key::a, {.control = true}}});
     constexpr auto name = "Edited cube";
@@ -8677,7 +8680,7 @@ int benchmark(std::span<char*> args) {
     const std::array workloads{
         Workload{"launch", "Construct the Inspector and publish its initial view",
                  [](Sample& sample) {
-                     auto app = sample.time([] { return App{}; });
+                     auto app = sample.time([&] { return App(default_extra_items, sample.profiler); });
                      require(app.state.selected == "cube" && app.observed("name").value == "Cube" &&
                                  !app.view.paint.commands.empty(),
                              "Benchmark launch must publish the initial Cube view");
@@ -8694,7 +8697,7 @@ int benchmark(std::span<char*> args) {
                  }},
         Workload{"hover", "Move the pointer from the Cube row to the Sphere row of the 17-item Inspector",
                  [](Sample& sample) {
-                     App app;
+                     App app(default_extra_items, sample.profiler);
                      const auto style = [&](std::string_view id) -> const ResolvedStyle& {
                          return app.view.styles[app.view.tree->find(id)->index];
                      };
@@ -8711,7 +8714,7 @@ int benchmark(std::span<char*> args) {
                  }},
         Workload{"narrow-resize", "Resize the Inspector from its default viewport to 492 x 384",
                  [](Sample& sample) {
-                     App app;
+                     App app(default_extra_items, sample.profiler);
                      constexpr Size narrow{492, 384};
                      const auto before = app.view.commands.generation();
                      sample.time([&] { app.resize(narrow); });

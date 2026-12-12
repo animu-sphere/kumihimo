@@ -1,6 +1,6 @@
 # Performance Inspector
 
-> Proposed design, partly implemented. The [frame profiler](../architecture/inspection.md#implemented-frame-profiling) is the implemented part; active scope is in [current work](../roadmap/current.md).
+> Proposed design, partly implemented. The [frame profiler](../architecture/inspection.md#implemented-frame-profiling) and its [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) frames are the implemented part; active scope is in [current work](../roadmap/current.md).
 
 ## Goal
 
@@ -22,22 +22,21 @@ One generation can be drawn by several submissions, and one host frame can hold 
 
 ## Remaining slices
 
-Each slice is an independent pull request. Slices 1 to 5 make the first usable version; the rest follow measured demand.
+Each slice is an independent pull request. Slices 1 to 4 make the first usable version; the rest follow measured demand.
 
 | Slice | Content | Done when |
 | --- | --- | --- |
-| 1 | [Runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) instrumentation: an optional host-owned profiler records each public update as a frame with its stages, outcome, generation and work counters | Inspector workloads report stage durations and counters; accepted, unchanged and rejected attempts stay apart |
-| 2 | Renderer statistics and scalar CPU raster timing | Statistics join the successful submission they describe; a rejected submission never reuses the last successful `submission_stats()` |
-| 3 | A reusable line plot and a live Performance Inspector panel | Fixed-sample and live CPU history with a budget line, gaps for missing samples, pause and semantic selection |
-| 4 | Asynchronous Vulkan timestamps | Feature detection, non-blocking reads, several frames in flight, retirement after host-confirmed completion and failure paths are tested |
-| 5 | Combined CPU/GPU view and stacked CPU-stage bars | Late GPU results update the right frame; no CPU stage is counted twice |
-| 6 | Benchmark scenarios and regression tooling | Repeatable workloads with recorded conditions, work-counter comparison and profiling off/on overhead |
-| 7 | Timeline, trace export and histogram | Only what a concrete consumer needs |
-| 8 | Invalidation explanation | Follows stage-based invalidation, showing causes and reduced work |
+| 1 | Renderer statistics and scalar CPU raster timing | Statistics join the successful submission they describe; a rejected submission never reuses the last successful `submission_stats()` |
+| 2 | A reusable line plot and a live Performance Inspector panel | Fixed-sample and live CPU history with a budget line, gaps for missing samples, pause and semantic selection |
+| 3 | Asynchronous Vulkan timestamps | Feature detection, non-blocking reads, several frames in flight, retirement after host-confirmed completion and failure paths are tested |
+| 4 | Combined CPU/GPU view and stacked CPU-stage bars | Late GPU results update the right frame; no CPU stage is counted twice |
+| 5 | Benchmark scenarios and regression tooling | Repeatable workloads with recorded conditions, work-counter comparison and profiling off/on overhead |
+| 6 | Timeline, trace export and histogram | Only what a concrete consumer needs |
+| 7 | Invalidation explanation | Follows stage-based invalidation, showing causes and reduced work |
 
 ## CPU measurement
 
-A monotonic clock measures wall duration, which is neither the thread's CPU time nor CPU utilization; operating-system scheduler and process telemetry come later. Measure only real processing boundaries and never report a cache or incremental counter that the runtime does not have. Fine-grained per-node measurement needs its own opt-in sampling design.
+A monotonic clock measures wall duration, which is neither the thread's CPU time nor CPU utilization; operating-system scheduler and process telemetry come later. Measure only real processing boundaries and never report a cache or incremental counter that the runtime does not have. Text measurement and reactive evaluation still run inside the document update and layout stages; separating them needs a measured boundary, such as a counting text service. Fine-grained per-node measurement needs its own opt-in sampling design.
 
 Update reasons the runtime can already tell apart, such as a document replacement, host change, input, theme, resize, scale, animation or shader reload, are recorded as such; anything else is unknown. No dirty graph is reconstructed ahead of stage-based invalidation.
 

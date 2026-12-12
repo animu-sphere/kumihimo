@@ -220,16 +220,27 @@ void FrameProfiler::count(WorkCounter counter, std::uint64_t amount) noexcept {
     value = saturating_add(value.value_or(0), amount);
 }
 
+void FrameProfiler::set(WorkCounter counter, std::uint64_t value) noexcept {
+    if (depth_ == 0 || !active_) return;
+    frame_.counters[std::size_t(counter)] = value;
+}
+
 std::optional<std::uint64_t> FrameProfiler::end(FrameOutcome outcome, std::optional<std::uint64_t> generation) {
-    if (depth_ == 0 || --depth_ > 0 || !active_) return std::nullopt;
+    if (depth_ == 0) return std::nullopt;
+    if (active_) {
+        if (outcome == FrameOutcome::accepted || frame_.outcome == FrameOutcome::accepted)
+            frame_.outcome = FrameOutcome::accepted;
+        else if (outcome == FrameOutcome::rejected)
+            frame_.outcome = FrameOutcome::rejected;
+        if (generation) frame_.generation = generation;
+    }
+    if (--depth_ > 0 || !active_) return std::nullopt;
     active_ = false;
     const auto end = now();
     while (open_ > 0) {
         --open_;
         drop(stack_[open_].stage);
     }
-    frame_.outcome = outcome;
-    frame_.generation = generation;
     frame_.total = DurationSample::measured(elapsed(frame_start_, end));
     for (std::size_t s = 0; s < cpu_stage_count; ++s) {
         auto& stage = frame_.stages[s];
@@ -285,8 +296,9 @@ void FrameProfiler::clear() noexcept {
     open_ = 0;
 }
 
-ProfileScope::~ProfileScope() {
+void ProfileScope::close() noexcept {
     if (profiler_) profiler_->close(*this);
+    profiler_ = nullptr;
 }
 
 ProfileScope profile_stage(FrameProfiler* profiler, CpuStage stage) {

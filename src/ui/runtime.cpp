@@ -19,6 +19,18 @@ Diagnostic error(std::string code, std::string message) {
 }
 template<class T, class U> Result<T> fail(Result<U>& result) { return {std::nullopt, std::move(result.diagnostics)}; }
 template<class T> Result<T> fail(Diagnostic diagnostic) { return {std::nullopt, {std::move(diagnostic)}}; }
+// Stages a profiler times and counts, when the host supplied one.
+Result<LayoutResult> lay_out_profiled(FrameProfiler* profiler, const LayoutInput& input) {
+    auto scope = profile_stage(profiler, CpuStage::layout);
+    if (profiler) profiler->count(WorkCounter::layout_passes);
+    return compute_layout(input);
+}
+Result<InspectionSnapshot> inspect_profiled(FrameProfiler* profiler, const InspectionInput& input) {
+    auto scope = profile_stage(profiler, CpuStage::semantics);
+    auto captured = capture_inspection(input);
+    if (profiler && captured) profiler->count(WorkCounter::semantic_nodes, captured.value->semantics.nodes.size());
+    return captured;
+}
 // Starts the paint fields' transitions toward `styles` at `now` when the runtime eases them. Geometry, transform
 // and layout tracks are left out, since their targets are presented at once.
 Result<bool> ease(bool enabled, StyleTransitions& transitions, const UiTree& tree,
@@ -412,7 +424,10 @@ struct Runtime::Restyled {
 // layout inputs lay the same tree out again at the offsets its layout clamped, so feedback never scrolls.
 Result<std::optional<Runtime::Restyled>> Runtime::restyle(const View& view, const InteractionState& state) const {
     using R = std::optional<Restyled>;
-    auto styles = checked(resolve_styles({view.tree.get(), sheet_, state, view.instance, theme_}));
+    auto styles = [&] {
+        auto scope = profile_stage(options_.profiler, CpuStage::style);
+        return checked(resolve_styles({view.tree.get(), sheet_, state, view.instance, theme_}));
+    }();
     if (!styles) return fail<R>(styles);
     if (*styles.value == view.styles) return {R{}, {}};
     if (kumihimo::detail::same_layout_inputs(*styles.value, view.styles))
@@ -420,7 +435,8 @@ Result<std::optional<Runtime::Restyled>> Runtime::restyle(const View& view, cons
     std::vector<Point> offsets(view.tree->size());
     for (const auto& box : view.layout.boxes)
         if (box.scroll) offsets[box.node.index] = box.scroll->offset;
-    auto layout = compute_layout({view.tree.get(), *styles.value, view.viewport, options_.text, offsets});
+    auto layout =
+        lay_out_profiled(options_.profiler, {view.tree.get(), *styles.value, view.viewport, options_.text, offsets});
     if (!layout) return fail<R>(layout);
     return {Restyled{std::move(*styles.value), std::move(*layout.value)}, {}};
 }
@@ -455,7 +471,7 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
     std::optional<InspectionSnapshot> inspection;
     if (restyled || focused != view.focused) {
         // The inspection observes focus, so it is captured again when focus moves.
-        auto captured = capture_inspection({view.tree.get(), styles, &layout, &view.sources, focused});
+        auto captured = inspect_profiled(options_.profiler, {view.tree.get(), styles, &layout, &view.sources, focused});
         if (!captured) return located<bool>(view, captured);
         inspection = std::move(*captured.value);
     }
@@ -510,6 +526,31 @@ Runtime::Runtime(RuntimeOptions options)
 }
 Runtime::~Runtime() = default;
 
+template<class Work> Result<RuntimeUpdate> Runtime::profiled(Work&& work) {
+    auto* profiler = options_.profiler;
+    if (!profiler) return work();
+    // A call that throws ends its frame as rejected.
+    struct Frame {
+        FrameProfiler* profiler;
+        bool ended = false;
+        ~Frame() {
+            if (!ended) profiler->end(FrameOutcome::rejected);
+        }
+    } frame{profiler};
+    profiler->begin();
+    auto result = work();
+    frame.ended = true;
+    if (!result) {
+        profiler->end(FrameOutcome::rejected);
+    } else if (!result.value->replaced || !accepted_) {
+        profiler->end(FrameOutcome::unchanged);
+    } else {
+        profiler->set(WorkCounter::nodes, accepted_->tree->size());
+        profiler->end(FrameOutcome::accepted, accepted_->inspection.generation);
+    }
+    return result;
+}
+
 Result<CommandHandle> Runtime::command(Command command) {
     if (registry_)
         return fail<CommandHandle>(error("runtime_mounted", "Register commands before mounting the runtime."));
@@ -538,6 +579,7 @@ std::vector<Diagnostic> Runtime::objects(Value<CommandObjectIds> ids) {
 
 Result<bool> Runtime::prepared_paint(const UiDrawList& paint) const {
     if (!options_.prepare) return {true, {}};
+    auto scope = profile_stage(options_.profiler, CpuStage::render_prepare);
     auto diagnostics = options_.prepare(paint);
     if (diagnostics.empty()) return {true, {}};
     return {std::nullopt, std::move(diagnostics)};
@@ -562,52 +604,59 @@ Result<RuntimeUpdate> Runtime::mount(Element element) {
 }
 
 Result<RuntimeUpdate> Runtime::mount(const LoadedView& view) {
-    if (registry_) return fail<RuntimeUpdate>(error("runtime_mounted", "Mount the runtime once."));
-    if (auto element = view.compose(names_); !element) return fail<RuntimeUpdate>(element);
-    return mount(view_composition(view, names_));
+    return profiled([&]() -> Result<RuntimeUpdate> {
+        if (registry_) return fail<RuntimeUpdate>(error("runtime_mounted", "Mount the runtime once."));
+        if (auto element = view.compose(names_); !element) return fail<RuntimeUpdate>(element);
+        return mount(view_composition(view, names_));
+    });
 }
 
 Result<RuntimeUpdate> Runtime::reload(const LoadedView& view) {
-    if (!accepted_) return unmounted();
-    if (auto element = view.compose(names_); !element) return fail<RuntimeUpdate>(element);
-    // Focus in view stays in view, as after a resize; focus the user scrolled away from stays where it is.
-    auto offsets = accepted_->reveal();
-    if (!offsets) return fail<RuntimeUpdate>(offsets);
-    // The candidate composes the reloaded view; the accepted composition returns unless it is accepted, even when
-    // a stage throws.
-    struct Composing {
-        std::function<Element()>& compose;
-        std::function<Element()> accepted;
-        bool kept = false;
-        ~Composing() {
-            if (!kept) compose = std::move(accepted);
-        }
-    } composing{compose_, std::exchange(compose_, view_composition(view, names_))};
-    Change change;
-    auto staged = stage(change, viewport_, {}, offsets.value->empty());
-    composing.kept = static_cast<bool>(staged);
-    return recorded(settle(std::move(staged), CommandSource::agent));
+    return profiled([&]() -> Result<RuntimeUpdate> {
+        if (!accepted_) return unmounted();
+        if (auto element = view.compose(names_); !element) return fail<RuntimeUpdate>(element);
+        // Focus in view stays in view, as after a resize; focus the user scrolled away from stays where it is.
+        auto offsets = accepted_->reveal();
+        if (!offsets) return fail<RuntimeUpdate>(offsets);
+        // The candidate composes the reloaded view; the accepted composition returns unless it is accepted, even when
+        // a stage throws.
+        struct Composing {
+            std::function<Element()>& compose;
+            std::function<Element()> accepted;
+            bool kept = false;
+            ~Composing() {
+                if (!kept) compose = std::move(accepted);
+            }
+        } composing{compose_, std::exchange(compose_, view_composition(view, names_))};
+        Change change;
+        auto staged = stage(change, viewport_, {}, offsets.value->empty());
+        composing.kept = static_cast<bool>(staged);
+        return recorded(settle(std::move(staged), CommandSource::agent));
+    });
 }
 
 Result<RuntimeUpdate> Runtime::mount(std::function<Element()> compose) {
-    if (registry_) return fail<RuntimeUpdate>(error("runtime_mounted", "Mount the runtime once."));
-    if (!options_.text) return fail<RuntimeUpdate>(error("runtime_text", "Supply the text service in RuntimeOptions."));
-    auto registry = Runtime::registry(commands_, actions_);
-    if (!registry) {
-        actions_ = {};
-        return fail<RuntimeUpdate>(registry);
-    }
-    registry_ = std::move(*registry.value);
-    compose_ = std::move(compose);
-    auto view = prepare(viewport_, offsets_, false);
-    if (!view) {
-        registry_.reset();
-        actions_ = {};
-        return fail<RuntimeUpdate>(view);
-    }
-    session_.publish();
-    accept(std::move(*view.value));
-    return {RuntimeUpdate{{}, true}, {}};
+    return profiled([&]() -> Result<RuntimeUpdate> {
+        if (registry_) return fail<RuntimeUpdate>(error("runtime_mounted", "Mount the runtime once."));
+        if (!options_.text)
+            return fail<RuntimeUpdate>(error("runtime_text", "Supply the text service in RuntimeOptions."));
+        auto registry = Runtime::registry(commands_, actions_);
+        if (!registry) {
+            actions_ = {};
+            return fail<RuntimeUpdate>(registry);
+        }
+        registry_ = std::move(*registry.value);
+        compose_ = std::move(compose);
+        auto view = prepare(viewport_, offsets_, false);
+        if (!view) {
+            registry_.reset();
+            actions_ = {};
+            return fail<RuntimeUpdate>(view);
+        }
+        session_.publish();
+        accept(std::move(*view.value));
+        return {RuntimeUpdate{{}, true}, {}};
+    });
 }
 
 void Runtime::accept(std::unique_ptr<View> view) {
@@ -650,6 +699,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
                                                         const std::optional<std::string>& focus_request,
                                                         std::span<const std::string> reveals) {
     using R = std::unique_ptr<View>;
+    auto document = profile_stage(options_.profiler, CpuStage::document_update);
     auto authored = session_.lower(compose_(), actions_);
     if (!authored) return fail<R>(authored);
     // Bound controls shown for the first time bring their generated commands, registered on acceptance.
@@ -695,7 +745,11 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     auto eligible = authored.value->document;
     kumihimo::detail::TrustedDocument::apply_eligibility(*commands.value, eligible);
     auto tree = kumihimo::detail::TrustedDocument::tree(std::move(eligible));
-    auto styles = checked(resolve_styles({tree.get(), sheet_, {}, authored.value->styles, theme_}));
+    document.close();
+    auto styles = [&] {
+        auto scope = profile_stage(options_.profiler, CpuStage::style);
+        return checked(resolve_styles({tree.get(), sheet_, {}, authored.value->styles, theme_}));
+    }();
     if (!styles) return reject(styles);
     const bool added = grown.has_value();
     auto view = std::make_unique<View>(View{.commands = std::move(*commands.value),
@@ -713,7 +767,8 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
             requested[node->index] = offset;
             view->requested[id] = offset;
         }
-    auto layout = compute_layout({view->tree.get(), view->styles, viewport, options_.text, requested});
+    auto layout =
+        lay_out_profiled(options_.profiler, {view->tree.get(), view->styles, viewport, options_.text, requested});
     if (!layout) return reject(layout);
     view->layout = std::move(*layout.value);
     view->validate_snapshot();
@@ -847,7 +902,8 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
                 requested[view->tree->find(id)->index] = offset;
                 view->requested[id] = offset;
             }
-            layout = compute_layout({view->tree.get(), view->styles, viewport, options_.text, requested});
+            layout = lay_out_profiled(options_.profiler,
+                                      {view->tree.get(), view->styles, viewport, options_.text, requested});
             if (!layout) return reject(layout);
             view->layout = std::move(*layout.value);
             view->validate_snapshot();
@@ -867,7 +923,8 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
                 moved = true;
             }
         if (!moved) continue;
-        layout = compute_layout({view->tree.get(), view->styles, viewport, options_.text, requested});
+        layout =
+            lay_out_profiled(options_.profiler, {view->tree.get(), view->styles, viewport, options_.text, requested});
         if (!layout) return reject(layout);
         view->layout = std::move(*layout.value);
         view->validate_snapshot();
@@ -967,7 +1024,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
         if ((*restyled.value)->layout) view->layout = std::move(*(*restyled.value)->layout);
         view->validate_snapshot();
     }
-    auto inspection = capture_inspection(view->inspection_input());
+    auto inspection = inspect_profiled(options_.profiler, view->inspection_input());
     if (!inspection) return located<R>(*view, inspection);
     view->inspection = std::move(*inspection.value);
     if (accepted_) view->transitions = accepted_->transitions;
@@ -1043,8 +1100,12 @@ Result<RuntimeUpdate> Runtime::execute(Result<CommandInvocation> invocation, Run
         if (const auto* node = accepted_->tree->get(owner->target); node && node->id) change.control_ = *node->id;
     Host host(commands_, change);
     const auto current = accepted_->semantic();
-    auto execution = executor_.execute(accepted_->commands, *invocation.value, host, &current);
+    auto execution = [&] {
+        auto scope = profile_stage(options_.profiler, CpuStage::commands);
+        return executor_.execute(accepted_->commands, *invocation.value, host, &current);
+    }();
     if (!execution) return fail<RuntimeUpdate>(execution);
+    if (options_.profiler) options_.profiler->count(WorkCounter::commands);
     const bool succeeded = execution.value->outcome.status == CommandOutcomeStatus::success;
     update.executions.push_back(std::move(*execution.value));
     if (!succeeded) return {std::move(update), {}};
@@ -1244,12 +1305,14 @@ std::optional<Result<RuntimeUpdate>> Runtime::slide(const InputEvent& event, Com
 }
 
 Result<RuntimeUpdate> Runtime::dispatch(const InputEvent& event, CommandSource source) {
-    if (!accepted_) return unmounted();
-    auto result = settle(route(event, source), source);
-    if (replay_ && result && !std::holds_alternative<KeyDown>(event.data) &&
-        !std::holds_alternative<KeyUp>(event.data) && !std::holds_alternative<kumihimo::TextInput>(event.data))
-        mirror(event);
-    return recorded(std::move(result));
+    return profiled([&]() -> Result<RuntimeUpdate> {
+        if (!accepted_) return unmounted();
+        auto result = settle(route(event, source), source);
+        if (replay_ && result && !std::holds_alternative<KeyDown>(event.data) &&
+            !std::holds_alternative<KeyUp>(event.data) && !std::holds_alternative<kumihimo::TextInput>(event.data))
+            mirror(event);
+        return recorded(std::move(result));
+    });
 }
 
 Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource source) {
@@ -2324,8 +2387,10 @@ std::optional<Result<RuntimeUpdate>> Runtime::place(const InputEvent& event, Com
 }
 
 Result<RuntimeUpdate> Runtime::ime(ImeStep step, CommandSource source) {
-    if (!accepted_) return unmounted();
-    return recorded(route_ime(std::move(step), source));
+    return profiled([&]() -> Result<RuntimeUpdate> {
+        if (!accepted_) return unmounted();
+        return recorded(route_ime(std::move(step), source));
+    });
 }
 
 Result<RuntimeUpdate> Runtime::route_ime(ImeStep step, CommandSource source) {
@@ -2413,68 +2478,78 @@ Result<RuntimeUpdate> Runtime::settle(Result<RuntimeUpdate> result, CommandSourc
 }
 
 Result<RuntimeUpdate> Runtime::activate(std::string_view author_id, CommandSource source) {
-    if (!accepted_) return unmounted();
-    auto target = resolve_target(accepted_->inspection, AuthorIdTarget{std::string(author_id)});
-    if (!target) return fail<RuntimeUpdate>(target);
-    const auto current = accepted_->semantic();
-    auto action = request_semantic_action(current, *target.value, "activate");
-    if (!action) return fail<RuntimeUpdate>(action);
-    auto invocation = accepted_->commands.resolve_action(current, *action.value, accepted_->commands.generation(), {},
-                                                         source, ++sequence_);
-    auto result = settle(execute(std::move(invocation), {}), source);
-    if (replay_ && result) mirror(ReplaySemanticAction{AuthorIdTarget{std::string(author_id)}});
-    return recorded(std::move(result));
+    return profiled([&]() -> Result<RuntimeUpdate> {
+        if (!accepted_) return unmounted();
+        auto target = resolve_target(accepted_->inspection, AuthorIdTarget{std::string(author_id)});
+        if (!target) return fail<RuntimeUpdate>(target);
+        const auto current = accepted_->semantic();
+        auto action = request_semantic_action(current, *target.value, "activate");
+        if (!action) return fail<RuntimeUpdate>(action);
+        auto invocation = accepted_->commands.resolve_action(current, *action.value, accepted_->commands.generation(),
+                                                             {}, source, ++sequence_);
+        auto result = settle(execute(std::move(invocation), {}), source);
+        if (replay_ && result) mirror(ReplaySemanticAction{AuthorIdTarget{std::string(author_id)}});
+        return recorded(std::move(result));
+    });
 }
 
 Result<RuntimeUpdate> Runtime::invoke(std::string_view command, CommandArguments arguments, CommandSource source) {
-    if (!accepted_) return unmounted();
-    auto invocation = accepted_->commands.resolve(
-        {accepted_->commands.generation(), std::string(command), std::move(arguments), source, ++sequence_});
-    return recorded(settle(execute(std::move(invocation), {}), source));
+    return profiled([&]() -> Result<RuntimeUpdate> {
+        if (!accepted_) return unmounted();
+        auto invocation = accepted_->commands.resolve(
+            {accepted_->commands.generation(), std::string(command), std::move(arguments), source, ++sequence_});
+        return recorded(settle(execute(std::move(invocation), {}), source));
+    });
 }
 
 Result<RuntimeUpdate> Runtime::update(const std::function<void(Change&)>& work) {
-    if (!accepted_) return unmounted();
-    Change change;
-    change.rules_ = &rules_;
-    work(change);
-    if (change.failure_) return fail<RuntimeUpdate>(*change.failure_);
-    const bool focuses = change.focus_.has_value();
-    return recorded(settle(stage(change, viewport_, {}, focuses), CommandSource::agent));
+    return profiled([&]() -> Result<RuntimeUpdate> {
+        if (!accepted_) return unmounted();
+        Change change;
+        change.rules_ = &rules_;
+        work(change);
+        if (change.failure_) return fail<RuntimeUpdate>(*change.failure_);
+        const bool focuses = change.focus_.has_value();
+        return recorded(settle(stage(change, viewport_, {}, focuses), CommandSource::agent));
+    });
 }
 
 Result<RuntimeUpdate> Runtime::resize(Size viewport) {
-    if (!accepted_) return unmounted();
-    // Focus in view stays in view; focus the user scrolled away from stays where it is.
-    auto offsets = accepted_->reveal();
-    if (!offsets) return fail<RuntimeUpdate>(offsets);
-    Change change;
-    auto result = settle(stage(change, viewport, {}, offsets.value->empty()), CommandSource::agent);
-    if (replay_ && result) mirror(ReplayResize{viewport});
-    return recorded(std::move(result));
+    return profiled([&]() -> Result<RuntimeUpdate> {
+        if (!accepted_) return unmounted();
+        // Focus in view stays in view; focus the user scrolled away from stays where it is.
+        auto offsets = accepted_->reveal();
+        if (!offsets) return fail<RuntimeUpdate>(offsets);
+        Change change;
+        auto result = settle(stage(change, viewport, {}, offsets.value->empty()), CommandSource::agent);
+        if (replay_ && result) mirror(ReplayResize{viewport});
+        return recorded(std::move(result));
+    });
 }
 
 Result<RuntimeUpdate> Runtime::advance(double time) {
-    if (!accepted_) return unmounted();
-    if (!std::isfinite(time))
-        return fail<RuntimeUpdate>(error("runtime_time", "Supply a finite host time in seconds."));
-    if (time == time_) return {RuntimeUpdate{}, {}};
-    // Time moves paint only: styles, layout, focus and pointer state stay as accepted.
-    auto paint = this->paint(*accepted_->tree, accepted_->styles, accepted_->layout, &accepted_->transitions, time);
-    if (!paint) return located<RuntimeUpdate>(*accepted_, paint);
-    if (*paint.value != accepted_->paint)
-        if (auto prepared = prepared_paint(*paint.value); !prepared) return fail<RuntimeUpdate>(prepared);
-    time_ = time;
-    RuntimeUpdate update;
-    update.replaced = *paint.value != accepted_->paint;
-    if (update.replaced) accepted_->paint = std::move(*paint.value);
-    // Playback paints at its clock only under the clock declaration, and only a changed frame needs a tick.
-    if (replay_ && update.replaced && replay_->recording().environment.animation == ReplayAnimation::clock) {
-        const auto microseconds = std::llround(time * 1e6);
-        if (auto ticked = replay_->apply(ReplayTick{std::chrono::microseconds{microseconds}}); !ticked)
-            stop_recording(ticked.diagnostics.front());
-    }
-    return recorded({std::move(update), {}});
+    return profiled([&]() -> Result<RuntimeUpdate> {
+        if (!accepted_) return unmounted();
+        if (!std::isfinite(time))
+            return fail<RuntimeUpdate>(error("runtime_time", "Supply a finite host time in seconds."));
+        if (time == time_) return {RuntimeUpdate{}, {}};
+        // Time moves paint only: styles, layout, focus and pointer state stay as accepted.
+        auto paint = this->paint(*accepted_->tree, accepted_->styles, accepted_->layout, &accepted_->transitions, time);
+        if (!paint) return located<RuntimeUpdate>(*accepted_, paint);
+        if (*paint.value != accepted_->paint)
+            if (auto prepared = prepared_paint(*paint.value); !prepared) return fail<RuntimeUpdate>(prepared);
+        time_ = time;
+        RuntimeUpdate update;
+        update.replaced = *paint.value != accepted_->paint;
+        if (update.replaced) accepted_->paint = std::move(*paint.value);
+        // Playback paints at its clock only under the clock declaration, and only a changed frame needs a tick.
+        if (replay_ && update.replaced && replay_->recording().environment.animation == ReplayAnimation::clock) {
+            const auto microseconds = std::llround(time * 1e6);
+            if (auto ticked = replay_->apply(ReplayTick{std::chrono::microseconds{microseconds}}); !ticked)
+                stop_recording(ticked.diagnostics.front());
+        }
+        return recorded({std::move(update), {}});
+    });
 }
 
 bool Runtime::transitioning() const {
@@ -2488,6 +2563,7 @@ std::optional<double> Runtime::transitions_settle() const {
 
 Result<UiDrawList> Runtime::paint(const UiTree& tree, std::span<const ResolvedStyle> styles, const LayoutResult& layout,
                                   const StyleTransitions* transitions, double time) const {
+    auto scope = profile_stage(options_.profiler, CpuStage::paint);
     std::vector<ResolvedStyle> eased;
     if (options_.transitions && transitions) {
         // Only paint fields ease; the rest of each presented style is its target.
@@ -2508,7 +2584,9 @@ Result<UiDrawList> Runtime::paint(const UiTree& tree, std::span<const ResolvedSt
         }
         styles = eased;
     }
-    return build_paint_list({&tree, styles, &layout, options_.text, time});
+    auto built = build_paint_list({&tree, styles, &layout, options_.text, time});
+    if (options_.profiler && built) options_.profiler->count(WorkCounter::draw_commands, built.value->commands.size());
+    return built;
 }
 
 std::vector<Diagnostic> Runtime::record(ReplayEnvironment environment) {

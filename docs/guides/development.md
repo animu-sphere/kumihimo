@@ -534,6 +534,8 @@ $revision = git rev-parse --short HEAD
 
 Pass a workload name in place of `all` to repeat just that case. Defaults are three warmups and 20 recorded samples per workload. `--warmup` accepts 0–1000 and `--samples` accepts 1–1000. `--machine` and `--revision` are optional UTF-8 labels. For a dirty checkout, label the revision with the local changes as well.
 
+`--profile` gives the Inspector's runtime a [frame profiler](../architecture/inspection.md#implemented-frame-profiling) that records only the frames starting within each timed operation. Each workload that runs the runtime then reports `profile.work`, the frame count, outcomes, stage calls and work counters of one sample, which must repeat in every sample, and `profile.stage_exclusive_median_ns`, each stage's summed exclusive time per sample as a median over the samples in which it ran. The time outside every stage, such as acceptance and recording, is not reported. Compare a profiled run with an unprofiled one to see the profiler's own cost.
+
 | Workload | Timed operation |
 | --- | --- |
 | `launch` | Construct a fresh 17-item Inspector through publication of its first view. |

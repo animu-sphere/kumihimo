@@ -144,7 +144,8 @@ class ProfileScope final {
 public:
     ProfileScope(const ProfileScope&) = delete;
     ProfileScope& operator=(const ProfileScope&) = delete;
-    ~ProfileScope();
+    ~ProfileScope() { close(); }
+    void close() noexcept; // Ends the measurement early; later calls and destruction do nothing.
 
 private:
     friend class FrameProfiler;
@@ -159,8 +160,10 @@ private:
 
 // Records frames into a bounded history the host owns. While disabled it reads no clock and allocates nothing;
 // the history is allocated at the first enabled frame. begin() inside an open frame nests: only the outermost
-// begin() and end() delimit the frame, so an update that calls another records one frame. Do not move a profiler
-// while a frame is open.
+// begin() and end() delimit the frame, so an update that calls another, or a host frame around several updates,
+// records one frame. Every end() folds its outcome into the frame: accepted when any part accepted a
+// presentation, else rejected when any part was rejected, else unchanged. The frame keeps the last generation an
+// end() declared. Do not move a profiler while a frame is open.
 class FrameProfiler final {
 public:
     static Result<FrameProfiler> create(ProfilingOptions = {});
@@ -174,6 +177,7 @@ public:
     void begin(std::optional<std::uint64_t> host_frame = std::nullopt);
     ProfileScope stage(CpuStage);
     void count(WorkCounter, std::uint64_t amount = 1) noexcept; // Adds to the open frame's counter.
+    void set(WorkCounter, std::uint64_t value) noexcept;        // Replaces the open frame's counter.
     // Ends the outermost frame and records it; the sequence it recorded, or nothing for an inner or inactive end.
     std::optional<std::uint64_t> end(FrameOutcome, std::optional<std::uint64_t> generation = std::nullopt);
     bool open() const noexcept { return depth_ > 0; }

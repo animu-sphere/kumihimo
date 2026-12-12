@@ -71,7 +71,7 @@ Run the owner tests for changed guarantees and one consumer smoke for the applic
 | Application edit history, merging and traversal | Application-owned; [commands](../../tests/commands/commands_tests.cpp) eligibility | [Inspector](../../examples/inspector-hierarchy/main.cpp) Undo/Redo |
 | Accepted settings after rejected staging | [Diagnostics](../../tests/integrations/renderer_diagnostics_tests.cpp), [Settings](../../examples/settings/main.cpp) | New branch and retained unrelated state |
 | CPU pixels and replay | [CPU](../../tests/render/cpu_renderer_tests.cpp), [replay](../../tests/replay/replay_tests.cpp), [runner](../../tests/inspection/offscreen_runner_tests.cpp), [snapshot bundle](../../tests/tools/snapshot_bundle_tests.cpp) | Images only for changed drawing behavior |
-| Frame profiling: disabled path without clock readings, inclusive and exclusive stage time, skipped and dropped samples against measured zeros, nested updates, bounded history and depth, nearest-rank summaries | [profiling](../../tests/inspection/profiling_tests.cpp) on a manual clock | None yet; no runtime records frames |
+| Frame profiling: disabled path without clock readings, inclusive and exclusive stage time, skipped and dropped samples against measured zeros, nested updates and folded outcomes, bounded history and depth, nearest-rank summaries; the runtime facade's frames, stages, generations and counters and unchanged paint | [profiling](../../tests/inspection/profiling_tests.cpp) on a manual clock, [runtime facade](../../tests/ui/runtime_tests.cpp) | `inspector_hierarchy_benchmark_profile` repeats the profiled work of every workload |
 
 Add tests for new failure modes, state/command paths and actual regressions. One representative pointer versus keyboard/gamepad parity check per consumer is enough when both share ordinary commands.
 
@@ -149,7 +149,7 @@ The [latest-UI GPU procedure](development.md#latest-ui-gpu-regression) owns the 
 
 Performance follows correctness and a representative application bottleneck. Report workload, changed work versus total size, build/hardware/backend/fonts, warmup/samples and timing noise; separate deterministic counters from timing. Optimization must retain reference output, not merely improve a benchmark.
 
-The [Performance Benchmark Suite](development.md#performance-benchmark-suite) measures the Inspector's window-free workloads. `inspector_hierarchy_benchmark` exercises all workloads twice in CTest so fixture failures or inconsistent counters fail the check. Timing is recorded for comparison across controlled local runs.
+The [Performance Benchmark Suite](development.md#performance-benchmark-suite) measures the Inspector's window-free workloads. `inspector_hierarchy_benchmark` exercises all workloads twice in CTest so fixture failures or inconsistent counters fail the check, and `inspector_hierarchy_benchmark_profile` does the same with `--profile`, so profiled work that varies fails too. Timing is recorded for comparison across controlled local runs.
 
 ### Look and effect verification
 
