@@ -22,8 +22,9 @@ enum class ViewValueType {
     state,      // `bind(<state>)` naming a state of a type `states` holds.
     command,    // A registered command, given as `on <name>: <command>`.
     data,       // Host data of the C++ type `accepts` names, which the view names.
-    tracks, // Grid tracks: `auto` (content-sized), points or `<n>fr` (a share of the free space), such as `auto 1fr`.
-    track,  // One Grid track, as `tracks` writes each.
+    tracks,  // Grid tracks: `auto` (content-sized), points or `<n>fr` (a share of the free space), such as `auto 1fr`.
+    track,   // One Grid track, as `tracks` writes each.
+    records, // A list of records the view names, such as an `input <name>: list<record>`.
 };
 
 // The state types a `bind(<state>)` property accepts.
@@ -62,6 +63,7 @@ enum class ViewChildren {
     tabs,       // Tab entries, whose children are the tab's panel.
     components, // Component entries, each a bound number field.
     sections,   // Section entries, whose children are the section's content.
+    columns,    // TableColumn entries.
 };
 
 // A built-in element kind of a `.kumihimo` view: its properties beside those every element takes, and what it holds.
@@ -85,5 +87,7 @@ std::span<const ViewPropertyDescriptor> view_entry_properties() noexcept;
 std::span<const ViewPropertyDescriptor> view_component_properties() noexcept;
 // The properties of an Accordion's Section entry.
 std::span<const ViewPropertyDescriptor> view_section_properties() noexcept;
+// The properties of a Table's TableColumn entry.
+std::span<const ViewPropertyDescriptor> view_column_properties() noexcept;
 
 } // namespace kumihimo::authoring
