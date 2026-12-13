@@ -77,6 +77,9 @@ struct detail::ViewTree {
     // For each file, by alias: the shaders it imports itself.
     std::vector<std::map<std::string, ShaderImport, std::less<>>> shaders;
     std::vector<std::string> shader_files; // Each shader file imported, once, in the order they were loaded.
+    std::deque<TokenDeclaration> tokens;   // Each file's tokens in source order, as styles are.
+    // For each file, by name: its own tokens and those of the files it imports.
+    std::vector<std::map<std::string, const TokenDeclaration*, std::less<>>> visible_tokens;
 };
 
 // Composes parsed elements with the C++ form functions, reporting every problem it finds. A name resolves to a
@@ -110,6 +113,10 @@ struct detail::ViewLoader {
     std::vector<Repetition> repetitions;
     std::size_t depth = 0; // Elements being composed, outermost first.
     bool styling = false;  // Whether a style's declarations are being made, which read no names.
+    // The theme bindings of the style rule being made, which `token(<name>)` adds to.
+    std::vector<ThemeBinding>* bindings = nullptr;
+    // Each token's default, made once for the styles that read it; none where the default is wrong.
+    std::map<const TokenDeclaration*, std::optional<ThemeValue>> token_values;
     // What an invocation passes to a named slot, where it was written and whether a Slot placed it.
     struct Fill {
         std::vector<Element> content;
@@ -694,6 +701,32 @@ struct detail::ViewLoader {
                                       : made.request.opacity) = *value;
         return true;
     }
+    // A shader parameter a style gives a token: the token's default as the request's value, which the theme
+    // variable of its name replaces through a binding of `background_procedural/parameters/<name>`.
+    bool shader_token(const Property& member, const ShaderParameters& declared, NamedShaderParameters& values) {
+        if (!styling) {
+            report("view_value", member.value.span,
+                   "A style reads theme tokens; give this fill in a style and name it with `style:`.");
+            return false;
+        }
+        const auto slot = fill_setting(member.name) ? std::nullopt : find_parameter(declared, member.name);
+        const auto kind = slot ? std::optional(declared.parameters[*slot].kind) : std::nullopt;
+        if (!kind || (*kind != ProceduralValueKind::number && *kind != ProceduralValueKind::color)) {
+            report("view_value", member.value.span,
+                   "Only a shader's number and color parameters take a token, not `" + member.name + "`.");
+            return false;
+        }
+        const auto type =
+            *kind == ProceduralValueKind::number ? TokenDeclaration::Type::number : TokenDeclaration::Type::color;
+        const auto before = bindings->size();
+        if (!bind_token(member, "background_procedural/parameters/" + member.name, type)) return false;
+        const auto& given = *(*bindings)[before].variable.fallback;
+        if (type == TokenDeclaration::Type::number)
+            values.emplace(member.name, std::get<float>(given));
+        else
+            values.emplace(member.name, std::get<Color>(given));
+        return true;
+    }
     std::optional<ShaderFill> shader_fill(const Property& property) {
         const auto& written = property.value;
         const SourceSpan alias{written.span.begin, written.span.begin + written.text.size()};
@@ -744,6 +777,10 @@ struct detail::ViewLoader {
                 continue;
             }
             const auto form = member.value.form;
+            if (form == Written::Form::token) {
+                valid = shader_token(member, declared, values) && valid;
+                continue;
+            }
             if (styling &&
                 (form == Written::Form::name || form == Written::Form::expression || form == Written::Form::bind)) {
                 report("view_value", member.value.span,
@@ -804,6 +841,79 @@ struct detail::ViewLoader {
         made.request.named_parameters = std::move(values);
         return made;
     }
+    static const char* token_type(TokenDeclaration::Type type) {
+        static const char* const names[] = {"a color", "a number", "edges"};
+        return names[static_cast<int>(type)];
+    }
+    // Checks each token's default against its type, in the token's own file.
+    void tokens() {
+        const auto outer = modules;
+        for (const auto& token : tree.tokens) {
+            modules = {token.module};
+            const Property property{token.name, false, token.value, token.span};
+            std::optional<ThemeValue> value;
+            switch (token.type) {
+                case TokenDeclaration::Type::color:
+                    if (const auto made = color(property)) value = *made;
+                    break;
+                case TokenDeclaration::Type::number:
+                    if (token.value.form == Written::Form::numbers && token.value.numbers.size() == 1 &&
+                        !token.value.percent)
+                        value = token.value.numbers.front();
+                    else
+                        report("view_value", token.value.span,
+                               "Give the number token `" + token.name + "` one number.");
+                    break;
+                case TokenDeclaration::Type::edges:
+                    if (const auto made = edges(property)) value = *made;
+                    break;
+            }
+            token_values[&token] = value;
+        }
+        modules = outer;
+    }
+    // Binds the field to the token `token(<name>)` names, of the type the field takes, with the token's default as
+    // the fallback where the host's theme has no variable of the name; false when it cannot.
+    bool bind_token(const Property& property, std::string field, TokenDeclaration::Type expected) {
+        const auto& written = property.value;
+        const auto& visible = tree.visible_tokens[modules.back()];
+        const auto found = visible.find(written.text);
+        if (found == visible.end()) {
+            report("view_name", written.span,
+                   "No token named '" + written.text + "' is declared in this file or a file it imports.");
+            return false;
+        }
+        const auto& token = *found->second;
+        if (token.type != expected) {
+            report("view_value", written.span,
+                   "'" + token.name + "' is " + token_type(token.type) + " token; `" + property.name + "` takes " +
+                       token_type(expected) + ".");
+            return false;
+        }
+        const auto value = token_values.find(&token);
+        if (value == token_values.end() || !value->second) return false; // Its default is reported at the token.
+        if (bindings) bindings->push_back({std::move(field), {token.name, *value->second}});
+        return true;
+    }
+    // The field and token type of a property a style can give a token.
+    static std::optional<std::pair<std::string_view, TokenDeclaration::Type>> token_field(std::string_view name) {
+        using T = TokenDeclaration::Type;
+        static constexpr std::array<std::tuple<std::string_view, std::string_view, T>, 10> fields{{
+            {"background", "background", T::color},
+            {"color", "color", T::color},
+            {"border_color", "border_color", T::color},
+            {"gap", "gap", T::number},
+            {"corner_radius", "corner_radius", T::number},
+            {"grow", "grow", T::number},
+            {"font_size", "text/size", T::number},
+            {"padding", "padding", T::edges},
+            {"margin", "margin", T::edges},
+            {"border", "border", T::edges},
+        }};
+        for (const auto& [property, field, type] : fields)
+            if (property == name) return std::pair{field, type};
+        return std::nullopt;
+    }
     // A background: a color, or an imported shader's procedural fill with the fallback color it paints where no
     // backend draws the shader, transparent unless given.
     void background(const Property& property, StyleDeclarations& style) {
@@ -821,6 +931,13 @@ struct detail::ViewLoader {
     bool common(const Property& property, Props& props) {
         auto& style = props.style;
         const auto& name = property.name;
+        if (property.value.form == Written::Form::token && name != "id" && name != "classes" && name != "font_role" &&
+            !styling) {
+            report("view_value", property.value.span,
+                   "A style reads theme tokens; give `" + name + ": " + "token(" + property.value.text +
+                       ")` in a style and name it with `style:`.");
+            return true;
+        }
         if (name == "id") {
             if (auto value = identifier(property)) props.id = std::move(*value);
         } else if (name == "classes") {
@@ -920,25 +1037,46 @@ struct detail::ViewLoader {
         return std::nullopt;
     }
     // The declarations a style's properties, or those of one of its state blocks, make.
-    StyleDeclarations declarations(const Node& node) {
-        // A style is resolved once for the sheet, so its shader values are written out rather than read.
+    StyleDeclarations declarations(const Node& node, std::vector<ThemeBinding>& variables) {
+        // A style is resolved once for the sheet, so its shader values are written out rather than read; its
+        // tokens bind theme variables, which the theme resolves.
         struct Styling {
-            bool& flag;
+            ViewLoader& loader;
             bool earlier;
-            ~Styling() { flag = earlier; }
-        } scoped{styling, std::exchange(styling, true)};
+            std::vector<ThemeBinding>* outer;
+            ~Styling() {
+                loader.styling = earlier;
+                loader.bindings = outer;
+            }
+        } scoped{*this, std::exchange(styling, true), std::exchange(bindings, &variables)};
         Props props;
         std::set<std::string, std::less<>> seen;
         for (const auto& property : node.properties) {
             const auto& name = property.name;
             if (!seen.insert(name).second)
                 report("view_property", property.span, "Set `" + name + "` once.");
-            else if (name == "id" || name == "key" || name == "classes" || name == "font_role" || name == "style" ||
-                     !common(property, props))
+            else if (property.value.form == Written::Form::token) {
+                if (const auto field = token_field(name))
+                    (void)bind_token(property, std::string(field->first), field->second);
+                else
+                    report("view_value", property.value.span,
+                           "`" + name +
+                               "` takes no token; tokens give colors to `background`, `color` and `border_color`, "
+                               "numbers to `gap`, `corner_radius`, `grow` and `font_size`, and edges to `padding`, "
+                               "`margin` and `border`.");
+            } else if (name == "id" || name == "key" || name == "classes" || name == "font_role" || name == "style" ||
+                       !common(property, props))
                 report("view_property", property.span,
                        "A style declares how elements look, such as `padding` or `background`, not `" + name + "`.");
         }
         return std::move(props.style);
+    }
+    // The rule a style's properties, or one of its blocks, make for this selector, with the theme variables its
+    // tokens bind.
+    StyleRule rule(StyleSelector selector, const Node& node) {
+        StyleRule made{std::move(selector), {}, {}};
+        made.declarations = declarations(node, made.variables);
+        return made;
     }
     // Whether a built-in kind composes a part of this name.
     static bool known_part(std::string_view name) {
@@ -949,7 +1087,7 @@ struct detail::ViewLoader {
     // The rules of one style's body, or of one of its part blocks, for the class `subject`: its properties, then
     // each state block and, in a style, each part block, in source order.
     void style_rules(const Node& body, const std::string& subject, bool part, std::vector<StyleRule>& rules) {
-        rules.push_back({StyleSelector::of_class(subject), declarations(body), {}});
+        rules.push_back(rule(StyleSelector::of_class(subject), body));
         std::set<std::string, std::less<>> seen;
         for (const auto& block : body.children) {
             if (!block.variable.empty()) {
@@ -990,12 +1128,13 @@ struct detail::ViewLoader {
                 report("view_property", block.span, "Write one `" + block.kind + "` block in a style.");
                 continue;
             }
-            rules.push_back({StyleSelector::of_class(subject, states), declarations(block), {}});
+            rules.push_back(rule(StyleSelector::of_class(subject, states), block));
         }
     }
     // The rules of every style the view's files declare, in the order the files were loaded and each file's source
     // order.
     std::vector<StyleRule> styles() {
+        tokens();
         const auto outer = modules;
         std::vector<StyleRule> rules;
         for (const auto& style : tree.styles) {
@@ -2003,9 +2142,10 @@ namespace {
 struct ImportLoader {
     const ViewSources& sources;
     detail::ViewTree& tree;
-    std::vector<std::string> loading;                  // Files being loaded, outermost first.
-    std::vector<std::vector<const Component*>> own;    // Each loaded file's components.
-    std::vector<std::vector<const Style*>> own_styles; // Each loaded file's styles.
+    std::vector<std::string> loading;                             // Files being loaded, outermost first.
+    std::vector<std::vector<const Component*>> own;               // Each loaded file's components.
+    std::vector<std::vector<const Style*>> own_styles;            // Each loaded file's styles.
+    std::vector<std::vector<const TokenDeclaration*>> own_tokens; // Each loaded file's tokens.
 
     [[noreturn]] static void fail(const std::string& file, SourceSpan span, std::string message,
                                   const char* code = "view_import") {
@@ -2030,6 +2170,8 @@ struct ImportLoader {
         tree.shaders.emplace_back();
         own.emplace_back();
         own_styles.emplace_back();
+        own_tokens.emplace_back();
+        tree.visible_tokens.emplace_back();
         if (imported)
             for (const auto& declaration : parsed.declarations)
                 if (declaration.kind == Declaration::Kind::view)
@@ -2068,6 +2210,7 @@ struct ImportLoader {
             }
             for (const auto* component : own[found]) add(module, *component, file, import.span);
             for (const auto* style : own_styles[found]) tree.visible_styles[module].emplace(style->name, style);
+            for (const auto* token : own_tokens[found]) tree.visible_tokens[module].emplace(token->name, token);
         }
         for (auto& [name, component] : parsed.components) {
             component.module = module;
@@ -2088,6 +2231,18 @@ struct ImportLoader {
             own_styles[module].push_back(&stored);
             tree.visible_styles[module].emplace(stored.name, &stored);
         }
+        // A token names a theme variable the whole view shares.
+        for (auto& token : parsed.tokens) {
+            for (const auto& earlier : tree.tokens)
+                if (earlier.name == token.name)
+                    fail(file, token.name_span,
+                         "Token '" + token.name + "' is declared in both " + tree.files[earlier.module] + " and " +
+                             file + "; a token names a theme variable the whole view shares.");
+            token.module = module;
+            const auto& stored = tree.tokens.emplace_back(std::move(token));
+            own_tokens[module].push_back(&stored);
+            tree.visible_tokens[module].emplace(stored.name, &stored);
+        }
         loading.pop_back();
         if (!imported) {
             tree.name = std::move(parsed.name);
@@ -2107,7 +2262,7 @@ std::optional<std::string> import_path(std::string_view path, std::string_view f
 Result<LoadedView> LoadedView::parse(std::string_view source, std::string file, const ViewSources& sources) {
     auto tree = std::make_shared<detail::ViewTree>();
     try {
-        ImportLoader{sources, *tree, {}, {}, {}}.load(source, file, false);
+        ImportLoader{sources, *tree, {}, {}, {}, {}}.load(source, file, false);
     } catch (const Failure& failure) {
         return {std::nullopt, {failure.diagnostic}};
     }

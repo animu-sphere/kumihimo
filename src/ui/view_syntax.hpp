@@ -94,7 +94,8 @@ struct Property;
 struct Written {
     // `tracks` is a list of `auto`, numbers and `<n>fr` that holds an `auto` or an `fr`; `numbers` holds only numbers.
     // `shader` is an instance of an imported shader, `<Alias> { <parameter>: <value> ... }`, whose alias is `text`.
-    enum class Form { string, numbers, color, name, bind, expression, tracks, shader } form = Form::string;
+    // `token` is `token(<name>)`, a theme token a style reads, whose name is `text`.
+    enum class Form { string, numbers, color, name, bind, expression, tracks, shader, token } form = Form::string;
     std::vector<WrittenTrack> tracks;
     std::string text;                 // The first string, the name or the bound state's name.
     std::vector<std::string> strings; // Every string of a string value, such as `classes: "a" "b"`.
@@ -169,6 +170,16 @@ struct Style {
     Node body;              // Its properties and state blocks; its span runs from the name to `}`.
     std::size_t module = 0; // The file that declares it, among those a view loads.
 };
+// `token <name>: <color | number | edges> = <value>`: a typed theme token, which a style reads with `token(<name>)`
+// and a host Theme variable of its name replaces.
+struct TokenDeclaration {
+    enum class Type { color, number, edges } type = Type::color;
+    std::string name;
+    Written value;          // The default, used where the host's theme has no variable of the name.
+    SourceSpan span;        // From `token` to the value.
+    SourceSpan name_span;   // The name.
+    std::size_t module = 0; // The file that declares it, among those a view loads.
+};
 // `import "<file>"`, or `import shader "<file>" as <Alias>`
 struct Import {
     std::string path;
@@ -178,7 +189,7 @@ struct Import {
 };
 // An import, a view, a component definition or a style, as it stands in the source.
 struct Declaration {
-    enum class Kind { import, view, component, style } kind = Kind::view;
+    enum class Kind { import, view, component, style, token } kind = Kind::view;
     std::string name;     // The view's, component's or style's name, or the imported path.
     SourceSpan span;      // From its keyword to its `}` or path.
     std::size_t open = 0; // Its `{`.
@@ -188,7 +199,8 @@ struct SourceTree {
     std::vector<Requirement> interface; // The view's, in source order.
     Node root;
     std::map<std::string, Component, std::less<>> components;
-    std::vector<Style> styles; // In source order.
+    std::vector<Style> styles;            // In source order.
+    std::vector<TokenDeclaration> tokens; // In source order.
     std::vector<Import> imports;
     std::vector<Declaration> declarations; // In source order.
 };
@@ -293,6 +305,27 @@ public:
                 parsed.declarations.push_back(
                     {Declaration::Kind::component, name.text, {keyword.span.begin, close}, open});
                 parsed.components.emplace(name.text, std::move(component));
+            } else if (keyword.text == "token") {
+                const auto name = take(Token::name, "Name the token after `token`.");
+                for (const auto& earlier : parsed.tokens)
+                    if (earlier.name == name.text) fail(name.span, "Declare token '" + name.text + "' once.");
+                take(Token::colon, "Write `:` and the token's type after its name: `token <name>: color = <value>`.");
+                const auto type = take(Token::name, "Give the token a type: color, number or edges.");
+                TokenDeclaration declared{.name = name.text, .name_span = name.span};
+                if (type.text == "color")
+                    declared.type = TokenDeclaration::Type::color;
+                else if (type.text == "number")
+                    declared.type = TokenDeclaration::Type::number;
+                else if (type.text == "edges")
+                    declared.type = TokenDeclaration::Type::edges;
+                else
+                    fail(type.span, "Give the token a type: color, number or edges.");
+                take(Token::assign, "Give the token its default after `=`: `token <name>: color = #4466FF`.");
+                declared.value = value();
+                declared.span = {keyword.span.begin, declared.value.span.end};
+                if (current_.token == Token::semicolon) advance();
+                parsed.declarations.push_back({Declaration::Kind::token, name.text, declared.span, 0});
+                parsed.tokens.push_back(std::move(declared));
             } else if (keyword.text == "style") {
                 const auto name = take(Token::name, "Name the style after `style`.");
                 for (const auto& earlier : parsed.styles)
@@ -302,7 +335,8 @@ public:
                     {Declaration::Kind::style, name.text, {keyword.span.begin, body.span.end}, body.open});
                 parsed.styles.push_back({name.text, std::move(body)});
             } else {
-                fail(keyword.span, "Start with `view <Name> {`, `component <Name> {` or `style <Name> {`.");
+                fail(keyword.span,
+                     "Start with `view <Name> {`, `component <Name> {`, `style <Name> {` or `token <name>`.");
             }
         } while (current_.token != Token::end);
         if (!viewed && !module) fail(*first, "Write a view: `view <Name> { <element> }`.");
@@ -685,6 +719,9 @@ private:
         if (name.text == "bind") {
             written.form = Written::Form::bind;
             written.text = take(Token::name, "Name the bound state: `bind(<state>)`.").text;
+        } else if (name.text == "token") {
+            written.form = Written::Form::token;
+            written.text = take(Token::name, "Name the theme token: `token(<name>)`.").text;
         } else if (name.text == "rgb" || name.text == "rgba") {
             written.form = Written::Form::color;
             const std::size_t count = name.text == "rgb" ? 3 : 4;
@@ -698,7 +735,7 @@ private:
             }
             written.color = {channels[0], channels[1], channels[2], channels[3]};
         } else {
-            fail(name.span, "Use bind(<state>), rgb(r, g, b) or rgba(r, g, b, a).");
+            fail(name.span, "Use bind(<state>), token(<name>), rgb(r, g, b) or rgba(r, g, b, a).");
         }
         written.span.end = current_.span.end;
         take(Token::right, "Close the call with `)`.");

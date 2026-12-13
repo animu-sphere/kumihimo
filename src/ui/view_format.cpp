@@ -20,9 +20,11 @@ public:
             const auto& declaration = parsed.declarations[i];
             const auto next =
                 i + 1 < parsed.declarations.size() ? parsed.declarations[i + 1].span.begin : source_.size();
-            const bool imported = declaration.kind == Declaration::Kind::import;
-            // A blank line separates declarations, but not one import from the next.
-            force_blank_ = i > 0 && !(imported && parsed.declarations[i - 1].kind == Declaration::Kind::import);
+            // Imports and tokens take one line each.
+            const bool imported =
+                declaration.kind == Declaration::Kind::import || declaration.kind == Declaration::Kind::token;
+            // A blank line separates declarations, but not one import or token from the next of its kind.
+            force_blank_ = i > 0 && !(imported && parsed.declarations[i - 1].kind == declaration.kind);
             if (imported) {
                 flush(declaration.span.end, 0);
                 begin_line(0, declaration.span.begin);

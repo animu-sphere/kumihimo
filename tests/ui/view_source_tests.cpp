@@ -2097,6 +2097,115 @@ void combobox_parts() {
     check(find_view_widget("ComboBox")->parts.size() == 6, "The schema must list a ComboBox's parts");
 }
 
+// A style's `token(<name>)` binds a theme variable of the token's type, falling back to the token's default: a host
+// theme that gives the variable restyles the view through the ordinary change path, a theme of the wrong type is
+// rejected with the paint kept, and a shader parameter takes a token too. Tokens are checked where they are read.
+void theme_tokens() {
+    PlaceholderTextShaper text;
+    const ShaderParameters glow_shader{ShaderProfile::fill_v1, {{"glow", ProceduralValueKind::color}}};
+    ShaderCatalog catalog;
+    catalog.fills.emplace("test.glow", glow_shader);
+    const ViewShaders shaders = [&](std::string_view) -> std::optional<ViewShader> {
+        return ViewShader{"test.glow", glow_shader};
+    };
+    const std::string source = R"view(import shader "glow.slang" as Glow
+
+token accent: color = #4466FF
+token inset: edges = 4 8
+token radius: number = 6
+
+style Card {
+    background: token(accent)
+    padding: token(inset)
+    corner_radius: token(radius)
+}
+style Lit {
+    background: Glow { glow: token(accent) }
+}
+
+view V {
+    Column {
+        id: root
+        Column { id: card  width: 40  height: 40  style: Card }
+        Column { id: lit  width: 40  height: 40  style: Lit }
+    }
+}
+)view";
+    Runtime app({.viewport = {160, 120}, .text = &text, .shaders = &catalog});
+    app.view_shaders(shaders);
+    take(app.mount(take(Runtime::load_view(source, "tokens.kumihimo"))));
+    const auto style = [&](std::string_view id) {
+        const auto& inspection = app.inspection();
+        return inspection.elements[take(resolve_target(inspection, AuthorIdTarget{std::string(id)})).index].style;
+    };
+    const auto glow = [&] {
+        for (const auto& command : app.frame().commands)
+            if (const auto* rect = std::get_if<DrawRect>(&command); rect && rect->procedural)
+                return rect->procedural->named_parameters->at("glow");
+        throw std::runtime_error("The shader fill is missing from paint");
+    };
+    const Color blue{0x44 / 255.0f, 0x66 / 255.0f, 1, 1}, red{1, 0, 0, 1};
+    check(style("card").background == blue && style("card").padding == Edges{4, 8, 4, 8} &&
+              style("card").corner_radius == 6 && glow() == ProceduralValue{blue},
+          "A token must give its default where the host's theme has no variable of its name");
+    Theme theme;
+    theme.variables = {{"accent", ThemeValue{red}}, {"radius", ThemeValue{2.0f}}};
+    check(take(app.update([&](Change& change) { change.theme(theme); })).replaced && style("card").background == red &&
+              style("card").corner_radius == 2 && glow() == ProceduralValue{red},
+          "A theme that gives a token's variable must restyle the view and its shader parameter");
+    const auto frame = app.frame();
+    Theme wrong;
+    wrong.variables = {{"accent", ThemeValue{4.0f}}};
+    check(!app.update([&](Change& change) { change.theme(wrong); }) && app.frame() == frame,
+          "A theme whose variable has the wrong type must be rejected with the paint kept");
+
+    const auto in_sheet = [](std::string source) {
+        auto parsed = LoadedView::parse(source, "test.kumihimo");
+        if (!parsed) return std::pair{Result<StyleSheet>{std::nullopt, parsed.diagnostics}, source};
+        return std::pair{parsed.value->sheet(), source};
+    };
+    const std::string tokens = "token accent: color = #4466FF\ntoken radius: number = 6\n";
+    const auto expect = [&](std::string body, std::string_view code, std::string_view covered, const char* message) {
+        const auto [result, written] = in_sheet(tokens + body + "\nview V { Column { } }");
+        check(reports(result, code, written, covered), message);
+    };
+    expect("style S { background: token(nope) }", "view_name", "token(nope)", "An undeclared token must be rejected");
+    expect("style S { gap: token(accent) }", "view_value", "token(accent)", "A token of another type must be rejected");
+    expect("style S { width: token(radius) }", "view_value", "token(radius)",
+           "A property that takes no token must reject one");
+    expect("token bad: number = \"x\"", "view_value", "\"x\"", "A token's default must have its type");
+    expect("token bad: color = 4 4", "view_value", "4 4", "A color token's default must be a color");
+    expect("token bad: size = 1", "view_syntax", "size", "A token type must be color, number or edges");
+    expect("token accent: color = #000000", "view_syntax", "accent", "A file must declare a token once");
+    {
+        const auto source = tokens + "view V { Column { background: token(accent) } }";
+        check(reports(load(source), "view_value", source, "token(accent)"), "An element must not read a token");
+    }
+    {
+        const ViewSources files = [](std::string_view file) -> std::optional<std::string> {
+            if (file == "theme.kumihimo") return "token accent: color = #4466FF\n";
+            return std::nullopt;
+        };
+        const std::string importing = "import \"theme.kumihimo\"\nstyle S { background: token(accent) }\n"
+                                      "view V { Column { style: S } }";
+        auto imported = take(LoadedView::parse(importing, "main.kumihimo", files));
+        const auto sheet = take(imported.sheet());
+        check(sheet.rules.size() == 1 && sheet.rules[0].variables.size() == 1 &&
+                  sheet.rules[0].variables[0].property == "background" &&
+                  sheet.rules[0].variables[0].variable.name == "accent",
+              "A file must read the tokens of a file it imports");
+        const auto twice = LoadedView::parse("import \"theme.kumihimo\"\ntoken accent: color = #000000\nview V { "
+                                             "Column { } }",
+                                             "main.kumihimo", files);
+        check(!twice && has(twice.diagnostics, "view_import", ""), "Two files must not declare one token");
+    }
+    check(has(check_view(take(LoadedView::parse("style S { background: token(nope) }\nview V {\n    input t: string\n"
+                                                "    Column { Text { text: t } }\n}\n",
+                                                "check.kumihimo"))),
+              "view_name", ""),
+          "A host-free check must report an undeclared token");
+}
+
 // A horizontal RadioGroup written in a view presents what the same C++ RadioGroup presents, and a press, an arrow
 // key and Activate check the same keys in both.
 void radio_group_parity() {
@@ -3304,6 +3413,13 @@ view V {
     check(shaded_formatted == shaded_canonical &&
               take(format_view(shaded_canonical, "shaders.kumihimo")) == shaded_canonical,
           "format_view must write shader imports and instances canonically");
+    check(take(format_view(
+              "token  accent:color=#4466FF;\ntoken inset : edges = 4 8\nstyle S { padding: token( inset ) }\n"
+              "view V { Column { style: S } }",
+              "tokens.kumihimo")) ==
+              "token accent: color = #4466FF\ntoken inset: edges = 4 8\n\nstyle S {\n    padding: token(inset)\n}\n\n"
+              "view V {\n    Column { style: S }\n}\n",
+          "format_view must write tokens canonically");
     // Styles keep their properties and state blocks, a block written on one line on one line.
     const std::string styled =
         "style  S{padding:8 16;hover{background:#FFFFFF}\n active {\ncolor:#000000 // pressed\n}}"
@@ -3351,6 +3467,7 @@ int main() {
         switch_parts();
         combobox_parts();
         shaders();
+        theme_tokens();
         diagnostics();
         runtime_names();
         reload();
@@ -3378,7 +3495,7 @@ int main() {
         formatting();
         std::cout
             << ".kumihimo view parity, Settings widget, style, name binding, reload, composition, record, "
-               "slot, schema, LinePlot, shader, interface, host-free check, diagnostic, location, import and formatting checks passed\n";
+               "slot, schema, LinePlot, shader, theme token, interface, host-free check, diagnostic, location, import and formatting checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
