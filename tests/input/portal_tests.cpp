@@ -106,8 +106,7 @@ ui::Element scrolled_popup(bool open) {
                                              .height = Dimension::points(20),
                                              .margin = Edges{20, 0, 0, 0}}}}),
               ui::Popup("trigger", {button("Dark", "dark", "dark"), button("Light", "light", "light")},
-                        {.node = {.id = "menu",
-                                  .style = {.width = Dimension::points(60), .background = blue}},
+                        {.node = {.id = "menu", .style = {.width = Dimension::points(60), .background = blue}},
                          .open = open}),
               ui::Column({}, {.style = {.height = Dimension::points(200)}})},
              {.id = "scroll", .style = {.width = Dimension::points(120), .height = Dimension::points(50)}}),
@@ -127,8 +126,7 @@ void popup_escapes_a_scroll_clip() {
           "The popup must take no flow space or scroll extent where it is declared");
     check(f.index("menu") > f.index("after") && f.index("dark") == f.index("menu") + 1,
           "Boxes follow presentation order: the popup's subtree after the ordinary content");
-    check(f.hits("light", {10, 74}),
-          "The popup must take the hit beyond the scroll clip, above the content under it");
+    check(f.hits("light", {10, 74}), "The popup must take the hit beyond the scroll clip, above the content under it");
     check(f.pixel({50, 80}) == std::array<std::uint8_t, 4>{0, 0, 255, 255},
           "CPU paint must agree with the hit beyond the clip");
 
@@ -171,22 +169,22 @@ void popup_escapes_a_scroll_clip() {
 void portal_escapes_its_declaration() {
     Fixture f;
     const auto form = ui::Column(
-        {ui::Column({ui::Portal({ui::Text("Saved", {.id = "saved"})},
-                                {.id = "toast",
-                                 .style = {.width = Dimension::points(50),
-                                           .height = Dimension::points(20),
-                                           .background = blue,
-                                           .right = std::optional<float>(10.f),
-                                           .bottom = std::optional<float>(10.f)}}),
-                     ui::Portal({}, {.id = "corner",
-                                     .style = {.width = Dimension::points(10), .height = Dimension::points(10)}})},
-                    {.id = "faded",
-                     .style = {.overflow = Overflow::clip,
-                               .width = Dimension::points(20),
-                               .height = Dimension::points(20),
-                               .opacity = 0.5f,
-                               .color = Color{0, 1, 0, 1},
-                               .transform = BoxTransform{{30, 0}, {1, 1}}}}),
+        {ui::Column(
+             {ui::Portal({ui::Text("Saved", {.id = "saved"})}, {.id = "toast",
+                                                                .style = {.width = Dimension::points(50),
+                                                                          .height = Dimension::points(20),
+                                                                          .background = blue,
+                                                                          .right = std::optional<float>(10.f),
+                                                                          .bottom = std::optional<float>(10.f)}}),
+              ui::Portal({},
+                         {.id = "corner", .style = {.width = Dimension::points(10), .height = Dimension::points(10)}})},
+             {.id = "faded",
+              .style = {.overflow = Overflow::clip,
+                        .width = Dimension::points(20),
+                        .height = Dimension::points(20),
+                        .opacity = 0.5f,
+                        .color = Color{0, 1, 0, 1},
+                        .transform = BoxTransform{{30, 0}, {1, 1}}}}),
          ui::Column({ui::Portal({button("Save", "save", "save")}, {.id = "locked-layer"})}, {.id = "locked"}),
          button("After", "after", "after")});
     f.build(form, [](UiDocument& document) { document.root.children[1].properties["disabled"] = true; });
@@ -212,19 +210,18 @@ void portal_escapes_its_declaration() {
 
 // The Dialog is declared before the content and an open popup; it stays above them and holds a Portal.
 ui::Element early_dialog() {
-    return ui::Column(
-        {ui::Column({ui::Dialog("Confirm?",
-                                {button("Cancel", "cancel", "cancel"),
-                                 ui::Portal({button("Inner", "inner", "inner")},
-                                            {.id = "inner-layer",
-                                             .style = {.width = Dimension::points(40),
-                                                       .height = Dimension::points(20),
-                                                       .background = blue,
-                                                       .left = std::optional<float>(5.f),
-                                                       .bottom = std::optional<float>(5.f)}})},
-                                {.node = {.id = "dialog"}, .open = true})}),
-         button("Open", "open", "open"),
-         ui::Popup("open", {button("Light", "light", "light")}, {.node = {.id = "menu"}, .open = true})});
+    return ui::Column({ui::Column({ui::Dialog("Confirm?",
+                                              {button("Cancel", "cancel", "cancel"),
+                                               ui::Portal({button("Inner", "inner", "inner")},
+                                                          {.id = "inner-layer",
+                                                           .style = {.width = Dimension::points(40),
+                                                                     .height = Dimension::points(20),
+                                                                     .background = blue,
+                                                                     .left = std::optional<float>(5.f),
+                                                                     .bottom = std::optional<float>(5.f)}})},
+                                              {.node = {.id = "dialog"}, .open = true})}),
+                       button("Open", "open", "open"),
+                       ui::Popup("open", {button("Light", "light", "light")}, {.node = {.id = "menu"}, .open = true})});
 }
 
 void modal_stays_topmost() {
@@ -234,8 +231,7 @@ void modal_stays_topmost() {
     check(f.index("menu") < f.index("dialog") && f.index("dialog") < f.index("cancel") &&
               f.index("cancel") < f.index("inner-layer"),
           "The Modal presents after the other layers, and the layer inside it after the Modal");
-    check(!f.hits("light", f.box("light")->border_box.origin),
-          "A popup outside the Modal is covered and ineligible");
+    check(!f.hits("light", f.box("light")->border_box.origin), "A popup outside the Modal is covered and ineligible");
     check(f.hits("inner", {10, 140}),
           "A Portal declared inside the Modal is presented above it and stays in its scope");
     check(f.pixel({30, 136}) == std::array<std::uint8_t, 4>{0, 0, 255, 255}, "CPU paint shows the inner Portal on top");
@@ -259,10 +255,10 @@ void modal_stays_topmost() {
 
 void nested_layers_follow_their_layer() {
     Fixture f;
-    const auto form = ui::Column(
-        {button("Open", "open", "open"),
-         ui::Popup("missing", {ui::Portal({button("Inner", "inner", "inner")}, {.id = "nested"})},
-                   {.node = {.id = "menu"}, .open = true})});
+    const auto form =
+        ui::Column({button("Open", "open", "open"),
+                    ui::Popup("missing", {ui::Portal({button("Inner", "inner", "inner")}, {.id = "nested"})},
+                              {.node = {.id = "menu"}, .open = true})});
     f.build(form);
     check(!f.box("menu") && !f.box("nested") && !f.box("inner") && validate(f.hit()).empty(),
           "A layer inside a popup without its anchor is not presented either");
