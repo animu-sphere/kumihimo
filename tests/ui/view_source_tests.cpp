@@ -1807,6 +1807,10 @@ view Hud {
                 intensity: level
                 tint: tint
                 center: 0.25 0.75
+                time: 1.5
+                time_rate: 0.5
+                opacity: 0.75
+                fallback: #FF0000
             }
         }
     }
@@ -1821,14 +1825,20 @@ view Hud {
                                                                                    .param("intensity", .3f)
                                                                                    .param("tint", to_color(teal))
                                                                                    .param("center", Point{.25f, .75f})
-                                                                                   .param("speed", .4f))})
+                                                                                   .param("speed", .4f)
+                                                                                   .time(1.5f)
+                                                                                   .time_rate(.5f)
+                                                                                   .opacity(.75f)
+                                                                                   .fallback(Color{1, 0, 0, 1}))})
                        .id("root")));
     view.view_shaders(shaders);
     const auto loaded = take(Runtime::load_view(hud, "hud/hud.kumihimo"));
     check(loaded.shader_files() == std::vector<std::string>{"shaders/aurora.slang"},
           "A view must name the shader files it imports, by identity");
     take(view.mount(loaded));
-    same(cpp, view, "A view's shader fill must request what the same C++ Shader requests");
+    same(cpp, view,
+         "A view's shader fill, with its time, rate, opacity and fallback, must request what the same C++ "
+         "Shader requests");
     const auto requested = [](const Runtime& app) {
         for (const auto& command : app.frame().commands)
             if (const auto* rect = std::get_if<DrawRect>(&command); rect && rect->procedural)
@@ -1890,6 +1900,16 @@ view Hud {
            "A parameter without a default must be given");
     expect("Aurora { intensity: 1  intensity: 2  " + tinted + " }", "view_property", "intensity: 2",
            "A parameter must be given once");
+    expect("Aurora { intensity: \"x\"  intensity: 2  " + tinted + " }", "view_property", "intensity: 2",
+           "A parameter whose first value is wrong must still be given once");
+    expect("Aurora { intensity: 1  " + tinted + "  opacity: 2 }", "view_value", "2",
+           "A fill's opacity must be from 0 to 1");
+    expect("Aurora { intensity: 1  " + tinted + "  fallback: 1 }", "view_value", "1",
+           "A fill's fallback must be a color");
+    expect("Aurora { intensity: 1  " + tinted + "  time_rate: \"fast\" }", "view_value", "\"fast\"",
+           "A fill's time rate must be a number");
+    expect("Aurora { intensity: 1  " + tinted + "  time: 1  time: 2 }", "view_property", "time: 2",
+           "A fill's setting must be given once");
     const auto unresolved = ViewScope();
     expect("Aurora { intensity: 1  " + tinted + " }", "view_import", header.substr(0, header.size() - 1),
            "A view without the host's shaders must be rejected at its import", &unresolved);
@@ -1899,6 +1919,8 @@ view Hud {
         check(reports(load(source, scope), "view_import", source, "import shader \"shaders/other.slang\" as Aurora"),
               "A shader the host does not have must be rejected at its import");
     }
+    current = {"test.faded", {ShaderProfile::fill_v1, {{"opacity", ProceduralValueKind::number}}}};
+    expect("Aurora { }", "view_value", "Aurora", "A shader must not declare a name the fill's own settings take");
     current = {"test.blob", {ShaderProfile::sdf_v1, {{"radius", ProceduralValueKind::number}}}};
     expect("Aurora { radius: 1 }", "view_value", "Aurora", "A shape shader must not fill a background");
     current = {"test.mosaic", {ShaderProfile::fill_texture_v1, {{"tiles", ProceduralValueKind::texture}}}};
