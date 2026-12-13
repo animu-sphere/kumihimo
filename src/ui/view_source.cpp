@@ -1722,6 +1722,29 @@ struct detail::ViewLoader {
                : node.kind == "Grid"  ? Grid(std::move(composed), std::move(props))
                                       : ScrollView(std::move(composed), std::move(props));
     }
+    // The Grid track declarations that layout rejects whatever the host supplies, for a host-free check, at the
+    // Grid's kind. A Grid with `classes` is skipped: a host sheet rule on them can give its tracks.
+    void check_grid_tracks(const Node& node, const StyleDeclarations& style) {
+        if (std::any_of(node.properties.begin(), node.properties.end(),
+                        [](const Property& property) { return !property.event && property.name == "classes"; }))
+            return;
+        const SourceSpan at{node.span.begin, node.span.begin + node.kind.size()};
+        const bool columns = style.grid_columns && !style.grid_columns->empty();
+        const bool rows = style.grid_rows && !style.grid_rows->empty();
+        const bool fill = style.grid_fill_columns.has_value();
+        if (!columns && !fill && !style.grid_auto_columns)
+            report("grid_tracks", at,
+                   "Declare at least one Grid column with `columns`, `auto_columns` or `fill_columns`.");
+        if (columns && fill) report("grid_tracks", at, "Declare `columns` or `fill_columns`, not both.");
+        if (fill && style.grid_auto_columns)
+            report("grid_tracks", at, "Declare `auto_columns` or `fill_columns`, not both.");
+        if (fill && !style.grid_auto_rows)
+            report("grid_tracks", at,
+                   "Declare `auto_rows`, since `fill_columns` leaves the row count to the Grid's width.");
+        else if (!rows && !style.grid_auto_rows)
+            report("grid_tracks", at,
+                   "Declare at least one Grid row with `rows`, or `auto_rows` for rows added as children need them.");
+    }
     std::optional<Element> lower_grid(const Node& node, Props&& props, Arguments& arguments, bool root) {
         auto& style = props.style;
         if (const auto* columns = arguments.get<std::vector<GridTrack>>("columns")) style.grid_columns = *columns;
@@ -1733,6 +1756,7 @@ struct detail::ViewLoader {
             style.grid_auto_flow = *flow == "dense" ? GridAutoFlow::dense : GridAutoFlow::sparse;
         if (const auto* gap = arguments.get<float>("column_gap")) style.column_gap = *gap;
         if (const auto* gap = arguments.get<float>("row_gap")) style.row_gap = *gap;
+        if (checking) check_grid_tracks(node, style);
         auto made = lower_container(node, std::move(props), arguments, root);
         if (!arguments.valid) return std::nullopt;
         return made;

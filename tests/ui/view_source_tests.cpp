@@ -341,6 +341,39 @@ bool reports(const Result<T>& result, std::string_view code, std::string_view so
     return false;
 }
 
+// check_view reports the Grid track declarations that layout rejects whatever the host supplies, at the Grid, and
+// leaves a Grid with classes, which a host rule can give tracks, to mount. A file without a view says how to check it.
+void checked_grid_tracks() {
+    const auto checked = [](const std::string& source) {
+        return Result<bool>{std::nullopt, check_view(take(LoadedView::parse(source, "test.kumihimo")))};
+    };
+    const auto view = [](const std::string& grid) {
+        return "view V {\n    input scene: string\n    Grid { " + grid +
+               "\n        Text { text: \"Scene\" } Text { text: scene }\n    }\n}";
+    };
+    const auto rowless = view("id: identity columns: auto 1fr column_gap: 12 row_gap: 4");
+    const auto rowless_problems = checked(rowless);
+    check(rowless_problems.diagnostics.size() == 1 && reports(rowless_problems, "grid_tracks", rowless, "Grid"),
+          "check_view must report a Grid without rows at the Grid");
+    const auto filled = view("id: g fill_columns: 80");
+    check(reports(checked(filled), "grid_tracks", filled, "Grid"),
+          "check_view must report fill columns without auto rows");
+    const auto columnless = view("id: g rows: auto");
+    check(reports(checked(columnless), "grid_tracks", columnless, "Grid"),
+          "check_view must report a Grid without columns");
+    check(checked(view("id: g columns: auto 1fr auto_rows: auto")).diagnostics.empty() &&
+              checked(view("id: g columns: auto 1fr rows: auto auto")).diagnostics.empty(),
+          "Declared rows must pass the check");
+    check(checked(view("id: g classes: \"Form\" columns: auto 1fr")).diagnostics.empty(),
+          "A Grid with classes must be left to mount, where a host rule can give its tracks");
+
+    const auto theme =
+        LoadedView::parse("token accent: color = #4466FF\nstyle Muted { color: #808080 }\n", "theme.kumihimo");
+    check(!theme && theme.diagnostics.front().code == "view_syntax" &&
+              theme.diagnostics.front().message.find("declares no view") != std::string::npos,
+          "A file of styles and tokens must say that a view imports it, not that it is broken");
+}
+
 // A row's align and its children's align_self written in a view present what their C++ modifiers present.
 void alignment_parity() {
     PlaceholderTextShaper text;
@@ -3517,6 +3550,7 @@ int main() {
         grid_parity();
         stack_parity();
         table_parity();
+        checked_grid_tracks();
         radio_group_parity();
         accordion_parity();
         number_input_parity();

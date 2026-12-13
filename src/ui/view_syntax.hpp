@@ -339,7 +339,13 @@ public:
                      "Start with `view <Name> {`, `component <Name> {`, `style <Name> {` or `token <name>`.");
             }
         } while (current_.token != Token::end);
-        if (!viewed && !module) fail(*first, "Write a view: `view <Name> { <element> }`.");
+        if (!viewed && !module) {
+            if (!parsed.components.empty() || !parsed.styles.empty() || !parsed.tokens.empty())
+                fail(*first, "This file declares no view, only components, styles or tokens, so a view imports it. "
+                             "Load or check the views that import it, such as those listed in "
+                             "kumihimo_add_documents FILES: their imports are checked with them.");
+            fail(*first, "Write a view: `view <Name> { <element> }`.");
+        }
         return parsed;
     }
 
