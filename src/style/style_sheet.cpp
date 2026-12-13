@@ -226,9 +226,17 @@ std::vector<Diagnostic> validate_input_shape(const StyleInput& input) {
             check.error("override_count", "/overrides",
                         "Provide no overrides or one per tree node (" + std::to_string(tree.size()) +
                             "), indexed by NodeHandle::index.");
+        if (!input.defaults.empty() && input.defaults.size() != tree.size())
+            check.error("default_count", "/defaults",
+                        "Provide no widget defaults or one per tree node (" + std::to_string(tree.size()) +
+                            "), indexed by NodeHandle::index.");
     }
     for (std::size_t i = 0; i < input.overrides.size(); ++i) {
         auto declared = validate(input.overrides[i], index_path("/overrides", i));
+        errors.insert(errors.end(), declared.begin(), declared.end());
+    }
+    for (std::size_t i = 0; i < input.defaults.size(); ++i) {
+        auto declared = validate(input.defaults[i], index_path("/defaults", i));
         errors.insert(errors.end(), declared.begin(), declared.end());
     }
     return errors;
@@ -301,6 +309,7 @@ Result<std::vector<ResolvedStyle>> resolve_styles(const StyleInput& input) {
                 }
             }
         };
+        if (!input.defaults.empty()) apply(input.defaults[i], style);
         if (input.theme) layer(input.theme->defaults.rules, *theme_index, prepared.value->theme);
         layer(rules, sheet_index, prepared.value->sheet);
         if (!input.overrides.empty()) apply(input.overrides[i], style);

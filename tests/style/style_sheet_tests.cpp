@@ -448,6 +448,39 @@ void test_overrides() {
           "An override reached an unrelated node");
 }
 
+// Widget defaults sit below theme and sheet rules and above inheritance; they inherit like any declared value.
+void test_widget_defaults() {
+    const auto tree = menu();
+    using S = kumihimo::StyleSelector;
+    const kumihimo::StyleSheet sheet{{{S::of_id("a"), background(blue)}}};
+    std::vector<kumihimo::StyleDeclarations> defaults(tree->size());
+    defaults[tree->find("a")->index].background = red;
+    defaults[tree->find("b")->index].background = red;
+    defaults[tree->find("b")->index].color = green;
+    defaults[tree->find("panel")->index].color = white;
+    kumihimo::Theme theme;
+    theme.defaults.rules.push_back({S::of_id("b"), {.corner_radius = 2.0f}, {}});
+    theme.defaults.rules.push_back({S::of_class("panel"), {.color = blue}, {}});
+    auto result = kumihimo::resolve_styles({tree.get(), &sheet, {}, {}, &theme, defaults});
+    check(static_cast<bool>(result), "Widget defaults rejected");
+    const Resolved styles{*tree, std::move(*result.value)};
+    check(styles["a"].background == blue, "A sheet rule must replace a widget default");
+    check(styles["b"].background == red && styles["b"].corner_radius == 2 && styles["b-label"].color == green,
+          "A widget default must stand where no rule replaces it, and inherit");
+    check(styles["panel"].color == blue, "A theme rule must replace a widget default");
+    std::vector<kumihimo::StyleDeclarations> overrides(tree->size());
+    overrides[tree->find("b")->index].background = white;
+    const auto overridden = kumihimo::resolve_styles({tree.get(), &sheet, {}, overrides, nullptr, defaults});
+    check(overridden && (*overridden.value)[tree->find("b")->index].background == white,
+          "An instance override must replace a widget default");
+    std::vector<kumihimo::StyleDeclarations> wrong(1);
+    wrong[0].gap = -1.0f;
+    const auto rejected = kumihimo::resolve_styles({tree.get(), &sheet, {}, {}, nullptr, wrong});
+    check(!rejected && has(rejected.diagnostics, "default_count", "/defaults") &&
+              has(rejected.diagnostics, "out_of_range", "/defaults/0/gap"),
+          "Widget defaults must come one per node with valid values");
+}
+
 void test_diagnostics() {
     const auto tree = menu();
     const auto other = menu();
@@ -596,6 +629,7 @@ int main() {
         test_states();
         test_drop_states();
         test_overrides();
+        test_widget_defaults();
         test_diagnostics();
         test_placement_declarations();
     } catch (const std::exception& error) {

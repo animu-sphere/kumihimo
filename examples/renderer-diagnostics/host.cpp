@@ -53,7 +53,8 @@ Result<View> prepare(authoring::Session& session, const Snapshot& snapshot, cons
     auto tree = UiTree::create(*document.value, context);
     if (!tree) return {std::nullopt, std::move(tree.diagnostics)};
     const auto sheet = panel_styles();
-    auto styles = resolve_styles({tree.value->get(), &sheet, {}, authored.value->styles});
+    auto styles =
+        resolve_styles({tree.value->get(), &sheet, {}, authored.value->styles, nullptr, authored.value->defaults});
     if (!styles) return {std::nullopt, std::move(styles.diagnostics)};
     std::vector<Point> offsets((*tree.value)->size());
     offsets[(*tree.value)->find("renderer-diagnostics")->index] = offset;

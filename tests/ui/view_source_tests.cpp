@@ -1657,7 +1657,7 @@ style Value {
     const auto expect = [&](const std::string& written, std::string_view code, std::string_view covered,
                             const char* message) { check(reports(load(written), code, written, covered), message); };
     const std::string plain = " view V { Text { text: \"A\"  style: S } }";
-    expect("style S { part thumb { gap: 1 } }" + plain, "view_property", "part thumb { gap: 1 }",
+    expect("style S { part knob { gap: 1 } }" + plain, "view_property", "part knob { gap: 1 }",
            "A part no element composes must be reported");
     expect("style S { part value { } part value { } }" + plain, "view_property", "part value { }",
            "A repeated part block must be reported");
@@ -1666,8 +1666,114 @@ style Value {
     expect("style S { part value { part label { } } }" + plain, "view_syntax", "label",
            "A part block must not hold another");
     check(find_view_widget("Dropdown")->parts.size() == 4 && find_view_widget("Checkbox")->parts.size() == 2 &&
-              find_view_widget("Accordion")->parts.size() == 5 && find_view_widget("Button")->parts.empty(),
+              find_view_widget("Accordion")->parts.size() == 5 && find_view_widget("Slider")->parts.size() == 6 &&
+              find_view_widget("Button")->parts.empty(),
           "The schema must list each kind's parts");
+}
+
+// One Slider behavior in two presentations: a Settings Slider with the widget's look and a HUD Slider whose style's
+// track, fill and thumb parts replace it take the same values from presses at the same fractions of their tracks,
+// from drags and from keys.
+void hud_slider() {
+    PlaceholderTextShaper text;
+    const auto source = [](std::string_view header, std::string_view styled) {
+        return std::string(header) + R"view(
+view Volume {
+    Column {
+        id: root
+        padding: 8
+        Slider { id: volume  )view" +
+               std::string(styled) + R"view(  label: "Volume"  value: bind(volume)  min: 0  max: 100  step: 5 }
+    }
+}
+)view";
+    };
+    struct Run {
+        Runtime app;
+        Signal<int> volume;
+        Run(PlaceholderTextShaper& text, const std::string& written)
+            : app({.viewport = {480, 160}, .text = &text}), volume(app.state("volume", 50)) {
+            take(app.mount(take(Runtime::load_view(written, "volume.kumihimo"))));
+        }
+    };
+    Run settings(text, source("", "")), hud(text, source(R"view(
+style Hud {
+    part caption { gap: 12 }
+    part value { color: #44CCFF }
+    part track {
+        width: 320
+        height: 24
+        padding: 0 6
+        background: #102030
+        corner_radius: 12
+    }
+    part fill { height: 24  background: #44CCFF }
+    part thumb {
+        width: 24
+        height: 24
+        corner_radius: 12
+        background: #FFFFFF
+        hover { background: #DDEEFF }
+    }
+}
+)view",
+                                                         "style: Hud"));
+    const auto box = [](const Runtime& app, std::string_view id) {
+        const auto& inspection = app.inspection();
+        return *inspection.elements[take(resolve_target(inspection, AuthorIdTarget{std::string(id)})).index].geometry;
+    };
+    check(box(hud.app, "volume-track").border_box.size.width == 320 &&
+              box(hud.app, "volume-thumb").border_box.size.width == 24 &&
+              box(settings.app, "volume-track").border_box.size.width == 200,
+          "A HUD style's parts must replace the Slider's look");
+    // The thumb sits at the value in both: its center at the value's fraction of the room it travels.
+    const auto center = [&](const Runtime& app) {
+        const auto thumb = box(app, "volume-thumb").border_box;
+        return thumb.origin.x + thumb.size.width / 2;
+    };
+    const auto at = [&](const Runtime& app, double fraction) {
+        const auto track = box(app, "volume-track");
+        const auto thumb = box(app, "volume-thumb").border_box.size.width;
+        const auto& content = track.content_box;
+        return Point{static_cast<float>(content.origin.x + thumb / 2 + fraction * (content.size.width - thumb)),
+                     track.border_box.origin.y + track.border_box.size.height / 2};
+    };
+    check(std::abs(center(settings.app) - at(settings.app, .5).x) < .01f &&
+              std::abs(center(hud.app) - at(hud.app, .5).x) < .01f,
+          "Each Slider's thumb must sit at its value");
+    std::int64_t time = 0;
+    const auto send = [&](Runtime& app, decltype(InputEvent::data) data) {
+        (void)take(app.dispatch({std::chrono::microseconds(++time), std::move(data)}, CommandSource::pointer));
+    };
+    for (const double fraction : {.2, .85, 0., 1.}) {
+        for (auto* run : {&settings, &hud}) {
+            send(run->app, PointerDown{{1}, at(run->app, fraction)});
+            send(run->app, PointerUp{{1}, at(run->app, fraction)});
+        }
+        check(settings.volume.read() == hud.volume.read() &&
+                  settings.volume.read() == static_cast<int>(std::lround(fraction * 20)) * 5,
+              "Presses at the same fraction of either track must take the same value");
+    }
+    // A drag from the thumb, and keys, change both alike.
+    for (auto* run : {&settings, &hud}) {
+        send(run->app, PointerDown{{1}, at(run->app, 1.)});
+        send(run->app, PointerMove{{1}, at(run->app, .4)});
+        send(run->app, PointerUp{{1}, at(run->app, .4)});
+    }
+    check(settings.volume.read() == 40 && hud.volume.read() == 40, "A drag must take the same value on either track");
+    for (auto* run : {&settings, &hud}) {
+        (void)take(run->app.update([](Change& change) { change.focus("volume"); }));
+        (void)take(
+            run->app.dispatch({std::chrono::microseconds(++time), KeyDown{Key::right}}, CommandSource::keyboard));
+    }
+    check(settings.volume.read() == 45 && hud.volume.read() == 45, "A key must step either Slider alike");
+    const auto value_color = [&](const Runtime& app) {
+        const auto& inspection = app.inspection();
+        return inspection.elements[take(resolve_target(inspection, AuthorIdTarget{"volume"})).index + 3].style.color;
+    };
+    check(value_color(hud.app) == Color{0x44 / 255.0f, 0xcc / 255.0f, 1, 1} &&
+              value_color(settings.app) != value_color(hud.app),
+          "A HUD Slider's value part must take its rule");
 }
 
 // A horizontal RadioGroup written in a view presents what the same C++ RadioGroup presents, and a press, an arrow
@@ -2897,6 +3003,7 @@ int main() {
         styles();
         box_style_parity();
         parts();
+        hud_slider();
         diagnostics();
         runtime_names();
         reload();

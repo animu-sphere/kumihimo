@@ -209,12 +209,15 @@ struct StyleInput {
     InteractionState state;
     std::span<const StyleDeclarations> overrides; // Empty, or one instance override per node by NodeHandle::index.
     const Theme* theme = nullptr;                 // Optional borrowed theme; no implicit global theme.
+    // Empty, or one widget default per node by NodeHandle::index: the look a widget gives a part it generates, such
+    // as a Slider's track, which theme and sheet rules replace, unlike an instance override.
+    std::span<const StyleDeclarations> defaults;
 };
 
 std::vector<Diagnostic> validate(const StyleInput&);
 
 // Full-tree resolution, one style per node by NodeHandle::index: primitive defaults, inherited
-// text and color from the parent, theme rules, sheet rules, then the node's override.
+// text and color from the parent, the node's widget default, theme rules, sheet rules, then the node's override.
 // Fails with validate() diagnostics, or with resolved-value conflicts under /nodes/<index>.
 Result<std::vector<ResolvedStyle>> resolve_styles(const StyleInput&);
 
