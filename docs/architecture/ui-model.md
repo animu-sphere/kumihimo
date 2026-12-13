@@ -291,6 +291,7 @@ An element is a kind and a braced body of properties (`<name>: <value>`, optiona
 | Text | `text` | — |
 | Button | `label`, `on activate` | — |
 | Checkbox | `label`, `checked: bind(<bool>)` | — |
+| Switch | `label`, `on: bind(<bool>)` | — |
 | TextInput | `label`, `value: bind(<text edit>)` | — |
 | NumberInput | `label`, `draft: bind(<text edit>)`, `value: bind(<float>)`; `min`, `max` and `step`, default 0, 100 and 1 | — |
 | VectorInput | `label`; `min`, `max` and `step`, shared by its components, default 0, 100 and 1 | Two to four `Component { key label draft: bind(<text edit>) value: bind(<float>) }` entries |
@@ -349,7 +350,7 @@ A value that continues with `+`, `==` or `!=` is an expression. `Kind` and `Name
 
 `font_role: <role>` names the theme [font role](text.md#implemented-font-roles) of the element's text, as `Element::font_role` does in C++: the element carries the role's class after its `classes`, whatever the property order, and the runtime's theme supplies the role's font, size and weight, which `font` and `font_size` on the same element replace. A word other than the six roles is `view_value`.
 
-`style <Name> { <property>: <value> ... }` declares a named style beside the view and its components, in any file the view loads. Its properties are those every element takes that set a style: not `id`, `key`, `classes`, `style` or `font_role`. Blocks named `hover`, `active`, `focus` and `disabled` hold the properties that apply in that [interaction state](styling.md#interaction-states), one block per state, and hold no further block. `style: <Name>` on an element names a style of its own file or of a file it imports, as for components, and gives the element the class of the style's name after its `classes`, whatever the property order:
+`style <Name> { <property>: <value> ... }` declares a named style beside the view and its components, in any file the view loads. Its properties are those every element takes that set a style: not `id`, `key`, `classes`, `style` or `font_role`. Blocks named `hover`, `active`, `focus`, `disabled` and `selected` hold the properties that apply in that [interaction state](styling.md#interaction-states), one block per state, and hold no further block. `style: <Name>` on an element names a style of its own file or of a file it imports, as for components, and gives the element the class of the style's name after its `classes`, whatever the property order:
 
 ```text
 style Primary {

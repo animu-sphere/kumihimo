@@ -114,6 +114,10 @@ inline constexpr P checkbox_properties[] = {
     {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
     {.name = "checked", .type = state, .required = true, .accepts = "a bool state", .states = S::boolean},
 };
+inline constexpr P switch_properties[] = {
+    {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
+    {.name = "on", .type = state, .required = true, .accepts = "a bool state", .states = S::boolean},
+};
 inline constexpr P text_input_properties[] = {
     {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
     {.name = "value", .type = state, .required = true, .accepts = "a text edit state", .states = S::text_edit},
@@ -208,6 +212,7 @@ inline constexpr P line_plot_properties[] = {
 // The public parts of the kinds that compose them; each lowers with the class `<class>::<part>` for every class of
 // its widget.
 inline constexpr std::string_view checkbox_parts[] = {"marker", "label"};
+inline constexpr std::string_view switch_parts[] = {"track", "thumb", "label"};
 inline constexpr std::string_view accordion_parts[] = {"section", "header", "marker", "label", "panel"};
 inline constexpr std::string_view dropdown_parts[] = {"trigger", "label", "value", "marker"};
 inline constexpr std::string_view slider_parts[] = {"caption", "label", "value", "track", "fill", "thumb"};
@@ -223,6 +228,7 @@ inline constexpr W widgets[] = {
     {"Text", text_properties, none},
     {"Button", button_properties, none},
     {"Checkbox", checkbox_properties, none, checkbox_parts},
+    {"Switch", switch_properties, none, switch_parts},
     {"TextInput", text_input_properties, none},
     {"NumberInput", number_input_properties, none},
     {"VectorInput", vector_input_properties, components},

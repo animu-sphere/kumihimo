@@ -136,7 +136,7 @@ std::optional<std::string> import_path(std::string_view path, std::string_view f
 // definitions, and composes its element as the C++ form functions would, each node located at its span in `file`,
 // so a later rejection such as a Checkbox without an ID names the source's byte range. The source is at most 1 MiB of
 // UTF-8, nested at most max_document_depth deep, and composes at most max_document_nodes elements. Elements are
-// Column, Row and ScrollView, which hold child elements, Text, Button, Checkbox, TextInput, Slider, Tabs of Tab
+// Column, Row and ScrollView, which hold child elements, Text, Button, Checkbox, Switch, TextInput, Slider, Tabs of Tab
 // entries, Dropdown and ComboBox of Option entries, Horizontal and VerticalSplitPane of two panes, Vertical and
 // HorizontalScrollbar, LinePlot, and components; view_widgets() describes each built-in kind's properties and
 // children, and view_element_properties() those every element takes, such as `id`, `padding` and `background`. Children can be
