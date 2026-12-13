@@ -1157,6 +1157,36 @@ void external_textures() {
           "Requests need a mounted runtime");
 }
 
+// A text edit state must be seeded with an owner and revision: mount reports an unseeded draft at its state even while no
+// control shows it, a change that stages one fails, and text_edit_state() seeds drafts with distinct owners.
+void text_edit_seeding() {
+    PlaceholderTextShaper text;
+    Runtime unseeded({.viewport = viewport, .text = &text});
+    (void)unseeded.state("key_x_draft", TextEditState{.text = "0"});
+    const auto rejected = unseeded.mount([&] {
+        return Column({Text("Light").id("light")}).id("root"); // The draft's control is not shown yet.
+    });
+    check(!rejected && has(rejected.diagnostics, "text_edit_state", "/states/key_x_draft"),
+          "Mount must report an unseeded draft at its state before any control shows it");
+
+    Runtime app({.viewport = viewport, .text = &text});
+    const auto first = take(app.text_edit_state("0.5"));
+    const auto second = take(app.text_edit_state("0.25"));
+    check(first.owner >= (std::uint64_t{1} << 63) && second.owner != first.owner && first.revision == 1 &&
+              first.text == "0.5" && kumihimo::validate(first).empty(),
+          "Seeded states must be live, each with its own owner");
+    check(has(app.text_edit_state("a\nb").diagnostics, "multiline_text", "/edit/text"),
+          "A seed must be checked as make_text_edit_state checks it");
+    const auto draft = app.state("draft", first);
+    take(app.mount([&] { return Column({NumberInput("Bias", bind(draft), {.node = {.id = "bias"}})}).id("root"); }));
+    const auto reset = app.update([&](Change& change) { change.set(draft, TextEditState{.text = "1"}); });
+    check(!reset && has(reset.diagnostics, "text_edit_state", "") && draft.read().text == "0.5",
+          "A change staging an unseeded state must fail and keep the draft");
+    const auto fresh = take(app.text_edit_state("1"));
+    check(bool(app.update([&](Change& change) { change.set(draft, fresh); })) && draft.read() == fresh,
+          "A seeded reset must be accepted");
+}
+
 // Switching a standard fill or shape to a Slang one changes paint alone: the tree, layout and focus stay.
 void shader_fills() {
     PlaceholderTextShaper text;
@@ -4010,6 +4040,7 @@ int main() {
         click_offsets();
         frame_time();
         external_textures();
+        text_edit_seeding();
         shader_fills();
         shader_checks();
         eased_fills();

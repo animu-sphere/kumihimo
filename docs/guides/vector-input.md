@@ -50,7 +50,7 @@ auto direction = ui::VectorInput("Key direction",
                                  {-1, 1, 0.05}, {.node = {.id = "key"}});
 ```
 
-Each component's generated command commits its own draft to its own float value, as a [NumberInput bound to its draft and value](text-number-input.md#bind-the-draft-and-the-value) does. Enter, Up/Down, Escape and a scrub on one component change only that component, and a draft that is not a number stays as typed. A [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views) writes the same control as a `VectorInput` with `min`, `max` and `step` and one `Component { key label draft: bind(...) value: bind(...) }` per component.
+Each component's generated command commits its own draft to its own float value, as a [NumberInput bound to its draft and value](text-number-input.md#bind-the-draft-and-the-value) does. Enter, Up/Down, Escape and a scrub on one component change only that component, and a draft that is not a number stays as typed. A [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views) writes the same control as a `VectorInput` with `min`, `max` and `step` and one `Component { key label draft: bind(...) value: bind(...) }` per component. Seed each draft with `Runtime::text_edit_state`, as for a [NumberInput](text-number-input.md#bind-the-draft-and-the-value): an unseeded draft is rejected at mount, even inside a collapsed section that does not show it yet.
 
 ## Build and check
 

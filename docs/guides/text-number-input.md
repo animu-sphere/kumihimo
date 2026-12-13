@@ -42,13 +42,13 @@ An invalid range (nonfinite bounds, minimum above maximum or a nonpositive step)
 On the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade), a NumberInput can be bound to both its draft and its accepted value, and the runtime then runs the commit policy below for you:
 
 ```cpp
-auto bias_draft = app.state("bias_draft", *kumihimo::make_text_edit_state(1, "0.5").value);
+auto bias_draft = app.state("bias_draft", *app.text_edit_state("0.5").value);
 auto bias = app.state("bias", 0.5f);
 auto field = ui::NumberInput("Shadow bias", ui::bind(bias_draft), ui::bind(bias), {0, 1, 0.01},
                              {.node = {.id = "bias"}});
 ```
 
-Its generated command `state.bias_draft` edits the draft. For Enter, Up/Down, the step parts and a scrub, it parses the draft (or the scrub's origin) with the range, applies or steps it, then sets the value and the draft's `format_number` text. Escape sets the draft to the value's shortest decimal text, such as `0.3` for `0.3f`. A draft that is not a number in the range fails the change and stays as typed. The value is not watched, so a host that sets the value sets the draft's text too. An invalid range fails with `number_range` where the control is lowered. A [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views) writes the same control as `NumberInput { label draft: bind(...) value: bind(...) min max step }`.
+Seed every draft with `Runtime::text_edit_state`, which gives it an owner of its own, or with `make_text_edit_state` and an owner the host never reuses; a plain `TextEditState{}` has no owner, so `mount` rejects it as `text_edit_state` at its state. Reset a draft the same way. Its generated command `state.bias_draft` edits the draft. For Enter, Up/Down, the step parts and a scrub, it parses the draft (or the scrub's origin) with the range, applies or steps it, then sets the value and the draft's `format_number` text. Escape sets the draft to the value's shortest decimal text, such as `0.3` for `0.3f`. A draft that is not a number in the range fails the change and stays as typed. The value is not watched, so a host that sets the value sets the draft's text too. An invalid range fails with `number_range` where the control is lowered. A [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views) writes the same control as `NumberInput { label draft: bind(...) value: bind(...) min max step }`.
 
 ## Wire input
 
