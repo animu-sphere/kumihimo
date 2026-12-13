@@ -1433,6 +1433,18 @@ struct detail::ViewLoader {
         return Table(*arguments.get<std::string>("label"), std::move(made_columns), std::move(made_rows),
                      {.node = std::move(props)});
     }
+    std::optional<Element> lower_external_texture(const Node& node, Props&& props, Arguments& arguments, bool) {
+        std::vector<Element> overlay;
+        children(node.children, overlay);
+        if (!arguments.valid) return std::nullopt;
+        ExternalTextureProps texture{.node = std::move(props)};
+        if (const auto* fit = arguments.get<std::string>("fit"))
+            texture.fit = *fit == "contain" ? ExternalTextureFit::contain
+                          : *fit == "cover" ? ExternalTextureFit::cover
+                                            : ExternalTextureFit::fill;
+        return ExternalTextureView(*arguments.get<std::string>("label"), *arguments.get<std::string>("texture"),
+                                   std::move(overlay), std::move(texture));
+    }
     std::optional<Element> lower_line_plot(const Node&, Props&& props, Arguments& arguments, bool) {
         auto series = data<std::vector<PlotSeries>>(arguments, "series");
         LinePlotProps plot{.node = std::move(props)};
@@ -1488,6 +1500,7 @@ constexpr Lowering lowerings[] = {
     {"VerticalScrollbar", &Loader::lower_scrollbar},
     {"HorizontalScrollbar", &Loader::lower_scrollbar},
     {"Table", &Loader::lower_table},
+    {"ExternalTextureView", &Loader::lower_external_texture},
     {"LinePlot", &Loader::lower_line_plot},
 };
 constexpr bool lowerings_match() {

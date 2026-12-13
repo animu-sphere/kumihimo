@@ -1222,6 +1222,7 @@ std::string smallest(std::string_view kind) {
         {"VerticalScrollbar", "id: w label: \"V\" target: box on activate: app.press"},
         {"HorizontalScrollbar", "id: w label: \"H\" target: box on activate: app.press"},
         {"LinePlot", "id: w label: \"P\" series: frames"},
+        {"ExternalTextureView", "id: w label: \"E\" texture: \"scene\""},
         {"Table", "id: w label: \"T\" rows: uploads row_key: kind TableColumn { key: count label: \"C\" }"},
     };
     const auto found = bodies.find(kind);
@@ -1243,7 +1244,7 @@ void schema() {
         return std::any_of(everywhere.begin(), everywhere.end(),
                            [&](const ViewPropertyDescriptor& property) { return property.name == name; });
     };
-    check(view_widgets().size() == 23 && find_view_widget("LinePlot") == &view_widgets().back() &&
+    check(view_widgets().size() == 24 && find_view_widget("LinePlot") == &view_widgets().back() &&
               !find_view_widget("TreeTable") && !find_view_widget("slider"),
           "The schema must list each built-in kind once, found by its exact name");
     check(view_entry_properties().size() == 2 && view_entry_properties()[0].required &&
@@ -1788,6 +1789,85 @@ view Uploads {
     const std::string stray = R"(view V { Column { TableColumn { key: k label: "K" } } })";
     check(reports(load(stray, scope), "view_kind", stray, R"(TableColumn { key: k label: "K" })"),
           "A TableColumn outside a Table must be located");
+}
+
+// ExternalTextureViews written in a view present what the same C++ ExternalTextureViews present: one per record with
+// its slot named by an expression, and a scene whose overlay toolbar takes the pointer. Each requests its slot.
+void external_texture_parity() {
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {480, 240}, .text = &text}), view({.viewport = {480, 240}, .text = &text});
+    std::vector<std::string> pressed;
+    const auto tool = [&] { return Command("app.orbit", "Orbit").run([&](Change&) { pressed.push_back("orbit"); }); };
+    const auto orbit = take(cpp.command(tool()));
+    (void)take(view.command(tool()));
+    Props toolbar{.id = "toolbar"};
+    toolbar.style.stack_horizontal = Align::start;
+    toolbar.style.stack_vertical = Align::start;
+    toolbar.style.direction = FlexDirection::row;
+    std::vector<Element> layers;
+    for (const std::string layer : {"0", "1"})
+        layers.push_back(
+            ExternalTextureView("Shadow layer " + layer, "shadow-" + layer, {},
+                                {.node = Props{.id = "shadow-" + layer}, .fit = ExternalTextureFit::contain})
+                .width(64)
+                .height(64));
+    take(cpp.mount(Column({ExternalTextureView("Scene", "scene", {Row({Button("Orbit", orbit).id("orbit")}, toolbar)},
+                                               {.node = {.id = "scene"}, .fit = ExternalTextureFit::cover})
+                               .height(120),
+                           Row(std::move(layers)).id("layers").gap(8)})
+                       .id("root")));
+    (void)view.state("layers", std::vector<ViewRecord>{{{"id", std::string("0")}}, {{"id", std::string("1")}}});
+    take(view.mount(take(Runtime::load_view(R"view(
+view Viewport {
+    Column {
+        id: root
+        ExternalTextureView {
+            id: scene
+            label: "Scene"
+            texture: "scene"
+            fit: cover
+            height: 120
+            Row {
+                id: toolbar
+                stack_horizontal: start
+                stack_vertical: start
+                Button { id: orbit label: "Orbit" on activate: app.orbit }
+            }
+        }
+        Row {
+            id: layers
+            gap: 8
+            for layer in layers {
+                ExternalTextureView {
+                    key: layer.id
+                    id: "shadow-" + layer.id
+                    label: "Shadow layer " + layer.id
+                    texture: "shadow-" + layer.id
+                    fit: contain
+                    width: 64
+                    height: 64
+                }
+            }
+        }
+    }
+}
+)view",
+                                            "viewport.kumihimo"))));
+    same(cpp, view, "A view's ExternalTextureViews must present what the C++ ones present");
+    const auto presented = view.presentation();
+    const auto requests = take(external_texture_requests({&presented.tree, presented.styles, &presented.layout}));
+    check(requests.size() == 3 && requests[0].name == "scene" && requests[0].fit == ExternalTextureFit::cover &&
+              requests[1].name == "shadow-0" && requests[2].name == "shadow-1" &&
+              requests[2].fit == ExternalTextureFit::contain,
+          "Each view must request its named slot with its fit");
+    const auto box = view.inspection()
+                         .elements[take(resolve_target(view.inspection(), AuthorIdTarget{"orbit"})).index]
+                         .geometry->border_box;
+    const Point at{box.origin.x + box.size.width / 2, box.origin.y + box.size.height / 2};
+    std::int64_t time = 0;
+    (void)take(view.dispatch({std::chrono::microseconds(++time), PointerDown{{1}, at}}, CommandSource::pointer));
+    (void)take(view.dispatch({std::chrono::microseconds(++time), PointerUp{{1}, at}}, CommandSource::pointer));
+    check(pressed == std::vector<std::string>{"orbit"}, "The overlay toolbar must take the pointer over the scene");
 }
 
 // The C++ LinePlot written in C++, with every option.
@@ -2362,6 +2442,7 @@ int main() {
         slot_diagnostics();
         schema();
         line_plot_parity();
+        external_texture_parity();
         grid_parity();
         stack_parity();
         table_parity();
