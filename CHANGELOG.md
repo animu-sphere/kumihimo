@@ -4,6 +4,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- Table, DataGrid and TreeTable name their header row, column headers, header labels, rows and cells as [parts](docs/guides/table.md#restyle-its-parts), so a sheet rule or a `.kumihimo` style's `part header { }` and `part cell { }` blocks restyle them without generated IDs. The header's fixed light background is now a translucent grey widget default that rules replace, so a table on a dark panel shows no white bar, and a header label stays on one line, clipped by a narrow column.
 - A `Runtime` host [binds external textures](docs/guides/external-texture.md#bind-it-in-a-runtime) for the runtime's own paint with `Runtime::bind_external_textures`, so an `ExternalTextureView` mounted from a view shows the producer's image above its background and below its overlay, with `fit`, instead of under the whole UI. `Runtime::external_texture_requests(device_scale)` sizes the producer from the accepted presentation.
 
 ## v0.8.0 — 2026-12-13

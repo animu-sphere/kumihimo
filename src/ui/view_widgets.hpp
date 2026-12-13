@@ -217,6 +217,7 @@ inline constexpr std::string_view accordion_parts[] = {"section", "header", "mar
 inline constexpr std::string_view dropdown_parts[] = {"trigger", "label", "value", "marker"};
 inline constexpr std::string_view combobox_parts[] = {"value", "marker", "list", "option", "check", "label"};
 inline constexpr std::string_view slider_parts[] = {"caption", "label", "value", "track", "fill", "thumb"};
+inline constexpr std::string_view table_parts[] = {"header_row", "header", "header_label", "row", "cell"};
 
 using enum ViewChildren;
 using W = ViewWidgetDescriptor;
@@ -244,7 +245,7 @@ inline constexpr W widgets[] = {
     {"VerticalSplitPane", split_pane_properties, two_panes},
     {"VerticalScrollbar", scrollbar_properties, none},
     {"HorizontalScrollbar", scrollbar_properties, none},
-    {"Table", table_properties, columns},
+    {"Table", table_properties, columns, table_parts},
     {"ExternalTextureView", external_texture_properties, elements},
     {"LinePlot", line_plot_properties, none},
 };

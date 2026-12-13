@@ -2672,6 +2672,34 @@ view Uploads {
     const std::string stray = R"(view V { Column { TableColumn { key: k label: "K" } } })";
     check(reports(load(stray, scope), "view_kind", stray, R"(TableColumn { key: k label: "K" })"),
           "A TableColumn outside a Table must be located");
+
+    // A named style restyles the generated header and cells through part blocks, replacing the header's default.
+    Runtime dark({.viewport = {320, 240}, .text = &text});
+    (void)dark.state("upload_rows", first);
+    take(dark.mount(take(Runtime::load_view(R"view(
+style Dark {
+    part header { background: #202020  color: #E0E0E0 }
+    part cell { color: #E0E0E0 }
+}
+view Uploads {
+    Table { id: uploads label: "Uploads" style: Dark rows: upload_rows row_key: kind
+        TableColumn { key: kind label: "Kind" }
+        TableColumn { key: session label: "Session" width: 40 }
+    }
+}
+)view",
+                                            "dark.kumihimo"))));
+    const auto presented = dark.presentation();
+    const auto style_of = [&](std::string_view id) { return presented.styles[presented.tree.find(id)->index]; };
+    const auto near = [](Color a, Color b) {
+        return std::abs(a.r - b.r) < 1e-3f && std::abs(a.g - b.g) < 1e-3f && std::abs(a.b - b.b) < 1e-3f &&
+               std::abs(a.a - b.a) < 1e-3f;
+    };
+    const Color panel{0x20 / 255.f, 0x20 / 255.f, 0x20 / 255.f, 1}, ink{0xE0 / 255.f, 0xE0 / 255.f, 0xE0 / 255.f, 1};
+    check(near(style_of("uploads-column-session").background, panel) &&
+              near(style_of("uploads-column-session").color, ink) &&
+              near(style_of(table_cell_id("uploads", "mesh", "session")).color, ink),
+          "A style's part blocks must restyle a view Table's headers and cells");
 }
 
 // A ColorPicker written in a view presents what the same bound C++ ColorPicker presents. In a short scrolling

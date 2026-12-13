@@ -68,6 +68,7 @@ A widget can name the nodes it generates as public parts, so a sheet styles a ma
 | [Accordion](../guides/accordion.md#generated-parts) | `section`, `header`, `marker`, `label`, `panel` |
 | Dropdown | `trigger`, and in it `label`, `value` (the chosen option's label) and `marker` (`[+]`/`[-]`) |
 | [ComboBox](../guides/combobox.md#restyle-its-parts) | `value` and `marker` (`v`/`^`) in the field; `list`, and in it each `option`, whose padding and gap are widget defaults, holding `check` (`*`) and `label`; the list composes apart from the field and takes its parts from the ComboBox's classes |
+| [Table, DataGrid and TreeTable](../guides/table.md#restyle-its-parts) | `header_row`, and in it each `header`, whose translucent background is a widget default, holding its `header_label`, kept to one line by a `max_content` width default; each body `row`, and in it each `cell` |
 | [Slider](ui-model.md#implemented-c-form-authoring) | `caption`, and in it `label` and `value`; `track`, and in it `fill` and `thumb`, whose sizes, gaps and colors are widget defaults; pointer presses and drags read the laid-out track and thumb, so a restyled Slider takes the same values |
 
 [`kumihimo_view schema`](ui-model.md#implemented-kumihimo-views) lists each kind's parts, and a `.kumihimo` style's `part <name> { }` blocks lower to these classes.
