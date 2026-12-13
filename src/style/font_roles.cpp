@@ -5,12 +5,18 @@ namespace kumihimo {
 
 std::string_view to_string(FontRole role) noexcept {
     switch (role) {
-    case FontRole::ui: return "ui";
-    case FontRole::heading: return "heading";
-    case FontRole::caption: return "caption";
-    case FontRole::mono: return "mono";
-    case FontRole::numeric: return "numeric";
-    case FontRole::icon: return "icon";
+        case FontRole::ui:
+            return "ui";
+        case FontRole::heading:
+            return "heading";
+        case FontRole::caption:
+            return "caption";
+        case FontRole::mono:
+            return "mono";
+        case FontRole::numeric:
+            return "numeric";
+        case FontRole::icon:
+            return "icon";
     }
     return "ui";
 }
@@ -28,12 +34,18 @@ std::string font_role_weight_variable(FontRole role) { return font_role_variable
 
 std::optional<FontRoleStyle>& FontRoles::operator[](FontRole role) noexcept {
     switch (role) {
-    case FontRole::ui: return ui;
-    case FontRole::heading: return heading;
-    case FontRole::caption: return caption;
-    case FontRole::mono: return mono;
-    case FontRole::numeric: return numeric;
-    case FontRole::icon: return icon;
+        case FontRole::ui:
+            return ui;
+        case FontRole::heading:
+            return heading;
+        case FontRole::caption:
+            return caption;
+        case FontRole::mono:
+            return mono;
+        case FontRole::numeric:
+            return numeric;
+        case FontRole::icon:
+            return icon;
     }
     return ui;
 }

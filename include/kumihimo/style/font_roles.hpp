@@ -13,8 +13,8 @@ namespace kumihimo {
 // Logical text roles widgets name instead of physical fonts. A role is a font, a size and a
 // weight that a theme supplies; C++ elements and `.kumihimo` views name the same roles.
 enum class FontRole : std::uint8_t { ui, heading, caption, mono, numeric, icon };
-inline constexpr std::array<FontRole, 6> all_font_roles{FontRole::ui, FontRole::heading, FontRole::caption,
-                                                    FontRole::mono, FontRole::numeric, FontRole::icon};
+inline constexpr std::array<FontRole, 6> all_font_roles{FontRole::ui,   FontRole::heading, FontRole::caption,
+                                                        FontRole::mono, FontRole::numeric, FontRole::icon};
 
 // "ui", "heading", "caption", "mono", "numeric" or "icon": the name a view writes.
 std::string_view to_string(FontRole) noexcept;

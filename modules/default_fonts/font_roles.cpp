@@ -30,14 +30,15 @@ Result<FontRoles> register_default_fonts(FontRegistrar& registrar, const Default
         const auto bytes = reinterpret_cast<const std::byte*>(record.data.data());
         if (auto diagnostics = registrar.set_face(id, {bytes, bytes + record.data.size()}); !diagnostics.empty())
             return failed(std::move(diagnostics), "/faces/" + std::string(record.id));
-        if (families.empty() || families.back().first != record.family) families.push_back({std::string(record.family), {}});
+        if (families.empty() || families.back().first != record.family)
+            families.push_back({std::string(record.family), {}});
         families.back().second.push_back({id, record.weight});
     }
     for (std::size_t i = 0; i < families.size(); ++i)
         if (auto diagnostics = registrar.set_family(families[i].first, families[i].second); !diagnostics.empty())
             return failed(std::move(diagnostics), "/families/" + std::to_string(i));
     const std::pair<const char*, std::pair<FontId, const char*>> aliases[] = {{"ui", {ids.ui, "Inter"}},
-                                                                             {"mono", {ids.mono, "JetBrains Mono"}}};
+                                                                              {"mono", {ids.mono, "JetBrains Mono"}}};
     for (const auto& [name, binding] : aliases)
         if (auto diagnostics = registrar.set_alias(binding.first, name, {binding.second}); !diagnostics.empty())
             return failed(std::move(diagnostics), std::string("/aliases/") + name);
