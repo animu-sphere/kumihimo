@@ -365,6 +365,7 @@ struct Runtime::View {
     ValidationContext actions;
     std::unique_ptr<UiTree> tree;
     std::vector<StyleDeclarations> instance; // The composition's instance styles, to resolve again.
+    std::vector<StyleDeclarations> defaults; // Its widget defaults, likewise.
     std::vector<ResolvedStyle> styles;
     Size viewport;
     LayoutResult layout;
@@ -477,7 +478,7 @@ Result<std::optional<Runtime::Restyled>> Runtime::restyle(const View& view, cons
     using R = std::optional<Restyled>;
     auto styles = [&] {
         auto scope = profile_stage(options_.profiler, CpuStage::style);
-        return checked(resolve_styles({view.tree.get(), sheet_, state, view.instance, theme_}));
+        return checked(resolve_styles({view.tree.get(), sheet_, state, view.instance, theme_, view.defaults}));
     }();
     if (!styles) return fail<R>(styles);
     if (*styles.value == view.styles) return {R{}, {}};
@@ -829,7 +830,8 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     document.close();
     auto styles = [&] {
         auto scope = profile_stage(options_.profiler, CpuStage::style);
-        return checked(resolve_styles({tree.get(), sheet_, {}, authored.value->styles, theme_}));
+        return checked(
+            resolve_styles({tree.get(), sheet_, {}, authored.value->styles, theme_, authored.value->defaults}));
     }();
     if (!styles) return reject(styles);
     const bool added = grown.has_value();
@@ -840,6 +842,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
                                             .actions = added ? std::move(actions) : ValidationContext{},
                                             .tree = std::move(tree),
                                             .instance = std::move(authored.value->styles),
+                                            .defaults = std::move(authored.value->defaults),
                                             .styles = std::move(*styles.value),
                                             .viewport = viewport});
     std::vector<Point> requested(view->tree->size());
@@ -1301,16 +1304,22 @@ std::optional<Result<RuntimeUpdate>> Runtime::slide(const InputEvent& event, Com
         change.value_ = *value.value;
         return request(*view.tree->find(id), std::move(taken), std::move(change), source, !pointer);
     };
-    // The generated thumb is 8 units wide, so the track's stops run from 4 units in to 4 units before its end.
+    // The thumb's center travels the track's content box less the thumb's width, as the track's styles size them.
     const auto value_at = [&](const std::string& id, Point position) -> Result<int> {
         const auto track = view.tree->find(id + "-track");
+        const auto thumb = view.tree->find(id + "-thumb");
         const auto* box = track ? view.box(*track) : nullptr;
+        const auto* knob = thumb ? view.box(*thumb) : nullptr;
         const auto bounds = box ? box->visual_bounds() : Rect{};
-        if (!box || box->border_box.size.width <= 8 || bounds.size.width <= 0)
+        const auto content = box ? box->content_box() : Rect{};
+        const double knob_width = knob ? knob->border_box.size.width : 0.;
+        if (!box || content.size.width <= knob_width || bounds.size.width <= 0)
             return fail<int>(error("runtime_slider", "Slider '" + id + "' has no track to drag along."));
         const auto width = double(box->border_box.size.width);
-        const double logical = double(position.x - bounds.origin.x) * width / bounds.size.width;
-        return slider_value_at(view.sliders.at(id).range, (logical - 4) / (width - 8));
+        const double logical = double(position.x - bounds.origin.x) * width / bounds.size.width -
+                               (content.origin.x - box->border_box.origin.x);
+        return slider_value_at(view.sliders.at(id).range,
+                               (logical - knob_width / 2) / (content.size.width - knob_width));
     };
     // Ending the drag restyles the Slider without its active feedback.
     const auto release = [&]() -> Result<bool> {
@@ -1346,8 +1355,12 @@ std::optional<Result<RuntimeUpdate>> Runtime::slide(const InputEvent& event, Com
         if (!hit) return fail<RuntimeUpdate>(hit);
         if (!hit.value->target) return std::nullopt;
         for (const auto& [id, control] : view.sliders) {
-            const auto part = view.tree->get(*hit.value->target)->id;
-            if (!part || (*part != id + "-track" && *part != id + "-fill" && *part != id + "-thumb")) continue;
+            // The track or what it holds: the fill, the thumb and the room after the thumb.
+            const auto track = view.tree->find(id + "-track");
+            if (!track) continue;
+            const auto held = view.tree->children(*track);
+            if (*hit.value->target != *track && std::find(held.begin(), held.end(), *hit.value->target) == held.end())
+                continue;
             // The drag holds the Slider before it is restyled, so its press already shows it active.
             slider_ = SliderDrag{id, down->pointer};
             auto grabbed = grab(view, view.tree->find(id));

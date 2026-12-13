@@ -76,7 +76,7 @@ View prepare(ui::Session& session, const ui::Element& form, Size viewport, TextS
     auto authored = take(session.lower(form, actions));
     auto tree = take(UiTree::create(authored.document, actions));
     const StyleSheet sheet;
-    auto styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles}));
+    auto styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles, nullptr, authored.defaults}));
     auto layout = take(compute_layout({tree.get(), styles, viewport, &text}));
     return {std::move(tree), std::move(styles), std::move(layout)};
 }

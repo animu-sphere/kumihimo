@@ -1334,9 +1334,11 @@ ColorPickerParts ColorPicker(std::string label, HsvColor value, ColorPickerActio
 // state.<name>, which sets the color a press or drag requested. The runtime facade routes the panel through the same
 // commands. Leave props.open unset. Neither part can be composed again: pass node and panel props here.
 ColorPickerParts ColorPicker(std::string label, Binding<HsvColor> value, Binding<bool> open, ColorPickerProps = {});
-// Controlled button semantics with a value caption and a 200-unit track.
+// Controlled button semantics with a "<label>:" and value caption and a 200-unit track.
 // Generated IDs: <id>-track, <id>-fill, <id>-thumb. The host owns input,
-// commands and values; map thumb centers over track width minus 8 units.
+// commands and values; map thumb centers over the track's content width minus the thumb's width.
+// The caption, label, value, track, fill and thumb are parts, taking <class>::<part> for each class of the
+// Slider, and their look is widget defaults (Presentation::defaults), which theme and sheet rules replace.
 Element Slider(std::string label, int value, SliderRange, std::string action, SliderProps = {});
 // Bound to state, composed from its value as lowering reads it. Drags and keys request the generated command
 // with the stop as Change::value(), which it sets; a request without one, such as Activate, steps up one stop,
@@ -1463,6 +1465,9 @@ struct BoundCommand {
 struct Presentation {
     UiDocument document;
     std::vector<StyleDeclarations> styles; // Ordinary preorder instance overrides.
+    // Preorder widget defaults, one per node: the look a widget gives a part it generates, such as a Slider's track,
+    // which theme and sheet rules replace. Pass them as StyleInput::defaults beside `styles`.
+    std::vector<StyleDeclarations> defaults;
     DocumentSourceMap sources;
     // The settled editing state of each text field (an owner with edit_role) under its author ID.
     std::map<std::string, TextEditState, std::less<>> edits;

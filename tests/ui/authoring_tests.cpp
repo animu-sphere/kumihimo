@@ -785,16 +785,34 @@ void controlled_slider() {
         take(ui.lower(Slider("Volume", 30, range, "toggle", {.node = {.id = "volume", .source = origin}}), actions));
     const auto& root = first.document.root;
     check(root.events.at("activate") == "toggle" && root.properties.at("focusable") == Property{true} &&
-              root.children[0].properties.at("text") == Property{std::string("Volume: 30")} &&
-              root.children[1].id == "volume-track" && root.children[1].children[1].id == "volume-thumb" &&
-              first.styles[3].width == Dimension::points(96),
+              root.children[0].children[0].properties.at("text") == Property{std::string("Volume:")} &&
+              root.children[0].children[1].properties.at("text") == Property{std::string("30")} &&
+              root.children[1].id == "volume-track" && root.children[1].children[0].id == "volume-fill" &&
+              root.children[1].children[1].id == "volume-thumb" && first.styles[5].grow == .5f &&
+              first.styles[7].grow == .5f,
           "Slider caption, identity or thumb position differs");
+    // The track, fill and thumb look is widget defaults, which rules replace; the value decides only the shares.
+    check(first.defaults.size() == first.styles.size() && first.defaults[4].width == Dimension::points(200) &&
+              first.defaults[6].width == Dimension::points(8) && !first.styles[4].width && !first.styles[6].width &&
+              first.defaults[0] == StyleDeclarations{},
+          "A Slider's generated look must be widget defaults");
+    const auto classed =
+        take(ui.lower(Slider("Volume", 30, range, "toggle", {.node = {.id = "volume", .classes = {"Hud"}}}), actions));
+    const auto& hud = classed.document.root;
+    check(hud.children[0].classes == std::vector<std::string>{"Hud::caption"} &&
+              hud.children[0].children[0].classes == std::vector<std::string>{"Hud::label"} &&
+              hud.children[0].children[1].classes == std::vector<std::string>{"Hud::value"} &&
+              hud.children[1].classes == std::vector<std::string>{"Hud::track"} &&
+              hud.children[1].children[0].classes == std::vector<std::string>{"Hud::fill"} &&
+              hud.children[1].children[1].classes == std::vector<std::string>{"Hud::thumb"} &&
+              hud.children[1].children[2].classes.empty(),
+          "A Slider's caption, label, value, track, fill and thumb must be parts");
     check(validate_sources(first.document, first.sources).empty() &&
               first.sources.nodes.back().style_argument == origin,
           "Slider generated parts lost caller provenance");
     const auto disabled = take(ui.lower(Slider("Volume", 80, range, "toggle", {.disabled = true}), actions));
-    check(disabled.document.root.properties.at("disabled") == Property{true} &&
-              disabled.styles[3].width == Dimension::points(192) && first.styles[3].width == Dimension::points(96),
+    check(disabled.document.root.properties.at("disabled") == Property{true} && disabled.styles[5].grow == 1.f &&
+              disabled.styles[7].grow == 0.f && first.styles[5].grow == .5f,
           "Slider disabled/max replacement changed earlier candidate");
     check(take(slider_value_at(range, -100)) == -20 && take(slider_value_at(range, 100)) == 80 &&
               take(slider_value_at(range, .525)) == 35 && take(slider_value_at(range, .524)) == 30,

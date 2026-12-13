@@ -210,6 +210,7 @@ inline constexpr P line_plot_properties[] = {
 inline constexpr std::string_view checkbox_parts[] = {"marker", "label"};
 inline constexpr std::string_view accordion_parts[] = {"section", "header", "marker", "label", "panel"};
 inline constexpr std::string_view dropdown_parts[] = {"trigger", "label", "value", "marker"};
+inline constexpr std::string_view slider_parts[] = {"caption", "label", "value", "track", "fill", "thumb"};
 
 using enum ViewChildren;
 using W = ViewWidgetDescriptor;
@@ -225,7 +226,7 @@ inline constexpr W widgets[] = {
     {"TextInput", text_input_properties, none},
     {"NumberInput", number_input_properties, none},
     {"VectorInput", vector_input_properties, components},
-    {"Slider", slider_properties, none},
+    {"Slider", slider_properties, none, slider_parts},
     {"Tabs", tabs_properties, tabs},
     {"Accordion", {}, sections, accordion_parts},
     {"Dropdown", choice_properties, options, dropdown_parts},

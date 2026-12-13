@@ -65,6 +65,8 @@ struct ElementData {
     // `<class>::<part>` for each class of the nearest owner of parts above it, through other parts.
     std::string part;
     bool owns_parts = false;
+    // The look this node has unless theme or sheet rules replace it, lowered as its widget default.
+    StyleDeclarations defaults;
     AgainSlot again;
     // A control whose pointer capture the runtime facade keeps, recorded under the element's author ID.
     std::optional<SliderControl> slider;
@@ -187,7 +189,8 @@ struct Lowerer {
                                       bool tree);
     static Element icon_box(std::string svg, std::optional<std::string> id, const std::optional<SourceLocation>&);
     // A Slider at stop `value` of `range` whose caption Text, which also names it, is `caption`.
-    static Element slider(std::string caption, int value, SliderRange range, std::string action, SliderProps props);
+    static Element slider(std::string label, std::string shown, int value, SliderRange range, std::string action,
+                          SliderProps props);
     // The action a bound choice with this key requests, state.<name>.<key>, adding binding_action when the choice
     // has an action of its own and binding_key when the key is no command segment. `kind` names the choice.
     static std::string choice(const std::string& selected, const std::string& key, const std::string& own,
@@ -488,6 +491,7 @@ struct Lowerer {
                             : data.checked_styles ? (*data.checked_styles)[checked.value_or(false)]
                                                   : data.props.style;
         result.styles.push_back(style);
+        result.defaults.push_back(data.defaults);
         auto style_errors = validate(style, path + "/style");
         for (auto& error : style_errors) {
             if (data.props.source) error.source = DiagnosticSource{*data.props.source, DiagnosticOrigin::argument};
@@ -3406,14 +3410,14 @@ Result<int> slider_value_at(SliderRange range, double position) {
 Element Slider(std::string label, int value, SliderRange range, std::string action, SliderProps props) {
     const auto again =
         detail::again(props, [=](SliderProps p) { return Slider(label, value, range, action, std::move(p)); });
-    return detail::Lowerer::attach(again, detail::Lowerer::slider(std::move(label) + ": " + std::to_string(value),
-                                                                  value, range, std::move(action), std::move(props)));
+    return detail::Lowerer::attach(again, detail::Lowerer::slider(std::move(label), std::to_string(value), value, range,
+                                                                  std::move(action), std::move(props)));
 }
 
-Element detail::Lowerer::slider(std::string caption, int value, SliderRange range, std::string action,
+Element detail::Lowerer::slider(std::string label, std::string shown, int value, SliderRange range, std::string action,
                                 SliderProps props) {
     const auto again =
-        detail::again(props, [=](SliderProps p) { return slider(caption, value, range, action, std::move(p)); });
+        detail::again(props, [=](SliderProps p) { return slider(label, shown, value, range, action, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     data->diagnostics = slider_range_errors(range);
     if (data->diagnostics.empty() &&
@@ -3425,31 +3429,46 @@ Element detail::Lowerer::slider(std::string caption, int value, SliderRange rang
     const auto fraction = data->diagnostics.empty() ? (static_cast<double>(value) - range.minimum) /
                                                           (static_cast<double>(range.maximum) - range.minimum)
                                                     : 0.;
-    auto part = [&](const char* suffix, StyleDeclarations style) {
-        Props node;
-        if (props.node.id) node.id = *props.node.id + suffix;
-        node.source = props.node.source;
-        node.style = std::move(style);
-        return node;
+    // A generated part: its ID, if any, its look as a widget default, which theme and sheet rules replace, and the
+    // instance style the value decides.
+    const auto generated = [&](const char* suffix, const char* name, Element element, StyleDeclarations look) {
+        auto made = Lowerer::part(std::move(element), name);
+        auto node = std::const_pointer_cast<ElementData>(made.data_);
+        if (props.node.id && suffix) node->props.id = *props.node.id + suffix;
+        node->props.source = props.node.source;
+        node->defaults = std::move(look);
+        return made;
     };
-    data->children.push_back(Text(std::move(caption), {.source = props.node.source}));
+    // The caption shows the label and the value as parts of their own, named by the two together.
     data->children.push_back(
-        Row({Column({}, part("-fill", {.width = Dimension::points(static_cast<float>(192 * fraction)),
-                                       .height = Dimension::points(12),
-                                       .background = Color{0.25f, 0.5f, 0.85f, 1}})),
-             Column({}, part("-thumb", {.width = Dimension::points(8),
+        generated(nullptr, "caption",
+                  Row({Lowerer::part(Text(label + ":", {.source = props.node.source}), "label"),
+                       Lowerer::part(Text(std::move(shown), {.source = props.node.source}), "value")}),
+                  {.gap = 4.f}));
+    // The fill and the space after the thumb share the track's room beside the thumb as the value divides it, so
+    // a track or thumb of any size keeps the thumb at the value.
+    auto fill = generated("-fill", "fill", Column({}),
+                          {.height = Dimension::points(12), .background = Color{0.25f, 0.5f, 0.85f, 1}});
+    std::const_pointer_cast<ElementData>(fill.data_)->props.style.grow = static_cast<float>(fraction);
+    auto rest = Column({}, {.style = {.grow = static_cast<float>(1 - fraction)}, .source = props.node.source});
+    data->children.push_back(generated("-track", "track",
+                                       Row({std::move(fill),
+                                            generated("-thumb", "thumb", Column({}),
+                                                      {.width = Dimension::points(8),
+                                                       .height = Dimension::points(12),
+                                                       .background = Color{0.1f, 0.2f, 0.4f, 1}}),
+                                            std::move(rest)}),
+                                       {.width = Dimension::points(200),
                                         .height = Dimension::points(12),
-                                        .background = Color{0.1f, 0.2f, 0.4f, 1}}))},
-            part("-track", {.width = Dimension::points(200),
-                            .height = Dimension::points(12),
-                            .gap = 0.f,
-                            .background = Color{0.75f, 0.78f, 0.82f, 1}})));
+                                        .gap = 0.f,
+                                        .background = Color{0.75f, 0.78f, 0.82f, 1}}));
     data->props = std::move(props.node);
     data->props.style.direction = FlexDirection::column;
     if (!data->props.style.gap) data->props.style.gap = 4.f;
     data->disabled = props.disabled;
     data->action = std::move(action);
     data->slider = SliderControl{range, value};
+    data->owns_parts = true;
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
@@ -3511,7 +3530,7 @@ Element Slider(std::string label, Binding<float> value, NumberRange range, Slide
                                node);
         const SliderRange stops_range{0, *stops.value, 1};
         return L::bound_to(
-            L::slider(label + ": " + format_number(shown), stop, stops_range, L::action(value), std::move(p)),
+            L::slider(label, format_number(shown), stop, stops_range, L::action(value), std::move(p)),
             {{L::action(value), BoundCommand{.state = L::state(value), .range = stops_range, .decimal = range}}});
     });
 }
