@@ -37,6 +37,19 @@ NumberInput does not own a number. The host keeps the accepted value next to its
 
 An invalid range (nonfinite bounds, minimum above maximum or a nonpositive step) fails with `number_range`.
 
+## Bind the draft and the value
+
+On the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade), a NumberInput can be bound to both its draft and its accepted value, and the runtime then runs the commit policy below for you:
+
+```cpp
+auto bias_draft = app.state("bias_draft", *kumihimo::make_text_edit_state(1, "0.5").value);
+auto bias = app.state("bias", 0.5f);
+auto field = ui::NumberInput("Shadow bias", ui::bind(bias_draft), ui::bind(bias), {0, 1, 0.01},
+                             {.node = {.id = "bias"}});
+```
+
+Its generated command `state.bias_draft` edits the draft. For Enter, Up/Down, the step parts and a scrub, it parses the draft (or the scrub's origin) with the range, applies or steps it, then sets the value and the draft's `format_number` text. Escape sets the draft to the value's shortest decimal text, such as `0.3` for `0.3f`. A draft that is not a number in the range fails the change and stays as typed. The value is not watched, so a host that sets the value sets the draft's text too. An invalid range fails with `number_range` where the control is lowered. A [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views) writes the same control as `NumberInput { label draft: bind(...) value: bind(...) min max step }`.
+
 ## Wire input
 
 On the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) the runtime routes a NumberInput's keys and step parts for you. Its command receives editing keys and text as `Change::edited()`, and unmodified Up/Down, Enter and Escape and a primary press on `<id>-decrease` or `<id>-increase` as `Change::adjust()`: a `NumberAdjust` that applies the draft, reverts it or steps it by `steps`. Parse the draft with the field's range, apply or step it with `step_number`, or take the accepted value for a revert, then set the value and its `format_number` text; fail the change for an invalid draft, which then stays as typed. The press focuses the input and its release activates nothing; Enter and Escape repeats are taken without a request. A host without the runtime routes input itself as below.

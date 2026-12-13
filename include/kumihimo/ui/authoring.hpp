@@ -873,6 +873,12 @@ Element TextEditor(Value<std::string> label, Binding<TextEditState> value, TextE
 Element NumberInput(Value<std::string> label, Value<TextEditState> draft, std::string action, NumberInputProps = {});
 // Bound to the draft as TextInput is; parsing and stepping stay with the host.
 Element NumberInput(Value<std::string> label, Binding<TextEditState> draft, NumberInputProps = {});
+// Bound to the draft and to the accepted value within `range`: the generated command state.<draft> edits the draft,
+// and applies, steps, scrubs or reverts it as a host command would, setting the value and the draft's
+// format_number text, or the value's shortest text for a revert. A draft that is not a number in the range fails the
+// change and stays as typed. The value is not watched: a host that sets it sets the draft's text too.
+Element NumberInput(Value<std::string> label, Binding<TextEditState> draft, Binding<float> value, NumberRange range,
+                    NumberInputProps = {});
 // Controlled single-line search query: a row with the display-none <id>-label Text naming it, an
 // <id>-field Row that grows and clips, holding the <id>-value query Text and, while the presented
 // query is empty, the <id>-placeholder Text, then a presentational 20-unit <id>-clear part shown
@@ -1419,6 +1425,8 @@ struct BoundCommand {
     std::string key;
     std::optional<Signal<bool>> closes;
     std::string focus;
+    // A NumberInput's accepted value, which its draft state commits to within `decimal`.
+    std::optional<Signal<float>> value;
 };
 
 struct Presentation {

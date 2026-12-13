@@ -249,8 +249,31 @@ struct Lowerer {
                 return std::string{};
             }
         };
+        const auto value = [](const BoundCommand& command) {
+            try {
+                return command.value ? command.value->path() : std::string{};
+            } catch (const ReactiveError&) {
+                return std::string{};
+            }
+        };
         return a.state.index() == b.state.index() && a.range == b.range && a.decimal == b.decimal && a.key == b.key &&
-               a.focus == b.focus && a.closes.has_value() == b.closes.has_value() && closes(a) == closes(b);
+               a.focus == b.focus && a.closes.has_value() == b.closes.has_value() && closes(a) == closes(b) &&
+               a.value.has_value() == b.value.has_value() && value(a) == value(b);
+    }
+    // A NumberInput bound to its draft and its accepted value: one binding whose command commits the draft.
+    static Element number(Value<std::string> label, Binding<TextEditState> draft, Binding<float> value,
+                          NumberRange range, std::vector<Diagnostic> range_errors, NumberInputProps props) {
+        const auto again = detail::again(
+            props, [=](NumberInputProps p) { return number(label, draft, value, range, range_errors, std::move(p)); });
+        auto element = NumberInput(label, Value<TextEditState>(draft.state_), draft.action_, std::move(props));
+        auto data = std::make_shared<ElementData>(*element.data_);
+        if (draft.error_) data->diagnostics.push_back(*draft.error_);
+        if (value.error_) data->diagnostics.push_back(*value.error_);
+        data->diagnostics.insert(data->diagnostics.end(), range_errors.begin(), range_errors.end());
+        if (!draft.error_ && !value.error_ && range_errors.empty())
+            data->bindings.push_back(
+                {draft.action_, BoundCommand{.state = draft.state_, .decimal = range, .value = value.state_}});
+        return attach(again, Element(std::move(data)));
     }
     // The loaded node at preorder `index` of its document and its subtree, with their sources from `sources`.
     static Element document(const UiNode& node, const DocumentSourceMap& sources, std::size_t& index,
@@ -1434,6 +1457,14 @@ Result<double> parse_number(NumberRange range, std::string_view text) {
     if (converted.ec != std::errc{} || !std::isfinite(parsed) || parsed < range.minimum || parsed > range.maximum)
         return number_failure("number_out_of_range", "Enter a number" + bounds);
     return {parsed == 0 ? 0.0 : parsed, {}};
+}
+
+Element NumberInput(Value<std::string> label, Binding<TextEditState> draft, Binding<float> value, NumberRange range,
+                    NumberInputProps props) {
+    auto errors = check_range(range);
+    for (auto& error : errors) error.path.clear();
+    return detail::Lowerer::number(std::move(label), std::move(draft), std::move(value), range, std::move(errors),
+                                   std::move(props));
 }
 
 Result<double> step_number(NumberRange range, double value, int steps) {
