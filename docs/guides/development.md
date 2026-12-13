@@ -261,14 +261,14 @@ cmake --install build --config Debug --prefix C:/sdk/kumihimo
 The prefix receives the public headers under `include/kumihimo`, the library under `lib` (`kumihimo_cored.lib` for Debug), the `kumihimo::core` export targets under `lib/cmake/kumihimo` with their paths relative to the prefix, and `LICENSE` and `THIRD_PARTY_NOTICES.md` under `share/kumihimo`; directory names follow `GNUInstallDirs`. `lib/cmake/kumihimo` also holds `kumihimoConfig.cmake` and its version file, so a host finds the prefix through `CMAKE_PREFIX_PATH`:
 
 ```cmake
-find_package(kumihimo 0.7.0 EXACT CONFIG REQUIRED)
+find_package(kumihimo 0.8.0 EXACT CONFIG REQUIRED)
 target_link_libraries(my_app PRIVATE kumihimo::core)
 ```
 
 The version must match exactly: 0.x releases promise no compatibility between versions, and a request without a version accepts any. Core is always loaded and searches for no optional dependency. A configure with `KUMIHIMO_BUILD_VULKAN` or `KUMIHIMO_BUILD_FONTS` also installs that module as a package component, with its headers under `include/kumihimo/vulkan` or `include/kumihimo/fonts`:
 
 ```cmake
-find_package(kumihimo 0.7.0 EXACT CONFIG REQUIRED COMPONENTS vulkan fonts)
+find_package(kumihimo 0.8.0 EXACT CONFIG REQUIRED COMPONENTS vulkan fonts)
 target_link_libraries(my_app PRIVATE kumihimo::vulkan kumihimo::fonts)
 ```
 
@@ -277,7 +277,7 @@ Only a requested component searches for its dependencies. `vulkan` needs CMake 3
 The `vulkan` component also carries the backend's shader assets. The primitive SPIR-V a host loads into `RendererConfig` is installed under `share/kumihimo/shaders` (`primitive.vertex.spv`, `primitive.batch.spv`, `primitive.fragment.spv`, `primitive.image.spv`, `primitive.backdrop.spv`), and the component sets `kumihimo_VULKAN_SHADER_DIR` to that directory in the moved prefix; the host reads or copies the files from there. Requesting the component also defines the host shader functions of [KumihimoShaders.cmake](../../backends/vulkan/cmake/KumihimoShaders.cmake), `kumihimo_add_procedural_fill`, `kumihimo_add_custom_shape` and `kumihimo_add_shaped_fill`, which compile the host's Slang modules against the shader ABI installed under `share/kumihimo/slang` and run the installed `kumihimo::shader_parameter_manifest` for editor metadata:
 
 ```cmake
-find_package(kumihimo 0.7.0 EXACT CONFIG REQUIRED COMPONENTS vulkan)
+find_package(kumihimo 0.8.0 EXACT CONFIG REQUIRED COMPONENTS vulkan)
 kumihimo_add_procedural_fill(my_fill fill.slang "${CMAKE_CURRENT_BINARY_DIR}/shaders/fill.spv"
     EDITOR_METADATA fill.editor.json)
 add_dependencies(my_app my_fill)
@@ -288,7 +288,7 @@ Slang stays a build-time dependency of the host's shaders only: the first functi
 The `tools` component, and a source build with `KUMIHIMO_BUILD_TOOLS`, also define `kumihimo_add_documents` from [KumihimoDocuments.cmake](../../cmake/KumihimoDocuments.cmake), which checks a host's `.kumihimo` views at build time:
 
 ```cmake
-find_package(kumihimo 0.7.0 EXACT CONFIG REQUIRED COMPONENTS tools)
+find_package(kumihimo 0.8.0 EXACT CONFIG REQUIRED COMPONENTS tools)
 kumihimo_add_documents(my_app FILES ui/main.kumihimo ui/settings.kumihimo)
 target_compile_definitions(my_app PRIVATE MY_APP_VIEWS="$<TARGET_PROPERTY:my_app,KUMIHIMO_DOCUMENT_DIR>")
 ```
@@ -304,7 +304,7 @@ cmake -DCONSUMER=installed -DCONFIG=Debug -P tests/cmake/run-consumer.cmake
 Its phases and logs are under `build/source-consumers/installed/<configuration>`, and the archive under `package/` there: `kumihimo-<version>-<environment>.zip` with its `.zip.sha256`. [pack-sdk.cmake](../../cmake/pack-sdk.cmake) writes the archive, whose only top-level entry is the prefix directory of the same name. The executables keep one name in both configurations, so the driver installs Release last and the script rejects an executable that imports the MSVC debug runtime, which machines without Visual Studio lack; install Release last into a prefix of your own for the same reason. `KUMIHIMO_PACKAGE_ENVIRONMENT` names the environment; left empty it is `<system>-<architecture>-<compiler>`, such as `windows-x64-msvc`. `PACKAGE_OUTPUT=<directory>` writes the archive elsewhere, and `ARCHIVE=<zip>` checks a core and tools archive already packed, without building Kumihimo:
 
 ```powershell
-cmake -DCONSUMER=installed -DCONFIG=Debug -DARCHIVE=C:/sdk/kumihimo-0.7.0-windows-x64-msvc.zip -P tests/cmake/run-consumer.cmake
+cmake -DCONSUMER=installed -DCONFIG=Debug -DARCHIVE=C:/sdk/kumihimo-0.8.0-windows-x64-msvc.zip -P tests/cmake/run-consumer.cmake
 ```
 
 The driver's Kumihimo build embeds Debug debug information in the libraries (`/Z7`, through `CMAKE_POLICY_DEFAULT_CMP0141=NEW` and `CMAKE_MSVC_DEBUG_INFORMATION_FORMAT`), and the host build fails on LNK4099, so a Debug consumer of the archive misses no PDB. A local install configured without those two settings leaves the compiler PDB in its build tree, and Debug consumers then warn LNK4099. A configure with the optional modules also registers `installed_consumer_vulkan` (vulkan suite), `installed_consumer_fonts` (fonts suite) and, with both, `installed_consumer_vulkan_fonts` (vulkan suite): they install the components, check that a missing Vulkan or HarfBuzz is reported, and link and run a host of each component without a GPU or font file, under `installed-vulkan`, `installed-fonts` and `installed-vulkan-fonts`. The Vulkan host compiles a fill with editor metadata and a shaped fill through the installed shader functions, then checks the primitive SPIR-V it found through `kumihimo_VULKAN_SHADER_DIR`, the merged editor metadata and each manifest's artifact digest.
