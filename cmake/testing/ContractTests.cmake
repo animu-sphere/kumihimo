@@ -111,6 +111,7 @@ if(KUMIHIMO_BUILD_TOOLS)
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/first-app/first-app.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/settings-starter/settings.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/settings-starter/field.kumihimo
+        ${CMAKE_CURRENT_SOURCE_DIR}/examples/vulkan-menu/menu.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/documents/views/main.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/documents/views/part.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/installed-consumer/views/consumer.kumihimo
@@ -122,6 +123,7 @@ if(KUMIHIMO_BUILD_TOOLS)
     kumihimo_add_check(view_check kumihimo_view contract core check
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/first-app/first-app.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/settings-starter/settings.kumihimo
+        ${CMAKE_CURRENT_SOURCE_DIR}/examples/vulkan-menu/menu.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/documents/views/main.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/installed-consumer/views/consumer.kumihimo)
     kumihimo_add_check(view_check_location kumihimo_view contract core check

@@ -1,0 +1,178 @@
+// The menu's screen and its Slang look: an animated aurora backdrop, a blob badge whose rim and glow move, and a
+// mosaic emblem sampling an imported tile image. main.cpp resolves each import: a shader to the identity and
+// parameter manifest its renderer registered, the image to the handle it bound. With --hot-reload, saving this file
+// reloads the view, and rebuilding a shader checks this view against the new manifest before the renderer takes it.
+// The host's sheet adds what a view cannot write yet: the screen's centering, the fonts, the list's height, the
+// preview's layer opacity, the glass's backdrop blur, smoothed edges and the buttons' color transitions.
+
+import shader "shaders/aurora.slang" as Aurora
+import shader "shaders/blob.slang" as Blob
+import shader "shaders/mosaic.slang" as Mosaic
+import image "images/tiles.ppm" as Tiles
+
+// One theme variable for the mosaic's grout; the host's theme supplies it.
+token grout: color = #1C1E26
+
+// The backdrop: a two-color wash with one wave-shaped glow band drifting at 0.8 radians per second.
+style Screen {
+    align: center
+    background: Aurora {
+        top: #12141A
+        bottom: #22183A
+        time: 0.75
+        time_rate: 0.8
+        fallback: #12141A
+    }
+}
+
+style Panel {
+    width: 240
+    padding: 20
+    gap: 12
+    border: 1
+    border_color: #465269
+    corner_radius: 10
+    background: #222734
+}
+
+style Title {
+    font_size: 28
+    color: #EBEEF5
+}
+
+style List {
+    gap: 12
+    overflow: scroll
+}
+
+// Hover, press and focus change colors only, so a button keeps its geometry in every state.
+style MenuButton {
+    padding: 10 16
+    border: 1
+    border_color: #5A78B4
+    corner_radius: 6
+    align: center
+    background: #2F4A80
+    font_size: 20
+    color: #FFFFFF
+    hover { background: #4268B0 }
+    active { background: #203258 }
+    focus { border_color: #FFD666 }
+}
+
+// A blob in the panel's top-right padding: its lobes swell and settle every six seconds while an aurora wave
+// travels inside it and its glow dims and returns. Without the shaders it is a circle of the radial fallback.
+style Badge {
+    position: absolute
+    top: 14
+    right: 14
+    width: 30
+    height: 30
+    corner_radius: 15
+    shape: Blob {
+        time: 0.5
+        stroke: 1.5
+        stroke_color: rgba(1, 0.83, 0.55, 0.92)
+        glow: 6
+        glow_color: rgba(1, 0.37, 0.58, 0.63)
+        animate amplitude {
+            0s: 0.14
+            3s: 0.34
+            6s: 0.14
+            repeat: true
+        }
+    }
+    background: Aurora {
+        top: #FFD666
+        bottom: #D65478
+        cycles: 1
+        band: 0.5 0.3
+        time_rate: 2.4
+        fallback: radial(0.38 0.34, 0.75 0.75, #FFD666, #D65478)
+        animate glow {
+            0s: rgba(1, 1, 1, 0.6)
+            3s: rgba(1, 1, 1, 0.25)
+            6s: rgba(1, 1, 1, 0.6)
+            repeat: true
+        }
+    }
+}
+
+// A caption pill in the panel's top padding.
+style Preview {
+    position: absolute
+    top: 3
+    left: 14
+    padding: 1 6
+    border: 1
+    border_color: #FFD666
+    corner_radius: 4
+    background: #D65478
+    font_size: 8
+    color: #FFFFFF
+}
+
+// An emblem in the screen's bottom-right corner: one tile per texel of the imported image, a glint sweeping them at
+// 1.7 radians per second, and the theme's grout between them and as the fallback.
+style Emblem {
+    position: absolute
+    right: 16
+    bottom: 16
+    width: 64
+    height: 64
+    corner_radius: 8
+    background: Mosaic {
+        tiles: Tiles
+        grout: token(grout)
+        glint: rgba(1, 0.95, 0.8, 0.6)
+        time_rate: 1.7
+        fallback: #1C1E26
+    }
+}
+
+// A frosted strip over the emblem's lower tiles.
+style Glass {
+    position: absolute
+    right: 22
+    bottom: 22
+    width: 52
+    height: 20
+    border: 1
+    border_color: rgba(1, 1, 1, 0.4)
+    corner_radius: 6
+    background: rgba(1, 1, 1, 0.16)
+}
+
+view Menu {
+    // The labels, which the host gives in one script or, with real fonts, two.
+    input start_label: string
+    input quit_label: string
+    input credits_label: string
+    command menu.start_game
+    command menu.quit_game
+    command menu.show_credits
+    Column {
+        id: screen
+        style: Screen
+        Column {
+            id: panel
+            style: Panel
+            Text { id: title  style: Title  text: "Kumihimo" }
+            Column {
+                id: list
+                style: List
+                Button { id: start  style: MenuButton  label: start_label  on activate: menu.start_game }
+                Button { id: quit  style: MenuButton  label: quit_label  on activate: menu.quit_game }
+                Button { id: credits  style: MenuButton  label: credits_label  on activate: menu.show_credits }
+            }
+            Column { id: badge  style: Badge }
+            Column {
+                id: preview
+                style: Preview
+                Text { id: "preview-label"  text: "Preview" }
+            }
+        }
+        Column { id: emblem  style: Emblem }
+        Column { id: glass  style: Glass }
+    }
+}

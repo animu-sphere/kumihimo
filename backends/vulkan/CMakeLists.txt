@@ -119,19 +119,19 @@ endif()
 if(WIN32 AND KUMIHIMO_BUILD_EXAMPLES)
     add_executable(kumihimo_vulkan_menu ../../examples/vulkan-menu/main.cpp)
     target_link_libraries(kumihimo_vulkan_menu PRIVATE kumihimo::vulkan xinput dinput8 dxguid dwmapi wtsapi32)
-    kumihimo_add_procedural_fill(kumihimo_vulkan_menu_aurora ../../examples/vulkan-menu/aurora.slang
+    kumihimo_add_procedural_fill(kumihimo_vulkan_menu_aurora ../../examples/vulkan-menu/shaders/aurora.slang
         "${CMAKE_CURRENT_BINARY_DIR}/shaders/procedural.aurora.spv"
-        EDITOR_METADATA ../../examples/vulkan-menu/aurora.editor.json)
-    kumihimo_add_custom_shape(kumihimo_vulkan_menu_blob ../../examples/vulkan-menu/blob.slang
+        EDITOR_METADATA ../../examples/vulkan-menu/shaders/aurora.editor.json)
+    kumihimo_add_custom_shape(kumihimo_vulkan_menu_blob ../../examples/vulkan-menu/shaders/blob.slang
         "${CMAKE_CURRENT_BINARY_DIR}/shaders/shape.blob.spv"
-        EDITOR_METADATA ../../examples/vulkan-menu/blob.editor.json)
-    kumihimo_add_procedural_fill(kumihimo_vulkan_menu_mosaic ../../examples/vulkan-menu/mosaic.slang
+        EDITOR_METADATA ../../examples/vulkan-menu/shaders/blob.editor.json)
+    kumihimo_add_procedural_fill(kumihimo_vulkan_menu_mosaic ../../examples/vulkan-menu/shaders/mosaic.slang
         "${CMAKE_CURRENT_BINARY_DIR}/shaders/procedural.mosaic.spv"
-        EDITOR_METADATA ../../examples/vulkan-menu/mosaic.editor.json)
-    kumihimo_add_shaped_fill(kumihimo_vulkan_menu_badge ../../examples/vulkan-menu/blob.slang
-        ../../examples/vulkan-menu/aurora.slang "${CMAKE_CURRENT_BINARY_DIR}/shaders/shaped.blob-aurora.spv"
-        SHAPE_METADATA ../../examples/vulkan-menu/blob.editor.json
-        FILL_METADATA ../../examples/vulkan-menu/aurora.editor.json)
+        EDITOR_METADATA ../../examples/vulkan-menu/shaders/mosaic.editor.json)
+    kumihimo_add_shaped_fill(kumihimo_vulkan_menu_badge ../../examples/vulkan-menu/shaders/blob.slang
+        ../../examples/vulkan-menu/shaders/aurora.slang "${CMAKE_CURRENT_BINARY_DIR}/shaders/shaped.blob-aurora.spv"
+        SHAPE_METADATA ../../examples/vulkan-menu/shaders/blob.editor.json
+        FILL_METADATA ../../examples/vulkan-menu/shaders/aurora.editor.json)
     # The menu's artifacts alone, which --hot-reload rebuilds while the executable runs.
     add_custom_target(kumihimo_vulkan_menu_shaders DEPENDS kumihimo_vulkan_menu_aurora kumihimo_vulkan_menu_blob
         kumihimo_vulkan_menu_mosaic kumihimo_vulkan_menu_badge)
