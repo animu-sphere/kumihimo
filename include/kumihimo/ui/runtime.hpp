@@ -452,8 +452,8 @@ public:
     // without modifiers on a focused NumberInput or VectorInput component, and a
     // primary press on a NumberInput's decrease or increase part, request the field's command with
     // Change::adjust() instead of an edit; the press focuses the field, and its release activates nothing. Enter and
-    // Escape repeats are taken without a request. A bound NumberInput's generated command ignores the request, as it
-    // ignores a scrub. Other keys, and keys without such a focused control, change nothing. When pointer or focus input changes which interaction
+    // Escape repeats are taken without a request. A NumberInput bound to its draft alone ignores the request, as it
+    // ignores a scrub; one also bound to its value commits it. Other keys, and keys without such a focused control, change nothing. When pointer or focus input changes which interaction
     // rules match, the accepted tree is restyled before any command runs; if that fails, the input is rejected
     // and the pointer and focus state stay as they were.
     // Each open CommandPalette with actions sees the input first, as ModalDispatcher routes its Modal: background
@@ -521,8 +521,8 @@ public:
     // press, requests the component's command with Change::scrub(), from the draft text it presented when the scrub
     // started; a failed request ends the scrub. Escape and Cancel request 0 steps and end it, PointerCancel ends it
     // keeping the last request, and other keys end it and are routed on. A replacement without the component, or
-    // with it unable to take input, ends it. A bound NumberInput's generated command ignores a scrub: its binding
-    // has no range to step in.
+    // with it unable to take input, ends it. A NumberInput bound to its draft alone ignores a scrub: its binding
+    // has no range to step in; one also bound to its value steps it.
     // Row drags in each ListView and TreeView with CollectionProps::reorder come next, as CollectionDragDispatcher
     // routes them. A press on a row stays an ordinary press until it travels the threshold; the drag then starts,
     // ending the ordinary press, unless the reorder's command is disabled or a check on its state refuses it. The

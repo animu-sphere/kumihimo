@@ -1035,6 +1035,15 @@ struct detail::ViewLoader {
             return std::nullopt;
         }
     }
+    // The decimal a view wrote as a number, such as 0.01 rather than the nearest double to 0.01f, so a NumberRange
+    // keeps the decimal places the view gave it.
+    static double decimal(float value) {
+        std::array<char, 64> buffer{};
+        const auto written = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
+        double read = value;
+        if (written.ec == std::errc{}) (void)std::from_chars(buffer.data(), written.ptr, read);
+        return read;
+    }
     // A whole number a converted number property holds, for an int Slider's range.
     std::optional<int> whole_of(const Arguments& arguments, std::string_view name) {
         const auto* value = arguments.get<float>(name);
@@ -1079,6 +1088,15 @@ struct detail::ViewLoader {
         return TextInput(*arguments.get<Value<std::string>>("label"), bind(arguments.signal<TextEditState>("value")),
                          {.node = std::move(props)});
     }
+    std::optional<Element> lower_number_input(const Node&, Props&& props, Arguments& arguments, bool) {
+        if (!arguments.valid) return std::nullopt;
+        NumberRange range;
+        for (auto [name, field] :
+             {std::pair{"min", &range.minimum}, std::pair{"max", &range.maximum}, std::pair{"step", &range.step}})
+            if (const auto* number = arguments.get<float>(name)) *field = decimal(*number);
+        return NumberInput(*arguments.get<Value<std::string>>("label"), bind(arguments.signal<TextEditState>("draft")),
+                           bind(arguments.signal<float>("value")), range, {.node = std::move(props)});
+    }
     std::optional<Element> lower_slider(const Node&, Props&& props, Arguments& arguments, bool) {
         const auto* found = arguments.get<const ViewScope::State*>("value");
         if (!found) return std::nullopt;
@@ -1098,7 +1116,7 @@ struct detail::ViewLoader {
         NumberRange range;
         for (auto [name, field] :
              {std::pair{"min", &range.minimum}, std::pair{"max", &range.maximum}, std::pair{"step", &range.step}})
-            if (const auto* number = arguments.get<float>(name)) *field = *number;
+            if (const auto* number = arguments.get<float>(name)) *field = decimal(*number);
         if (!arguments.valid) return std::nullopt;
         return Slider(*arguments.get<std::string>("label"), bind(std::get<Signal<float>>(**found)), range,
                       {.node = std::move(props)});
@@ -1213,6 +1231,7 @@ constexpr Lowering lowerings[] = {
     {"Button", &Loader::lower_button},
     {"Checkbox", &Loader::lower_checkbox},
     {"TextInput", &Loader::lower_text_input},
+    {"NumberInput", &Loader::lower_number_input},
     {"Slider", &Loader::lower_slider},
     {"Tabs", &Loader::lower_tabs},
     {"Dropdown", &Loader::lower_choice},

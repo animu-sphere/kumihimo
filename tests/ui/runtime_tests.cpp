@@ -2520,6 +2520,65 @@ void number_scrub() {
           "A replacement without the scrubbed field must end the scrub");
 }
 
+// A NumberInput bound to its draft and value commits the draft through its generated command: keys step, apply and
+// revert it, a scrub steps from its origin, and a draft that is not a number in the range fails and stays as typed.
+void number_binding() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 120}, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    const auto draft = app.state("bias_draft", take(make_text_edit_state(1, "0.5")));
+    const auto bias = app.state("bias", 0.5f);
+    take(app.mount([&] {
+        return Column({NumberInput("Bias", bind(draft), bind(bias), NumberRange{0, 1, 0.01}, {.node = {.id = "bias"}})})
+            .id("root");
+    }));
+    const auto send = [&](auto data, CommandSource source = CommandSource::keyboard) {
+        return take(app.dispatch({at(), data}, source));
+    };
+    (void)take(app.update([](Change& change) { change.focus("bias"); }));
+    (void)send(KeyDown{Key::up});
+    check(draft.read().text == "0.51" && bias.read() == 0.51f, "Up must step the value and show its text");
+    (void)send(KeyDown{Key::down});
+    (void)send(KeyDown{Key::down});
+    check(draft.read().text == "0.49" && bias.read() == 0.49f, "Down must step the value down");
+    (void)send(kumihimo::TextInput{"9"});
+    check(draft.read().text == "0.499" && bias.read() == 0.49f, "Typing must change only the draft");
+    (void)send(KeyDown{Key::enter});
+    check(draft.read().text == "0.499" && bias.read() == 0.499f, "Enter must apply the draft");
+    (void)send(kumihimo::TextInput{"x"});
+    const auto rejected = send(KeyDown{Key::enter});
+    check(rejected.executions.size() == 1 && rejected.executions[0].outcome.status == CommandOutcomeStatus::error &&
+              draft.read().text == "0.499x" && bias.read() == 0.499f,
+          "A draft that is not a number must fail and stay as typed");
+    (void)send(KeyDown{Key::escape});
+    check(draft.read().text == "0.499" && bias.read() == 0.499f, "Escape must restore the value's text");
+    (void)take(app.update([&](Change& change) { change.set(bias, 0.3f); }));
+    (void)send(KeyDown{Key::escape});
+    check(draft.read().text == "0.3", "A revert must show the value's shortest text");
+    (void)send(KeyDown{Key::up});
+    (void)send(KeyDown{Key::up});
+    check(draft.read().text == "0.32" && bias.read() == 0.32f, "A step must start from the draft");
+
+    // A scrub steps from the draft it started from; Escape restores it.
+    const auto start = center(app, "bias-label");
+    (void)send(PointerDown{{1}, start}, CommandSource::pointer);
+    (void)send(PointerMove{{1}, {start.x + 12, start.y}}, CommandSource::pointer);
+    check(draft.read().text == "0.35" && bias.read() == 0.35f, "A scrub must step the value from its origin");
+    (void)send(KeyDown{Key::escape});
+    check(draft.read().text == "0.32" && bias.read() == 0.32f && !app.captured(),
+          "Escape must return a scrub to its origin and end it");
+    (void)send(PointerUp{{1}, {start.x + 12, start.y}}, CommandSource::pointer);
+
+    // A range that holds no number is rejected where the control is lowered.
+    Runtime wrong({.viewport = {320, 120}, .text = &text});
+    const auto wrong_draft = wrong.state("wrong_draft", take(make_text_edit_state(1, "0")));
+    const auto wrong_value = wrong.state("wrong_value", 0.f);
+    const auto mounted = wrong.mount(
+        NumberInput("Bad", bind(wrong_draft), bind(wrong_value), NumberRange{1, 0, 1}, {.node = {.id = "bad"}}));
+    check(!mounted && mounted.diagnostics.front().code == "number_range", "An empty range must be rejected");
+}
+
 // Up, Down, Enter and Escape on a focused NumberInput or VectorInput component, and a press on a NumberInput's step
 // part, request the field's command with Change::adjust() instead of an edit.
 void number_adjust() {
@@ -3869,6 +3928,7 @@ int main() {
         command_palette_routing();
         number_scrub();
         number_adjust();
+        number_binding();
         typed_drag_drop();
         row_reorder();
         tab_rearrange();
@@ -3878,7 +3938,7 @@ int main() {
         profiling();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, clipboard, caret placement, capture, focus, "
-               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal, tab and radio binding, ComboBox popup and binding, ColorPicker, SearchableComboBox, menu, menu bar, command palette, number scrub and adjustment, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording, host integration and profiling "
+               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal, tab and radio binding, ComboBox popup and binding, ColorPicker, SearchableComboBox, menu, menu bar, command palette, number scrub, adjustment and binding, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording, host integration and profiling "
                "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

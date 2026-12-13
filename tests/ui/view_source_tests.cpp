@@ -1206,6 +1206,7 @@ std::string smallest(std::string_view kind) {
         {"Button", "id: w label: \"B\" on activate: app.press"},
         {"Checkbox", "id: w label: \"C\" checked: bind(on)"},
         {"TextInput", "id: w label: \"T\" value: bind(draft)"},
+        {"NumberInput", "id: w label: \"N\" draft: bind(draft) value: bind(scale)"},
         {"Slider", "id: w label: \"S\" value: bind(count)"},
         {"Tabs", "id: w label: \"T\" selected: bind(name) Tab { key: a label: \"A\" }"},
         {"Dropdown", "id: w label: \"D\" selected: bind(name) open: bind(on) Option { key: a label: \"A\" }"},
@@ -1236,7 +1237,7 @@ void schema() {
         return std::any_of(everywhere.begin(), everywhere.end(),
                            [&](const ViewPropertyDescriptor& property) { return property.name == name; });
     };
-    check(view_widgets().size() == 17 && find_view_widget("LinePlot") == &view_widgets().back() &&
+    check(view_widgets().size() == 18 && find_view_widget("LinePlot") == &view_widgets().back() &&
               !find_view_widget("Grid") && !find_view_widget("slider"),
           "The schema must list each built-in kind once, found by its exact name");
     check(view_entry_properties().size() == 2 && view_entry_properties()[0].required &&
@@ -1386,6 +1387,44 @@ view Shadows {
             R"(view V { RadioGroup { id: r label: "R" selected: bind(resolution) Tab { key: a label: "A" } } })",
             R"(Tab { key: a label: "A" })"),
         "A RadioGroup must hold only Options");
+}
+
+// A NumberInput written in a view presents what the same bound C++ NumberInput presents, and keys step, edit and
+// apply its draft alike, with the decimal places the view wrote for its step.
+void number_input_parity() {
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {320, 120}, .text = &text}), view({.viewport = {320, 120}, .text = &text});
+    const auto cpp_draft = cpp.state("bias_draft", take(make_text_edit_state(1, "0.5")));
+    const auto cpp_bias = cpp.state("bias", 0.5f);
+    take(cpp.mount(Column({NumberInput("Shadow bias", bind(cpp_draft), bind(cpp_bias), NumberRange{0, 1, 0.01},
+                                       {.node = {.id = "bias"}})})
+                       .id("root")));
+    const auto draft = view.state("bias_draft", take(make_text_edit_state(1, "0.5")));
+    const auto bias = view.state("bias", 0.5f);
+    take(view.mount(take(Runtime::load_view(R"view(
+view Shadows {
+    Column {
+        id: root
+        NumberInput { id: bias label: "Shadow bias" draft: bind(bias_draft) value: bind(bias) min: 0 max: 1 step: 0.01 }
+    }
+}
+)view",
+                                            "shadows.kumihimo"))));
+    same(cpp, view, "A view's NumberInput must present what the C++ NumberInput presents");
+    std::int64_t time = 0;
+    const auto both = [&](std::vector<decltype(InputEvent::data)> events, const char* message) {
+        for (auto* app : {&cpp, &view}) {
+            (void)take(app->update([](Change& change) { change.focus("bias"); }));
+            for (const auto& data : events)
+                (void)take(app->dispatch({std::chrono::microseconds(++time), data}, CommandSource::keyboard));
+        }
+        same(cpp, view, message);
+    };
+    both({KeyDown{Key::up}, KeyDown{Key::up}}, "Stepping must present alike");
+    check(draft.read().text == "0.52" && bias.read() == 0.52f, "A view's step must keep the decimal places written");
+    both({kumihimo::TextInput{"5"}, KeyDown{Key::enter}}, "Applying a typed draft must present alike");
+    check(draft.read().text == "0.525" && bias.read() == 0.525f && cpp_bias.read() == 0.525f,
+          "A view's NumberInput must apply its draft to its value");
 }
 
 // The C++ LinePlot written in C++, with every option.
@@ -1954,6 +1993,7 @@ int main() {
         schema();
         line_plot_parity();
         radio_group_parity();
+        number_input_parity();
         line_plot_diagnostics();
         view_interface();
         checking();

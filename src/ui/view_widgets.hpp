@@ -60,6 +60,14 @@ inline constexpr P text_input_properties[] = {
     {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
     {.name = "value", .type = state, .required = true, .accepts = "a text edit state", .states = S::text_edit},
 };
+inline constexpr P number_input_properties[] = {
+    {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
+    {.name = "draft", .type = state, .required = true, .accepts = "a text edit state", .states = S::text_edit},
+    {.name = "value", .type = state, .required = true, .accepts = "a float state", .states = S::decimal},
+    {.name = "min", .type = number, .fallback = "0", .accepts = "a number"},
+    {.name = "max", .type = number, .fallback = "100", .accepts = "a number"},
+    {.name = "step", .type = number, .fallback = "1", .accepts = "a positive number"},
+};
 inline constexpr P slider_properties[] = {
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
     {.name = "value",
@@ -125,6 +133,7 @@ inline constexpr W widgets[] = {
     {"Button", button_properties, none},
     {"Checkbox", checkbox_properties, none},
     {"TextInput", text_input_properties, none},
+    {"NumberInput", number_input_properties, none},
     {"Slider", slider_properties, none},
     {"Tabs", tabs_properties, tabs},
     {"Dropdown", choice_properties, options},

@@ -211,6 +211,13 @@ InteractionState interaction(const std::vector<PointerState>& pointers, std::opt
     state.focused = focused;
     return state;
 }
+// The shortest decimal text that reads back as `value`, such as "0.3" for 0.3f, in format_number's form.
+std::string shortest_text(float value) {
+    if (value == 0 || !std::isfinite(value)) return format_number(value);
+    std::array<char, 64> buffer{};
+    const auto written = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value, std::chars_format::fixed);
+    return written.ec == std::errc{} ? std::string(buffer.data(), written.ptr) : format_number(value);
+}
 // The generated command of a bound control. A Checkbox, Switch or Dropdown trigger toggles its state, and closing
 // the Dropdown focuses its trigger; a text
 // field sets its state to the runtime's edit, and a request without one, such as a press on the field, changes
@@ -224,6 +231,38 @@ Command binding_command(const std::string& action, const BoundCommand& bound) {
             change.set(state, on);
             if (!on && !focus.empty()) change.focus(focus);
         });
+    // A NumberInput bound to its value commits its draft as a host command would: apply and step parse the draft,
+    // a scrub its origin, and a revert takes the value; the value and the draft's text follow, and a draft that is
+    // not a number in the range fails the change.
+    if (const auto* text = std::get_if<Signal<TextEditState>>(&bound.state); text && bound.value && bound.decimal)
+        return Command(action, "Edit " + name)
+            .run([draft = *text, value = *bound.value, range = *bound.decimal](Change& change) {
+                if (const auto* edited = change.edited()) return change.set(draft, *edited);
+                const auto* scrub = change.scrub();
+                const auto adjust = change.adjust();
+                if (!scrub && !adjust) return;
+                std::string shown;
+                double number = 0;
+                if (adjust && adjust->kind == NumberAdjust::Kind::revert) {
+                    shown = shortest_text(value.read());
+                } else {
+                    const auto parsed = parse_number(range, scrub ? scrub->origin : draft.read().text);
+                    if (!parsed)
+                        return change.fail(parsed.diagnostics.front().code, parsed.diagnostics.front().message);
+                    const auto stepped = step_number(range, *parsed.value, scrub ? scrub->steps : adjust->steps);
+                    if (!stepped)
+                        return change.fail(stepped.diagnostics.front().code, stepped.diagnostics.front().message);
+                    number = *stepped.value;
+                    shown = format_number(number);
+                    change.set(value, static_cast<float>(number));
+                }
+                auto next = draft.read();
+                next.text = shown;
+                next.anchor = next.caret = shown.size();
+                next.composition.reset();
+                ++next.revision;
+                change.set(draft, std::move(next));
+            });
     if (const auto* text = std::get_if<Signal<TextEditState>>(&bound.state))
         return Command(action, "Edit " + name).run([state = *text](Change& change) {
             if (const auto* edited = change.edited()) change.set(state, *edited);
