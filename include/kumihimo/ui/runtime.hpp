@@ -266,7 +266,7 @@ struct RuntimeOptions {
     // keep the targets. Off by default, for hosts that ease the presented styles themselves.
     bool transitions = false;
     // Optional and host-owned. Records each call that can change the presentation (mount, reload, dispatch, ime,
-    // activate, invoke, update, resize and advance) as one frame: accepted when it accepted a presentation, with
+    // activate, invoke, update, resize, advance and bind_external_textures) as one frame: accepted when it accepted a presentation, with
     // that presentation's generation and node count, unchanged, or rejected. The frame times the document update,
     // command handlers, style, layout, semantics, paint and render preparation stages and counts commands, layout
     // passes, semantic entries and paint commands. A host that opens a frame around runtime calls, such as to
@@ -575,6 +575,19 @@ public:
     // should keep advancing; the host time at which the last one ends, if any.
     bool transitioning() const;
     std::optional<double> transitions_settle() const;
+    // Binds host images to `external_texture` slots, such as an ExternalTextureView's, for the accepted presentation
+    // and every later one, replacing the previous bindings; an empty list unbinds every slot. The runtime's own paint
+    // places each image as PaintInput::external_textures does: above its Box's background, below its border and
+    // children. Only paint is built again, as advance() builds it, and `replaced` says whether the frame changed; a
+    // host that produces a new image each frame binds it before painting frame(). Bindings are checked as
+    // PaintInput's are, at /external_textures/<index>, and a rejected list or failed paint keeps the previous
+    // bindings. Binding before mount is allowed, so the first presentation shows the images. Recordings do not carry
+    // bindings: playback paints the slots unbound.
+    Result<RuntimeUpdate> bind_external_textures(std::vector<ExternalTexture>);
+    std::span<const ExternalTexture> external_textures() const noexcept { return external_textures_; }
+    // What each displayed slot of the accepted presentation needs from its producer at this device scale, as the
+    // free external_texture_requests() computes it; fails before mount with runtime_unmounted.
+    Result<std::vector<ExternalTextureRequest>> external_texture_requests(float device_scale = 1) const;
 
     // Records the session from the accepted presentation on as a Replay recording that plays back to every
     // presentation the runtime accepts, for example to save with save_replay and compare a later build against.
@@ -767,6 +780,7 @@ private:
     std::unique_ptr<const ShaderCatalog> owned_shaders_;
     Size viewport_;
     double time_ = 0;
+    std::vector<ExternalTexture> external_textures_;
     Session session_;
     std::vector<Command> commands_;
     Value<CommandObjectIds> objects_ = CommandObjectIds{};

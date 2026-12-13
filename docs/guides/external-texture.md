@@ -83,6 +83,19 @@ const auto paint = take(build_paint_list(input));
 
 Each slot takes at most one binding per paint (`duplicate_texture`), and bindings for slots that no view shows are ignored.
 
+### Bind it in a Runtime
+
+A host that mounts its view through `Runtime` paints `Runtime::frame()`, so it gives the runtime its bindings instead of building a paint list:
+
+```cpp
+const auto requests = take(runtime.external_texture_requests(device_scale));
+// Size and render the producer from the requests as above, then:
+take(runtime.bind_external_textures({{"scene", producer.handle(), producer.extent()}}));
+renderer.render(runtime.frame(), frame_info);
+```
+
+`bind_external_textures` replaces the runtime's bindings and rebuilds only paint, as `advance` does, so the image lands between the view's background and its overlay together with what only the runtime paints, such as text editing and eased transitions. Every later presentation keeps the bindings; an empty list unbinds every slot, and the same list again changes nothing (`replaced` is false). Invalid bindings are rejected at `/external_textures/<index>` and keep the previous ones. Bindings given before `mount` apply to the first presentation. `RuntimeOptions::prepare` sees each frame with its images, so a host that prepares resources there checks the handles too.
+
 On Vulkan the producer records its pass before the UI in the same submission, or on another queue with a semaphore the host waits on, and leaves the image in `SHADER_READ_ONLY_OPTIMAL`, visible to fragment-shader reads. A producer that writes a new frame while an earlier one is in flight uses one image per frame in flight: an image is a frame reference until `retire` covers its last frame, and rebinding or unbinding it before that returns `resource_in_use`. The [GPU fixture](../../tests/render/vulkan_tests.cpp) records such a producer pass at four scales and compares the result with the CPU reference.
 
 ## Forward input to the producer
@@ -99,6 +112,6 @@ if (take(hit_test(hit, position)).target == view_node)
 
 ## Limits
 
-- Replay, snapshot bundles and the offscreen runner paint without host bindings, so recorded or replayed frames show the view's background and overlay, not the producer's image.
+- Replay, snapshot bundles, the offscreen runner and `Runtime::record` paint without host bindings, so recorded or replayed frames show the view's background and overlay, not the producer's image.
 - Images are sampled at level 0 through the binding's sampler; there are no mipmaps, and the producer owns color management up to the bound view (an sRGB view decodes to linear light).
 - The core does not import shared memory, external semaphores or images from other APIs or processes; the host creates the backend image or view that `bind_image` borrows.

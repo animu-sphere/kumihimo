@@ -2,6 +2,10 @@
 
 Dated delivery history and release records. Each release is a `## vX.Y.Z — YYYY-MM-DD` section matching [VERSION](VERSION); unreleased entries collect under `## Unreleased`. Live capability status is in the [support matrix](docs/reference/support-matrix.md), and active scope is in [current work](docs/roadmap/current.md).
 
+## Unreleased
+
+- A `Runtime` host [binds external textures](docs/guides/external-texture.md#bind-it-in-a-runtime) for the runtime's own paint with `Runtime::bind_external_textures`, so an `ExternalTextureView` mounted from a view shows the producer's image above its background and below its overlay, with `fit`, instead of under the whole UI. `Runtime::external_texture_requests(device_scale)` sizes the producer from the accepted presentation.
+
 ## v0.8.0 — 2026-12-13
 
 - Application Experience: making an ordinary desktop application comfortable to build. [Portal](docs/guides/portal.md) becomes the shared base of popups, menus, combo box lists, color picker panels, drag previews and the Modal, which can now be declared beside their triggers. `.kumihimo` views gain named styles, typed theme tokens, Slang shader imports, widget parts and the `selected` state, and compose Grid, Stack, Table, RadioGroup, ColorPicker, ExternalTextureView and bound NumberInput, VectorInput and Accordion. Text draws without FreeType or HarfBuzz through the builtin shaper, with Inter and JetBrains Mono compiled in, font roles and an optional Japanese font pack. Hosts check their views at build time with `kumihimo_add_documents`, and releases attach a second SDK archive that bundles static HarfBuzz and FreeType. This 0.x release carries no API/ABI compatibility guarantee; capability scope and validation limits are in the [support matrix](docs/reference/support-matrix.md).
