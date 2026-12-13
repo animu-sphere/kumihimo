@@ -329,8 +329,13 @@ public:
     // Named UI observations. Handles are weak and expire with the runtime. A loaded view reaches a state a control
     // can bind, a string computed value and a list of strings or records, state or computed, by its name, and any
     // other state or computed value as host data a widget property reads, such as a LinePlot's series.
+    // A TextEditState state, such as a NumberInput's draft, must be seeded with an owner and revision: mount and
+    // reload reject one whose value has neither (text_edit_state, at /states/<name>), and a change that stages such a
+    // value fails, so an unseeded draft is reported before its control is first shown. Other malformed observations
+    // are reported where a control composes them. Seed and reset drafts with text_edit_state().
     template<class T> Signal<T> state(std::string name, T initial) {
         auto state = session_.state(name, std::move(initial));
+        if constexpr (std::is_same_v<T, TextEditState>) watch_text_edit(name, state);
         if constexpr (BindableState<T>)
             names_.state(std::move(name), state);
         else if constexpr (std::is_same_v<T, std::vector<std::string>> || std::is_same_v<T, std::vector<ViewRecord>>)
@@ -350,6 +355,10 @@ public:
             names_.data(std::move(name), Value(value));
         return value;
     }
+    // A text edit state holding `text`, with an owner no other call returns and revision one, to seed or reset a
+    // TextEditState state such as a draft: `app.state("bias_draft", *app.text_edit_state("0.5").value)`. Owners
+    // count up from 2^63, apart from the small owners a host numbers itself. Fails as make_text_edit_state does.
+    Result<TextEditState> text_edit_state(std::string text, TextLines lines = TextLines::single);
     // Names a font for the views this runtime mounts, which `font: <name>` selects; see ViewScope::font.
     void font(std::string name, FontId font) { names_.font(std::move(name), font); }
     // Resolves the `import shader` lines of the views this runtime mounts; see ViewScope::shaders. Every composition
@@ -751,6 +760,10 @@ private:
     Result<RuntimeUpdate> reveal(RuntimeUpdate);
     void accept(std::unique_ptr<View>);
     Result<RuntimeUpdate> unmounted() const;
+    // Registers a TextEditState state's live-observation check for changes, and for mount and reload.
+    void watch_text_edit(const std::string& name, const Signal<TextEditState>&);
+    // The text_edit_state diagnostics of named TextEditState states without an owner or revision.
+    std::vector<Diagnostic> unseeded_text_edits() const;
     // Nothing when this runtime owns the state; otherwise why it cannot take rules, such as foreign_reactive_runtime.
     template<class T> std::vector<Diagnostic> own(const Signal<T>& state) const {
         try {
@@ -781,6 +794,8 @@ private:
     Size viewport_;
     double time_ = 0;
     std::vector<ExternalTexture> external_textures_;
+    std::vector<std::pair<std::string, Signal<TextEditState>>> text_edits_;
+    std::uint64_t next_text_owner_ = std::uint64_t{1} << 63;
     Session session_;
     std::vector<Command> commands_;
     Value<CommandObjectIds> objects_ = CommandObjectIds{};

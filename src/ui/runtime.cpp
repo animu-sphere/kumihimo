@@ -677,6 +677,7 @@ Result<RuntimeUpdate> Runtime::mount(const LoadedView& view) {
 Result<RuntimeUpdate> Runtime::reload(const LoadedView& view) {
     return profiled([&]() -> Result<RuntimeUpdate> {
         if (!accepted_) return unmounted();
+        if (auto unseeded = unseeded_text_edits(); !unseeded.empty()) return {std::nullopt, std::move(unseeded)};
         if (auto element = view.compose(names_); !element) return fail<RuntimeUpdate>(element);
         auto styles = view.sheet(names_);
         if (!styles) return fail<RuntimeUpdate>(styles);
@@ -722,6 +723,7 @@ Result<RuntimeUpdate> Runtime::mount(std::function<Element()> compose) {
         if (registry_) return fail<RuntimeUpdate>(error("runtime_mounted", "Mount the runtime once."));
         if (!options_.text)
             return fail<RuntimeUpdate>(error("runtime_text", "Supply the text service in RuntimeOptions."));
+        if (auto unseeded = unseeded_text_edits(); !unseeded.empty()) return {std::nullopt, std::move(unseeded)};
         auto registry = Runtime::registry(commands_, actions_);
         if (!registry) {
             actions_ = {};
@@ -1221,6 +1223,40 @@ Result<RuntimeUpdate> Runtime::reveal(RuntimeUpdate update) {
     if (offsets.value->empty()) return {std::move(update), {}};
     Change change;
     return stage(change, viewport_, std::move(update), true);
+}
+
+namespace {
+// A text edit state without the owner and revision that make_text_edit_state gives it. Other malformed observations
+// are reported where a control composes them, at its source.
+bool unseeded(const TextEditState& state) { return !state.owner || !state.revision; }
+} // namespace
+
+void Runtime::watch_text_edit(const std::string& name, const Signal<TextEditState>& state) {
+    text_edits_.emplace_back(name, state);
+    rules_[state.path()].validate.push_back([name](void* value, Change& change) {
+        if (unseeded(*static_cast<const TextEditState*>(value)))
+            change.fail("text_edit_state",
+                        "State '" + name +
+                            "' takes only a text edit state with an owner and revision; make it with "
+                            "Runtime::text_edit_state or make_text_edit_state.");
+    });
+}
+
+std::vector<Diagnostic> Runtime::unseeded_text_edits() const {
+    std::vector<Diagnostic> diagnostics;
+    for (const auto& [name, state] : text_edits_)
+        if (unseeded(state.read()))
+            diagnostics.push_back({"text_edit_state", Severity::error, "/states/" + name,
+                                   "State '" + name +
+                                       "' holds a text edit state without a live owner and revision; seed it with "
+                                       "Runtime::text_edit_state or make_text_edit_state."});
+    return diagnostics;
+}
+
+Result<TextEditState> Runtime::text_edit_state(std::string text, TextLines lines) {
+    auto made = make_text_edit_state(next_text_owner_, std::move(text), lines);
+    if (made) ++next_text_owner_;
+    return made;
 }
 
 Result<RuntimeUpdate> Runtime::unmounted() const {
