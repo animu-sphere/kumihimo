@@ -1210,6 +1210,7 @@ std::string smallest(std::string_view kind) {
         {"Tabs", "id: w label: \"T\" selected: bind(name) Tab { key: a label: \"A\" }"},
         {"Dropdown", "id: w label: \"D\" selected: bind(name) open: bind(on) Option { key: a label: \"A\" }"},
         {"ComboBox", "id: w label: \"D\" selected: bind(name) open: bind(on) Option { key: a label: \"A\" }"},
+        {"RadioGroup", "id: w label: \"R\" selected: bind(name) Option { key: a label: \"A\" }"},
         {"HorizontalSplitPane", "id: w size: bind(scale) Column { } Column { }"},
         {"VerticalSplitPane", "id: w size: bind(scale) Column { } Column { }"},
         {"VerticalScrollbar", "id: w label: \"V\" target: box on activate: app.press"},
@@ -1235,7 +1236,7 @@ void schema() {
         return std::any_of(everywhere.begin(), everywhere.end(),
                            [&](const ViewPropertyDescriptor& property) { return property.name == name; });
     };
-    check(view_widgets().size() == 16 && find_view_widget("LinePlot") == &view_widgets().back() &&
+    check(view_widgets().size() == 17 && find_view_widget("LinePlot") == &view_widgets().back() &&
               !find_view_widget("Grid") && !find_view_widget("slider"),
           "The schema must list each built-in kind once, found by its exact name");
     check(view_entry_properties().size() == 2 && view_entry_properties()[0].required &&
@@ -1253,8 +1254,8 @@ void schema() {
             const auto key = (property.event ? "on " : "") + std::string(property.name);
             const auto named = kind + " `" + key + "`";
             check(!takes_everywhere(property.name), named + " must not hide a property every element takes");
-            check(property.type != ViewValueType::keyword && property.type != ViewValueType::numbers &&
-                      property.type != ViewValueType::strings && property.type != ViewValueType::size,
+            check(property.type != ViewValueType::numbers && property.type != ViewValueType::strings &&
+                      property.type != ViewValueType::size,
                   named + " must use a type its lowering converts");
             check(!property.required || property.fallback.empty(), named + " must not both be required and default");
             check((property.type == ViewValueType::state) == (property.states != ViewStateTypes::none),
@@ -1301,6 +1302,90 @@ void schema() {
         check(load_view(source, "test.kumihimo", ViewScope().font("x", FontId{1})).diagnostics.empty(),
               "Every element must take `" + std::string(property.name) + "`");
     }
+}
+
+// A horizontal RadioGroup written in a view presents what the same C++ RadioGroup presents, and a press, an arrow
+// key and Activate check the same keys in both.
+void radio_group_parity() {
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {480, 160}, .text = &text}), view({.viewport = {480, 160}, .text = &text});
+    const std::vector<RadioOption> sizes{{.key = "s512", .label = "512"},
+                                         {.key = "s1024", .label = "1024"},
+                                         {.key = "s2048", .label = "2048"},
+                                         {.key = "s4096", .label = "4096"}};
+    const auto chosen = cpp.state("resolution", std::string("s1024"));
+    Props row{.id = "resolution"};
+    row.style.direction = FlexDirection::row;
+    row.style.gap = 8.f;
+    take(cpp.mount(Column({RadioGroup("Shadow map", bind(chosen), sizes, {.node = std::move(row)})}).id("root")));
+    const auto resolution = view.state("resolution", std::string("s1024"));
+    take(view.mount(take(Runtime::load_view(R"view(
+view Shadows {
+    Column {
+        id: root
+        RadioGroup {
+            id: resolution
+            label: "Shadow map"
+            selected: bind(resolution)
+            orientation: horizontal
+            gap: 8
+            Option { key: s512 label: "512" }
+            Option { key: s1024 label: "1024" }
+            Option { key: s2048 label: "2048" }
+            Option { key: s4096 label: "4096" }
+        }
+    }
+}
+)view",
+                                            "shadows.kumihimo"))));
+    same(cpp, view, "A view's RadioGroup must present what the C++ RadioGroup presents");
+    const auto options = view.inspection().elements;
+    const auto rect = [&](std::string_view id) {
+        return options[take(resolve_target(view.inspection(), AuthorIdTarget{std::string(id)})).index]
+            .geometry->border_box;
+    };
+    check(rect("resolution-option-s512").origin.y == rect("resolution-option-s4096").origin.y &&
+              rect("resolution-option-s512").origin.x < rect("resolution-option-s4096").origin.x,
+          "A horizontal RadioGroup must place its options in one row");
+    std::int64_t time = 0;
+    const auto both = [&](auto step, const char* message) {
+        step(cpp);
+        step(view);
+        same(cpp, view, message);
+    };
+    both([](Runtime& app) { (void)take(app.activate("resolution-option-s2048")); }, "A press must check alike");
+    check(resolution.read() == "s2048" && chosen.read() == "s2048", "A press must check its option's key");
+    both(
+        [&](Runtime& app) {
+            const auto send = [&](decltype(InputEvent::data) data) {
+                (void)take(app.dispatch({std::chrono::microseconds(++time), std::move(data)}, CommandSource::keyboard));
+            };
+            for (int i = 0; i < 8 && app.focused() != "resolution-option-s2048"; ++i) send(FocusNext{});
+            send(Navigate{Direction::right, false});
+        },
+        "An arrow key must check alike");
+    check(resolution.read() == "s4096" && view.focused() == "resolution-option-s4096",
+          "An arrow key must move focus to the next option and check it");
+    check(take(view.semantic("resolution-option-s4096")).name == take(cpp.semantic("resolution-option-s4096")).name,
+          "A view's radio option must be named alike");
+
+    // The orientation is one of its words, and options are the RadioGroup's only children.
+    Runtime wrong({.viewport = {480, 160}, .text = &text});
+    (void)wrong.state("resolution", std::string("s512"));
+    check(reports(load(R"(view V { RadioGroup { id: r label: "R" selected: bind(resolution) orientation: diagonal
+                              Option { key: s512 label: "512" } } })"),
+                  "view_value",
+                  R"(view V { RadioGroup { id: r label: "R" selected: bind(resolution) orientation: diagonal
+                              Option { key: s512 label: "512" } } })",
+                  "diagonal"),
+          "An unknown orientation must be located at its value");
+    check(
+        reports(
+            load(R"(view V { RadioGroup { id: r label: "R" selected: bind(resolution) Tab { key: a label: "A" } } })"),
+            "view_kind",
+            R"(view V { RadioGroup { id: r label: "R" selected: bind(resolution) Tab { key: a label: "A" } } })",
+            R"(Tab { key: a label: "A" })"),
+        "A RadioGroup must hold only Options");
 }
 
 // The C++ LinePlot written in C++, with every option.
@@ -1868,6 +1953,7 @@ int main() {
         slot_diagnostics();
         schema();
         line_plot_parity();
+        radio_group_parity();
         line_plot_diagnostics();
         view_interface();
         checking();
