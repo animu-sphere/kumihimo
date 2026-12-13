@@ -69,6 +69,7 @@ struct Lexeme {
     float number = 0;
     bool percent = false;  // A number written with `%`.
     bool fraction = false; // A number written with `fr`, a share of a Grid's free space.
+    bool seconds = false;  // A number written with `s` or `ms`, a keyframe's time, held in seconds.
     Color color;
     SourceSpan span;
 };
@@ -95,7 +96,20 @@ struct Written {
     // `tracks` is a list of `auto`, numbers and `<n>fr` that holds an `auto` or an `fr`; `numbers` holds only numbers.
     // `shader` is an instance of an imported shader, `<Alias> { <parameter>: <value> ... }`, whose alias is `text`.
     // `token` is `token(<name>)`, a theme token a style reads, whose name is `text`.
-    enum class Form { string, numbers, color, name, bind, expression, tracks, shader, token } form = Form::string;
+    // `animation` is `animate <parameter> { <time>: <value> ... }` in a shader instance, whose parameter is `text` and
+    // whose members are its keyframes and settings in source order.
+    enum class Form {
+        string,
+        numbers,
+        color,
+        name,
+        bind,
+        expression,
+        tracks,
+        shader,
+        token,
+        animation
+    } form = Form::string;
     std::vector<WrittenTrack> tracks;
     std::string text;                 // The first string, the name or the bound state's name.
     std::vector<std::string> strings; // Every string of a string value, such as `classes: "a" "b"`.
@@ -103,8 +117,8 @@ struct Written {
     bool percent = false; // One number written with `%`, such as `width: 50%`.
     Color color;
     std::shared_ptr<const Expr> expression;
-    std::shared_ptr<const std::vector<Property>> members; // A shader instance's parameter values.
-    std::size_t open = 0;                                 // A shader instance's `{`.
+    std::shared_ptr<const std::vector<Property>> members; // A shader instance's or an animation's members.
+    std::size_t open = 0;                                 // A shader instance's or an animation's `{`.
     SourceSpan span;
 };
 struct Property {
@@ -112,6 +126,7 @@ struct Property {
     bool event = false; // `on <name>: ...`
     Written value;
     SourceSpan span;
+    std::optional<float> seconds; // An animation's keyframe, `<time>: <value>`, whose name is the time as written.
 };
 // An element, an `if` with its arms, a `for` with its body or a `slot <name>` with what fills that named slot.
 struct Node {
@@ -682,11 +697,13 @@ private:
                 advance();
                 return written;
             case Token::number: {
+                if (current_.seconds) fail(current_.span, "Write a time with `s` or `ms` only for a keyframe.");
                 Expr first{Expr::Op::number, {}, current_.number, {}, current_.span};
                 if (current_.fraction || track_follows()) return tracks(std::move(written));
                 written.form = Written::Form::numbers;
                 written.percent = current_.percent;
-                while (current_.token == Token::number) {
+                // A time ends the list: it is the next keyframe's.
+                while (current_.token == Token::number && !current_.seconds) {
                     if (current_.fraction) fail(current_.span, "Write `fr` only in a list of Grid tracks.");
                     if (current_.percent && !written.numbers.empty())
                         fail(current_.span, "Write a percentage as the property's only value.");
@@ -756,6 +773,10 @@ private:
         std::vector<Property> members;
         while (current_.token != Token::close) {
             const auto member = take(Token::name, "Give a shader parameter its value, such as `speed: 0.4`.");
+            if (member.text == "animate" && current_.token == Token::name) {
+                members.push_back(animation(member));
+                continue;
+            }
             if (current_.token == Token::open) fail(current_.span, "Give a shader parameter a value, not a block.");
             members.push_back(property(member, false));
         }
@@ -763,6 +784,45 @@ private:
         written.span.end = current_.span.end;
         advance();
         return written;
+    }
+
+    // A shader parameter's animation, whose `animate` has been read: the parameter, `{`, its keyframes
+    // `<time>: <value>`, with times such as `0s` or `1500ms`, and its settings, then `}`.
+    Property animation(const Lexeme& keyword) {
+        const auto target = take(Token::name, "");
+        Property made{keyword.text, false, {}, keyword.span};
+        made.value.form = Written::Form::animation;
+        made.value.text = target.text;
+        made.value.span = target.span;
+        made.value.open =
+            take(Token::open, "Open the animation with `{`: `animate <parameter> { 0s: <value> ... }`.").span.begin;
+        std::vector<Property> members;
+        while (current_.token != Token::close) {
+            if (current_.token != Token::number) {
+                const auto setting = take(Token::name, "Give the animation a keyframe, such as `0s: 0.4`, or a "
+                                                       "setting, `repeat` or `easing`.");
+                if (current_.token == Token::open) fail(current_.span, "Give an animation's setting a value.");
+                members.push_back(property(setting, false));
+                continue;
+            }
+            if (!current_.seconds)
+                fail(current_.span, "Write a keyframe's time with `s` or `ms`, such as `0s` or `1500ms`.");
+            Property key{std::string(source_.substr(current_.span.begin, current_.span.end - current_.span.begin)),
+                         false,
+                         {},
+                         current_.span,
+                         current_.number};
+            advance();
+            take(Token::colon, "Write `:` after a keyframe's time.");
+            key.value = value();
+            key.span.end = key.value.span.end;
+            if (current_.token == Token::semicolon) advance();
+            members.push_back(std::move(key));
+        }
+        made.value.members = std::make_shared<const std::vector<Property>>(std::move(members));
+        made.value.span.end = made.span.end = current_.span.end;
+        advance();
+        return made;
     }
 
     // A copy that reads on from here without recording the comments it passes, which this parser records itself.
@@ -903,6 +963,16 @@ private:
         current_.fraction = !current_.percent && source_.substr(at_, 2) == "fr" &&
                             (at_ + 2 >= source_.size() || !(letter(source_[at_ + 2]) || digit(source_[at_ + 2])));
         if (current_.fraction) at_ += 2;
+        // `s` or `ms` after the digits, and no further letter or digit, writes a time.
+        const auto unit = !current_.percent && !current_.fraction && source_.substr(at_, 2) == "ms"  ? 2
+                          : !current_.percent && !current_.fraction && source_.substr(at_, 1) == "s" ? 1
+                                                                                                     : 0;
+        current_.seconds =
+            unit && (at_ + unit >= source_.size() || !(letter(source_[at_ + unit]) || digit(source_[at_ + unit])));
+        if (current_.seconds) {
+            at_ += unit;
+            if (unit == 2) value /= 1000;
+        }
         current_.token = Token::number;
         current_.number = value;
         current_.span.end = at_;

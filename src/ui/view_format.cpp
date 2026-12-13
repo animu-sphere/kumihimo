@@ -175,9 +175,11 @@ private:
         for (const auto& property : properties) made.push_back({property.span, nullptr, &property});
         return made;
     }
+    // A shader instance or an animation in one: a value with a block of members.
     static const Written* shader(const Member& member) {
-        return member.property && member.property->value.form == Written::Form::shader ? &member.property->value
-                                                                                       : nullptr;
+        if (!member.property) return nullptr;
+        const auto form = member.property->value.form;
+        return form == Written::Form::shader || form == Written::Form::animation ? &member.property->value : nullptr;
     }
     static std::vector<Member> members(const std::vector<Node>& nodes) {
         std::vector<Member> made;
@@ -228,7 +230,7 @@ private:
                 continue;
             }
             if (const auto* value = shader(member)) {
-                // `<property>: <Alias>` and the instance's block, as an arm's block is written.
+                // `<property>: <Alias>` or `animate <parameter>` and its block, as an arm's block is written.
                 flush(value->open, depth);
                 begin_line(depth, member.span.begin);
                 out_ += tokens({member.span.begin, value->open}) + ' ';

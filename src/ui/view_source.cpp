@@ -722,10 +722,107 @@ struct detail::ViewLoader {
             values.emplace(member.name, std::get<Color>(given));
         return true;
     }
+    // The host-time track `animate <parameter> { <time>: <value> ... }` gives a declared number, point or color
+    // parameter: 2 to 64 keyframes from 0s at increasing times, each value read as the parameter's own value is, with
+    // `easing` between keys, linear unless given, and `repeat`, which loops with the last key's time as the period.
+    std::optional<ShaderParameterTrack> track(const std::string& alias, const Property& member,
+                                              const ShaderParameters& declared) {
+        const auto& written = member.value;
+        const SourceSpan target{written.span.begin, written.span.begin + written.text.size()};
+        const auto slot = find_parameter(declared, written.text);
+        if (!slot) {
+            report("view_property", target, "'" + alias + "' declares no parameter '" + written.text + "' to animate.");
+            return std::nullopt;
+        }
+        const auto kind = declared.parameters[*slot].kind;
+        if (kind == ProceduralValueKind::texture) {
+            report("view_value", target, "`" + written.text + "` is a texture parameter, which does not animate.");
+            return std::nullopt;
+        }
+        ShaderParameterTrack made;
+        bool valid = true;
+        std::set<std::string, std::less<>> seen;
+        for (const auto& entry : *written.members) {
+            if (!entry.seconds) {
+                if (!seen.insert(entry.name).second) {
+                    report("view_property", entry.span, "Set `" + entry.name + "` once.");
+                    valid = false;
+                } else if (entry.name == "repeat") {
+                    if (const auto value = word(entry, "true or false"))
+                        made.repeat = *value == "true";
+                    else
+                        valid = false;
+                } else if (entry.name == "easing") {
+                    static constexpr std::array<std::string_view, 5> easings{"linear", "ease", "ease_in", "ease_out",
+                                                                             "ease_in_out"};
+                    if (const auto value = word(entry, "linear, ease, ease_in, ease_out or ease_in_out"))
+                        made.easing =
+                            static_cast<Easing>(std::find(easings.begin(), easings.end(), *value) - easings.begin());
+                    else
+                        valid = false;
+                } else {
+                    report("view_property", entry.span,
+                           "An animation takes keyframes, such as `0s: 0.4`, `repeat` and `easing`, not `" +
+                               entry.name + "`.");
+                    valid = false;
+                }
+                continue;
+            }
+            const SourceSpan time{entry.span.begin, entry.span.begin + entry.name.size()};
+            if (made.keyframes.empty() ? *entry.seconds != 0 : !(*entry.seconds > made.keyframes.back().time)) {
+                report("view_value", time,
+                       made.keyframes.empty() ? "Start an animation's keyframes at `0s`."
+                                              : "Give each keyframe a later time than the one before.");
+                valid = false;
+            }
+            const auto form = entry.value.form;
+            if (form == Written::Form::token ||
+                (styling &&
+                 (form == Written::Form::name || form == Written::Form::expression || form == Written::Form::bind))) {
+                report("view_value", entry.value.span,
+                       form == Written::Form::token
+                           ? "A keyframe's value is written out or read from the host, not a token."
+                           : "A style's keyframe values are written out, such as `0.4` or `#FF0000`; read host values "
+                             "in an element's own shader instead.");
+                made.keyframes.push_back({*entry.seconds, {}});
+                valid = false;
+                continue;
+            }
+            std::optional<ProceduralValue> value;
+            switch (kind) {
+                case ProceduralValueKind::number:
+                    if (const auto number = this->number(entry)) value = *number;
+                    break;
+                case ProceduralValueKind::point:
+                    if (const auto point = this->point(entry)) value = *point;
+                    break;
+                case ProceduralValueKind::color:
+                    if (const auto color = shader_color(entry)) value = *color;
+                    break;
+                case ProceduralValueKind::texture:
+                    break;
+            }
+            if (!value) valid = false;
+            made.keyframes.push_back({*entry.seconds, value.value_or(ProceduralValue{})});
+        }
+        if (made.keyframes.size() < 2 || made.keyframes.size() > max_shader_parameter_keyframes) {
+            report("view_value", target, "Give the animation of `" + written.text + "` from 2 to 64 keyframes.");
+            valid = false;
+        }
+        if (!valid) return std::nullopt;
+        return made;
+    }
+    // What an instance requests: the shader's identity, its parameter values and their animations.
+    struct Requested {
+        std::string shader;
+        NamedShaderParameters values;
+        ShaderParameterAnimation animation;
+    };
     // The shader and parameter values an instance requests, with `apply` taking each of its own settings; no value,
-    // with each problem reported, when the instance is not valid.
-    std::optional<std::pair<std::string, NamedShaderParameters>>
-    instance(const Instance& kind, const Property& property, const std::function<bool(const Property&)>& apply) {
+    // with each problem reported, when the instance is not valid. A parameter the instance animates but gives no
+    // value takes its first keyframe's.
+    std::optional<Requested> instance(const Instance& kind, const Property& property,
+                                      const std::function<bool(const Property&)>& apply) {
         const auto& written = property.value;
         const SourceSpan alias{written.span.begin, written.span.begin + written.text.size()};
         const auto& imports = tree.shaders[modules.back()];
@@ -770,8 +867,20 @@ struct detail::ViewLoader {
             }
         bool valid = true;
         NamedShaderParameters values;
-        std::set<std::string, std::less<>> seen;
+        ShaderParameterAnimation animation;
+        std::set<std::string, std::less<>> seen, animated;
         for (const auto& member : *written.members) {
+            if (member.value.form == Written::Form::animation) {
+                if (!animated.insert(member.value.text).second) {
+                    report("view_property", member.span, "Animate `" + member.value.text + "` once.");
+                    valid = false;
+                } else if (auto made = track(written.text, member, declared)) {
+                    animation.emplace(member.value.text, std::move(*made));
+                } else {
+                    valid = false;
+                }
+                continue;
+            }
             if (!seen.insert(member.name).second) {
                 report("view_property", member.span, "Set `" + member.name + "` once.");
                 valid = false;
@@ -829,8 +938,17 @@ struct detail::ViewLoader {
             else
                 valid = false;
         }
+        if (animation.size() > max_procedural_parameters) {
+            report("view_value", alias, "Animate at most 16 of '" + written.text + "''s parameters.");
+            valid = false;
+        }
         for (const auto& parameter : declared.parameters) {
             if (seen.contains(parameter.name)) continue;
+            if (const auto track = animation.find(parameter.name); track != animation.end()) {
+                values.emplace(parameter.name, track->second.keyframes.front().value);
+                continue;
+            }
+            if (animated.contains(parameter.name)) continue; // Its animation is reported.
             if (parameter.editor && parameter.editor->default_value) {
                 values.emplace(parameter.name, *parameter.editor->default_value);
                 continue;
@@ -840,7 +958,7 @@ struct detail::ViewLoader {
             valid = false;
         }
         if (!valid) return std::nullopt;
-        return std::pair{shader->identity, std::move(values)};
+        return Requested{shader->identity, std::move(values), std::move(animation)};
     }
     // The procedural fill an instance on `background` requests, and the color painted where no backend draws the
     // shader: its time at host time 0, its shader seconds per host second (0 is a static fill), the opacity that
@@ -870,8 +988,9 @@ struct detail::ViewLoader {
         };
         auto requested = instance(fill_instance, property, apply);
         if (!requested) return std::nullopt;
-        made.request.shader = std::move(requested->first);
-        made.request.named_parameters = std::move(requested->second);
+        made.request.shader = std::move(requested->shader);
+        made.request.named_parameters = std::move(requested->values);
+        made.request.parameter_animation = std::move(requested->animation);
         return made;
     }
     // The custom shape an instance on `shape` requests: its time at host time 0, its shader seconds per host second,
@@ -920,8 +1039,9 @@ struct detail::ViewLoader {
                 paired = false;
             }
         if (!requested || !paired) return std::nullopt;
-        made.shader = std::move(requested->first);
-        made.named_parameters = std::move(requested->second);
+        made.shader = std::move(requested->shader);
+        made.named_parameters = std::move(requested->values);
+        made.parameter_animation = std::move(requested->animation);
         if (stroke) made.stroke = SdfStroke{*stroke, *stroke_color};
         if (glow) made.glow = SdfGlow{*glow, *glow_color};
         return made;
