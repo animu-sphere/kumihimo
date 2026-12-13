@@ -28,6 +28,11 @@ inline constexpr std::array<std::pair<std::string_view, Align>, 4> cell_words{
 // The bare keywords a Grid's `auto_flow` takes.
 inline constexpr std::array<std::pair<std::string_view, GridAutoFlow>, 2> flow_words{
     {{"sparse", GridAutoFlow::sparse}, {"dense", GridAutoFlow::dense}}};
+// The bare keywords `overflow` and `position` take.
+inline constexpr std::array<std::pair<std::string_view, Overflow>, 3> overflow_words{
+    {{"visible", Overflow::visible}, {"clip", Overflow::clip}, {"scroll", Overflow::scroll}}};
+inline constexpr std::array<std::pair<std::string_view, Position>, 3> position_words{
+    {{"flow", Position::flow}, {"absolute", Position::absolute}, {"sticky", Position::sticky}}};
 // The bare keywords `font_role` takes.
 inline constexpr std::array<std::pair<std::string_view, FontRole>, 6> font_role_words{{{"ui", FontRole::ui},
                                                                                        {"heading", FontRole::heading},
