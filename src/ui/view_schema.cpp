@@ -9,5 +9,6 @@ std::span<const ViewPropertyDescriptor> view_entry_properties() noexcept { retur
 std::span<const ViewPropertyDescriptor> view_component_properties() noexcept {
     return widget_table::component_properties;
 }
+std::span<const ViewPropertyDescriptor> view_section_properties() noexcept { return widget_table::section_properties; }
 
 } // namespace kumihimo::authoring

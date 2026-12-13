@@ -1211,6 +1211,7 @@ std::string smallest(std::string_view kind) {
                         "Component { key: y label: \"Y\" draft: bind(draft) value: bind(scale) }"},
         {"Slider", "id: w label: \"S\" value: bind(count)"},
         {"Tabs", "id: w label: \"T\" selected: bind(name) Tab { key: a label: \"A\" }"},
+        {"Accordion", "id: w Section { key: a label: \"A\" expanded: bind(on) }"},
         {"Dropdown", "id: w label: \"D\" selected: bind(name) open: bind(on) Option { key: a label: \"A\" }"},
         {"ComboBox", "id: w label: \"D\" selected: bind(name) open: bind(on) Option { key: a label: \"A\" }"},
         {"RadioGroup", "id: w label: \"R\" selected: bind(name) Option { key: a label: \"A\" }"},
@@ -1239,12 +1240,16 @@ void schema() {
         return std::any_of(everywhere.begin(), everywhere.end(),
                            [&](const ViewPropertyDescriptor& property) { return property.name == name; });
     };
-    check(view_widgets().size() == 19 && find_view_widget("LinePlot") == &view_widgets().back() &&
+    check(view_widgets().size() == 20 && find_view_widget("LinePlot") == &view_widgets().back() &&
               !find_view_widget("Grid") && !find_view_widget("slider"),
           "The schema must list each built-in kind once, found by its exact name");
     check(view_entry_properties().size() == 2 && view_entry_properties()[0].required &&
               view_entry_properties()[1].required,
           "An entry must need its key and label");
+    check(view_section_properties().size() == 3 &&
+              std::all_of(view_section_properties().begin(), view_section_properties().end(),
+                          [](const ViewPropertyDescriptor& property) { return property.required; }),
+          "A Section must need its key, label and expanded state");
     check(view_component_properties().size() == 4 &&
               std::all_of(view_component_properties().begin(), view_component_properties().end(),
                           [](const ViewPropertyDescriptor& property) { return property.required; }),
@@ -1492,6 +1497,72 @@ view Light {
     const std::string stray = R"(view V { Column { Component { key: x label: "X" } } })";
     check(reports(load(stray), "view_kind", stray, R"(Component { key: x label: "X" })"),
           "A Component outside a VectorInput must be located");
+}
+
+// An Accordion written in a view presents what the same bound C++ Accordion presents inside a scroll box, and a press
+// and the keyboard expand and collapse its sections alike, several open together.
+void accordion_parity() {
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {320, 120}, .text = &text}), view({.viewport = {320, 120}, .text = &text});
+    const auto shadows = cpp.state("shadows_open", false);
+    const auto timing = cpp.state("timing_open", true);
+    take(cpp.mount(
+        ScrollView({Accordion({{"shadows", "Shadows", bind(shadows), {Text("Cascades: 4"), Text("Bias: 0.5")}},
+                               {"timing", "Timing", bind(timing), {Text("Frame: 16.7 ms")}}},
+                              {.node = {.id = "sections"}})})
+            .id("scroll")
+            .height(120)));
+    const auto shadows_open = view.state("shadows_open", false);
+    const auto timing_open = view.state("timing_open", true);
+    take(view.mount(take(Runtime::load_view(R"view(
+view Workspace {
+    ScrollView {
+        id: scroll
+        height: 120
+        Accordion {
+            id: sections
+            Section {
+                key: shadows
+                label: "Shadows"
+                expanded: bind(shadows_open)
+                Text { text: "Cascades: 4" }
+                Text { text: "Bias: 0.5" }
+            }
+            Section { key: timing label: "Timing" expanded: bind(timing_open) Text { text: "Frame: 16.7 ms" } }
+        }
+    }
+}
+)view",
+                                            "workspace.kumihimo"))));
+    same(cpp, view, "A view's Accordion must present what the C++ Accordion presents");
+    const auto both = [&](auto step, const char* message) {
+        step(cpp);
+        step(view);
+        same(cpp, view, message);
+    };
+    both([](Runtime& app) { (void)take(app.activate("sections-header-shadows")); }, "A press must expand alike");
+    const auto shows = [&](std::string_view id) {
+        return resolve_target(view.inspection(), AuthorIdTarget{std::string(id)}).value.has_value();
+    };
+    check(shadows_open.read() && timing_open.read() && shows("sections-panel-shadows") &&
+              shows("sections-panel-timing"),
+          "Several sections must be open together");
+    std::int64_t time = 0;
+    both(
+        [&](Runtime& app) {
+            (void)take(app.update([](Change& change) { change.focus("sections-header-timing"); }));
+            (void)take(app.dispatch({std::chrono::microseconds(++time), Activate{}}, CommandSource::keyboard));
+        },
+        "Activate must collapse alike");
+    check(!timing_open.read() && view.focused() == "sections-header-timing" && !shows("sections-panel-timing"),
+          "Activate must collapse the focused section and keep focus on its header");
+
+    const std::string stray = R"(view V { Column { Section { key: a label: "A" expanded: bind(on) } } })";
+    check(reports(load(stray), "view_kind", stray, R"(Section { key: a label: "A" expanded: bind(on) })"),
+          "A Section outside an Accordion must be located");
+    const std::string unbound = R"(view V { Accordion { id: s Section { key: a label: "A" } } })";
+    check(reports(load(unbound), "view_property", unbound, R"(Section { key: a label: "A" })"),
+          "A Section must need its expanded state");
 }
 
 // The C++ LinePlot written in C++, with every option.
@@ -2060,6 +2131,7 @@ int main() {
         schema();
         line_plot_parity();
         radio_group_parity();
+        accordion_parity();
         number_input_parity();
         vector_input_parity();
         line_plot_diagnostics();

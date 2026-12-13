@@ -1236,6 +1236,16 @@ struct AccordionSection {
 // content. Headers are ordinary Tab stops projecting a button with `expanded`; Activate requests the
 // section's action. Requires a stable ID; CollectionProps::disabled disables every header.
 Element Accordion(std::vector<AccordionSection> sections, CollectionProps = {});
+// One section of a bound Accordion: its key, label and content, and the bool state that says whether it is expanded.
+struct BoundAccordionSection {
+    std::string key;
+    std::string label;
+    Binding<bool> expanded;
+    std::vector<Element> content;
+};
+// Bound to each section's expanded state: each header requests its state's generated command state.<name>, which
+// toggles it, so a press, Activate and a semantic request expand or collapse the section through one path.
+Element Accordion(std::vector<BoundAccordionSection> sections, CollectionProps = {});
 // Controlled inline dropdown: host commands own expansion and selected key.
 // With a node ID, generated controls use <id>-trigger / <id>-option-<key>.
 // Options are ordinary buttons in layout, reached through normal focus/scroll.

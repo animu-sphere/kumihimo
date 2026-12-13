@@ -2312,6 +2312,28 @@ Element Tabs(std::string label, Binding<std::string> selected, std::vector<TabPa
     });
 }
 
+Element Accordion(std::vector<BoundAccordionSection> sections, CollectionProps props) {
+    using L = detail::Lowerer;
+    return L::deferred(std::move(props), [sections](const ReactiveRuntime& runtime, CollectionProps p) {
+        std::vector<Diagnostic> errors;
+        std::vector<AccordionSection> shown;
+        std::vector<std::pair<std::string, BoundCommand>> bindings;
+        for (const auto& section : sections) {
+            const auto expanded = L::read(section.expanded, runtime, errors);
+            shown.push_back({.key = section.key,
+                             .label = section.label,
+                             .action = L::action(section.expanded),
+                             .expanded = expanded.value_or(false),
+                             .content = section.content});
+            if (expanded)
+                bindings.push_back({L::action(section.expanded), BoundCommand{.state = L::state(section.expanded)}});
+        }
+        const auto node = p.node;
+        if (!errors.empty()) return L::rejected(std::move(errors), node);
+        return L::bound_to(Accordion(std::move(shown), std::move(p)), std::move(bindings));
+    });
+}
+
 Element Accordion(std::vector<AccordionSection> sections, CollectionProps props) {
     const auto again = detail::again(props, [=](CollectionProps p) { return Accordion(sections, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();

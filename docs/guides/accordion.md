@@ -41,6 +41,18 @@ In UI JSON v1, `expanded` may now also appear on a disclosure button: a Box with
 - `Activate` (Enter/Space) requests the focused header's action. Arrow keys keep ordinary geometric movement; there is no roving or Home/End behavior among headers.
 - Execute returned requests with `CommandSnapshot::resolve_action` and `CommandExecutor`, then recompose. The header keeps its ID, so focus stays on it across the replacement.
 
+## Bind the sections
+
+On the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade), each section can bind its expanded flag to a bool state:
+
+```cpp
+auto sections = ui::Accordion({{"shadows", "Shadows", ui::bind(shadows_open), {ui::Text("Cascades: 4")}},
+                               {"timing", "Timing", ui::bind(timing_open), {ui::Text("Frame: 16.7 ms")}}},
+                              {.node = {.id = "sections"}});
+```
+
+Each header requests its state's generated command `state.<name>`, which toggles the state, so a press, Activate and a semantic request take one path and focus stays on the header. Any number of sections can be open. A [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views) writes the same control as an `Accordion` of `Section { key label expanded: bind(...) }` entries whose children are the content.
+
 ## Build and check
 
 ```powershell
