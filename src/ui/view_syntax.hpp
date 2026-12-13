@@ -89,10 +89,12 @@ struct WrittenTrack {
     float value = 0;
     SourceSpan span;
 };
+struct Property;
 // A property's value as written.
 struct Written {
     // `tracks` is a list of `auto`, numbers and `<n>fr` that holds an `auto` or an `fr`; `numbers` holds only numbers.
-    enum class Form { string, numbers, color, name, bind, expression, tracks } form = Form::string;
+    // `shader` is an instance of an imported shader, `<Alias> { <parameter>: <value> ... }`, whose alias is `text`.
+    enum class Form { string, numbers, color, name, bind, expression, tracks, shader } form = Form::string;
     std::vector<WrittenTrack> tracks;
     std::string text;                 // The first string, the name or the bound state's name.
     std::vector<std::string> strings; // Every string of a string value, such as `classes: "a" "b"`.
@@ -100,6 +102,8 @@ struct Written {
     bool percent = false; // One number written with `%`, such as `width: 50%`.
     Color color;
     std::shared_ptr<const Expr> expression;
+    std::shared_ptr<const std::vector<Property>> members; // A shader instance's parameter values.
+    std::size_t open = 0;                                 // A shader instance's `{`.
     SourceSpan span;
 };
 struct Property {
@@ -165,10 +169,12 @@ struct Style {
     Node body;              // Its properties and state blocks; its span runs from the name to `}`.
     std::size_t module = 0; // The file that declares it, among those a view loads.
 };
-// `import "<file>"`
+// `import "<file>"`, or `import shader "<file>" as <Alias>`
 struct Import {
     std::string path;
-    SourceSpan span; // From `import` to the path.
+    SourceSpan span; // From `import` to the path, or to the alias.
+    bool shader = false;
+    std::string alias;
 };
 // An import, a view, a component definition or a style, as it stands in the source.
 struct Declaration {
@@ -228,10 +234,25 @@ public:
             if (!first) first = keyword.span;
             if (keyword.text == "import") {
                 if (defined) fail(keyword.span, "Write imports before components and the view.");
-                const auto path = take(Token::string, "Name the imported file in quotes: `import \"<file>\"`.");
-                parsed.imports.push_back({path.text, {keyword.span.begin, path.span.end}});
-                parsed.declarations.push_back(
-                    {Declaration::Kind::import, path.text, {keyword.span.begin, path.span.end}, 0});
+                const bool shader = current_.token == Token::name && current_.text == "shader";
+                if (shader) advance();
+                const auto path =
+                    take(Token::string, shader ? "Name the shader in quotes: `import shader \"<file>\" as "
+                                                 "<Alias>`."
+                                               : "Name the imported file in quotes: `import \"<file>\"`.");
+                Import import{path.text, {keyword.span.begin, path.span.end}, shader, {}};
+                if (shader) {
+                    const auto as = take(Token::name, "Name the shader after its file: `as <Alias>`.");
+                    if (as.text != "as") fail(as.span, "Name the shader after its file: `as <Alias>`.");
+                    const auto alias = take(Token::name, "Name the shader after `as`.");
+                    for (const auto& earlier : parsed.imports)
+                        if (earlier.shader && earlier.alias == alias.text)
+                            fail(alias.span, "Import one shader as '" + alias.text + "'.", "view_import");
+                    import.alias = alias.text;
+                    import.span.end = alias.span.end;
+                }
+                parsed.declarations.push_back({Declaration::Kind::import, path.text, import.span, 0});
+                parsed.imports.push_back(std::move(import));
                 continue;
             }
             defined = true;
@@ -653,6 +674,7 @@ private:
                 return tracks(std::move(written));
         }
         auto name = take(Token::name, "");
+        if (current_.token == Token::open) return shader(std::move(written), std::move(name));
         if (current_.token != Token::left) {
             if (operation()) return expressed(Expr{Expr::Op::name, name.text, 0, {}, name.span});
             written.form = Written::Form::name;
@@ -680,6 +702,23 @@ private:
         }
         written.span.end = current_.span.end;
         take(Token::right, "Close the call with `)`.");
+        return written;
+    }
+
+    // An instance of an imported shader whose alias has been read: `{`, a value for each named parameter, `}`.
+    Written shader(Written written, Lexeme alias) {
+        written.form = Written::Form::shader;
+        written.text = std::move(alias.text);
+        written.open = take(Token::open, "").span.begin;
+        std::vector<Property> members;
+        while (current_.token != Token::close) {
+            const auto member = take(Token::name, "Give a shader parameter its value, such as `speed: 0.4`.");
+            if (current_.token == Token::open) fail(current_.span, "Give a shader parameter a value, not a block.");
+            members.push_back(property(member, false));
+        }
+        written.members = std::make_shared<const std::vector<Property>>(std::move(members));
+        written.span.end = current_.span.end;
+        advance();
         return written;
     }
 

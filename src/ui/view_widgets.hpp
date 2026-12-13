@@ -43,7 +43,7 @@ inline constexpr P element_properties[] = {
     {.name = "font", .type = identifier, .accepts = "a name or a string the host registered as a font"},
     {.name = "font_size", .type = number, .accepts = "points"},
     {.name = "font_role", .type = keyword, .accepts = "ui, heading, caption, mono, numeric or icon"},
-    {.name = "background", .type = color, .accepts = "a color"},
+    {.name = "background", .type = fill, .accepts = "a color or a shader instance"},
     {.name = "color", .type = color, .accepts = "a color"},
     {.name = "border_color", .type = color, .accepts = "a color"},
     {.name = "corner_radius", .type = number, .accepts = "points, at least 0"},

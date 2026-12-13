@@ -1311,9 +1311,9 @@ void schema() {
     }
     for (const auto& property : everywhere) {
         if (property.name == "key") continue; // Only an element a `for` repeats takes it.
-        std::string sample = property.type == ViewValueType::identifier ? "x"
-                             : property.type == ViewValueType::strings  ? "\"a\""
-                             : property.type == ViewValueType::color    ? "#102030"
+        std::string sample = property.type == ViewValueType::identifier                                      ? "x"
+                             : property.type == ViewValueType::strings                                       ? "\"a\""
+                             : property.type == ViewValueType::color || property.type == ViewValueType::fill ? "#102030"
                              : property.type == ViewValueType::keyword
                                  ? std::string(property.accepts.substr(0, property.accepts.find(',')))
                              : property.name.ends_with("span") ? "2"
@@ -1774,6 +1774,161 @@ style Hud {
     check(value_color(hud.app) == Color{0x44 / 255.0f, 0xcc / 255.0f, 1, 1} &&
               value_color(settings.app) != value_color(hud.app),
           "A HUD Slider's value part must take its rule");
+}
+
+// A Slang fill written in a view requests what the same C++ Shader requests and follows the host values its
+// parameters read. Each composition checks it against the declaration the host resolves now, so a reloaded shader
+// the view's values do not satisfy is rejected at the value while the accepted paint stays.
+void shaders() {
+    PlaceholderTextShaper text;
+    const ShaderParameters aurora{
+        ShaderProfile::fill_v1,
+        {{"intensity", ProceduralValueKind::number},
+         {"tint", ProceduralValueKind::color},
+         {"center", ProceduralValueKind::point},
+         {"speed", ProceduralValueKind::number, ShaderParameterEditorMetadata{.default_value = ProceduralValue{.4f}}}}};
+    ViewShader current{"test.aurora", aurora};
+    const ViewShaders shaders = [&](std::string_view file) -> std::optional<ViewShader> {
+        if (file == "shaders/aurora.slang") return current;
+        return std::nullopt;
+    };
+    ShaderCatalog catalog;
+    catalog.fills.emplace("test.aurora", aurora);
+    const std::string hud = R"view(import shader "../shaders/aurora.slang" as Aurora
+
+view Hud {
+    Column {
+        id: root
+        Column {
+            id: card
+            width: 40
+            height: 40
+            background: Aurora {
+                intensity: level
+                tint: tint
+                center: 0.25 0.75
+            }
+        }
+    }
+}
+)view";
+    const HsvColor teal{180, .5, .8};
+    Runtime cpp({.viewport = {160, 80}, .text = &text, .shaders = &catalog}),
+        view({.viewport = {160, 80}, .text = &text, .shaders = &catalog});
+    const auto level = view.state("level", .3f);
+    const auto tint = view.state("tint", teal);
+    take(cpp.mount(Column({Column({}).id("card").width(40.f).height(40.f).fill(Shader("test.aurora")
+                                                                                   .param("intensity", .3f)
+                                                                                   .param("tint", to_color(teal))
+                                                                                   .param("center", Point{.25f, .75f})
+                                                                                   .param("speed", .4f))})
+                       .id("root")));
+    view.view_shaders(shaders);
+    const auto loaded = take(Runtime::load_view(hud, "hud/hud.kumihimo"));
+    check(loaded.shader_files() == std::vector<std::string>{"shaders/aurora.slang"},
+          "A view must name the shader files it imports, by identity");
+    take(view.mount(loaded));
+    same(cpp, view, "A view's shader fill must request what the same C++ Shader requests");
+    const auto requested = [](const Runtime& app) {
+        for (const auto& command : app.frame().commands)
+            if (const auto* rect = std::get_if<DrawRect>(&command); rect && rect->procedural)
+                return *rect->procedural->named_parameters;
+        throw std::runtime_error("The shader fill is missing from paint");
+    };
+    const HsvColor amber{30, 1, 1};
+    take(view.update([&](Change& change) {
+        change.set(level, .9f);
+        change.set(tint, amber);
+    }));
+    check(requested(view).at("intensity") == ProceduralValue{.9f} &&
+              requested(view).at("tint") == ProceduralValue{to_color(amber)},
+          "A shader parameter must follow the host value it reads");
+    // A reload that renames a parameter rejects the view at the value it gives and at the instance missing the new
+    // one, and keeps the accepted paint.
+    const auto at = [&](const auto& result, std::string_view code, std::string_view covered) {
+        return std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [&](const Diagnostic& error) {
+            if (error.code != code || !error.source || error.source->location.file != "hud/hud.kumihimo") return false;
+            const auto& span = error.source->location.span;
+            return std::string_view(hud).substr(span.begin, span.end - span.begin) == covered;
+        });
+    };
+    const auto frame = view.frame();
+    auto reloaded = catalog;
+    current.parameters.parameters[0].name = "strength";
+    reloaded.fills["test.aurora"] = current.parameters;
+    const auto rejected = view.update([&](Change& change) { change.shaders(reloaded); });
+    check(!rejected && at(rejected, "view_property", "intensity: level") && at(rejected, "view_value", "Aurora") &&
+              view.frame() == frame,
+          "A reloaded shader the view's values do not satisfy must be rejected at them, keeping the accepted paint");
+    current.parameters = aurora;
+    current.parameters.parameters[1].editor = ShaderParameterEditorMetadata{.label = "Tint"};
+    reloaded.fills["test.aurora"] = current.parameters;
+    check(take(view.update([&](Change& change) { change.shaders(reloaded); })).replaced,
+          "A compatible reloaded shader must be accepted");
+
+    current.parameters = aurora;
+    const auto scope = ViewScope().shaders(shaders).state("level", level).state("tint", tint);
+    const std::string header = "import shader \"shaders/aurora.slang\" as Aurora\n";
+    const auto expect = [&](std::string_view fill, std::string_view code, std::string_view covered, const char* message,
+                            const ViewScope* given = nullptr) {
+        const auto source = header + "view V { Column { background: " + std::string(fill) + " } }";
+        check(reports(load(source, given ? *given : scope), code, source, covered), message);
+    };
+    const std::string tinted = "tint: #FFFFFF  center: 0 0";
+    expect("Nope { }", "view_name", "Nope", "A shader instance must name an imported shader");
+    expect("Aurora { intensity: 1  " + tinted + "  glow: 1 }", "view_property", "glow: 1",
+           "A parameter the shader does not declare must be rejected");
+    expect("Aurora { intensity: \"high\"  " + tinted + " }", "view_value", "\"high\"",
+           "A number parameter must take a number");
+    expect("Aurora { intensity: 1  tint: 0.5  center: 0 0 }", "view_value", "0.5",
+           "A color parameter must take a color");
+    expect("Aurora { intensity: 1  tint: #FFFFFF  center: 7 }", "view_value", "7",
+           "A point parameter must take two numbers");
+    expect("Aurora { intensity: 1  tint: level  center: 0 0 }", "view_name", "level",
+           "A color parameter must not read a number state");
+    expect("Aurora { intensity: 1  center: 0 0 }", "view_value", "Aurora",
+           "A parameter without a default must be given");
+    expect("Aurora { intensity: 1  intensity: 2  " + tinted + " }", "view_property", "intensity: 2",
+           "A parameter must be given once");
+    const auto unresolved = ViewScope();
+    expect("Aurora { intensity: 1  " + tinted + " }", "view_import", header.substr(0, header.size() - 1),
+           "A view without the host's shaders must be rejected at its import", &unresolved);
+    {
+        const auto source = std::string("import shader \"shaders/other.slang\" as Aurora\n") +
+                            "view V { Column { background: Aurora { } } }";
+        check(reports(load(source, scope), "view_import", source, "import shader \"shaders/other.slang\" as Aurora"),
+              "A shader the host does not have must be rejected at its import");
+    }
+    current = {"test.blob", {ShaderProfile::sdf_v1, {{"radius", ProceduralValueKind::number}}}};
+    expect("Aurora { radius: 1 }", "view_value", "Aurora", "A shape shader must not fill a background");
+    current = {"test.mosaic", {ShaderProfile::fill_texture_v1, {{"tiles", ProceduralValueKind::texture}}}};
+    expect("Aurora { tiles: 1 }", "view_value", "tiles: 1", "A view must not give a texture parameter");
+    current = {"test.aurora", aurora};
+    {
+        const auto source = header + "style S { background: Aurora { intensity: 1 } }\nview V { Column { } }";
+        check(reports(take(LoadedView::parse(source, "test.kumihimo")).sheet(scope), "view_value", source,
+                      "Aurora { intensity: 1 }"),
+              "A style must not give a shader fill yet");
+    }
+    {
+        const std::string glsl = "import shader \"aurora.glsl\" as Aurora\nview V { Column { } }";
+        check(reports(load(glsl), "view_import", glsl, "import shader \"aurora.glsl\" as Aurora"),
+              "A shader import must name a .slang file");
+        const std::string twice =
+            "import shader \"a.slang\" as A\nimport shader \"b.slang\" as A\nview V { Column { } }";
+        check(reports(load(twice), "view_import", twice, "A"), "One file must import one shader of an alias");
+        const std::string unnamed = "import shader \"a.slang\" A\nview V { Column { } }";
+        check(reports(load(unnamed), "view_syntax", unnamed, "A"), "A shader import must name its alias with `as`");
+    }
+    // Checked without a host, a view's shader instance checks only its alias.
+    const auto checked = [](std::string_view fill) {
+        return check_view(take(LoadedView::parse("import shader \"a.slang\" as A\nview V {\n    input title: string\n"
+                                                 "    Column { background: " +
+                                                     std::string(fill) + "  Text { text: title } }\n}\n",
+                                                 "check.kumihimo")));
+    };
+    check(checked("A { anything: 1 }").empty() && has(checked("B { }"), "view_name", ""),
+          "A host-free check must check a shader instance's alias only");
 }
 
 // A horizontal RadioGroup written in a view presents what the same C++ RadioGroup presents, and a press, an arrow
@@ -2960,6 +3115,29 @@ view V {
               "style P {\n    part value {\n        color: #000000\n        hover { color: #FFFFFF }\n    }\n}\n\n"
               "view V {\n    Text { text: \"a\" }\n}\n",
           "format_view must write part blocks canonically");
+    // A shader instance's block is written as an element's body is: on one line if written on one.
+    const std::string shaded =
+        "import  shader \"a.slang\"  as A\nview V { Column {\nbackground:A{speed:0.4;tint:#000000}\n"
+        "Column { background: A {\nspeed: 1 // fast\ncenter:0 0\n} } } }";
+    const std::string shaded_canonical = R"(import shader "a.slang" as A
+
+view V {
+    Column {
+        background: A { speed: 0.4  tint: #000000 }
+        Column {
+            background: A {
+                speed: 1 // fast
+                center: 0 0
+            }
+        }
+    }
+}
+)";
+    const auto shaded_formatted = take(format_view(shaded, "shaders.kumihimo"));
+    if (shaded_formatted != shaded_canonical) std::cerr << shaded_formatted;
+    check(shaded_formatted == shaded_canonical &&
+              take(format_view(shaded_canonical, "shaders.kumihimo")) == shaded_canonical,
+          "format_view must write shader imports and instances canonically");
     // Styles keep their properties and state blocks, a block written on one line on one line.
     const std::string styled =
         "style  S{padding:8 16;hover{background:#FFFFFF}\n active {\ncolor:#000000 // pressed\n}}"
@@ -3004,6 +3182,7 @@ int main() {
         box_style_parity();
         parts();
         hud_slider();
+        shaders();
         diagnostics();
         runtime_names();
         reload();
@@ -3031,7 +3210,7 @@ int main() {
         formatting();
         std::cout
             << ".kumihimo view parity, Settings widget, style, name binding, reload, composition, record, "
-               "slot, schema, LinePlot, interface, host-free check, diagnostic, location, import and formatting checks passed\n";
+               "slot, schema, LinePlot, shader, interface, host-free check, diagnostic, location, import and formatting checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

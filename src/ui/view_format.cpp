@@ -75,6 +75,7 @@ private:
     struct Member {
         SourceSpan span;
         const Node* node = nullptr;
+        const Property* property = nullptr; // A property, whose value may be a shader instance with members.
     };
 
     bool newline_in(std::size_t begin, std::size_t end) const {
@@ -161,11 +162,20 @@ private:
     // An element's properties and children in source order.
     static std::vector<Member> members(const Node& node) {
         std::vector<Member> made;
-        for (const auto& property : node.properties) made.push_back({property.span, nullptr});
+        for (const auto& property : node.properties) made.push_back({property.span, nullptr, &property});
         for (const auto& child : node.children) made.push_back({child.span, &child});
         std::sort(made.begin(), made.end(),
                   [](const Member& a, const Member& b) { return a.span.begin < b.span.begin; });
         return made;
+    }
+    static std::vector<Member> members(const std::vector<Property>& properties) {
+        std::vector<Member> made;
+        for (const auto& property : properties) made.push_back({property.span, nullptr, &property});
+        return made;
+    }
+    static const Written* shader(const Member& member) {
+        return member.property && member.property->value.form == Written::Form::shader ? &member.property->value
+                                                                                       : nullptr;
     }
     static std::vector<Member> members(const std::vector<Node>& nodes) {
         std::vector<Member> made;
@@ -185,7 +195,11 @@ private:
         std::string text = "{ ";
         for (std::size_t i = 0; i < members.size(); ++i) {
             if (i > 0) text += "  ";
-            text += members[i].node ? inline_node(*members[i].node) : tokens(members[i].span);
+            if (const auto* value = shader(members[i]))
+                text +=
+                    tokens({members[i].span.begin, value->open}) + ' ' + inline_body(Printer::members(*value->members));
+            else
+                text += members[i].node ? inline_node(*members[i].node) : tokens(members[i].span);
         }
         return text + " }";
     }
@@ -209,6 +223,15 @@ private:
             const auto limit = i + 1 < members.size() ? members[i + 1].span.begin : close;
             if (member.node) {
                 statement(*member.node, depth, limit);
+                continue;
+            }
+            if (const auto* value = shader(member)) {
+                // `<property>: <Alias>` and the instance's block, as an arm's block is written.
+                flush(value->open, depth);
+                begin_line(depth, member.span.begin);
+                out_ += tokens({member.span.begin, value->open}) + ' ';
+                block(Printer::members(*value->members), {value->open, value->span.end}, depth);
+                end_line(member.span.end, limit);
                 continue;
             }
             flush(member.span.end, depth);
