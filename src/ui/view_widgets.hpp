@@ -19,6 +19,7 @@ inline constexpr P element_properties[] = {
      .type = string,
      .accepts = "a string or a number distinct among the elements one `for` repeats; only those elements take it"},
     {.name = "classes", .type = strings, .accepts = "one or more strings"},
+    {.name = "style", .type = identifier, .accepts = "a style the element's file declares or imports"},
     {.name = "padding",
      .type = numbers,
      .accepts = "one number, vertical and horizontal, or top, right, bottom and left"},

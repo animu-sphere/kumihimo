@@ -84,6 +84,8 @@ target_compile_features(kumihimo_core PUBLIC cxx_std_20)
 set_target_properties(kumihimo_core PROPERTIES CXX_EXTENSIONS OFF EXPORT_NAME core)
 if(MSVC)
     target_compile_options(kumihimo_core PUBLIC /utf-8 PRIVATE /W4 /permissive-)
+    # The runtime facade exceeds the default COFF section count in MSVC Debug builds.
+    set_source_files_properties(src/ui/runtime.cpp PROPERTIES COMPILE_OPTIONS /bigobj)
 else()
     target_compile_options(kumihimo_core PRIVATE -Wall -Wextra -Wpedantic)
 endif()

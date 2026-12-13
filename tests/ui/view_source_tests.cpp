@@ -1318,11 +1318,196 @@ void schema() {
                                  ? std::string(property.accepts.substr(0, property.accepts.find(',')))
                              : property.name.ends_with("span") ? "2"
                                                                : "4";
-        const auto source = "view V { Column { " + std::string(property.name) + ": " + sample + " } }";
+        // `style` names a style the file declares.
+        const auto source = std::string(property.name == "style" ? "style x { } " : "") + "view V { Column { " +
+                            std::string(property.name) + ": " + sample + " } }";
         // `font` names a font the host registered; the sample registers the name it writes.
         check(load_view(source, "test.kumihimo", ViewScope().font("x", FontId{1})).diagnostics.empty(),
               "Every element must take `" + std::string(property.name) + "`");
     }
+}
+
+// `style` declarations lower to rules for the class of their names, resolved after the host's sheet: a view whose
+// Button takes a style presents what a C++ Button with the same rules in the host's sheet presents, hovered and
+// pressed, and a reload applies an edited style.
+void styles() {
+    PlaceholderTextShaper text;
+    const Color red{1, 0, 0, 1}, blue{0, 0, 1, 1}, primary{0x44 / 255.0f, 0x66 / 255.0f, 1, 1},
+        lighter{0x55 / 255.0f, 0x77 / 255.0f, 1, 1}, darker{0x33 / 255.0f, 0x55 / 255.0f, 0xdd / 255.0f, 1};
+    // The host's rules: a base rule the view's style replaces, and a focus rule that outranks the view's base rule.
+    const std::vector<StyleRule> host_rules{
+        {StyleSelector::of_class("Primary"), {.background = red, .corner_radius = 3.0f}, {}},
+        {StyleSelector::of_class("Primary", {.focus = true}), {.background = blue}, {}},
+    };
+    // The same host rules followed by what the view's style declares.
+    auto rules = host_rules;
+    rules.push_back({StyleSelector::of_class("Primary"),
+                     {.padding = Edges{8, 16, 8, 16}, .background = primary, .text = {.font = FontId{4}}},
+                     {}});
+    rules.push_back({StyleSelector::of_class("Primary", {.hover = true}), {.background = lighter}, {}});
+    rules.push_back({StyleSelector::of_class("Primary", {.active = true}), {.background = darker}, {}});
+    const StyleSheet host{host_rules}, combined{rules};
+    Runtime cpp({.viewport = {320, 120}, .text = &text, .sheet = &combined}),
+        view({.viewport = {320, 120}, .text = &text, .sheet = &host});
+    int applied = 0;
+    const auto apply = [&](Runtime& app) {
+        return take(app.command(Command("app.apply", "Apply").run([&](Change&) { ++applied; })));
+    };
+    const auto cpp_apply = apply(cpp);
+    (void)apply(view);
+    view.font("mono", FontId{4});
+    take(cpp.mount(Column({Button("Apply", cpp_apply).id("apply").classes({"wide", "Primary"}),
+                           Button("Other", cpp_apply).id("other")})
+                       .id("root")
+                       .gap(4)));
+    const std::string source = R"view(
+style Primary {
+    padding: 8 16
+    background: #4466FF
+    font: mono
+    hover { background: #5577FF }
+    active { background: #3355DD }
+}
+view Styled {
+    Column {
+        id: root
+        gap: 4
+        Button { id: apply  style: Primary  classes: "wide"  label: "Apply"  on activate: app.apply }
+        Button { id: other  label: "Other"  on activate: app.apply }
+    }
+}
+)view";
+    const auto loaded = take(Runtime::load_view(source, "styled.kumihimo"));
+    const auto sheet = take(loaded.sheet(ViewScope().font("mono", FontId{4})));
+    check(sheet.rules.size() == 3 && sheet.rules[0] == rules[2] && sheet.rules[1] == rules[3] &&
+              sheet.rules[2] == rules[4],
+          "A style must lower to a rule for its class and one for each state block, in source order");
+    take(view.mount(loaded));
+    same(cpp, view, "A view's style must present what the same rules in the host's sheet present");
+    const auto element = [](const Runtime& app, std::string_view id) -> const InspectionElement& {
+        const auto& inspection = app.inspection();
+        return inspection.elements[take(resolve_target(inspection, AuthorIdTarget{std::string(id)})).index];
+    };
+    check(element(view, "apply").style.background == primary && element(view, "apply").style.corner_radius == 3 &&
+              element(view, "other").style.background != primary,
+          "A view's style must replace the host's values it declares and keep the others");
+    std::int64_t time = 0;
+    const auto center = [&](const Runtime& app, std::string_view id) {
+        const auto box = element(app, id).geometry->border_box;
+        return Point{box.origin.x + box.size.width / 2, box.origin.y + box.size.height / 2};
+    };
+    const auto send = [&](Runtime& app, decltype(InputEvent::data) data) {
+        (void)take(app.dispatch({std::chrono::microseconds(++time), std::move(data)}, CommandSource::pointer));
+    };
+    for (auto* app : {&cpp, &view}) send(*app, PointerMove{{1}, center(*app, "apply")});
+    same(cpp, view, "A hovered view style must present what the hovered host rules present");
+    check(element(view, "apply").style.background == lighter, "A style's hover block must apply on hover");
+    for (auto* app : {&cpp, &view}) send(*app, PointerDown{{1}, center(*app, "apply")});
+    same(cpp, view, "A pressed view style must present what the pressed host rules present");
+    check(element(view, "apply").style.background == darker, "A style's active block must apply while pressed");
+    for (auto* app : {&cpp, &view}) send(*app, PointerUp{{1}, center(*app, "apply")});
+    check(applied == 2, "A styled Button must request its command");
+    // The host's focus rule, a state rule, outranks the view's base rule.
+    for (auto* app : {&cpp, &view}) {
+        send(*app, PointerMove{{1}, {300, 110}});
+        (void)take(app->update([](Change& change) { change.focus("apply"); }));
+    }
+    same(cpp, view, "A focused view style must present what the focused host rules present");
+    check(element(view, "apply").style.background == blue, "A host state rule must outrank a view's base rule");
+
+    // A sheet the host gives later keeps the view's styles after it.
+    (void)take(view.update([&](Change& change) {
+        change.focus("other");
+        change.sheet(StyleSheet{{{StyleSelector::of_class("Primary"), {.border_color = red}, {}}}});
+    }));
+    check(element(view, "apply").style.background == primary && element(view, "apply").style.border_color == red &&
+              element(view, "apply").style.corner_radius == 0,
+          "A replaced host sheet must keep the view's styles after it");
+
+    // A reload applies an edited style; a rejected one keeps the accepted styles.
+    auto edited = source;
+    edited.replace(edited.find("background: #4466FF"), 19, "background: #FF0000");
+    check(static_cast<bool>(view.reload(take(Runtime::load_view(edited, "styled.kumihimo")))) &&
+              element(view, "apply").style.background == red,
+          "A reload must apply an edited style");
+    auto broken = source;
+    broken.replace(broken.find("font: mono"), 10, "font: serif");
+    const auto rejected = view.reload(take(Runtime::load_view(broken, "styled.kumihimo")));
+    check(!rejected &&
+              std::any_of(rejected.diagnostics.begin(), rejected.diagnostics.end(),
+                          [](const Diagnostic& error) {
+                              return error.code == "view_name" && error.message.find("serif") != std::string::npos;
+                          }) &&
+              element(view, "apply").style.background == red,
+          "A reload whose style names an unregistered font must be rejected and keep the accepted styles");
+    auto unstyled = edited;
+    unstyled.replace(unstyled.find("style: Primary  "), 16, "");
+    check(static_cast<bool>(view.reload(take(Runtime::load_view(unstyled, "styled.kumihimo")))) &&
+              element(view, "apply").style.background != red,
+          "A reload whose element no longer names the style must stop applying it");
+
+    // Diagnostics: what a style cannot declare, an undeclared state, a repeated block or property, an undeclared
+    // style and a repeated style.
+    const auto expect = [&](const std::string& written, std::string_view code, std::string_view covered,
+                            const char* message) {
+        check(reports(load(written, ViewScope().font("mono", FontId{4})), code, written, covered), message);
+    };
+    const std::string plain = " view V { Column { Text { text: \"A\"  style: S } } }";
+    expect("style S { label: \"x\" }" + plain, "view_property", "label: \"x\"",
+           "A style must reject a property that does not style");
+    expect("style S { id: s }" + plain, "view_property", "id: s", "A style must reject `id`");
+    expect("style S { pressed { color: #000000 } }" + plain, "view_property", "pressed { color: #000000 }",
+           "A style must reject a block that is not a state");
+    expect("style S { hover { } hover { } }" + plain, "view_property", "hover { }",
+           "A style must reject a repeated state block");
+    expect("style S { gap: 1 gap: 2 }" + plain, "view_property", "gap: 2", "A style must reject a repeated property");
+    expect("style S { gap: \"wide\" }" + plain, "view_value", "\"wide\"", "A style must check its values");
+    expect("style S { font: serif }" + plain, "view_name", "serif", "A style must reject an unregistered font");
+    expect("style T { }" + plain, "view_name", "S", "An element must name a declared style");
+    expect("style S { } style S { }" + plain, "view_syntax", "S", "A style must be declared once");
+    expect("style S { hover { focus { } } }" + plain, "view_syntax", "{", "A state block must not nest blocks");
+    const std::string misdeclared = "style S { label: \"x\" }" + plain;
+    check(reports(take(LoadedView::parse(misdeclared, "test.kumihimo")).sheet(), "view_property", misdeclared,
+                  "label: \"x\""),
+          "LoadedView::sheet must report what a style cannot declare");
+    // check_view reports a style's problems, and leaves a font it cannot know unchecked.
+    const auto checked = take(LoadedView::parse(
+        "style S { font: serif  label: \"x\" }\nview V { input caption: string\n Text { text: caption  style: S } }",
+        "test.kumihimo"));
+    const auto problems = check_view(checked);
+    check(problems.size() == 1 && problems[0].code == "view_property", "check_view must report a style's problems");
+
+    // A file uses its own styles and those of the files it imports; two files must not declare one style.
+    std::map<std::string, std::string, std::less<>> files{
+        {"theme.kumihimo", "style Muted { color: #808080 }\n"},
+        {"label.kumihimo", "component Label {\n    Text { text: \"A\"  style: Muted }\n}\n"},
+        {"themed.kumihimo",
+         "import \"theme.kumihimo\"\ncomponent Label {\n    Text { text: \"A\"  style: Muted }\n}\n"},
+        {"again.kumihimo", "style Muted { color: #000000 }\n"},
+    };
+    const ViewSources sources = [&](std::string_view file) -> std::optional<std::string> {
+        const auto found = files.find(file);
+        return found == files.end() ? std::nullopt : std::optional(found->second);
+    };
+    const auto compose = [&](const std::string& written) {
+        auto parsed = LoadedView::parse(written, "test.kumihimo", sources);
+        if (!parsed) return Result<Element>{std::nullopt, std::move(parsed.diagnostics)};
+        return parsed.value->compose();
+    };
+    const std::string imported = "import \"themed.kumihimo\"\nview V { Column { Label { } } }";
+    check(static_cast<bool>(compose(imported)), "A component must use the styles of the files its file imports");
+    const auto unimported = compose("import \"theme.kumihimo\"\nimport \"label.kumihimo\"\nview V { Label { } }");
+    check(std::any_of(unimported.diagnostics.begin(), unimported.diagnostics.end(),
+                      [](const Diagnostic& error) {
+                          return error.code == "view_name" && error.source &&
+                                 error.source->location.file == "label.kumihimo";
+                      }),
+          "A file must not use a style of a file it does not import");
+    const std::string twice = "import \"theme.kumihimo\"\nimport \"again.kumihimo\"\nview V { Text { text: \"A\" } }";
+    const auto repeated = LoadedView::parse(twice, "test.kumihimo", sources);
+    check(!repeated && repeated.diagnostics.front().code == "view_import" &&
+              repeated.diagnostics.front().source->location.file == "again.kumihimo",
+          "Two files of a view must not declare one style");
 }
 
 // A horizontal RadioGroup written in a view presents what the same C++ RadioGroup presents, and a press, an arrow
@@ -2504,6 +2689,29 @@ view V {
     check(take(format_view(slotted, "slots.kumihimo")) == slotted_canonical &&
               take(format_view(slotted_canonical, "slots.kumihimo")) == slotted_canonical,
           "format_view must write command props and slot fills canonically");
+    // Styles keep their properties and state blocks, a block written on one line on one line.
+    const std::string styled =
+        "style  S{padding:8 16;hover{background:#FFFFFF}\n active {\ncolor:#000000 // pressed\n}}"
+        "\nstyle E{}\nview V { Text { text: \"a\"  style: S } }";
+    const std::string styled_canonical = R"(style S {
+    padding: 8 16
+    hover { background: #FFFFFF }
+    active {
+        color: #000000 // pressed
+    }
+}
+
+style E { }
+
+view V {
+    Text { text: "a"  style: S }
+}
+)";
+    const auto styled_formatted = take(format_view(styled, "styles.kumihimo"));
+    if (styled_formatted != styled_canonical) std::cerr << styled_formatted;
+    check(styled_formatted == styled_canonical &&
+              take(format_view(styled_canonical, "styles.kumihimo")) == styled_canonical,
+          "format_view must write styles canonically");
     check(has(format_view("view V { Column {", "v.kumihimo").diagnostics, "view_syntax", ""),
           "format_view must report a syntax error");
     check(has(format_view(std::string((1u << 20) + 1, ' '), "v.kumihimo").diagnostics, "view_size", ""),
@@ -2521,6 +2729,7 @@ int main() {
         aspect_ratio_parity();
         fonts();
         font_roles();
+        styles();
         diagnostics();
         runtime_names();
         reload();
@@ -2547,7 +2756,7 @@ int main() {
         imports();
         formatting();
         std::cout
-            << ".kumihimo view parity, Settings widget, name binding, reload, composition, record, "
+            << ".kumihimo view parity, Settings widget, style, name binding, reload, composition, record, "
                "slot, schema, LinePlot, interface, host-free check, diagnostic, location, import and formatting checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

@@ -37,6 +37,10 @@ struct detail::ViewTree {
     std::deque<Component> components;
     // For each file, by name: its own components and those of the files it imports.
     std::vector<std::map<std::string, const Component*, std::less<>>> visible;
+    // Each file's styles in source order, those of an imported file before those of the file importing it.
+    std::deque<Style> styles;
+    // For each file, by name: its own styles and those of the files it imports.
+    std::vector<std::map<std::string, const Style*, std::less<>>> visible_styles;
 };
 
 // Composes parsed elements with the C++ form functions, reporting every problem it finds. A name resolves to a
@@ -614,6 +618,68 @@ struct detail::ViewLoader {
             return false;
         }
         return true;
+    }
+
+    // The class `style: <name>` gives an element: the name of a style its file declares or imports.
+    std::optional<std::string> style_class(const Property& property) {
+        const auto& written = property.value;
+        const bool literal =
+            written.form == Written::Form::string || (written.form == Written::Form::name && !local(written.text));
+        auto name = identifier(property);
+        if (!name || (checking && !literal)) return name;
+        if (tree.visible_styles[modules.back()].contains(*name)) return name;
+        report("view_name", written.span,
+               "No style named '" + *name + "' is declared in this file or a file it imports.");
+        return std::nullopt;
+    }
+    // The declarations a style's properties, or those of one of its state blocks, make.
+    StyleDeclarations declarations(const Node& node) {
+        Props props;
+        std::set<std::string, std::less<>> seen;
+        for (const auto& property : node.properties) {
+            const auto& name = property.name;
+            if (!seen.insert(name).second)
+                report("view_property", property.span, "Set `" + name + "` once.");
+            else if (name == "id" || name == "key" || name == "classes" || name == "font_role" || name == "style" ||
+                     !common(property, props))
+                report("view_property", property.span,
+                       "A style declares how elements look, such as `padding` or `background`, not `" + name + "`.");
+        }
+        return std::move(props.style);
+    }
+    // The rules of every style the view's files declare, each a rule for the class of its name and one for each
+    // state block, in the order the files were loaded and each file's source order.
+    std::vector<StyleRule> styles() {
+        const auto outer = modules;
+        std::vector<StyleRule> rules;
+        for (const auto& style : tree.styles) {
+            modules = {style.module};
+            rules.push_back({StyleSelector::of_class(style.name), declarations(style.body), {}});
+            std::set<std::string, std::less<>> seen;
+            for (const auto& block : style.body.children) {
+                StyleStates states;
+                if (block.kind == "hover")
+                    states.hover = true;
+                else if (block.kind == "active")
+                    states.active = true;
+                else if (block.kind == "focus")
+                    states.focus = true;
+                else if (block.kind == "disabled")
+                    states.disabled = true;
+                else {
+                    report("view_property", block.span,
+                           "A style's blocks are `hover`, `active`, `focus` and `disabled`, not `" + block.kind + "`.");
+                    continue;
+                }
+                if (!seen.insert(block.kind).second) {
+                    report("view_property", block.span, "Write one `" + block.kind + "` block in a style.");
+                    continue;
+                }
+                rules.push_back({StyleSelector::of_class(style.name, states), declarations(block), {}});
+            }
+        }
+        modules = outer;
+        return rules;
     }
 
     // Composes these nodes in order: elements, the chosen arm of each `if`, each item of each `for`, and the
@@ -1562,6 +1628,7 @@ std::optional<Element> detail::ViewLoader::element(const Node& node, bool root) 
     props.source = SourceLocation{file(), node.span};
     std::map<std::string, const Property*, std::less<>> own; // Kind-specific properties and events.
     std::set<std::string, std::less<>> seen;
+    std::optional<std::string> styled; // The class of the style `style:` names, after `classes`.
     for (const auto& property : node.properties) {
         const auto key = (property.event ? "on " : "") + property.name;
         if (!seen.insert(key).second) {
@@ -1569,9 +1636,14 @@ std::optional<Element> detail::ViewLoader::element(const Node& node, bool root) 
             continue;
         }
         if (key == "key") continue; // keyed() checked it.
+        if (key == "style") {
+            styled = style_class(property);
+            continue;
+        }
         if (!property.event && common(property, props)) continue;
         own[key] = &property;
     }
+    if (styled) props.classes.push_back(std::move(*styled));
     if (widget->children == ViewChildren::none && !node.children.empty())
         report("view_property", node.children.front().span, node.kind + " holds no child elements.");
     Arguments arguments;
@@ -1601,8 +1673,9 @@ namespace {
 struct ImportLoader {
     const ViewSources& sources;
     detail::ViewTree& tree;
-    std::vector<std::string> loading;               // Files being loaded, outermost first.
-    std::vector<std::vector<const Component*>> own; // Each loaded file's components.
+    std::vector<std::string> loading;                  // Files being loaded, outermost first.
+    std::vector<std::vector<const Component*>> own;    // Each loaded file's components.
+    std::vector<std::vector<const Style*>> own_styles; // Each loaded file's styles.
 
     [[noreturn]] static void fail(const std::string& file, SourceSpan span, std::string message,
                                   const char* code = "view_import") {
@@ -1623,7 +1696,9 @@ struct ImportLoader {
         const auto module = tree.files.size();
         tree.files.push_back(file);
         tree.visible.emplace_back();
+        tree.visible_styles.emplace_back();
         own.emplace_back();
+        own_styles.emplace_back();
         if (imported)
             for (const auto& declaration : parsed.declarations)
                 if (declaration.kind == Declaration::Kind::view)
@@ -1650,6 +1725,7 @@ struct ImportLoader {
                 found = load(*text, *path, true);
             }
             for (const auto* component : own[found]) add(module, *component, file, import.span);
+            for (const auto* style : own_styles[found]) tree.visible_styles[module].emplace(style->name, style);
         }
         for (auto& [name, component] : parsed.components) {
             component.module = module;
@@ -1657,6 +1733,18 @@ struct ImportLoader {
             const auto& stored = tree.components.emplace_back(std::move(component));
             own[module].push_back(&stored);
             add(module, stored, file, span);
+        }
+        // A style is the rules of the class of its name, which every file of the view shares.
+        for (auto& style : parsed.styles) {
+            for (const auto& earlier : tree.styles)
+                if (earlier.name == style.name)
+                    fail(file, {style.body.span.begin, style.body.span.begin + style.name.size()},
+                         "Style '" + style.name + "' is declared in both " + tree.files[earlier.module] + " and " +
+                             file + "; a style names a class the whole view shares.");
+            style.module = module;
+            const auto& stored = tree.styles.emplace_back(std::move(style));
+            own_styles[module].push_back(&stored);
+            tree.visible_styles[module].emplace(stored.name, &stored);
         }
         loading.pop_back();
         if (!imported) {
@@ -1700,7 +1788,7 @@ std::optional<std::string> import_path(std::string_view path, std::string_view f
 Result<LoadedView> LoadedView::parse(std::string_view source, std::string file, const ViewSources& sources) {
     auto tree = std::make_shared<detail::ViewTree>();
     try {
-        ImportLoader{sources, *tree, {}, {}}.load(source, file, false);
+        ImportLoader{sources, *tree, {}, {}, {}}.load(source, file, false);
     } catch (const Failure& failure) {
         return {std::nullopt, {failure.diagnostic}};
     }
@@ -1718,6 +1806,7 @@ Result<Element> LoadedView::compose(const ViewScope& fallback) const {
     loader.check_interface();
     if (!loader.errors.empty()) return {std::nullopt, std::move(loader.errors)};
     auto element = loader.element(tree_->root, true);
+    (void)loader.styles();
     if (!loader.lists.empty()) {
         loader.modules = {loader.list_owner->first};
         loader.report("view_property", loader.list_owner->second,
@@ -1726,6 +1815,13 @@ Result<Element> LoadedView::compose(const ViewScope& fallback) const {
     }
     if (!loader.errors.empty()) return {std::nullopt, std::move(loader.errors)};
     return {std::move(*element), {}};
+}
+
+Result<StyleSheet> LoadedView::sheet(const ViewScope& fallback) const {
+    detail::ViewLoader loader{scope_, fallback, *tree_};
+    auto rules = loader.styles();
+    if (!loader.errors.empty()) return {std::nullopt, std::move(loader.errors)};
+    return {StyleSheet{std::move(rules)}, {}};
 }
 
 namespace {
@@ -1821,6 +1917,7 @@ std::vector<Diagnostic> check_view(const LoadedView& view) {
     loader.checking = true;
     loader.check_interface();
     (void)loader.element(tree.root, true);
+    (void)loader.styles();
     if (!loader.lists.empty()) {
         loader.modules = {loader.list_owner->first};
         loader.report("view_property", loader.list_owner->second,

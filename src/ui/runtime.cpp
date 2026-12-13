@@ -64,6 +64,13 @@ Result<RuntimeUpdate> after(RuntimeUpdate earlier, Result<RuntimeUpdate> later) 
     earlier.consumed = earlier.consumed || update.consumed;
     return {std::move(earlier), {}};
 }
+// The host's sheet followed by a view's style rules, or none when the view declares no styles.
+std::unique_ptr<const StyleSheet> merged(const StyleSheet& host, const StyleSheet* view) {
+    if (!view || view->rules.empty()) return nullptr;
+    auto sheet = std::make_unique<StyleSheet>(host);
+    sheet->rules.insert(sheet->rules.end(), view->rules.begin(), view->rules.end());
+    return sheet;
+}
 // Composes a loaded view against the runtime's names for every replacement; a composition that fails rejects the
 // replacement with the view's diagnostics.
 std::function<Element()> view_composition(LoadedView view, const ViewScope& names) {
@@ -564,7 +571,7 @@ struct Runtime::Host final : CommandHost {
 };
 
 Runtime::Runtime(RuntimeOptions options)
-    : options_(options), sheet_(options.sheet ? options.sheet : &no_sheet), theme_(options.theme),
+    : options_(options), sheet_(options.sheet ? options.sheet : &no_sheet), theme_(options.theme), host_sheet_(sheet_),
       shaders_(options.shaders), viewport_(options.viewport) {
     names_.scroll_boxes([this](std::string_view author_id) { return scroll(author_id); });
 }
@@ -651,7 +658,18 @@ Result<RuntimeUpdate> Runtime::mount(const LoadedView& view) {
     return profiled([&]() -> Result<RuntimeUpdate> {
         if (registry_) return fail<RuntimeUpdate>(error("runtime_mounted", "Mount the runtime once."));
         if (auto element = view.compose(names_); !element) return fail<RuntimeUpdate>(element);
-        return mount(view_composition(view, names_));
+        auto styles = view.sheet(names_);
+        if (!styles) return fail<RuntimeUpdate>(styles);
+        view_sheet_ = std::make_shared<const StyleSheet>(std::move(*styles.value));
+        merged_sheet_ = merged(*host_sheet_, view_sheet_.get());
+        sheet_ = merged_sheet_ ? merged_sheet_.get() : host_sheet_;
+        auto mounted = mount(view_composition(view, names_));
+        if (!mounted) {
+            view_sheet_.reset();
+            merged_sheet_.reset();
+            sheet_ = host_sheet_;
+        }
+        return mounted;
     });
 }
 
@@ -659,6 +677,8 @@ Result<RuntimeUpdate> Runtime::reload(const LoadedView& view) {
     return profiled([&]() -> Result<RuntimeUpdate> {
         if (!accepted_) return unmounted();
         if (auto element = view.compose(names_); !element) return fail<RuntimeUpdate>(element);
+        auto styles = view.sheet(names_);
+        if (!styles) return fail<RuntimeUpdate>(styles);
         // Focus in view stays in view, as after a resize; focus the user scrolled away from stays where it is.
         auto offsets = accepted_->reveal();
         if (!offsets) return fail<RuntimeUpdate>(offsets);
@@ -672,9 +692,26 @@ Result<RuntimeUpdate> Runtime::reload(const LoadedView& view) {
                 if (!kept) compose = std::move(accepted);
             }
         } composing{compose_, std::exchange(compose_, view_composition(view, names_))};
+        // The candidate resolves the reloaded view's styles; the accepted ones return unless it is accepted.
+        struct Styling {
+            Runtime& runtime;
+            std::shared_ptr<const StyleSheet> view;
+            std::unique_ptr<const StyleSheet> merged;
+            const StyleSheet* sheet;
+            bool kept = false;
+            ~Styling() {
+                if (kept) return;
+                runtime.view_sheet_ = std::move(view);
+                runtime.merged_sheet_ = std::move(merged);
+                runtime.sheet_ = sheet;
+            }
+        } styling{*this, std::move(view_sheet_), std::move(merged_sheet_), sheet_};
+        view_sheet_ = std::make_shared<const StyleSheet>(std::move(*styles.value));
+        merged_sheet_ = merged(*host_sheet_, view_sheet_.get());
+        sheet_ = merged_sheet_ ? merged_sheet_.get() : host_sheet_;
         Change change;
         auto staged = stage(change, viewport_, {}, offsets.value->empty());
-        composing.kept = static_cast<bool>(staged);
+        composing.kept = styling.kept = static_cast<bool>(staged);
         return recorded(settle(std::move(staged), CommandSource::agent));
     });
 }
@@ -1088,6 +1125,8 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
     // A replaced sheet or theme styles the candidate; the accepted ones return unless it is accepted, even when
     // a stage throws.
     auto sheet = change.sheet_ ? std::make_unique<const StyleSheet>(std::move(*change.sheet_)) : nullptr;
+    // A mounted view's styles follow the replaced sheet.
+    auto merged_sheet = sheet ? merged(*sheet, view_sheet_.get()) : nullptr;
     auto theme = change.theme_ ? std::make_unique<const Theme>(std::move(*change.theme_)) : nullptr;
     auto shaders = change.shaders_ ? std::make_unique<const ShaderCatalog>(std::move(*change.shaders_)) : nullptr;
     struct Styling {
@@ -1105,7 +1144,7 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
             shaders = accepted_shaders;
         }
     } styling{sheet_, theme_, shaders_};
-    if (sheet) sheet_ = sheet.get();
+    if (sheet) sheet_ = merged_sheet ? merged_sheet.get() : sheet.get();
     if (theme) theme_ = theme.get();
     if (shaders) shaders_ = shaders.get();
     auto requested = offsets_;
@@ -1123,7 +1162,11 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
     }
     session_.publish();
     styling.kept = true;
-    if (sheet) owned_sheet_ = std::move(sheet);
+    if (sheet) {
+        host_sheet_ = sheet.get();
+        owned_sheet_ = std::move(sheet);
+        merged_sheet_ = std::move(merged_sheet);
+    }
     if (theme) owned_theme_ = std::move(theme);
     if (shaders) owned_shaders_ = std::move(shaders);
     accept(std::move(*view.value));

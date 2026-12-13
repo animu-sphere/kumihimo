@@ -134,6 +134,8 @@ std::optional<std::string> import_path(std::string_view path, std::string_view f
 // that use, reported as view_name where it is used.
 // `import "<file>"` lines, before any definition, make the components of another file usable by name; `sources`
 // supplies each imported file, at most max_view_files in all, and import problems are reported as view_import.
+// `style <Name> { <property>: <value> ... hover { ... } }` declares a style, whose rules LoadedView::sheet returns
+// and which `style: <Name>` gives an element as the class of its name; load_view composes the element only.
 Result<Element> load_view(std::string_view source, std::string file, const ViewScope& scope,
                           const ViewSources& sources = {});
 
@@ -201,6 +203,13 @@ public:
     // fallback's entry of that name, checked with its type. Reports view_kind, view_property, view_value and
     // view_name.
     Result<Element> compose(const ViewScope& fallback = {}) const;
+    // The rules of the `style <Name> { ... }` declarations of the view's files: for each style, a rule for the class
+    // of its name and one for each of its `hover`, `active`, `focus` and `disabled` blocks, in the order the files
+    // were loaded, an imported file's before the file importing it, and each file's source order. A font name
+    // resolves as compose() resolves it. Runtime::mount and Runtime::reload resolve the view with these rules after
+    // the host's sheet. Reports view_property and view_value for what a style cannot declare and view_name for an
+    // unregistered font, as compose() does.
+    Result<StyleSheet> sheet(const ViewScope& fallback = {}) const;
 
 private:
     explicit LoadedView(std::shared_ptr<const detail::ViewTree> tree) : tree_(std::move(tree)) {}
