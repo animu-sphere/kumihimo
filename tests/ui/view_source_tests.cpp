@@ -1963,7 +1963,7 @@ view Hud {
     current = {"test.blob", {ShaderProfile::sdf_v1, {{"radius", ProceduralValueKind::number}}}};
     expect("Aurora { radius: 1 }", "view_value", "Aurora", "A shape shader must not fill a background");
     current = {"test.mosaic", {ShaderProfile::fill_texture_v1, {{"tiles", ProceduralValueKind::texture}}}};
-    expect("Aurora { tiles: 1 }", "view_value", "tiles: 1", "A view must not give a texture parameter");
+    expect("Aurora { tiles: 1 }", "view_value", "1", "A texture parameter must take an image");
     current = {"test.aurora", aurora};
     // A style gives the fill with written-out values, its hover block another, as an element's own fill would.
     {
@@ -2058,6 +2058,120 @@ view V { Column { id: root  Column { id: card  width: 40  height: 40  style: Glo
                       reports(warned, "shader_fallback", bare, "Aurora"),
                   "A check must warn of a fill that paints nothing where no backend draws its shader");
         }
+    }
+}
+
+// A texture parameter written in a view names an image the file imports, which the host resolves to the handle
+// its renderer binds, or ImageHandle host data, and requests what the same C++ Shader requests with that handle.
+void shader_textures() {
+    PlaceholderTextShaper text;
+    const ShaderParameters mosaic{ShaderProfile::fill_texture_v1,
+                                  {{"tiles", ProceduralValueKind::texture}, {"overlay", ProceduralValueKind::texture}}};
+    const ViewShaders shaders = [&](std::string_view file) -> std::optional<ViewShader> {
+        if (file == "shaders/mosaic.slang") return ViewShader{"test.mosaic", mosaic};
+        return std::nullopt;
+    };
+    std::map<std::string, ImageHandle, std::less<>> bound{{"images/tiles.png", ImageHandle{7}}};
+    const ViewImages images = [&](std::string_view file) -> std::optional<ImageHandle> {
+        if (const auto found = bound.find(file); found != bound.end()) return found->second;
+        return std::nullopt;
+    };
+    ShaderCatalog catalog;
+    catalog.fills.emplace("test.mosaic", mosaic);
+    const std::string header = "import shader \"../shaders/mosaic.slang\" as Mosaic\n"
+                               "import image \"../images/tiles.png\" as Tiles\n";
+    const std::string emblem = header + R"view(
+view Emblem {
+    Column {
+        id: root
+        Column {
+            id: emblem
+            width: 40
+            height: 40
+            background: Mosaic { tiles: Tiles  overlay: camera  fallback: #203040 }
+        }
+    }
+}
+)view";
+    Runtime cpp({.viewport = {160, 80}, .text = &text, .shaders = &catalog}),
+        view({.viewport = {160, 80}, .text = &text, .shaders = &catalog});
+    take(cpp.mount(Column({Column({}).id("emblem").width(40.f).height(40.f).fill(
+                              Shader("test.mosaic")
+                                  .param("tiles", ImageHandle{7})
+                                  .param("overlay", ImageHandle{9})
+                                  .fallback(Color{0x20 / 255.0f, 0x30 / 255.0f, 0x40 / 255.0f, 1}))})
+                       .id("root")));
+    view.view_shaders(shaders);
+    view.view_images(images);
+    auto loaded = take(Runtime::load_view(emblem, "ui/emblem.kumihimo"));
+    check(loaded.image_files() == std::vector<std::string>{"images/tiles.png"},
+          "A view must name the image files it imports, by identity");
+    loaded.data("camera", Value<ImageHandle>(ImageHandle{9}));
+    take(view.mount(loaded));
+    same(cpp, view, "A view's texture parameters must request what the same C++ Shader requests");
+    // A handle the host rebinds an image under takes effect at the next composition.
+    bound["images/tiles.png"] = ImageHandle{8};
+    auto reloaded = take(Runtime::load_view(emblem, "ui/emblem.kumihimo"));
+    reloaded.data("camera", Value<ImageHandle>(ImageHandle{9}));
+    take(view.reload(reloaded));
+    const auto requested = [](const Runtime& app) {
+        for (const auto& command : app.frame().commands)
+            if (const auto* rect = std::get_if<DrawRect>(&command); rect && rect->procedural)
+                return *rect->procedural->named_parameters;
+        throw std::runtime_error("The shader fill is missing from paint");
+    };
+    check(requested(view).at("tiles") == ProceduralValue{ImageHandle{8}},
+          "A texture must take the handle the host resolves the image to now");
+
+    const auto scope = ViewScope()
+                           .shaders(shaders)
+                           .images(images)
+                           .data("camera", Value<ImageHandle>(ImageHandle{9}))
+                           .data("tint", Value<Color>(Color{}));
+    const std::string local = "import shader \"shaders/mosaic.slang\" as Mosaic\nimport image \"images/tiles.png\" "
+                              "as Tiles\nimport image \"images/missing.png\" as Missing\n";
+    const auto expect = [&](std::string_view fill, std::string_view code, std::string_view covered, const char* message,
+                            const ViewScope* given = nullptr) {
+        const auto source = local + "view V { Column { background: " + std::string(fill) + " } }";
+        check(reports(load(source, given ? *given : scope), code, source, covered), message);
+    };
+    expect("Mosaic { tiles: Tiles  overlay: nothing }", "view_name", "nothing",
+           "A texture must name an imported image or host data");
+    expect("Mosaic { tiles: Tiles  overlay: tint }", "view_name", "tint",
+           "A texture must not read host data of another type");
+    expect("Mosaic { tiles: Tiles  overlay: \"camera\" }", "view_value", "\"camera\"",
+           "A texture must be a name, not a string");
+    expect("Mosaic { tiles: Tiles  overlay: Missing }", "view_import", "import image \"images/missing.png\" as Missing",
+           "An image the host does not have must be rejected at "
+           "its import");
+    const auto unresolved = ViewScope().shaders(shaders).data("camera", Value<ImageHandle>(ImageHandle{9}));
+    expect("Mosaic { tiles: Tiles  overlay: camera }", "view_import", "import image \"images/tiles.png\" as Tiles",
+           "A view without the host's images must be rejected at the import", &unresolved);
+    for (const auto& [source, covered] :
+         {std::pair<std::string, std::string>{"import image \"tiles\" as T\nview V { Column { } }",
+                                              "import image \"tiles\" as T"},
+          {"import image \"../tiles.png\" as T\nview V { Column { } }", "import image \"../tiles.png\" as T"},
+          {"import image \"a.slang\" as T\nview V { Column { } }", "import image \"a.slang\" as T"},
+          {"import shader \"a.slang\" as T\nimport image \"t.png\" as T\nview V { Column { } }", "T"}})
+        check(reports(load(source, scope), "view_import", source, covered),
+              "An image import must name an image file within the root, under an alias of its own");
+    // A check knows a declared data input's name but not its C++ type, so it leaves that texture unchecked.
+    {
+        const auto source = local + "view V {\n    input camera: data\n    Column { background: Mosaic { tiles: "
+                                    "Tiles  overlay: camera  fallback: #000000 } }\n}\n";
+        check(check_view(take(LoadedView::parse(source, "test.kumihimo")), shaders).empty(),
+              "A check must accept a texture that reads declared host data");
+    }
+    // A style names an imported image as a written-out value, but reads no host data.
+    {
+        const auto styled = local + "style S { background: Mosaic { tiles: Tiles  overlay: Tiles } }\n"
+                                    "view V { Column { } }";
+        check(take(LoadedView::parse(styled, "test.kumihimo")).sheet(scope).diagnostics.empty(),
+              "A style's texture must name an imported image");
+        const auto read = local + "style S { background: Mosaic { tiles: Tiles  overlay: camera } }\n"
+                                  "view V { Column { } }";
+        check(reports(take(LoadedView::parse(read, "test.kumihimo")).sheet(scope), "view_value", read, "camera"),
+              "A style's texture must not read host data");
     }
 }
 
@@ -3833,6 +3947,7 @@ int main() {
         combobox_parts();
         shaders();
         shader_shapes();
+        shader_textures();
         shader_animation();
         theme_tokens();
         diagnostics();

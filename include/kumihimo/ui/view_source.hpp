@@ -37,6 +37,11 @@ struct ViewShader {
 // what a file names and which declaration it has now, so a view composed after a shader reload is checked against
 // the reloaded declaration.
 using ViewShaders = std::function<std::optional<ViewShader>(std::string_view file)>;
+// The image of a file `import image "<file>" as <Alias>` names, by its identity relative to the host's asset root,
+// such as "images/tiles.png": the handle the host's renderer binds it as, or no value when the host has none of that
+// name. Core reads no image: a texture parameter carries the handle, and the host keeps the image bound while frames
+// that use it are in flight.
+using ViewImages = std::function<std::optional<ImageHandle>(std::string_view file)>;
 
 // The names a `.kumihimo` view refers to, which the host supplies: values a property reads, states a control binds,
 // lists a view repeats over and commands a control requests. A view reaches nothing else, so every name it uses is
@@ -91,6 +96,12 @@ public:
         shaders_ = std::move(shaders);
         return *this;
     }
+    // What each `import image` of the view names. A view whose texture parameter names an imported image needs one;
+    // without it, composing reports view_import at the import.
+    ViewScope& images(ViewImages images) {
+        images_ = std::move(images);
+        return *this;
+    }
     // Whether the scope holds anything under this name.
     bool contains(std::string_view name) const {
         return values_.contains(name) || states_.contains(name) || lists_.contains(name) || commands_.contains(name) ||
@@ -118,6 +129,7 @@ private:
     std::map<std::string, Data, std::less<>> data_;
     std::map<std::string, FontId, std::less<>> fonts_;
     ViewShaders shaders_;
+    ViewImages images_;
     std::function<std::optional<ScrollBox>(std::string_view)> scroll_boxes_;
     friend struct detail::ViewLoader;
 };
@@ -237,6 +249,13 @@ public:
     // The identity of each shader file the view's files import, in the order they were loaded, each once: the files
     // a host watches to reload the view's shaders.
     const std::vector<std::string>& shader_files() const noexcept;
+    // What the view's `import image` lines name; it replaces the fallback's.
+    LoadedView& images(ViewImages images) {
+        scope_.images(std::move(images));
+        return *this;
+    }
+    // The identity of each image file the view's files import, in the order they were loaded, each once.
+    const std::vector<std::string>& image_files() const noexcept;
     // Composes the view as load_view does: each name resolves first to what this view binds, then to the
     // fallback's entry of that name, checked with its type. Reports view_kind, view_property, view_value and
     // view_name.

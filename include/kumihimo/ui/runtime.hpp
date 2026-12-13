@@ -365,6 +365,9 @@ public:
     // asks again, so after the host reloads a shader the next replacement is checked against its new declaration
     // and, if that rejects the view's values, is rejected while the accepted presentation stays.
     void view_shaders(ViewShaders shaders) { names_.shaders(std::move(shaders)); }
+    // Resolves the `import image` lines of the views this runtime mounts; see ViewScope::images. Every composition
+    // asks again, so a handle the host rebinds an image under takes effect at the next replacement.
+    void view_images(ViewImages images) { names_.images(std::move(images)); }
     // Checks every value a change stages for this state, whoever proposes it: a bound control's generated command,
     // a registered command or a host update. The check can normalize the value in place, such as clamping or
     // trimming it, or reject the whole change with Change::fail, so a bound control validates its value without a

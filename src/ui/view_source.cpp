@@ -70,14 +70,16 @@ struct detail::ViewTree {
     std::deque<Style> styles;
     // For each file, by name: its own styles and those of the files it imports.
     std::vector<std::map<std::string, const Style*, std::less<>>> visible_styles;
-    // A file's `import shader "<file>" as <Alias>`: the shader's identity and the import's span in that file.
+    // A file's `import shader "<file>" as <Alias>` or `import image "<file>" as <Alias>`: the resource's identity
+    // and the import's span in that file.
     struct ShaderImport {
         std::string file;
         SourceSpan span;
     };
-    // For each file, by alias: the shaders it imports itself.
-    std::vector<std::map<std::string, ShaderImport, std::less<>>> shaders;
+    // For each file, by alias: the shaders and the images it imports itself.
+    std::vector<std::map<std::string, ShaderImport, std::less<>>> shaders, images;
     std::vector<std::string> shader_files; // Each shader file imported, once, in the order they were loaded.
+    std::vector<std::string> image_files;  // Each image file imported, once, in the order they were loaded.
     std::deque<TokenDeclaration> tokens;   // Each file's tokens in source order, as styles are.
     // For each file, by name: its own tokens and those of the files it imports.
     std::vector<std::map<std::string, const TokenDeclaration*, std::less<>>> visible_tokens;
@@ -619,7 +621,8 @@ struct detail::ViewLoader {
     // The host data a property names, of the C++ type T, read now; `type` names it, such as "Point host data".
     template<class T> std::optional<T> host_data(const Property& property, const char* type) {
         const auto* found = data(property, type);
-        if (!found) return std::nullopt;
+        // A check knows a declared name but not its host data's C++ type, which it leaves unchecked.
+        if (!found || checking) return std::nullopt;
         const auto& written = property.value;
         if (found->type != std::type_index(typeid(T))) {
             report("view_name", written.span,
@@ -646,6 +649,41 @@ struct detail::ViewLoader {
         report("view_value", written.span,
                "Give `" + property.name + "` a point: two numbers, such as `0.5 0.5`, or the name of Point host data.");
         return std::nullopt;
+    }
+    // A texture parameter: an image the file imports, which the host's images resolve to the handle its renderer
+    // binds, or, in an element's own fill, the name of ImageHandle host data. A view checked without the host's
+    // images resolves no image and checks only that the name is imported.
+    std::optional<ImageHandle> texture(const Property& property) {
+        const auto& written = property.value;
+        if (written.form != Written::Form::name || local(written.text)) {
+            report("view_value", written.span,
+                   "Give `" + property.name +
+                       "` an image the file imports with `import image \"<file>\" as "
+                       "<Alias>`, or the name of ImageHandle host data.");
+            return std::nullopt;
+        }
+        const auto& imports = tree.images[modules.back()];
+        if (const auto import = imports.find(written.text); import != imports.end()) {
+            const auto& resolve = bound.images_ ? bound.images_ : fallback.images_;
+            if (!resolve) {
+                if (!checking)
+                    report("view_import", import->second.span,
+                           "Supply the view's images to import '" + import->second.file +
+                               "', with ViewScope::images, LoadedView::images or Runtime::view_images.");
+                return std::nullopt;
+            }
+            const auto image = resolve(import->second.file);
+            if (!image)
+                report("view_import", import->second.span, "The host has no image '" + import->second.file + "'.");
+            return image;
+        }
+        if (styling) {
+            report("view_value", written.span,
+                   "A style's texture names an image the file imports; read ImageHandle host data in an element's "
+                   "own fill instead.");
+            return std::nullopt;
+        }
+        return host_data<ImageHandle>(property, "an imported image or ImageHandle host data");
     }
     // A color parameter: a color, a color state the view reads, or the name of Color host data.
     std::optional<Color> shader_color(const Property& property) {
@@ -891,7 +929,10 @@ struct detail::ViewLoader {
                 valid = shader_token(kind, member, declared, values) && valid;
                 continue;
             }
-            if (styling &&
+            // An imported image is written out too: the sheet resolves it once.
+            const bool imported =
+                form == Written::Form::name && tree.images[modules.back()].contains(member.value.text);
+            if (styling && !imported &&
                 (form == Written::Form::name || form == Written::Form::expression || form == Written::Form::bind)) {
                 report("view_value", member.value.span,
                        "A style's shader values are written out, such as `0.4` or `#FF0000`; read host values in "
@@ -928,9 +969,7 @@ struct detail::ViewLoader {
                     if (const auto color = shader_color(member)) value = *color;
                     break;
                 case ProceduralValueKind::texture:
-                    report("view_value", member.span,
-                           "`" + member.name +
-                               "` is a texture parameter, which a view cannot give yet; give the fill in C++.");
+                    if (const auto image = texture(member)) value = *image;
                     break;
             }
             if (value)
@@ -2425,6 +2464,7 @@ struct ImportLoader {
         tree.visible.emplace_back();
         tree.visible_styles.emplace_back();
         tree.shaders.emplace_back();
+        tree.images.emplace_back();
         own.emplace_back();
         own_styles.emplace_back();
         own_tokens.emplace_back();
@@ -2435,7 +2475,20 @@ struct ImportLoader {
                     fail(file, declaration.span, "An imported file defines components, not a view.");
         loading.push_back(file);
         for (const auto& import : parsed.imports) {
-            if (import.shader) {
+            if (import.kind == Import::Kind::image) {
+                const auto path = resource_path(import.path, file, "");
+                const auto name = path ? std::string_view(*path).substr(path->rfind('/') + 1) : std::string_view();
+                if (!path || name.find('.') == std::string_view::npos || name.ends_with(".kumihimo") ||
+                    name.ends_with(".slang"))
+                    fail(file, import.span,
+                         "Import an image file, such as \"images/logo.png\", by a path relative to this file, with "
+                         "`/` between folders, that stays within the root.");
+                tree.images[module].emplace(import.alias, detail::ViewTree::ShaderImport{*path, import.span});
+                if (std::find(tree.image_files.begin(), tree.image_files.end(), *path) == tree.image_files.end())
+                    tree.image_files.push_back(*path);
+                continue;
+            }
+            if (import.kind == Import::Kind::shader) {
                 const auto path = resource_path(import.path, file, ".slang");
                 if (!path)
                     fail(file, import.span,
@@ -2530,6 +2583,7 @@ const std::string& LoadedView::name() const noexcept { return tree_->name; }
 const std::string& LoadedView::file() const noexcept { return tree_->files.front(); }
 const std::vector<std::string>& LoadedView::files() const noexcept { return tree_->files; }
 const std::vector<std::string>& LoadedView::shader_files() const noexcept { return tree_->shader_files; }
+const std::vector<std::string>& LoadedView::image_files() const noexcept { return tree_->image_files; }
 bool LoadedView::declares_interface() const noexcept { return !tree_->interface.empty(); }
 
 Result<Element> LoadedView::compose(const ViewScope& fallback) const {
