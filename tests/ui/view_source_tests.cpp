@@ -2041,6 +2041,62 @@ void switch_parts() {
           "A press must check a restyled Switch, whose selected block colors its track with the thumb at the end");
 }
 
+// A ComboBox's field and its list, which composes apart from the field, name parts of the ComboBox's classes: a style
+// restyles the value, the marker, the list, each option, the chosen option's look through `selected`, and each
+// option's check and label, and leaves the generated layout and choices alone.
+void combobox_parts() {
+    PlaceholderTextShaper text;
+    const auto source = [](std::string_view header, std::string_view styled) {
+        return std::string(header) +
+               "view Quality {\n    Column {\n        id: root\n        ComboBox { id: quality  " +
+               std::string(styled) +
+               "  label: \"Quality\"  selected: bind(quality)  open: bind(open)\n"
+               "            Option { key: low  label: \"Low\" }\n            Option { key: high  label: \"High\" }\n"
+               "        }\n    }\n}\n";
+    };
+    struct Run {
+        Runtime app;
+        Signal<std::string> quality;
+        Signal<bool> open;
+        Run(PlaceholderTextShaper& text, const std::string& written)
+            : app({.viewport = {320, 200}, .text = &text}), quality(app.state("quality", std::string("high"))),
+              open(app.state("open", true)) {
+            take(app.mount(take(Runtime::load_view(written, "quality.kumihimo"))));
+        }
+        const InspectionElement& element(std::string_view id) const {
+            const auto& inspection = app.inspection();
+            return inspection.elements[take(resolve_target(inspection, AuthorIdTarget{std::string(id)})).index];
+        }
+    };
+    const Color cyan{0x44 / 255.0f, 0xcc / 255.0f, 1, 1}, navy{0x10 / 255.0f, 0x20 / 255.0f, 0x30 / 255.0f, 1},
+        dark{0x30 / 255.0f, 0x30 / 255.0f, 0x30 / 255.0f, 1};
+    Run plain(text, source("", "")), styled(text, source(R"view(style Hud {
+    part value { color: #44CCFF }
+    part marker { color: #44CCFF }
+    part list { background: #102030 }
+    part option {
+        padding: 6 10
+        selected { background: #303030 }
+    }
+    part check { color: #44CCFF }
+    part label { color: #44CCFF }
+}
+)view",
+                                                         "style: Hud"));
+    check(styled.element("quality-value").style.color == cyan && styled.element("quality-arrow").style.color == cyan &&
+              styled.element("quality-list").style.background == navy &&
+              styled.element("quality-label-low").style.color == cyan,
+          "A style's part blocks must restyle a ComboBox's value, marker, list and option labels");
+    check(styled.element("quality-option-high").style.background == dark &&
+              styled.element("quality-option-low").style.background != dark &&
+              styled.element("quality-option-low").style.padding == Edges{6, 10, 6, 10} &&
+              plain.element("quality-option-low").style.padding == Edges{2, 4, 2, 4},
+          "A ComboBox's option part must replace the option's default padding and mark the chosen option selected");
+    check(plain.element("quality-value").style.color != cyan && plain.element("quality-list").style.background != navy,
+          "A ComboBox without the style must keep its look");
+    check(find_view_widget("ComboBox")->parts.size() == 6, "The schema must list a ComboBox's parts");
+}
+
 // A horizontal RadioGroup written in a view presents what the same C++ RadioGroup presents, and a press, an arrow
 // key and Activate check the same keys in both.
 void radio_group_parity() {
@@ -3293,6 +3349,7 @@ int main() {
         parts();
         hud_slider();
         switch_parts();
+        combobox_parts();
         shaders();
         diagnostics();
         runtime_names();

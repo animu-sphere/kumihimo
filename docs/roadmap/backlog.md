@@ -109,7 +109,7 @@ Typed props and bindings, identity, named slots and registration APIs belong to 
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| Behavior and presentation | Reusable interaction contracts and stable named parts for a representative ComboBox; custom paint and content without exposing private node structure | Default and custom presentations produce equivalent value, focus, command and semantic results; cancellation and rejection work in both |
+| Behavior and presentation | Reusable interaction contracts; custom paint and content without exposing private node structure | Default and custom presentations produce equivalent value, focus, command and semantic results; cancellation and rejection work in both |
 | Widget styling | Public part/state customization, variants and missing state combinations; existing state rules and animation for interaction transitions | An Inspector control and a custom HUD control share behavior while their presentation differs; clocked transitions reproduce |
 | Overlay and focus | Additional focus scopes and nested or stacked modal lifetimes on the [Portal](#adaptive-composition-and-positioning) layer, as one operation needs them | Nested popup/modal focus, clipping, dismissal, restoration and rejected updates have owner checks |
 | Gesture and selection helpers | Long press, double click, pan/pinch or marquee selection where a concrete widget needs them, with explicit conflict and cancellation rules | Pointer capture, competing gestures, focus and removal produce defined results |

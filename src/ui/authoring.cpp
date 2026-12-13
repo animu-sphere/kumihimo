@@ -67,6 +67,9 @@ struct ElementData {
     // `<class>::<part>` for each class of the nearest owner of parts above it, through other parts.
     std::string part;
     bool owns_parts = false;
+    // The classes whose parts this node's part children are, when they are another node's, such as a ComboBox
+    // list composed apart from the field whose classes name its options.
+    std::optional<std::vector<std::string>> part_classes;
     // The look this node has unless theme or sheet rules replace it, lowered as its widget default.
     StyleDeclarations defaults;
     AgainSlot again;
@@ -501,7 +504,10 @@ struct Lowerer {
             errors.push_back(std::move(error));
         }
         // Parts take the owner's classes through other parts only, never in content the owner places.
-        const auto* parts = data.owns_parts ? &node.classes : data.part.empty() ? nullptr : owner;
+        const auto* parts = data.part_classes   ? &*data.part_classes
+                            : data.owns_parts   ? &node.classes
+                            : data.part.empty() ? nullptr
+                                                : owner;
         // Do not reserve from an unbounded child count before the traversal guard.
         for (std::size_t i = 0; i < data.children.size(); ++i) {
             node.children.emplace_back();
@@ -2965,6 +2971,8 @@ ComboBoxParts ComboBox(std::string label, std::string selected, std::vector<Comb
     if (options.empty()) error("combobox_empty", "Supply at least one ComboBox option.");
     if (options.size() > max_document_nodes) error("combobox_limit", "Keep ComboBox options within document limits.");
     auto part = [&](std::string id) { return Props{.id = std::move(id), .source = source}; };
+    // The list is composed apart from the field, so its parts name the field's classes explicitly.
+    const auto owners = props.node.classes;
     auto list = std::make_shared<detail::ElementData>();
     if (props.list.id)
         list->diagnostics.push_back(
@@ -2984,15 +2992,16 @@ ComboBoxParts ComboBox(std::string label, std::string selected, std::vector<Comb
         auto entry = std::make_shared<detail::ElementData>();
         entry->props = part(prefix + "-option-" + option.key);
         entry->props.style.direction = FlexDirection::row;
-        entry->props.style.padding = Edges{2, 4, 2, 4};
-        entry->props.style.gap = 4.f;
+        entry->defaults = {.padding = Edges{2, 4, 2, 4}, .gap = 4.f};
+        entry->part = "option";
         entry->action = option.action;
         entry->disabled = props.disabled || option.disabled;
         entry->properties["collection_role"] = std::string("option");
         entry->properties["selected"] = checked;
         entry->properties["labelled_by"] = NodeReference{prefix + "-label-" + option.key};
-        entry->children.push_back(Text(checked ? "*" : " ", {.source = source}));
-        entry->children.push_back(Text(option.label, part(prefix + "-label-" + option.key)));
+        entry->children.push_back(detail::Lowerer::part(Text(checked ? "*" : " ", {.source = source}), "check"));
+        entry->children.push_back(
+            detail::Lowerer::part(Text(option.label, part(prefix + "-label-" + option.key)), "label"));
         list->children.push_back(Element(std::move(entry)));
     }
     if (!chosen && !options.empty()) error("combobox_selection", "Select an existing ComboBox option key.");
@@ -3003,8 +3012,9 @@ ComboBoxParts ComboBox(std::string label, std::string selected, std::vector<Comb
     field->children.push_back(Text(std::move(label), std::move(title)));
     auto value = part(prefix + "-value");
     value.style.grow = 1.f;
-    field->children.push_back(Text(shown, std::move(value)));
-    field->children.push_back(Text(props.open ? "^" : "v", part(prefix + "-arrow")));
+    field->children.push_back(detail::Lowerer::part(Text(shown, std::move(value)), "value"));
+    field->children.push_back(detail::Lowerer::part(Text(props.open ? "^" : "v", part(prefix + "-arrow")), "marker"));
+    field->owns_parts = true;
     field->props = std::move(props.node);
     field->props.style.direction = FlexDirection::row;
     if (!field->props.style.align) field->props.style.align = Align::center;
@@ -3019,6 +3029,7 @@ ComboBoxParts ComboBox(std::string label, std::string selected, std::vector<Comb
 
     auto list_props = std::move(props.list);
     list_props.id = prefix + "-list";
+    for (const auto& name : owners) list_props.classes.push_back(name + "::list");
     if (!list_props.source) list_props.source = source;
     if (!list_props.style.overflow) list_props.style.overflow = Overflow::scroll;
     auto popup = Popup(prefix, list->children,
@@ -3028,6 +3039,7 @@ ComboBoxParts ComboBox(std::string label, std::string selected, std::vector<Comb
     data->properties["collection_role"] = std::string("listbox");
     data->properties["labelled_by"] = NodeReference{prefix + "-list-title"};
     data->properties["popup_match_width"] = true;
+    data->part_classes = owners;
     data->diagnostics = std::move(list->diagnostics);
     return {Element(std::move(field)), Element(std::move(data))};
 }
