@@ -22,6 +22,33 @@ std::string type_of(const Scalar& value) {
     return names[value.index()];
 }
 
+// The identity of a file `path` names in the file `from`, as import_path makes it, for a file of this extension.
+std::optional<std::string> resource_path(std::string_view path, std::string_view from, std::string_view extension) {
+    if (path.empty() || path.front() == '/' || path.find_first_of("\\:") != std::string_view::npos ||
+        path.size() <= extension.size() || !path.ends_with(extension))
+        return std::nullopt;
+    std::vector<std::string_view> segments;
+    // The folders of the importing file, then the path's segments.
+    for (std::size_t at = 0, slash; (slash = from.find('/', at)) != std::string_view::npos; at = slash + 1)
+        segments.push_back(from.substr(at, slash - at));
+    for (std::size_t at = 0; at <= path.size();) {
+        const auto slash = std::min(path.find('/', at), path.size());
+        const auto segment = path.substr(at, slash - at);
+        at = slash + 1;
+        if (segment.empty()) return std::nullopt;
+        if (segment == ".") continue;
+        if (segment == "..") {
+            if (segments.empty()) return std::nullopt;
+            segments.pop_back();
+            continue;
+        }
+        segments.push_back(segment);
+    }
+    std::string joined;
+    for (const auto segment : segments) joined += (joined.empty() ? "" : "/") + std::string(segment);
+    return joined;
+}
+
 // The type a state of the scope holds, in the order of ViewScope::State's alternatives.
 constexpr ViewStateTypes state_types[] = {ViewStateTypes::boolean, ViewStateTypes::text_edit, ViewStateTypes::integer,
                                           ViewStateTypes::decimal, ViewStateTypes::string,    ViewStateTypes::color};
@@ -41,6 +68,14 @@ struct detail::ViewTree {
     std::deque<Style> styles;
     // For each file, by name: its own styles and those of the files it imports.
     std::vector<std::map<std::string, const Style*, std::less<>>> visible_styles;
+    // A file's `import shader "<file>" as <Alias>`: the shader's identity and the import's span in that file.
+    struct ShaderImport {
+        std::string file;
+        SourceSpan span;
+    };
+    // For each file, by alias: the shaders it imports itself.
+    std::vector<std::map<std::string, ShaderImport, std::less<>>> shaders;
+    std::vector<std::string> shader_files; // Each shader file imported, once, in the order they were loaded.
 };
 
 // Composes parsed elements with the C++ form functions, reporting every problem it finds. A name resolves to a
@@ -570,6 +605,164 @@ struct detail::ViewLoader {
         report("view_value", property.value.span, "Give `" + property.name + "` a color.");
         return std::nullopt;
     }
+    // The host data a property names, of the C++ type T, read now; `type` names it, such as "Point host data".
+    template<class T> std::optional<T> host_data(const Property& property, const char* type) {
+        const auto* found = data(property, type);
+        if (!found) return std::nullopt;
+        const auto& written = property.value;
+        if (found->type != std::type_index(typeid(T))) {
+            report("view_name", written.span,
+                   "'" + written.text + "' is not " + std::string(type) + "; `" + property.name + "` reads it.");
+            return std::nullopt;
+        }
+        try {
+            return static_cast<const Value<T>*>(found->value.get())->read();
+        } catch (const ReactiveError& error) {
+            auto diagnostic = error.diagnostic();
+            diagnostic.byte_offset = written.span.begin;
+            diagnostic.source = DiagnosticSource{{file(), written.span}, DiagnosticOrigin::value};
+            errors.push_back(std::move(diagnostic));
+            return std::nullopt;
+        }
+    }
+    // A point parameter: two numbers, or the name of Point host data.
+    std::optional<Point> point(const Property& property) {
+        const auto& written = property.value;
+        if (written.form == Written::Form::numbers && written.numbers.size() == 2 && !written.percent)
+            return Point{written.numbers[0], written.numbers[1]};
+        if (written.form == Written::Form::name && !local(written.text))
+            return host_data<Point>(property, "Point host data");
+        report("view_value", written.span,
+               "Give `" + property.name + "` a point: two numbers, such as `0.5 0.5`, or the name of Point host data.");
+        return std::nullopt;
+    }
+    // A color parameter: a color, a color state the view reads, or the name of Color host data.
+    std::optional<Color> shader_color(const Property& property) {
+        const auto& written = property.value;
+        if (written.form == Written::Form::color) return written.color;
+        if (written.form == Written::Form::name && !local(written.text)) {
+            const auto& names = scope(written.text);
+            const auto state = names.states_.find(written.text);
+            if (state == names.states_.end() || !std::holds_alternative<Signal<HsvColor>>(state->second))
+                return host_data<Color>(property, "a color state or Color host data");
+            if (!reaches(written.text, written.span, Reach::read)) return std::nullopt;
+            try {
+                return to_color(std::get<Signal<HsvColor>>(state->second).read());
+            } catch (const ReactiveError& error) {
+                auto diagnostic = error.diagnostic();
+                diagnostic.byte_offset = written.span.begin;
+                diagnostic.source = DiagnosticSource{{file(), written.span}, DiagnosticOrigin::value};
+                errors.push_back(std::move(diagnostic));
+                return std::nullopt;
+            }
+        }
+        report("view_value", written.span,
+               "Give `" + property.name + "` a color, a color state or the name of Color host data.");
+        return std::nullopt;
+    }
+    // The procedural fill `<Alias> { <parameter>: <value> ... }` requests: the shader the host resolves for the
+    // file's import of that alias, with each value checked against the declared parameter of its name and every
+    // parameter the view leaves out given the declaration's default. A view checked without a host resolves no
+    // shader and checks only the alias.
+    std::optional<ProceduralFill> shader_fill(const Property& property) {
+        const auto& written = property.value;
+        const SourceSpan alias{written.span.begin, written.span.begin + written.text.size()};
+        const auto& imports = tree.shaders[modules.back()];
+        const auto import = imports.find(written.text);
+        if (import == imports.end()) {
+            report("view_name", alias,
+                   "No shader is imported as '" + written.text +
+                       "'; import one with `import shader \"<file>.slang\" as " + written.text + "`.");
+            return std::nullopt;
+        }
+        const auto& resolve = bound.shaders_ ? bound.shaders_ : fallback.shaders_;
+        if (!resolve) {
+            if (!checking)
+                report("view_import", import->second.span,
+                       "Supply the view's shaders to import '" + import->second.file +
+                           "', with ViewScope::shaders, LoadedView::shaders or Runtime::view_shaders.");
+            return std::nullopt;
+        }
+        const auto shader = resolve(import->second.file);
+        if (!shader) {
+            report("view_import", import->second.span, "The host has no shader '" + import->second.file + "'.");
+            return std::nullopt;
+        }
+        const auto& declared = shader->parameters;
+        if (declared.profile == ShaderProfile::sdf_v1) {
+            report("view_value", alias,
+                   "'" + written.text + "' is a shape shader (sdf-v1); `" + property.name + "` takes a fill shader.");
+            return std::nullopt;
+        }
+        bool valid = true;
+        NamedShaderParameters values;
+        for (const auto& member : *written.members) {
+            const auto slot = find_parameter(declared, member.name);
+            if (values.contains(member.name)) {
+                report("view_property", member.span, "Set `" + member.name + "` once.");
+                valid = false;
+                continue;
+            }
+            if (!slot) {
+                std::string names;
+                for (const auto& parameter : declared.parameters)
+                    names += (names.empty() ? "" : ", ") + ("`" + parameter.name + "`");
+                report("view_property", member.span,
+                       "'" + written.text + "' declares no parameter '" + member.name + "'" +
+                           (names.empty() ? std::string("; it declares none.") : "; it declares " + names + "."));
+                valid = false;
+                continue;
+            }
+            std::optional<ProceduralValue> value;
+            switch (declared.parameters[*slot].kind) {
+                case ProceduralValueKind::number:
+                    if (const auto number = this->number(member)) value = *number;
+                    break;
+                case ProceduralValueKind::point:
+                    if (const auto made = point(member)) value = *made;
+                    break;
+                case ProceduralValueKind::color:
+                    if (const auto made = shader_color(member)) value = *made;
+                    break;
+                case ProceduralValueKind::texture:
+                    report("view_value", member.span,
+                           "`" + member.name +
+                               "` is a texture parameter, which a view cannot give yet; give the fill in C++.");
+                    break;
+            }
+            if (value)
+                values.emplace(member.name, std::move(*value));
+            else
+                valid = false;
+        }
+        for (const auto& parameter : declared.parameters) {
+            if (values.contains(parameter.name) ||
+                std::any_of(written.members->begin(), written.members->end(),
+                            [&](const Property& member) { return member.name == parameter.name; }))
+                continue;
+            if (parameter.editor && parameter.editor->default_value) {
+                values.emplace(parameter.name, *parameter.editor->default_value);
+                continue;
+            }
+            report("view_value", alias,
+                   "Give '" + written.text + "' a value for `" + parameter.name + "`, which declares no default.");
+            valid = false;
+        }
+        if (!valid) return std::nullopt;
+        return ProceduralFill{.shader = shader->identity, .named_parameters = std::move(values)};
+    }
+    // A background: a color, or an imported shader's procedural fill painted transparent where no backend draws it.
+    void background(const Property& property, StyleDeclarations& style) {
+        if (property.value.form != Written::Form::shader) {
+            if (const auto value = color(property)) style.background = *value;
+            return;
+        }
+        if (auto fill = shader_fill(property)) {
+            style.background = Color{};
+            style.background_gradient = std::optional<Gradient>{};
+            style.background_procedural = std::optional<ProceduralFill>{std::move(*fill)};
+        }
+    }
     // Applies a property every element takes; false when it is not one.
     bool common(const Property& property, Props& props) {
         auto& style = props.style;
@@ -632,7 +825,7 @@ struct detail::ViewLoader {
         } else if (name == "stack_vertical") {
             if (const auto value = keyword(property, cell_words)) style.stack_vertical = *value;
         } else if (name == "background") {
-            if (const auto value = color(property)) style.background = *value;
+            background(property, style);
         } else if (name == "color") {
             if (const auto value = color(property)) style.color = *value;
         } else if (name == "border_color") {
@@ -680,6 +873,10 @@ struct detail::ViewLoader {
             const auto& name = property.name;
             if (!seen.insert(name).second)
                 report("view_property", property.span, "Set `" + name + "` once.");
+            else if (property.value.form == Written::Form::shader)
+                report("view_value", property.value.span,
+                       "A style cannot give a shader fill yet; give it on the element as `" + name + ": " +
+                           property.value.text + " { ... }`.");
             else if (name == "id" || name == "key" || name == "classes" || name == "font_role" || name == "style" ||
                      !common(property, props))
                 report("view_property", property.span,
@@ -1766,6 +1963,7 @@ struct ImportLoader {
         tree.files.push_back(file);
         tree.visible.emplace_back();
         tree.visible_styles.emplace_back();
+        tree.shaders.emplace_back();
         own.emplace_back();
         own_styles.emplace_back();
         if (imported)
@@ -1774,6 +1972,17 @@ struct ImportLoader {
                     fail(file, declaration.span, "An imported file defines components, not a view.");
         loading.push_back(file);
         for (const auto& import : parsed.imports) {
+            if (import.shader) {
+                const auto path = resource_path(import.path, file, ".slang");
+                if (!path)
+                    fail(file, import.span,
+                         "Import a .slang shader by a path relative to this file, with `/` between folders, that "
+                         "stays within the root.");
+                tree.shaders[module].emplace(import.alias, detail::ViewTree::ShaderImport{*path, import.span});
+                if (std::find(tree.shader_files.begin(), tree.shader_files.end(), *path) == tree.shader_files.end())
+                    tree.shader_files.push_back(*path);
+                continue;
+            }
             const auto path = import_path(import.path, file);
             if (!path)
                 fail(file, import.span,
@@ -1828,30 +2037,7 @@ struct ImportLoader {
 } // namespace
 
 std::optional<std::string> import_path(std::string_view path, std::string_view from) {
-    constexpr std::string_view extension = ".kumihimo";
-    if (path.empty() || path.front() == '/' || path.find_first_of("\\:") != std::string_view::npos ||
-        path.size() <= extension.size() || !path.ends_with(extension))
-        return std::nullopt;
-    std::vector<std::string_view> segments;
-    // The folders of the importing file, then the path's segments.
-    for (std::size_t at = 0, slash; (slash = from.find('/', at)) != std::string_view::npos; at = slash + 1)
-        segments.push_back(from.substr(at, slash - at));
-    for (std::size_t at = 0; at <= path.size();) {
-        const auto slash = std::min(path.find('/', at), path.size());
-        const auto segment = path.substr(at, slash - at);
-        at = slash + 1;
-        if (segment.empty()) return std::nullopt;
-        if (segment == ".") continue;
-        if (segment == "..") {
-            if (segments.empty()) return std::nullopt;
-            segments.pop_back();
-            continue;
-        }
-        segments.push_back(segment);
-    }
-    std::string joined;
-    for (const auto segment : segments) joined += (joined.empty() ? "" : "/") + std::string(segment);
-    return joined;
+    return resource_path(path, from, ".kumihimo");
 }
 
 Result<LoadedView> LoadedView::parse(std::string_view source, std::string file, const ViewSources& sources) {
@@ -1867,6 +2053,7 @@ Result<LoadedView> LoadedView::parse(std::string_view source, std::string file, 
 const std::string& LoadedView::name() const noexcept { return tree_->name; }
 const std::string& LoadedView::file() const noexcept { return tree_->files.front(); }
 const std::vector<std::string>& LoadedView::files() const noexcept { return tree_->files; }
+const std::vector<std::string>& LoadedView::shader_files() const noexcept { return tree_->shader_files; }
 bool LoadedView::declares_interface() const noexcept { return !tree_->interface.empty(); }
 
 Result<Element> LoadedView::compose(const ViewScope& fallback) const {

@@ -25,6 +25,19 @@ using ViewField = std::variant<std::string, double, bool>;
 // `<item>.<field>`. Name fields as the view names anything: a letter or `_`, then letters, digits and `_`.
 using ViewRecord = std::map<std::string, ViewField, std::less<>>;
 
+// A shader `import shader "<file>" as <Alias>` names, as the host's renderer registers it: the logical identity a
+// procedural fill requests and the parameters reflected from its compiled artifact, such as a manifest the build
+// wrote beside it.
+struct ViewShader {
+    std::string identity;
+    ShaderParameters parameters;
+};
+// The shader of a file a view imports, by its identity relative to the host's asset root, such as
+// "shaders/aurora.slang", or no value when the host has none of that name. Core reads no shader: the host decides
+// what a file names and which declaration it has now, so a view composed after a shader reload is checked against
+// the reloaded declaration.
+using ViewShaders = std::function<std::optional<ViewShader>(std::string_view file)>;
+
 // The names a `.kumihimo` view refers to, which the host supplies: values a property reads, states a control binds,
 // lists a view repeats over and commands a control requests. A view reaches nothing else, so every name it uses is
 // checked, with its type, when it is composed. A later entry under a name replaces an earlier one of the same kind.
@@ -72,6 +85,12 @@ public:
         fonts_.insert_or_assign(std::move(name), font);
         return *this;
     }
+    // What each `import shader` of the view names. A view that gives an element a shader fill needs one; without it,
+    // composing reports view_import at the import.
+    ViewScope& shaders(ViewShaders shaders) {
+        shaders_ = std::move(shaders);
+        return *this;
+    }
     // Whether the scope holds anything under this name.
     bool contains(std::string_view name) const {
         return values_.contains(name) || states_.contains(name) || lists_.contains(name) || commands_.contains(name) ||
@@ -98,6 +117,7 @@ private:
     };
     std::map<std::string, Data, std::less<>> data_;
     std::map<std::string, FontId, std::less<>> fonts_;
+    ViewShaders shaders_;
     std::function<std::optional<ScrollBox>(std::string_view)> scroll_boxes_;
     friend struct detail::ViewLoader;
 };
@@ -136,6 +156,14 @@ std::optional<std::string> import_path(std::string_view path, std::string_view f
 // supplies each imported file, at most max_view_files in all, and import problems are reported as view_import.
 // `style <Name> { <property>: <value> ... hover { ... } }` declares a style, whose rules LoadedView::sheet returns
 // and which `style: <Name>` gives an element as the class of its name; load_view composes the element only.
+// `import shader "<file>.slang" as <Alias>` lines name a shader the host resolves through ViewScope::shaders, and
+// `background: <Alias> { <parameter>: <value> ... }` gives an element that shader's procedural fill. Each value is
+// checked against the declared parameter of its name and read when the view is composed: a number, a name or
+// expression that reads one; a point as two numbers or Point host data; a color, a color state or Color host data. A
+// parameter the view leaves out takes the declaration's default. view_import reports a shader the host does not
+// resolve, view_property a parameter the shader does not declare and view_value a value of the wrong kind, a missing
+// value without a default, a texture parameter and a shader of another profile.
+
 Result<Element> load_view(std::string_view source, std::string file, const ViewScope& scope,
                           const ViewSources& sources = {});
 
@@ -199,6 +227,14 @@ public:
         scope_.font(std::move(name), font);
         return *this;
     }
+    // What the view's `import shader` lines name; it replaces the fallback's.
+    LoadedView& shaders(ViewShaders shaders) {
+        scope_.shaders(std::move(shaders));
+        return *this;
+    }
+    // The identity of each shader file the view's files import, in the order they were loaded, each once: the files
+    // a host watches to reload the view's shaders.
+    const std::vector<std::string>& shader_files() const noexcept;
     // Composes the view as load_view does: each name resolves first to what this view binds, then to the
     // fallback's entry of that name, checked with its type. Reports view_kind, view_property, view_value and
     // view_name.
