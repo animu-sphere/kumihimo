@@ -156,6 +156,8 @@ std::optional<std::string> import_path(std::string_view path, std::string_view f
 // supplies each imported file, at most max_view_files in all, and import problems are reported as view_import.
 // `style <Name> { <property>: <value> ... hover { ... } }` declares a style, whose rules LoadedView::sheet returns
 // and which `style: <Name>` gives an element as the class of its name; load_view composes the element only.
+// `token <name>: <color | number | edges> = <value>` declares a theme token, which a style reads with `token(<name>)`
+// as a theme binding whose fallback is the token's default.
 // `import shader "<file>.slang" as <Alias>` lines name a shader the host resolves through ViewScope::shaders, and
 // `background: <Alias> { <parameter>: <value> ... }` gives an element that shader's procedural fill. Each value is
 // checked against the declared parameter of its name and read when the view is composed: a number, a name or
