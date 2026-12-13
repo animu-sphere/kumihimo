@@ -1082,6 +1082,81 @@ void frame_time() {
     check(shader_time() == 3.5f, "Feedback must paint at the accepted time");
 }
 
+// A host binds external textures for the runtime's own paint: the image sits above the view's background and
+// below its overlay, and binding moves paint alone.
+void external_textures() {
+    PlaceholderTextShaper text;
+    StyleSheet sheet;
+    const Color dark{.1f, .1f, .1f, 1};
+    sheet.rules.push_back({StyleSelector::of_id("scene"), {.background = dark}});
+    bool refuse = false;
+    Runtime app({.viewport = viewport,
+                 .text = &text,
+                 .sheet = &sheet,
+                 .prepare = [&](const UiDrawList&) -> std::vector<Diagnostic> {
+                     if (refuse) return {{"host_paint", Severity::error, "/paint", "No room for this paint."}};
+                     return {};
+                 }});
+    (void)app.command(Command("app.reset", "Reset"));
+    const ExternalTexture scene{"scene", ImageHandle{7}, {64, 32}};
+    check(!take(app.bind_external_textures({scene})).replaced && app.external_textures().size() == 1,
+          "Binding before mount must keep the bindings for the first presentation");
+    take(app.mount([&] {
+        return Column({ExternalTextureView("Scene", "scene", {Button("Reset", "app.reset").id("reset")})
+                           .id("scene")
+                           .width(100.f)
+                           .height(50.f)})
+            .id("root");
+    }));
+    const auto image_at = [&]() -> std::optional<std::size_t> {
+        const auto& commands = app.frame().commands;
+        for (std::size_t i = 0; i < commands.size(); ++i)
+            if (const auto* image = std::get_if<DrawImage>(&commands[i]); image && image->image == scene.image)
+                return i;
+        return std::nullopt;
+    };
+    const auto background_at = [&]() -> std::optional<std::size_t> {
+        const auto& commands = app.frame().commands;
+        for (std::size_t i = 0; i < commands.size(); ++i)
+            if (const auto* rect = std::get_if<DrawRect>(&commands[i]); rect && rect->color == dark) return i;
+        return std::nullopt;
+    };
+    check(image_at() && background_at() && *background_at() < *image_at() &&
+              *image_at() + 1 < app.frame().commands.size(),
+          "The bound image must paint above the view's background and below its overlay");
+
+    const auto requests = take(app.external_texture_requests(2));
+    check(requests.size() == 1 && requests[0].name == "scene" && requests[0].extent == TextureExtent{200, 100} &&
+              requests[0].visible,
+          "Requests must size the producer from the accepted presentation");
+
+    const auto before = app.inspection();
+    const auto cleared = take(app.bind_external_textures({}));
+    check(cleared.replaced && !image_at() && app.inspection() == before,
+          "Unbinding must repaint without the image and keep every other observation");
+    check(!take(app.bind_external_textures({})).replaced, "The same bindings must not change the frame");
+
+    const auto invalid = app.bind_external_textures({scene, {"scene", ImageHandle{}, {0, 4}}});
+    check(!invalid && has(invalid.diagnostics, "duplicate_texture", "/external_textures/1/name") &&
+              has(invalid.diagnostics, "invalid_handle", "/external_textures/1/image") &&
+              app.external_textures().empty(),
+          "Invalid bindings must be rejected at their index and keep the previous bindings");
+    refuse = true;
+    check(!app.bind_external_textures({scene}) && app.external_textures().empty() && !image_at(),
+          "A paint the host cannot prepare must keep the previous bindings and frame");
+    refuse = false;
+
+    // Recordings do not carry bindings; binding must not stop a recording.
+    check(app.record().empty() && app.recording(), "Recording must start");
+    check(take(app.bind_external_textures({scene})).replaced && image_at(), "Binding must repaint while recording");
+    check(take(app.resize({300, 150})).replaced && image_at() && bool(app.recording()),
+          "A later presentation must keep the bindings and the recording");
+
+    Runtime bare({.viewport = viewport, .text = &text});
+    check(has(bare.external_texture_requests().diagnostics, "runtime_unmounted", ""),
+          "Requests need a mounted runtime");
+}
+
 // Switching a standard fill or shape to a Slang one changes paint alone: the tree, layout and focus stay.
 void shader_fills() {
     PlaceholderTextShaper text;
@@ -3934,6 +4009,7 @@ int main() {
         appearance();
         click_offsets();
         frame_time();
+        external_textures();
         shader_fills();
         shader_checks();
         eased_fills();

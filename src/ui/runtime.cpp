@@ -2652,6 +2652,55 @@ Result<RuntimeUpdate> Runtime::advance(double time) {
     });
 }
 
+Result<RuntimeUpdate> Runtime::bind_external_textures(std::vector<ExternalTexture> textures) {
+    return profiled([&]() -> Result<RuntimeUpdate> {
+        std::vector<Diagnostic> diagnostics;
+        for (std::size_t i = 0; i < textures.size(); ++i) {
+            const auto path = "/external_textures/" + std::to_string(i);
+            for (auto diagnostic : kumihimo::validate(textures[i])) {
+                diagnostic.path = path + diagnostic.path;
+                diagnostics.push_back(std::move(diagnostic));
+            }
+            for (std::size_t j = 0; j < i; ++j)
+                if (textures[j].name == textures[i].name) {
+                    diagnostics.push_back({"duplicate_texture", Severity::error, path + "/name",
+                                           "Bind each external texture slot at most once."});
+                    break;
+                }
+        }
+        if (!diagnostics.empty()) return {std::nullopt, std::move(diagnostics)};
+        if (textures == external_textures_) return {RuntimeUpdate{}, {}};
+        if (!accepted_) {
+            external_textures_ = std::move(textures);
+            return {RuntimeUpdate{}, {}};
+        }
+        // Bindings move paint only, at the accepted time: styles, layout, focus and pointer state stay as accepted.
+        auto previous = std::exchange(external_textures_, std::move(textures));
+        auto paint =
+            this->paint(*accepted_->tree, accepted_->styles, accepted_->layout, &accepted_->transitions, time_);
+        if (!paint) {
+            external_textures_ = std::move(previous);
+            return located<RuntimeUpdate>(*accepted_, paint);
+        }
+        if (*paint.value != accepted_->paint)
+            if (auto prepared = prepared_paint(*paint.value); !prepared) {
+                external_textures_ = std::move(previous);
+                return fail<RuntimeUpdate>(prepared);
+            }
+        RuntimeUpdate update;
+        update.replaced = *paint.value != accepted_->paint;
+        if (update.replaced) accepted_->paint = std::move(*paint.value);
+        return recorded({std::move(update), {}});
+    });
+}
+
+Result<std::vector<ExternalTextureRequest>> Runtime::external_texture_requests(float device_scale) const {
+    if (!accepted_)
+        return fail<std::vector<ExternalTextureRequest>>(error("runtime_unmounted", "Mount the runtime first."));
+    return kumihimo::external_texture_requests(
+        {accepted_->tree.get(), accepted_->styles, &accepted_->layout, device_scale});
+}
+
 bool Runtime::transitioning() const {
     return options_.transitions && accepted_ && accepted_->transitions.running(time_);
 }
@@ -2684,7 +2733,7 @@ Result<UiDrawList> Runtime::paint(const UiTree& tree, std::span<const ResolvedSt
         }
         styles = eased;
     }
-    auto built = build_paint_list({&tree, styles, &layout, options_.text, time});
+    auto built = build_paint_list({&tree, styles, &layout, options_.text, time, {}, external_textures_});
     if (options_.profiler && built) options_.profiler->count(WorkCounter::draw_commands, built.value->commands.size());
     return built;
 }
@@ -2736,8 +2785,20 @@ std::optional<std::string> Runtime::replayed_focus() const {
 
 bool Runtime::replayed() const {
     // Paint differs first in most cases, and costs less than capturing the session's inspection.
-    if (replay_->output().generations.empty() || replay_->output().generations.back().paint != accepted_->paint)
-        return false;
+    if (replay_->output().generations.empty()) return false;
+    if (external_textures_.empty()) {
+        if (replay_->output().generations.back().paint != accepted_->paint) return false;
+    } else {
+        // Recordings do not carry bindings, so playback paints the slots unbound: compare without their images.
+        auto unbound = accepted_->paint;
+        std::erase_if(unbound.commands, [&](const auto& command) {
+            const auto* image = std::get_if<DrawImage>(&command);
+            return image && std::ranges::any_of(external_textures_, [&](const ExternalTexture& texture) {
+                       return texture.image == image->image;
+                   });
+        });
+        if (replay_->output().generations.back().paint != unbound) return false;
+    }
     auto captured = replay_->capture();
     if (!captured) return false;
     const auto& mine = accepted_->inspection.elements;
