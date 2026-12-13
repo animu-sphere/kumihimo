@@ -91,8 +91,9 @@ int schema() {
     using authoring::ViewValueType;
     const char* const types[] = {"text",  "string",  "identifier", "number",  "whole",   "boolean",
                                  "color", "size",    "keyword",    "numbers", "strings", "range",
-                                 "state", "command", "data",       "tracks",  "track"};
-    const char* const children[] = {"none", "elements", "two_panes", "options", "tabs", "components", "sections"};
+                                 "state", "command", "data",       "tracks",  "track",   "records"};
+    const char* const children[] = {"none", "elements",   "two_panes", "options",
+                                    "tabs", "components", "sections",  "columns"};
     const std::pair<authoring::ViewStateTypes, const char*> states[] = {
         {authoring::ViewStateTypes::boolean, "bool"},
         {authoring::ViewStateTypes::text_edit, "text_edit"},
@@ -131,7 +132,8 @@ int schema() {
     std::cout << "\n  ],\n  \"element_properties\": " << properties(authoring::view_element_properties(), "    ")
               << ",\n  \"entry_properties\": " << properties(authoring::view_entry_properties(), "    ")
               << ",\n  \"component_properties\": " << properties(authoring::view_component_properties(), "    ")
-              << ",\n  \"section_properties\": " << properties(authoring::view_section_properties(), "    ") << "\n}\n";
+              << ",\n  \"section_properties\": " << properties(authoring::view_section_properties(), "    ")
+              << ",\n  \"column_properties\": " << properties(authoring::view_column_properties(), "    ") << "\n}\n";
     return 0;
 }
 

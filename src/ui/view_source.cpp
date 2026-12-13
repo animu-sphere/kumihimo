@@ -738,6 +738,39 @@ struct detail::ViewLoader {
             for (const auto& child : arm) declared_slots(child, names);
     }
 
+    // The records of a list a property names, such as a Table's rows.
+    std::optional<std::vector<ViewRecord>> records(const Property& property) {
+        const auto& written = property.value;
+        if (written.form != Written::Form::name) {
+            report("view_value", written.span, "Name a list of records for `" + property.name + "`.");
+            return std::nullopt;
+        }
+        const auto& name = written.text;
+        if (!reaches(name, written.span, Reach::list)) return std::nullopt;
+        const auto& names = scope(name);
+        const auto found = names.lists_.find(name);
+        const auto* list =
+            found == names.lists_.end() ? nullptr : std::get_if<Value<std::vector<ViewRecord>>>(&found->second);
+        if (!list) {
+            report("view_name", written.span,
+                   found != names.lists_.end() || names.contains(name)
+                       ? "'" + name + "' is not a list of records; `" + property.name + "` reads one."
+                       : "No list the view reaches is named '" + name + "'.");
+            return std::nullopt;
+        }
+        try {
+            return list->read();
+        } catch (const ReactiveError& error) {
+            errors.push_back(error.diagnostic());
+            return std::nullopt;
+        }
+    }
+    // A record field as a cell or key shows it: a string as written, a number in its shortest decimal form.
+    static std::string shown(const ViewField& field) {
+        if (const auto* text = std::get_if<std::string>(&field)) return *text;
+        if (const auto* number = std::get_if<double>(&field)) return format_number(*number);
+        return std::get<bool>(field) ? "true" : "false";
+    }
     // The items a `for` repeats over: distinct strings, or records whose elements' keys tell them apart.
     using Items = std::variant<std::vector<std::string>, std::vector<ViewRecord>>;
     std::optional<Items> list(const Node& node) {
@@ -926,10 +959,12 @@ struct detail::ViewLoader {
         std::string key, label;
         std::vector<Element> panel;
         const ViewScope::State* expanded = nullptr;
+        GridTrack width = GridTrack::fraction();
     };
     std::optional<Entry> entry(const Node& node, std::span<const ViewPropertyDescriptor> descriptors) {
         std::optional<std::string> key, label;
         const ViewScope::State* toggled = nullptr;
+        GridTrack made_width = GridTrack::fraction();
         bool valid = true;
         std::set<std::string, std::less<>> seen;
         for (const auto& property : node.properties) {
@@ -948,6 +983,14 @@ struct detail::ViewLoader {
                 key = identifier(property);
             } else if (name == "label") {
                 label = literal(property);
+            } else if (name == "width") {
+                auto track = tracks(property);
+                if (track && track->size() == 1 && track->front().kind != GridTrack::Kind::automatic) {
+                    made_width = track->front();
+                } else {
+                    if (track) report("view_value", property.value.span, "Give `width` points or an fr share.");
+                    valid = false;
+                }
             } else if (name == "expanded") {
                 toggled = state(property, descriptor->states, descriptor->accepts);
                 valid = valid && toggled;
@@ -960,9 +1003,10 @@ struct detail::ViewLoader {
             }
         Entry made;
         made.expanded = toggled;
-        if (node.kind == "Option") {
+        made.width = made_width;
+        if (node.kind == "Option" || node.kind == "TableColumn") {
             if (!node.children.empty()) {
-                report("view_property", node.children.front().span, "Option holds no child elements.");
+                report("view_property", node.children.front().span, node.kind + " holds no child elements.");
                 valid = false;
             }
         } else {
@@ -1000,7 +1044,7 @@ struct detail::ViewLoader {
         const Property* property = nullptr;
         std::variant<std::monostate, Value<std::string>, std::string, float, int, bool, Color, PlotRange,
                      const ViewScope::State*, const CommandHandle*, const ViewScope::Data*, std::vector<GridTrack>,
-                     GridTrack>
+                     GridTrack, std::vector<ViewRecord>>
             value;
     };
     // An element's widget properties in its descriptor's order, and whether every one is present where required
@@ -1046,6 +1090,9 @@ struct detail::ViewLoader {
                 break;
             case ViewValueType::tracks:
                 if (auto value = tracks(property)) out = std::move(*value);
+                break;
+            case ViewValueType::records:
+                if (auto value = records(property)) out = std::move(*value);
                 break;
             case ViewValueType::track:
                 if (auto value = tracks(property)) {
@@ -1355,6 +1402,37 @@ struct detail::ViewLoader {
                    ? VerticalScrollbar(title, box.viewport.height, box.geometry, requested, std::move(bar))
                    : HorizontalScrollbar(title, box.viewport.width, box.geometry, requested, std::move(bar));
     }
+    std::optional<Element> lower_table(const Node& node, Props&& props, Arguments& arguments, bool) {
+        auto columns = entries(node, "TableColumn", widget_table::column_properties);
+        const auto* rows = arguments.get<std::vector<ViewRecord>>("rows");
+        if (!arguments.valid || !columns || !rows) return std::nullopt;
+        std::vector<TableColumn> made_columns;
+        for (auto& column : *columns)
+            made_columns.push_back({std::move(column.key), std::move(column.label), column.width});
+        const auto& key = *arguments.get<std::string>("row_key");
+        const auto span = arguments["rows"].property->value.span;
+        std::vector<TableRow> made_rows;
+        // A field a record lacks is located at `rows`; a host-free check, whose records are stand-ins, shows it empty.
+        const auto field = [&](const ViewRecord& record, const std::string& name) -> std::optional<std::string> {
+            if (const auto found = record.find(name); found != record.end()) return shown(found->second);
+            if (checking) return std::string(name == key ? "row" : "");
+            report("view_value", span, "A record of `rows` has no `" + name + "` field.");
+            return std::nullopt;
+        };
+        for (const auto& record : *rows) {
+            auto row_key = field(record, key);
+            if (!row_key) return std::nullopt;
+            TableRow row{.key = std::move(*row_key)};
+            for (const auto& column : made_columns) {
+                auto cell = field(record, column.key);
+                if (!cell) return std::nullopt;
+                row.cells.push_back(std::move(*cell));
+            }
+            made_rows.push_back(std::move(row));
+        }
+        return Table(*arguments.get<std::string>("label"), std::move(made_columns), std::move(made_rows),
+                     {.node = std::move(props)});
+    }
     std::optional<Element> lower_line_plot(const Node&, Props&& props, Arguments& arguments, bool) {
         auto series = data<std::vector<PlotSeries>>(arguments, "series");
         LinePlotProps plot{.node = std::move(props)};
@@ -1409,6 +1487,7 @@ constexpr Lowering lowerings[] = {
     {"VerticalSplitPane", &Loader::lower_split_pane},
     {"VerticalScrollbar", &Loader::lower_scrollbar},
     {"HorizontalScrollbar", &Loader::lower_scrollbar},
+    {"Table", &Loader::lower_table},
     {"LinePlot", &Loader::lower_line_plot},
 };
 constexpr bool lowerings_match() {
@@ -1447,6 +1526,8 @@ std::optional<Element> detail::ViewLoader::element(const Node& node, bool root) 
             message = "Write a Component inside a VectorInput.";
         else if (node.kind == "Section")
             message = "Write a Section inside an Accordion.";
+        else if (node.kind == "TableColumn")
+            message = "Write a TableColumn inside a Table.";
         else {
             const auto kinds = view_widgets();
             message = "Use a component or";

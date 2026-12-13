@@ -1193,6 +1193,7 @@ struct SchemaRun {
         (void)app.state("scale", 120.0f);
         (void)app.state("draft", take(make_text_edit_state(1, "Ada")));
         (void)app.state("frames", std::vector<PlotSeries>{{.key = "cpu", .label = "CPU", .values = {4, 6, 5}}});
+        (void)app.state("uploads", std::vector<ViewRecord>{{{"kind", std::string("mesh")}, {"count", 2.0}}});
         (void)take(app.command(Command("app.press", "Press")));
     }
     Result<RuntimeUpdate> mount(const std::string& source) {
@@ -1221,6 +1222,7 @@ std::string smallest(std::string_view kind) {
         {"VerticalScrollbar", "id: w label: \"V\" target: box on activate: app.press"},
         {"HorizontalScrollbar", "id: w label: \"H\" target: box on activate: app.press"},
         {"LinePlot", "id: w label: \"P\" series: frames"},
+        {"Table", "id: w label: \"T\" rows: uploads row_key: kind TableColumn { key: count label: \"C\" }"},
     };
     const auto found = bodies.find(kind);
     return std::string(kind) + " { " + (found == bodies.end() ? std::string("id: w") : found->second) + " }";
@@ -1241,12 +1243,14 @@ void schema() {
         return std::any_of(everywhere.begin(), everywhere.end(),
                            [&](const ViewPropertyDescriptor& property) { return property.name == name; });
     };
-    check(view_widgets().size() == 22 && find_view_widget("LinePlot") == &view_widgets().back() &&
-              !find_view_widget("Table") && !find_view_widget("slider"),
+    check(view_widgets().size() == 23 && find_view_widget("LinePlot") == &view_widgets().back() &&
+              !find_view_widget("TreeTable") && !find_view_widget("slider"),
           "The schema must list each built-in kind once, found by its exact name");
     check(view_entry_properties().size() == 2 && view_entry_properties()[0].required &&
               view_entry_properties()[1].required,
           "An entry must need its key and label");
+    check(view_column_properties().size() == 3 && view_column_properties()[2].fallback == "1fr",
+          "A TableColumn must default its width to one share");
     check(view_section_properties().size() == 3 &&
               std::all_of(view_section_properties().begin(), view_section_properties().end(),
                           [](const ViewPropertyDescriptor& property) { return property.required; }),
@@ -1709,6 +1713,81 @@ view Viewport {
     click(cpp, {300, 160});
     check((pressed == std::vector<std::string>{"tool", "scene", "tool", "scene"}),
           "The toolbar must take the pointer over the scene, and the scene everywhere else");
+}
+
+// A Table written in a view over records presents what the same C++ Table presents, with header columns sized by
+// their declarations, and follows its records when they change each frame.
+void table_parity() {
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {420, 200}, .text = &text}), view({.viewport = {420, 200}, .text = &text});
+    const auto upload = [](std::string kind, double frame, std::string session) {
+        return ViewRecord{{"kind", std::move(kind)}, {"frame", frame}, {"session", std::move(session)}};
+    };
+    const std::vector<ViewRecord> first{upload("mesh", 120, "a"), upload("texture", 118.5, "a")};
+    const std::vector<ViewRecord> second{upload("texture", 121, "b"), upload("mesh", 121, "b"),
+                                         upload("skin", 121, "b")};
+    const auto rows_of = [](const std::vector<ViewRecord>& records) {
+        std::vector<TableRow> rows;
+        for (const auto& record : records)
+            rows.push_back(
+                {std::get<std::string>(record.at("kind")),
+                 {std::get<std::string>(record.at("kind")), format_number(std::get<double>(record.at("frame"))),
+                  std::get<std::string>(record.at("session"))}});
+        return rows;
+    };
+    const auto shown = cpp.state("shown", first);
+    take(cpp.mount([&] {
+        return Column({Table("Uploads",
+                             {{"kind", "Kind", GridTrack::fraction(2)},
+                              {"frame", "Last frame", GridTrack::points(90)},
+                              {"session", "Session", GridTrack::fraction(1)}},
+                             rows_of(shown.read()), {.node = {.id = "uploads"}})})
+            .id("root");
+    }));
+    const auto uploads = view.state("upload_rows", first);
+    take(view.mount(take(Runtime::load_view(R"view(
+view Uploads {
+    Column {
+        id: root
+        Table {
+            id: uploads
+            label: "Uploads"
+            rows: upload_rows
+            row_key: kind
+            TableColumn { key: kind label: "Kind" width: 2fr }
+            TableColumn { key: frame label: "Last frame" width: 90 }
+            TableColumn { key: session label: "Session" }
+        }
+    }
+}
+)view",
+                                            "uploads.kumihimo"))));
+    same(cpp, view, "A view's Table must present what the C++ Table presents");
+    (void)take(cpp.update([&](Change& change) { change.set(shown, second); }));
+    (void)take(view.update([&](Change& change) { change.set(uploads, second); }));
+    same(cpp, view, "A view's Table must follow its records alike");
+    check(take(view.semantic(table_cell_id("uploads", "skin", "frame"))).value == "121",
+          "A number field must show in its shortest decimal form");
+
+    const auto scope =
+        ViewScope()
+            .list("upload_rows",
+                  Value<std::vector<ViewRecord>>(std::vector<ViewRecord>{{{"kind", std::string("mesh")}}}))
+            .list("names", Value<std::vector<std::string>>(std::vector<std::string>{"a"}));
+    const std::string missing =
+        R"(view V { Table { id: t label: "T" rows: upload_rows row_key: kind TableColumn { key: frame label: "F" } } })";
+    check(reports(load(missing, scope), "view_value", missing, "upload_rows"),
+          "A record without a column's field must be located at `rows`");
+    const std::string strings =
+        R"(view V { Table { id: t label: "T" rows: names row_key: kind TableColumn { key: kind label: "K" } } })";
+    check(reports(load(strings, scope), "view_name", strings, "names"), "A list of strings must not be a Table's rows");
+    const std::string automatic =
+        R"(view V { Table { id: t label: "T" rows: upload_rows row_key: kind TableColumn { key: kind label: "K" width: auto } } })";
+    check(reports(load(automatic, scope), "view_value", automatic, "auto"),
+          "A content-sized TableColumn must be located, as every row shares its tracks");
+    const std::string stray = R"(view V { Column { TableColumn { key: k label: "K" } } })";
+    check(reports(load(stray, scope), "view_kind", stray, R"(TableColumn { key: k label: "K" })"),
+          "A TableColumn outside a Table must be located");
 }
 
 // The C++ LinePlot written in C++, with every option.
@@ -2285,6 +2364,7 @@ int main() {
         line_plot_parity();
         grid_parity();
         stack_parity();
+        table_parity();
         radio_group_parity();
         accordion_parity();
         number_input_parity();

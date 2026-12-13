@@ -79,6 +79,15 @@ inline constexpr P grid_properties[] = {
     {.name = "row_gap", .type = number, .accepts = "points between rows"},
 };
 
+inline constexpr P column_properties[] = {
+    {.name = "key",
+     .type = identifier,
+     .required = true,
+     .accepts = "the record field each cell shows, distinct among the columns"},
+    {.name = "label", .type = string, .required = true, .accepts = "a string"},
+    {.name = "width", .type = track, .fallback = "1fr", .accepts = "points or an fr share"},
+};
+
 inline constexpr P text_properties[] = {
     {.name = "text", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
 };
@@ -147,6 +156,14 @@ inline constexpr P scrollbar_properties[] = {
     {.name = "hovered", .type = boolean, .fallback = "false", .accepts = "a bool"},
     {.name = "focused", .type = boolean, .fallback = "false", .accepts = "a bool"},
 };
+inline constexpr P table_properties[] = {
+    {.name = "label", .type = string, .required = true, .accepts = "a string"},
+    {.name = "rows", .type = records, .required = true, .accepts = "a list of records, one per row"},
+    {.name = "row_key",
+     .type = identifier,
+     .required = true,
+     .accepts = "the record field whose string or number tells the rows apart"},
+};
 inline constexpr P line_plot_properties[] = {
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
     {.name = "series", .type = data, .required = true, .accepts = "std::vector<PlotSeries>"},
@@ -187,6 +204,7 @@ inline constexpr W widgets[] = {
     {"VerticalSplitPane", split_pane_properties, two_panes},
     {"VerticalScrollbar", scrollbar_properties, none},
     {"HorizontalScrollbar", scrollbar_properties, none},
+    {"Table", table_properties, columns},
     {"LinePlot", line_plot_properties, none},
 };
 
