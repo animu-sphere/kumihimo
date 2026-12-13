@@ -664,7 +664,35 @@ struct detail::ViewLoader {
     // file's import of that alias, with each value checked against the declared parameter of its name and every
     // parameter the view leaves out given the declaration's default. A view checked without a host resolves no
     // shader and checks only the alias.
-    std::optional<ProceduralFill> shader_fill(const Property& property) {
+    // A shader instance's request and the color painted where no backend draws the shader.
+    struct ShaderFill {
+        ProceduralFill request;
+        Color fallback;
+    };
+    // The members of a shader instance that set the fill itself rather than a parameter.
+    static bool fill_setting(std::string_view name) {
+        return name == "time" || name == "time_rate" || name == "opacity" || name == "fallback";
+    }
+    // Applies one of the fill's own settings: the shader time at host time 0, shader seconds per host second (0 is a
+    // static fill), the opacity that scales the shader's alpha, and the fallback color.
+    bool setting(const Property& member, ShaderFill& made) {
+        if (member.name == "fallback") {
+            const auto value = color(member);
+            if (value) made.fallback = *value;
+            return value.has_value();
+        }
+        const auto value = number(member);
+        if (!value) return false;
+        if (member.name == "opacity" && !(*value >= 0 && *value <= 1)) {
+            report("view_value", member.value.span, "Give `opacity` a number from 0 to 1.");
+            return false;
+        }
+        (member.name == "time"        ? made.request.time
+         : member.name == "time_rate" ? made.request.time_rate
+                                      : made.request.opacity) = *value;
+        return true;
+    }
+    std::optional<ShaderFill> shader_fill(const Property& property) {
         const auto& written = property.value;
         const SourceSpan alias{written.span.begin, written.span.begin + written.text.size()};
         const auto& imports = tree.shaders[modules.back()];
@@ -694,22 +722,38 @@ struct detail::ViewLoader {
                    "'" + written.text + "' is a shape shader (sdf-v1); `" + property.name + "` takes a fill shader.");
             return std::nullopt;
         }
+        // The fill's own settings share the block with the parameters, so a shader cannot declare their names.
+        for (const auto& parameter : declared.parameters)
+            if (fill_setting(parameter.name)) {
+                report("view_value", alias,
+                       "'" + written.text + "' declares a parameter `" + parameter.name +
+                           "`, a name a view gives the fill itself; give this fill in C++ or rename the parameter.");
+                return std::nullopt;
+            }
         bool valid = true;
+        ShaderFill made;
+        made.request.shader = shader->identity;
         NamedShaderParameters values;
+        std::set<std::string, std::less<>> seen;
         for (const auto& member : *written.members) {
-            const auto slot = find_parameter(declared, member.name);
-            if (values.contains(member.name)) {
+            if (!seen.insert(member.name).second) {
                 report("view_property", member.span, "Set `" + member.name + "` once.");
                 valid = false;
                 continue;
             }
+            if (fill_setting(member.name)) {
+                valid = setting(member, made) && valid;
+                continue;
+            }
+            const auto slot = find_parameter(declared, member.name);
             if (!slot) {
                 std::string names;
                 for (const auto& parameter : declared.parameters)
                     names += (names.empty() ? "" : ", ") + ("`" + parameter.name + "`");
                 report("view_property", member.span,
                        "'" + written.text + "' declares no parameter '" + member.name + "'" +
-                           (names.empty() ? std::string("; it declares none.") : "; it declares " + names + "."));
+                           (names.empty() ? std::string("; it declares none") : "; it declares " + names) +
+                           ", and a fill takes `time`, `time_rate`, `opacity` and `fallback`.");
                 valid = false;
                 continue;
             }
@@ -719,10 +763,10 @@ struct detail::ViewLoader {
                     if (const auto number = this->number(member)) value = *number;
                     break;
                 case ProceduralValueKind::point:
-                    if (const auto made = point(member)) value = *made;
+                    if (const auto point = this->point(member)) value = *point;
                     break;
                 case ProceduralValueKind::color:
-                    if (const auto made = shader_color(member)) value = *made;
+                    if (const auto color = shader_color(member)) value = *color;
                     break;
                 case ProceduralValueKind::texture:
                     report("view_value", member.span,
@@ -736,10 +780,7 @@ struct detail::ViewLoader {
                 valid = false;
         }
         for (const auto& parameter : declared.parameters) {
-            if (values.contains(parameter.name) ||
-                std::any_of(written.members->begin(), written.members->end(),
-                            [&](const Property& member) { return member.name == parameter.name; }))
-                continue;
+            if (seen.contains(parameter.name)) continue;
             if (parameter.editor && parameter.editor->default_value) {
                 values.emplace(parameter.name, *parameter.editor->default_value);
                 continue;
@@ -749,18 +790,20 @@ struct detail::ViewLoader {
             valid = false;
         }
         if (!valid) return std::nullopt;
-        return ProceduralFill{.shader = shader->identity, .named_parameters = std::move(values)};
+        made.request.named_parameters = std::move(values);
+        return made;
     }
-    // A background: a color, or an imported shader's procedural fill painted transparent where no backend draws it.
+    // A background: a color, or an imported shader's procedural fill with the fallback color it paints where no
+    // backend draws the shader, transparent unless given.
     void background(const Property& property, StyleDeclarations& style) {
         if (property.value.form != Written::Form::shader) {
             if (const auto value = color(property)) style.background = *value;
             return;
         }
         if (auto fill = shader_fill(property)) {
-            style.background = Color{};
+            style.background = fill->fallback;
             style.background_gradient = std::optional<Gradient>{};
-            style.background_procedural = std::optional<ProceduralFill>{std::move(*fill)};
+            style.background_procedural = std::optional<ProceduralFill>{std::move(fill->request)};
         }
     }
     // Applies a property every element takes; false when it is not one.
