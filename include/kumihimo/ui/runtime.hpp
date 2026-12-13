@@ -368,6 +368,8 @@ public:
     // Resolves the `import image` lines of the views this runtime mounts; see ViewScope::images. Every composition
     // asks again, so a handle the host rebinds an image under takes effect at the next replacement.
     void view_images(ViewImages images) { names_.images(std::move(images)); }
+    // Resolves the `import font` lines of the views this runtime mounts; see ViewScope::fonts.
+    void view_fonts(ViewFonts fonts) { names_.fonts(std::move(fonts)); }
     // Checks every value a change stages for this state, whoever proposes it: a bound control's generated command,
     // a registered command or a host update. The check can normalize the value in place, such as clamping or
     // trimming it, or reject the whole change with Change::fail, so a bound control validates its value without a

@@ -76,10 +76,11 @@ struct detail::ViewTree {
         std::string file;
         SourceSpan span;
     };
-    // For each file, by alias: the shaders and the images it imports itself.
-    std::vector<std::map<std::string, ShaderImport, std::less<>>> shaders, images;
+    // For each file, by alias: the shaders, the images and the fonts it imports itself.
+    std::vector<std::map<std::string, ShaderImport, std::less<>>> shaders, images, fonts;
     std::vector<std::string> shader_files; // Each shader file imported, once, in the order they were loaded.
     std::vector<std::string> image_files;  // Each image file imported, once, in the order they were loaded.
+    std::vector<std::string> font_files;   // Each font file imported, once, in the order they were loaded.
     std::deque<TokenDeclaration> tokens;   // Each file's tokens in source order, as styles are.
     // For each file, by name: its own tokens and those of the files it imports.
     std::vector<std::map<std::string, const TokenDeclaration*, std::less<>>> visible_tokens;
@@ -294,6 +295,22 @@ struct detail::ViewLoader {
     // The font the host registered under this name, preferring what the view binds. A host table, not a scope
     // name: interfaces declare no fonts, and check_view, which has no host, leaves them unchecked.
     std::optional<FontId> font(std::string_view name, SourceSpan span) {
+        // A font the file imports, which the host's fonts resolve to the FontId its text service has the face of.
+        const auto& imports = tree.fonts[modules.back()];
+        if (const auto import = imports.find(name); import != imports.end()) {
+            const auto& resolve = bound.fonts_by_file_ ? bound.fonts_by_file_ : fallback.fonts_by_file_;
+            if (!resolve) {
+                if (!checking)
+                    report("view_import", import->second.span,
+                           "Supply the view's fonts to import '" + import->second.file +
+                               "', with ViewScope::fonts, LoadedView::fonts or Runtime::view_fonts.");
+                return std::nullopt;
+            }
+            const auto found = resolve(import->second.file);
+            if (!found)
+                report("view_import", import->second.span, "The host has no font '" + import->second.file + "'.");
+            return found;
+        }
         for (const auto* names : {&bound, &fallback})
             if (const auto found = names->fonts_.find(name); found != names->fonts_.end()) return found->second;
         if (!checking)
@@ -2476,6 +2493,7 @@ struct ImportLoader {
         tree.visible_styles.emplace_back();
         tree.shaders.emplace_back();
         tree.images.emplace_back();
+        tree.fonts.emplace_back();
         own.emplace_back();
         own_styles.emplace_back();
         own_tokens.emplace_back();
@@ -2497,6 +2515,19 @@ struct ImportLoader {
                 tree.images[module].emplace(import.alias, detail::ViewTree::ShaderImport{*path, import.span});
                 if (std::find(tree.image_files.begin(), tree.image_files.end(), *path) == tree.image_files.end())
                     tree.image_files.push_back(*path);
+                continue;
+            }
+            if (import.kind == Import::Kind::font) {
+                std::optional<std::string> path;
+                for (const auto extension : {".ttf", ".otf", ".ttc", ".otc"})
+                    if (!path) path = resource_path(import.path, file, extension);
+                if (!path)
+                    fail(file, import.span,
+                         "Import a font file, .ttf, .otf, .ttc or .otc, by a path relative to this file, with `/` "
+                         "between folders, that stays within the root.");
+                tree.fonts[module].emplace(import.alias, detail::ViewTree::ShaderImport{*path, import.span});
+                if (std::find(tree.font_files.begin(), tree.font_files.end(), *path) == tree.font_files.end())
+                    tree.font_files.push_back(*path);
                 continue;
             }
             if (import.kind == Import::Kind::shader) {
@@ -2595,6 +2626,7 @@ const std::string& LoadedView::file() const noexcept { return tree_->files.front
 const std::vector<std::string>& LoadedView::files() const noexcept { return tree_->files; }
 const std::vector<std::string>& LoadedView::shader_files() const noexcept { return tree_->shader_files; }
 const std::vector<std::string>& LoadedView::image_files() const noexcept { return tree_->image_files; }
+const std::vector<std::string>& LoadedView::font_files() const noexcept { return tree_->font_files; }
 bool LoadedView::declares_interface() const noexcept { return !tree_->interface.empty(); }
 
 Result<Element> LoadedView::compose(const ViewScope& fallback) const {
