@@ -59,6 +59,7 @@ enum class ViewChildren {
     options,    // Option entries.
     tabs,       // Tab entries, whose children are the tab's panel.
     components, // Component entries, each a bound number field.
+    sections,   // Section entries, whose children are the section's content.
 };
 
 // A built-in element kind of a `.kumihimo` view: its properties beside those every element takes, and what it holds.
@@ -80,5 +81,7 @@ std::span<const ViewPropertyDescriptor> view_element_properties() noexcept;
 std::span<const ViewPropertyDescriptor> view_entry_properties() noexcept;
 // The properties of a VectorInput's Component entry.
 std::span<const ViewPropertyDescriptor> view_component_properties() noexcept;
+// The properties of an Accordion's Section entry.
+std::span<const ViewPropertyDescriptor> view_section_properties() noexcept;
 
 } // namespace kumihimo::authoring

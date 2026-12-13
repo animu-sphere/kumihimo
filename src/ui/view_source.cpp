@@ -869,35 +869,46 @@ struct detail::ViewLoader {
         return made;
     }
 
-    // An Option of a Dropdown or ComboBox, or a Tab of Tabs, whose children are its panel.
+    // An Option of a Dropdown, ComboBox or RadioGroup, a Tab of Tabs or a Section of an Accordion, whose children
+    // are its panel, with the properties its descriptors list.
     struct Entry {
         std::string key, label;
         std::vector<Element> panel;
+        const ViewScope::State* expanded = nullptr;
     };
-    std::optional<Entry> entry(const Node& node) {
+    std::optional<Entry> entry(const Node& node, std::span<const ViewPropertyDescriptor> descriptors) {
         std::optional<std::string> key, label;
+        const ViewScope::State* toggled = nullptr;
         bool valid = true;
         std::set<std::string, std::less<>> seen;
         for (const auto& property : node.properties) {
             const auto name = (property.event ? "on " : "") + property.name;
+            const auto descriptor =
+                std::find_if(descriptors.begin(), descriptors.end(), [&](const ViewPropertyDescriptor& candidate) {
+                    return !property.event && candidate.name == name;
+                });
             if (!seen.insert(name).second) {
                 report("view_property", property.span, "Set `" + name + "` once.");
+                valid = false;
+            } else if (descriptor == descriptors.end()) {
+                report("view_property", property.span, node.kind + " has no `" + name + "`.");
                 valid = false;
             } else if (name == "key") {
                 key = identifier(property);
             } else if (name == "label") {
                 label = literal(property);
-            } else {
-                report("view_property", property.span, node.kind + " has no `" + name + "`.");
-                valid = false;
+            } else if (name == "expanded") {
+                toggled = state(property, descriptor->states, descriptor->accepts);
+                valid = valid && toggled;
             }
         }
-        for (const auto* required : {"key", "label"})
-            if (!seen.contains(required)) {
-                report("view_property", node.span, node.kind + " needs `" + required + "`.");
+        for (const auto& descriptor : descriptors)
+            if (descriptor.required && !seen.contains(descriptor.name)) {
+                report("view_property", node.span, node.kind + " needs `" + std::string(descriptor.name) + "`.");
                 valid = false;
             }
         Entry made;
+        made.expanded = toggled;
         if (node.kind == "Option") {
             if (!node.children.empty()) {
                 report("view_property", node.children.front().span, "Option holds no child elements.");
@@ -911,8 +922,10 @@ struct detail::ViewLoader {
         made.label = std::move(*label);
         return made;
     }
-    // The entries of a Dropdown, ComboBox or Tabs, which holds only elements of this kind.
-    std::optional<std::vector<Entry>> entries(const Node& node, const char* kind) {
+    // The entries of a Dropdown, ComboBox, RadioGroup, Tabs or Accordion, which holds only elements of this kind.
+    std::optional<std::vector<Entry>>
+    entries(const Node& node, const char* kind,
+            std::span<const ViewPropertyDescriptor> descriptors = widget_table::entry_properties) {
         std::vector<Entry> made;
         bool valid = true;
         for (const auto& child : node.children) {
@@ -920,7 +933,7 @@ struct detail::ViewLoader {
                 report("view_kind", child.span,
                        node.kind + " holds only " + kind + " elements, not '" + child.kind + "'.");
                 valid = false;
-            } else if (auto composed = entry(child)) {
+            } else if (auto composed = entry(child, descriptors)) {
                 made.push_back(std::move(*composed));
             } else {
                 valid = false;
@@ -1191,6 +1204,15 @@ struct detail::ViewLoader {
         return Tabs(*arguments.get<std::string>("label"), bind(arguments.signal<std::string>("selected")),
                     std::move(panels), {.node = std::move(props)});
     }
+    std::optional<Element> lower_accordion(const Node& node, Props&& props, Arguments& arguments, bool) {
+        auto sections = entries(node, "Section", widget_table::section_properties);
+        if (!arguments.valid || !sections) return std::nullopt;
+        std::vector<BoundAccordionSection> made;
+        for (auto& section : *sections)
+            made.push_back({std::move(section.key), std::move(section.label),
+                            bind(std::get<Signal<bool>>(*section.expanded)), std::move(section.panel)});
+        return Accordion(std::move(made), {.node = std::move(props)});
+    }
     std::optional<Element> lower_choice(const Node& node, Props&& props, Arguments& arguments, bool) {
         auto options = entries(node, "Option");
         if (!arguments.valid || !options) return std::nullopt;
@@ -1297,6 +1319,7 @@ constexpr Lowering lowerings[] = {
     {"VectorInput", &Loader::lower_vector_input},
     {"Slider", &Loader::lower_slider},
     {"Tabs", &Loader::lower_tabs},
+    {"Accordion", &Loader::lower_accordion},
     {"Dropdown", &Loader::lower_choice},
     {"ComboBox", &Loader::lower_choice},
     {"RadioGroup", &Loader::lower_radio_group},
@@ -1340,6 +1363,8 @@ std::optional<Element> detail::ViewLoader::element(const Node& node, bool root) 
             message = "Write a Tab inside Tabs.";
         else if (node.kind == "Component")
             message = "Write a Component inside a VectorInput.";
+        else if (node.kind == "Section")
+            message = "Write a Section inside an Accordion.";
         else {
             const auto kinds = view_widgets();
             message = "Use a component or";

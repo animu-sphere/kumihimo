@@ -54,6 +54,11 @@ inline constexpr P component_properties[] = {
     {.name = "draft", .type = state, .required = true, .accepts = "a text edit state", .states = S::text_edit},
     {.name = "value", .type = state, .required = true, .accepts = "a float state", .states = S::decimal},
 };
+inline constexpr P section_properties[] = {
+    {.name = "key", .type = identifier, .required = true, .accepts = "a name or a string, distinct among the sections"},
+    {.name = "label", .type = string, .required = true, .accepts = "a string"},
+    {.name = "expanded", .type = state, .required = true, .accepts = "a bool state", .states = S::boolean},
+};
 
 inline constexpr P text_properties[] = {
     {.name = "text", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
@@ -153,6 +158,7 @@ inline constexpr W widgets[] = {
     {"VectorInput", vector_input_properties, components},
     {"Slider", slider_properties, none},
     {"Tabs", tabs_properties, tabs},
+    {"Accordion", {}, sections},
     {"Dropdown", choice_properties, options},
     {"ComboBox", choice_properties, options},
     {"RadioGroup", radio_group_properties, options},
