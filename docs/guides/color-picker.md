@@ -48,7 +48,7 @@ The trigger requests the open state's generated command, which toggles it, and t
 
 ### Write it in a view
 
-A `.kumihimo` view writes the same bound ColorPicker. It composes the trigger in place and the panel last under the view's root, which must be a Column, Row or ScrollView, so a trigger in a scrolling inspector row opens its panel past the scroll view's edge:
+A `.kumihimo` view writes the same bound ColorPicker. It composes the trigger in place and the panel right after it as a [Portal](portal.md) layer, so a trigger in a scrolling inspector row opens its panel past the scroll view's edge:
 
 ```text
 view Inspector {

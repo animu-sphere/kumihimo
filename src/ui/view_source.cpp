@@ -90,8 +90,9 @@ struct detail::ViewLoader {
     const ViewScope& fallback;
     const ViewTree& tree;
     std::vector<Diagnostic> errors;
-    std::vector<Element> lists; // ComboBox lists and ColorPicker panels, composed last under the root.
-    // The first ComboBox and its file, which a root that holds no children names.
+    // ComboBox lists and ColorPicker panels, composed right after the element that made them.
+    std::vector<Element> lists;
+    // The first ComboBox and its file, which a root that is itself a ComboBox or ColorPicker names.
     std::optional<std::pair<std::size_t, SourceSpan>> list_owner;
     // A prop of the component being composed or an item of an enclosing loop. A record item is its name without a
     // value, followed by each of its fields as `<item>.<field>`; a command prop holds the name its command has in
@@ -1222,8 +1223,12 @@ struct detail::ViewLoader {
                     found->second.placed = true;
                     for (const auto& element : found->second.content) out.push_back(element);
                 }
-            } else if (auto composed = element(node)) {
-                out.push_back(std::move(*composed));
+            } else {
+                const auto pending = lists.size();
+                if (auto composed = element(node)) out.push_back(std::move(*composed));
+                // A ComboBox's list or a ColorPicker's panel is a Portal layer composed right after its field.
+                for (auto at = pending; at < lists.size(); ++at) out.push_back(std::move(lists[at]));
+                lists.erase(lists.begin() + static_cast<std::ptrdiff_t>(pending), lists.end());
             }
         }
     }
@@ -1708,13 +1713,9 @@ struct detail::ViewLoader {
     std::optional<Element> element(const Node& node, bool root = false);
 
     using Lower = std::optional<Element> (ViewLoader::*)(const Node&, Props&&, Arguments&, bool root);
-    std::optional<Element> lower_container(const Node& node, Props&& props, Arguments&, bool root) {
+    std::optional<Element> lower_container(const Node& node, Props&& props, Arguments&, bool) {
         std::vector<Element> composed;
         children(node.children, composed);
-        if (root) {
-            for (auto& list : lists) composed.push_back(std::move(list));
-            lists.clear();
-        }
         return node.kind == "Column"  ? Column(std::move(composed), std::move(props))
                : node.kind == "Row"   ? Row(std::move(composed), std::move(props))
                : node.kind == "Stack" ? Stack(std::move(composed), std::move(props))
@@ -2285,8 +2286,8 @@ Result<Element> LoadedView::compose(const ViewScope& fallback) const {
     if (!loader.lists.empty()) {
         loader.modules = {loader.list_owner->first};
         loader.report("view_property", loader.list_owner->second,
-                      "A ComboBox's list or a ColorPicker's panel is composed under the view's root: make the root a "
-                      "Column, Row or ScrollView.");
+                      "A ComboBox's list or a ColorPicker's panel is composed beside its field, which needs a "
+                      "container: make the view's root a Column, Row or ScrollView.");
     }
     if (!loader.errors.empty()) return {std::nullopt, std::move(loader.errors)};
     return {std::move(*element), {}};
@@ -2396,8 +2397,8 @@ std::vector<Diagnostic> check_view(const LoadedView& view) {
     if (!loader.lists.empty()) {
         loader.modules = {loader.list_owner->first};
         loader.report("view_property", loader.list_owner->second,
-                      "A ComboBox's list or a ColorPicker's panel is composed under the view's root: make the root a "
-                      "Column, Row or ScrollView.");
+                      "A ComboBox's list or a ColorPicker's panel is composed beside its field, which needs a "
+                      "container: make the view's root a Column, Row or ScrollView.");
     }
     // A component composed several times reports a problem of its body once.
     std::vector<Diagnostic> unique;
