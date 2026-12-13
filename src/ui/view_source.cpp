@@ -9,6 +9,7 @@
 #include <cmath>
 #include <deque>
 #include <set>
+#include <span>
 #include <utility>
 
 namespace kumihimo::authoring {
@@ -670,47 +671,40 @@ struct detail::ViewLoader {
                "Give `" + property.name + "` a color, a color state or the name of Color host data.");
         return std::nullopt;
     }
-    // The procedural fill `<Alias> { <parameter>: <value> ... }` requests: the shader the host resolves for the
-    // file's import of that alias, with each value checked against the declared parameter of its name and every
-    // parameter the view leaves out given the declaration's default. A view checked without a host resolves no
+    // A shader instance, `<Alias> { <member>: <value> ... }`, names the shader the host resolves for the file's
+    // import of that alias. Its members are values of the parameters the shader declares, each checked against the
+    // declared parameter of its name, and the instance's own settings, which a shader cannot declare as parameters.
+    // Every parameter the view leaves out takes the declaration's default. A view checked without a host resolves no
     // shader and checks only the alias.
-    // A shader instance's request and the color painted where no backend draws the shader.
-    struct ShaderFill {
-        ProceduralFill request;
-        Color fallback;
+    struct Instance {
+        // What the instance gives an element: its background's fill or its shape.
+        std::string_view role;
+        ShaderProfile profile_wanted; // fill_v1 stands for either fill profile.
+        std::string_view field;       // The style field whose parameters a token binds.
+        std::span<const std::string_view> settings;
+        std::string_view settings_list; // The settings, in words, for a diagnostic.
     };
-    // The members of a shader instance that set the fill itself rather than a parameter.
-    static bool fill_setting(std::string_view name) {
-        return name == "time" || name == "time_rate" || name == "opacity" || name == "fallback";
-    }
-    // Applies one of the fill's own settings: the shader time at host time 0, shader seconds per host second (0 is a
-    // static fill), the opacity that scales the shader's alpha, and the fallback color.
-    bool setting(const Property& member, ShaderFill& made) {
-        if (member.name == "fallback") {
-            const auto value = color(member);
-            if (value) made.fallback = *value;
-            return value.has_value();
-        }
-        const auto value = number(member);
-        if (!value) return false;
-        if (member.name == "opacity" && !(*value >= 0 && *value <= 1)) {
-            report("view_value", member.value.span, "Give `opacity` a number from 0 to 1.");
-            return false;
-        }
-        (member.name == "time"        ? made.request.time
-         : member.name == "time_rate" ? made.request.time_rate
-                                      : made.request.opacity) = *value;
-        return true;
+    static constexpr std::string_view fill_settings[] = {"time", "time_rate", "opacity", "fallback"};
+    static constexpr std::string_view shape_settings[] = {"time",         "time_rate", "stroke",
+                                                          "stroke_color", "glow",      "glow_color"};
+    static constexpr Instance fill_instance{"fill", ShaderProfile::fill_v1, "background_procedural", fill_settings,
+                                            "`time`, `time_rate`, `opacity` and `fallback`"};
+    static constexpr Instance shape_instance{"shape", ShaderProfile::sdf_v1, "background_custom_shape", shape_settings,
+                                             "`time`, `time_rate`, `stroke`, `stroke_color`, `glow` and `glow_color`"};
+    static bool setting(const Instance& instance, std::string_view name) {
+        return std::find(instance.settings.begin(), instance.settings.end(), name) != instance.settings.end();
     }
     // A shader parameter a style gives a token: the token's default as the request's value, which the theme
-    // variable of its name replaces through a binding of `background_procedural/parameters/<name>`.
-    bool shader_token(const Property& member, const ShaderParameters& declared, NamedShaderParameters& values) {
+    // variable of its name replaces through a binding of `<field>/parameters/<name>`.
+    bool shader_token(const Instance& instance, const Property& member, const ShaderParameters& declared,
+                      NamedShaderParameters& values) {
         if (!styling) {
             report("view_value", member.value.span,
-                   "A style reads theme tokens; give this fill in a style and name it with `style:`.");
+                   "A style reads theme tokens; give this " + std::string(instance.role) +
+                       " in a style and name it with `style:`.");
             return false;
         }
-        const auto slot = fill_setting(member.name) ? std::nullopt : find_parameter(declared, member.name);
+        const auto slot = setting(instance, member.name) ? std::nullopt : find_parameter(declared, member.name);
         const auto kind = slot ? std::optional(declared.parameters[*slot].kind) : std::nullopt;
         if (!kind || (*kind != ProceduralValueKind::number && *kind != ProceduralValueKind::color)) {
             report("view_value", member.value.span,
@@ -720,7 +714,7 @@ struct detail::ViewLoader {
         const auto type =
             *kind == ProceduralValueKind::number ? TokenDeclaration::Type::number : TokenDeclaration::Type::color;
         const auto before = bindings->size();
-        if (!bind_token(member, "background_procedural/parameters/" + member.name, type)) return false;
+        if (!bind_token(member, std::string(instance.field) + "/parameters/" + member.name, type)) return false;
         const auto& given = *(*bindings)[before].variable.fallback;
         if (type == TokenDeclaration::Type::number)
             values.emplace(member.name, std::get<float>(given));
@@ -728,7 +722,10 @@ struct detail::ViewLoader {
             values.emplace(member.name, std::get<Color>(given));
         return true;
     }
-    std::optional<ShaderFill> shader_fill(const Property& property) {
+    // The shader and parameter values an instance requests, with `apply` taking each of its own settings; no value,
+    // with each problem reported, when the instance is not valid.
+    std::optional<std::pair<std::string, NamedShaderParameters>>
+    instance(const Instance& kind, const Property& property, const std::function<bool(const Property&)>& apply) {
         const auto& written = property.value;
         const SourceSpan alias{written.span.begin, written.span.begin + written.text.size()};
         const auto& imports = tree.shaders[modules.back()];
@@ -753,22 +750,25 @@ struct detail::ViewLoader {
             return std::nullopt;
         }
         const auto& declared = shader->parameters;
-        if (declared.profile == ShaderProfile::sdf_v1) {
+        if ((declared.profile == ShaderProfile::sdf_v1) != (kind.profile_wanted == ShaderProfile::sdf_v1)) {
             report("view_value", alias,
-                   "'" + written.text + "' is a shape shader (sdf-v1); `" + property.name + "` takes a fill shader.");
+                   declared.profile == ShaderProfile::sdf_v1
+                       ? "'" + written.text + "' is a shape shader (sdf-v1); `" + property.name +
+                             "` takes a fill shader, and `shape` a shape shader."
+                       : "'" + written.text + "' is a fill shader; `" + property.name +
+                             "` takes a shape shader (sdf-v1), and `background` a fill shader.");
             return std::nullopt;
         }
-        // The fill's own settings share the block with the parameters, so a shader cannot declare their names.
+        // The instance's own settings share the block with the parameters, so a shader cannot declare their names.
         for (const auto& parameter : declared.parameters)
-            if (fill_setting(parameter.name)) {
+            if (setting(kind, parameter.name)) {
                 report("view_value", alias,
                        "'" + written.text + "' declares a parameter `" + parameter.name +
-                           "`, a name a view gives the fill itself; give this fill in C++ or rename the parameter.");
+                           "`, a name a view gives the " + std::string(kind.role) + " itself; give this " +
+                           std::string(kind.role) + " in C++ or rename the parameter.");
                 return std::nullopt;
             }
         bool valid = true;
-        ShaderFill made;
-        made.request.shader = shader->identity;
         NamedShaderParameters values;
         std::set<std::string, std::less<>> seen;
         for (const auto& member : *written.members) {
@@ -779,19 +779,20 @@ struct detail::ViewLoader {
             }
             const auto form = member.value.form;
             if (form == Written::Form::token) {
-                valid = shader_token(member, declared, values) && valid;
+                valid = shader_token(kind, member, declared, values) && valid;
                 continue;
             }
             if (styling &&
                 (form == Written::Form::name || form == Written::Form::expression || form == Written::Form::bind)) {
                 report("view_value", member.value.span,
                        "A style's shader values are written out, such as `0.4` or `#FF0000`; read host values in "
-                       "an element's fill instead.");
+                       "an element's own " +
+                           std::string(kind.role) + " instead.");
                 valid = false;
                 continue;
             }
-            if (fill_setting(member.name)) {
-                valid = setting(member, made) && valid;
+            if (setting(kind, member.name)) {
+                valid = apply(member) && valid;
                 continue;
             }
             const auto slot = find_parameter(declared, member.name);
@@ -801,8 +802,8 @@ struct detail::ViewLoader {
                     names += (names.empty() ? "" : ", ") + ("`" + parameter.name + "`");
                 report("view_property", member.span,
                        "'" + written.text + "' declares no parameter '" + member.name + "'" +
-                           (names.empty() ? std::string("; it declares none") : "; it declares " + names) +
-                           ", and a fill takes `time`, `time_rate`, `opacity` and `fallback`.");
+                           (names.empty() ? std::string("; it declares none") : "; it declares " + names) + ", and a " +
+                           std::string(kind.role) + " takes " + std::string(kind.settings_list) + ".");
                 valid = false;
                 continue;
             }
@@ -839,7 +840,90 @@ struct detail::ViewLoader {
             valid = false;
         }
         if (!valid) return std::nullopt;
-        made.request.named_parameters = std::move(values);
+        return std::pair{shader->identity, std::move(values)};
+    }
+    // The procedural fill an instance on `background` requests, and the color painted where no backend draws the
+    // shader: its time at host time 0, its shader seconds per host second (0 is a static fill), the opacity that
+    // scales its alpha and its fallback color, transparent unless given.
+    struct ShaderFill {
+        ProceduralFill request;
+        Color fallback;
+    };
+    std::optional<ShaderFill> shader_fill(const Property& property) {
+        ShaderFill made;
+        const auto apply = [&](const Property& member) {
+            if (member.name == "fallback") {
+                const auto value = color(member);
+                if (value) made.fallback = *value;
+                return value.has_value();
+            }
+            const auto value = number(member);
+            if (!value) return false;
+            if (member.name == "opacity" && !(*value >= 0 && *value <= 1)) {
+                report("view_value", member.value.span, "Give `opacity` a number from 0 to 1.");
+                return false;
+            }
+            (member.name == "time"        ? made.request.time
+             : member.name == "time_rate" ? made.request.time_rate
+                                          : made.request.opacity) = *value;
+            return true;
+        };
+        auto requested = instance(fill_instance, property, apply);
+        if (!requested) return std::nullopt;
+        made.request.shader = std::move(requested->first);
+        made.request.named_parameters = std::move(requested->second);
+        return made;
+    }
+    // The custom shape an instance on `shape` requests: its time at host time 0, its shader seconds per host second,
+    // and the stroke centered on its contour and the glow outside it, each a width or radius of at least 0 given with
+    // its color. Where no backend draws the shape, the element's own rounded rectangle is drawn.
+    std::optional<CustomShape> shader_shape(const Property& property) {
+        CustomShape made;
+        std::optional<float> stroke, glow;
+        std::optional<Color> stroke_color, glow_color;
+        const Property* stroke_at = nullptr;
+        const Property* glow_at = nullptr;
+        const auto apply = [&](const Property& member) {
+            const auto& name = member.name;
+            if (name == "stroke_color" || name == "glow_color") {
+                const auto value = shader_color(member);
+                if (!value) return false;
+                (name == "stroke_color" ? stroke_color : glow_color) = *value;
+                (name == "stroke_color" ? stroke_at : glow_at) = &member;
+                return true;
+            }
+            const auto value = number(member);
+            if (!value) return false;
+            if ((name == "stroke" || name == "glow") && !(*value >= 0)) {
+                report("view_value", member.value.span, "Give `" + name + "` a number of at least 0.");
+                return false;
+            }
+            if (name == "stroke" || name == "glow") {
+                (name == "stroke" ? stroke : glow) = *value;
+                (name == "stroke" ? stroke_at : glow_at) = &member;
+            } else {
+                (name == "time" ? made.time : made.time_rate) = *value;
+            }
+            return true;
+        };
+        auto requested = instance(shape_instance, property, apply);
+        // A stroke or glow is given with both its extent and its color.
+        bool paired = true;
+        for (const auto& [extent, tint, at, word] :
+             {std::tuple{stroke.has_value(), stroke_color.has_value(), stroke_at, "stroke"},
+              std::tuple{glow.has_value(), glow_color.has_value(), glow_at, "glow"}})
+            if (at && extent != tint) {
+                report("view_value", at->span,
+                       "Give `" + std::string(word) + "` and `" + word + "_color` together: the " +
+                           (std::string_view(word) == "stroke" ? "stroke's width" : "glow's radius") +
+                           " and its color.");
+                paired = false;
+            }
+        if (!requested || !paired) return std::nullopt;
+        made.shader = std::move(requested->first);
+        made.named_parameters = std::move(requested->second);
+        if (stroke) made.stroke = SdfStroke{*stroke, *stroke_color};
+        if (glow) made.glow = SdfGlow{*glow, *glow_color};
         return made;
     }
     static const char* token_type(TokenDeclaration::Type type) {
@@ -928,6 +1012,17 @@ struct detail::ViewLoader {
             style.background_procedural = std::optional<ProceduralFill>{std::move(fill->request)};
         }
     }
+    // A shape: an imported shape shader's custom shape, which a fill paints inside. Where no backend draws it, the
+    // element's own rounded rectangle is drawn, so `corner_radius` gives its fallback.
+    void shape(const Property& property, StyleDeclarations& style) {
+        if (property.value.form != Written::Form::shader) {
+            report("view_value", property.value.span,
+                   "Give `shape` a shape shader's instance: `<Alias> { <parameter>: <value> ... }`.");
+            return;
+        }
+        if (auto made = shader_shape(property))
+            style.background_custom_shape = std::optional<CustomShape>{std::move(*made)};
+    }
     // Applies a property every element takes; false when it is not one.
     bool common(const Property& property, Props& props) {
         auto& style = props.style;
@@ -998,6 +1093,8 @@ struct detail::ViewLoader {
             if (const auto value = keyword(property, cell_words)) style.stack_vertical = *value;
         } else if (name == "background") {
             background(property, style);
+        } else if (name == "shape") {
+            shape(property, style);
         } else if (name == "color") {
             if (const auto value = color(property)) style.color = *value;
         } else if (name == "border_color") {

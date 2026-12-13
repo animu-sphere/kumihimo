@@ -91,7 +91,7 @@ int schema() {
     using authoring::ViewValueType;
     const char* const types[] = {"text", "string",  "identifier", "number",  "whole", "boolean", "color",
                                  "size", "keyword", "numbers",    "strings", "range", "state",   "command",
-                                 "data", "tracks",  "track",      "records", "fill"};
+                                 "data", "tracks",  "track",      "records", "fill",  "shape"};
     const char* const children[] = {"none", "elements",   "two_panes", "options",
                                     "tabs", "components", "sections",  "columns"};
     const std::pair<authoring::ViewStateTypes, const char*> states[] = {

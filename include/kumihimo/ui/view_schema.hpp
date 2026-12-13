@@ -26,6 +26,7 @@ enum class ViewValueType {
     track,   // One Grid track, as `tracks` writes each.
     records, // A list of records the view names, such as an `input <name>: list<record>`.
     fill,    // A color, or an imported shader's procedural fill: `<Alias> { <parameter>: <value> ... }`.
+    shape,   // An imported shape shader's custom shape: `<Alias> { <parameter>: <value> ... }`.
 };
 
 // The state types a `bind(<state>)` property accepts.

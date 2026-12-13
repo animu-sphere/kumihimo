@@ -1350,13 +1350,18 @@ void schema() {
                              : property.type == ViewValueType::color || property.type == ViewValueType::fill ? "#102030"
                              : property.type == ViewValueType::keyword
                                  ? std::string(property.accepts.substr(0, property.accepts.find(',')))
-                             : property.name.ends_with("span") ? "2"
-                                                               : "4";
-        // `style` names a style the file declares.
-        const auto source = std::string(property.name == "style" ? "style x { } " : "") + "view V { Column { " +
-                            std::string(property.name) + ": " + sample + " } }";
+                             : property.type == ViewValueType::shape ? "S { }"
+                             : property.name.ends_with("span")       ? "2"
+                                                                     : "4";
+        // `style` names a style the file declares, and `shape` a shape shader it imports.
+        const auto source = std::string(property.name == "style" ? "style x { } " : "") +
+                            (property.type == ViewValueType::shape ? "import shader \"s.slang\" as S\n" : "") +
+                            "view V { Column { " + std::string(property.name) + ": " + sample + " } }";
+        const auto shape = [](std::string_view) {
+            return std::optional<ViewShader>(ViewShader{"test.shape", {ShaderProfile::sdf_v1, {}}});
+        };
         // `font` names a font the host registered; the sample registers the name it writes.
-        check(load_view(source, "test.kumihimo", ViewScope().font("x", FontId{1})).diagnostics.empty(),
+        check(load_view(source, "test.kumihimo", ViewScope().font("x", FontId{1}).shaders(shape)).diagnostics.empty(),
               "Every element must take `" + std::string(property.name) + "`");
     }
 }
@@ -2017,6 +2022,134 @@ view V { Column { id: root  Column { id: card  width: 40  height: 40  style: Glo
     };
     check(checked("A { anything: 1 }").empty() && has(checked("B { }"), "view_name", ""),
           "A host-free check must check a shader instance's alias only");
+}
+
+// A Slang shape written in a view requests what the same C++ Sdf requests, with its stroke and glow, and a fill
+// paints inside it; where no backend has the shape, the element's own corner radius gives the fallback geometry.
+void shader_shapes() {
+    PlaceholderTextShaper text;
+    const ShaderParameters blob{
+        ShaderProfile::sdf_v1,
+        {{"wobble", ProceduralValueKind::number},
+         {"center", ProceduralValueKind::point, ShaderParameterEditorMetadata{.default_value = Point{.5f, .5f}}}}};
+    const ShaderParameters aurora{ShaderProfile::fill_v1, {{"intensity", ProceduralValueKind::number}}};
+    ViewShader current{"test.blob", blob};
+    const ViewShaders shaders = [&](std::string_view file) -> std::optional<ViewShader> {
+        if (file == "shaders/blob.slang") return current;
+        if (file == "shaders/aurora.slang") return ViewShader{"test.aurora", aurora};
+        return std::nullopt;
+    };
+    ShaderCatalog catalog;
+    catalog.shapes.emplace("test.blob", blob);
+    catalog.fills.emplace("test.aurora", aurora);
+    const std::string badge = R"view(import shader "shaders/blob.slang" as Blob
+import shader "shaders/aurora.slang" as Aurora
+
+view Badge {
+    Column {
+        id: root
+        Column {
+            id: badge
+            width: 40
+            height: 40
+            corner_radius: 6
+            background: Aurora { intensity: 0.5  fallback: #203040 }
+            shape: Blob {
+                wobble: wobble
+                time: 0.25
+                time_rate: 0.5
+                stroke: 1.5
+                stroke_color: #FFFFFF
+                glow: 4
+                glow_color: glow
+            }
+        }
+    }
+}
+)view";
+    const HsvColor teal{180, .5, .8};
+    Runtime cpp({.viewport = {160, 80}, .text = &text, .shaders = &catalog}),
+        view({.viewport = {160, 80}, .text = &text, .shaders = &catalog});
+    const auto wobble = view.state("wobble", .3f);
+    const auto glow = view.state("glow", teal);
+    take(cpp.mount(Column({Column({})
+                               .id("badge")
+                               .width(40.f)
+                               .height(40.f)
+                               .fill(Shader("test.aurora")
+                                         .param("intensity", .5f)
+                                         .fallback(Color{0x20 / 255.0f, 0x30 / 255.0f, 0x40 / 255.0f, 1}))
+                               .shape(Sdf("test.blob")
+                                          .param("wobble", .3f)
+                                          .param("center", Point{.5f, .5f})
+                                          .time(.25f)
+                                          .time_rate(.5f)
+                                          .stroke(1.5f, Color{1, 1, 1, 1})
+                                          .glow(4, to_color(teal))
+                                          .fallback(RoundedRect(6)))})
+                       .id("root")));
+    view.view_shaders(shaders);
+    take(view.mount(take(Runtime::load_view(badge, "badge.kumihimo"))));
+    same(cpp, view,
+         "A view's shape, with its time, rate, stroke, glow and fallback radius, and the fill inside it, must request "
+         "what the same C++ Sdf and Shader request");
+    const auto requested = [](const Runtime& app) {
+        for (const auto& command : app.frame().commands)
+            if (const auto* rect = std::get_if<DrawRect>(&command); rect && rect->custom_shape)
+                return *rect->custom_shape->named_parameters;
+        throw std::runtime_error("The custom shape is missing from paint");
+    };
+    take(view.update([&](Change& change) { change.set(wobble, .8f); }));
+    check(requested(view).at("wobble") == ProceduralValue{.8f},
+          "A shape parameter must follow the host value it reads");
+
+    const auto scope = ViewScope().shaders(shaders).state("wobble", wobble).state("glow", glow);
+    const std::string header = "import shader \"shaders/blob.slang\" as Blob\nimport shader "
+                               "\"shaders/aurora.slang\" as Aurora\n";
+    const auto expect = [&](std::string_view shape, std::string_view code, std::string_view covered,
+                            const char* message) {
+        const auto source = header + "view V { Column { shape: " + std::string(shape) + " } }";
+        check(reports(load(source, scope), code, source, covered), message);
+    };
+    expect("Blob { wobble: 1  opacity: 1 }", "view_property", "opacity: 1",
+           "A shape must not take a fill's own setting");
+    expect("Blob { wobble: 1  stroke: 2 }", "view_value", "stroke: 2", "A stroke must be given with its color");
+    expect("Blob { wobble: 1  glow_color: #FFFFFF }", "view_value", "glow_color: #FFFFFF",
+           "A glow color must be given with its radius");
+    expect("Blob { wobble: 1  stroke: -1  stroke_color: #FFFFFF }", "view_value", "-1",
+           "A stroke's width must be at least 0");
+    expect("Blob { wobble: 1  glow: 2  glow_color: wobble }", "view_name", "wobble",
+           "A glow color must not read a number state");
+    expect("Aurora { intensity: 1 }", "view_value", "Aurora", "A fill shader must not give a shape");
+    expect("#FFFFFF", "view_value", "#FFFFFF", "A shape must be a shader instance");
+    expect("Blob { }", "view_value", "Blob", "A shape parameter without a default must be given");
+    {
+        const auto source = header + "view V { Column { background: Blob { wobble: 1 } } }";
+        check(reports(load(source, scope), "view_value", source, "Blob"), "A shape shader must not fill a background");
+    }
+    current = {"test.blob", {ShaderProfile::sdf_v1, {{"glow", ProceduralValueKind::number}}}};
+    expect("Blob { glow: 1 }", "view_value", "Blob", "A shape shader must not declare a name its own settings take");
+    current = {"test.blob", blob};
+    // A style gives the shape with written-out values and a token, as an element's own shape would.
+    {
+        const std::string styled_source = header + R"view(token wobble: number = 0.2
+style Badge {
+    shape: Blob { wobble: token(wobble)  stroke: 1  stroke_color: #FFFFFF }
+    hover { shape: Blob { wobble: 0.9  stroke: 1  stroke_color: #FFFFFF } }
+}
+view V { Column { id: root  Column { id: badge  width: 40  height: 40  style: Badge } } }
+)view";
+        Runtime styled({.viewport = {160, 80}, .text = &text, .shaders = &catalog});
+        styled.view_shaders(shaders);
+        take(styled.mount(take(Runtime::load_view(styled_source, "test.kumihimo"))));
+        check(requested(styled).at("wobble") == ProceduralValue{.2f},
+              "A style's shape must take its token's default where the theme has no variable");
+        (void)take(styled.dispatch({std::chrono::microseconds(1), PointerMove{{1}, {20, 20}}}, CommandSource::pointer));
+        check(requested(styled).at("wobble") == ProceduralValue{.9f}, "A style's hover block must give its own shape");
+        const auto source = header + "style S { shape: Blob { wobble: wobble } }\nview V { Column { } }";
+        check(reports(take(LoadedView::parse(source, "test.kumihimo")).sheet(scope), "view_value", source, "wobble"),
+              "A style's shape value must not read a name");
+    }
 }
 
 // A Switch written in a view presents what the same C++ Switch presents, on and off, and a style's part blocks
@@ -3533,6 +3666,7 @@ int main() {
         switch_parts();
         combobox_parts();
         shaders();
+        shader_shapes();
         theme_tokens();
         diagnostics();
         runtime_names();
