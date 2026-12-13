@@ -4,6 +4,7 @@
 #include <kumihimo/input/collection_drop_target.hpp>
 #include <kumihimo/input/dock_drop_target.hpp>
 #include <kumihimo/input/text_edit.hpp>
+#include <kumihimo/style/font_roles.hpp>
 #include <kumihimo/style/style_sheet.hpp>
 #include <kumihimo/ui/serialization.hpp>
 #include <kumihimo/layout/layout_box.hpp>
@@ -122,6 +123,9 @@ struct Props {
     StyleDeclarations style;
     // Optional caller-declared UTF-8 expression range, never a C++ line number.
     std::optional<SourceLocation> source;
+    // The theme font role of this element's text, lowered as its font_role_class after `classes`. Instance style
+    // values, such as a font size, still replace what the role's theme rule sets.
+    std::optional<FontRole> font_role;
 };
 struct ButtonProps {
     Props node;
@@ -721,6 +725,8 @@ public:
     Element background(Color) const;
     Element color(Color) const;
     Element font_size(float) const;
+    // Names the theme font role of the element's text; a later role replaces an earlier one.
+    Element font_role(FontRole) const;
     // Declares the background's whole paint or geometry, replacing the earlier fill or shape of any kind.
     Element fill(const Fill&) const;
     Element shape(const Shape&) const;

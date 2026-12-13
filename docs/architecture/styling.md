@@ -104,6 +104,8 @@ The effects of display/visibility on geometry are defined by [layout](layout.md#
 
 The host accepts owned resolved styles only after successful resolution, then recomputes coherent layout/semantics/paint and refreshes input before publication. A rejected theme returns no styles and does not modify prior owned styles, geometry, component owners, or local state. A theme change requires full-tree evaluation; no automatic invalidation or publication occurs.
 
+[Font roles](text.md#implemented-font-roles) are ordinary variables and default rules of a theme, which `set_font_roles` writes: `font.<role>`, `font.<role>.size` and `font.<role>.weight`, bound for the class `font-<role>`.
+
 ## Proposed theme scopes
 
 Subtree providers and reactive theme bindings follow [context ownership](ui-model.md#proposed-context) and [presentation integration](../proposals/incremental-evaluation.md#proposed-presentation-integration). Define nested scope lookup, reload identity and replay inputs before adopting an authored theme syntax. These extensions must preserve exact types, missing-value fallback, cycle rejection, and the ordinary cascade.

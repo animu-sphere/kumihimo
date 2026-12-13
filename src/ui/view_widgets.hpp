@@ -35,6 +35,7 @@ inline constexpr P element_properties[] = {
     {.name = "align_self", .type = keyword, .accepts = "auto, start, center, end, stretch or baseline"},
     {.name = "font", .type = identifier, .accepts = "a name or a string the host registered as a font"},
     {.name = "font_size", .type = number, .accepts = "points"},
+    {.name = "font_role", .type = keyword, .accepts = "ui, heading, caption, mono, numeric or icon"},
     {.name = "background", .type = color, .accepts = "a color"},
     {.name = "color", .type = color, .accepts = "a color"},
 };

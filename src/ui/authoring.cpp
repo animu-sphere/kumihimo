@@ -373,6 +373,11 @@ struct Lowerer {
         node.kind = data.kind;
         node.id = data.props.id;
         node.classes = data.props.classes;
+        if (data.props.font_role) {
+            auto role = font_role_class(*data.props.font_role);
+            if (std::find(node.classes.begin(), node.classes.end(), role) == node.classes.end())
+                node.classes.push_back(std::move(role));
+        }
         node.properties = data.properties;
         node.events = data.events;
         node.extensions = data.extensions;
@@ -540,6 +545,9 @@ Element Element::justify(Justify justify) const { return style({.justify = justi
 Element Element::background(Color background) const { return style({.background = background}); }
 Element Element::color(Color color) const { return style({.color = color}); }
 Element Element::font_size(float size) const { return style({.text = {.size = size}}); }
+Element Element::font_role(FontRole role) const {
+    return detail::Lowerer::modified(*this, [&](Props& props) { props.font_role = role; });
+}
 Element Element::fill(const Fill& fill) const { return style(fill.declarations()); }
 Element Element::transition(const Transition& transition) const {
     StyleDeclarations declarations;

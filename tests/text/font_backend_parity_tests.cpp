@@ -9,6 +9,7 @@
 #include <string>
 #ifdef KUMIHIMO_HAS_DEFAULT_FONTS
 #include <kumihimo/default_fonts/default_fonts.hpp>
+#include <kumihimo/default_fonts/font_roles.hpp>
 #endif
 
 // What the builtin backend keeps from the HarfBuzz/FreeType one on the same fixture faces:
@@ -191,6 +192,33 @@ void default_font_parity() {
               name + ": alias selected other faces");
     }
 }
+
+// register_default_fonts through FontRegistrar gives both backends the same roles, which select the same faces with
+// the same line metrics; Inter widths differ only by the pair kerning stb_truetype misses.
+void role_parity() {
+    FontShaper advanced;
+    BuiltinFontShaper builtin;
+    const auto a_roles = kumihimo::default_fonts::register_default_fonts(advanced);
+    const auto b_roles = kumihimo::default_fonts::register_default_fonts(builtin);
+    check(a_roles && b_roles && *a_roles.value == *b_roles.value, "Both backends must register the same roles");
+    for (const auto role : all_font_roles) {
+        const auto& value = (*a_roles.value)[role];
+        if (!value) continue;
+        const TextStyle style{value->font, value->size, {}, value->weight};
+        const auto name = std::string(to_string(role));
+        const auto a = advanced.shape("Kumihimo UI / GPU 16.67 ms", style),
+                   b = builtin.shape("Kumihimo UI / GPU 16.67 ms", style);
+        check(a && b && a.diagnostics.empty() && b.diagnostics.empty(), name + ": role shaping failed");
+        const auto &m = a.value->metrics, &n = b.value->metrics;
+        check(near(m.size.height, n.size.height) && near(m.baseline, n.baseline) && near(m.line_height, n.line_height),
+              name + ": role line metrics differ");
+        check(std::abs(m.size.width - n.size.width) <= 0.01f * m.size.width, name + ": role width differs");
+        check(a.value->glyphs.size() == b.value->glyphs.size(), name + ": role glyph counts differ");
+        for (std::size_t i = 0; i < a.value->glyphs.size(); ++i)
+            check(a.value->glyphs[i].id == b.value->glyphs[i].id && a.value->glyphs[i].font == b.value->glyphs[i].font,
+                  name + ": role glyph " + std::to_string(i) + " differs");
+    }
+}
 #endif
 } // namespace
 int main() {
@@ -203,6 +231,7 @@ int main() {
         rasters(advanced, builtin);
 #ifdef KUMIHIMO_HAS_DEFAULT_FONTS
         default_font_parity();
+        role_parity();
 #endif
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

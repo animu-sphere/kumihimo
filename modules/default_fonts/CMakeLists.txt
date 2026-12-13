@@ -56,10 +56,12 @@ configure_file(default_fonts.cpp.in "${kumihimo_generated}/default_fonts.cpp" @O
 # The installed component's license files, one per license file of the manifest.
 set(KUMIHIMO_DEFAULT_FONT_LICENSES "${kumihimo_licenses}" CACHE INTERNAL "")
 
-add_library(kumihimo_default_fonts "${kumihimo_generated}/default_fonts.cpp" ${kumihimo_sources})
+add_library(kumihimo_default_fonts "${kumihimo_generated}/default_fonts.cpp" font_roles.cpp ${kumihimo_sources})
 add_library(kumihimo::default_fonts ALIAS kumihimo_default_fonts)
 target_include_directories(kumihimo_default_fonts PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_compile_features(kumihimo_default_fonts PUBLIC cxx_std_20)
+# Only register_default_fonts uses core: its FontRegistrar and font roles.
+target_link_libraries(kumihimo_default_fonts PUBLIC kumihimo::core)
 set_target_properties(kumihimo_default_fonts PROPERTIES EXPORT_NAME default_fonts)
 if(MSVC)
     target_compile_options(kumihimo_default_fonts PRIVATE /W4 /permissive-)

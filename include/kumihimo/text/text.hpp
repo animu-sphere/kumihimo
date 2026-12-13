@@ -2,8 +2,10 @@
 
 #include <kumihimo/layout/geometry.hpp>
 #include <kumihimo/ui/document.hpp>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -74,6 +76,30 @@ protected:
     TextShaper() = default;
     TextShaper(const TextShaper&) = default;
     TextShaper& operator=(const TextShaper&) = default;
+};
+
+// Font registration that FontShaper and BuiltinFontShaper both offer with the same rules and
+// diagnostics, so a host or a font pack registers faces, families and aliases without naming
+// a backend. Mutate only at update points; rejected registrations change nothing.
+class FontRegistrar {
+public:
+    virtual ~FontRegistrar() = default;
+    // Registers or replaces the face of a concrete FontId from TTF/OTF bytes or one face of a collection.
+    virtual std::vector<Diagnostic> set_face(FontId font, std::vector<std::byte> data,
+                                             std::uint32_t face_index = 0) = 0;
+    virtual bool has_face(FontId font) const = 0;
+    // Faces tried, in order, for clusters the face of `font` cannot map; empty clears the stack.
+    virtual std::vector<Diagnostic> set_fallback(FontId font, std::vector<FontId> fallbacks) = 0;
+    // 1..64 registered faces with distinct declared weights.
+    virtual std::vector<Diagnostic> set_family(std::string name, std::vector<FontFamilyFace> faces) = 0;
+    // Binds or rebinds a logical FontId and name to 1..64 distinct families.
+    virtual std::vector<Diagnostic> set_alias(FontId font, std::string name, std::vector<std::string> families) = 0;
+    virtual std::optional<FontId> find_alias(std::string_view name) const = 0;
+
+protected:
+    FontRegistrar() = default;
+    FontRegistrar(const FontRegistrar&) = default;
+    FontRegistrar& operator=(const FontRegistrar&) = default;
 };
 
 std::vector<Diagnostic> validate(const TextStyle&, std::string_view path = "");
