@@ -496,6 +496,20 @@ struct detail::ViewLoader {
         report("view_value", written.span, "Give `" + property.name + "` one of " + words + ".");
         return std::nullopt;
     }
+    // One of the bare words a widget property's description lists, as "a, b or c".
+    std::optional<std::string> word(const Property& property, std::string_view words) {
+        const auto& written = property.value;
+        if (written.form == Written::Form::name)
+            for (std::size_t at = 0; at < words.size();) {
+                auto end = words.find_first_of(", ", at);
+                if (end == std::string_view::npos) end = words.size();
+                const auto candidate = words.substr(at, end - at);
+                if (candidate != "or" && candidate == written.text) return written.text;
+                at = words.find_first_not_of(", ", end);
+            }
+        report("view_value", written.span, "Give `" + property.name + "` one of " + std::string(words) + ".");
+        return std::nullopt;
+    }
     std::optional<Color> color(const Property& property) {
         if (property.value.form == Written::Form::color) return property.value.color;
         report("view_value", property.value.span, "Give `" + property.name + "` a color.");
@@ -962,6 +976,9 @@ struct detail::ViewLoader {
             case ViewValueType::boolean:
                 if (const auto value = typed<bool>(property, "a bool")) out = *value;
                 break;
+            case ViewValueType::keyword:
+                if (auto value = word(property, descriptor.accepts)) out = std::move(*value);
+                break;
             case ViewValueType::color:
                 if (const auto value = color(property)) out = *value;
                 break;
@@ -1112,6 +1129,18 @@ struct detail::ViewLoader {
         if (!list_owner) list_owner = {{modules.back(), node.span}};
         return std::move(parts.field);
     }
+    std::optional<Element> lower_radio_group(const Node& node, Props&& props, Arguments& arguments, bool) {
+        auto options = entries(node, "Option");
+        if (!arguments.valid || !options) return std::nullopt;
+        std::vector<RadioOption> choices;
+        for (auto& option : *options)
+            choices.push_back({.key = std::move(option.key), .label = std::move(option.label)});
+        if (const auto* orientation = arguments.get<std::string>("orientation");
+            orientation && *orientation == "horizontal")
+            props.style.direction = FlexDirection::row;
+        return RadioGroup(*arguments.get<std::string>("label"), bind(arguments.signal<std::string>("selected")),
+                          std::move(choices), {.node = std::move(props)});
+    }
     std::optional<Element> lower_split_pane(const Node& node, Props&& props, Arguments& arguments, bool) {
         const auto before = errors.size();
         std::vector<Element> panes;
@@ -1188,6 +1217,7 @@ constexpr Lowering lowerings[] = {
     {"Tabs", &Loader::lower_tabs},
     {"Dropdown", &Loader::lower_choice},
     {"ComboBox", &Loader::lower_choice},
+    {"RadioGroup", &Loader::lower_radio_group},
     {"HorizontalSplitPane", &Loader::lower_split_pane},
     {"VerticalSplitPane", &Loader::lower_split_pane},
     {"VerticalScrollbar", &Loader::lower_scrollbar},
@@ -1223,7 +1253,7 @@ std::optional<Element> detail::ViewLoader::element(const Node& node, bool root) 
         if (const auto found = visible.find(node.kind); found != visible.end()) return invoke(node, *found->second);
         std::string message;
         if (node.kind == "Option")
-            message = "Write an Option inside a Dropdown or ComboBox.";
+            message = "Write an Option inside a Dropdown, ComboBox or RadioGroup.";
         else if (node.kind == "Tab")
             message = "Write a Tab inside Tabs.";
         else {
