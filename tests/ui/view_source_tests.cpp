@@ -1926,11 +1926,43 @@ view Hud {
     current = {"test.mosaic", {ShaderProfile::fill_texture_v1, {{"tiles", ProceduralValueKind::texture}}}};
     expect("Aurora { tiles: 1 }", "view_value", "tiles: 1", "A view must not give a texture parameter");
     current = {"test.aurora", aurora};
+    // A style gives the fill with written-out values, its hover block another, as an element's own fill would.
     {
-        const auto source = header + "style S { background: Aurora { intensity: 1 } }\nview V { Column { } }";
-        check(reports(take(LoadedView::parse(source, "test.kumihimo")).sheet(scope), "view_value", source,
-                      "Aurora { intensity: 1 }"),
-              "A style must not give a shader fill yet");
+        const std::string styled_source = header + R"view(style Glow {
+    background: Aurora { intensity: 1  tint: #FFFFFF  center: 0 0  time_rate: 0.5 }
+    hover { background: Aurora { intensity: 2  tint: #FFFFFF  center: 0 0  time_rate: 0.5 } }
+}
+view V { Column { id: root  Column { id: card  width: 40  height: 40  style: Glow } } }
+)view";
+        Runtime styled({.viewport = {160, 80}, .text = &text, .shaders = &catalog});
+        styled.view_shaders(shaders);
+        take(styled.mount(take(Runtime::load_view(styled_source, "test.kumihimo"))));
+        const auto expected = [&](float intensity) {
+            return *Shader("test.aurora")
+                        .param("intensity", intensity)
+                        .param("tint", Color{1, 1, 1, 1})
+                        .param("center", Point{0, 0})
+                        .param("speed", .4f)
+                        .time_rate(.5f)
+                        .request()
+                        .named_parameters;
+        };
+        check(requested(styled) == expected(1), "A style's shader fill must request what the same C++ Shader requests");
+        (void)take(styled.dispatch({std::chrono::microseconds(1), PointerMove{{1}, {20, 20}}}, CommandSource::pointer));
+        check(requested(styled) == expected(2), "A style's hover block must give its own shader fill");
+        const auto in_style = [&](std::string_view fill) {
+            const auto source = header + "style S { background: " + std::string(fill) + " }\nview V { Column { } }";
+            return std::pair{take(LoadedView::parse(source, "test.kumihimo")).sheet(scope), source};
+        };
+        const auto [named, named_source] = in_style("Aurora { intensity: level  " + tinted + " }");
+        check(reports(named, "view_value", named_source, "level"), "A style's shader value must not read a name");
+        const auto [checked_kind, kind_source] = in_style("Aurora { intensity: 1  tint: 0.5  center: 0 0 }");
+        check(reports(checked_kind, "view_value", kind_source, "0.5"),
+              "A style's shader values must be checked against the declaration");
+        const auto [loose, loose_source] = in_style("Aurora { intensity: 1  " + tinted + " }");
+        check(loose.diagnostics.empty() && reports(take(LoadedView::parse(loose_source, "test.kumihimo")).sheet(),
+                                                   "view_import", loose_source, header.substr(0, header.size() - 1)),
+              "A style's shader fill must resolve through the host's shaders");
     }
     {
         const std::string glsl = "import shader \"aurora.glsl\" as Aurora\nview V { Column { } }";
