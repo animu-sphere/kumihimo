@@ -26,6 +26,20 @@ Declare background content first and the toolbar last. Later sibling subtrees pa
 
 The toolbar Row's `gap` arranges its buttons normally. A Stack's own gap/direction/justify/align and its children's grow/shrink do not distribute its overlapping layers. Horizontal/vertical Stack placement is independent of each child's internal Flex alignment.
 
+## Write a Stack in a view
+
+A [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views) writes the same layers, each child placing itself with `stack_horizontal` and `stack_vertical`:
+
+```text
+Stack {
+    id: viewport
+    Button { id: scene label: "Scene" on activate: app.scene }
+    Row { id: toolbar stack_horizontal: start stack_vertical: start padding: 4
+        Button { id: orbit label: "Orbit" on activate: app.tool }
+    }
+}
+```
+
 ## Application operation
 
 The [viewport toolbar fixture](../../tests/render/latest_ui/viewport_toolbar.cpp) of the [latest-UI GPU regression](development.md#latest-ui-gpu-regression) composes a selectable scene, a bottom-center reactive zoom caption and a top/end toolbar through public C++ APIs. Its synthetic normalized input:

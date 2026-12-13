@@ -567,7 +567,7 @@ void diagnostics() {
            "An unterminated string must be a syntax error");
     expect("view V { Column { background: #12345 } }", "view_syntax", "#12345", "A short color must be rejected");
     expect("component V { Column {} }", "view_syntax", "component", "A source must start with a view");
-    expect("view V { Grid { } }", "view_kind", "Grid { }", "An unknown kind must be rejected at its span");
+    expect("view V { Grille { } }", "view_kind", "Grille { }", "An unknown kind must be rejected at its span");
     expect("view V { Column { spacing: 4 } }", "view_property", "spacing: 4", "An unknown property must be rejected");
     expect("view V { Column { gap: 1 gap: 2 } }", "view_property", "gap: 2", "A repeated property must be rejected");
     expect("view V { Text { } }", "view_property", "Text { }", "A Text without text must be rejected");
@@ -1203,6 +1203,7 @@ struct SchemaRun {
 std::string smallest(std::string_view kind) {
     const std::map<std::string_view, std::string> bodies{
         {"Text", "text: \"T\""},
+        {"Grid", "id: w columns: auto rows: auto"},
         {"Button", "id: w label: \"B\" on activate: app.press"},
         {"Checkbox", "id: w label: \"C\" checked: bind(on)"},
         {"TextInput", "id: w label: \"T\" value: bind(draft)"},
@@ -1240,8 +1241,8 @@ void schema() {
         return std::any_of(everywhere.begin(), everywhere.end(),
                            [&](const ViewPropertyDescriptor& property) { return property.name == name; });
     };
-    check(view_widgets().size() == 20 && find_view_widget("LinePlot") == &view_widgets().back() &&
-              !find_view_widget("Grid") && !find_view_widget("slider"),
+    check(view_widgets().size() == 22 && find_view_widget("LinePlot") == &view_widgets().back() &&
+              !find_view_widget("Table") && !find_view_widget("slider"),
           "The schema must list each built-in kind once, found by its exact name");
     check(view_entry_properties().size() == 2 && view_entry_properties()[0].required &&
               view_entry_properties()[1].required,
@@ -1308,7 +1309,8 @@ void schema() {
                              : property.type == ViewValueType::color    ? "#102030"
                              : property.type == ViewValueType::keyword
                                  ? std::string(property.accepts.substr(0, property.accepts.find(',')))
-                                 : "4";
+                             : property.name.ends_with("span") ? "2"
+                                                               : "4";
         const auto source = "view V { Column { " + std::string(property.name) + ": " + sample + " } }";
         // `font` names a font the host registered; the sample registers the name it writes.
         check(load_view(source, "test.kumihimo", ViewScope().font("x", FontId{1})).diagnostics.empty(),
@@ -1563,6 +1565,150 @@ view Workspace {
     const std::string unbound = R"(view V { Accordion { id: s Section { key: a label: "A" } } })";
     check(reports(load(unbound), "view_property", unbound, R"(Section { key: a label: "A" })"),
           "A Section must need its expanded state");
+}
+
+// A Grid written in a view presents what the same C++ Grid presents: records repeated into a content-sized label
+// column beside a fractional value column, sized to the widest label, with explicit cells and spans.
+void grid_parity() {
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {360, 200}, .text = &text}), view({.viewport = {360, 200}, .text = &text});
+    const std::vector<std::pair<std::string, std::string>> stats{
+        {"Frame", "16.7 ms"}, {"Draw calls", "412"}, {"Shadow views", "4"}};
+    std::vector<Element> cells;
+    for (const auto& [label, value] : stats) {
+        cells.push_back(Text(label).id("label-" + label));
+        cells.push_back(Text(value).id("value-" + label));
+    }
+    Props footer{.id = "footer"};
+    footer.style.grid_column_span = 2;
+    footer.style.grid_horizontal = Align::center;
+    cells.push_back(Text("Session 3", footer));
+    Props grid{.id = "stats"};
+    grid.style.grid_columns = std::vector<GridTrack>{GridTrack{}, GridTrack::fraction(1)};
+    grid.style.grid_auto_rows = GridTrack{};
+    grid.style.column_gap = 12.f;
+    grid.style.row_gap = 4.f;
+    take(cpp.mount(Column({Grid(std::move(cells), std::move(grid))}).id("root")));
+    std::vector<ViewRecord> records;
+    for (const auto& [label, value] : stats) records.push_back({{"label", label}, {"value", value}});
+    (void)view.state("stats", records);
+    take(view.mount(take(Runtime::load_view(R"view(
+view Telemetry {
+    Column {
+        id: root
+        Grid {
+            id: stats
+            columns: auto 1fr
+            auto_rows: auto
+            column_gap: 12
+            row_gap: 4
+            for stat in stats {
+                Text { key: stat.label id: "label-" + stat.label text: stat.label }
+                Text { key: stat.label + "-value" id: "value-" + stat.label text: stat.value }
+            }
+            Text { id: footer text: "Session 3" grid_column_span: 2 grid_horizontal: center }
+        }
+    }
+}
+)view",
+                                            "telemetry.kumihimo"))));
+    same(cpp, view, "A view's Grid must present what the C++ Grid presents");
+    const auto& elements = view.inspection().elements;
+    const auto rect = [&](std::string_view id) {
+        return elements[take(resolve_target(view.inspection(), AuthorIdTarget{std::string(id)})).index]
+            .geometry->border_box;
+    };
+    const auto widest = std::max(
+        {rect("label-Frame").size.width, rect("label-Draw calls").size.width, rect("label-Shadow views").size.width});
+    check(rect("label-Frame").size.width == widest &&
+              rect("value-Frame").origin.x == rect("label-Frame").origin.x + widest + 12,
+          "The label column must fit its widest label");
+
+    // Explicit cells and track lists of plain numbers, a bare auto and fr shares compose; bad tracks are located.
+    Runtime cells_view({.viewport = {360, 200}, .text = &text});
+    take(cells_view.mount(take(Runtime::load_view(R"view(
+view Cells {
+    Grid {
+        id: g
+        columns: 40 2fr 1fr
+        rows: auto
+        auto_flow: dense
+        Text { id: last text: "L" grid_column: 2 grid_row: 0 }
+        Text { id: first text: "F" }
+    }
+}
+)view",
+                                                  "cells.kumihimo"))));
+    const auto cell = [&](std::string_view id) {
+        return cells_view.inspection()
+            .elements[take(resolve_target(cells_view.inspection(), AuthorIdTarget{std::string(id)})).index]
+            .geometry->border_box;
+    };
+    check(cell("first").origin.x == 0 && cell("first").size.width == 40 &&
+              cell("last").origin.x > cell("first").origin.x,
+          "Explicit cells and points tracks must place children");
+    const std::string zero = R"(view V { Grid { columns: auto 0fr } })";
+    check(reports(load(zero), "view_value", zero, "0fr"), "A zero fr share must be located");
+    const std::string stray = R"(view V { Column { gap: 1fr } })";
+    check(!load(stray), "An fr outside Grid tracks must be rejected");
+    const std::string span = R"(view V { Grid { columns: auto Text { text: "T" grid_column_span: 0 } } })";
+    check(reports(load(span), "view_value", span, "0"), "A zero span must be located");
+}
+
+// A Stack written in a view presents what the same C++ Stack presents: a toolbar over a scene, the toolbar taking the
+// pointer where it lies and the scene everywhere else.
+void stack_parity() {
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {360, 200}, .text = &text}), view({.viewport = {360, 200}, .text = &text});
+    std::vector<std::string> pressed;
+    const auto scene = [&] { return Command("app.scene", "Scene").run([&](Change&) { pressed.push_back("scene"); }); };
+    const auto tool = [&] { return Command("app.tool", "Tool").run([&](Change&) { pressed.push_back("tool"); }); };
+    const auto scene_handle = take(cpp.command(scene()));
+    const auto tool_handle = take(cpp.command(tool()));
+    (void)take(view.command(scene()));
+    (void)take(view.command(tool()));
+    Props toolbar{.id = "toolbar"};
+    toolbar.style.stack_horizontal = Align::start;
+    toolbar.style.stack_vertical = Align::start;
+    toolbar.style.direction = FlexDirection::row;
+    toolbar.style.padding = Edges{4, 4, 4, 4};
+    take(cpp.mount(
+        Stack({Button("Scene", scene_handle).id("scene"), Row({Button("Orbit", tool_handle).id("orbit")}, toolbar)})
+            .id("viewport")));
+    take(view.mount(take(Runtime::load_view(R"view(
+view Viewport {
+    Stack {
+        id: viewport
+        Button { id: scene label: "Scene" on activate: app.scene }
+        Row {
+            id: toolbar
+            stack_horizontal: start
+            stack_vertical: start
+            padding: 4
+            Button { id: orbit label: "Orbit" on activate: app.tool }
+        }
+    }
+}
+)view",
+                                            "viewport.kumihimo"))));
+    same(cpp, view, "A view's Stack must present what the C++ Stack presents");
+    std::int64_t time = 0;
+    const auto click = [&](Runtime& app, Point at) {
+        (void)take(app.dispatch({std::chrono::microseconds(++time), PointerDown{{1}, at}}, CommandSource::pointer));
+        (void)take(app.dispatch({std::chrono::microseconds(++time), PointerUp{{1}, at}}, CommandSource::pointer));
+    };
+    const auto center = [&](std::string_view id) {
+        const auto box = view.inspection()
+                             .elements[take(resolve_target(view.inspection(), AuthorIdTarget{std::string(id)})).index]
+                             .geometry->border_box;
+        return Point{box.origin.x + box.size.width / 2, box.origin.y + box.size.height / 2};
+    };
+    click(view, center("orbit"));
+    click(view, {300, 160});
+    click(cpp, center("orbit"));
+    click(cpp, {300, 160});
+    check((pressed == std::vector<std::string>{"tool", "scene", "tool", "scene"}),
+          "The toolbar must take the pointer over the scene, and the scene everywhere else");
 }
 
 // The C++ LinePlot written in C++, with every option.
@@ -1873,14 +2019,14 @@ view Wrong {
             Labelled { title: row  Button { key: row  id: row  label: row  on activate: app.aply } }
         }
         if rows { Text { text: "x" } }
-        Grid { }
+        Grille { }
     }
 })";
     const auto mistakes = check_view(take(LoadedView::parse(wrong, "test.kumihimo")));
     const Result<Element> found{std::nullopt, mistakes};
-    for (const auto& [code, covered] :
-         {std::pair{"view_name", "bind(of)"}, std::pair{"view_name", "app.aply"},
-          std::pair{"view_property", "txt: title"}, std::pair{"view_name", "rows"}, std::pair{"view_kind", "Grid { }"}})
+    for (const auto& [code, covered] : {std::pair{"view_name", "bind(of)"}, std::pair{"view_name", "app.aply"},
+                                        std::pair{"view_property", "txt: title"}, std::pair{"view_name", "rows"},
+                                        std::pair{"view_kind", "Grille { }"}})
         check(reports(found, code, wrong, covered), std::string("The check must report `") + covered + "`");
     check(std::count_if(mistakes.begin(), mistakes.end(),
                         [](const Diagnostic& error) { return error.message == "Labelled has no `txt`."; }) <= 1 &&
@@ -2073,6 +2219,13 @@ view V {
         (void)take(run->app.update([&](Change& change) { change.set(run->flag, true); }));
     same(before.app, after.app, "A formatted source must follow its states as the source does");
 
+    // A comment after a number or a Grid track list, before what follows, is kept once.
+    check(take(format_view("view V { Grid { gap: 12 // a\n columns: auto 1fr // b\n Text { text: \"t\" } } }",
+                           "tracks.kumihimo")) ==
+              "view V {\n    Grid {\n        gap: 12 // a\n        columns: auto 1fr // b\n"
+              "        Text { text: \"t\" }\n    }\n}\n",
+          "format_view must keep a comment after a number value once");
+
     // An imported file formats without a view; imports stay together, a blank line after them.
     check(take(format_view("import \"a.kumihimo\"\r\nimport  \"b.kumihimo\" component C{Column{}}", "c.kumihimo")) ==
               "import \"a.kumihimo\"\nimport \"b.kumihimo\"\n\ncomponent C {\n    Column { }\n}\n",
@@ -2130,6 +2283,8 @@ int main() {
         slot_diagnostics();
         schema();
         line_plot_parity();
+        grid_parity();
+        stack_parity();
         radio_group_parity();
         accordion_parity();
         number_input_parity();

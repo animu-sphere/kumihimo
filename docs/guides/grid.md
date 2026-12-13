@@ -104,6 +104,26 @@ auto properties = ui::PropertyGrid({
 
 Each captioned row generates a Label `<target>-caption` that focuses its control on a press; set the caption props' `id` when the target varies, as for a radio group's checked option. Pass an element as the caption, such as a Row holding a status mark and a Label, to compose it unchanged. A row built from one element spans both columns. Gaps default to 8 units. The [authoring contract](../architecture/ui-model.md#implemented-c-form-authoring) owns the generated parts; the [Inspector](inspector-hierarchy.md#property-captions) uses it for both property sections.
 
+## Write a Grid in a view
+
+A [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views) writes the same Grid with its tracks as a list, and its children's cells as properties:
+
+```text
+Grid {
+    id: stats
+    columns: auto 1fr
+    auto_rows: auto
+    column_gap: 12
+    for stat in stats {
+        Text { key: stat.label text: stat.label }
+        Text { key: stat.label + "-value" text: stat.value }
+    }
+    Text { text: "Session 3" grid_column_span: 2 grid_horizontal: center }
+}
+```
+
+`auto` is content-sized, a plain number is points and `1fr` is a share of the free space. `rows`, `auto_columns`, `fill_columns`, `auto_flow: dense` and `row_gap` set the other Grid declarations, and `grid_column`, `grid_row`, `grid_row_span` and `grid_vertical` set the other placement declarations. A track's `minimum` and `maximum` cannot be written in a view yet.
+
 ## Application operation
 
 The [Grid Inspector fixture](../../tests/render/latest_ui/grid_inspector.cpp) of the [latest-UI GPU regression](development.md#latest-ui-gpu-regression) runs this operation, and the regression compares its frames with the CPU reference. It verifies:
