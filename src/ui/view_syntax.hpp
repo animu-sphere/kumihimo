@@ -157,8 +157,9 @@ struct Requirement {
     bool family = false; // `command <prefix>.*`
     SourceSpan span;     // From its keyword to its type or ID.
 };
-// `style <Name> { <property>: <value> ... <state> { <property>: <value> ... } }`: its properties, and each state
-// block as a child node whose kind is the state's name and which holds properties only.
+// `style <Name> { <property>: <value> ... <state> { ... } part <name> { ... } }`: its properties, each state block as
+// a child node whose kind is the state's name and which holds properties only, and each part block as a child node
+// whose kind is `part <name>`, whose variable is the part's name and which holds properties and state blocks.
 struct Style {
     std::string name;
     Node body;              // Its properties and state blocks; its span runs from the name to `}`.
@@ -418,14 +419,23 @@ private:
         if (current_.token == Token::semicolon) advance();
         return made;
     }
-    // A style whose name has been read: `{`, its properties and state blocks, then `}`. A state block holds
-    // properties only.
-    Node style(const Lexeme& name) {
+    // A style, or a part block of one, whose name has been read: `{`, its properties, state blocks and, in a style,
+    // `part <name>` blocks, then `}`. A state block holds properties only.
+    Node style(const Lexeme& name, bool part = false) {
         Node node;
         node.span = name.span;
-        node.open = take(Token::open, "Open the style with `{`.").span.begin;
+        node.open = take(Token::open, part ? "Open the part block with `{`." : "Open the style with `{`.").span.begin;
         while (current_.token != Token::close) {
             const auto member = take(Token::name, "Write a property or a state block, such as `hover {`.");
+            if (!part && member.text == "part" && current_.token == Token::name) {
+                const auto named = take(Token::name, "");
+                auto block = style(named, true);
+                block.kind = "part " + named.text;
+                block.variable = named.text;
+                block.span.begin = member.span.begin;
+                node.children.push_back(std::move(block));
+                continue;
+            }
             if (current_.token != Token::open) {
                 node.properties.push_back(property(member, false));
                 continue;

@@ -67,11 +67,13 @@ enum class ViewChildren {
     columns,    // TableColumn entries.
 };
 
-// A built-in element kind of a `.kumihimo` view: its properties beside those every element takes, and what it holds.
+// A built-in element kind of a `.kumihimo` view: its properties beside those every element takes, what it holds and
+// the public parts it composes, which a style's `part <name> { }` block styles, such as a Checkbox's "marker".
 struct ViewWidgetDescriptor {
     std::string_view kind;
     std::span<const ViewPropertyDescriptor> properties;
     ViewChildren children = ViewChildren::none;
+    std::span<const std::string_view> parts;
 };
 
 // The built-in element kinds, in a fixed order. The view loader validates and lowers each element through its

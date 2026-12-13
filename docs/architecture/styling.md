@@ -57,6 +57,18 @@ A column direction and zero shrink are the defaults so undersized content overfl
 
 The resolver does not invalidate anything: after a state or sheet change the host resolves again and, when styles differ, recomputes layout and paint and refreshes pointer and focus dispatch before mapping later input. Full-tree resolution remains the reference for any later dirty tracking. [Component style bindings](ui-model.md#implemented-component-style-bindings) supply settled typed instance overrides to this same resolver; they introduce no extra cascade layer or serialized style syntax. A `.kumihimo` view's [`style` declarations](ui-model.md#implemented-kumihimo-views) lower into ordinary class rules that the runtime appends to the host's sheet, so they share its layer and its order rules.
 
+## Implemented widget parts
+
+A widget can name the nodes it generates as public parts, so a sheet styles a marker or a value without reaching for generated IDs. Lowering gives a part the class `<class>::<part>` for each class of the widget that owns it, after the part's own classes, so `of_class("Fancy::value")` styles the value of every widget with the class `Fancy`. A part takes the classes of the nearest owner above it through other parts only: content a widget places, such as an Accordion panel's children, takes none, and a widget nested in that content owns its own parts. A widget without classes gives its parts none. The rules join the ordinary layers above; a part's generated instance declarations, such as a header's direction, alignment and gap, still outrank them.
+
+| Widget | Parts |
+| --- | --- |
+| [Checkbox](../guides/checkbox-switch.md) | `marker` (the `[x]`/`[ ]` Text), `label` |
+| [Accordion](../guides/accordion.md#generated-parts) | `section`, `header`, `marker`, `label`, `panel` |
+| Dropdown | `trigger`, and in it `label`, `value` (the chosen option's label) and `marker` (`[+]`/`[-]`) |
+
+[`kumihimo_view schema`](ui-model.md#implemented-kumihimo-views) lists each kind's parts, and a `.kumihimo` style's `part <name> { }` blocks lower to these classes.
+
 ## Property vocabulary
 
 The [proposed authoring surface](../proposals/cpp-authoring.md#proposed-widgets-interaction-styles-and-themes) can attach reusable style objects/classes, theme variables and interaction styles. It lowers to the same declarations, overrides and resolver; widget-specific styling engines are excluded. Convenience names must preserve exact value types, cascade order and affected-stage metadata.

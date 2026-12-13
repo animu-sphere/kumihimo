@@ -602,6 +602,25 @@ void accordion() {
               panel.children[0].properties.at("text") == Property{std::string("Tip")} &&
               panel.children[1].events.at("activate") == "toggle",
           "Only an expanded section must compose its panel content");
+    // Each class of the Accordion and the Checkbox names their parts; content a panel places takes none.
+    const auto classed = take(ui.lower(
+        Accordion({{"tips", "Tips", "tips", true, false, {Text("Tip", {.id = "tip"}), Button("Go", "toggle")}}},
+                  {.node = {.id = "help", .classes = {"Help", "wide"}}}),
+        toggles));
+    const auto& section = classed.document.root.children[0];
+    const auto named = [](std::string part) { return std::vector<std::string>{"Help::" + part, "wide::" + part}; };
+    check(section.classes == named("section") && section.children[0].classes == named("header") &&
+              section.children[0].children[0].classes == named("marker") &&
+              section.children[0].children[1].classes == named("label") &&
+              section.children[1].classes == named("panel") && section.children[1].children[0].classes.empty() &&
+              section.children[1].children[1].children[0].classes.empty(),
+          "An Accordion's parts must take a class from each of its classes, and its content none");
+    const auto box =
+        take(ui.lower(Checkbox("Enable", false, "toggle", {.node = {.id = "enable", .classes = {"Fancy"}}}), toggles));
+    check(box.document.root.classes == std::vector<std::string>{"Fancy"} &&
+              box.document.root.children[0].classes == std::vector<std::string>{"Fancy::marker"} &&
+              box.document.root.children[1].classes == std::vector<std::string>{"Fancy::label"},
+          "A Checkbox's marker and label must be parts");
     check(lowered.styles[0].direction == FlexDirection::column && lowered.styles[0].gap == 4.f &&
               lowered.styles[1].gap == 4.f && lowered.styles[2].direction == FlexDirection::row &&
               lowered.styles[2].align == Align::center && lowered.styles[5].direction == FlexDirection::column,
@@ -693,9 +712,11 @@ void controlled_dropdown() {
         Dropdown("Theme", "system", options, "open", {.node = {.id = "theme", .source = origin}}), menu_actions));
     const auto& trigger = closed.document.root.children[0];
     check(closed.document.root.children.size() == 1 && trigger.id == "theme-trigger" &&
-              trigger.events.at("activate") == "open" &&
-              trigger.children[0].properties.at("text") == Property{std::string("Theme: System [+]")},
-          "Collapsed Dropdown must expose only its current value and trigger");
+              trigger.events.at("activate") == "open" && trigger.children.size() == 3 &&
+              trigger.children[0].properties.at("text") == Property{std::string("Theme:")} &&
+              trigger.children[1].properties.at("text") == Property{std::string("System")} &&
+              trigger.children[2].properties.at("text") == Property{std::string("[+]")},
+          "Collapsed Dropdown must expose only its current value and trigger, as label, value and marker parts");
     const auto expanded = take(
         ui.lower(Dropdown("Theme", "system", options, "open",
                           {.node = {.id = "theme", .classes = {"control"}, .style = {.gap = 4.f}, .source = origin},
@@ -709,6 +730,14 @@ void controlled_dropdown() {
               expanded.document.root.children[2].properties.at("disabled") == Property{true} &&
               expanded.document.root.children[2].events.at("activate") == "dark",
           "Expanded choices must retain stable keys, selection, disabled state and ordinary actions");
+    // Each class of the Dropdown names its parts; the options are not parts.
+    const auto& parts = expanded.document.root.children[0];
+    check(parts.classes == std::vector<std::string>{"control::trigger"} &&
+              parts.children[0].classes == std::vector<std::string>{"control::label"} &&
+              parts.children[1].classes == std::vector<std::string>{"control::value"} &&
+              parts.children[2].classes == std::vector<std::string>{"control::marker"} &&
+              expanded.document.root.children[1].classes.empty() && closed.document.root.children[0].classes.empty(),
+          "A Dropdown's parts must take a class from each of its classes");
     check(validate_sources(expanded.document, expanded.sources).empty() &&
               expanded.sources.nodes.back().property_arguments.at("text") == origin,
           "Dropdown generated controls lost caller provenance");
@@ -716,8 +745,8 @@ void controlled_dropdown() {
         take(ui.lower(Dropdown("Theme", "dark", options, "open", {.expanded = true, .disabled = true}), menu_actions));
     for (const auto& child : disabled.document.root.children)
         check(child.properties.at("disabled") == Property{true}, "Disabled Dropdown left an enabled control");
-    check(disabled.document.root.children[0].children[0].properties.at("text") ==
-                  Property{std::string("Theme: Dark [-]")} &&
+    check(disabled.document.root.children[0].children[1].properties.at("text") == Property{std::string("Dark")} &&
+              disabled.document.root.children[0].children[2].properties.at("text") == Property{std::string("[-]")} &&
               closed.document.root.children.size() == 1,
           "Controlled Dropdown replacement changed an earlier candidate");
     int reads = 0;

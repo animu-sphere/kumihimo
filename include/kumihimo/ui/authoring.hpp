@@ -841,7 +841,8 @@ Element Button(Value<std::string> label, std::string action, ButtonProps = {});
 // Requests the registered command, as Button(label, command.id()) would.
 Element Button(Value<std::string> label, const CommandHandle& command, ButtonProps = {});
 // Controlled value: activation only requests a host command. A row with a
-// presentational "[x]" / "[ ]" marker Text and its <id>-label Text; it projects a
+// presentational "[x]" / "[ ]" marker Text and its <id>-label Text, the parts `marker` and `label`, which take
+// the class <class>::<part> for each class of the Checkbox; it projects a
 // checkbox named by the label with `selected` as its checked state. Requires a stable ID.
 Element Checkbox(Value<std::string> label, Value<bool> checked, std::string action, CheckboxProps = {});
 // Bound to state: requests the generated command, which toggles the state.
@@ -1234,7 +1235,9 @@ struct AccordionSection {
 // Columns, each holding the <id>-header-<key> Row (a presentational "[+]"/"[-]" <id>-marker-<key> Text
 // and the <id>-label-<key> Text naming it) and, only while expanded, the <id>-panel-<key> Column of the
 // content. Headers are ordinary Tab stops projecting a button with `expanded`; Activate requests the
-// section's action. Requires a stable ID; CollectionProps::disabled disables every header.
+// section's action. Requires a stable ID; CollectionProps::disabled disables every header. The section, header,
+// marker, label and panel are the parts of those names, which take the class <class>::<part> for each class of
+// the Accordion; the content takes none.
 Element Accordion(std::vector<AccordionSection> sections, CollectionProps = {});
 // One section of a bound Accordion: its key, label and content, and the bool state that says whether it is expanded.
 struct BoundAccordionSection {
@@ -1247,7 +1250,9 @@ struct BoundAccordionSection {
 // toggles it, so a press, Activate and a semantic request expand or collapse the section through one path.
 Element Accordion(std::vector<BoundAccordionSection> sections, CollectionProps = {});
 // Controlled inline dropdown: host commands own expansion and selected key.
-// With a node ID, generated controls use <id>-trigger / <id>-option-<key>.
+// With a node ID, generated controls use <id>-trigger / <id>-option-<key>. The trigger is a Row of the Texts
+// "<label>:", the chosen option's label and "[+]"/"[-]", named by the three: the parts `trigger`, `label`,
+// `value` and `marker`, which take the class <class>::<part> for each class of the Dropdown.
 // Options are ordinary buttons in layout, reached through normal focus/scroll.
 Element Dropdown(std::string label, std::string selected, std::vector<DropdownOption> options,
                  std::string toggle_action, DropdownProps = {});

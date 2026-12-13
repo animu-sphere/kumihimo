@@ -205,6 +205,12 @@ inline constexpr P line_plot_properties[] = {
     {.name = "references", .type = data, .accepts = "std::vector<PlotReference>"},
 };
 
+// The public parts of the kinds that compose them; each lowers with the class `<class>::<part>` for every class of
+// its widget.
+inline constexpr std::string_view checkbox_parts[] = {"marker", "label"};
+inline constexpr std::string_view accordion_parts[] = {"section", "header", "marker", "label", "panel"};
+inline constexpr std::string_view dropdown_parts[] = {"trigger", "label", "value", "marker"};
+
 using enum ViewChildren;
 using W = ViewWidgetDescriptor;
 inline constexpr W widgets[] = {
@@ -215,14 +221,14 @@ inline constexpr W widgets[] = {
     {"Grid", grid_properties, elements},
     {"Text", text_properties, none},
     {"Button", button_properties, none},
-    {"Checkbox", checkbox_properties, none},
+    {"Checkbox", checkbox_properties, none, checkbox_parts},
     {"TextInput", text_input_properties, none},
     {"NumberInput", number_input_properties, none},
     {"VectorInput", vector_input_properties, components},
     {"Slider", slider_properties, none},
     {"Tabs", tabs_properties, tabs},
-    {"Accordion", {}, sections},
-    {"Dropdown", choice_properties, options},
+    {"Accordion", {}, sections, accordion_parts},
+    {"Dropdown", choice_properties, options, dropdown_parts},
     {"ComboBox", choice_properties, options},
     {"RadioGroup", radio_group_properties, options},
     {"ColorPicker", color_picker_properties, none},

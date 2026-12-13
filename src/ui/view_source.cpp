@@ -687,36 +687,65 @@ struct detail::ViewLoader {
         }
         return std::move(props.style);
     }
-    // The rules of every style the view's files declare, each a rule for the class of its name and one for each
-    // state block, in the order the files were loaded and each file's source order.
+    // Whether a built-in kind composes a part of this name.
+    static bool known_part(std::string_view name) {
+        for (const auto& widget : view_widgets())
+            if (std::find(widget.parts.begin(), widget.parts.end(), name) != widget.parts.end()) return true;
+        return false;
+    }
+    // The rules of one style's body, or of one of its part blocks, for the class `subject`: its properties, then
+    // each state block and, in a style, each part block, in source order.
+    void style_rules(const Node& body, const std::string& subject, bool part, std::vector<StyleRule>& rules) {
+        rules.push_back({StyleSelector::of_class(subject), declarations(body), {}});
+        std::set<std::string, std::less<>> seen;
+        for (const auto& block : body.children) {
+            if (!block.variable.empty()) {
+                if (!known_part(block.variable)) {
+                    std::string names;
+                    for (const auto& widget : view_widgets())
+                        for (const auto name : widget.parts)
+                            if (names.find("`" + std::string(name) + "`") == std::string::npos)
+                                names += (names.empty() ? "" : ", ") + ("`" + std::string(name) + "`");
+                    report("view_property", block.span,
+                           "No element composes a part named '" + block.variable + "'; parts are " + names + ".");
+                } else if (!seen.insert(block.kind).second) {
+                    report("view_property", block.span, "Write one `" + block.kind + "` block in a style.");
+                } else {
+                    style_rules(block, subject + "::" + block.variable, true, rules);
+                }
+                continue;
+            }
+            StyleStates states;
+            if (block.kind == "hover")
+                states.hover = true;
+            else if (block.kind == "active")
+                states.active = true;
+            else if (block.kind == "focus")
+                states.focus = true;
+            else if (block.kind == "disabled")
+                states.disabled = true;
+            else {
+                report("view_property", block.span,
+                       std::string(part ? "A part's" : "A style's") +
+                           " blocks are `hover`, `active`, `focus` and `disabled`" + (part ? "" : " and parts") +
+                           ", not `" + block.kind + "`.");
+                continue;
+            }
+            if (!seen.insert(block.kind).second) {
+                report("view_property", block.span, "Write one `" + block.kind + "` block in a style.");
+                continue;
+            }
+            rules.push_back({StyleSelector::of_class(subject, states), declarations(block), {}});
+        }
+    }
+    // The rules of every style the view's files declare, in the order the files were loaded and each file's source
+    // order.
     std::vector<StyleRule> styles() {
         const auto outer = modules;
         std::vector<StyleRule> rules;
         for (const auto& style : tree.styles) {
             modules = {style.module};
-            rules.push_back({StyleSelector::of_class(style.name), declarations(style.body), {}});
-            std::set<std::string, std::less<>> seen;
-            for (const auto& block : style.body.children) {
-                StyleStates states;
-                if (block.kind == "hover")
-                    states.hover = true;
-                else if (block.kind == "active")
-                    states.active = true;
-                else if (block.kind == "focus")
-                    states.focus = true;
-                else if (block.kind == "disabled")
-                    states.disabled = true;
-                else {
-                    report("view_property", block.span,
-                           "A style's blocks are `hover`, `active`, `focus` and `disabled`, not `" + block.kind + "`.");
-                    continue;
-                }
-                if (!seen.insert(block.kind).second) {
-                    report("view_property", block.span, "Write one `" + block.kind + "` block in a style.");
-                    continue;
-                }
-                rules.push_back({StyleSelector::of_class(style.name, states), declarations(block), {}});
-            }
+            style_rules(style.body, style.name, false, rules);
         }
         modules = outer;
         return rules;
