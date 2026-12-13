@@ -2544,13 +2544,14 @@ std::shared_ptr<detail::ElementData> detail::Lowerer::table_row(std::string id, 
     return row;
 }
 
-// Makes the owner a scrollable column of its display-none title and the header row of column headers.
+// Makes the owner a scrollable column of its display-none title and the header row of column headers. The owner
+// names its header row, column headers, header labels, rows and cells as parts.
 void detail::Lowerer::table_frame(ElementData& owner, std::string label, std::string_view role,
                                   const std::vector<TableColumn>& columns, const std::vector<GridTrack>& widths,
                                   StyleDeclarations header) {
     const auto prefix = owner.props.id.value_or("");
     const auto& source = owner.props.source;
-    if (!header.background) header.background = Color{.9f, .92f, .95f, 1};
+    owner.owns_parts = true;
     if (owner.props.style.display != Display::none) owner.props.style.display = Display::flex;
     owner.props.style.direction = FlexDirection::column;
     owner.props.style.overflow = Overflow::scroll;
@@ -2560,11 +2561,18 @@ void detail::Lowerer::table_frame(ElementData& owner, std::string label, std::st
     owner.children.push_back(
         Text(std::move(label), {.id = prefix + "-title", .style = {.display = Display::none}, .source = source}));
     auto row = table_row(prefix + "-header", {}, widths, source);
+    row->part = "header_row";
     row->properties["collection_role"] = std::string("table_row");
     for (const auto& column : columns) {
         auto cell = table_cell(prefix + "-column-" + column.key, header, source);
+        cell->part = "header";
+        // A translucent tint over whatever the table sits on, so a dark theme needs no override; rules replace it.
+        cell->defaults.background = Color{.5f, .5f, .5f, .16f};
         cell->properties["collection_role"] = std::string("column_header");
-        cell->children.push_back(Text(column.label, {.source = source}));
+        // A label keeps to one line, clipped by its cell, instead of breaking a word in a narrow column.
+        auto text = part(Text(column.label, {.source = source}), "header_label");
+        std::const_pointer_cast<ElementData>(text.data_)->defaults.width = Dimension::max_content();
+        cell->children.push_back(std::move(text));
         row->children.push_back(Element(std::move(cell)));
     }
     owner.children.push_back(Element(std::move(row)));
@@ -2577,6 +2585,7 @@ std::shared_ptr<detail::ElementData> detail::Lowerer::value_cell(const std::stri
                                                                  StyleDeclarations style, std::string_view role,
                                                                  const std::optional<SourceLocation>& source) {
     auto cell = table_cell(table_cell_id(prefix, row, column.key), std::move(style), source);
+    cell->part = "cell";
     cell->properties["collection_role"] = std::string(role);
     cell->properties["labelled_by"] = NodeReference{prefix + "-column-" + column.key};
     cell->properties["edit_value"] = value.text;
@@ -2616,6 +2625,7 @@ Element detail::Lowerer::table(std::string label, std::vector<TableColumn> colum
     table_frame(*owner, std::move(label), editable ? "data_grid" : "table", columns, widths, std::move(props.header));
     for (auto& record : rows) {
         auto row = table_row(prefix + "-row-" + record.key, {}, widths, source);
+        row->part = "row";
         row->properties["collection_role"] = std::string("table_row");
         for (std::size_t i = 0; i < columns.size(); ++i) {
             auto& value = record.cells[i];
@@ -2723,6 +2733,7 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, std::v
         auto style = selected ? props.selected : StyleDeclarations{};
         style.display = shown ? Display::grid : Display::none;
         auto row = table_row(id, std::move(style), widths, source);
+        row->part = "row";
         row->properties["collection_role"] = std::string("tree_item");
         row->properties["selected"] = selected;
         row->properties["labelled_by"] = NodeReference{prefix + "-label-" + value.key};

@@ -32,12 +32,11 @@ struct GridView {
     std::vector<ResolvedStyle> styles;
     PlaceholderTextShaper text;
     LayoutResult layout;
-    GridView(ui::Element widget, float width) {
+    GridView(ui::Element widget, float width, const StyleSheet& sheet = {}) {
         authored = take(session.lower(ui::Column({std::move(widget)}, {.id = "root"}), actions));
         tree = take(
             UiTree::create(take(load_document(take(save_document(authored.document, actions)), actions)), actions));
-        const StyleSheet sheet;
-        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles}));
+        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles, nullptr, authored.defaults}));
         layout = take(compute_layout({tree.get(), styles, {width, 160}, &text}));
     }
     SemanticInput semantic(std::optional<NodeHandle> focus = {}) const { return {tree.get(), styles, &layout, focus}; }
@@ -79,6 +78,53 @@ void read_only_table() {
     GridView empty(ui::Table("Items", columns, {}, props), 240);
     check(entry(take(capture_semantics(empty.semantic(), 1)), "items-column-name").role == SemanticRole::column_header,
           "An empty table must still expose its column headers");
+}
+
+// A table names its generated nodes as parts of its classes; its header look is a widget default that rules replace,
+// and a header label stays on one line in a narrow column.
+void table_parts() {
+    const std::vector<ui::TableColumn> narrow{{"name", "Name"}, {"session", "Session", GridTrack::points(40)}};
+    ui::TableProps classed = props;
+    classed.node.classes = {"Dark"};
+    const auto table = ui::Table("Items", narrow, {{"one", {"A", "B"}}}, classed);
+    GridView plain(table, 240);
+    const auto node = [&](const GridView& view, std::string_view id) -> const UiNode& {
+        return *view.tree->get(*view.tree->find(id));
+    };
+    const auto classes = [&](std::string_view id) { return node(plain, id).classes; };
+    const auto cell = ui::table_cell_id("items", "one", "session");
+    check(classes("items-header") == std::vector<std::string>{"Dark::header_row"} &&
+              classes("items-column-session") == std::vector<std::string>{"Dark::header"} &&
+              classes("items-row-one") == std::vector<std::string>{"Dark::row"} &&
+              classes(cell) == std::vector<std::string>{"Dark::cell"},
+          "Header row, headers, rows and cells must be parts of the table's classes");
+    const auto header = *plain.tree->find("items-column-session");
+    const auto label = plain.tree->children(header).front();
+    check(plain.tree->get(label)->classes == std::vector<std::string>{"Dark::header_label"},
+          "A header's label must be a part");
+    const auto background = [](const GridView& view, NodeHandle handle) {
+        return view.styles[handle.index].background;
+    };
+    check(background(plain, header).a > 0 && background(plain, header).a < 1,
+          "The default header must tint what the table sits on instead of painting an opaque light bar");
+    const auto box_of = [&](NodeHandle handle) {
+        return *std::find_if(plain.layout.boxes.begin(), plain.layout.boxes.end(),
+                             [&](const LayoutBox& box) { return box.node == handle; });
+    };
+    const auto name_label = plain.tree->children(*plain.tree->find("items-column-name")).front();
+    check(box_of(label).border_box.size.width > plain.box("items-column-session").content_box().size.width &&
+              box_of(label).border_box.size.height == box_of(name_label).border_box.size.height,
+          "A header label in a narrow column must stay on one line, clipped by its cell");
+
+    const Color dark{.1f, .1f, .12f, 1}, light{.9f, .9f, .9f, 1};
+    StyleSheet sheet;
+    sheet.rules.push_back({StyleSelector::of_class("Dark::header"), {.background = dark, .color = light}});
+    sheet.rules.push_back({StyleSelector::of_class("Dark::cell"), {.color = light}});
+    GridView styled(table, 240, sheet);
+    check(background(styled, *styled.tree->find("items-column-session")) == dark &&
+              styled.styles[styled.tree->find("items-column-session")->index].color == light &&
+              styled.styles[styled.tree->find(cell)->index].color == light,
+          "Sheet rules on the parts must replace the header's default look and style the cells");
 }
 
 void editable_grid() {
@@ -142,6 +188,7 @@ void invalid_tables() {
 int main() {
     try {
         read_only_table();
+        table_parts();
         editable_grid();
         invalid_tables();
         return 0;

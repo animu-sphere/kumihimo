@@ -22,7 +22,11 @@ auto grid = ui::DataGrid(
     props);
 ```
 
-Give each row one cell per column in column order. Row and column keys are unique within their respective lists. Zero rows displays the headers. Point and fractional widths are shared across rows, so the header aligns with the body even when values wrap. Constrain the height to scroll the header and body together. Use the ordinary [scroll handling](scrollbar.md) to retain offsets and reveal focus. Customize common header and body cell styles with `TableProps::header` and `TableProps::cell`.
+Give each row one cell per column in column order. Row and column keys are unique within their respective lists. Zero rows displays the headers. Point and fractional widths are shared across rows, so the header aligns with the body even when values wrap. Constrain the height to scroll the header and body together. Use the ordinary [scroll handling](scrollbar.md) to retain offsets and reveal focus.
+
+### Restyle its parts
+
+A Table, DataGrid or [TreeTable](tree-table.md) names what it generates as [parts](../architecture/styling.md#implemented-widget-parts) of its classes: `header_row`, each column `header` holding its `header_label`, and each body `row` holding its `cell`s. A sheet rule on `of_class("Dark::header")` styles the headers of every table with the class `Dark`, without listing generated column IDs. The header's background is a widget default, a translucent grey over whatever the table sits on, so it suits light and dark panels alike and any theme or sheet rule replaces it. A header label stays on one line and its cell clips it, so a narrow column does not break a word. `TableProps::header` and `TableProps::cell` still give every header or body cell an instance style, above all rules.
 
 A DataGrid cell can display text, display text with an `activate` command, or contain an editor. Activate a command cell with pointer input or ordinary keyboard activation. The host can replace it with an inline editor such as [TextInput](text-number-input.md), move focus to that editor and recompose from accepted edits. An embedded control such as Checkbox takes focus and dispatches its own commands. Tab visits actionable cells and controls in document order, and directional focus uses their layout geometry. Register actions through the same context and command registry as the rest of the application.
 
@@ -47,3 +51,12 @@ Table {
 ```
 
 Each TableColumn shows its `key` field of every record: a string as written and a number in its shortest decimal form. `row_key` names the field that tells rows apart, so a row keeps its IDs as the records change each frame. A record without a column's field is reported at `rows`. A column's `width` is points or an fr share, `1fr` by default; `auto` is rejected because every row shares the tracks. Row selection is not available in views yet.
+
+A named style restyles the [parts](#restyle-its-parts) with `part` blocks, so a dark panel writes its header in the view:
+
+```text
+style Dark {
+    part header { background: #202020  color: #E0E0E0 }
+    part cell { color: #E0E0E0 }
+}
+```
