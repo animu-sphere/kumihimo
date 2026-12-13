@@ -61,6 +61,10 @@ struct ElementData {
     std::map<std::string, Property, std::less<>> properties;
     std::vector<Element> children;
     std::vector<Diagnostic> diagnostics;
+    // The public part this generated node is, such as "marker", or empty. It lowers with the class
+    // `<class>::<part>` for each class of the nearest owner of parts above it, through other parts.
+    std::string part;
+    bool owns_parts = false;
     AgainSlot again;
     // A control whose pointer capture the runtime facade keeps, recorded under the element's author ID.
     std::optional<SliderControl> slider;
@@ -119,6 +123,13 @@ private:
 };
 
 struct Lowerer {
+    // Makes this generated element the named public part of the widget that owns it.
+    static Element part(Element element, std::string name) {
+        auto data = element.data_.use_count() == 1 ? std::const_pointer_cast<ElementData>(element.data_)
+                                                   : std::make_shared<ElementData>(*element.data_);
+        data->part = std::move(name);
+        return Element(std::move(data));
+    }
     // Lets modifiers compose `element` again from changed node props.
     static Element attach(const Again& again, Element element) {
         auto data = element.data_.use_count() == 1 ? std::const_pointer_cast<ElementData>(element.data_)
@@ -366,8 +377,9 @@ struct Lowerer {
         return true;
     }
 
+    // `owner` holds the classes of the nearest owner of parts, whose parts take a class from each of them.
     bool describe(const Element& element, UiNode& node, const std::string& path, std::size_t depth,
-                  std::optional<bool> checked = {}) {
+                  std::optional<bool> checked = {}, const std::vector<std::string>* owner = nullptr) {
         if (!element.data_) {
             errors.push_back({"authoring_empty_element", Severity::error, path,
                               "Supply a constructed element, not a moved-from description."});
@@ -385,7 +397,7 @@ struct Lowerer {
                 errors.push_back(std::move(error));
             }
             composed.push_back(element.data_->deferred(*presenting));
-            return describe(composed.back(), node, path, depth, checked);
+            return describe(composed.back(), node, path, depth, checked, owner);
         }
         const auto& data = *element.data_;
         for (auto error : data.diagnostics) {
@@ -423,6 +435,8 @@ struct Lowerer {
             if (std::find(node.classes.begin(), node.classes.end(), role) == node.classes.end())
                 node.classes.push_back(std::move(role));
         }
+        if (!data.part.empty() && owner)
+            for (const auto& name : *owner) node.classes.push_back(name + "::" + data.part);
         node.properties = data.properties;
         node.events = data.events;
         node.extensions = data.extensions;
@@ -479,11 +493,13 @@ struct Lowerer {
             if (data.props.source) error.source = DiagnosticSource{*data.props.source, DiagnosticOrigin::argument};
             errors.push_back(std::move(error));
         }
+        // Parts take the owner's classes through other parts only, never in content the owner places.
+        const auto* parts = data.owns_parts ? &node.classes : data.part.empty() ? nullptr : owner;
         // Do not reserve from an unbounded child count before the traversal guard.
         for (std::size_t i = 0; i < data.children.size(); ++i) {
             node.children.emplace_back();
             if (!describe(data.children[i], node.children.back(), path + "/children/" + std::to_string(i), depth + 1,
-                          checked))
+                          checked, parts))
                 return false;
         }
         return true;
@@ -1075,9 +1091,11 @@ Element Checkbox(Value<std::string> label, Value<bool> checked, std::string acti
     marker->kind = NodeKind::text;
     marker->props.source = data->props.source;
     marker->checked_text = std::array<std::string, 2>{"[ ]", "[x]"};
+    marker->part = "marker";
+    data->owns_parts = true;
     data->children.push_back(Element(std::move(marker)));
-    data->children.push_back(
-        Text(std::move(label), {.id = data->props.id.value_or("") + "-label", .source = data->props.source}));
+    data->children.push_back(detail::Lowerer::part(
+        Text(std::move(label), {.id = data->props.id.value_or("") + "-label", .source = data->props.source}), "label"));
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
@@ -2363,19 +2381,25 @@ Element Accordion(std::vector<AccordionSection> sections, CollectionProps props)
         header->disabled = props.disabled || section.disabled;
         header->properties["expanded"] = section.expanded;
         header->properties["labelled_by"] = NodeReference{id("label")};
-        header->children.push_back(Text(section.expanded ? "[-]" : "[+]", part(id("marker"))));
-        header->children.push_back(Text(std::move(section.label), part(id("label"))));
+        header->part = "header";
+        header->children.push_back(
+            detail::Lowerer::part(Text(section.expanded ? "[-]" : "[+]", part(id("marker"))), "marker"));
+        header->children.push_back(detail::Lowerer::part(Text(std::move(section.label), part(id("label"))), "label"));
         auto entry = std::make_shared<detail::ElementData>();
         entry->props = part(id("section"));
+        entry->part = "section";
         entry->props.style.direction = FlexDirection::column;
         entry->props.style.gap = 4.f;
         entry->children.push_back(Element(std::move(header)));
-        if (section.expanded) entry->children.push_back(Column(std::move(section.content), part(id("panel"))));
+        if (section.expanded)
+            entry->children.push_back(
+                detail::Lowerer::part(Column(std::move(section.content), part(id("panel"))), "panel"));
         data->children.push_back(Element(std::move(entry)));
     }
     data->props = std::move(props.node);
     data->props.style.direction = FlexDirection::column;
     if (!data->props.style.gap) data->props.style.gap = 4.f;
+    data->owns_parts = true;
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
@@ -2824,8 +2848,23 @@ Element Dropdown(std::string label, std::string selected, std::vector<DropdownOp
         return node;
     };
     std::vector<Element> children;
-    children.push_back(Button(label + ": " + (chosen ? chosen->label : selected) + (props.expanded ? " [-]" : " [+]"),
-                              std::move(toggle_action), {.node = control("-trigger"), .disabled = props.disabled}));
+    // The trigger shows its label, the chosen option's label and the open marker as parts of their own, named
+    // by the three together.
+    auto trigger = std::make_shared<detail::ElementData>();
+    trigger->props = control("-trigger");
+    trigger->props.style.direction = FlexDirection::row;
+    trigger->props.style.align = Align::center;
+    trigger->props.style.gap = 4.f;
+    trigger->disabled = props.disabled;
+    trigger->action = std::move(toggle_action);
+    trigger->part = "trigger";
+    const auto shown = [&](std::string text, const char* name) {
+        return detail::Lowerer::part(Text(std::move(text), {.source = props.node.source}), name);
+    };
+    trigger->children.push_back(shown(label + ":", "label"));
+    trigger->children.push_back(shown(chosen ? chosen->label : selected, "value"));
+    trigger->children.push_back(shown(props.expanded ? "[-]" : "[+]", "marker"));
+    children.push_back(Element(std::move(trigger)));
     if (props.expanded) {
         for (auto& option : options)
             children.push_back(
@@ -2838,6 +2877,7 @@ Element Dropdown(std::string label, std::string selected, std::vector<DropdownOp
     data->props = std::move(props.node);
     data->children = std::move(children);
     data->diagnostics = std::move(errors);
+    data->owns_parts = true;
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 

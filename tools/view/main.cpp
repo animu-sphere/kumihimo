@@ -126,7 +126,12 @@ int schema() {
     for (std::size_t i = 0; i < widgets.size(); ++i)
         std::cout << (i == 0 ? "\n" : ",\n") << "    {\"kind\": " << json(widgets[i].kind)
                   << ", \"children\": " << json(children[static_cast<int>(widgets[i].children)])
-                  << ", \"properties\": " << properties(widgets[i].properties, "        ") << "}";
+                  << ", \"properties\": " << properties(widgets[i].properties, "        ") <<
+            [&] {
+                std::string parts;
+                for (const auto part : widgets[i].parts) parts += (parts.empty() ? "" : ", ") + json(part);
+                return widgets[i].parts.empty() ? std::string() : ", \"parts\": [" + parts + "]";
+            }() << "}";
     std::cout << "\n  ],\n  \"element_properties\": " << properties(authoring::view_element_properties(), "    ")
               << ",\n  \"entry_properties\": " << properties(authoring::view_entry_properties(), "    ")
               << ",\n  \"component_properties\": " << properties(authoring::view_component_properties(), "    ")

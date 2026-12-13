@@ -1571,6 +1571,105 @@ view Boxes {
     expect("view V { Column { top: 10% } }", "10%", "A percentage offset must be reported");
 }
 
+// A style's `part <name>` blocks style the parts a widget composes, each lowering to a rule for the class
+// `<style>::<part>`: a view whose Dropdown, Checkbox and Accordion take a style with parts presents what the same view
+// presents with those rules in the host's sheet, and the Dropdown's value takes its part's color, not its label.
+void parts() {
+    PlaceholderTextShaper text;
+    const Color red{1, 0, 0, 1}, blue{0, 0, 1, 1};
+    const auto with_style = [](std::string_view header, std::string_view styled) {
+        return std::string(header) + R"view(
+view Parts {
+    Column {
+        id: root
+        Dropdown { id: quality  )view" +
+               std::string(styled) + R"view(  label: "Quality"  selected: bind(choice)  open: bind(open)
+            Option { key: low  label: "Low" }
+            Option { key: high  label: "High" }
+        }
+        Checkbox { id: enable  )view" +
+               std::string(styled) + R"view(  label: "Enable"  checked: bind(on) }
+        Accordion { id: help  )view" +
+               std::string(styled) + R"view(
+            Section { key: tips  label: "Tips"  expanded: bind(on)  Text { id: tip  text: "Tip" } }
+        }
+    }
+}
+)view";
+    };
+    const std::string styled = with_style(R"view(
+style Value {
+    part value { color: #FF0000  font: mono }
+    part marker {
+        font: mono
+        hover { color: #0000FF }
+    }
+}
+)view",
+                                          "style: Value");
+    const std::string classed = with_style("", "classes: \"Value\"");
+    const StyleSheet host{{
+        {StyleSelector::of_class("Value"), {}, {}},
+        {StyleSelector::of_class("Value::value"), {.text = {.font = FontId{4}}, .color = red}, {}},
+        {StyleSelector::of_class("Value::marker"), {.text = {.font = FontId{4}}}, {}},
+        {StyleSelector::of_class("Value::marker", {.hover = true}), {.color = blue}, {}},
+    }};
+    struct Run {
+        Runtime app;
+        Run(PlaceholderTextShaper& text, const StyleSheet* sheet, const std::string& source)
+            : app({.viewport = {320, 240}, .text = &text, .sheet = sheet}) {
+            (void)app.state("choice", std::string("high"));
+            (void)app.state("open", false);
+            (void)app.state("on", true);
+            app.font("mono", FontId{4});
+            take(app.mount(take(Runtime::load_view(source, "parts.kumihimo"))));
+        }
+    };
+    Run view(text, nullptr, styled), cpp(text, &host, classed);
+    const auto sheet =
+        take(take(Runtime::load_view(styled, "parts.kumihimo")).sheet(ViewScope().font("mono", FontId{4})));
+    check(sheet == host, "Part blocks must lower to rules for the classes `<style>::<part>`, after the style's own");
+    same(cpp.app, view.app, "A view's parts must present what the same rules in the host's sheet present");
+    const auto& inspection = view.app.inspection();
+    const auto trigger = take(resolve_target(inspection, AuthorIdTarget{"quality-trigger"})).index;
+    const auto& label = inspection.elements[trigger + 1].style;
+    const auto& value = inspection.elements[trigger + 2].style;
+    check(value.color == red && value.text.font == FontId{4} && label.color != red && label.text.font != FontId{4},
+          "A Dropdown's value part must take its rule without its label");
+    const auto tip = take(resolve_target(inspection, AuthorIdTarget{"tip"})).index;
+    check(inspection.elements[tip].style.color != red, "Content an Accordion places must not take its parts' rules");
+    // Hovering the Checkbox's marker applies the part's hover block.
+    std::int64_t time = 0;
+    const auto box = [&](const Runtime& app) {
+        const auto& elements = app.inspection().elements;
+        const auto owner = take(resolve_target(app.inspection(), AuthorIdTarget{"enable"})).index;
+        const auto geometry = elements[owner + 1].geometry->border_box;
+        return Point{geometry.origin.x + geometry.size.width / 2, geometry.origin.y + geometry.size.height / 2};
+    };
+    for (auto* run : {&cpp, &view})
+        (void)take(run->app.dispatch({std::chrono::microseconds(++time), PointerMove{{1}, box(run->app)}},
+                                     CommandSource::pointer));
+    same(cpp.app, view.app, "A hovered part must present what the hovered host rules present");
+    const auto marker = take(resolve_target(view.app.inspection(), AuthorIdTarget{"enable"})).index + 1;
+    check(view.app.inspection().elements[marker].style.color == blue, "A part's hover block must apply on hover");
+
+    // Diagnostics: a part no element composes, a repeated part block and a part block inside a part block.
+    const auto expect = [&](const std::string& written, std::string_view code, std::string_view covered,
+                            const char* message) { check(reports(load(written), code, written, covered), message); };
+    const std::string plain = " view V { Text { text: \"A\"  style: S } }";
+    expect("style S { part thumb { gap: 1 } }" + plain, "view_property", "part thumb { gap: 1 }",
+           "A part no element composes must be reported");
+    expect("style S { part value { } part value { } }" + plain, "view_property", "part value { }",
+           "A repeated part block must be reported");
+    expect("style S { part value { pressed { } } }" + plain, "view_property", "pressed { }",
+           "A part's block must be a state");
+    expect("style S { part value { part label { } } }" + plain, "view_syntax", "label",
+           "A part block must not hold another");
+    check(find_view_widget("Dropdown")->parts.size() == 4 && find_view_widget("Checkbox")->parts.size() == 2 &&
+              find_view_widget("Accordion")->parts.size() == 5 && find_view_widget("Button")->parts.empty(),
+          "The schema must list each kind's parts");
+}
+
 // A horizontal RadioGroup written in a view presents what the same C++ RadioGroup presents, and a press, an arrow
 // key and Activate check the same keys in both.
 void radio_group_parity() {
@@ -2750,6 +2849,11 @@ view V {
     check(take(format_view(slotted, "slots.kumihimo")) == slotted_canonical &&
               take(format_view(slotted_canonical, "slots.kumihimo")) == slotted_canonical,
           "format_view must write command props and slot fills canonically");
+    check(take(format_view("style P{part value{color:#000000\nhover{color:#FFFFFF}}}\nview V { Text { text: \"a\" } }",
+                           "parts.kumihimo")) ==
+              "style P {\n    part value {\n        color: #000000\n        hover { color: #FFFFFF }\n    }\n}\n\n"
+              "view V {\n    Text { text: \"a\" }\n}\n",
+          "format_view must write part blocks canonically");
     // Styles keep their properties and state blocks, a block written on one line on one line.
     const std::string styled =
         "style  S{padding:8 16;hover{background:#FFFFFF}\n active {\ncolor:#000000 // pressed\n}}"
@@ -2792,6 +2896,7 @@ int main() {
         font_roles();
         styles();
         box_style_parity();
+        parts();
         diagnostics();
         runtime_names();
         reload();

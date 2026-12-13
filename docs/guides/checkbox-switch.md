@@ -14,7 +14,7 @@ The label is a `Value<std::string>`. The checked value and `CheckboxProps::disab
 
 Both controls require a stable nonempty ID; lowering without one fails with `checkbox_id` or `switch_id`. Generated IDs are `<id>-label` for both, plus `<id>-track` and `<id>-thumb` for a Switch. The owner is a Row with an 8-unit gap unless `Props::style` sets one; a Switch also centers its parts vertically unless `align` is set. Other styles, classes and source use `Props`.
 
-- **Checkbox.** A `[x]`/`[ ]` marker Text followed by the label Text.
+- **Checkbox.** A `[x]`/`[ ]` marker Text followed by the label Text, the [parts](../architecture/styling.md#implemented-widget-parts) `marker` and `label`: each takes the class `<class>::marker` or `<class>::label` for each class of the Checkbox, so a sheet can give the marker a face of its own.
 - **Switch.** A 32×18 track with 3-unit padding and a 9-unit corner radius, then the label. The track's 12-unit circular white thumb sits at the start while off and at the end while on; the track is gray while off and blue while on. These are instance styles, so a style sheet rule targeting the generated IDs can restyle the parts but cannot move the thumb against the value.
 
 A checked read from a foreign or expired reference fails at the owner's `selected` property, with the caller's source when supplied.
