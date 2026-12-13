@@ -260,6 +260,28 @@ struct Lowerer {
                a.focus == b.focus && a.closes.has_value() == b.closes.has_value() && closes(a) == closes(b) &&
                a.value.has_value() == b.value.has_value() && value(a) == value(b);
     }
+    // A VectorInput whose components are bound to their drafts and values: one binding per component.
+    static Element vector(Value<std::string> label, std::vector<BoundVectorComponent> components, NumberRange range,
+                          std::vector<Diagnostic> range_errors, VectorInputProps props) {
+        const auto again = detail::again(
+            props, [=](VectorInputProps p) { return vector(label, components, range, range_errors, std::move(p)); });
+        std::vector<VectorComponent> shown;
+        for (const auto& component : components)
+            shown.push_back({component.key, component.label, Value<TextEditState>(component.draft.state_),
+                             component.draft.action_});
+        auto element = VectorInput(label, std::move(shown), std::move(props));
+        auto data = std::make_shared<ElementData>(*element.data_);
+        data->diagnostics.insert(data->diagnostics.end(), range_errors.begin(), range_errors.end());
+        for (const auto& component : components) {
+            if (component.draft.error_) data->diagnostics.push_back(*component.draft.error_);
+            if (component.value.error_) data->diagnostics.push_back(*component.value.error_);
+            if (!component.draft.error_ && !component.value.error_ && range_errors.empty())
+                data->bindings.push_back(
+                    {component.draft.action_,
+                     BoundCommand{.state = component.draft.state_, .decimal = range, .value = component.value.state_}});
+        }
+        return attach(again, Element(std::move(data)));
+    }
     // A NumberInput bound to its draft and its accepted value: one binding whose command commits the draft.
     static Element number(Value<std::string> label, Binding<TextEditState> draft, Binding<float> value,
                           NumberRange range, std::vector<Diagnostic> range_errors, NumberInputProps props) {
@@ -1465,6 +1487,13 @@ Element NumberInput(Value<std::string> label, Binding<TextEditState> draft, Bind
     for (auto& error : errors) error.path.clear();
     return detail::Lowerer::number(std::move(label), std::move(draft), std::move(value), range, std::move(errors),
                                    std::move(props));
+}
+
+Element VectorInput(Value<std::string> label, std::vector<BoundVectorComponent> components, NumberRange range,
+                    VectorInputProps props) {
+    auto errors = check_range(range);
+    for (auto& error : errors) error.path.clear();
+    return detail::Lowerer::vector(std::move(label), std::move(components), range, std::move(errors), std::move(props));
 }
 
 Result<double> step_number(NumberRange range, double value, int steps) {

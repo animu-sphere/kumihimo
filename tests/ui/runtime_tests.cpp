@@ -2577,6 +2577,24 @@ void number_binding() {
     const auto mounted = wrong.mount(
         NumberInput("Bad", bind(wrong_draft), bind(wrong_value), NumberRange{1, 0, 1}, {.node = {.id = "bad"}}));
     check(!mounted && mounted.diagnostics.front().code == "number_range", "An empty range must be rejected");
+
+    // Each component of a bound VectorInput commits its own draft to its own value within the shared range.
+    Runtime vector({.viewport = {320, 120}, .text = &text});
+    const auto x_draft = vector.state("x_draft", take(make_text_edit_state(1, "0")));
+    const auto y_draft = vector.state("y_draft", take(make_text_edit_state(2, "1")));
+    const auto x = vector.state("x", 0.f);
+    const auto y = vector.state("y", 1.f);
+    take(vector.mount(VectorInput("Direction", {{"x", "X", bind(x_draft), bind(x)}, {"y", "Y", bind(y_draft), bind(y)}},
+                                  NumberRange{-1, 1, 0.25}, {.node = {.id = "direction"}})));
+    (void)take(vector.update([](Change& change) { change.focus("direction-y"); }));
+    (void)take(vector.dispatch({at(), KeyDown{Key::down}}, CommandSource::keyboard));
+    (void)take(vector.dispatch({at(), kumihimo::TextInput{"x"}}, CommandSource::keyboard));
+    const auto refused = take(vector.dispatch({at(), KeyDown{Key::enter}}, CommandSource::keyboard));
+    check(y.read() == 0.75f && y_draft.read().text == "0.75x" && x.read() == 0 && x_draft.read().text == "0" &&
+              refused.executions.size() == 1 && refused.executions[0].outcome.status == CommandOutcomeStatus::error,
+          "A bound VectorInput component must step its own value and keep a draft that is not a number");
+    (void)take(vector.dispatch({at(), KeyDown{Key::escape}}, CommandSource::keyboard));
+    check(y_draft.read().text == "0.75", "Escape must restore the component's value text");
 }
 
 // Up, Down, Enter and Escape on a focused NumberInput or VectorInput component, and a press on a NumberInput's step

@@ -905,6 +905,16 @@ Element FilePathInput(Value<std::string> label, Value<TextEditState> path, FileP
 // named by <id>-label. The host owns each component's editing, parsing and stepping as for
 // NumberInput; there are no step parts. Requires a stable ID; disabled disables every component.
 Element VectorInput(Value<std::string> label, std::vector<VectorComponent> components, VectorInputProps = {});
+// One component of a bound VectorInput: its key and label, and the draft and accepted value it binds.
+struct BoundVectorComponent {
+    std::string key;
+    Value<std::string> label;
+    Binding<TextEditState> draft;
+    Binding<float> value;
+};
+// Bound components that share `range`: each commits its draft to its value as a NumberInput bound to both does.
+Element VectorInput(Value<std::string> label, std::vector<BoundVectorComponent> components, NumberRange range,
+                    VectorInputProps = {});
 Element Row(std::vector<Element> children, Props = {});
 Element Column(std::vector<Element> children, Props = {});
 // Overlapping children in one content box, later children on top. Each child's

@@ -1207,6 +1207,8 @@ std::string smallest(std::string_view kind) {
         {"Checkbox", "id: w label: \"C\" checked: bind(on)"},
         {"TextInput", "id: w label: \"T\" value: bind(draft)"},
         {"NumberInput", "id: w label: \"N\" draft: bind(draft) value: bind(scale)"},
+        {"VectorInput", "id: w label: \"V\" Component { key: x label: \"X\" draft: bind(draft) value: bind(scale) } "
+                        "Component { key: y label: \"Y\" draft: bind(draft) value: bind(scale) }"},
         {"Slider", "id: w label: \"S\" value: bind(count)"},
         {"Tabs", "id: w label: \"T\" selected: bind(name) Tab { key: a label: \"A\" }"},
         {"Dropdown", "id: w label: \"D\" selected: bind(name) open: bind(on) Option { key: a label: \"A\" }"},
@@ -1237,12 +1239,16 @@ void schema() {
         return std::any_of(everywhere.begin(), everywhere.end(),
                            [&](const ViewPropertyDescriptor& property) { return property.name == name; });
     };
-    check(view_widgets().size() == 18 && find_view_widget("LinePlot") == &view_widgets().back() &&
+    check(view_widgets().size() == 19 && find_view_widget("LinePlot") == &view_widgets().back() &&
               !find_view_widget("Grid") && !find_view_widget("slider"),
           "The schema must list each built-in kind once, found by its exact name");
     check(view_entry_properties().size() == 2 && view_entry_properties()[0].required &&
               view_entry_properties()[1].required,
           "An entry must need its key and label");
+    check(view_component_properties().size() == 4 &&
+              std::all_of(view_component_properties().begin(), view_component_properties().end(),
+                          [](const ViewPropertyDescriptor& property) { return property.required; }),
+          "A Component must need its key, label, draft and value");
     for (const auto& widget : view_widgets()) {
         const std::string kind(widget.kind);
         const auto base = smallest(kind);
@@ -1425,6 +1431,67 @@ view Shadows {
     both({kumihimo::TextInput{"5"}, KeyDown{Key::enter}}, "Applying a typed draft must present alike");
     check(draft.read().text == "0.525" && bias.read() == 0.525f && cpp_bias.read() == 0.525f,
           "A view's NumberInput must apply its draft to its value");
+}
+
+// A VectorInput written in a view presents what the same bound C++ VectorInput presents, and each component steps
+// and applies its own value alike; Component entries are checked against their descriptors.
+void vector_input_parity() {
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {420, 120}, .text = &text}), view({.viewport = {420, 120}, .text = &text});
+    const auto axes = {"x", "y", "z"};
+    std::vector<BoundVectorComponent> components;
+    std::map<std::string, Signal<float>> values;
+    for (const auto* axis : axes) {
+        const std::string name(axis);
+        const auto draft = cpp.state("key_" + name + "_draft", take(make_text_edit_state(1, "0.5")));
+        const auto value = cpp.state("key_" + name, 0.5f);
+        components.push_back({name, std::string(1, static_cast<char>(name[0] - 32)), bind(draft), bind(value)});
+        (void)view.state("key_" + name + "_draft", take(make_text_edit_state(1, "0.5")));
+        values.emplace(name, view.state("key_" + name, 0.5f));
+    }
+    take(cpp.mount(Column({VectorInput("Key direction", components, NumberRange{-1, 1, 0.05}, {.node = {.id = "key"}})})
+                       .id("root")));
+    take(view.mount(take(Runtime::load_view(R"view(
+view Light {
+    Column {
+        id: root
+        VectorInput {
+            id: key
+            label: "Key direction"
+            min: -1
+            max: 1
+            step: 0.05
+            Component { key: x label: "X" draft: bind(key_x_draft) value: bind(key_x) }
+            Component { key: y label: "Y" draft: bind(key_y_draft) value: bind(key_y) }
+            Component { key: z label: "Z" draft: bind(key_z_draft) value: bind(key_z) }
+        }
+    }
+}
+)view",
+                                            "light.kumihimo"))));
+    same(cpp, view, "A view's VectorInput must present what the C++ VectorInput presents");
+    std::int64_t time = 0;
+    for (auto* app : {&cpp, &view}) {
+        (void)take(app->update([](Change& change) { change.focus("key-y"); }));
+        for (const decltype(InputEvent::data)& data :
+             {decltype(InputEvent::data){KeyDown{Key::up}}, decltype(InputEvent::data){KeyDown{Key::up}}})
+            (void)take(app->dispatch({std::chrono::microseconds(++time), data}, CommandSource::keyboard));
+    }
+    same(cpp, view, "Stepping a component must present alike");
+    check(values.at("y").read() == 0.6f && values.at("x").read() == 0.5f && values.at("z").read() == 0.5f,
+          "A view's component must step only its own value, with the step's decimal places");
+
+    const auto vector = [](std::string components) {
+        return "view V { VectorInput { id: v label: \"V\" " + components + " } }";
+    };
+    const std::string missing = vector(R"(Component { key: x label: "X" draft: bind(a) } Text { text: "T" })");
+    const auto loaded = load(missing);
+    check(reports(loaded, "view_property", missing, R"(Component { key: x label: "X" draft: bind(a) })") &&
+              reports(loaded, "view_kind", missing, R"(Text { text: "T" })"),
+          "A Component must need its value, and a VectorInput must hold only Components");
+    const std::string stray = R"(view V { Column { Component { key: x label: "X" } } })";
+    check(reports(load(stray), "view_kind", stray, R"(Component { key: x label: "X" })"),
+          "A Component outside a VectorInput must be located");
 }
 
 // The C++ LinePlot written in C++, with every option.
@@ -1994,6 +2061,7 @@ int main() {
         line_plot_parity();
         radio_group_parity();
         number_input_parity();
+        vector_input_parity();
         line_plot_diagnostics();
         view_interface();
         checking();
