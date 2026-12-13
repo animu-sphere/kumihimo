@@ -10,7 +10,10 @@
 #include <utility>
 #include <vector>
 #ifdef KUMIHIMO_HAS_FONTS_BUILTIN
+#include <kumihimo/default_fonts/font_roles.hpp>
 #include <kumihimo/fonts_builtin/builtin_font_shaper.hpp>
+#include <kumihimo/inspection/inspection.hpp>
+#include <kumihimo/ui/runtime.hpp>
 #endif
 
 using namespace kumihimo;
@@ -137,6 +140,92 @@ void builtin_display() {
               "Alias selected another Inter weight for " + std::to_string(weight));
     }
 }
+
+template<class T> T take(Result<T> result) {
+    check(bool(result), result.diagnostics.empty() ? "Unexpected failure" : result.diagnostics.front().message);
+    return std::move(*result.value);
+}
+bool has(const std::vector<Diagnostic>& diagnostics, std::string_view code, std::string_view path) {
+    for (const auto& diagnostic : diagnostics)
+        if (diagnostic.code == code && diagnostic.path == path) return true;
+    return false;
+}
+
+// register_default_fonts gives the embedded faces, families and aliases the default roles name, and C++ and
+// `.kumihimo` font roles resolve to the same faces and metrics through the theme.
+void roles() {
+    BuiltinFontShaper shaper;
+    const auto roles = take(fonts::register_default_fonts(shaper));
+    check(roles == default_font_roles(FontId{0}, FontId{5}), "Registration must return the default roles");
+    check(shaper.find_alias("ui") == FontId{0} && shaper.find_alias("mono") == FontId{5} &&
+              shaper.has_face(FontId{1}) && shaper.has_face(FontId{4}),
+          "Registration must name the aliases and faces it documents");
+    check(bool(fonts::register_default_fonts(shaper)), "Registering again must replace what was registered");
+
+    const auto face = [](DefaultFont font) { return FontId{1 + static_cast<std::uint32_t>(font)}; };
+    const auto primary = [&](const TextStyle& style, std::string_view text) {
+        const auto run = take(shaper.shape(text, style));
+        for (const auto& glyph : run.glyphs)
+            check(glyph.id != 0 && glyph.font == run.glyphs.front().font, "A role's text must use one face");
+        return run.glyphs.front().font;
+    };
+    const auto style_of = [](const FontRoleStyle& role) { return TextStyle{role.font, role.size, {}, role.weight}; };
+    check(primary(style_of(*roles.ui), "Kumihimo UI") == face(DefaultFont::inter_regular) &&
+              primary(style_of(*roles.heading), "Settings") == face(DefaultFont::inter_semibold) &&
+              primary(style_of(*roles.caption), "Saved") == face(DefaultFont::inter_regular) &&
+              primary(style_of(*roles.mono), "GPU 16.67 ms") == face(DefaultFont::jetbrains_mono_regular) &&
+              primary(style_of(*roles.numeric), "16.67") == face(DefaultFont::jetbrains_mono_regular),
+          "Each role must select the face the proposal names");
+
+    // C++ and the view name the same roles and present the same styles, geometry and frame.
+    Theme theme;
+    set_font_roles(theme, roles);
+    using authoring::Runtime;
+    Runtime cpp({.viewport = {320, 200}, .text = &shaper, .theme = &theme}),
+        view({.viewport = {320, 200}, .text = &shaper, .theme = &theme});
+    take(cpp.mount(authoring::Column({authoring::Text("Settings").id("title").font_role(FontRole::heading),
+                                      authoring::Text("GPU 16.67 ms").id("timing").font_role(FontRole::numeric),
+                                      authoring::Text("Saved").id("note").font_role(FontRole::caption),
+                                      authoring::Text("Ready").id("status")})
+                       .id("frame")));
+    take(view.mount(take(Runtime::load_view(R"view(
+view Roles {
+    Column {
+        id: frame
+        Text { id: title text: "Settings" font_role: heading }
+        Text { id: timing text: "GPU 16.67 ms" font_role: numeric }
+        Text { id: note text: "Saved" font_role: caption }
+        Text { id: status text: "Ready" }
+    }
+}
+)view",
+                                            "roles.kumihimo"))));
+    const auto& x = cpp.inspection().elements;
+    const auto& y = view.inspection().elements;
+    check(x.size() == y.size() && cpp.frame() == view.frame(), "A view's roles must present the C++ frame");
+    for (std::size_t i = 0; i < x.size(); ++i)
+        check(x[i].id == y[i].id && x[i].geometry == y[i].geometry && x[i].style == y[i].style,
+              "A view's role must resolve as the C++ role does");
+    const auto resolved = [&](std::string_view id) {
+        const auto& inspection = view.inspection();
+        return inspection.elements[take(resolve_target(inspection, AuthorIdTarget{std::string(id)})).index].style.text;
+    };
+    check(resolved("title") == style_of(*roles.heading) && resolved("timing") == style_of(*roles.numeric) &&
+              resolved("note") == style_of(*roles.caption),
+          "Each element must take its role's font, size and weight");
+    check(primary(resolved("title"), "Settings") == face(DefaultFont::inter_semibold) &&
+              primary(resolved("timing"), "GPU 16.67 ms") == face(DefaultFont::jetbrains_mono_regular) &&
+              primary(resolved("status"), "Ready") == face(DefaultFont::inter_regular),
+          "Resolved roles must reach the faces they name; unstyled text uses the ui alias as FontId 0");
+
+    // Rejected registrations report where they stop.
+    BuiltinFontShaper other;
+    auto rejected = fonts::register_default_fonts(other, {.first_face = FontId{0xFFFFFFFE}});
+    check(!rejected && has(rejected.diagnostics, "out_of_range", "/first_face"), "An overflowing first face");
+    rejected = fonts::register_default_fonts(other, {.first_face = FontId{1}, .ui = FontId{2}});
+    check(!rejected && has(rejected.diagnostics, "font_id_conflict", "/aliases/ui/font"),
+          "An alias on a face's FontId must be reported at the alias");
+}
 #endif
 
 } // namespace
@@ -146,6 +235,7 @@ int main() {
         records();
 #ifdef KUMIHIMO_HAS_FONTS_BUILTIN
         builtin_display();
+        roles();
 #endif
         std::cout << "Default fonts checks passed.\n";
     } catch (const std::exception& error) {

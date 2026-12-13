@@ -29,7 +29,7 @@ namespace kumihimo {
 // stb_truetype does not range-check offsets inside font tables: register only fonts the
 // application trusts, such as its own embedded fonts. Admission checks that the table
 // directory lies inside the data, and nothing more.
-class BuiltinFontShaper final : public TextShaper, public GlyphRasterizer {
+class BuiltinFontShaper final : public TextShaper, public GlyphRasterizer, public FontRegistrar {
 public:
     BuiltinFontShaper();
     ~BuiltinFontShaper() override;
@@ -40,8 +40,8 @@ public:
     // bytes with TrueType or CFF outlines, or one face of a TTC collection. Rejected data
     // leaves the previous face in place. Replacing a face changes geometry; the host must
     // lay out and paint again.
-    std::vector<Diagnostic> set_face(FontId font, std::vector<std::byte> data, std::uint32_t face_index = 0);
-    bool has_face(FontId font) const;
+    std::vector<Diagnostic> set_face(FontId font, std::vector<std::byte> data, std::uint32_t face_index = 0) override;
+    bool has_face(FontId font) const override;
     // Shared by shaping and rasterization; changes with every successful set_face.
     std::uint64_t face_revision(FontId font) const override;
     // Unhinted outline, 8-bit box-filtered coverage at baseline phase zero.
@@ -49,15 +49,15 @@ public:
     // Sets the faces tried, in order, for scalars the face of `font` cannot map; an empty
     // list clears the stack. Every FontId needs a registered face and may appear once,
     // excluding `font` itself. Stacks are not transitive. Rejected stacks change nothing.
-    std::vector<Diagnostic> set_fallback(FontId font, std::vector<FontId> fallbacks);
+    std::vector<Diagnostic> set_fallback(FontId font, std::vector<FontId> fallbacks) override;
 
     // Families and aliases with FontShaper's rules and diagnostics: a family names 1..64
     // registered faces with distinct weights in 1..1000; an alias binds a stable logical
     // FontId and name to 1..64 distinct families and ignores concrete-face fallback stacks.
     // Rejected updates preserve the previous registration. Faces cannot be removed.
-    std::vector<Diagnostic> set_family(std::string name, std::vector<FontFamilyFace> faces);
-    std::vector<Diagnostic> set_alias(FontId font, std::string name, std::vector<std::string> families);
-    std::optional<FontId> find_alias(std::string_view name) const;
+    std::vector<Diagnostic> set_family(std::string name, std::vector<FontFamilyFace> faces) override;
+    std::vector<Diagnostic> set_alias(FontId font, std::string name, std::vector<std::string> families) override;
+    std::optional<FontId> find_alias(std::string_view name) const override;
 
     Result<TextMetrics> measure(std::string_view utf8, const TextStyle&, const TextConstraints& = {}) override;
     Result<GlyphRun> shape(std::string_view utf8, const TextStyle&, const TextConstraints& = {}) override;

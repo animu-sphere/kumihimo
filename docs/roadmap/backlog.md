@@ -225,7 +225,7 @@ Slices of the [fonts proposal](../proposals/fonts.md#slices), which owns their d
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| F3 Default fonts and roles | An optional Noto Sans JP pack, font roles as theme tokens shared by C++ and `.kumihimo` that register the [embedded fonts](../architecture/text.md#implemented-default-fonts) | The proposal's [acceptance](../proposals/fonts.md#acceptance) criteria and ownership tests pass |
+| F3 Japanese pack | An optional Noto Sans JP pack that the [font roles](../architecture/text.md#implemented-font-roles) fall back to after the [embedded fonts](../architecture/text.md#implemented-default-fonts) | The proposal's [acceptance](../proposals/fonts.md#acceptance) criteria and ownership tests pass |
 | F5 FreeType and HarfBuzz hardening | Complex shaping fixtures and metrics on the existing [font shaper](../architecture/text.md#implemented-font-shaper) | Combining marks, Arabic and mixed-direction fixtures verify within declared support |
 | F6 Snapshot and Inspector | Backend identity in snapshot manifests; resolved face, fallback, missing glyphs, cache and atlas measurements in the Inspector | Backend metadata, pinned fonts and measurements are observable from a bundle and the live panel |
 
@@ -288,7 +288,7 @@ See [localization](../architecture/localization.md), [dependency choices](../ref
 
 Real-font caret/selection geometry; [RichText](../guides/rich-text.md) text follow-ups: baseline alignment, italic and decorations, wrapping inside long words and links; MSDF/variable fonts; Unicode line breaking, script segmentation/BiDi, emoji and advanced OpenType; font metadata/licensing hooks.
 
-Authored font roles and default fonts are [fonts candidates](#unscheduled--fonts-and-default-typography). See [text](../architecture/text.md), [localization](#later--localization-and-international-layout), the [fonts proposal](../proposals/fonts.md) and [font licensing](../reference/dependencies.md#font-licensing).
+The Japanese font pack is a [fonts candidate](#unscheduled--fonts-and-default-typography). See [text](../architecture/text.md), [localization](#later--localization-and-international-layout), the [fonts proposal](../proposals/fonts.md) and [font licensing](../reference/dependencies.md#font-licensing).
 
 ## Unscheduled — Look and visual rendering
 

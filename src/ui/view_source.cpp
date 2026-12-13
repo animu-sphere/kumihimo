@@ -541,6 +541,8 @@ struct detail::ViewLoader {
                 if (const auto found = font(*value, property.value.span)) style.text.font = *found;
         } else if (name == "font_size") {
             if (const auto value = number(property)) style.text.size = *value;
+        } else if (name == "font_role") {
+            if (const auto value = keyword(property, font_role_words)) props.font_role = *value;
         } else if (name == "background") {
             if (const auto value = color(property)) style.background = *value;
         } else if (name == "color") {

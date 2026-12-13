@@ -22,6 +22,13 @@ inline constexpr std::array<std::pair<std::string_view, AlignSelf>, 6> align_sel
      {"end", AlignSelf::end},
      {"stretch", AlignSelf::stretch},
      {"baseline", AlignSelf::baseline}}};
+// The bare keywords `font_role` takes.
+inline constexpr std::array<std::pair<std::string_view, FontRole>, 6> font_role_words{{{"ui", FontRole::ui},
+                                                                                       {"heading", FontRole::heading},
+                                                                                       {"caption", FontRole::caption},
+                                                                                       {"mono", FontRole::mono},
+                                                                                       {"numeric", FontRole::numeric},
+                                                                                       {"icon", FontRole::icon}}};
 
 enum class Token {
     name,

@@ -500,6 +500,53 @@ view Fonts {
     check(checked.declares_interface() && check_view(checked).empty(), "check_view must not report a host font");
 }
 
+// `font_role: <role>` names the theme font role the C++ font_role modifier names, whatever the property order.
+void font_roles() {
+    PlaceholderTextShaper text;
+    Theme theme;
+    set_font_roles(theme, default_font_roles(FontId{2}, FontId{3}));
+    Runtime cpp({.viewport = {320, 160}, .text = &text, .theme = &theme}),
+        view({.viewport = {320, 160}, .text = &text, .theme = &theme});
+    take(cpp.mount(Column({Text("Settings").id("title").classes({"title"}).font_role(FontRole::heading),
+                           Text("16.67 ms").id("timing").font_role(FontRole::numeric).font_size(15)})
+                       .id("frame")));
+    take(view.mount(take(Runtime::load_view(R"view(
+view Roles {
+    Column {
+        id: frame
+        Text { id: title font_role: heading classes: "title" text: "Settings" }
+        Text { id: timing text: "16.67 ms" font_role: numeric font_size: 15 }
+    }
+}
+)view",
+                                            "roles.kumihimo"))));
+    same(cpp, view, "A view's font role must present what the C++ modifier presents");
+    const auto element = [&](std::string_view id) -> const InspectionElement& {
+        const auto& inspection = view.inspection();
+        return inspection.elements[take(resolve_target(inspection, AuthorIdTarget{std::string(id)})).index];
+    };
+    check(element("title").style.text == TextStyle{FontId{2}, 18, std::nullopt, 600},
+          "A role must give its theme font, size and weight");
+    check(element("timing").style.text == TextStyle{FontId{3}, 15, std::nullopt, 400},
+          "An element's own font size must replace its role's");
+
+    // The role lowers as its class after the element's classes, once; a later role replaces an earlier one.
+    Session session;
+    const auto lowered =
+        take(session.lower(Column({Text("A").id("a").classes({"font-caption"}).font_role(FontRole::caption),
+                                   Text("B").id("b").font_role(FontRole::ui).font_role(FontRole::mono)})
+                               .id("root")));
+    const auto& children = lowered.document.root.children;
+    check(children[0].classes == std::vector<std::string>{"font-caption"} &&
+              children[1].classes == std::vector<std::string>{"font-mono"},
+          "A role must lower as one class, the last role named");
+
+    const std::string unknown = "view V { Text { text: \"A\" font_role: body } }";
+    check(reports(load(unknown), "view_value", unknown, "body"), "An undeclared role must be reported at its word");
+    const std::string quoted = "view V { Text { text: \"A\" font_role: \"heading\" } }";
+    check(reports(load(quoted), "view_value", quoted, "\"heading\""), "A role must be a bare word");
+}
+
 void diagnostics() {
     PlaceholderTextShaper text;
     Runtime app({.viewport = {320, 160}, .text = &text});
@@ -1809,6 +1856,7 @@ int main() {
         intrinsic_parity();
         aspect_ratio_parity();
         fonts();
+        font_roles();
         diagnostics();
         runtime_names();
         reload();

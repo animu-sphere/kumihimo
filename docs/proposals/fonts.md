@@ -1,6 +1,6 @@
 # Fonts and default typography
 
-> Proposed design; the [installed fonts archive](../guides/development.md#bundled-font-dependencies) and the [builtin font shaper](../architecture/text.md#implemented-builtin-font-shaper) are implemented. Other type, target and option names below are candidates, not current APIs; each slice checks them against the existing ones when it starts. The [backlog](../roadmap/backlog.md#unscheduled--fonts-and-default-typography) orders the work; [text](../architecture/text.md) owns the implemented contracts this page builds on.
+> Proposed design; the [installed fonts archive](../guides/development.md#bundled-font-dependencies), the [builtin font shaper](../architecture/text.md#implemented-builtin-font-shaper), the [default fonts](../architecture/text.md#implemented-default-fonts) and [font roles](../architecture/text.md#implemented-font-roles) are implemented. Other type, target and option names below are candidates, not current APIs; each slice checks them against the existing ones when it starts. The [backlog](../roadmap/backlog.md#unscheduled--fonts-and-default-typography) orders the work; [text](../architecture/text.md) owns the implemented contracts this page builds on.
 
 ## Goal
 
@@ -26,12 +26,12 @@ Most of the stack this direction describes already exists. Each slice reuses it 
 | Headless shaping | [`PlaceholderTextShaper`](../architecture/text.md#implemented-boundary), no font data | A real-font headless profile is the [font profile](../architecture/text.md#implemented-in-process-font-profile) |
 | Advanced shaping and rasterization | [`FontShaper`](../architecture/text.md#implemented-font-shaper): HarfBuzz 10.2.0 and FreeType 2.13.3 together in optional `kumihimo::fonts` | Complex-script fixtures and distribution |
 | Basic shaping and rasterization without external libraries | [`BuiltinFontShaper`](../architecture/text.md#implemented-builtin-font-shaper) in `kumihimo::fonts_builtin`, over vendored stb_truetype, with the same families and aliases | — |
-| Registry and resolver | Faces, fallback stacks, [families and logical aliases](../architecture/text.md#implemented-family-and-logical-alias-selection) in one registry both shapers share; sealed [profiles](../architecture/text.md#implemented-in-process-font-profile) | [Font roles](#font-roles-and-themes) that carry a size |
+| Registry and resolver | Faces, fallback stacks, [families and logical aliases](../architecture/text.md#implemented-family-and-logical-alias-selection) in one registry both shapers share through `FontRegistrar`; [font roles](../architecture/text.md#implemented-font-roles) as theme variables; sealed [profiles](../architecture/text.md#implemented-in-process-font-profile) | — |
 | Glyph cache | [`GlyphCache`](../architecture/text.md#implemented-grayscale-raster-and-cache-contract) in core | Variation, hinting and render-mode keys when those policies become configurable |
 | Atlas | [Frame-local glyph atlas](../architecture/rendering.md#implemented-frame-local-glyph-atlas) | Persistent pages, the [performance candidate](../roadmap/backlog.md#render-preparation-and-gpu-resources) |
 | Determinism | [Font profile JSON v1](../architecture/text.md#implemented-font-profile-json-v1), identified by digest in [Replay](../architecture/replay.md#implemented-replay-json-v1) | Backend identity, now that two backends exist |
 | Installed package | The `fonts` and `fonts_builtin` [package components](installed-sdk.md#package-components); the core archive carries `fonts_builtin`, and a second archive [bundles HarfBuzz and FreeType](../guides/development.md#bundled-font-dependencies) with `fonts` | The remaining [binary SDK](#binary-sdk) items |
-| Bundled fonts | Inter and JetBrains Mono compiled into the [`default_fonts`](../architecture/text.md#implemented-default-fonts) library with a manifest and license texts; Noto Sans and Noto Sans JP are [test fixtures](../reference/dependencies.md#adopted-text-choices) | The Japanese pack, and registration through [font roles](#font-roles-and-themes) |
+| Bundled fonts | Inter and JetBrains Mono compiled into the [`default_fonts`](../architecture/text.md#implemented-default-fonts) library with a manifest and license texts, registered with their roles by `register_default_fonts`; Noto Sans and Noto Sans JP are [test fixtures](../reference/dependencies.md#adopted-text-choices) | The Japanese pack |
 
 ## Components
 
@@ -110,7 +110,7 @@ Both Latin families ship static TTFs at these weights, and the embedded files ar
 | Numeric / `font.numeric` | JetBrains Mono Regular | 13 |
 | Icon / `font.icon` | Icon face registered by the application | Theme-defined |
 
-Widgets name theme tokens, never physical fonts. A role resolves through the existing [logical aliases](../architecture/text.md#implemented-family-and-logical-alias-selection) plus a size, using [theme variables](../architecture/styling.md); the roles replace the candidate alias names under [font sources](../architecture/text.md#proposed-font-sources-and-selection). Numeric columns keep fixed-width digits. Noto Sans JP is not monospaced, so Japanese inside a code column does not keep a cell grid; an editor that needs exact cells designs its own CJK monospace policy. The basic shaper does not apply JetBrains Mono's code ligatures, and Advanced disables them by default in code editing with an explicit opt-in.
+Widgets name theme tokens, never physical fonts. A role resolves through the existing [logical aliases](../architecture/text.md#implemented-family-and-logical-alias-selection) plus a size and weight, using [theme variables](../architecture/styling.md); [text](../architecture/text.md#implemented-font-roles) owns the implemented contract, which C++ and `.kumihimo` share. Numeric columns keep fixed-width digits. Noto Sans JP is not monospaced, so Japanese inside a code column does not keep a cell grid; an editor that needs exact cells designs its own CJK monospace policy. The basic shaper does not apply JetBrains Mono's code ligatures, and Advanced disables them by default in code editing with an explicit opt-in.
 
 The standard theme uses the mixed set. An all-monospace developer theme is a later option, not part of the first implementation.
 
@@ -223,7 +223,7 @@ Choose a Unicode library by comparing the needed features with distribution size
 
 ## `.kumihimo`, themes and Inspector
 
-Declarative UI names logical families or tokens, never a font file path or a backend: a `.kumihimo` element already selects a [host-registered font name](../architecture/ui-model.md#implemented-kumihimo-views) with `font: <name>`. Themes and the font registry resolve them with the same metrics as the C++ API, and hot reload advances the registry revision.
+Declarative UI names logical families or tokens, never a font file path or a backend: a `.kumihimo` element already selects a [host-registered font name](../architecture/ui-model.md#implemented-kumihimo-views) with `font: <name>` and a theme [font role](../architecture/text.md#implemented-font-roles) with `font_role: <role>`, which resolve with the same faces and metrics as the C++ API. Hot reload advancing the registry revision remains proposed.
 
 The Inspector shows the resolved face, fallback, missing glyphs, glyph cache hits and misses, atlas usage, and shape, rasterize and upload times, reusing the [Performance Inspector](performance-inspector.md) measurements.
 
@@ -252,7 +252,7 @@ Each slice is an independent pull request; the [backlog](../roadmap/backlog.md#u
 
 | Slice | Priority | Content | Done when |
 | --- | --- | --- | --- |
-| F3 | P1 | Font roles and the Japanese pack; Inter and JetBrains Mono are [embedded](../architecture/text.md#implemented-default-fonts) and both shapers [share the registry](../architecture/text.md#implemented-family-and-logical-alias-selection) | The [acceptance](#acceptance) criteria and ownership tests pass |
+| F3 | P1 | The Japanese pack; Inter and JetBrains Mono are [embedded](../architecture/text.md#implemented-default-fonts), both shapers [share the registry](../architecture/text.md#implemented-family-and-logical-alias-selection) and [font roles](../architecture/text.md#implemented-font-roles) register them | The [acceptance](#acceptance) criteria and ownership tests pass |
 | F4 | P1 | Dynamic atlas and caches | First-miss generation, reuse and GPU lifetime are verified |
 | F5 | P1 | FreeType and HarfBuzz hardening | Complex shaping fixtures and metrics are verified on the existing implementation |
 | F6 | P1 | Snapshot and Inspector | Backend metadata, pinned fonts and measurements are observable |
