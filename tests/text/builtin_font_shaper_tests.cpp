@@ -3,6 +3,7 @@
 #include <kumihimo/render/cpu_renderer.hpp>
 #include <kumihimo/render/paint.hpp>
 #include "../check.hpp"
+#include "font_family_checks.hpp"
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -187,6 +188,7 @@ int main() {
     try {
         admission();
         shaping();
+        kumihimo::test::family_alias_selection<BuiltinFontShaper>(font_bytes);
         rasterization();
         drawing();
         std::cout << "Builtin font shaper checks passed.\n";
