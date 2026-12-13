@@ -1,10 +1,12 @@
-// The view check-documents.cmake builds, which imports its caption.
+// The view check-documents.cmake builds, which imports its caption and a shader whose manifest it edits.
 import "part.kumihimo"
+import shader "shaders/glow.slang" as Glow
 
 view Main {
     input summary: string
 
     Column {
+        background: Glow { level: 0.5  fallback: #000000 }
         Caption { label: "Documents" }
         Text { text: summary }
     }

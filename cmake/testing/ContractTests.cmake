@@ -115,7 +115,8 @@ if(KUMIHIMO_BUILD_TOOLS)
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/documents/views/part.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/installed-consumer/views/consumer.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/installed-consumer/views/caption.kumihimo
-        ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fixtures/broken-view.kumihimo)
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fixtures/broken-view.kumihimo
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fixtures/shader-view.kumihimo)
     # Every repository view passes kumihimo_view check, a mistake is reported at its file, line and column, and
     # the widget schema prints.
     kumihimo_add_check(view_check kumihimo_view contract core check
@@ -127,6 +128,17 @@ if(KUMIHIMO_BUILD_TOOLS)
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fixtures/broken-view.kumihimo)
     set_tests_properties(view_check_location PROPERTIES
         PASS_REGULAR_EXPRESSION "broken-view.kumihimo:8:58: view_name: Declare 'of'")
+    # Given its manifest, a shader instance is checked against the declaration, and a fill without a fallback is a
+    # warning that alone passes the check.
+    kumihimo_add_check(view_check_shader kumihimo_view contract core check
+        --shader shaders/aurora.slang=${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fixtures/shaders/aurora.parameters.json
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fixtures/shader-view.kumihimo)
+    set_tests_properties(view_check_shader PROPERTIES
+        PASS_REGULAR_EXPRESSION "shader-view.kumihimo:9:48: view_property: 'Aurora' declares no parameter 'glow'")
+    kumihimo_add_check(view_check_shader_fallback kumihimo_view contract core check
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fixtures/shader-view.kumihimo)
+    set_tests_properties(view_check_shader_fallback PROPERTIES
+        PASS_REGULAR_EXPRESSION "shader-view.kumihimo:9:21: warning: shader_fallback")
     kumihimo_add_check(view_schema kumihimo_view contract core schema)
     set_tests_properties(view_schema PROPERTIES PASS_REGULAR_EXPRESSION "\"kind\": \"LinePlot\"")
 endif()

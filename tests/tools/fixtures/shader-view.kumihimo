@@ -1,0 +1,11 @@
+// A view whose shader fill gives a parameter its shader does not declare, which kumihimo_view check reports when it
+// is given the shader's manifest, and which paints nothing where no backend draws the shader.
+import shader "shaders/aurora.slang" as Aurora
+
+view Backdrop {
+    input level: number
+
+    Column {
+        background: Aurora { intensity: level  glow: 1 }
+    }
+}

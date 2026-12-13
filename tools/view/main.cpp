@@ -1,6 +1,7 @@
 // kumihimo_view: formats `.kumihimo` view sources, checks views without a host and prints the widget schema.
 #include <kumihimo/ui/document_reload.hpp>
 #include <kumihimo/ui/view_source.hpp>
+#include <algorithm>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -21,7 +22,8 @@ using namespace kumihimo;
 
 constexpr std::string_view usage = R"(Usage:
   kumihimo_view format [--check | --write] <file.kumihimo>...
-  kumihimo_view check [--json] [--root <folder>] [--output <folder> [--depfile <file>]] <view.kumihimo>...
+  kumihimo_view check [--json] [--root <folder>] [--shader <file>=<manifest>]... [--output <folder> [--depfile <file>]]
+                      <view.kumihimo>...
   kumihimo_view schema
 
 format writes each source in the canonical .kumihimo form: four spaces per level, one declaration,
@@ -37,9 +39,16 @@ check loads each view with the files it imports, which resolve within the root f
   each declared type: every if arm and for body once, so unknown kinds and properties, wrong values and
   undeclared, misspelled or mistyped names are found wherever they stand. A view without an interface is checked
   for syntax and imports only, which check says on stdout. Problems are reported as
-  <file>:<line>:<column>: <code>: <message> on stderr, in the file where they stand.
+  <file>:<line>:<column>: <code>: <message> on stderr, in the file where they stand, and warnings as
+  <file>:<line>:<column>: warning: <code>: <message>; a warning alone does not fail the check. A shader fill that
+  gives no fallback is a shader_fallback warning: where no backend draws the shader, such as the CPU reference,
+  it paints nothing.
+  --shader names the parameter manifest the build wrote for a shader a view imports, by the shader's path within
+  the root, such as shaders/aurora.slang=build/procedural.aurora.parameters.json, and can be given for each one.
+  With any --shader, each shader instance is checked against its manifest as a host checks it, and a shader import
+  without one is reported; without --shader, an instance checks only its alias.
   --json prints one JSON object on stdout instead: {"views": [{"file", "interface", "files"}],
-  "diagnostics": [{"file", "line", "column", "code", "message"}]}, lines and columns from 1.
+  "diagnostics": [{"file", "line", "column", "severity", "code", "message"}]}, lines and columns from 1.
   --output, which needs --root, writes each view and every file it imports into the folder at its path within the
   root, when no view has problems; a build copies checked documents this way.
   --depfile writes a Makefile dependency file naming the first written view and every file the views read, so a
@@ -52,7 +61,8 @@ schema prints the built-in element kinds as JSON on stdout: each kind's properti
 Exit status:
   format: 0 formatted (or written), 1 --check found a file that is not formatted.
   check: 0 no problems, 1 a view has problems.
-  2 usage error, unreadable or unwritable file, or (format) a source that does not parse.
+  2 usage error, unreadable or unwritable file, a manifest that does not load, or (format) a source that does not
+  parse.
 )";
 
 int usage_error(std::string_view message) {
@@ -161,16 +171,19 @@ bool write_file(const std::filesystem::path& path, std::string_view text) {
     return false;
 }
 
-// Writes every read file under output at its identity, then the depfile, whose target is the first view's copy.
+// Writes every read file under output at its identity, then the depfile, whose target is the first view's copy
+// and whose prerequisites are those files and the shader manifests the check read.
 bool write_documents(const std::filesystem::path& root, const std::filesystem::path& output,
                      const std::optional<std::filesystem::path>& depfile, std::string_view first_view,
-                     const std::map<std::string, std::string, std::less<>>& files) {
+                     const std::map<std::string, std::string, std::less<>>& files,
+                     const std::vector<std::filesystem::path>& manifests) {
     bool written = true;
     std::string rule;
     for (const auto& [identity, text] : files) {
         written = write_file(output / identity, text) && written;
         rule += " \\\n  " + make_path(root / identity);
     }
+    for (const auto& manifest : manifests) rule += " \\\n  " + make_path(manifest);
     if (depfile) written = write_file(*depfile, make_path(output / first_view) + ":" + rule + "\n") && written;
     return written;
 }
@@ -179,10 +192,34 @@ int check(const std::vector<std::string_view>& args) {
     bool as_json = false;
     std::optional<std::filesystem::path> root, output, depfile;
     std::vector<std::filesystem::path> files;
+    // Each --shader's declaration, by the shader's identity within the root.
+    std::map<std::string, ShaderParameters, std::less<>> manifests;
+    std::vector<std::filesystem::path> manifest_files;
     for (std::size_t i = 1; i < args.size(); ++i) {
         if (args[i] == "--json")
             as_json = true;
-        else if (args[i] == "--root" || args[i] == "--output" || args[i] == "--depfile") {
+        else if (args[i] == "--shader") {
+            if (++i == args.size()) return usage_error("--shader needs <file>=<manifest>");
+            const auto given = args[i];
+            const auto equals = given.find('=');
+            if (equals == std::string_view::npos || equals == 0 || equals + 1 == given.size())
+                return usage_error("--shader needs <file>=<manifest>, such as shaders/aurora.slang=aurora.json");
+            const std::filesystem::path manifest(std::string(given.substr(equals + 1)));
+            std::string text;
+            if (!read(manifest, text)) {
+                std::cerr << manifest.string() << ": cannot read the file\n";
+                return 2;
+            }
+            auto loaded = load_shader_parameters(text);
+            if (!loaded) {
+                for (const auto& diagnostic : loaded.diagnostics)
+                    std::cerr << manifest.string() << ": " << diagnostic.code << ": " << diagnostic.path << ": "
+                              << diagnostic.message << '\n';
+                return 2;
+            }
+            manifests.insert_or_assign(std::string(given.substr(0, equals)), std::move(*loaded.value));
+            manifest_files.push_back(manifest);
+        } else if (args[i] == "--root" || args[i] == "--output" || args[i] == "--depfile") {
             const auto option = args[i];
             if (++i == args.size()) return usage_error(std::string(option) + " needs a path");
             auto& path = option == "--root" ? root : option == "--output" ? output : depfile;
@@ -226,7 +263,15 @@ int check(const std::vector<std::string_view>& args) {
             return text;
         };
         auto loaded = authoring::LoadedView::parse(source, identity, sources);
-        std::vector<Diagnostic> diagnostics = loaded ? authoring::check_view(*loaded.value) : loaded.diagnostics;
+        authoring::ViewShaders shaders;
+        if (!manifests.empty())
+            shaders = [&](std::string_view file) -> std::optional<authoring::ViewShader> {
+                const auto found = manifests.find(file);
+                if (found == manifests.end()) return std::nullopt;
+                return authoring::ViewShader{found->first, found->second};
+            };
+        std::vector<Diagnostic> diagnostics =
+            loaded ? authoring::check_view(*loaded.value, shaders) : loaded.diagnostics;
         const bool interface = loaded && loaded.value->declares_interface();
         std::string listed;
         if (loaded)
@@ -244,19 +289,25 @@ int check(const std::vector<std::string_view>& args) {
                     ? TextPosition{}
                     : text_position(found->second, diagnostic.byte_offset.value_or(0)).value_or(TextPosition{});
             const auto shown = (folder / file).generic_string();
+            const bool warning = diagnostic.severity == Severity::warning;
             if (as_json)
                 problems += std::string(problems.empty() ? "" : ",\n") + "    {\"file\": " + json(shown) +
                             ", \"line\": " + std::to_string(at.line) + ", \"column\": " + std::to_string(at.column) +
+                            ", \"severity\": " + (warning ? "\"warning\"" : "\"error\"") +
                             ", \"code\": " + json(diagnostic.code) + ", \"message\": " + json(diagnostic.message) + "}";
             else
-                std::cerr << shown << ':' << at.line << ':' << at.column << ": " << diagnostic.code << ": "
-                          << diagnostic.message << '\n';
+                std::cerr << shown << ':' << at.line << ':' << at.column << ": " << (warning ? "warning: " : "")
+                          << diagnostic.code << ": " << diagnostic.message << '\n';
         }
-        if (!diagnostics.empty() && status == 0) status = 1;
+        if (status == 0 && std::any_of(diagnostics.begin(), diagnostics.end(), [](const Diagnostic& diagnostic) {
+                return diagnostic.severity == Severity::error;
+            }))
+            status = 1;
         if (first_view.empty()) first_view = identity;
         written.merge(read_files);
     }
-    if (output && status == 0 && !write_documents(*root, *output, depfile, first_view, written)) status = 2;
+    if (output && status == 0 && !write_documents(*root, *output, depfile, first_view, written, manifest_files))
+        status = 2;
     if (as_json)
         std::cout << "{\n  \"views\": [" << (views.empty() ? "" : "\n" + views + "\n  ") << "],\n  \"diagnostics\": ["
                   << (problems.empty() ? "" : "\n" + problems + "\n  ") << "]\n}\n";

@@ -358,7 +358,7 @@ UTF-8 source → lexer → parser / CST → AST
 
 ### CLI
 
-`kumihimo_view format`, `check` and `schema`, with CI exit statuses, JSON diagnostics and a root option, are [implemented](../architecture/ui-model.md#implemented-kumihimo-views). Proposed: `inspect` and `compile` commands, checking record fields and host data types once [structured types](#types-and-typed-commands) declare them, and a single `kumihimo` command name if more tools join. Preview, snapshots, comparison and code generation connect to the existing host, [inspection](../architecture/inspection.md) and [Replay](../architecture/replay.md) tools rather than reimplementing them.
+`kumihimo_view format`, `check` and `schema`, with CI exit statuses, JSON diagnostics, a root option and shader instances checked against the build's parameter manifests, are [implemented](../architecture/ui-model.md#implemented-kumihimo-views). Proposed: `inspect` and `compile` commands, checking record fields and host data types once [structured types](#types-and-typed-commands) declare them, and a single `kumihimo` command name if more tools join. Preview, snapshots, comparison and code generation connect to the existing host, [inspection](../architecture/inspection.md) and [Replay](../architecture/replay.md) tools rather than reimplementing them.
 
 ### Language server
 

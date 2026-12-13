@@ -1,8 +1,9 @@
 cmake_minimum_required(VERSION 3.21)
-# Builds tests/cmake/documents, a host whose view imports a component, with
-# kumihimo_add_documents and checks that the build checks the documents only
-# when a view or an import changes, writes the checked copies, and fails at the
-# import's line and column when the import gains a mistake.
+# Builds tests/cmake/documents, a host whose view imports a component and a
+# shader, with kumihimo_add_documents and checks that the build checks the
+# documents only when a view, an import or the shader's manifest changes, writes
+# the checked copies, and fails at the line and column of a mistake in the
+# import or of a value the edited manifest no longer declares.
 #   cmake -DVIEW=<kumihimo_view> -DSOURCE=<repo> -DBINARY=<empty directory> -DCONFIG=<config>
 #         -DGENERATOR=<generator> [-DPLATFORM=<platform>] [-DINSTANCE=<instance>] [-DMAKE_PROGRAM=<program>]
 #         -P tests/cmake/check-documents.cmake
@@ -109,4 +110,21 @@ if(NOT ran)
     message(FATAL_ERROR "Correcting the import did not check the documents again.\n${build_output}")
 endif()
 expect_copy(part.kumihimo)
-message(STATUS "kumihimo_add_documents checked the documents only when a view or an import changed.")
+
+# A manifest the view's shader no longer satisfies checks the documents again and fails at the instance's value.
+set(manifest "${project}/manifests/glow.parameters.json")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
+file(READ "${manifest}" declared)
+string(REPLACE "\"level\"" "\"strength\"" renamed "${declared}")
+file(WRITE "${manifest}" "${renamed}")
+build_host("Renamed shader parameter" fail ran)
+if(NOT build_output MATCHES "views/main[.]kumihimo:9:28: view_property: 'Glow' declares no parameter 'level'")
+    message(FATAL_ERROR "The failed build did not locate the stale shader value in main.kumihimo.\n${build_output}")
+endif()
+execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
+file(WRITE "${manifest}" "${declared}")
+build_host("Restored shader parameter" pass ran)
+if(NOT ran)
+    message(FATAL_ERROR "Restoring the manifest did not check the documents again.\n${build_output}")
+endif()
+message(STATUS "kumihimo_add_documents checked the documents only when a view, an import or a manifest changed.")

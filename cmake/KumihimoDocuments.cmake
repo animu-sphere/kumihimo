@@ -3,7 +3,8 @@
 # cmake/KumihimoTools.cmake in a source build with KUMIHIMO_BUILD_TOOLS and by
 # the installed tools component.
 #
-#   kumihimo_add_documents(<target> FILES <view>... [ROOT <dir>] [OUTPUT_DIRECTORY <dir>])
+#   kumihimo_add_documents(<target> FILES <view>... [ROOT <dir>] [OUTPUT_DIRECTORY <dir>]
+#                          [SHADERS <file>=<manifest>...])
 #
 # Each view is checked with every file it imports, which resolve within ROOT
 # (default: the current source directory). When none has problems, the views
@@ -12,7 +13,14 @@
 # target's KUMIHIMO_DOCUMENT_DIR property names that directory. A dependency
 # file records the imports, so editing a view or anything it imports checks the
 # documents again and nothing else does. A problem fails the build with
-# <file>:<line>:<column>: <code>: <message>.
+# <file>:<line>:<column>: <code>: <message>; a warning alone does not.
+#
+# SHADERS names, for a shader a view imports by its path within ROOT, the
+# parameter manifest the build wrote for it (relative to the current binary
+# directory), such as shaders/aurora.slang=procedural.aurora.parameters.json.
+# With SHADERS, the views' shader instances are checked against the manifests,
+# a shader import without one is a problem, and a changed manifest checks the
+# documents again.
 #
 # The check runs on the build machine: KUMIHIMO_VIEW_EXECUTABLE names a
 # kumihimo_view built for it, and is required when cross compiling, where
@@ -23,10 +31,10 @@ set(KUMIHIMO_VIEW_EXECUTABLE "" CACHE FILEPATH
     "kumihimo_view for the build machine that checks .kumihimo documents; required when cross compiling")
 
 function(kumihimo_add_documents target)
-    cmake_parse_arguments(PARSE_ARGV 1 args "" "ROOT;OUTPUT_DIRECTORY" "FILES")
+    cmake_parse_arguments(PARSE_ARGV 1 args "" "ROOT;OUTPUT_DIRECTORY" "FILES;SHADERS")
     if(args_UNPARSED_ARGUMENTS OR args_KEYWORDS_MISSING_VALUES OR NOT args_FILES)
         message(FATAL_ERROR "kumihimo_add_documents(${target}): expected FILES <view>... "
-            "[ROOT <dir>] [OUTPUT_DIRECTORY <dir>].")
+            "[ROOT <dir>] [OUTPUT_DIRECTORY <dir>] [SHADERS <file>=<manifest>...].")
     endif()
     if(NOT TARGET ${target})
         message(FATAL_ERROR "kumihimo_add_documents(${target}): ${target} is not a target.")
@@ -71,14 +79,26 @@ function(kumihimo_add_documents target)
         list(APPEND views "${view}")
         list(APPEND copies "${output}/${relative}")
     endforeach()
+    # Each shader a view imports, by its path within ROOT, and the parameter manifest the build wrote for it, which
+    # the check checks the view's shader instances against.
+    set(shaders "")
+    set(manifests "")
+    foreach(shader IN LISTS args_SHADERS)
+        if(NOT shader MATCHES "^([^=]+)=(.+)$")
+            message(FATAL_ERROR "kumihimo_add_documents(${target}): SHADERS takes <file>=<manifest>, not '${shader}'.")
+        endif()
+        get_filename_component(manifest "${CMAKE_MATCH_2}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+        list(APPEND shaders --shader "${CMAKE_MATCH_1}=${manifest}")
+        list(APPEND manifests "${manifest}")
+    endforeach()
     # The imports are known only to the check, which names them in this file with
     # absolute paths; CMP0116 has every generator read them so, whatever the
     # policies of the caller.
     cmake_policy(SET CMP0116 NEW)
     set(depfile "${CMAKE_CURRENT_BINARY_DIR}/kumihimo/${target}.d")
     add_custom_command(OUTPUT ${copies}
-        COMMAND ${tool} check --root "${root}" --output "${output}" --depfile "${depfile}" ${views}
-        DEPENDS ${views} ${tool}
+        COMMAND ${tool} check --root "${root}" --output "${output}" --depfile "${depfile}" ${shaders} ${views}
+        DEPENDS ${views} ${manifests} ${tool}
         DEPFILE "${depfile}"
         COMMENT "Checking the .kumihimo documents of ${target}"
         VERBATIM)

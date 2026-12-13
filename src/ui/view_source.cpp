@@ -1126,11 +1126,26 @@ struct detail::ViewLoader {
             if (const auto value = color(property)) style.background = *value;
             return;
         }
+        if (checking) fallback_given(property);
         if (auto fill = shader_fill(property)) {
             style.background = fill->fallback;
             style.background_gradient = std::optional<Gradient>{};
             style.background_procedural = std::optional<ProceduralFill>{std::move(fill->request)};
         }
+    }
+    // Reports, as a warning, a fill that gives no fallback or a transparent one: where no backend draws its shader,
+    // such as the CPU reference, snapshots and a host without the artifact, the fill paints nothing.
+    void fallback_given(const Property& property) {
+        const auto& members = *property.value.members;
+        const auto given = std::find_if(members.begin(), members.end(),
+                                        [](const Property& member) { return member.name == "fallback"; });
+        if (given != members.end() && !(given->value.form == Written::Form::color && given->value.color.a == 0)) return;
+        const auto& written = property.value;
+        report("shader_fallback", {written.span.begin, written.span.begin + written.text.size()},
+               "'" + written.text +
+                   "' gives no fallback, so where no backend draws the shader, such as the CPU reference, the "
+                   "background is transparent; give it `fallback: <color>`.");
+        errors.back().severity = Severity::warning;
     }
     // A shape: an imported shape shader's custom shape, which a fill paints inside. Where no backend draws it, the
     // element's own rounded rectangle is drawn, so `corner_radius` gives its fallback.
@@ -2560,7 +2575,7 @@ bool command_id(std::string_view id, bool prefix) {
 }
 } // namespace
 
-std::vector<Diagnostic> check_view(const LoadedView& view) {
+std::vector<Diagnostic> check_view(const LoadedView& view, const ViewShaders& shaders) {
     const auto& tree = *view.tree_;
     if (tree.interface.empty()) return {};
     // Host data of a C++ type the checker cannot know, which the widget reading it leaves unchecked.
@@ -2570,6 +2585,7 @@ std::vector<Diagnostic> check_view(const LoadedView& view) {
     PlaceholderTextShaper text;
     Runtime probe({.viewport = {640, 480}, .text = &text});
     ViewScope scope;
+    if (shaders) scope.shaders(shaders);
     std::vector<Diagnostic> errors;
     using K = Requirement::Kind;
     using T = Requirement::Type;
