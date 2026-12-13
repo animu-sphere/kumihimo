@@ -1,6 +1,6 @@
 # Live reload transactions
 
-> Proposed design. The [Win32 Vulkan menu](../architecture/rendering.md#implemented-ui-document-reload) implements an atomic full-document reload and a [shader hot reload](../architecture/rendering.md#implemented-shader-hot-reload) for its own host state, and the runtime facade [reloads a mounted `.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views) explicitly; the general transaction below is not implemented. It covers UI sources, including the proposed [`.kumihimo` language](kumihimo-language.md), and Slang shaders. Active scope is in [current work](../roadmap/current.md).
+> Proposed design. The [Win32 Vulkan menu](../architecture/rendering.md#implemented-menu-view-reload) implements an atomic reload of its `.kumihimo` view and a [shader hot reload](../architecture/rendering.md#implemented-shader-hot-reload) that checks the view against each reloaded manifest for its own host state, and the runtime facade [reloads a mounted `.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views) explicitly; the general transaction below is not implemented. It covers UI sources, including the proposed [`.kumihimo` language](kumihimo-language.md), and Slang shaders. Active scope is in [current work](../roadmap/current.md).
 
 ## Live reload transaction
 
