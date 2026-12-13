@@ -251,7 +251,7 @@ public:
 
 private:
     explicit LoadedView(std::shared_ptr<const detail::ViewTree> tree) : tree_(std::move(tree)) {}
-    friend std::vector<Diagnostic> check_view(const LoadedView&);
+    friend std::vector<Diagnostic> check_view(const LoadedView&, const ViewShaders&);
     std::shared_ptr<const detail::ViewTree> tree_;
     ViewScope scope_;
 };
@@ -262,7 +262,10 @@ private:
 // wrong value and a misplaced element are reported wherever they stand. What those values cannot know is left
 // unchecked: a record's fields, a command family's members, host data's C++ type and what lowering checks, such as
 // missing or repeated IDs. A view that declares no interface reports nothing here: parsing already checked its
-// syntax and imports. Returns every diagnostic, located as composition locates them.
-std::vector<Diagnostic> check_view(const LoadedView& view);
+// syntax and imports. Without `shaders` a shader instance checks only its alias; with them, each instance is checked
+// against the declaration they resolve, as composing does, and an import they do not resolve is reported. A fill
+// that gives no `fallback` is reported as a shader_fallback warning, since where no backend draws its shader, such
+// as the CPU reference, it paints nothing. Returns every diagnostic, located as composition locates them.
+std::vector<Diagnostic> check_view(const LoadedView& view, const ViewShaders& shaders = {});
 
 } // namespace kumihimo::authoring

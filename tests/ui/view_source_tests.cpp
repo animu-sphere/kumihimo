@@ -2020,8 +2020,45 @@ view V { Column { id: root  Column { id: card  width: 40  height: 40  style: Glo
                                                      std::string(fill) + "  Text { text: title } }\n}\n",
                                                  "check.kumihimo")));
     };
-    check(checked("A { anything: 1 }").empty() && has(checked("B { }"), "view_name", ""),
+    check(checked("A { anything: 1  fallback: #000000 }").empty() && has(checked("B { }"), "view_name", ""),
           "A host-free check must check a shader instance's alias only");
+    // Given the shaders, a check checks each instance against its declaration, in an element and in a style, and
+    // reports an import they do not resolve. A fill without a fallback, or with a transparent one, paints nothing
+    // where no backend draws its shader, which the check warns of.
+    {
+        const auto source = [&](std::string_view fill, std::string_view styled) {
+            return header +
+                   "import shader \"shaders/other.slang\" as Other\nstyle S { background: " + std::string(styled) +
+                   " }\nview V {\n    input level: number\n    Column { background: " + std::string(fill) +
+                   "  Column { style: S } }\n}\n";
+        };
+        const auto checked_with = [&](const std::string& text, const ViewShaders& given) {
+            return Result<bool>{std::nullopt, check_view(take(LoadedView::parse(text, "test.kumihimo")), given)};
+        };
+        const auto good = source("Aurora { intensity: level  " + tinted + "  fallback: #000000 }",
+                                 "Aurora { intensity: 1  " + tinted + "  fallback: #000000 }");
+        check(checked_with(good, shaders).diagnostics.empty() && checked_with(good, {}).diagnostics.empty(),
+              "A check must accept instances its shaders declare, with or without them");
+        const auto wrong = source("Aurora { intensity: level  " + tinted + "  glow: 1  fallback: #000000 }",
+                                  "Aurora { intensity: \"high\"  " + tinted + "  fallback: #000000 }");
+        const auto found = checked_with(wrong, shaders);
+        check(reports(found, "view_property", wrong, "glow: 1") && reports(found, "view_value", wrong, "\"high\"") &&
+                  checked_with(wrong, {}).diagnostics.empty(),
+              "A check given the shaders must check an element's and a style's instance against the declaration");
+        const auto other = header + "import shader \"shaders/other.slang\" as Other\nview V {\n    input level: "
+                                    "number\n    Column { background: Other { fallback: #000000 } }\n}\n";
+        check(reports(checked_with(other, shaders), "view_import", other,
+                      "import shader \"shaders/other.slang\" as Other"),
+              "A check given the shaders must report an import they do not resolve");
+        for (const auto* fallback : {"", "  fallback: #00000000"}) {
+            const auto bare = source("Aurora { intensity: 1  " + tinted + fallback + " }",
+                                     "Aurora { intensity: 1  " + tinted + "  fallback: #000000 }");
+            const auto warned = checked_with(bare, {});
+            check(warned.diagnostics.size() == 1 && warned.diagnostics[0].severity == Severity::warning &&
+                      reports(warned, "shader_fallback", bare, "Aurora"),
+                  "A check must warn of a fill that paints nothing where no backend draws its shader");
+        }
+    }
 }
 
 // Animated shader parameters written in a view request what the same C++ tracks request, and paint samples them
