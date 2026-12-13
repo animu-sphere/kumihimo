@@ -195,11 +195,11 @@ struct TokenDeclaration {
     SourceSpan name_span;   // The name.
     std::size_t module = 0; // The file that declares it, among those a view loads.
 };
-// `import "<file>"`, or `import shader "<file>" as <Alias>`
+// `import "<file>"`, or a resource: `import shader "<file>" as <Alias>` or `import image "<file>" as <Alias>`.
 struct Import {
+    enum class Kind { view, shader, image } kind = Kind::view;
     std::string path;
     SourceSpan span; // From `import` to the path, or to the alias.
-    bool shader = false;
     std::string alias;
 };
 // An import, a view, a component definition or a style, as it stands in the source.
@@ -261,20 +261,31 @@ public:
             if (!first) first = keyword.span;
             if (keyword.text == "import") {
                 if (defined) fail(keyword.span, "Write imports before components and the view.");
-                const bool shader = current_.token == Token::name && current_.text == "shader";
-                if (shader) advance();
-                const auto path =
-                    take(Token::string, shader ? "Name the shader in quotes: `import shader \"<file>\" as "
-                                                 "<Alias>`."
-                                               : "Name the imported file in quotes: `import \"<file>\"`.");
-                Import import{path.text, {keyword.span.begin, path.span.end}, shader, {}};
-                if (shader) {
-                    const auto as = take(Token::name, "Name the shader after its file: `as <Alias>`.");
-                    if (as.text != "as") fail(as.span, "Name the shader after its file: `as <Alias>`.");
-                    const auto alias = take(Token::name, "Name the shader after `as`.");
+                // `shader` or `image` before the path imports a resource under an alias.
+                auto kind = Import::Kind::view;
+                std::string noun;
+                if (current_.token == Token::name && (current_.text == "shader" || current_.text == "image")) {
+                    kind = current_.text == "shader" ? Import::Kind::shader : Import::Kind::image;
+                    noun = current_.text;
+                    advance();
+                }
+                const auto path = take(Token::string, kind == Import::Kind::view
+                                                          ? "Name the imported file in quotes: `import \"<file>\"`."
+                                                      : kind == Import::Kind::shader
+                                                          ? "Name the shader in quotes: `import shader \"<file>\" as "
+                                                            "<Alias>`."
+                                                          : "Name the image in quotes: `import image \"<file>\" as "
+                                                            "<Alias>`.");
+                Import import{kind, path.text, {keyword.span.begin, path.span.end}, {}};
+                if (kind != Import::Kind::view) {
+                    const auto named = "Name the " + noun + " after its file: `as <Alias>`.";
+                    const auto as = take(Token::name, named.c_str());
+                    if (as.text != "as") fail(as.span, named);
+                    const auto alias = take(Token::name, ("Name the " + noun + " after `as`.").c_str());
+                    // Shaders and images share one set of aliases in a file.
                     for (const auto& earlier : parsed.imports)
-                        if (earlier.shader && earlier.alias == alias.text)
-                            fail(alias.span, "Import one shader as '" + alias.text + "'.", "view_import");
+                        if (earlier.kind != Import::Kind::view && earlier.alias == alias.text)
+                            fail(alias.span, "Import one shader or image as '" + alias.text + "'.", "view_import");
                     import.alias = alias.text;
                     import.span.end = alias.span.end;
                 }
