@@ -30,22 +30,39 @@ public:
                 end_line(declaration.span.end, next);
                 continue;
             }
-            std::vector<Member> members;
-            const Node* root = &parsed.root;
-            if (declaration.kind == Declaration::Kind::view)
-                for (const auto& requirement : parsed.interface) members.push_back({requirement.span, nullptr});
-            if (declaration.kind == Declaration::Kind::component) {
-                const auto& component = parsed.components.find(declaration.name)->second;
-                for (const auto& prop : component.props) members.push_back({prop.span, nullptr});
-                root = &component.root;
+            std::vector<Member> items;
+            const char* keyword = "view ";
+            if (declaration.kind == Declaration::Kind::style) {
+                keyword = "style ";
+                const auto style = std::find_if(parsed.styles.begin(), parsed.styles.end(),
+                                                [&](const Style& style) { return style.name == declaration.name; });
+                items = members(style->body);
+            } else {
+                const Node* root = &parsed.root;
+                if (declaration.kind == Declaration::Kind::view)
+                    for (const auto& requirement : parsed.interface) items.push_back({requirement.span, nullptr});
+                if (declaration.kind == Declaration::Kind::component) {
+                    keyword = "component ";
+                    const auto& component = parsed.components.find(declaration.name)->second;
+                    for (const auto& prop : component.props) items.push_back({prop.span, nullptr});
+                    root = &component.root;
+                }
+                items.push_back({root->span, root});
             }
-            members.push_back({root->span, root});
+            const auto close = declaration.span.end - 1;
+            if (items.empty() && !comment_in(declaration.span)) {
+                // An empty style.
+                flush(declaration.span.begin, 0);
+                begin_line(0, declaration.span.begin);
+                out_ += keyword + declaration.name + " { }";
+                end_line(declaration.span.end, next);
+                continue;
+            }
             flush(declaration.open, 0);
             begin_line(0, declaration.span.begin);
-            out_ += (declaration.kind == Declaration::Kind::view ? "view " : "component ") + declaration.name + " {";
-            const auto close = declaration.span.end - 1;
-            open_body(declaration.open + 1, members.front().span.begin);
-            body(members, 1, close);
+            out_ += keyword + declaration.name + " {";
+            open_body(declaration.open + 1, items.empty() ? close : items.front().span.begin);
+            body(items, 1, close);
             close_line(0);
             end_line(declaration.span.end, next);
         }

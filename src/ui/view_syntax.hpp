@@ -152,15 +152,22 @@ struct Requirement {
     bool family = false; // `command <prefix>.*`
     SourceSpan span;     // From its keyword to its type or ID.
 };
+// `style <Name> { <property>: <value> ... <state> { <property>: <value> ... } }`: its properties, and each state
+// block as a child node whose kind is the state's name and which holds properties only.
+struct Style {
+    std::string name;
+    Node body;              // Its properties and state blocks; its span runs from the name to `}`.
+    std::size_t module = 0; // The file that declares it, among those a view loads.
+};
 // `import "<file>"`
 struct Import {
     std::string path;
     SourceSpan span; // From `import` to the path.
 };
-// An import, a view or a component definition, as it stands in the source.
+// An import, a view, a component definition or a style, as it stands in the source.
 struct Declaration {
-    enum class Kind { import, view, component } kind = Kind::view;
-    std::string name;     // The view's or component's name, or the imported path.
+    enum class Kind { import, view, component, style } kind = Kind::view;
+    std::string name;     // The view's, component's or style's name, or the imported path.
     SourceSpan span;      // From its keyword to its `}` or path.
     std::size_t open = 0; // Its `{`.
 };
@@ -169,6 +176,7 @@ struct SourceTree {
     std::vector<Requirement> interface; // The view's, in source order.
     Node root;
     std::map<std::string, Component, std::less<>> components;
+    std::vector<Style> styles; // In source order.
     std::vector<Import> imports;
     std::vector<Declaration> declarations; // In source order.
 };
@@ -202,15 +210,15 @@ public:
         return made;
     }
 
-    // Components and one view, in any order.
-    // Imports, then components and at most one view in any order; a view is required unless `module` is set, as for
-    // an imported file.
+    // Imports, then components, styles and at most one view in any order; a view is required unless `module` is set,
+    // as for an imported file.
     SourceTree document(bool module = false) {
         SourceTree parsed;
         bool viewed = false, defined = false;
         std::optional<SourceSpan> first;
         do {
-            const auto keyword = take(Token::name, "Start with `view <Name> {` or `component <Name> {`.");
+            const auto keyword =
+                take(Token::name, "Start with `view <Name> {`, `component <Name> {` or `style <Name> {`.");
             if (!first) first = keyword.span;
             if (keyword.text == "import") {
                 if (defined) fail(keyword.span, "Write imports before components and the view.");
@@ -258,8 +266,16 @@ public:
                 parsed.declarations.push_back(
                     {Declaration::Kind::component, name.text, {keyword.span.begin, close}, open});
                 parsed.components.emplace(name.text, std::move(component));
+            } else if (keyword.text == "style") {
+                const auto name = take(Token::name, "Name the style after `style`.");
+                for (const auto& earlier : parsed.styles)
+                    if (earlier.name == name.text) fail(name.span, "Declare style '" + name.text + "' once.");
+                auto body = style(name);
+                parsed.declarations.push_back(
+                    {Declaration::Kind::style, name.text, {keyword.span.begin, body.span.end}, body.open});
+                parsed.styles.push_back({name.text, std::move(body)});
             } else {
-                fail(keyword.span, "Start with `view <Name> {` or `component <Name> {`.");
+                fail(keyword.span, "Start with `view <Name> {`, `component <Name> {` or `style <Name> {`.");
             }
         } while (current_.token != Token::end);
         if (!viewed && !module) fail(*first, "Write a view: `view <Name> { <element> }`.");
@@ -377,16 +393,51 @@ private:
                 node.children.push_back(std::move(*control));
                 continue;
             }
-            Property property{name.text, false, {}, name.span};
-            if (name.text == "on" && current_.token == Token::name) {
-                property.name = take(Token::name, "").text;
-                property.event = true;
+            node.properties.push_back(property(name, true));
+        }
+        node.span.end = current_.span.end;
+        advance();
+        return node;
+    }
+    // A property or, where `events` allows, an event whose name has been read: `:`, its value and an optional `;`.
+    Property property(const Lexeme& name, bool events) {
+        Property made{name.text, false, {}, name.span};
+        if (events && name.text == "on" && current_.token == Token::name) {
+            made.name = take(Token::name, "").text;
+            made.event = true;
+        }
+        take(Token::colon, events ? "Write `:` after a property name, or `{` after an element kind."
+                                  : "Write `:` after a property name, or `{` after a state.");
+        made.value = value();
+        made.span.end = made.value.span.end;
+        if (current_.token == Token::semicolon) advance();
+        return made;
+    }
+    // A style whose name has been read: `{`, its properties and state blocks, then `}`. A state block holds
+    // properties only.
+    Node style(const Lexeme& name) {
+        Node node;
+        node.span = name.span;
+        node.open = take(Token::open, "Open the style with `{`.").span.begin;
+        while (current_.token != Token::close) {
+            const auto member = take(Token::name, "Write a property or a state block, such as `hover {`.");
+            if (current_.token != Token::open) {
+                node.properties.push_back(property(member, false));
+                continue;
             }
-            take(Token::colon, "Write `:` after a property name, or `{` after an element kind.");
-            property.value = value();
-            property.span.end = property.value.span.end;
-            if (current_.token == Token::semicolon) advance();
-            node.properties.push_back(std::move(property));
+            Node state;
+            state.kind = member.text;
+            state.span = member.span;
+            state.open = take(Token::open, "").span.begin;
+            while (current_.token != Token::close) {
+                const auto inner = take(Token::name, "Write a property in a state block.");
+                if (current_.token == Token::open)
+                    fail(current_.span, "Write properties in a state block, not another block.");
+                state.properties.push_back(property(inner, false));
+            }
+            state.span.end = current_.span.end;
+            advance();
+            node.children.push_back(std::move(state));
         }
         node.span.end = current_.span.end;
         advance();

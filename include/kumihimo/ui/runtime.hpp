@@ -413,14 +413,17 @@ public:
     // Mounts a loaded view, composed again for every replacement so its `if` and `for` follow the states they read.
     // A name the view does not bind itself resolves to this runtime's state, string computed value or list of that
     // name, or to its registered command with that ID, checked with its type; a scrollbar reads its target's
-    // geometry from scroll(). Problems composing the first presentation are reported as LoadedView::compose reports
-    // them, and nothing is mounted; a later composition that fails rejects that replacement with its diagnostics.
+    // geometry from scroll(). The view's styles, LoadedView::sheet, resolve after the host's sheet, whichever sheet
+    // a change gives later. Problems composing the first presentation or the styles are reported as
+    // LoadedView::compose and LoadedView::sheet report them, and nothing is mounted; a later composition that fails
+    // rejects that replacement with its diagnostics.
     Result<RuntimeUpdate> mount(const LoadedView&);
     // Replaces what the mounted runtime composes with this view, such as one the host loaded again after its source
     // was edited, binding its names as mount does. The candidate is prepared like any replacement: states, focus,
     // pointer presses, captures and requested scroll offsets carry over by author ID, focus that was in view stays in
     // view, and bound controls it shows first bring their generated commands. Once it is accepted every later
-    // replacement composes this view. A view whose composition or presentation fails is rejected with its
+    // replacement composes this view and resolves its styles in place of the earlier view's. A view whose
+    // composition, styles or presentation fails is rejected with its
     // diagnostics, and the runtime keeps composing the view it accepted, with its states, focus and offsets as they
     // were. Reports runtime_unmounted before mount.
     Result<RuntimeUpdate> reload(const LoadedView&);
@@ -745,10 +748,14 @@ private:
 
     RuntimeOptions options_;
     // The sheet and theme styles resolve with: the borrowed ones, an empty sheet when none was supplied, or the
-    // copies of the last accepted change that replaced them.
+    // copies of the last accepted change that replaced them. With a mounted view's styles, the sheet is merged_sheet_:
+    // the host's sheet, host_sheet_, followed by the view's rules.
     const StyleSheet* sheet_;
     const Theme* theme_;
     std::unique_ptr<const StyleSheet> owned_sheet_;
+    const StyleSheet* host_sheet_;
+    std::shared_ptr<const StyleSheet> view_sheet_; // The mounted view's styles; none or empty merges nothing.
+    std::unique_ptr<const StyleSheet> merged_sheet_;
     std::unique_ptr<const Theme> owned_theme_;
     // The shader declarations styles are checked against: the borrowed ones, or the copy of the last accepted
     // change that replaced them; none checks nothing.
