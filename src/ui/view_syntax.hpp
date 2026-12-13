@@ -22,6 +22,12 @@ inline constexpr std::array<std::pair<std::string_view, AlignSelf>, 6> align_sel
      {"end", AlignSelf::end},
      {"stretch", AlignSelf::stretch},
      {"baseline", AlignSelf::baseline}}};
+// The bare keywords a Grid or Stack child's cell alignment takes.
+inline constexpr std::array<std::pair<std::string_view, Align>, 4> cell_words{
+    {{"start", Align::start}, {"center", Align::center}, {"end", Align::end}, {"stretch", Align::stretch}}};
+// The bare keywords a Grid's `auto_flow` takes.
+inline constexpr std::array<std::pair<std::string_view, GridAutoFlow>, 2> flow_words{
+    {{"sparse", GridAutoFlow::sparse}, {"dense", GridAutoFlow::dense}}};
 // The bare keywords `font_role` takes.
 inline constexpr std::array<std::pair<std::string_view, FontRole>, 6> font_role_words{{{"ui", FontRole::ui},
                                                                                        {"heading", FontRole::heading},
@@ -56,7 +62,8 @@ struct Lexeme {
     Token token = Token::end;
     std::string text; // A name or a string's decoded bytes.
     float number = 0;
-    bool percent = false; // A number written with `%`.
+    bool percent = false;  // A number written with `%`.
+    bool fraction = false; // A number written with `fr`, a share of a Grid's free space.
     Color color;
     SourceSpan span;
 };
@@ -71,9 +78,17 @@ struct Expr {
     SourceSpan span;
 };
 
+// One Grid track as written: `auto`, points or `<n>fr`.
+struct WrittenTrack {
+    enum class Kind { automatic, points, fraction } kind = Kind::automatic;
+    float value = 0;
+    SourceSpan span;
+};
 // A property's value as written.
 struct Written {
-    enum class Form { string, numbers, color, name, bind, expression } form = Form::string;
+    // `tracks` is a list of `auto`, numbers and `<n>fr` that holds an `auto` or an `fr`; `numbers` holds only numbers.
+    enum class Form { string, numbers, color, name, bind, expression, tracks } form = Form::string;
+    std::vector<WrittenTrack> tracks;
     std::string text;                 // The first string, the name or the bound state's name.
     std::vector<std::string> strings; // Every string of a string value, such as `classes: "a" "b"`.
     std::vector<float> numbers;
@@ -540,9 +555,11 @@ private:
                 return written;
             case Token::number: {
                 Expr first{Expr::Op::number, {}, current_.number, {}, current_.span};
+                if (current_.fraction || track_follows()) return tracks(std::move(written));
                 written.form = Written::Form::numbers;
                 written.percent = current_.percent;
                 while (current_.token == Token::number) {
+                    if (current_.fraction) fail(current_.span, "Write `fr` only in a list of Grid tracks.");
                     if (current_.percent && !written.numbers.empty())
                         fail(current_.span, "Write a percentage as the property's only value.");
                     written.numbers.push_back(current_.number);
@@ -560,6 +577,13 @@ private:
                 break;
             default:
                 fail(current_.span, "Write a value: a string, numbers, a color, a name or an expression.");
+        }
+        if (current_.text == "auto") {
+            auto peek = lookahead();
+            peek.advance();
+            if (peek.current_.token == Token::number ||
+                (peek.current_.token == Token::name && peek.current_.text == "auto"))
+                return tracks(std::move(written));
         }
         auto name = take(Token::name, "");
         if (current_.token != Token::left) {
@@ -589,6 +613,40 @@ private:
         }
         written.span.end = current_.span.end;
         take(Token::right, "Close the call with `)`.");
+        return written;
+    }
+
+    // A copy that reads on from here without recording the comments it passes, which this parser records itself.
+    Parser lookahead() const {
+        auto peek = *this;
+        peek.comments_ = nullptr;
+        return peek;
+    }
+    // Whether a number list goes on into a list of Grid tracks: an `auto` or an `fr` follows the first number.
+    bool track_follows() {
+        auto peek = lookahead();
+        while (peek.current_.token == Token::number) {
+            if (peek.current_.fraction) return true;
+            peek.advance();
+        }
+        return peek.current_.token == Token::name && peek.current_.text == "auto";
+    }
+    // A list of Grid tracks: `auto`, points and `<n>fr`, such as `auto 1fr 120`.
+    Written tracks(Written written) {
+        written.form = Written::Form::tracks;
+        while (current_.token == Token::number || (current_.token == Token::name && current_.text == "auto")) {
+            WrittenTrack track{.span = current_.span};
+            if (current_.token == Token::number) {
+                if (current_.percent) fail(current_.span, "Write a Grid track as `auto`, points or `<n>fr`.");
+                track.kind = current_.fraction ? WrittenTrack::Kind::fraction : WrittenTrack::Kind::points;
+                track.value = current_.number;
+            }
+            written.tracks.push_back(track);
+            written.span.end = current_.span.end;
+            advance();
+        }
+        if (current_.token == Token::plus || current_.token == Token::equal || current_.token == Token::not_equal)
+            fail(current_.span, "Compare plain numbers, not Grid tracks.");
         return written;
     }
 
@@ -693,6 +751,9 @@ private:
             fail({begin, at_}, "Write a finite decimal number.");
         current_.percent = at_ < source_.size() && source_[at_] == '%';
         if (current_.percent) ++at_;
+        current_.fraction = !current_.percent && source_.substr(at_, 2) == "fr" &&
+                            (at_ + 2 >= source_.size() || !(letter(source_[at_ + 2]) || digit(source_[at_ + 2])));
+        if (current_.fraction) at_ += 2;
         current_.token = Token::number;
         current_.number = value;
         current_.span.end = at_;

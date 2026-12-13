@@ -89,8 +89,9 @@ std::string json(std::string_view text) {
 
 int schema() {
     using authoring::ViewValueType;
-    const char* const types[] = {"text",    "string",  "identifier", "number", "whole", "boolean", "color", "size",
-                                 "keyword", "numbers", "strings",    "range",  "state", "command", "data"};
+    const char* const types[] = {"text",  "string",  "identifier", "number",  "whole",   "boolean",
+                                 "color", "size",    "keyword",    "numbers", "strings", "range",
+                                 "state", "command", "data",       "tracks",  "track"};
     const char* const children[] = {"none", "elements", "two_panes", "options", "tabs", "components", "sections"};
     const std::pair<authoring::ViewStateTypes, const char*> states[] = {
         {authoring::ViewStateTypes::boolean, "bool"},

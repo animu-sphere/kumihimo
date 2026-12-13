@@ -22,6 +22,8 @@ enum class ViewValueType {
     state,      // `bind(<state>)` naming a state of a type `states` holds.
     command,    // A registered command, given as `on <name>: <command>`.
     data,       // Host data of the C++ type `accepts` names, which the view names.
+    tracks, // Grid tracks: `auto` (content-sized), points or `<n>fr` (a share of the free space), such as `auto 1fr`.
+    track,  // One Grid track, as `tracks` writes each.
 };
 
 // The state types a `bind(<state>)` property accepts.

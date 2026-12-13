@@ -496,6 +496,34 @@ struct detail::ViewLoader {
         report("view_value", written.span, "Give `" + property.name + "` one of " + words + ".");
         return std::nullopt;
     }
+    // Grid tracks: `auto`, points or `<n>fr`, as a list of tracks, plain numbers or a bare `auto`.
+    std::optional<std::vector<GridTrack>> tracks(const Property& property) {
+        const auto& written = property.value;
+        std::vector<GridTrack> made;
+        if (written.form == Written::Form::tracks) {
+            for (const auto& track : written.tracks) {
+                if (track.kind != WrittenTrack::Kind::automatic && !(track.value > 0) &&
+                    !(track.kind == WrittenTrack::Kind::points && track.value == 0)) {
+                    report("view_value", track.span,
+                           "Give a Grid track a positive `fr` share or points of at least 0.");
+                    return std::nullopt;
+                }
+                made.push_back(track.kind == WrittenTrack::Kind::automatic ? GridTrack{}
+                               : track.kind == WrittenTrack::Kind::points  ? GridTrack::points(track.value)
+                                                                           : GridTrack::fraction(track.value));
+            }
+            return made;
+        }
+        if (written.form == Written::Form::numbers && !written.percent &&
+            std::all_of(written.numbers.begin(), written.numbers.end(), [](float value) { return value >= 0; })) {
+            for (const auto value : written.numbers) made.push_back(GridTrack::points(value));
+            return made;
+        }
+        if (written.form == Written::Form::name && written.text == "auto") return std::vector<GridTrack>{GridTrack{}};
+        report("view_value", written.span,
+               "Give `" + property.name + "` Grid tracks: `auto`, points or `<n>fr`, such as auto 1fr 120.");
+        return std::nullopt;
+    }
     // One of the bare words a widget property's description lists, as "a, b or c".
     std::optional<std::string> word(const Property& property, std::string_view words) {
         const auto& written = property.value;
@@ -557,6 +585,29 @@ struct detail::ViewLoader {
             if (const auto value = number(property)) style.text.size = *value;
         } else if (name == "font_role") {
             if (const auto value = keyword(property, font_role_words)) props.font_role = *value;
+        } else if (name == "grid_column" || name == "grid_row") {
+            if (const auto value = whole(property)) {
+                if (*value < 0 || *value > 255)
+                    report("view_value", property.value.span, "Give `" + name + "` a whole number from 0 to 255.");
+                else
+                    (name == "grid_column" ? style.grid_column : style.grid_row) = static_cast<std::uint16_t>(*value);
+            }
+        } else if (name == "grid_column_span" || name == "grid_row_span") {
+            if (const auto value = whole(property)) {
+                if (*value < 1 || *value > 256)
+                    report("view_value", property.value.span, "Give `" + name + "` a whole number from 1 to 256.");
+                else
+                    (name == "grid_column_span" ? style.grid_column_span : style.grid_row_span) =
+                        static_cast<std::uint16_t>(*value);
+            }
+        } else if (name == "grid_horizontal") {
+            if (const auto value = keyword(property, cell_words)) style.grid_horizontal = *value;
+        } else if (name == "grid_vertical") {
+            if (const auto value = keyword(property, cell_words)) style.grid_vertical = *value;
+        } else if (name == "stack_horizontal") {
+            if (const auto value = keyword(property, cell_words)) style.stack_horizontal = *value;
+        } else if (name == "stack_vertical") {
+            if (const auto value = keyword(property, cell_words)) style.stack_vertical = *value;
         } else if (name == "background") {
             if (const auto value = color(property)) style.background = *value;
         } else if (name == "color") {
@@ -948,7 +999,8 @@ struct detail::ViewLoader {
         const ViewPropertyDescriptor* descriptor;
         const Property* property = nullptr;
         std::variant<std::monostate, Value<std::string>, std::string, float, int, bool, Color, PlotRange,
-                     const ViewScope::State*, const CommandHandle*, const ViewScope::Data*>
+                     const ViewScope::State*, const CommandHandle*, const ViewScope::Data*, std::vector<GridTrack>,
+                     GridTrack>
             value;
     };
     // An element's widget properties in its descriptor's order, and whether every one is present where required
@@ -991,6 +1043,17 @@ struct detail::ViewLoader {
                 break;
             case ViewValueType::keyword:
                 if (auto value = word(property, descriptor.accepts)) out = std::move(*value);
+                break;
+            case ViewValueType::tracks:
+                if (auto value = tracks(property)) out = std::move(*value);
+                break;
+            case ViewValueType::track:
+                if (auto value = tracks(property)) {
+                    if (value->size() == 1)
+                        out = value->front();
+                    else
+                        report("view_value", property.value.span, "Give `" + property.name + "` one Grid track.");
+                }
                 break;
             case ViewValueType::color:
                 if (const auto value = color(property)) out = *value;
@@ -1078,9 +1141,26 @@ struct detail::ViewLoader {
             for (auto& list : lists) composed.push_back(std::move(list));
             lists.clear();
         }
-        return node.kind == "Column" ? Column(std::move(composed), std::move(props))
-               : node.kind == "Row"  ? Row(std::move(composed), std::move(props))
-                                     : ScrollView(std::move(composed), std::move(props));
+        return node.kind == "Column"  ? Column(std::move(composed), std::move(props))
+               : node.kind == "Row"   ? Row(std::move(composed), std::move(props))
+               : node.kind == "Stack" ? Stack(std::move(composed), std::move(props))
+               : node.kind == "Grid"  ? Grid(std::move(composed), std::move(props))
+                                      : ScrollView(std::move(composed), std::move(props));
+    }
+    std::optional<Element> lower_grid(const Node& node, Props&& props, Arguments& arguments, bool root) {
+        auto& style = props.style;
+        if (const auto* columns = arguments.get<std::vector<GridTrack>>("columns")) style.grid_columns = *columns;
+        if (const auto* rows = arguments.get<std::vector<GridTrack>>("rows")) style.grid_rows = *rows;
+        if (const auto* track = arguments.get<GridTrack>("auto_rows")) style.grid_auto_rows = *track;
+        if (const auto* track = arguments.get<GridTrack>("auto_columns")) style.grid_auto_columns = *track;
+        if (const auto* track = arguments.get<GridTrack>("fill_columns")) style.grid_fill_columns = *track;
+        if (const auto* flow = arguments.get<std::string>("auto_flow"))
+            style.grid_auto_flow = *flow == "dense" ? GridAutoFlow::dense : GridAutoFlow::sparse;
+        if (const auto* gap = arguments.get<float>("column_gap")) style.column_gap = *gap;
+        if (const auto* gap = arguments.get<float>("row_gap")) style.row_gap = *gap;
+        auto made = lower_container(node, std::move(props), arguments, root);
+        if (!arguments.valid) return std::nullopt;
+        return made;
     }
     std::optional<Element> lower_text(const Node&, Props&& props, Arguments& arguments, bool) {
         if (!arguments.valid) return std::nullopt;
@@ -1311,6 +1391,8 @@ constexpr Lowering lowerings[] = {
     {"Column", &Loader::lower_container},
     {"Row", &Loader::lower_container},
     {"ScrollView", &Loader::lower_container},
+    {"Stack", &Loader::lower_container},
+    {"Grid", &Loader::lower_grid},
     {"Text", &Loader::lower_text},
     {"Button", &Loader::lower_button},
     {"Checkbox", &Loader::lower_checkbox},

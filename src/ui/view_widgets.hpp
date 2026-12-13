@@ -38,6 +38,14 @@ inline constexpr P element_properties[] = {
     {.name = "font_role", .type = keyword, .accepts = "ui, heading, caption, mono, numeric or icon"},
     {.name = "background", .type = color, .accepts = "a color"},
     {.name = "color", .type = color, .accepts = "a color"},
+    {.name = "grid_column", .type = whole, .accepts = "the first column of a Grid child's area, from 0 to 255"},
+    {.name = "grid_row", .type = whole, .accepts = "the first row of a Grid child's area, from 0 to 255"},
+    {.name = "grid_column_span", .type = whole, .accepts = "the columns a Grid child spans, from 1 to 256"},
+    {.name = "grid_row_span", .type = whole, .accepts = "the rows a Grid child spans, from 1 to 256"},
+    {.name = "grid_horizontal", .type = keyword, .accepts = "start, center, end or stretch"},
+    {.name = "grid_vertical", .type = keyword, .accepts = "start, center, end or stretch"},
+    {.name = "stack_horizontal", .type = keyword, .accepts = "start, center, end or stretch"},
+    {.name = "stack_vertical", .type = keyword, .accepts = "start, center, end or stretch"},
 };
 
 inline constexpr P entry_properties[] = {
@@ -58,6 +66,17 @@ inline constexpr P section_properties[] = {
     {.name = "key", .type = identifier, .required = true, .accepts = "a name or a string, distinct among the sections"},
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
     {.name = "expanded", .type = state, .required = true, .accepts = "a bool state", .states = S::boolean},
+};
+
+inline constexpr P grid_properties[] = {
+    {.name = "columns", .type = tracks, .accepts = "the explicit columns, such as auto 1fr 120"},
+    {.name = "rows", .type = tracks, .accepts = "the explicit rows"},
+    {.name = "auto_rows", .type = track, .accepts = "the track of each row added as children need it"},
+    {.name = "auto_columns", .type = track, .accepts = "the track of each column added as children need it"},
+    {.name = "fill_columns", .type = track, .accepts = "a points or fr track repeated as often as the width fits"},
+    {.name = "auto_flow", .type = keyword, .fallback = "sparse", .accepts = "sparse or dense"},
+    {.name = "column_gap", .type = number, .accepts = "points between columns"},
+    {.name = "row_gap", .type = number, .accepts = "points between rows"},
 };
 
 inline constexpr P text_properties[] = {
@@ -150,6 +169,8 @@ inline constexpr W widgets[] = {
     {"Column", {}, elements},
     {"Row", {}, elements},
     {"ScrollView", {}, elements},
+    {"Stack", {}, elements},
+    {"Grid", grid_properties, elements},
     {"Text", text_properties, none},
     {"Button", button_properties, none},
     {"Checkbox", checkbox_properties, none},
