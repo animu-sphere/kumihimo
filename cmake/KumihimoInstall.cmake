@@ -81,6 +81,14 @@ if(TARGET kumihimo_default_fonts)
         install(FILES "${PROJECT_SOURCE_DIR}/third_party/fonts/${license}"
             DESTINATION "${KUMIHIMO_INSTALL_DATADIR}/licenses/fonts/${family_dir}" RENAME "${license_name}")
     endforeach()
+    if(KUMIHIMO_INSTALL_JAPANESE_FONTS)
+        # The optional Japanese pack: files an application ships as its own
+        # assets and passes to register_japanese_fonts, with their license.
+        foreach(file IN LISTS KUMIHIMO_JAPANESE_FONT_FILES KUMIHIMO_JAPANESE_FONT_LICENSES)
+            install(FILES "${PROJECT_SOURCE_DIR}/third_party/fonts/${file}"
+                DESTINATION "${KUMIHIMO_INSTALL_DATADIR}/font-packs/japanese")
+        endforeach()
+    endif()
 endif()
 if(TARGET kumihimo_fonts)
     if(KUMIHIMO_BUNDLE_FONT_DEPENDENCIES)

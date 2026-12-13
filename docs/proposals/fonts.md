@@ -1,6 +1,6 @@
 # Fonts and default typography
 
-> Proposed design; the [installed fonts archive](../guides/development.md#bundled-font-dependencies), the [builtin font shaper](../architecture/text.md#implemented-builtin-font-shaper), the [default fonts](../architecture/text.md#implemented-default-fonts) and [font roles](../architecture/text.md#implemented-font-roles) are implemented. Other type, target and option names below are candidates, not current APIs; each slice checks them against the existing ones when it starts. The [backlog](../roadmap/backlog.md#unscheduled--fonts-and-default-typography) orders the work; [text](../architecture/text.md) owns the implemented contracts this page builds on.
+> Proposed design; the [installed fonts archive](../guides/development.md#bundled-font-dependencies), the [builtin font shaper](../architecture/text.md#implemented-builtin-font-shaper), the [default fonts](../architecture/text.md#implemented-default-fonts) [font roles](../architecture/text.md#implemented-font-roles) and the [Japanese pack](../architecture/text.md#implemented-japanese-font-pack) are implemented. Other type, target and option names below are candidates, not current APIs; each slice checks them against the existing ones when it starts. The [backlog](../roadmap/backlog.md#unscheduled--fonts-and-default-typography) orders the work; [text](../architecture/text.md) owns the implemented contracts this page builds on.
 
 ## Goal
 
@@ -31,7 +31,7 @@ Most of the stack this direction describes already exists. Each slice reuses it 
 | Atlas | [Frame-local glyph atlas](../architecture/rendering.md#implemented-frame-local-glyph-atlas) | Persistent pages, the [performance candidate](../roadmap/backlog.md#render-preparation-and-gpu-resources) |
 | Determinism | [Font profile JSON v1](../architecture/text.md#implemented-font-profile-json-v1), identified by digest in [Replay](../architecture/replay.md#implemented-replay-json-v1) | Backend identity, now that two backends exist |
 | Installed package | The `fonts` and `fonts_builtin` [package components](installed-sdk.md#package-components); the core archive carries `fonts_builtin`, and a second archive [bundles HarfBuzz and FreeType](../guides/development.md#bundled-font-dependencies) with `fonts` | The remaining [binary SDK](#binary-sdk) items |
-| Bundled fonts | Inter and JetBrains Mono compiled into the [`default_fonts`](../architecture/text.md#implemented-default-fonts) library with a manifest and license texts, registered with their roles by `register_default_fonts`; Noto Sans and Noto Sans JP are [test fixtures](../reference/dependencies.md#adopted-text-choices) | The Japanese pack |
+| Bundled fonts | Inter and JetBrains Mono compiled into the [`default_fonts`](../architecture/text.md#implemented-default-fonts) library with a manifest and license texts, registered with their roles by `register_default_fonts`; the optional [Japanese pack](../architecture/text.md#implemented-japanese-font-pack) of Noto Sans JP files registered on top; Noto Sans and Noto Sans JP are also [test fixtures](../reference/dependencies.md#adopted-text-choices) | — |
 
 ## Components
 
@@ -95,7 +95,7 @@ The default configuration mixes **Inter**, **JetBrains Mono** and **Noto Sans JP
 | --- | --- | --- | --- |
 | Inter | Regular (400), SemiBold (600) | [Embedded](../architecture/text.md#implemented-default-fonts), release 4.1 | Buttons, menus, tabs, body text, headings |
 | JetBrains Mono | Regular (400), Bold (700) | [Embedded](../architecture/text.md#implemented-default-fonts), release 2.304 | Code, logs, numbers, profiler, Inspector |
-| Noto Sans JP | Regular (400), SemiBold (600) | Optional Japanese font pack | Japanese and mixed Latin/Japanese text |
+| Noto Sans JP | Regular (400), Bold (700); the CJK release has no SemiBold | Optional [Japanese pack](../architecture/text.md#implemented-japanese-font-pack) of files, release 2.004 | Japanese and mixed Latin/Japanese text |
 
 Both Latin families ship static TTFs at these weights, and the embedded files are those. UI text defaults to 14 logical px and monospaced text to 13; themes change sizes, and glyphs rasterize for the current DPI.
 
@@ -129,14 +129,14 @@ The standard theme uses the mixed set. An all-monospace developer theme is a lat
 Kumihimo SDK
   core                      # no font data required
   default_fonts             # Inter and JetBrains Mono compiled in (implemented)
-  font-packs/japanese       # Noto Sans JP, optional external asset
+  font-packs/japanese       # Noto Sans JP files, optional application asset (implemented)
   licenses/fonts/           # license and copyright notices of the adopted files (implemented)
   fonts/manifest.json       # version, source, SHA-256, face, weight (implemented)
 ```
 
-The standard fonts work offline immediately. The Japanese pack ships as a separate SDK archive or as an application asset; nothing downloads it at run time. A configuration that disables the embedded fonts and registers its own stays available.
+The standard fonts work offline immediately. The Japanese pack ships as application assets: the library records its files' sizes and hashes, `KUMIHIMO_INSTALL_JAPANESE_FONTS` installs the files, and nothing downloads them at run time. A separate SDK archive for it is not built. A configuration that disables the embedded fonts and registers its own stays available.
 
-All three families are under SIL OFL 1.1, with no Reserved Font Name in the adopted Latin files. Before adopting the Japanese pack, check its file's license text, copyright notice, Reserved Font Names and modification and subsetting terms, and keep the fonts' licenses separate from Kumihimo's Apache-2.0, as [font licensing](../reference/dependencies.md#font-licensing) requires. The [manifest](../../third_party/fonts/manifest.json) pins upstream URL, version and SHA-256, so the embedded data is reproducible. The four Latin files are 1,383,112 bytes raw and 656,874 bytes deflated, and the Debug library holding them is 1.46 MB; the data is read-only and is not copied until a host registers a face. No size limit is set.
+All three families are under SIL OFL 1.1, with no Reserved Font Name in the adopted files; their licenses stay separate from Kumihimo's Apache-2.0, as [font licensing](../reference/dependencies.md#font-licensing) requires. The [manifest](../../third_party/fonts/manifest.json) pins upstream URL, version and SHA-256, so the embedded data is reproducible. The four Latin files are 1,383,112 bytes raw and 656,874 bytes deflated, and the Debug library holding them is 1.46 MB; the data is read-only and is not copied until a host registers a face. The two Japanese files are 9,189,476 bytes and stay outside the library. No size limit is set.
 
 ### Acceptance
 
@@ -252,7 +252,6 @@ Each slice is an independent pull request; the [backlog](../roadmap/backlog.md#u
 
 | Slice | Priority | Content | Done when |
 | --- | --- | --- | --- |
-| F3 | P1 | The Japanese pack; Inter and JetBrains Mono are [embedded](../architecture/text.md#implemented-default-fonts), both shapers [share the registry](../architecture/text.md#implemented-family-and-logical-alias-selection) and [font roles](../architecture/text.md#implemented-font-roles) register them | The [acceptance](#acceptance) criteria and ownership tests pass |
 | F4 | P1 | Dynamic atlas and caches | First-miss generation, reuse and GPU lifetime are verified |
 | F5 | P1 | FreeType and HarfBuzz hardening | Complex shaping fixtures and metrics are verified on the existing implementation |
 | F6 | P1 | Snapshot and Inspector | Backend metadata, pinned fonts and measurements are observable |
@@ -262,7 +261,6 @@ Each slice is an independent pull request; the [backlog](../roadmap/backlog.md#u
 ## Open questions
 
 - Whether the 14 px role default replaces the current 16-unit [default text style](../architecture/styling.md), which would change existing layouts and fixtures.
-- The Japanese pack's format: a separate SDK archive, an application asset, or both.
 
 ## Non-goals and risks
 
@@ -275,4 +273,4 @@ Risks to manage: double maintenance of builtin and Advanced backends, licenses, 
 - [Dear ImGui fonts](https://github.com/ocornut/imgui/blob/master/docs/FONTS.md) and its [FreeType integration](https://github.com/ocornut/imgui/tree/master/misc/freetype)
 - [FreeType](https://freetype.org/), [HarfBuzz](https://harfbuzz.github.io/)
 - [UAX #29 segmentation](https://www.unicode.org/reports/tr29/), [UAX #9 bidi](https://www.unicode.org/reports/tr9/), [UAX #14 line breaking](https://www.unicode.org/reports/tr14/)
-- Upstream fonts (versions not selected): [Inter](https://github.com/rsms/inter), [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), [Noto Sans JP](https://github.com/notofonts/noto-cjk)
+- Upstream fonts: [Inter](https://github.com/rsms/inter), [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), [Noto Sans JP](https://github.com/notofonts/noto-cjk)

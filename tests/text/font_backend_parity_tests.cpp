@@ -10,6 +10,7 @@
 #ifdef KUMIHIMO_HAS_DEFAULT_FONTS
 #include <kumihimo/default_fonts/default_fonts.hpp>
 #include <kumihimo/default_fonts/font_roles.hpp>
+#include <kumihimo/default_fonts/japanese_fonts.hpp>
 #endif
 
 // What the builtin backend keeps from the HarfBuzz/FreeType one on the same fixture faces:
@@ -193,21 +194,35 @@ void default_font_parity() {
     }
 }
 
-// register_default_fonts through FontRegistrar gives both backends the same roles, which select the same faces with
-// the same line metrics; Inter widths differ only by the pair kerning stb_truetype misses.
+// register_default_fonts and the Japanese pack through FontRegistrar give both backends the same roles, which select
+// the same faces with the same line metrics for mixed Latin and Japanese text; Inter widths differ only by the pair
+// kerning stb_truetype misses.
 void role_parity() {
     FontShaper advanced;
     BuiltinFontShaper builtin;
     const auto a_roles = kumihimo::default_fonts::register_default_fonts(advanced);
     const auto b_roles = kumihimo::default_fonts::register_default_fonts(builtin);
     check(a_roles && b_roles && *a_roles.value == *b_roles.value, "Both backends must register the same roles");
+    const auto pack = [](const char* name) {
+        std::ifstream file(std::filesystem::path(KUMIHIMO_PACK_DIR) / name, std::ios::binary | std::ios::ate);
+        check(bool(file), "Cannot read a Japanese pack file");
+        std::vector<std::byte> bytes(static_cast<std::size_t>(file.tellg()));
+        file.seekg(0);
+        file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        return bytes;
+    };
+    const auto regular = pack("NotoSansJP-Regular.otf"), bold = pack("NotoSansJP-Bold.otf");
+    check(kumihimo::default_fonts::register_japanese_fonts(advanced, {regular, bold}).empty() &&
+              kumihimo::default_fonts::register_japanese_fonts(builtin, {regular, bold}).empty(),
+          "Both backends must take the Japanese pack");
     for (const auto role : all_font_roles) {
         const auto& value = (*a_roles.value)[role];
         if (!value) continue;
         const TextStyle style{value->font, value->size, {}, value->weight};
         const auto name = std::string(to_string(role));
-        const auto a = advanced.shape("Kumihimo UI / GPU 16.67 ms", style),
-                   b = builtin.shape("Kumihimo UI / GPU 16.67 ms", style);
+        const char* text =
+            "Kumihimo UI / GPU 16.67 ms \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\xe3\x81\xae\xe8\xa8\xad\xe5\xae\x9a";
+        const auto a = advanced.shape(text, style), b = builtin.shape(text, style);
         check(a && b && a.diagnostics.empty() && b.diagnostics.empty(), name + ": role shaping failed");
         const auto &m = a.value->metrics, &n = b.value->metrics;
         check(near(m.size.height, n.size.height) && near(m.baseline, n.baseline) && near(m.line_height, n.line_height),

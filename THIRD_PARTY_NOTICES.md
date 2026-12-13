@@ -20,6 +20,10 @@ These fonts are redistributed unmodified in [third_party/fonts](third_party/font
 - Inter 4.1, Regular and SemiBold (`Inter-Regular.ttf`, `Inter-SemiBold.ttf`): Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter). Licensed under the SIL Open Font License, Version 1.1; see `inter/OFL.txt`.
 - JetBrains Mono 2.304, Regular and Bold (`JetBrainsMono-Regular.ttf`, `JetBrainsMono-Bold.ttf`): Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono). Licensed under the SIL Open Font License, Version 1.1; see `jetbrains-mono/OFL.txt`.
 
+The optional Japanese pack is redistributed unmodified in the same directory but not compiled in; `KUMIHIMO_INSTALL_JAPANESE_FONTS` installs the files with their license under `share/kumihimo/font-packs/japanese`, and an application that ships them ships that license.
+
+- Noto Sans JP 2.004, Regular and Bold (`NotoSansJP-Regular.otf`, `NotoSansJP-Bold.otf`): © 2014-2021 Adobe (http://www.adobe.com/). Licensed under the SIL Open Font License, Version 1.1; see `noto-sans-jp/OFL.txt`. Noto is a trademark of Google Inc.
+
 ## Fixture fonts
 
 These fonts are redistributed unmodified in [tests/fixtures/fonts](tests/fixtures/fonts) for tests only, each with its license file. They are not bundled defaults. Provenance and hashes are recorded in [dependencies](docs/reference/dependencies.md#adopted-text-choices).
