@@ -3017,6 +3017,32 @@ ComboBoxParts ComboBox(std::string label, Binding<std::string> selected, std::ve
         L::deferred_part(props.list, [compose](const ReactiveRuntime& runtime) { return compose(runtime, false); })};
 }
 
+ColorPickerParts ColorPicker(std::string label, Binding<HsvColor> value, Binding<bool> open, ColorPickerProps props) {
+    using L = detail::Lowerer;
+    // Each part composes the controlled ColorPicker from the states and keeps its own half: the field records the
+    // toggle and reports why a binding is rejected, the panel records the color its controls set.
+    const auto compose = [label, value, open, props](const ReactiveRuntime& runtime, bool field) {
+        std::vector<Diagnostic> errors;
+        const auto color = L::read(value, runtime, errors);
+        const auto shown = L::read(open, runtime, errors);
+        if (props.open)
+            errors.push_back({"binding_expanded",
+                              Severity::error,
+                              {},
+                              "Leave ColorPickerProps::open unset; the bound open state decides it."});
+        if (!errors.empty()) return field ? L::rejected(std::move(errors), props.node) : L::rejected({}, props.panel);
+        auto p = props;
+        p.open = *shown;
+        const auto& set = L::action(value);
+        auto parts = ColorPicker(label, *color, {.toggle = L::action(open), .area = set, .hue = set}, std::move(p));
+        if (field) return L::bound_to(parts.field, {{L::action(open), BoundCommand{.state = L::state(open)}}});
+        return L::bound_to(parts.panel, {{set, BoundCommand{.state = L::state(value)}}});
+    };
+    return {
+        L::deferred_part(props.node, [compose](const ReactiveRuntime& runtime) { return compose(runtime, true); }),
+        L::deferred_part(props.panel, [compose](const ReactiveRuntime& runtime) { return compose(runtime, false); })};
+}
+
 SearchableComboBoxParts SearchableComboBox(std::string label, Value<TextEditState> query,
                                            std::optional<std::string> chosen, std::vector<ComboBoxOption> options,
                                            SearchableComboBoxActions actions, SearchableComboBoxProps props) {

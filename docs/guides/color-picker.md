@@ -33,6 +33,38 @@ Overlays and thumbs have `pointer_events: false`, so presses reach the area and 
 
 The swatch, hex value and thumbs are exact. Gradients interpolate in linear light, so the panel's fills approximate the sRGB model: the hue strip interpolates between 49 exact sRGB samples, and the area's overlay alpha follows the decoded sRGB ramps at 17 stops. On the CPU reference the [owner fixture](../../tests/input/color_picker_tests.cpp) measures at most 24/255 channel deviation inside the area, at most 8/255 for each color's largest and smallest components and at most 5/255 on the strip; the middle component of intermediate hues, such as orange, deviates most.
 
+## Bind the color
+
+Give the color and the open flag as [bindings](../architecture/ui-model.md#implemented-c-form-authoring) in place of the value, the actions and `open`:
+
+```cpp
+auto background = runtime.state("background", kumihimo::HsvColor{210, 0.4, 0.6});
+auto background_open = runtime.state("background_open", false);
+auto picker = ui::ColorPicker("Background", ui::bind(background), ui::bind(background_open),
+                              {.node = {.id = "background"}});
+```
+
+The trigger requests the open state's generated command, which toggles it, and the area and hue strip request the color's `state.background`, which sets the color they request. The [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade) routes the panel through the same commands. Leave `ColorPickerProps::open` unset (`binding_expanded`). Both parts are composed from the two states, so neither takes a modifier: pass node and panel props here.
+
+### Write it in a view
+
+A `.kumihimo` view writes the same bound ColorPicker. It composes the trigger in place and the panel last under the view's root, which must be a Column, Row or ScrollView, so a trigger in a scrolling inspector row opens its panel past the scroll view's edge:
+
+```text
+view Inspector {
+    binding background: color
+    binding background_open: bool
+    Column {
+        id: root
+        ScrollView {
+            ColorPicker { id: background label: "Background" value: bind(background) open: bind(background_open) }
+        }
+    }
+}
+```
+
+`value` binds an `HsvColor` state, which the interface declares as `color`; a view cannot read it as text. The [view test](../../tests/ui/view_source_tests.cpp) compares it with the same bound C++ ColorPicker after a key, a hue press and Escape.
+
 ## Semantics and document vocabulary
 
 The trigger projects the additive `color_picker` role, named by its title, with `value` set to the hex text, `expanded` set to the open flag and, while enabled, one ordinary `activate` action that requests the toggle. Its swatch and Text are presentational. An open panel projects a `group` named by its title, without an action. The area and strip are buttons named by their labels with their own activate actions; they carry no numeric range or value semantics, like [Slider](settings-starter.md). A closed panel is display-none and has no entries.

@@ -61,11 +61,11 @@ private:
 };
 
 // The states a control can be bound to: a Checkbox's or Switch's checked value or a Dropdown's open state, a text
-// field's editing state, an integer or decimal Slider's value, a SplitPane's first-pane size and a Dropdown's or
-// Tabs' selected key.
+// field's editing state, an integer or decimal Slider's value, a SplitPane's first-pane size, a Dropdown's or
+// Tabs' selected key and a ColorPicker's color.
 template<class T>
 concept BindableState = std::is_same_v<T, bool> || std::is_same_v<T, TextEditState> || std::is_same_v<T, int> ||
-                        std::is_same_v<T, float> || std::is_same_v<T, std::string>;
+                        std::is_same_v<T, float> || std::is_same_v<T, std::string> || std::is_same_v<T, HsvColor>;
 namespace detail {
 // The generated action of the state at this reactive path, or the diagnostic that rejects binding it.
 Result<std::string> state_action(const std::string& path);
@@ -1324,6 +1324,11 @@ struct ColorPickerParts {
     Element panel;
 };
 ColorPickerParts ColorPicker(std::string label, HsvColor value, ColorPickerActions actions, ColorPickerProps = {});
+// Bound to the color and the open state; both parts are composed from them as lowering reads them. The trigger
+// requests the open state's generated command, which toggles it, and the area and hue strip request the color's
+// state.<name>, which sets the color a press or drag requested. The runtime facade routes the panel through the same
+// commands. Leave props.open unset. Neither part can be composed again: pass node and panel props here.
+ColorPickerParts ColorPicker(std::string label, Binding<HsvColor> value, Binding<bool> open, ColorPickerProps = {});
 // Controlled button semantics with a value caption and a 200-unit track.
 // Generated IDs: <id>-track, <id>-fill, <id>-thumb. The host owns input,
 // commands and values; map thumb centers over track width minus 8 units.
@@ -1436,7 +1441,8 @@ struct DockControl {
 
 // The command a bound control requests, as lowering presented it: the state it writes and what it writes there.
 struct BoundCommand {
-    std::variant<Signal<bool>, Signal<TextEditState>, Signal<int>, Signal<float>, Signal<std::string>> state;
+    std::variant<Signal<bool>, Signal<TextEditState>, Signal<int>, Signal<float>, Signal<std::string>, Signal<HsvColor>>
+        state;
     std::optional<SliderRange> range; // A Slider's stops, for the step a request without a value takes.
     // A decimal Slider's range. Its presented stops, `range`, are the indices 0..n of minimum + index * step.
     std::optional<NumberRange> decimal;

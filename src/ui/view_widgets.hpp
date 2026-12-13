@@ -133,6 +133,11 @@ inline constexpr P choice_properties[] = {
     {.name = "selected", .type = state, .required = true, .accepts = "a string state", .states = S::string},
     {.name = "open", .type = state, .required = true, .accepts = "a bool state", .states = S::boolean},
 };
+inline constexpr P color_picker_properties[] = {
+    {.name = "label", .type = string, .required = true, .accepts = "a string"},
+    {.name = "value", .type = state, .required = true, .accepts = "a color state", .states = S::color},
+    {.name = "open", .type = state, .required = true, .accepts = "a bool state", .states = S::boolean},
+};
 inline constexpr P radio_group_properties[] = {
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
     {.name = "selected", .type = state, .required = true, .accepts = "a string state", .states = S::string},
@@ -205,6 +210,7 @@ inline constexpr W widgets[] = {
     {"Dropdown", choice_properties, options},
     {"ComboBox", choice_properties, options},
     {"RadioGroup", radio_group_properties, options},
+    {"ColorPicker", color_picker_properties, none},
     {"HorizontalSplitPane", split_pane_properties, two_panes},
     {"VerticalSplitPane", split_pane_properties, two_panes},
     {"VerticalScrollbar", scrollbar_properties, none},

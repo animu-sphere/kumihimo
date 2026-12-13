@@ -2787,6 +2787,13 @@ void color_picker_routing() {
     const auto outside = press({3}, center(app, "other"));
     check(outside.consumed && !open.read() && !app.pressed({3}), "A press outside must close the panel");
     (void)send(PointerUp{{3}, center(app, "other")}, CommandSource::pointer);
+
+    // A bound ColorPicker leaves the open state to its binding.
+    Runtime other({.viewport = {320, 320}, .text = &text});
+    auto bound = ColorPicker("Tint", bind(other.state("tint", HsvColor{})), bind(other.state("tint_open", false)),
+                             {.node = {.id = "tint"}, .open = true});
+    check(has(other.mount(Column({bound.field, bound.panel})).diagnostics, "binding_expanded", "/root/children/0"),
+          "A bound ColorPicker that also sets open must be rejected");
 }
 
 // A SearchableComboBox's list opens and closes through its field's toggle command, keeps focus in the field, moves its

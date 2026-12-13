@@ -95,11 +95,9 @@ int schema() {
     const char* const children[] = {"none", "elements",   "two_panes", "options",
                                     "tabs", "components", "sections",  "columns"};
     const std::pair<authoring::ViewStateTypes, const char*> states[] = {
-        {authoring::ViewStateTypes::boolean, "bool"},
-        {authoring::ViewStateTypes::text_edit, "text_edit"},
-        {authoring::ViewStateTypes::integer, "int"},
-        {authoring::ViewStateTypes::decimal, "float"},
-        {authoring::ViewStateTypes::string, "string"}};
+        {authoring::ViewStateTypes::boolean, "bool"},  {authoring::ViewStateTypes::text_edit, "text_edit"},
+        {authoring::ViewStateTypes::integer, "int"},   {authoring::ViewStateTypes::decimal, "float"},
+        {authoring::ViewStateTypes::string, "string"}, {authoring::ViewStateTypes::color, "color"}};
     const auto properties = [&](std::span<const authoring::ViewPropertyDescriptor> list, const char* indent) {
         std::string out = "[";
         for (std::size_t i = 0; i < list.size(); ++i) {
