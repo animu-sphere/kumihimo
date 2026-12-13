@@ -98,6 +98,7 @@ struct Written {
     // `token` is `token(<name>)`, a theme token a style reads, whose name is `text`.
     // `animation` is `animate <parameter> { <time>: <value> ... }` in a shader instance, whose parameter is `text` and
     // whose members are its keyframes and settings in source order.
+    // `gradient` is `linear(...)`, `radial(...)` or `conic(...)`, held in `gradient`.
     enum class Form {
         string,
         numbers,
@@ -108,7 +109,8 @@ struct Written {
         tracks,
         shader,
         token,
-        animation
+        animation,
+        gradient
     } form = Form::string;
     std::vector<WrittenTrack> tracks;
     std::string text;                 // The first string, the name or the bound state's name.
@@ -117,6 +119,7 @@ struct Written {
     bool percent = false; // One number written with `%`, such as `width: 50%`.
     Color color;
     std::shared_ptr<const Expr> expression;
+    std::shared_ptr<const Gradient> gradient;
     std::shared_ptr<const std::vector<Property>> members; // A shader instance's or an animation's members.
     std::size_t open = 0;                                 // A shader instance's or an animation's `{`.
     SourceSpan span;
@@ -758,22 +761,119 @@ private:
             written.text = take(Token::name, "Name the theme token: `token(<name>)`.").text;
         } else if (name.text == "rgb" || name.text == "rgba") {
             written.form = Written::Form::color;
-            const std::size_t count = name.text == "rgb" ? 3 : 4;
-            float channels[4] = {0, 0, 0, 1};
-            for (std::size_t i = 0; i < count; ++i) {
-                if (i) take(Token::comma, "Separate color channels with `,`.");
-                const auto channel = take(Token::number, "Write each color channel as a number from 0 to 1.");
-                if (channel.number < 0 || channel.number > 1)
-                    fail(channel.span, "Write each color channel as a number from 0 to 1.", "view_value");
-                channels[i] = channel.number;
-            }
-            written.color = {channels[0], channels[1], channels[2], channels[3]};
+            written.color = channels(name.text == "rgb" ? 3 : 4);
+        } else if (name.text == "linear" || name.text == "radial" || name.text == "conic") {
+            written.form = Written::Form::gradient;
+            written.gradient = std::make_shared<const Gradient>(gradient(name.text));
         } else {
-            fail(name.span, "Use bind(<state>), token(<name>), rgb(r, g, b) or rgba(r, g, b, a).");
+            fail(name.span, "Use bind(<state>), token(<name>), rgb(r, g, b), rgba(r, g, b, a), or a gradient: "
+                            "linear(...), radial(...) or conic(...).");
         }
         written.span.end = current_.span.end;
         take(Token::right, "Close the call with `)`.");
         return written;
+    }
+
+    // The channels of `rgb(` or `rgba(`, whose `(` has been read: numbers from 0 to 1, up to the `)`.
+    Color channels(std::size_t count) {
+        float made[4] = {0, 0, 0, 1};
+        for (std::size_t i = 0; i < count; ++i) {
+            if (i) take(Token::comma, "Separate color channels with `,`.");
+            const auto channel = take(Token::number, "Write each color channel as a number from 0 to 1.");
+            if (channel.number < 0 || channel.number > 1)
+                fail(channel.span, "Write each color channel as a number from 0 to 1.", "view_value");
+            made[i] = channel.number;
+        }
+        return {made[0], made[1], made[2], made[3]};
+    }
+    // A plain number in a gradient: not a percentage, a Grid share or a time.
+    Lexeme plain(const char* message) {
+        auto made = take(Token::number, message);
+        if (made.percent || made.fraction || made.seconds) fail(made.span, message);
+        return made;
+    }
+    // Two numbers, x and y, as fractions of the border box; `unit` keeps each within 0 to 1.
+    std::pair<Point, SourceSpan> pair(const char* message, bool unit) {
+        const auto x = plain(message);
+        const auto y = plain(message);
+        const SourceSpan span{x.span.begin, y.span.end};
+        if (unit && !(x.number >= 0 && x.number <= 1 && y.number >= 0 && y.number <= 1))
+            fail(span, "Keep a gradient's point within the box: x and y from 0 to 1.", "view_value");
+        return {Point{x.number, y.number}, span};
+    }
+    // A gradient whose name and `(` have been read, up to the `)`: its geometry, then two or more color stops, each
+    // `<color>` or `<color> <offset>`.
+    //   linear(<start x> <start y>, <end x> <end y>, <stops>)  endpoints as fractions of the border box
+    //   radial(<center x> <center y>, <radius x> <radius y>, <stops>)
+    //   conic(<center x> <center y>, <start angle>, <stops>)   degrees clockwise from up
+    // Stops without offsets are spread evenly; given offsets, every stop has one, from 0 to 1 and nondecreasing.
+    Gradient gradient(std::string_view kind) {
+        const char* const point = "Write a gradient's point as two numbers, x and y.";
+        const auto [first, first_span] = pair(point, true);
+        take(Token::comma, "Separate a gradient's arguments with `,`.");
+        Gradient made;
+        if (kind == "linear") {
+            const auto [end, end_span] = pair(point, true);
+            if (end == first) fail(end_span, "Give a linear gradient two distinct points.", "view_value");
+            made = LinearGradient{first, end, {}, {}, {}};
+        } else if (kind == "radial") {
+            const auto [radius, span] = pair("Write a radial gradient's radii as two numbers, x and y.", false);
+            if (!(radius.x > 0 && radius.y > 0))
+                fail(span, "Give a radial gradient radii greater than 0.", "view_value");
+            made = RadialGradient{first, Size{radius.x, radius.y}, {}, {}, {}};
+        } else {
+            made = ConicGradient{first, plain("Write a conic gradient's start angle in degrees.").number, {}, {}, {}};
+        }
+        std::vector<GradientStop> stops;
+        std::size_t offsets = 0;
+        SourceSpan span = current_.span;
+        while (current_.token == Token::comma) {
+            advance();
+            GradientStop stop;
+            const auto begin = current_.span.begin;
+            std::size_t end = current_.span.end;
+            if (current_.token == Token::color) {
+                stop.color = current_.color;
+                advance();
+            } else if (current_.token == Token::name && (current_.text == "rgb" || current_.text == "rgba")) {
+                const std::size_t count = current_.text == "rgb" ? 3 : 4;
+                advance();
+                take(Token::left, "Open the color with `(`.");
+                stop.color = channels(count);
+                end = take(Token::right, "Close the call with `)`.").span.end;
+            } else {
+                fail(current_.span, "Write a gradient stop as a color, such as `#203040`, and an optional offset.");
+            }
+            if (current_.token == Token::number) {
+                const auto offset = plain("Write a stop's offset as a number from 0 to 1.");
+                if (!(offset.number >= 0 && offset.number <= 1))
+                    fail(offset.span, "Write a stop's offset as a number from 0 to 1.", "view_value");
+                if (offsets && offset.number < stops.back().offset)
+                    fail(offset.span, "Give each stop an offset no lower than the one before.", "view_value");
+                stop.offset = offset.number;
+                end = offset.span.end;
+                ++offsets;
+            }
+            span = {begin, end};
+            stops.push_back(stop);
+            if (offsets && offsets != stops.size()) fail(span, "Give every stop an offset, or none.", "view_value");
+        }
+        if (stops.size() < 2) fail(span, "Give a gradient at least two color stops.", "view_value");
+        if (!offsets)
+            for (std::size_t i = 0; i < stops.size(); ++i)
+                stops[i].offset = static_cast<float>(i) / static_cast<float>(stops.size() - 1);
+        std::visit(
+            [&](auto& gradient) {
+                // Two stops at the ends are the two-color shorthand.
+                if (stops.size() == 2 && stops[0].offset == 0 && stops[1].offset == 1) {
+                    gradient.start_color = stops[0].color;
+                    gradient.end_color = stops[1].color;
+                } else {
+                    gradient.stops = std::move(stops);
+                }
+            },
+            made);
+        return made;
     }
 
     // An instance of an imported shader whose alias has been read: `{`, a value for each named parameter, `}`.

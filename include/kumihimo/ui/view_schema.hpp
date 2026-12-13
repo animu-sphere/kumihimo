@@ -25,7 +25,7 @@ enum class ViewValueType {
     tracks,  // Grid tracks: `auto` (content-sized), points or `<n>fr` (a share of the free space), such as `auto 1fr`.
     track,   // One Grid track, as `tracks` writes each.
     records, // A list of records the view names, such as an `input <name>: list<record>`.
-    fill,    // A color, or an imported shader's procedural fill: `<Alias> { <parameter>: <value> ... }`.
+    fill,    // A color, a gradient, or an imported shader's procedural fill: `<Alias> { <parameter>: <value> ... }`.
     shape,   // An imported shape shader's custom shape: `<Alias> { <parameter>: <value> ... }`.
 };
 

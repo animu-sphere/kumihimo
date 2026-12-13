@@ -1379,12 +1379,14 @@ void styles() {
         {StyleSelector::of_class("Primary", {.focus = true}), {.background = blue}, {}},
     };
     // The same host rules followed by what the view's style declares.
+    // A view's background color declares the whole fill, as the C++ fill modifier does.
     auto rules = host_rules;
-    rules.push_back({StyleSelector::of_class("Primary"),
-                     {.padding = Edges{8, 16, 8, 16}, .background = primary, .text = {.font = FontId{4}}},
-                     {}});
-    rules.push_back({StyleSelector::of_class("Primary", {.hover = true}), {.background = lighter}, {}});
-    rules.push_back({StyleSelector::of_class("Primary", {.active = true}), {.background = darker}, {}});
+    auto base = Solid(primary).declarations();
+    base.padding = Edges{8, 16, 8, 16};
+    base.text.font = FontId{4};
+    rules.push_back({StyleSelector::of_class("Primary"), base, {}});
+    rules.push_back({StyleSelector::of_class("Primary", {.hover = true}), Solid(lighter).declarations(), {}});
+    rules.push_back({StyleSelector::of_class("Primary", {.active = true}), Solid(darker).declarations(), {}});
     const StyleSheet host{host_rules}, combined{rules};
     Runtime cpp({.viewport = {320, 120}, .text = &text, .sheet = &combined}),
         view({.viewport = {320, 120}, .text = &text, .sheet = &host});
@@ -2059,6 +2061,97 @@ view V { Column { id: root  Column { id: card  width: 40  height: 40  style: Glo
                   "A check must warn of a fill that paints nothing where no backend draws its shader");
         }
     }
+}
+
+// Gradients written in a view paint what the same C++ fills paint, as a background and as a shader fill's
+// fallback, and a state that gives a color hides a base rule's gradient, as the C++ fill modifier declares it.
+void gradients() {
+    PlaceholderTextShaper text;
+    const auto hex = [](unsigned rgb) {
+        return Color{((rgb >> 16) & 0xff) / 255.0f, ((rgb >> 8) & 0xff) / 255.0f, (rgb & 0xff) / 255.0f, 1};
+    };
+    const ShaderParameters aurora{ShaderProfile::fill_v1, {{"intensity", ProceduralValueKind::number}}};
+    const ViewShaders shaders = [&](std::string_view file) -> std::optional<ViewShader> {
+        if (file == "shaders/aurora.slang") return ViewShader{"test.aurora", aurora};
+        return std::nullopt;
+    };
+    const std::string source = R"view(import shader "shaders/aurora.slang" as Aurora
+
+view Panels {
+    Column {
+        id: root
+        Column { id: linear  height: 20  background: linear(0 0, 0 1, #203040, #000000) }
+        Column { id: radial  height: 20  background: radial(0.5 0.5, 0.5 0.25, #FF0000 0, #00FF00 0.25, #0000FF 1) }
+        Column { id: conic  height: 20  background: conic(0.5 0.5, 90, #FF0000, rgb(0, 1, 0), #0000FF) }
+        Column {
+            id: shaded
+            height: 20
+            background: Aurora { intensity: 1  fallback: linear(0 0, 1 1, #203040, #405060) }
+        }
+    }
+}
+)view";
+    Runtime cpp({.viewport = {160, 120}, .text = &text}), view({.viewport = {160, 120}, .text = &text});
+    const auto r = hex(0xff0000), g = hex(0x00ff00), b = hex(0x0000ff);
+    take(cpp.mount(
+        Column({Column({}).id("linear").height(20.f).fill(LinearGradient{{0, 0}, {0, 1}, hex(0x203040), hex(0), {}}),
+                Column({}).id("radial").height(20.f).fill(
+                    RadialGradient{{.5f, .5f}, {.5f, .25f}, {}, {}, {{0, r}, {.25f, g}, {1, b}}}),
+                Column({}).id("conic").height(20.f).fill(
+                    ConicGradient{{.5f, .5f}, 90, {}, {}, {{0, r}, {.5f, g}, {1, b}}}),
+                Column({}).id("shaded").height(20.f).fill(
+                    Shader("test.aurora")
+                        .param("intensity", 1.f)
+                        .fallback(LinearGradient{{0, 0}, {1, 1}, hex(0x203040), hex(0x405060), {}}))})
+            .id("root")));
+    view.view_shaders(shaders);
+    take(view.mount(take(Runtime::load_view(source, "panels.kumihimo"))));
+    same(cpp, view, "A view's gradients must paint what the same C++ fills paint");
+
+    // A hover block's color hides the base rule's gradient.
+    {
+        const std::string styled = R"view(style Panel {
+    background: linear(0 0, 0 1, #203040, #000000)
+    hover { background: #FF0000 }
+}
+view V { Column { id: root  Column { id: panel  width: 40  height: 40  style: Panel } } }
+)view";
+        Runtime app({.viewport = {160, 80}, .text = &text});
+        take(app.mount(take(Runtime::load_view(styled, "test.kumihimo"))));
+        const auto panel = [&] {
+            const auto& inspection = app.inspection();
+            return inspection.elements[take(resolve_target(inspection, AuthorIdTarget{"panel"})).index].style;
+        };
+        check(panel().background_gradient.has_value(), "A style's gradient must paint its background");
+        (void)take(app.dispatch({std::chrono::microseconds(1), PointerMove{{1}, {20, 20}}}, CommandSource::pointer));
+        check(!panel().background_gradient && panel().background == r,
+              "A state's color must hide the base rule's gradient");
+    }
+
+    const auto expect = [&](std::string_view fill, std::string_view code, std::string_view covered,
+                            const char* message) {
+        const auto text = "view V { Column { background: " + std::string(fill) + " } }";
+        check(reports(load(text), code, text, covered), message);
+    };
+    expect("linear(0 0, 2 1, #000000, #FFFFFF)", "view_value", "2 1", "A gradient's point must be within the box");
+    expect("linear(0 0, 0 0, #000000, #FFFFFF)", "view_value", "0 0", "A linear gradient's points must differ");
+    expect("radial(0.5 0.5, 0 1, #000000, #FFFFFF)", "view_value", "0 1", "A radial gradient's radii must be positive");
+    expect("linear(0 0, 0 1, #000000)", "view_value", "#000000", "A gradient must have two stops");
+    expect("linear(0 0, 0 1, #000000 0, #FFFFFF)", "view_value", "#FFFFFF", "Every stop must have an offset, or none");
+    expect("linear(0 0, 0 1, #000000 0.5, #FFFFFF 0.25)", "view_value", "0.25", "Offsets must not decrease");
+    expect("linear(0 0, 0 1, #000000 0, #FFFFFF 2)", "view_value", "2", "An offset must be from 0 to 1");
+    expect("linear(0 0 0 1, #000000, #FFFFFF)", "view_syntax", "0", "A gradient's arguments must be separated");
+    expect("linear(0 0, 0 1, red, #FFFFFF)", "view_syntax", "red", "A stop must be a color");
+    expect("linear(0 0, 0 1, #000000, #FFFFFF 50%)", "view_syntax", "50%", "An offset must be a plain number");
+    {
+        const std::string text = "view V { Column { color: linear(0 0, 0 1, #000000, #FFFFFF) } }";
+        check(reports(load(text), "view_value", text, "linear(0 0, 0 1, #000000, #FFFFFF)"),
+              "A text color must not take a gradient");
+    }
+    check(take(format_view("view V { Column { background: linear( 0 0 ,0 1,#203040 0 , rgb(0,0,0) 1 ) } }",
+                           "a.kumihimo")) ==
+              "view V {\n    Column { background: linear(0 0, 0 1, #203040 0, rgb(0, 0, 0) 1) }\n}\n",
+          "format_view must write a gradient as one call");
 }
 
 // A texture parameter written in a view names an image the file imports, which the host resolves to the handle
@@ -3947,6 +4040,7 @@ int main() {
         combobox_parts();
         shaders();
         shader_shapes();
+        gradients();
         shader_textures();
         shader_animation();
         theme_tokens();
