@@ -7,6 +7,7 @@
 #include <iterator>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 #ifdef KUMIHIMO_HAS_FONTS_BUILTIN
 #include <kumihimo/fonts_builtin/builtin_font_shaper.hpp>
@@ -117,6 +118,24 @@ void builtin_display() {
     style.font = FontId{static_cast<std::uint32_t>(DefaultFont::inter_semibold)};
     const auto semibold = shaper.measure("Settings", style);
     check(regular && semibold && semibold.value->size.width > regular.value->size.width, "Weights are not distinct");
+
+    // The records' declared weights form a family an alias selects from by TextStyle::weight.
+    std::vector<FontFamilyFace> inter;
+    for (const auto& record : fonts::fonts())
+        if (record.family == "Inter") inter.push_back({FontId{static_cast<std::uint32_t>(record.font)}, record.weight});
+    constexpr FontId ui{10};
+    check(shaper.set_family("Inter", inter).empty() && shaper.set_alias(ui, "font.ui", {"Inter"}).empty(),
+          "Inter family or alias rejected");
+    style.font = ui;
+    for (const auto& [weight, face] :
+         {std::pair{400, DefaultFont::inter_regular}, std::pair{500, DefaultFont::inter_regular},
+          std::pair{501, DefaultFont::inter_semibold}, std::pair{900, DefaultFont::inter_semibold}}) {
+        style.weight = static_cast<std::uint16_t>(weight);
+        const auto run = shaper.shape("Settings", style);
+        check(run && run.value->font == ui &&
+                  run.value->glyphs.front().font == FontId{static_cast<std::uint32_t>(face)},
+              "Alias selected another Inter weight for " + std::to_string(weight));
+    }
 }
 #endif
 

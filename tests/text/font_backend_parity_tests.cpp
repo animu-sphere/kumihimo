@@ -149,6 +149,47 @@ void default_font_parity() {
               name + " contextual difference changed");
         rasters(advanced, builtin, style, "Kumihimo AVATAR gjq 16.67 ms");
     }
+
+    // One alias registration selects the same faces on both backends: the nearest declared
+    // weight, the Japanese family for clusters the first cannot map, .notdef of the last face.
+    using kumihimo::default_fonts::DefaultFont;
+    const FontId regular{static_cast<std::uint32_t>(DefaultFont::jetbrains_mono_regular)},
+        bold{static_cast<std::uint32_t>(DefaultFont::jetbrains_mono_bold)}, japanese{10}, mono{20};
+    const auto jp = font_bytes("NotoSansJP-Regular.otf");
+    const auto register_alias = [&](auto& shaper) {
+        check(shaper.set_face(japanese, jp).empty() &&
+                  shaper.set_family("JetBrains Mono", {{regular, 400}, {bold, 700}}).empty() &&
+                  shaper.set_family("Japanese", {{japanese, 400}}).empty() &&
+                  shaper.set_alias(mono, "font.mono", {"JetBrains Mono", "Japanese"}).empty() &&
+                  shaper.find_alias("font.mono") == mono,
+              "Alias registration rejected");
+    };
+    register_alias(advanced);
+    register_alias(builtin);
+    for (const int weight : {100, 400, 550, 551, 700, 900}) {
+        TextStyle style;
+        style.font = mono;
+        style.size = 13;
+        style.weight = static_cast<std::uint16_t>(weight);
+        const auto a = advanced.shape("GPU 16.67 ms \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e \xf4\x8f\xbf\xbf", style),
+                   b = builtin.shape("GPU 16.67 ms \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e \xf4\x8f\xbf\xbf", style);
+        const auto name = "weight " + std::to_string(weight);
+        check(a && b && a.diagnostics.size() == 1 && b.diagnostics.size() == 1 &&
+                  a.diagnostics[0].code == "missing_glyph" && b.diagnostics[0].code == "missing_glyph",
+              name + ": alias shaping or its missing-glyph warning differs");
+        check(a.value->font == mono && b.value->font == mono && same_metrics(a.value->metrics, b.value->metrics),
+              name + ": alias metrics differ");
+        check(a.value->glyphs.size() == b.value->glyphs.size(), name + ": alias glyph counts differ");
+        const auto primary = weight <= 550 ? regular : bold;
+        for (std::size_t i = 0; i < a.value->glyphs.size(); ++i) {
+            const auto &x = a.value->glyphs[i], &y = b.value->glyphs[i];
+            check(x.id == y.id && x.cluster == y.cluster && x.font == y.font && near(x.position.x, y.position.x),
+                  name + ": alias glyph " + std::to_string(i) + " differs");
+        }
+        check(a.value->glyphs.front().font == primary && a.value->glyphs[13].font == japanese &&
+                  a.value->glyphs.back().font == japanese && a.value->glyphs.back().id == 0,
+              name + ": alias selected other faces");
+    }
 }
 #endif
 } // namespace

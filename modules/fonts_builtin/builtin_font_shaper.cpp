@@ -1,4 +1,5 @@
 #include <kumihimo/fonts_builtin/builtin_font_shaper.hpp>
+#include "../../src/detail/font_registry.hpp"
 #include "../../src/detail/menu_line_break.hpp"
 #include <algorithm>
 #include <cmath>
@@ -147,7 +148,7 @@ double line_width(const std::vector<Shaped>& glyphs, std::size_t begin, std::siz
 
 struct BuiltinFontShaper::Impl {
     std::unordered_map<std::uint32_t, Face> faces;
-    std::unordered_map<std::uint32_t, std::vector<FontId>> fallbacks;
+    detail::FontRegistry registry;
     std::uint64_t next_revision = 1;
 
     // Glyphs of one LF-free line, in logical order, with clusters relative to the line.
@@ -176,7 +177,9 @@ struct BuiltinFontShaper::Impl {
             if (!glyph) glyph = lookup(primary, font.value, c);
             for (std::size_t i = 0; !glyph && i < stack.size(); ++i)
                 glyph = lookup(faces.at(stack[i].value), stack[i].value, c);
-            if (!glyph) glyph = Shaped{&primary, font.value, 0, 0, 0, 0};
+            // As in the font shaper, a scalar no face maps is .notdef of the last face tried.
+            if (!glyph && stack.empty()) glyph = Shaped{&primary, font.value, 0, 0, 0, 0};
+            if (!glyph) glyph = Shaped{&faces.at(stack.back().value), stack.back().value, 0, 0, 0, 0};
             glyph->cluster = cluster;
             int advance = 0, bearing = 0;
             stbtt_GetGlyphHMetrics(&glyph->face->info, static_cast<int>(glyph->id), &advance, &bearing);
@@ -197,6 +200,7 @@ BuiltinFontShaper::BuiltinFontShaper(BuiltinFontShaper&&) noexcept = default;
 BuiltinFontShaper& BuiltinFontShaper::operator=(BuiltinFontShaper&&) noexcept = default;
 
 std::vector<Diagnostic> BuiltinFontShaper::set_face(FontId id, std::vector<std::byte> data, std::uint32_t face_index) {
+    if (impl_->registry.is_alias(id)) return {detail::FontRegistry::alias_conflict()};
     if (data.empty()) return invalid_font("Font data is empty.");
     if (data.size() >= max_font_bytes) return invalid_font("Font data must be smaller than 1 GiB.");
     if (data.size() < 12) return invalid_font("Data is not a TTF, OTF, or TTC font.");
@@ -296,49 +300,37 @@ Result<GlyphBitmap> BuiltinFontShaper::rasterize(const GlyphRasterRequest& reque
 }
 
 std::vector<Diagnostic> BuiltinFontShaper::set_fallback(FontId font, std::vector<FontId> fallbacks) {
-    const auto unknown = [](FontId id, std::string path) {
-        return Diagnostic{"unknown_font",
-                          Severity::error,
-                          std::move(path),
-                          "No face is registered for FontId " + std::to_string(id.value) + "; call set_face first.",
-                          {}};
-    };
-    std::vector<Diagnostic> errors;
-    if (!has_face(font)) errors.push_back(unknown(font, "/font"));
-    for (std::size_t i = 0; i < fallbacks.size(); ++i) {
-        auto path = "/fallback/" + std::to_string(i);
-        const auto earlier = fallbacks.begin() + static_cast<std::ptrdiff_t>(i);
-        if (fallbacks[i] == font || std::find(fallbacks.begin(), earlier, fallbacks[i]) != earlier)
-            errors.push_back({"duplicate_font",
-                              Severity::error,
-                              std::move(path),
-                              "FontId " + std::to_string(fallbacks[i].value) + " already appears in this stack.",
-                              {}});
-        else if (!has_face(fallbacks[i]))
-            errors.push_back(unknown(fallbacks[i], std::move(path)));
-    }
-    if (!errors.empty()) return errors;
-    if (fallbacks.empty())
-        impl_->fallbacks.erase(font.value);
-    else
-        impl_->fallbacks.insert_or_assign(font.value, std::move(fallbacks));
-    return {};
+    return impl_->registry.set_fallback(font, std::move(fallbacks), [this](FontId id) { return has_face(id); });
+}
+
+std::vector<Diagnostic> BuiltinFontShaper::set_family(std::string name, std::vector<FontFamilyFace> faces) {
+    return impl_->registry.set_family(std::move(name), std::move(faces), [this](FontId id) { return has_face(id); });
+}
+
+std::vector<Diagnostic> BuiltinFontShaper::set_alias(FontId font, std::string name, std::vector<std::string> families) {
+    return impl_->registry.set_alias(font, std::move(name), std::move(families), has_face(font));
+}
+
+std::optional<FontId> BuiltinFontShaper::find_alias(std::string_view name) const {
+    return impl_->registry.find_alias(name);
 }
 
 Result<GlyphRun> BuiltinFontShaper::shape(std::string_view utf8, const TextStyle& style,
                                           const TextConstraints& constraints) {
     auto errors = validate_text_input(utf8, style, constraints);
-    const auto found = impl_->faces.find(style.font.value);
+    // An alias selects its faces by weight; every glyph records the concrete face that supplied it.
+    const auto selection = impl_->registry.select(style);
+    const FontId primary = selection.primary;
+    const auto& fallbacks = selection.fallbacks;
+    const auto found = impl_->faces.find(primary.value);
     if (found == impl_->faces.end())
         errors.push_back({"unknown_font",
                           Severity::error,
                           "/style/font",
-                          "No face is registered for FontId " + std::to_string(style.font.value) + "; call set_face.",
+                          "No face or alias is registered for FontId " + std::to_string(style.font.value) +
+                              "; call set_face or set_alias.",
                           {}});
     if (!errors.empty()) return {std::nullopt, std::move(errors)};
-    static const std::vector<FontId> no_fallbacks;
-    const auto stack = impl_->fallbacks.find(style.font.value);
-    const auto& fallbacks = stack == impl_->fallbacks.end() ? no_fallbacks : stack->second;
 
     // The primary face alone sets line metrics, so they do not depend on which faces a line uses.
     const Face& face = found->second;
@@ -361,7 +353,7 @@ Result<GlyphRun> BuiltinFontShaper::shape(std::string_view utf8, const TextStyle
     for (std::size_t start = 0;;) {
         const auto end = utf8.find('\n', start);
         const auto text = utf8.substr(start, (end == std::string_view::npos ? utf8.size() : end) - start);
-        const auto glyphs = impl_->shape_line(face, style.font, fallbacks, text);
+        const auto glyphs = impl_->shape_line(face, primary, fallbacks, text);
         const auto length = static_cast<std::uint32_t>(text.size());
         std::uint32_t consumed = 0;
         std::size_t first = 0;

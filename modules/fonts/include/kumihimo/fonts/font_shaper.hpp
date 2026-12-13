@@ -9,13 +9,6 @@
 
 namespace kumihimo {
 
-// Host-declared weight of a registered face; no metadata inference or synthetic weight.
-struct FontFamilyFace {
-    FontId font;
-    std::uint16_t weight = 400;
-    bool operator==(const FontFamilyFace&) const = default;
-};
-
 // Real-font shaping and grayscale rasterization over shared host-supplied font bytes.
 // Font library types stay inside this optional module; the host owns font discovery and
 // asset loading. Single-threaded, non-reentrant; mutate fonts only at update points.

@@ -25,8 +25,8 @@ Most of the stack this direction describes already exists. Each slice reuses it 
 | Shaper interface | [`TextShaper`](../architecture/text.md#implemented-boundary) in core | — |
 | Headless shaping | [`PlaceholderTextShaper`](../architecture/text.md#implemented-boundary), no font data | A real-font headless profile is the [font profile](../architecture/text.md#implemented-in-process-font-profile) |
 | Advanced shaping and rasterization | [`FontShaper`](../architecture/text.md#implemented-font-shaper): HarfBuzz 10.2.0 and FreeType 2.13.3 together in optional `kumihimo::fonts` | Complex-script fixtures and distribution |
-| Basic shaping and rasterization without external libraries | [`BuiltinFontShaper`](../architecture/text.md#implemented-builtin-font-shaper) in `kumihimo::fonts_builtin`, over vendored stb_truetype | Families and aliases, through the shared registry |
-| Registry and resolver | Faces, fallback stacks, [families and logical aliases](../architecture/text.md#implemented-family-and-logical-alias-selection) inside `FontShaper`; sealed [profiles](../architecture/text.md#implemented-in-process-font-profile) | A registry shared by every backend, and [font roles](#font-roles-and-themes) that carry a size |
+| Basic shaping and rasterization without external libraries | [`BuiltinFontShaper`](../architecture/text.md#implemented-builtin-font-shaper) in `kumihimo::fonts_builtin`, over vendored stb_truetype, with the same families and aliases | — |
+| Registry and resolver | Faces, fallback stacks, [families and logical aliases](../architecture/text.md#implemented-family-and-logical-alias-selection) in one registry both shapers share; sealed [profiles](../architecture/text.md#implemented-in-process-font-profile) | [Font roles](#font-roles-and-themes) that carry a size |
 | Glyph cache | [`GlyphCache`](../architecture/text.md#implemented-grayscale-raster-and-cache-contract) in core | Variation, hinting and render-mode keys when those policies become configurable |
 | Atlas | [Frame-local glyph atlas](../architecture/rendering.md#implemented-frame-local-glyph-atlas) | Persistent pages, the [performance candidate](../roadmap/backlog.md#render-preparation-and-gpu-resources) |
 | Determinism | [Font profile JSON v1](../architecture/text.md#implemented-font-profile-json-v1), identified by digest in [Replay](../architecture/replay.md#implemented-replay-json-v1) | Backend identity, now that two backends exist |
@@ -252,7 +252,7 @@ Each slice is an independent pull request; the [backlog](../roadmap/backlog.md#u
 
 | Slice | Priority | Content | Done when |
 | --- | --- | --- | --- |
-| F3 | P1 | Font registry, roles, Japanese pack; Inter and JetBrains Mono are [embedded](../architecture/text.md#implemented-default-fonts) | The [acceptance](#acceptance) criteria and ownership tests pass |
+| F3 | P1 | Font roles and the Japanese pack; Inter and JetBrains Mono are [embedded](../architecture/text.md#implemented-default-fonts) and both shapers [share the registry](../architecture/text.md#implemented-family-and-logical-alias-selection) | The [acceptance](#acceptance) criteria and ownership tests pass |
 | F4 | P1 | Dynamic atlas and caches | First-miss generation, reuse and GPU lifetime are verified |
 | F5 | P1 | FreeType and HarfBuzz hardening | Complex shaping fixtures and metrics are verified on the existing implementation |
 | F6 | P1 | Snapshot and Inspector | Backend metadata, pinned fonts and measurements are observable |

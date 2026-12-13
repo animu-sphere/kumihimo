@@ -4,6 +4,9 @@
 #include <kumihimo/text/text.hpp>
 #include <cstddef>
 #include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace kumihimo {
@@ -19,7 +22,9 @@ namespace kumihimo {
 // Combining marks and variation selectors join the cluster of the scalar before them and
 // keep its face when it maps them. Default-ignorable scalars draw nothing and count as no
 // missing glyph. Constrained lines follow the menu wrapping profile of FontShaper at cluster
-// boundaries. A FontId names a concrete face; weight is ignored.
+// boundaries. A FontId names either a concrete face, which ignores weight, or a logical
+// alias to an ordered family stack, which selects the nearest declared weight in each family
+// exactly as FontShaper does.
 //
 // stb_truetype does not range-check offsets inside font tables: register only fonts the
 // application trusts, such as its own embedded fonts. Admission checks that the table
@@ -45,6 +50,14 @@ public:
     // list clears the stack. Every FontId needs a registered face and may appear once,
     // excluding `font` itself. Stacks are not transitive. Rejected stacks change nothing.
     std::vector<Diagnostic> set_fallback(FontId font, std::vector<FontId> fallbacks);
+
+    // Families and aliases with FontShaper's rules and diagnostics: a family names 1..64
+    // registered faces with distinct weights in 1..1000; an alias binds a stable logical
+    // FontId and name to 1..64 distinct families and ignores concrete-face fallback stacks.
+    // Rejected updates preserve the previous registration. Faces cannot be removed.
+    std::vector<Diagnostic> set_family(std::string name, std::vector<FontFamilyFace> faces);
+    std::vector<Diagnostic> set_alias(FontId font, std::string name, std::vector<std::string> families);
+    std::optional<FontId> find_alias(std::string_view name) const;
 
     Result<TextMetrics> measure(std::string_view utf8, const TextStyle&, const TextConstraints& = {}) override;
     Result<GlyphRun> shape(std::string_view utf8, const TextStyle&, const TextConstraints& = {}) override;

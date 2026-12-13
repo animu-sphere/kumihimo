@@ -15,6 +15,14 @@ struct FontId {
     bool operator==(const FontId&) const = default;
 };
 
+// Host-declared weight of a registered face in a font family; no metadata inference or
+// synthetic weight. The text services that offer families and aliases take these.
+struct FontFamilyFace {
+    FontId font;
+    std::uint16_t weight = 400;
+    bool operator==(const FontFamilyFace&) const = default;
+};
+
 struct TextStyle {
     FontId font;
     float size = 16;                  // Logical units per em; finite and positive.
