@@ -481,6 +481,36 @@ void test_widget_defaults() {
           "Widget defaults must come one per node with valid values");
 }
 
+// A node whose `selected` property is true matches `selected` rules; a node without the property takes its parent's,
+// so a checked toggle's parts match too.
+void test_selected_state() {
+    const auto toggle = [](std::string id, bool selected, std::vector<kumihimo::UiNode> parts) {
+        auto node = box(id, {"toggle"}, std::move(parts));
+        node.properties["toggle_role"] = std::string("switch");
+        node.properties["selected"] = selected;
+        node.events["activate"] = id + ".toggle";
+        return node;
+    };
+    kumihimo::UiDocument document;
+    document.root =
+        box("root", {},
+            {toggle("on", true, {box("on-track", {"toggle::track"}, {box("on-thumb", {"toggle::thumb"}, {})})}),
+             toggle("off", false, {box("off-track", {"toggle::track"}, {})})});
+    const auto tree = kumihimo::UiTree::create(document, {{"on.toggle", "off.toggle"}});
+    check(static_cast<bool>(tree), "Selected fixture rejected");
+    using S = kumihimo::StyleSelector;
+    const kumihimo::StyleSheet sheet{{{S::of_class("toggle::track"), background(red)},
+                                      {S::of_class("toggle::track", {.selected = true}), background(blue)},
+                                      {S::of_class("toggle::thumb", {.selected = true}), background(green)},
+                                      {S::of_class("toggle", {.selected = true}), background(white)}}};
+    const auto styles = resolve(**tree.value, sheet);
+    check(styles["on-track"].background == blue && styles["on-thumb"].background == green,
+          "A selected toggle's parts must match selected rules");
+    check(styles["off-track"].background == red, "An unselected toggle's parts must not match selected rules");
+    check(styles["on"].background == white && styles["off"].background != white,
+          "A node's own selected property must decide its state");
+}
+
 void test_diagnostics() {
     const auto tree = menu();
     const auto other = menu();
@@ -630,6 +660,7 @@ int main() {
         test_drop_states();
         test_overrides();
         test_widget_defaults();
+        test_selected_state();
         test_diagnostics();
         test_placement_declarations();
     } catch (const std::exception& error) {

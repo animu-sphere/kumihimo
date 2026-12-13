@@ -47,6 +47,8 @@ struct ElementData {
     std::optional<Value<bool>> checked;
     std::optional<std::array<std::string, 2>> checked_text;
     std::optional<std::array<StyleDeclarations, 2>> checked_styles;
+    // The widget defaults of a part whose look follows its owner's checked state, unchecked then checked.
+    std::optional<std::array<StyleDeclarations, 2>> checked_defaults;
     std::optional<Value<bool>> disabled;
     // Controlled editing observation, presented as the value Text, the selection Text, the input
     // owner's semantic edit_value, or, for a presence part, only the choice of presence_styles.
@@ -491,7 +493,8 @@ struct Lowerer {
                             : data.checked_styles ? (*data.checked_styles)[checked.value_or(false)]
                                                   : data.props.style;
         result.styles.push_back(style);
-        result.defaults.push_back(data.defaults);
+        result.defaults.push_back(data.checked_defaults ? (*data.checked_defaults)[checked.value_or(false)]
+                                                        : data.defaults);
         auto style_errors = validate(style, path + "/style");
         for (auto& error : style_errors) {
             if (data.props.source) error.source = DiagnosticSource{*data.props.source, DiagnosticOrigin::argument};
@@ -537,6 +540,7 @@ struct Lowerer {
             }
             if (data.checked_text && checked) node.properties["text"] = (*data.checked_text)[*checked];
             if (data.checked_styles && checked) result.styles[current] = (*data.checked_styles)[*checked];
+            if (data.checked_defaults && checked) result.defaults[current] = (*data.checked_defaults)[*checked];
             if (data.disabled) {
                 property = "disabled";
                 node.properties["disabled"] = data.disabled->snapshot(runtime);
@@ -1145,20 +1149,26 @@ Element Switch(Value<std::string> label, Value<bool> on, std::string action, Swi
     auto checked_track = track;
     checked_track.justify = Justify::end;
     checked_track.background = Color{0.25f, 0.5f, 0.85f, 1};
-    auto thumb = Column({}, {.id = prefix + "-thumb",
-                             .style = {.width = Dimension::points(12),
-                                       .height = Dimension::points(12),
-                                       .shrink = 0.f,
-                                       .background = Color{1, 1, 1, 1},
-                                       .background_shape = FillShape::ellipse,
-                                       .background_antialias = true},
-                             .source = data->props.source});
+    // The track and thumb are parts whose look is the Switch's widget defaults, which a style's `part track` and
+    // `part thumb` blocks replace, with `selected` blocks for the checked look.
+    auto thumb = std::make_shared<detail::ElementData>();
+    thumb->props = {.id = prefix + "-thumb", .source = data->props.source};
+    thumb->defaults = {.width = Dimension::points(12),
+                       .height = Dimension::points(12),
+                       .shrink = 0.f,
+                       .background = Color{1, 1, 1, 1},
+                       .background_shape = FillShape::ellipse,
+                       .background_antialias = true};
+    thumb->part = "thumb";
     auto part = std::make_shared<detail::ElementData>();
     part->props = {.id = prefix + "-track", .source = data->props.source};
-    part->checked_styles = std::array<StyleDeclarations, 2>{std::move(track), std::move(checked_track)};
-    part->children.push_back(std::move(thumb));
+    part->checked_defaults = std::array<StyleDeclarations, 2>{std::move(track), std::move(checked_track)};
+    part->part = "track";
+    part->children.push_back(Element(std::move(thumb)));
+    data->owns_parts = true;
     data->children.push_back(Element(std::move(part)));
-    data->children.push_back(Text(std::move(label), {.id = prefix + "-label", .source = data->props.source}));
+    data->children.push_back(detail::Lowerer::part(
+        Text(std::move(label), {.id = prefix + "-label", .source = data->props.source}), "label"));
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 namespace {

@@ -977,11 +977,13 @@ struct detail::ViewLoader {
                 states.focus = true;
             else if (block.kind == "disabled")
                 states.disabled = true;
+            else if (block.kind == "selected")
+                states.selected = true;
             else {
                 report("view_property", block.span,
                        std::string(part ? "A part's" : "A style's") +
-                           " blocks are `hover`, `active`, `focus` and `disabled`" + (part ? "" : " and parts") +
-                           ", not `" + block.kind + "`.");
+                           " blocks are `hover`, `active`, `focus`, `disabled` and `selected`" +
+                           (part ? "" : " and parts") + ", not `" + block.kind + "`.");
                 continue;
             }
             if (!seen.insert(block.kind).second) {
@@ -1609,6 +1611,11 @@ struct detail::ViewLoader {
         return Checkbox(*arguments.get<Value<std::string>>("label"), bind(arguments.signal<bool>("checked")),
                         {.node = std::move(props)});
     }
+    std::optional<Element> lower_switch(const Node&, Props&& props, Arguments& arguments, bool) {
+        if (!arguments.valid) return std::nullopt;
+        return Switch(*arguments.get<Value<std::string>>("label"), bind(arguments.signal<bool>("on")),
+                      {.node = std::move(props)});
+    }
     std::optional<Element> lower_text_input(const Node&, Props&& props, Arguments& arguments, bool) {
         if (!arguments.valid) return std::nullopt;
         return TextInput(*arguments.get<Value<std::string>>("label"), bind(arguments.signal<TextEditState>("value")),
@@ -1880,6 +1887,7 @@ constexpr Lowering lowerings[] = {
     {"Text", &Loader::lower_text},
     {"Button", &Loader::lower_button},
     {"Checkbox", &Loader::lower_checkbox},
+    {"Switch", &Loader::lower_switch},
     {"TextInput", &Loader::lower_text_input},
     {"NumberInput", &Loader::lower_number_input},
     {"VectorInput", &Loader::lower_vector_input},

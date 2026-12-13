@@ -110,7 +110,10 @@ struct StyleStates {
     bool disabled = false;
     bool drop_target = false; // Accepts the drag in progress: a droppable region.
     bool drop_over = false;   // The drop target under the dragging pointer, which a release would drop on.
-    bool any() const noexcept { return hover || active || focus || disabled || drop_target || drop_over; }
+    // A node whose `selected` property is true, such as a checked Checkbox or Switch, a selected Tab or row; a node
+    // without the property takes its parent's, so the parts of a checked Switch are selected with it.
+    bool selected = false;
+    bool any() const noexcept { return hover || active || focus || disabled || drop_target || drop_over || selected; }
     bool operator==(const StyleStates&) const = default;
 };
 

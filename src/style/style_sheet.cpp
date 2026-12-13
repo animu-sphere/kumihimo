@@ -26,7 +26,8 @@ void check_handle(const UiTree& tree, NodeHandle node, const std::string& path, 
 }
 
 struct NodeStates {
-    bool hover = false, active = false, focus = false, disabled = false, drop_target = false, drop_over = false;
+    bool hover = false, active = false, focus = false, disabled = false, drop_target = false, drop_over = false,
+         selected = false;
 };
 
 bool matches(const StyleSelector& selector, const UiNode& node, const NodeStates& states) {
@@ -44,7 +45,8 @@ bool matches(const StyleSelector& selector, const UiNode& node, const NodeStates
     const auto& required = selector.states;
     return (!required.hover || states.hover) && (!required.active || states.active) &&
            (!required.focus || states.focus) && (!required.disabled || states.disabled) &&
-           (!required.drop_target || states.drop_target) && (!required.drop_over || states.drop_over);
+           (!required.drop_target || states.drop_target) && (!required.drop_over || states.drop_over) &&
+           (!required.selected || states.selected);
 }
 
 // The rules a node can match, found by its kind, classes and id instead of by testing every rule. Every selector
@@ -283,6 +285,10 @@ Result<std::vector<ResolvedStyle>> resolve_styles(const StyleInput& input) {
             std::get<bool>(*effective_property(*tree.get({tree.root().tree, i}), property_names::disabled)) ||
             detail::tree_ancestor_disabled(tree, *tree.get({tree.root().tree, i})) ||
             (i != 0 && states[parents[i]].disabled);
+        const auto& properties = tree.get({tree.root().tree, i})->properties;
+        const auto selected = properties.find("selected");
+        const auto* flag = selected == properties.end() ? nullptr : std::get_if<bool>(&selected->second);
+        node.selected = flag ? *flag : i != 0 && states[parents[i]].selected;
         if (node.disabled) node.hover = node.active = node.focus = node.drop_target = node.drop_over = false;
     }
 

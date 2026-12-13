@@ -61,7 +61,7 @@ struct Fixture {
         document = authored.document;
         tree = take(UiTree::create(document, actions));
         const StyleSheet sheet;
-        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles}));
+        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles, nullptr, authored.defaults}));
         layout = take(compute_layout({tree.get(), styles, viewport, &text, {}}));
     }
     HitTestInput hit() const { return {tree.get(), styles, &layout}; }
@@ -144,8 +144,9 @@ void composition() {
     ui::Session literal;
     const auto fixed =
         take(literal.lower(ui::Switch("Fixed", true, "snap.toggle", {.node = {.id = "fixed"}}), actions));
-    check(fixed.document.root.properties.at("selected") == Property{true} && fixed.styles[1].justify == Justify::end &&
-              fixed.styles[1].background == f.style("snap-track").background,
+    check(fixed.document.root.properties.at("selected") == Property{true} &&
+              fixed.defaults[1].justify == Justify::end &&
+              fixed.defaults[1].background == f.style("snap-track").background,
           "A literal on value must choose the on track style");
 }
 

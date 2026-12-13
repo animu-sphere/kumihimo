@@ -1208,6 +1208,7 @@ std::string smallest(std::string_view kind) {
         {"Grid", "id: w columns: auto rows: auto"},
         {"Button", "id: w label: \"B\" on activate: app.press"},
         {"Checkbox", "id: w label: \"C\" checked: bind(on)"},
+        {"Switch", "id: w label: \"S\" on: bind(on)"},
         {"TextInput", "id: w label: \"T\" value: bind(draft)"},
         {"NumberInput", "id: w label: \"N\" draft: bind(draft) value: bind(scale)"},
         {"VectorInput", "id: w label: \"V\" Component { key: x label: \"X\" draft: bind(draft) value: bind(scale) } "
@@ -1246,7 +1247,7 @@ void schema() {
         return std::any_of(everywhere.begin(), everywhere.end(),
                            [&](const ViewPropertyDescriptor& property) { return property.name == name; });
     };
-    check(view_widgets().size() == 25 && find_view_widget("LinePlot") == &view_widgets().back() &&
+    check(view_widgets().size() == 26 && find_view_widget("LinePlot") == &view_widgets().back() &&
               !find_view_widget("TreeTable") && !find_view_widget("slider"),
           "The schema must list each built-in kind once, found by its exact name");
     check(view_entry_properties().size() == 2 && view_entry_properties()[0].required &&
@@ -1983,6 +1984,61 @@ view V { Column { id: root  Column { id: card  width: 40  height: 40  style: Glo
     };
     check(checked("A { anything: 1 }").empty() && has(checked("B { }"), "view_name", ""),
           "A host-free check must check a shader instance's alias only");
+}
+
+// A Switch written in a view presents what the same C++ Switch presents, on and off, and a style's part blocks
+// restyle its track, thumb and label, a `selected` block giving the checked track its look, while a press still
+// toggles it.
+void switch_parts() {
+    PlaceholderTextShaper text;
+    const auto source = [](std::string_view header, std::string_view styled) {
+        return std::string(header) + "view Toggles {\n    Column {\n        id: root\n        Switch { id: snap  " +
+               std::string(styled) + "  label: \"Snap\"  on: bind(snap) }\n    }\n}\n";
+    };
+    Runtime cpp({.viewport = {320, 120}, .text = &text}), view({.viewport = {320, 120}, .text = &text});
+    const auto cpp_snap = cpp.state("snap", false);
+    const auto view_snap = view.state("snap", false);
+    take(cpp.mount(Column({Switch("Snap", bind(cpp_snap), {.node = {.id = "snap"}})}).id("root")));
+    take(view.mount(take(Runtime::load_view(source("", ""), "toggles.kumihimo"))));
+    same(cpp, view, "A Switch written in a view must present what the same C++ Switch presents");
+    take(cpp.update([&](Change& change) { change.set(cpp_snap, true); }));
+    take(view.update([&](Change& change) { change.set(view_snap, true); }));
+    same(cpp, view, "A checked Switch written in a view must present what the same C++ Switch presents");
+
+    Runtime hud({.viewport = {320, 120}, .text = &text});
+    const auto snap = hud.state("snap", false);
+    take(hud.mount(take(Runtime::load_view(source(R"view(style Hud {
+    part track {
+        width: 44
+        background: #303030
+        selected { background: #44CCFF }
+    }
+    part thumb { width: 16  height: 16 }
+    part label { color: #44CCFF }
+}
+)view",
+                                                  "style: Hud"),
+                                           "toggles.kumihimo"))));
+    const auto element = [&](std::string_view id) {
+        const auto& inspection = hud.inspection();
+        return inspection.elements[take(resolve_target(inspection, AuthorIdTarget{std::string(id)})).index];
+    };
+    const Color cyan{0x44 / 255.0f, 0xcc / 255.0f, 1, 1};
+    check(element("snap-track").geometry->border_box.size.width == 44 &&
+              element("snap-thumb").geometry->border_box.size.width == 16 &&
+              element("snap-track").style.background == Color{0x30 / 255.0f, 0x30 / 255.0f, 0x30 / 255.0f, 1} &&
+              element("snap-label").style.color == cyan,
+          "A style's part blocks must restyle a Switch's track, thumb and label");
+    const auto track = element("snap-track").geometry->border_box;
+    (void)take(hud.dispatch({std::chrono::microseconds(1), PointerDown{{1}, {track.origin.x + 4, track.origin.y + 4}}},
+                            CommandSource::pointer));
+    (void)take(hud.dispatch({std::chrono::microseconds(2), PointerUp{{1}, {track.origin.x + 4, track.origin.y + 4}}},
+                            CommandSource::pointer));
+    const auto thumb = element("snap-thumb").geometry->border_box;
+    const auto content = element("snap-track").geometry->content_box;
+    check(snap.read() && element("snap-track").style.background == cyan &&
+              std::abs(thumb.origin.x + thumb.size.width - (content.origin.x + content.size.width)) < .01f,
+          "A press must check a restyled Switch, whose selected block colors its track with the thumb at the end");
 }
 
 // A horizontal RadioGroup written in a view presents what the same C++ RadioGroup presents, and a press, an arrow
@@ -3236,6 +3292,7 @@ int main() {
         box_style_parity();
         parts();
         hud_slider();
+        switch_parts();
         shaders();
         diagnostics();
         runtime_names();
