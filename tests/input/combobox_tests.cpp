@@ -59,7 +59,7 @@ struct Fixture {
         document = authored.document;
         tree = take(UiTree::create(document, actions));
         const StyleSheet sheet;
-        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles}));
+        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles, nullptr, authored.defaults}));
         layout = take(compute_layout({tree.get(), styles, viewport, &text, {}}));
     }
     HitTestInput hit() const { return {tree.get(), styles, &layout}; }

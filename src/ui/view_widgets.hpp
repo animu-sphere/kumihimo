@@ -215,6 +215,7 @@ inline constexpr std::string_view checkbox_parts[] = {"marker", "label"};
 inline constexpr std::string_view switch_parts[] = {"track", "thumb", "label"};
 inline constexpr std::string_view accordion_parts[] = {"section", "header", "marker", "label", "panel"};
 inline constexpr std::string_view dropdown_parts[] = {"trigger", "label", "value", "marker"};
+inline constexpr std::string_view combobox_parts[] = {"value", "marker", "list", "option", "check", "label"};
 inline constexpr std::string_view slider_parts[] = {"caption", "label", "value", "track", "fill", "thumb"};
 
 using enum ViewChildren;
@@ -236,7 +237,7 @@ inline constexpr W widgets[] = {
     {"Tabs", tabs_properties, tabs},
     {"Accordion", {}, sections, accordion_parts},
     {"Dropdown", choice_properties, options, dropdown_parts},
-    {"ComboBox", choice_properties, options},
+    {"ComboBox", choice_properties, options, combobox_parts},
     {"RadioGroup", radio_group_properties, options},
     {"ColorPicker", color_picker_properties, none},
     {"HorizontalSplitPane", split_pane_properties, two_panes},

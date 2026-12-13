@@ -26,6 +26,10 @@ The ComboBox requires a stable nonempty `node.id`, a nonempty label and at least
 
 The trigger is a Row with centered alignment and an 8-unit gap unless `node.style` sets them. Generated IDs are `<id>-title` (display-none, names the trigger), `<id>-value` (the selected label, growing to fill the row) and `<id>-arrow` (`v` when closed, `^` when open). The list is `<id>-list`: an anchored [Popup](popup-tooltip.md) with `side` and `gap` from the props, scroll overflow and a display-none `<id>-list-title`. It holds `<id>-option-<key>` rows, each with a `*`/blank marker and its `<id>-label-<key>` Text. The list is at least as wide as the trigger's border box through `popup_match_width`, still limited by its own size limits and the root boundary.
 
+## Restyle its parts
+
+The value, the arrow, the list, each option and each option's check (`*`) and label are [parts](../architecture/styling.md#implemented-widget-parts) named after the ComboBox's `node.classes`. The list composes apart from the field, so it takes the class `<class>::list` and its options the classes `<class>::option`, `<class>::check` and `<class>::label`, whatever classes `list` gives it. An option's padding and gap are widget defaults, so an option rule replaces them, and the chosen option's `selected` property lets a rule with the `selected` state mark it. A `.kumihimo` style writes these as `part value { }`, `part list { }` and `part option { selected { } }` blocks.
+
 ## Semantics and document vocabulary
 
 The trigger projects the additive `combobox` role, named by its title, with `value` set to the selected option's label, `expanded` set to the open flag and, while enabled, one ordinary `activate` action that requests the toggle. Its Text children are presentational. An open list projects `listbox`, named by its title, without an action; each option projects `option`, named by its label, with `selected` and, while enabled, one `activate` action. Disabled and modal-blocked options remain exposed without actions or focus. A closed list is display-none and has no entries. No controls/owns relationship or active-descendant field is introduced.

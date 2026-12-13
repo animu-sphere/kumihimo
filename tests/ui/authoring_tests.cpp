@@ -454,6 +454,20 @@ void modifiers() {
     const auto unsupported = ui.lower(Column({parts.field.id("other"), parts.list}), toggles);
     check(!unsupported && has(unsupported.diagnostics, "modifier_unsupported", "/root/children/0"),
           "A modifier on a ComboBox part must be rejected");
+    // A ComboBox's list composes apart from its field, yet its parts name the ComboBox's classes.
+    const auto fancy = ComboBox("Pick", "a", {{"a", "A", "pick"}, {"b", "B", "pick"}}, "toggle",
+                                {.node = {.id = "fancy", .classes = {"Fancy"}}, .open = true});
+    const auto lowered = take(ui.lower(Column({fancy.field, fancy.list}), toggles));
+    const auto& field = lowered.document.root.children[0];
+    const auto& list = lowered.document.root.children[1];
+    const auto& option = list.children[1];
+    check(field.children[1].classes == std::vector<std::string>{"Fancy::value"} &&
+              field.children[2].classes == std::vector<std::string>{"Fancy::marker"} &&
+              std::find(list.classes.begin(), list.classes.end(), "Fancy::list") != list.classes.end() &&
+              list.children[0].classes.empty() && option.classes == std::vector<std::string>{"Fancy::option"} &&
+              option.children[0].classes == std::vector<std::string>{"Fancy::check"} &&
+              option.children[1].classes == std::vector<std::string>{"Fancy::label"},
+          "A ComboBox's value, marker, list, options, checks and labels must be parts of its classes");
     ui.publish();
 }
 

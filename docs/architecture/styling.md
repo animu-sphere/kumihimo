@@ -67,6 +67,7 @@ A widget can name the nodes it generates as public parts, so a sheet styles a ma
 | [Switch](../guides/checkbox-switch.md) | `track`, and in it `thumb`, then `label`; the track's size, padding, colors and thumb placement and the thumb's size and color are widget defaults, the checked look among them, so a `selected` rule gives the checked track its own look |
 | [Accordion](../guides/accordion.md#generated-parts) | `section`, `header`, `marker`, `label`, `panel` |
 | Dropdown | `trigger`, and in it `label`, `value` (the chosen option's label) and `marker` (`[+]`/`[-]`) |
+| [ComboBox](../guides/combobox.md#restyle-its-parts) | `value` and `marker` (`v`/`^`) in the field; `list`, and in it each `option`, whose padding and gap are widget defaults, holding `check` (`*`) and `label`; the list composes apart from the field and takes its parts from the ComboBox's classes |
 | [Slider](ui-model.md#implemented-c-form-authoring) | `caption`, and in it `label` and `value`; `track`, and in it `fill` and `thumb`, whose sizes, gaps and colors are widget defaults; pointer presses and drags read the laid-out track and thumb, so a restyled Slider takes the same values |
 
 [`kumihimo_view schema`](ui-model.md#implemented-kumihimo-views) lists each kind's parts, and a `.kumihimo` style's `part <name> { }` blocks lower to these classes.
