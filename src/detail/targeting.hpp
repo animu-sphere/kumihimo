@@ -27,21 +27,30 @@ struct TargetingTable {
         disabled_.assign(boxes.size(), 0);
         pointer_events_.assign(boxes.size(), 0);
         scope_.assign(boxes.size(), 0);
-        for (std::size_t i = 0; i < boxes.size(); ++i) {
+        // Disabled state and modal scope follow the logical parent, so a layer keeps those of its declaration;
+        // pointer transparency follows the presentation parent, which for a layer is the root.
+        const auto logical = logical_parents(*input.tree, *input.layout);
+        const auto order = logical_order(*input.layout);
+        for (const auto i : order) {
             const auto& box = boxes[i];
-            by_node_[box.node.index] = static_cast<std::uint32_t>(i);
+            by_node_[box.node.index] = i;
             const auto& node = *input.tree->get(box.node);
             disabled_[i] = std::get<bool>(*effective_property(node, property_names::disabled)) ||
                            tree_ancestor_disabled(*input.tree, node) ||
-                           (box.parent != no_layout_parent && disabled_[box.parent]);
-            // A drag preview never takes pointer input, so the targets under it stay reachable.
-            pointer_events_[i] = std::get<bool>(*effective_property(node, property_names::pointer_events)) &&
-                                 !drag_preview(node) && (box.parent == no_layout_parent || pointer_events_[box.parent]);
-            if (modal(node) && box.visible && !disabled_[i]) modal_ = static_cast<std::uint32_t>(i);
+                           (logical[i] != no_layout_parent && disabled_[logical[i]]);
+            if (modal(node) && box.visible && !disabled_[i]) modal_ = i;
         }
-        for (std::size_t i = 0; i < boxes.size(); ++i)
-            scope_[i] = modal_ == no_layout_parent || i == modal_ ||
-                        (boxes[i].parent != no_layout_parent && scope_[boxes[i].parent]);
+        for (std::size_t i = 0; i < boxes.size(); ++i) {
+            const auto& box = boxes[i];
+            // A drag preview never takes pointer input, so the targets under it stay reachable.
+            pointer_events_[i] =
+                std::get<bool>(*effective_property(*input.tree->get(box.node), property_names::pointer_events)) &&
+                !drag_preview(*input.tree->get(box.node)) &&
+                (box.parent == no_layout_parent || pointer_events_[box.parent]);
+        }
+        for (const auto i : order)
+            scope_[i] =
+                modal_ == no_layout_parent || i == modal_ || (logical[i] != no_layout_parent && scope_[logical[i]]);
     }
 
     std::vector<std::uint32_t> by_node_;

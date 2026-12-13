@@ -17,7 +17,7 @@ for (auto& popup : popups) content.push_back(std::move(popup));
 auto form = ui::Column(std::move(content), {.id = "application", .style = {.overflow = kumihimo::Overflow::clip}});
 ```
 
-Put the stack directly under the root, after ordinary content and before popups, drag previews and a Modal. Popups and dialogs then cover the toasts, and the toasts cover the content below them. The stack is an absolute Column placed against the root's padding box, so it takes no space from the content.
+Put the stack directly under the root, after ordinary content. Popups, drag previews and dialogs are [Portal](portal.md) layers, so they cover the toasts, and the toasts cover the content below them. The stack is an absolute Column placed against the root's padding box, so it takes no space from the content.
 
 Each `Toast` has:
 

@@ -292,13 +292,12 @@ void documents_and_replay() {
     check(has(validate(document, actions), "modal_id", "/root/children/1/id"), "Modal must require a stable ID");
     document = f.document;
     std::swap(document.root.children.front(), document.root.children.back());
-    check(has(validate(document, actions), "modal_order", "/root/children/0"), "Modal must be the last root child");
+    check(validate(document, actions).empty(), "A Modal may precede ordinary content, which it still covers");
     document = f.document;
     auto nested = std::move(document.root.children.back());
     document.root.children.pop_back();
     document.root.children.front().children.push_back(std::move(nested));
-    check(has(validate(document, actions), "modal_parent", "/root/children/0/children/2"),
-          "Nested Modal must be rejected rather than behaving like an in-parent Stack");
+    check(validate(document, actions).empty(), "A Modal may be declared inside ordinary content");
     document = f.document;
     UiNode second;
     second.id = "second";

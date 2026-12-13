@@ -1,5 +1,5 @@
 #include <kumihimo/input/popup.hpp>
-#include "../detail/popup.hpp"
+#include "../detail/modal.hpp"
 #include "../detail/targeting.hpp"
 #include <kumihimo/semantics/semantics.hpp>
 #include <algorithm>
@@ -14,16 +14,22 @@ bool cancel(const InputEvent& event) {
     return key && key->key == Key::escape && key->modifiers == Modifiers{};
 }
 
+// Logical containment: a layer declared inside the popup counts as inside it wherever it is presented.
 bool descendant(const HitTestInput& input, NodeHandle node, NodeHandle ancestor) {
-    const auto& boxes = input.layout->boxes;
-    const auto found = std::find_if(boxes.begin(), boxes.end(), [&](const LayoutBox& box) { return box.node == node; });
-    if (found == boxes.end()) return false;
-    auto at = static_cast<std::uint32_t>(found - boxes.begin());
-    while (at != no_layout_parent) {
-        if (boxes[at].node == ancestor) return true;
-        at = boxes[at].parent;
+    return detail::tree_descendant(*input.tree, node, ancestor);
+}
+
+// The first node of a subtree, in tree preorder, that passes `accept` for its box.
+template<class Accept>
+std::optional<NodeHandle> first_in_subtree(const HitTestInput& input, const detail::Targeting& targeting,
+                                           NodeHandle ancestor, Accept accept) {
+    const auto end = ancestor.index + detail::subtree_size(*input.tree->get(ancestor));
+    for (auto index = ancestor.index; index < end; ++index) {
+        const NodeHandle candidate{ancestor.tree, index};
+        const auto box = targeting.box(candidate);
+        if (box != no_layout_parent && accept(candidate, box)) return candidate;
     }
-    return false;
+    return {};
 }
 
 std::vector<Diagnostic> event_errors(const HitTestInput& input, const InputEvent& event,
@@ -128,16 +134,18 @@ PopupDispatchResult PopupDispatcher::update(const HitTestInput& input) {
     }
     anchor_ = *anchor;
     if (!open_) {
-        // The first eligible descendant, unless a selected listbox option is eligible.
-        for (std::size_t i = 0; i < input.layout->boxes.size(); ++i) {
-            const auto candidate = input.layout->boxes[i].node;
-            if (!targeting.focusable(i) || !descendant(input, candidate, *node)) continue;
+        // The first eligible descendant in tree preorder, unless a selected listbox option is eligible.
+        const auto chosen = first_in_subtree(input, targeting, *node, [&](NodeHandle candidate, std::uint32_t box) {
+            if (!targeting.focusable(box)) return false;
             const auto& item = *input.tree->get(candidate);
             const auto* selected = effective_property(item, property_names::selected);
-            const bool chosen = detail::collection_role(item) == "option" && selected && std::get<bool>(*selected);
-            if (!result.focus || chosen) result.focus = candidate;
-            if (chosen) break;
-        }
+            return detail::collection_role(item) == "option" && selected && std::get<bool>(*selected);
+        });
+        if (chosen)
+            result.focus = chosen;
+        else if (!result.focus)
+            result.focus = first_in_subtree(input, targeting, *node,
+                                            [&](NodeHandle, std::uint32_t box) { return targeting.focusable(box); });
     }
     open_ = true;
     return result;
@@ -215,13 +223,8 @@ Result<MenuDispatchResult> MenuDispatcher::dispatch(const HitTestInput& input, c
     if (result.open_at) {
         result.dismiss = false;
         result.consumed = true;
-        for (std::size_t i = 0; i < input.layout->boxes.size(); ++i) {
-            const auto candidate = input.layout->boxes[i].node;
-            if (targeting.focusable(i) && descendant(input, candidate, *menu)) {
-                result.focus = candidate;
-                break;
-            }
-        }
+        result.focus = first_in_subtree(input, targeting, *menu,
+                                        [&](NodeHandle, std::uint32_t box) { return targeting.focusable(box); });
         return {result, {}};
     }
     if (!shown || result.dismiss) return {result, {}};
@@ -277,10 +280,8 @@ std::vector<BarMenu> bar_menus(const HitTestInput& input, const detail::Targetin
 
 std::optional<NodeHandle> first_focusable(const HitTestInput& input, const detail::Targeting& targeting,
                                           NodeHandle ancestor) {
-    for (std::size_t i = 0; i < input.layout->boxes.size(); ++i)
-        if (targeting.focusable(i) && descendant(input, input.layout->boxes[i].node, ancestor))
-            return input.layout->boxes[i].node;
-    return {};
+    return first_in_subtree(input, targeting, ancestor,
+                            [&](NodeHandle, std::uint32_t box) { return targeting.focusable(box); });
 }
 
 std::optional<NodeHandle> focusable_id(const HitTestInput& input, const detail::Targeting& targeting,

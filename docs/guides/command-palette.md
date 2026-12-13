@@ -47,7 +47,7 @@ auto palette = ui::CommandPalette("Command palette", query, "palette.search", st
                                   {.node = {.id = "palette"}, .open = open, .detail = detail});
 ```
 
-Compose it directly under the root, after every other child, like any [Modal](modal-dialog.md). It generates:
+Compose it anywhere below the root, like any [Modal](modal-dialog.md), which presents above every other layer. It generates:
 
 | ID | Part |
 | --- | --- |

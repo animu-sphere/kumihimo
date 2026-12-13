@@ -20,7 +20,7 @@ auto form = ui::Column({
 });
 ```
 
-`ComboBox` returns `ComboBoxParts{field, list}`. Compose `field` where the control belongs and `list` as a direct root child after ordinary content, like a [Menu](menu-context.md). `ComboBoxOption` is the same `{key, label, action, disabled}` description as `ListItem`. The host owns the selected key, the open flag, the toggle command and every option's command; register each action in the validation context and command registry. Lowering and navigation never change the selection, and an unknown selected key fails lowering instead of falling back.
+`ComboBox` returns `ComboBoxParts{field, list}`. Compose `field` where the control belongs and `list` anywhere below the root, usually right after `field`: the list is a [Portal](portal.md) layer, so it opens past the edges of the scroll view holding the field. `ComboBoxOption` is the same `{key, label, action, disabled}` description as `ListItem`. The host owns the selected key, the open flag, the toggle command and every option's command; register each action in the validation context and command registry. Lowering and navigation never change the selection, and an unknown selected key fails lowering instead of falling back.
 
 The ComboBox requires a stable nonempty `node.id`, a nonempty label and at least one option. Keys must be nonempty and unique, and every option needs a nonempty label. `ComboBoxProps::disabled` disables the trigger and every option; `ComboBoxOption::disabled` disables one option. `list` supplies classes, styles and source for the popup; its ID is always generated, so supplying one is an error. Invalid input returns `combobox_*` diagnostics through `Session::lower`; `combobox_list_id` is located at the list, the others at the trigger.
 

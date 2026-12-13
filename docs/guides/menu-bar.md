@@ -24,7 +24,7 @@ for (auto& menu : bar.menus) root.push_back(std::move(menu)); // Directly under 
 auto window = ui::Column(std::move(root));
 ```
 
-`MenuBar(label, menus, props)` returns `MenuBarParts{bar, menus}`. Compose `bar` where the bar belongs, usually first in the window, and every entry of `menus` as a direct root child after ordinary content, like any [Popup](popup-tooltip.md). Each `MenuBarMenu` has:
+`MenuBar(label, menus, props)` returns `MenuBarParts{bar, menus}`. Compose `bar` where the bar belongs, usually first in the window, and every entry of `menus` anywhere below the root, usually right after `bar`, like any [Popup](popup-tooltip.md). Each `MenuBarMenu` has:
 
 - `key`: unique and nonempty within the bar; it forms the generated IDs.
 - `label`: the trigger's text, which also names the menu.

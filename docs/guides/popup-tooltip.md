@@ -2,24 +2,24 @@
 
 Popup and Tooltip show a theme selection and an explanation with public `kumihimo::core` APIs. The [theme fixture](../../tests/render/latest_ui/popup_tooltip.cpp) of the [latest-UI GPU regression](development.md#latest-ui-gpu-regression) scripts both; the menus and combo boxes build on Popup. [UI model](../architecture/ui-model.md#implemented-c-form-authoring), [layout](../architecture/layout.md#implemented-anchored-popups) and [input](../architecture/input.md#implemented-popup-and-tooltip-interaction) own the contracts; [support](https://github.com/animu-sphere/kumihimo/blob/cf86d0992d0f81f606b557e46ad0ddcba758eaf7/docs/reference/support-matrix.md#popup-and-tooltip-evidence--2026-11-04) owns validation limits.
 
-## Compose at the root
+## Compose beside the anchor
 
 ```cpp
 namespace ui = kumihimo::authoring;
 auto form = ui::Column({
     ui::ScrollView({
-        ui::Button("Theme", "theme.open", {.node = {.id = "theme"}})
-    }, {.style = {.height = kumihimo::Dimension::points(72)}}),
-    ui::Popup("theme", {
-        ui::Button("Dark", "theme.dark", {.node = {.id = "dark"}}),
-        ui::Button("Light", "theme.light", {.node = {.id = "light"}})
-    }, {.node = {.id = "theme-popup"}, .open = popup_open}),
-    ui::Tooltip("theme", "Choose the editor color theme",
-        {.node = {.id = "theme-help"}, .open = tooltip_visible})
+        ui::Button("Theme", "theme.open", {.node = {.id = "theme"}}),
+        ui::Popup("theme", {
+            ui::Button("Dark", "theme.dark", {.node = {.id = "dark"}}),
+            ui::Button("Light", "theme.light", {.node = {.id = "light"}})
+        }, {.node = {.id = "theme-popup"}, .open = popup_open}),
+        ui::Tooltip("theme", "Choose the editor color theme",
+            {.node = {.id = "theme-help"}, .open = tooltip_visible})
+    }, {.style = {.height = kumihimo::Dimension::points(72)}})
 }, {.style = {.overflow = kumihimo::Overflow::clip}});
 ```
 
-Declare registered host actions as usual. Put all popup/tooltip nodes directly under the document root, after ordinary content, even when the anchor is nested. This explicit composition avoids the anchor's scroll clip without Portal or changed ownership. Give the popup and trigger stable IDs. Content keeps ordinary identities and semantic buttons/text; no menu/tooltip accessibility role or description relationship is inferred.
+Declare registered host actions as usual. Popup and Tooltip are [Portals](portal.md): declare them anywhere below the root, usually right after their anchor, and they are presented outside the anchor's scroll clip, above the content. Their controls follow the anchor in Tab order and their semantic entries stay at the declaration. Give the popup and trigger stable IDs. Content keeps ordinary identities and semantic buttons/text; no menu/tooltip accessibility role or description relationship is inferred.
 
 `PopupProps` controls `open`, preferred `side` and `gap`; node props supply sizes, styles, classes and source. Auto dimensions use content measurement, including width-wrapped text. Placement flips when the preferred side lacks space and the opposite has more, then shifts into the root-content/viewport boundary. Minima can exceed that boundary; use suitable limits and clip/scroll policies. Overflow defaults to clip; a tall choice list can explicitly request scroll and use the ordinary host scroll routing. `Tooltip` contains nonfocusable text and is pointer-transparent without being semantically disabled.
 
@@ -45,4 +45,4 @@ ctest --test-dir build -C Debug -R '^popup$' --output-on-failure --no-tests=erro
 
 The fixture checks pointer selection, keyboard opening, gamepad navigation/selection/Cancel, outside-click consumption, scroll/resize placement and anchor removal. The owner fixture additionally checks four sides, flip/shift, CPU background pixels against hit order, Tooltip transparency, suppression, stale input and serialized property validation.
 
-No native window/device, real-font capture, automatic Tooltip timer, modal, Portal, nested popup anchoring or controller-specific replay event format is included. Dedicated [Menu/ContextMenu compositions](menu-context.md) add menu roles, ordered navigation and context triggers separately; ordinary Popup buttons do not acquire that policy implicitly.
+No native window/device, real-font capture, automatic Tooltip timer, modal, popup anchoring inside another layer or controller-specific replay event format is included. Dedicated [Menu/ContextMenu compositions](menu-context.md) add menu roles, ordered navigation and context triggers separately; ordinary Popup buttons do not acquire that policy implicitly.

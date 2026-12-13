@@ -188,11 +188,12 @@ std::vector<std::uint32_t> tab_stops(const HitTestInput& input, const std::vecto
     return result;
 }
 
-// Layout box indices of focusable nodes, in tree preorder.
+// Layout box indices of focusable nodes, in tree preorder: a layer's controls follow its declaration, wherever
+// it is presented.
 std::vector<std::uint32_t> candidates(const HitTestInput& input, const detail::Targeting& targeting) {
     std::vector<std::uint32_t> result;
-    for (std::size_t i = 0; i < input.layout->boxes.size(); ++i) {
-        if (targeting.focusable(i)) result.push_back(static_cast<std::uint32_t>(i));
+    for (const auto i : detail::logical_order(*input.layout)) {
+        if (targeting.focusable(i)) result.push_back(i);
     }
     return result;
 }

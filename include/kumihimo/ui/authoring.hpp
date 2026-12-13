@@ -421,7 +421,7 @@ struct DragPreviewProps {
     float offset = 14; // Logical units right of and below the pointer, or left of and above it once flipped.
 };
 struct ModalProps {
-    Props node; // Required stable ID; compose one Modal directly under the root, last.
+    Props node; // Required stable ID; compose at most one Modal, anywhere below the root.
     bool open = false;
 };
 struct DialogProps {
@@ -758,6 +758,7 @@ private:
     friend Element Stack(std::vector<Element>, Props);
     friend Element Grid(std::vector<Element>, Props);
     friend Element PropertyGrid(std::vector<InspectorRow>, PropertyGridProps);
+    friend Element Portal(std::vector<Element>, Props);
     friend Element Popup(std::string, std::vector<Element>, PopupProps);
     friend Element Tooltip(std::string, Value<std::string>, PopupProps);
     friend Element Menu(std::string, std::string, std::vector<MenuItem>, PopupProps, MenuActions);
@@ -1020,8 +1021,15 @@ private:
 // and row_gap default to 8. Adds no state, semantics or wrapper nodes: captions and controls are
 // the Grid's own children. Rejects an empty row list with property_grid_rows.
 Element PropertyGrid(std::vector<InspectorRow> rows, PropertyGridProps = {});
-// Root children, after ordinary content. Missing, hidden or fully clipped anchors
-// suppress the subtree. No reparenting, modal scope or focus trap.
+// Content presented in the root's overlay layer wherever it is declared: outside the clips, transforms and opacity
+// around it, above every ordinary box, with layers stacked in tree preorder and the Modal above the rest. Its box sits
+// against the root-content/viewport boundary as an absolute child would against its containing box: offsets, sizes
+// and limits apply, and without offsets it starts at the boundary's top-left corner. It keeps its declaration's
+// identity, style inheritance, disabled state, modal scope, tree-preorder focus order and semantic parent; activation
+// bubbling and collection, toolbar and drag owner lookups pass from it to the root instead. A Column; Popup, Tooltip, Modal and DragPreview are Portals with their own placement.
+Element Portal(std::vector<Element> children, Props = {});
+// An anchored Portal, usually declared beside its anchor. Missing, hidden or fully clipped anchors
+// suppress the subtree. No modal scope or focus trap.
 Element Popup(std::string anchor, std::vector<Element> children, PopupProps = {});
 // Noninteractive text popup; the host controls visibility from hover/focus.
 Element Tooltip(std::string anchor, Value<std::string> text, PopupProps = {});
@@ -1036,13 +1044,13 @@ Element ContextMenu(std::string label, std::string target, Point position, std::
 // Controlled application menu bar. `bar` is the inline <id> Row, projected as a menu_bar named by the
 // display-none <id>-title, holding one <id>-<key> trigger per menu in order: a button showing the menu's
 // label, whose `expanded` is the menu's open state and whose activate action is the menu's action. `menus`
-// are the root-sibling <id>-<key>-menu popups, one per menu in the same order, each an ordinary Menu named
+// are the <id>-<key>-menu popups, one per menu in the same order, each an ordinary Menu named
 // by the trigger label, below its trigger and at least as wide, with <id>-<key>-menu-item-<item> items.
 // Each menu is followed by its submenus, depth first: a submenu item <menu>-item-<item> is a menu item
 // whose `expanded` is its submenu's open state, ending in a <menu>-arrow-<item> Text, and its submenu is the
 // Menu <menu>-item-<item>-menu named by the item's label, beside the item on its right. Only the menu whose
 // key is `open` and the submenus along `submenus` are shown, and the open trigger takes open_style. Compose
-// `bar` in place, usually first in the window, and `menus` directly under the root after ordinary content.
+// `bar` in place, usually first in the window, and `menus` anywhere below the root, usually right after it.
 // The host owns the open key and the submenu path: a trigger's action opens its menu, closing any other
 // menu and every submenu, and closes it while it is open; a submenu item's action opens its submenu,
 // closing any other at its level and every deeper one, and closes it and every deeper one while it is open;
@@ -1055,16 +1063,15 @@ struct MenuBarParts {
     std::vector<Element> menus;
 };
 MenuBarParts MenuBar(std::string label, std::vector<MenuBarMenu> menus, MenuBarProps = {});
-// Presentational root layer that follows a drag: a Column whose border box sits `offset` right of and
+// Presentational Portal that follows a drag: a Column whose border box sits `offset` right of and
 // below the root-logical `pointer`. On an axis where it would overflow the root's content box and the
 // pointer's other side has more room, it flips there; then it clamps inside. It never takes pointer
 // input and has no semantic entries, so targets under it stay reachable and observations are unchanged;
-// its content cannot hold bindings, focusable nodes, labels or control roles. Compose it under the root
-// after ordinary content, recomposing at every pointer move while the host's drag dispatcher reports a
-// position.
+// its content cannot hold bindings, focusable nodes, labels or control roles. Declare it anywhere below the root,
+// recomposing at every pointer move while the host's drag dispatcher reports a position.
 Element DragPreview(Point pointer, std::vector<Element> children, DragPreviewProps = {});
-// Controlled root-content layer. Background input/semantic actions are ineligible
-// while shown; ordinary focus traversal stays inside. No Portal or nested modals.
+// Controlled Portal filling the root-content boundary, above every other layer wherever it is declared. Background
+// input/semantic actions are ineligible while shown; ordinary focus traversal stays inside. At most one per document.
 Element Modal(std::vector<Element> children, ModalProps = {});
 // Title-labelled Modal; generated IDs are <id>-panel and <id>-title.
 Element Dialog(Value<std::string> title, std::vector<Element> children, DialogProps = {});
@@ -1079,7 +1086,7 @@ Element Dialog(Value<std::string> title, std::vector<Element> children, DialogPr
 // example from search_palette), the active key and the open state: it moves the active key with
 // Up/Down, requests the active row's activate action on Enter, closes on Escape through
 // ModalDispatcher and reveals the active row; the runtime facade does this for a palette with actions.
-// Compose it directly under the root, last, like a Modal.
+// It is a Modal: compose it anywhere below the root.
 // Requires a stable ID.
 Element CommandPalette(Value<std::string> title, Value<TextEditState> query, std::string query_action,
                        std::vector<CommandPaletteItem> items, std::optional<std::string> active,
@@ -1265,10 +1272,10 @@ Element Dropdown(std::string label, Binding<std::string> selected, std::vector<D
                  Binding<bool> expanded, DropdownProps = {});
 // Controlled select-only combobox. `field` is the inline <id> trigger, projected as a combobox
 // named by the display-none <id>-title whose value is the selected label; it holds <id>-value and
-// an <id>-arrow marker and requests toggle_action. `list` is the root-sibling <id>-list listbox
+// an <id>-arrow marker and requests toggle_action. `list` is the <id>-list listbox
 // popup, at least as wide as the trigger, holding <id>-option-<key> options named by their
-// <id>-label-<key> Text; the selected option is marked. Compose `field` in place and `list` directly
-// under the root after ordinary content. The host owns the selected key and open state; route input
+// <id>-label-<key> Text; the selected option is marked. Compose `field` in place and `list` anywhere
+// below the root, usually right after `field`. The host owns the selected key and open state; route input
 // through ComboBoxDispatcher.
 struct ComboBoxParts {
     Element field;
@@ -1289,11 +1296,11 @@ ComboBoxParts ComboBox(std::string label, Binding<std::string> selected, std::ve
 // is the presented query and whose `expanded` is the open state. It holds the <id>-field Row (the <id>-value
 // query Text and, while the query is empty, the muted <id>-placeholder) and the presentational 20-unit
 // <id>-arrow part (`v` closed, `^` open). It requests actions.query for edits and actions.toggle as its
-// expand/collapse actions. `list` is the root-sibling <id>-list listbox popup, at least as wide as the
+// expand/collapse actions. `list` is the <id>-list listbox popup, at least as wide as the
 // field and scrolling beyond list_height, holding <id>-option-<key> options named by their <id>-label-<key>
 // Text after a `*` marker on the chosen option, or the <id>-empty Text without options. Options take no
 // focus, so focus stays in the field: the active option is the listbox's selected option and takes the
-// active style. Compose `field` in place and `list` directly under the root after ordinary content. The host
+// active style. Compose `field` in place and `list` anywhere below the root, usually right after it. The host
 // owns the query, the chosen key, the shown options (for example from search_options), the active key and
 // the open state; route input through SearchableComboBoxDispatcher, which the runtime facade does for a field
 // with an actions.active command. A chosen key the shown options leave out marks nothing.
@@ -1316,11 +1323,11 @@ std::optional<std::string> active_option(const std::vector<ComboBoxOption>& show
 // Controlled HSV color picker. `field` is the inline <id> trigger, projected as a color_picker named
 // by the display-none <id>-title whose value is the #RRGGBB color; it holds the <id>-swatch Box
 // filled with the color and the <id>-value Text, and requests actions.toggle. `panel` is the
-// root-sibling <id>-panel popup, a group named by <id>-panel-title holding two focusable controls:
+// <id>-panel popup, a group named by <id>-panel-title holding two focusable controls:
 // the <id>-area saturation (left to right) / value (bottom to top) plane with its <id>-area-thumb,
 // and the <id>-hue strip (0 to 360 degrees, left to right) with its <id>-hue-thumb. Each is a button
 // named by its display-none <id>-area-label / <id>-hue-label Text stating its values. Compose
-// `field` in place and `panel` directly under the root after ordinary content. The host owns the
+// `field` in place and `panel` anywhere below the root, usually right after it. The host owns the
 // color and open state; route input through ColorPickerDispatcher, which the runtime facade does for you. The area's white and black
 // overlays and the hue gradient interpolate in linear light, so the panel's fills approximate the
 // sRGB HSV model; the swatch, value and thumbs are exact.
@@ -1375,7 +1382,7 @@ Element Spinner(std::string label, std::uint32_t step, SpinnerProps = {});
 Element LinePlot(std::string label, std::vector<PlotSeries>, LinePlotProps = {});
 // Controlled notifications in a corner: an absolute Column <id>, `inset` units from its parent's right and
 // bottom padding edges and `width` units wide, holding the toasts in order from top to bottom, 8 units apart.
-// Compose it directly under the root after ordinary content and before popups, so popups and a Modal cover
+// Compose it directly under the root after ordinary content; popups, a Modal and other layers cover
 // it. Each toast is a Row <id>-<key> projected as `status` or `alert` by its severity and named by its
 // <id>-<key>-message Text: an <id>-<key>-mark color strip, then the <id>-<key>-body Row with the message,
 // the optional <id>-<key>-action Button and the optional <id>-<key>-dismiss Button, which shows U+00D7 and is

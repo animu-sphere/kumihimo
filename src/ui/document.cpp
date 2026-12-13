@@ -74,7 +74,7 @@ void check_tabs_toolbar(const UiNode& node, const std::string& path, std::string
                   "Give the color picker its panel expansion state.");
     }
     if (role == "listbox" && (!node.id || !node.properties.contains(property_names::popup_anchor)))
-        error("listbox_popup", path, "Give the root-sibling listbox a stable ID and popup_anchor.");
+        error("listbox_popup", path, "Give the listbox a stable ID and popup_anchor.");
     if (((parent_role == "listbox" && role != "option") || parent_role == "option") &&
         (node.kind != NodeKind::text || interactive))
         error("listbox_child", path, "Listboxes contain options and noninteractive Text; options contain Text.");
@@ -250,8 +250,6 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
         const auto marker = node.properties.find(property_names::modal);
         if (marker != node.properties.end() && std::get_if<bool>(&marker->second) && std::get<bool>(marker->second)) {
             ++modal_count;
-            if (depth != 2)
-                error("modal_parent", path, "Place the single Modal directly under the document root, last.");
             if (!node.id)
                 error("modal_id", path + "/id", "Give the Modal a stable author ID for dismissal and focus recovery.");
             if (node.properties.contains(property_names::popup_anchor))
@@ -267,8 +265,6 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             }
             popups.push_back(path);
             if (detail::collection_role(node) == "menu") menu_popups.insert(path);
-            if (depth != 2)
-                error("popup_parent", path, "Place popups directly under the document root, after ordinary content.");
         }
         if (const auto found = node.properties.find(property_names::popup_side); found != node.properties.end()) {
             if (const auto* side = std::get_if<std::string>(&found->second);
@@ -320,12 +316,22 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
         }
         if (preview_x || preview_y) {
             popups.push_back(path);
-            if (depth != 2)
-                error("drag_preview_parent", path,
-                      "Place a drag preview directly under the document root, after ordinary content.");
             if (node.properties.contains(property_names::popup_anchor) || marked(property_names::modal))
                 error("drag_preview_layer", path, "A drag preview cannot also be a Popup or Modal.");
         }
+        if (marked(property_names::portal)) {
+            popups.push_back(path);
+            if (node.properties.contains(property_names::popup_anchor) || marked(property_names::modal) || preview_x ||
+                preview_y)
+                error("portal_layer", path, "A Portal cannot also be a Popup, Modal or drag preview.");
+            if (node.events.contains("activate"))
+                error("portal_action", path + "/events/activate",
+                      "Put activate bindings on controls inside the Portal.");
+        }
+        if (depth == 1 && (marked(property_names::portal) || marked(property_names::modal) ||
+                           node.properties.contains(property_names::popup_anchor) || preview_x || preview_y))
+            error("layer_root", path,
+                  "Declare a Portal, Popup, Modal or drag preview below the root, which presents it.");
         if (previews > 0 && (!node.events.empty() || marked(property_names::focusable) ||
                              node.properties.contains(property_names::collection_role) ||
                              node.properties.contains(property_names::toggle_role) ||
@@ -480,7 +486,7 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
         }
         check_tabs_toolbar(node, path, role, parent_role, toolbars > 0, errors);
         if (role == "menu" && (!node.id || !node.properties.contains(property_names::popup_anchor)))
-            error("menu_popup", path, "Give the root-sibling Menu a stable ID and popup_anchor.");
+            error("menu_popup", path, "Give the Menu a stable ID and popup_anchor.");
         if (role == "menu_item" && parent_role == "menu" && node.properties.contains(property_names::expanded))
             submenu_items.insert(path);
         if (((parent_role == "menu" && role != "menu_item") || parent_role == "menu_item") &&
@@ -572,12 +578,22 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
         }
         const bool preview = node.properties.contains(property_names::drag_preview_x) ||
                              node.properties.contains(property_names::drag_preview_y);
+        const auto flag = [&](std::string_view name) {
+            const auto found = node.properties.find(name);
+            return found != node.properties.end() && std::get_if<bool>(&found->second) && std::get<bool>(found->second);
+        };
+        // A layer is not part of a toolbar or menu bar it is declared in, such as a ComboBox list beside its field.
+        const bool layer = preview || node.properties.contains(property_names::popup_anchor) ||
+                           flag(property_names::modal) || flag(property_names::portal);
+        const auto outer = toolbars;
+        if (layer) toolbars = 0;
         previews += preview;
         const bool toolbar = check_node(node, path, depth, parent);
         toolbars += toolbar;
         for (std::size_t i = 0; i < node.children.size() && count <= max_document_nodes; ++i)
             visit(node.children[i], path + "/children/" + std::to_string(i), depth + 1, &node);
         toolbars -= toolbar;
+        toolbars = layer ? outer : toolbars;
         previews -= preview;
     };
     extensions(document_extensions, "/extensions", 1);
@@ -615,25 +631,9 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
     }
     if (modal_count > 1)
         error("modal_count", "/root", "Compose at most one Modal; nested or stacked Modal lifetimes are unsupported.");
-    bool popup_seen = false;
-    for (std::size_t i = 0; i < root.children.size(); ++i) {
-        const bool popup = root.children[i].properties.contains(property_names::popup_anchor) ||
-                           root.children[i].properties.contains(property_names::drag_preview_x) ||
-                           root.children[i].properties.contains(property_names::drag_preview_y);
-        const auto marker = root.children[i].properties.find(property_names::modal);
-        const bool modal = marker != root.children[i].properties.end() && std::get_if<bool>(&marker->second) &&
-                           std::get<bool>(marker->second);
-        if (modal && i + 1 != root.children.size())
-            error("modal_order", "/root/children/" + std::to_string(i),
-                  "Place the Modal after all content and popups.");
-        if (popup_seen && !popup && !modal)
-            error("popup_order", "/root/children/" + std::to_string(i),
-                  "Place ordinary content before all root popup children so paint and hit order agree.");
-        popup_seen = popup_seen || popup;
-    }
-    // The root child index of a layer path /root/children/<n>.
-    const auto layer_index = [](std::string_view path) {
-        return std::stoul(std::string(path.substr(std::string_view("/root/children/").size())));
+    // A layer's position among the layers in tree preorder, which orders submenus after their menus.
+    const auto layer_index = [&](const std::string& path) {
+        return static_cast<std::size_t>(std::find(popups.begin(), popups.end(), path) - popups.begin());
     };
     for (const auto& [anchor, path] : anchors) {
         const auto target = ids.find(anchor);

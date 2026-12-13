@@ -105,6 +105,7 @@ void capture_joins_one_generation() {
         {"popup_side", kumihimo::Property{std::string("bottom")}, false},
         {"popup_x", std::nullopt, false},
         {"popup_y", std::nullopt, false},
+        {"portal", kumihimo::Property{false}, false},
         {"progress_bar", kumihimo::Property{false}, false},
         {"progress_value", std::nullopt, false},
         {"scrollbar", kumihimo::Property{false}, false},

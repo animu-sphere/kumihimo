@@ -40,6 +40,7 @@ target_compile_definitions(kumihimo_view_source_tests PRIVATE
 kumihimo_add_contract_test(split_pane tests/input/split_pane_tests.cpp)
 kumihimo_add_contract_test(scrollbar tests/input/scrollbar_tests.cpp)
 kumihimo_add_contract_test(popup tests/input/popup_tests.cpp)
+kumihimo_add_contract_test(portal tests/input/portal_tests.cpp)
 kumihimo_add_contract_test(number_drag tests/input/number_drag_tests.cpp)
 kumihimo_add_contract_test(text_pointer tests/input/text_pointer_tests.cpp)
 kumihimo_add_contract_test(modal tests/input/modal_tests.cpp)

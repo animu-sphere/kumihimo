@@ -181,14 +181,12 @@ void validation_and_serialization() {
           "A Label inside a preview must be diagnosed");
     invalid = document;
     std::swap(invalid.root.children[0], invalid.root.children[1]);
-    check(has(validate(invalid, actions), "popup_order", "/root/children/1"),
-          "Ordinary content after a preview must be diagnosed");
+    check(validate(invalid, actions).empty(), "Ordinary content may follow a preview, which presents above it");
     invalid = document;
     auto nested = std::move(invalid.root.children.back());
     invalid.root.children.pop_back();
     invalid.root.children[0].children.push_back(std::move(nested));
-    check(has(validate(invalid, actions), "drag_preview_parent", "/root/children/0/children/1"),
-          "A nested preview must be diagnosed");
+    check(validate(invalid, actions).empty(), "A preview may be declared inside ordinary content");
     invalid = document;
     UiNode popup;
     popup.kind = NodeKind::box;
