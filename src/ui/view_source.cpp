@@ -1097,6 +1097,68 @@ struct detail::ViewLoader {
         return NumberInput(*arguments.get<Value<std::string>>("label"), bind(arguments.signal<TextEditState>("draft")),
                            bind(arguments.signal<float>("value")), range, {.node = std::move(props)});
     }
+    // A VectorInput's Component entries, each converted by the published component descriptors.
+    std::optional<std::vector<BoundVectorComponent>> components(const Node& node) {
+        std::vector<BoundVectorComponent> made;
+        bool valid = true;
+        for (const auto& child : node.children) {
+            if (child.shape != Node::Shape::element || child.kind != "Component") {
+                report("view_kind", child.span,
+                       node.kind + " holds only Component elements, not '" + child.kind + "'.");
+                valid = false;
+                continue;
+            }
+            if (!child.children.empty()) {
+                report("view_property", child.children.front().span, "Component holds no child elements.");
+                valid = false;
+            }
+            std::optional<std::string> key, label;
+            const ViewScope::State *draft = nullptr, *value = nullptr;
+            std::set<std::string, std::less<>> seen;
+            for (const auto& property : child.properties) {
+                const auto name = (property.event ? "on " : "") + property.name;
+                const auto* descriptor = std::find_if(
+                    std::begin(widget_table::component_properties), std::end(widget_table::component_properties),
+                    [&](const ViewPropertyDescriptor& candidate) { return !property.event && candidate.name == name; });
+                if (!seen.insert(name).second) {
+                    report("view_property", property.span, "Set `" + name + "` once.");
+                    valid = false;
+                } else if (descriptor == std::end(widget_table::component_properties)) {
+                    report("view_property", property.span, "Component has no `" + name + "`.");
+                    valid = false;
+                } else if (name == "key") {
+                    key = identifier(property);
+                } else if (name == "label") {
+                    label = literal(property);
+                } else {
+                    (name == "draft" ? draft : value) = state(property, descriptor->states, descriptor->accepts);
+                }
+            }
+            for (const auto& descriptor : widget_table::component_properties)
+                if (descriptor.required && !seen.contains(descriptor.name)) {
+                    report("view_property", child.span, "Component needs `" + std::string(descriptor.name) + "`.");
+                    valid = false;
+                }
+            if (!key || !label || !draft || !value) {
+                valid = false;
+                continue;
+            }
+            made.push_back({std::move(*key), std::move(*label), bind(std::get<Signal<TextEditState>>(*draft)),
+                            bind(std::get<Signal<float>>(*value))});
+        }
+        if (!valid) return std::nullopt;
+        return made;
+    }
+    std::optional<Element> lower_vector_input(const Node& node, Props&& props, Arguments& arguments, bool) {
+        auto parts = components(node);
+        if (!arguments.valid || !parts) return std::nullopt;
+        NumberRange range;
+        for (auto [name, field] :
+             {std::pair{"min", &range.minimum}, std::pair{"max", &range.maximum}, std::pair{"step", &range.step}})
+            if (const auto* number = arguments.get<float>(name)) *field = decimal(*number);
+        return VectorInput(*arguments.get<Value<std::string>>("label"), std::move(*parts), range,
+                           {.node = std::move(props)});
+    }
     std::optional<Element> lower_slider(const Node&, Props&& props, Arguments& arguments, bool) {
         const auto* found = arguments.get<const ViewScope::State*>("value");
         if (!found) return std::nullopt;
@@ -1232,6 +1294,7 @@ constexpr Lowering lowerings[] = {
     {"Checkbox", &Loader::lower_checkbox},
     {"TextInput", &Loader::lower_text_input},
     {"NumberInput", &Loader::lower_number_input},
+    {"VectorInput", &Loader::lower_vector_input},
     {"Slider", &Loader::lower_slider},
     {"Tabs", &Loader::lower_tabs},
     {"Dropdown", &Loader::lower_choice},
@@ -1275,6 +1338,8 @@ std::optional<Element> detail::ViewLoader::element(const Node& node, bool root) 
             message = "Write an Option inside a Dropdown, ComboBox or RadioGroup.";
         else if (node.kind == "Tab")
             message = "Write a Tab inside Tabs.";
+        else if (node.kind == "Component")
+            message = "Write a Component inside a VectorInput.";
         else {
             const auto kinds = view_widgets();
             message = "Use a component or";

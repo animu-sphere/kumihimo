@@ -38,6 +38,20 @@ On the [runtime facade](../architecture/ui-model.md#implemented-c-runtime-facade
 - Execute each request with `CommandSnapshot::resolve_action` and `CommandExecutor`, then recompose. A rejected command leaves every accepted value and draft unchanged.
 - To scrub, route pointers through the same `NumberDragDispatcher` as NumberInputs; see [Scrub with the pointer](text-number-input.md#scrub-with-the-pointer). A press on a component's label (such as X) or field scrubs that component only, through its own command and range.
 
+## Bind the components
+
+On the runtime facade, a VectorInput can bind each component's draft and value, sharing one `NumberRange`:
+
+```cpp
+auto direction = ui::VectorInput("Key direction",
+                                 {{"x", "X", ui::bind(x_draft), ui::bind(x)},
+                                  {"y", "Y", ui::bind(y_draft), ui::bind(y)},
+                                  {"z", "Z", ui::bind(z_draft), ui::bind(z)}},
+                                 {-1, 1, 0.05}, {.node = {.id = "key"}});
+```
+
+Each component's generated command commits its own draft to its own float value, as a [NumberInput bound to its draft and value](text-number-input.md#bind-the-draft-and-the-value) does. Enter, Up/Down, Escape and a scrub on one component change only that component, and a draft that is not a number stays as typed. A [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views) writes the same control as a `VectorInput` with `min`, `max` and `step` and one `Component { key label draft: bind(...) value: bind(...) }` per component.
+
 ## Build and check
 
 ```powershell

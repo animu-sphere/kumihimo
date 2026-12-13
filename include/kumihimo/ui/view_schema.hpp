@@ -53,11 +53,12 @@ struct ViewPropertyDescriptor {
 
 // What an element holds.
 enum class ViewChildren {
-    none,      // No child elements.
-    elements,  // Any elements.
-    two_panes, // Exactly two elements.
-    options,   // Option entries.
-    tabs,      // Tab entries, whose children are the tab's panel.
+    none,       // No child elements.
+    elements,   // Any elements.
+    two_panes,  // Exactly two elements.
+    options,    // Option entries.
+    tabs,       // Tab entries, whose children are the tab's panel.
+    components, // Component entries, each a bound number field.
 };
 
 // A built-in element kind of a `.kumihimo` view: its properties beside those every element takes, and what it holds.
@@ -77,5 +78,7 @@ const ViewWidgetDescriptor* find_view_widget(std::string_view kind) noexcept;
 std::span<const ViewPropertyDescriptor> view_element_properties() noexcept;
 // The properties of an Option or a Tab entry.
 std::span<const ViewPropertyDescriptor> view_entry_properties() noexcept;
+// The properties of a VectorInput's Component entry.
+std::span<const ViewPropertyDescriptor> view_component_properties() noexcept;
 
 } // namespace kumihimo::authoring
