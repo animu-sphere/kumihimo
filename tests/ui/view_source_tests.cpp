@@ -2063,6 +2063,62 @@ view V { Column { id: root  Column { id: card  width: 40  height: 40  style: Glo
     }
 }
 
+// A font a view imports selects the FontId the host's fonts resolve its file to, as a font the host registers by
+// name does, ahead of a registered font of the same name, in an element and in a style.
+void font_imports() {
+    PlaceholderTextShaper text;
+    std::map<std::string, FontId, std::less<>> faces{{"fonts/display.ttf", FontId{12}}};
+    const ViewFonts fonts = [&](std::string_view file) -> std::optional<FontId> {
+        if (const auto found = faces.find(file); found != faces.end()) return found->second;
+        return std::nullopt;
+    };
+    const auto title = [](std::string_view header, std::string_view font) {
+        return std::string(header) + "style Title { font: " + std::string(font) +
+               " }\nview V {\n    Column {\n        id: root\n        Text { id: plain  text: \"A\"  font: " +
+               std::string(font) + " }\n        Text { id: styled  text: \"B\"  style: Title }\n    }\n}\n";
+    };
+    Runtime named({.viewport = {160, 80}, .text = &text}), imported({.viewport = {160, 80}, .text = &text});
+    named.font("display", FontId{12});
+    take(named.mount(take(Runtime::load_view(title("", "display"), "ui/title.kumihimo"))));
+    // The import's alias hides the font registered under the same name.
+    imported.font("Display", FontId{3});
+    imported.view_fonts(fonts);
+    const auto loaded = take(
+        Runtime::load_view(title("import font \"../fonts/display.ttf\" as Display\n", "Display"), "ui/title.kumihimo"));
+    check(loaded.font_files() == std::vector<std::string>{"fonts/display.ttf"},
+          "A view must name the font files it imports, by identity");
+    take(imported.mount(loaded));
+    same(named, imported, "An imported font must select what the same font registered by name selects");
+
+    const auto scope = ViewScope().fonts(fonts);
+    const auto expect = [&](const std::string& source, std::string_view code, std::string_view covered,
+                            const char* message, const ViewScope& given) {
+        check(reports(load(source, given), code, source, covered), message);
+    };
+    const std::string missing = "import font \"fonts/missing.otf\" as Missing\nview V { Text { text: \"A\"  font: "
+                                "Missing } }";
+    expect(missing, "view_import", "import font \"fonts/missing.otf\" as Missing",
+           "A font the host does not have must be rejected at its import", scope);
+    const std::string unresolved = "import font \"fonts/display.ttf\" as Display\nview V { Text { text: \"A\"  font: "
+                                   "Display } }";
+    expect(unresolved, "view_import", "import font \"fonts/display.ttf\" as Display",
+           "A view without the host's fonts must be rejected at its import", ViewScope());
+    for (const auto& [source, covered] :
+         {std::pair<std::string, std::string>{"import font \"fonts/display.png\" as D\nview V { Column { } }",
+                                              "import font \"fonts/display.png\" as D"},
+          {"import font \"../display.ttf\" as D\nview V { Column { } }", "import font \"../display.ttf\" as D"},
+          {"import image \"d.png\" as D\nimport font \"d.ttf\" as D\nview V { Column { } }", "D"}})
+        expect(source, "view_import", covered,
+               "A font import must name a font file within the root, under an alias "
+               "of its own",
+               scope);
+    check(check_view(take(LoadedView::parse("import font \"d.ttf\" as D\nview V {\n    input t: string\n    Text { "
+                                            "text: t  font: D }\n}\n",
+                                            "test.kumihimo")))
+              .empty(),
+          "A host-free check must accept an imported font");
+}
+
 // Gradients written in a view paint what the same C++ fills paint, as a background and as a shader fill's
 // fallback, and a state that gives a color hides a base rule's gradient, as the C++ fill modifier declares it.
 void gradients() {
@@ -4040,6 +4096,7 @@ int main() {
         combobox_parts();
         shaders();
         shader_shapes();
+        font_imports();
         gradients();
         shader_textures();
         shader_animation();

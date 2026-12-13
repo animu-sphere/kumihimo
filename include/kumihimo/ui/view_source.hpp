@@ -42,6 +42,10 @@ using ViewShaders = std::function<std::optional<ViewShader>(std::string_view fil
 // name. Core reads no image: a texture parameter carries the handle, and the host keeps the image bound while frames
 // that use it are in flight.
 using ViewImages = std::function<std::optional<ImageHandle>(std::string_view file)>;
+// The font of a file `import font "<file>" as <Alias>` names, by its identity relative to the host's asset root, such
+// as "fonts/display.ttf": the FontId whose face the host gave its text service, such as with TextShaper::set_face from
+// the file's bytes, or no value when the host has none of that name. Core reads no font file.
+using ViewFonts = std::function<std::optional<FontId>(std::string_view file)>;
 
 // The names a `.kumihimo` view refers to, which the host supplies: values a property reads, states a control binds,
 // lists a view repeats over and commands a control requests. A view reaches nothing else, so every name it uses is
@@ -102,6 +106,12 @@ public:
         images_ = std::move(images);
         return *this;
     }
+    // What each `import font` of the view names, which `font: <Alias>` selects ahead of a font registered under the
+    // same name. A view that selects an imported font needs one; without it, composing reports view_import.
+    ViewScope& fonts(ViewFonts fonts) {
+        fonts_by_file_ = std::move(fonts);
+        return *this;
+    }
     // Whether the scope holds anything under this name.
     bool contains(std::string_view name) const {
         return values_.contains(name) || states_.contains(name) || lists_.contains(name) || commands_.contains(name) ||
@@ -130,6 +140,7 @@ private:
     std::map<std::string, FontId, std::less<>> fonts_;
     ViewShaders shaders_;
     ViewImages images_;
+    ViewFonts fonts_by_file_;
     std::function<std::optional<ScrollBox>(std::string_view)> scroll_boxes_;
     friend struct detail::ViewLoader;
 };
@@ -256,6 +267,14 @@ public:
     }
     // The identity of each image file the view's files import, in the order they were loaded, each once.
     const std::vector<std::string>& image_files() const noexcept;
+    // What the view's `import font` lines name; it replaces the fallback's.
+    LoadedView& fonts(ViewFonts fonts) {
+        scope_.fonts(std::move(fonts));
+        return *this;
+    }
+    // The identity of each font file the view's files import, in the order they were loaded, each once: the files a
+    // host reads and gives its text service.
+    const std::vector<std::string>& font_files() const noexcept;
     // Composes the view as load_view does: each name resolves first to what this view binds, then to the
     // fallback's entry of that name, checked with its type. Reports view_kind, view_property, view_value and
     // view_name.
