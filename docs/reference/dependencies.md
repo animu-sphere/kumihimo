@@ -30,6 +30,7 @@ The backend option defaults OFF and performs no Vulkan/Slang discovery then. Wit
 | stb_truetype 1.28 | `kumihimo::fonts_builtin`, the [builtin font shaper](../architecture/text.md#implemented-builtin-font-shaper)'s face parsing, glyph mapping, kerning and rasterization | The unmodified `stb_truetype.h` of upstream commit `9f755b604db3492df2cbeb39bf84b81e3e3932e3` (`nothings/stb`), SHA-256 `428cfe93520f2aed5e413a220b0db5bba5b17e2ebe5a64e4a8efa9eeeb67ec5f`, committed under [third_party/stb](../../third_party/stb/README.md) with its update procedure. Compiled into the library with `STBTT_STATIC`, so it exports no symbol; no discovery or download | MIT or public domain (Unlicense), at the user's choice; Kumihimo uses it under MIT. Compiled into distributed libraries, so binary distributions carry its notice |
 | Inter 4.1 | `kumihimo::default_fonts`, the [default fonts](../architecture/text.md#implemented-default-fonts)' proportional face: Regular (400) and SemiBold (600) | Unmodified static TTFs `extras/ttf/Inter-Regular.ttf` and `extras/ttf/Inter-SemiBold.ttf` of the `v4.1` release archive of `rsms/inter`, committed under [third_party/fonts](../../third_party/fonts/README.md), whose [manifest](../../third_party/fonts/manifest.json) records each file's size and SHA-256 and the archive's; the build checks both and compiles the files in | OFL-1.1 with no Reserved Font Name; the first fonts Kumihimo redistributes outside test fixtures, under [font licensing](#font-licensing). Compiled into distributed libraries with their license text, which installs beside them |
 | JetBrains Mono 2.304 | `kumihimo::default_fonts`, the default monospaced face: Regular (400) and Bold (700) | Unmodified static TTFs `fonts/ttf/JetBrainsMono-Regular.ttf` and `fonts/ttf/JetBrainsMono-Bold.ttf` of the `v2.304` release archive of `JetBrains/JetBrainsMono`, recorded and checked through the same manifest | OFL-1.1 with no Reserved Font Name; distributed like Inter |
+| Noto Sans JP 2.004 pack | `kumihimo::default_fonts`' optional [Japanese pack](../architecture/text.md#implemented-japanese-font-pack): Regular (400) and Bold (700); the CJK release has no SemiBold | Unmodified `NotoSansJP-Regular.otf` and `NotoSansJP-Bold.otf` (CFF outlines, Japanese subset) of the `Sans2.004` release asset `16_NotoSansJP.zip` of `notofonts/noto-cjk`, committed under [third_party/fonts](../../third_party/fonts/README.md) and recorded in the same manifest with `"pack": "japanese"`; not compiled in: the library carries their sizes and SHA-256, which registration checks | OFL-1.1 with no Reserved Font Name; copyright Adobe, "Noto" a Google trademark. Redistributed as application assets, installed with `KUMIHIMO_INSTALL_JAPANESE_FONTS` beside their license text |
 | Noto Sans 2.015 | Latin [fixture font](../../tests/fixtures/fonts) (TrueType outlines) | Unmodified `NotoSans/unhinted/ttf/NotoSans-Regular.ttf` from release `NotoSans-v2.015` of `notofonts/latin-greek-cyrillic`, SHA-256 `f3961a9cde016d41a4879aecda1474d3a36d6bf54fa0e4643de029cc2248b0e8` | OFL-1.1 with no Reserved Font Name; license text beside the font; test data, not a bundled default |
 | Noto Sans JP 2.004 | Japanese fixture font (CFF outlines, Japanese subset) | Unmodified `Sans/SubsetOTF/JP/NotoSansJP-Regular.otf` at tag `Sans2.004` of `notofonts/noto-cjk`, SHA-256 `dff723ba59d57d136764a04b9b2d03205544f7cd785a711442d6d2d085ac5073` | OFL-1.1 with no Reserved Font Name; license text beside the font; test data, not a bundled default |
 
@@ -60,12 +61,6 @@ OpenUSD, Chromium/WebView, a JavaScript VM, Qt, and large application frameworks
 
 Evaluate C++ integration/FFI and build acquisition, code/data size, required locale/Unicode/formatting features, fallback/missing-data diagnostics, data generation and version identity, licensing, and reproducibility with fixed fixtures. Message formatting and text Unicode services may share data without sharing widget APIs or importing implementation types into core. Declare code and data requirements separately; require no automatic fetch or mandatory Rust/locale SDK for core-only builds. Adopt versions and acquisition only through the process below, with configuration evidence in [support](support-matrix.md).
 
-## Proposed font choices
-
-The [fonts proposal](../proposals/fonts.md) names this candidate; it is not adopted and needs its own record under the requirements below.
-
-- **Noto Sans JP** as an optional [Japanese pack](../proposals/fonts.md#fallback-and-japanese): an OFL-1.1 candidate whose files, version and hashes are not selected. The fixture subset above is test data, not the pack.
-
 ## Adoption requirements
 
 For each adopted dependency, record the owner module, purpose, pinned or constrained version, license/redistribution terms, acquisition method, and tested toolchain/platform combinations. Explain whether it is needed at build time, application runtime, or only for development.
@@ -92,7 +87,7 @@ A later packaging step may record font asset metadata (source, family, license i
 ## Decisions still required
 
 - Additional compiler/toolchain validation and optional-module dependency acquisition.
-- Text: an emoji fixture font, further fixture faces needed by fallback/weight tests, the [proposed Japanese pack](#proposed-font-choices), and an MSDF generation implementation (library or in-repository) when MSDF glyphs are scheduled. HarfBuzz/FreeType for other platforms or triplets need their own records.
+- Text: an emoji fixture font, further fixture faces needed by fallback/weight tests, and an MSDF generation implementation (library or in-repository) when MSDF glyphs are scheduled. HarfBuzz/FreeType for other platforms or triplets need their own records.
 - Deployment/redistribution policy for packaged native hosts and future SDK/compiler upgrades.
 - Explicit JSON version migrations and expanded property schemas, when a consumer requires them.
 

@@ -25,6 +25,8 @@ option(KUMIHIMO_BUILD_VULKAN "Build the optional Vulkan renderer and GPU fixture
 option(KUMIHIMO_BUILD_FONTS_BUILTIN "Build the stb_truetype text services (kumihimo::fonts_builtin)" ON)
 # Embeds the fonts of third_party/fonts; needs no external library either.
 option(KUMIHIMO_BUILD_DEFAULT_FONTS "Build the embedded Inter and JetBrains Mono fonts (kumihimo::default_fonts)" ON)
+option(KUMIHIMO_INSTALL_JAPANESE_FONTS
+    "Install the optional Noto Sans JP pack under share/kumihimo/font-packs/japanese (with default fonts)" OFF)
 option(KUMIHIMO_BUILD_FONTS "Build the optional HarfBuzz/FreeType text services and font fixtures" OFF)
 # cmake/KumihimoFontBundle.cmake: the installed fonts component carries the
 # static HarfBuzz and FreeType libraries it was built with.

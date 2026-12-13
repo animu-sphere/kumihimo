@@ -2,6 +2,7 @@
 #include "../../src/detail/sha256.hpp"
 #include "../check.hpp"
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -11,6 +12,7 @@
 #include <vector>
 #ifdef KUMIHIMO_HAS_FONTS_BUILTIN
 #include <kumihimo/default_fonts/font_roles.hpp>
+#include <kumihimo/default_fonts/japanese_fonts.hpp>
 #include <kumihimo/fonts_builtin/builtin_font_shaper.hpp>
 #include <kumihimo/inspection/inspection.hpp>
 #include <kumihimo/ui/runtime.hpp>
@@ -226,6 +228,94 @@ view Roles {
     check(!rejected && has(rejected.diagnostics, "font_id_conflict", "/aliases/ui/font"),
           "An alias on a face's FontId must be reported at the alias");
 }
+
+std::vector<std::byte> pack_file(const fonts::FontPackRecord& record) {
+    std::ifstream file(std::string(KUMIHIMO_FONTS_DIR) + "/noto-sans-jp/" + std::string(record.file), std::ios::binary);
+    check(bool(file), "Cannot read the pack file " + std::string(record.file));
+    std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    std::vector<std::byte> out(bytes.size());
+    std::memcpy(out.data(), bytes.data(), bytes.size());
+    return out;
+}
+
+// The Japanese pack: records of files outside the library, verified registration, and the default roles falling
+// back to the face of the nearest weight, so mixed Japanese and Latin text displays without missing glyphs.
+void japanese_pack() {
+    using fonts::JapaneseFont;
+    const auto records = fonts::japanese_fonts();
+    check(records.size() == 2, "The pack must list Regular and Bold");
+    const auto manifest = read_manifest();
+    for (std::size_t i = 0; i < records.size(); ++i) {
+        const auto& record = records[i];
+        check(record.font == static_cast<JapaneseFont>(i) && &fonts::japanese_font(record.font) == &record &&
+                  record.family == "Noto Sans JP" && record.version == "2.004" && record.license == "OFL-1.1" &&
+                  record.weight == (i == 0 ? 400 : 700),
+              std::string(record.id) + " metadata");
+        const auto bytes = pack_file(record);
+        check(bytes.size() == record.bytes &&
+                  kumihimo::detail::sha256_hex({reinterpret_cast<const char*>(bytes.data()), bytes.size()}) ==
+                      record.sha256 &&
+                  manifest.find("\"sha256\": \"" + std::string(record.sha256) + "\"") != std::string::npos,
+              std::string(record.id) + " file differs from its record");
+        check(record.license_text.find("SIL OPEN FONT LICENSE Version 1.1") != std::string_view::npos,
+              std::string(record.id) + " license text");
+    }
+    const auto regular = pack_file(records[0]), bold = pack_file(records[1]);
+    const fonts::JapaneseFontFiles files{regular, bold};
+
+    // Before the default fonts exist, or with other bytes, nothing is registered.
+    BuiltinFontShaper empty;
+    auto rejected = fonts::register_japanese_fonts(empty, files);
+    check(has(rejected, "unknown_font", "/aliases/ui") && has(rejected, "unknown_font", "/aliases/mono") &&
+              !empty.has_face(FontId{6}),
+          "The pack must need the default aliases");
+    BuiltinFontShaper shaper;
+    const auto roles = take(fonts::register_default_fonts(shaper));
+    rejected = fonts::register_japanese_fonts(shaper, {bold, regular});
+    check(has(rejected, "font_pack_mismatch", "/files/noto_sans_jp_regular") &&
+              has(rejected, "font_pack_mismatch", "/files/noto_sans_jp_bold") && !shaper.has_face(FontId{6}),
+          "Files other than the recorded ones must be rejected before registration");
+
+    const auto style_of = [](const FontRoleStyle& role) { return TextStyle{role.font, role.size, {}, role.weight}; };
+    constexpr std::string_view mixed = "\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e UI / GPU 16.67 ms";
+    // Without the pack, Latin text works and the three Japanese scalars are missing, reported once.
+    const auto without = take(shaper.shape(mixed, style_of(*roles.ui)));
+    const auto missing = shaper.shape(mixed, style_of(*roles.ui));
+    check(missing.diagnostics.size() == 1 && missing.diagnostics[0].code == "missing_glyph" &&
+              missing.diagnostics[0].severity == Severity::warning && without.glyphs[0].id == 0 &&
+              without.glyphs[2].id == 0 && without.glyphs[4].id != 0,
+          "Without the pack, the Japanese glyphs must be missing and reported");
+
+    check(fonts::register_japanese_fonts(shaper, files).empty(), "The recorded files must register");
+    const FontId jp_regular{6}, jp_bold{7};
+    const auto face = [](DefaultFont font) { return FontId{1 + static_cast<std::uint32_t>(font)}; };
+    struct Case {
+        FontRole role;
+        FontId latin, japanese;
+    };
+    for (const auto& [role, latin, japanese] :
+         {Case{FontRole::ui, face(DefaultFont::inter_regular), jp_regular},
+          Case{FontRole::heading, face(DefaultFont::inter_semibold), jp_bold},
+          Case{FontRole::caption, face(DefaultFont::inter_regular), jp_regular},
+          Case{FontRole::mono, face(DefaultFont::jetbrains_mono_regular), jp_regular},
+          Case{FontRole::numeric, face(DefaultFont::jetbrains_mono_regular), jp_regular}}) {
+        const auto name = std::string(to_string(role));
+        const auto style = style_of(*roles[role]);
+        const auto run = shaper.shape(mixed, style);
+        check(run && run.diagnostics.empty() && run.value->glyphs.size() == without.glyphs.size(),
+              name + ": mixed text must shape without a missing glyph");
+        for (std::size_t i = 0; i < run.value->glyphs.size(); ++i) {
+            const auto& glyph = run.value->glyphs[i];
+            check(glyph.id != 0 && glyph.font == (i < 3 ? japanese : latin),
+                  name + ": glyph " + std::to_string(i) + " came from another face");
+        }
+        check(run.value->metrics.line_height == without.metrics.line_height || role != FontRole::ui,
+              "The fallback face must not change the role's line metrics");
+        const auto raster = shaper.rasterize({japanese, run.value->glyphs[0].id, 14 * 64});
+        check(raster && raster.value->width > 0 && validate(*raster.value).empty(),
+              name + ": the Japanese glyph must rasterize");
+    }
+}
 #endif
 
 } // namespace
@@ -236,6 +326,7 @@ int main() {
 #ifdef KUMIHIMO_HAS_FONTS_BUILTIN
         builtin_display();
         roles();
+        japanese_pack();
 #endif
         std::cout << "Default fonts checks passed.\n";
     } catch (const std::exception& error) {
