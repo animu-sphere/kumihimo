@@ -540,6 +540,31 @@ struct detail::ViewLoader {
         report("view_value", written.span, "Give `" + property.name + "` one of " + std::string(words) + ".");
         return std::nullopt;
     }
+    // Edge lengths: one number, vertical and horizontal, or top, right, bottom and left, each at least 0.
+    std::optional<Edges> edges(const Property& property) {
+        const auto& written = property.value;
+        const auto& n = written.numbers;
+        if (written.form != Written::Form::numbers || written.percent ||
+            (n.size() != 1 && n.size() != 2 && n.size() != 4)) {
+            report("view_value", written.span,
+                   "Give `" + property.name + "` one number, vertical and horizontal, or top, right, bottom and left.");
+            return std::nullopt;
+        }
+        if (std::any_of(n.begin(), n.end(), [](float value) { return value < 0; })) {
+            report("view_value", written.span, "Give `" + property.name + "` lengths of at least 0.");
+            return std::nullopt;
+        }
+        return n.size() == 1   ? Edges{n[0], n[0], n[0], n[0]}
+               : n.size() == 2 ? Edges{n[0], n[1], n[0], n[1]}
+                               : Edges{n[0], n[1], n[2], n[3]};
+    }
+    // An offset of a positioned box: points, negative allowed, or a bare `auto` for automatic placement.
+    std::optional<std::optional<float>> offset(const Property& property) {
+        if (property.value.form == Written::Form::name && property.value.text == "auto" && !local("auto"))
+            return std::optional<float>{};
+        if (const auto value = number(property)) return std::optional<float>{*value};
+        return std::nullopt;
+    }
     std::optional<Color> color(const Property& property) {
         if (property.value.form == Written::Form::color) return property.value.color;
         report("view_value", property.value.span, "Give `" + property.name + "` a color.");
@@ -557,15 +582,11 @@ struct detail::ViewLoader {
             else
                 report("view_value", property.value.span, "Give `classes` one or more strings.");
         } else if (name == "padding") {
-            const auto& n = property.value.numbers;
-            if (property.value.form != Written::Form::numbers || property.value.percent ||
-                (n.size() != 1 && n.size() != 2 && n.size() != 4))
-                report("view_value", property.value.span,
-                       "Give `padding` one number, vertical and horizontal, or top, right, bottom and left.");
-            else
-                style.padding = n.size() == 1   ? Edges{n[0], n[0], n[0], n[0]}
-                                : n.size() == 2 ? Edges{n[0], n[1], n[0], n[1]}
-                                                : Edges{n[0], n[1], n[2], n[3]};
+            if (const auto value = edges(property)) style.padding = *value;
+        } else if (name == "margin") {
+            if (const auto value = edges(property)) style.margin = *value;
+        } else if (name == "border") {
+            if (const auto value = edges(property)) style.border = *value;
         } else if (name == "gap") {
             if (const auto value = number(property)) style.gap = *value;
         } else if (name == "width") {
@@ -614,6 +635,25 @@ struct detail::ViewLoader {
             if (const auto value = color(property)) style.background = *value;
         } else if (name == "color") {
             if (const auto value = color(property)) style.color = *value;
+        } else if (name == "border_color") {
+            if (const auto value = color(property)) style.border_color = *value;
+        } else if (name == "corner_radius") {
+            if (const auto value = number(property)) {
+                if (*value < 0)
+                    report("view_value", property.value.span, "Give `corner_radius` points of at least 0.");
+                else
+                    style.corner_radius = *value;
+            }
+        } else if (name == "overflow") {
+            if (const auto value = keyword(property, overflow_words)) style.overflow = *value;
+        } else if (name == "position") {
+            if (const auto value = keyword(property, position_words)) style.position = *value;
+        } else if (name == "left" || name == "top" || name == "right" || name == "bottom") {
+            if (const auto value = offset(property))
+                (name == "left"    ? style.left
+                 : name == "top"   ? style.top
+                 : name == "right" ? style.right
+                                   : style.bottom) = *value;
         } else {
             return false;
         }

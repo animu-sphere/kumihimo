@@ -1510,6 +1510,67 @@ view Styled {
           "Two files of a view must not declare one style");
 }
 
+// Margins, borders, corner radii, overflow and absolute placement written in a view, on an element and in a style,
+// present what the same C++ style declarations present.
+void box_style_parity() {
+    PlaceholderTextShaper text;
+    const Color edge{0.2f, 0.3f, 0.4f, 1};
+    Runtime cpp({.viewport = {320, 200}, .text = &text}), view({.viewport = {320, 200}, .text = &text});
+    for (auto* app : {&cpp, &view}) (void)take(app->command(Command("app.tool", "Tool").run([](Change&) {})));
+    const StyleDeclarations toolbar{.border = Edges{1, 2, 1, 2},
+                                    .padding = Edges{4, 4, 4, 4},
+                                    .border_color = edge,
+                                    .corner_radius = 6.0f,
+                                    .position = Position::absolute,
+                                    .left = std::optional<float>{8.0f},
+                                    .top = std::optional<float>{-4.0f}};
+    take(
+        cpp.mount(Column({Column({}).id("scene").style({.height = Dimension::points(120), .margin = Edges{4, 8, 4, 8}}),
+                          Row({Button("Orbit", "app.tool").id("orbit").style({.corner_radius = 3.0f})})
+                              .id("toolbar")
+                              .classes({"Toolbar"})
+                              .style(toolbar),
+                          Text("Status").id("status").style({.position = Position::absolute,
+                                                             .right = std::optional<float>{0.0f},
+                                                             .bottom = std::optional<float>{0.0f}})})
+                      .id("root")
+                      .style({.overflow = Overflow::clip})));
+    const std::string source = R"view(
+style Toolbar {
+    position: absolute
+    left: 8
+    top: -4
+    border: 1 2
+    border_color: rgb(0.2, 0.3, 0.4)
+    corner_radius: 6
+    padding: 4
+}
+view Boxes {
+    Column {
+        id: root
+        overflow: clip
+        Column { id: scene  margin: 4 8  height: 120 }
+        Row { id: toolbar  style: Toolbar  Button { id: orbit  label: "Orbit"  corner_radius: 3  on activate: app.tool } }
+        Text { id: status  text: "Status"  position: absolute  right: 0  bottom: 0  left: auto }
+    }
+}
+)view";
+    take(view.mount(take(Runtime::load_view(source, "boxes.kumihimo"))));
+    same(cpp, view, "A view's box styles must present what the same C++ declarations present");
+
+    const auto expect = [&](const std::string& written, std::string_view covered, const char* message) {
+        check(reports(load(written), "view_value", written, covered), message);
+    };
+    expect("view V { Column { border: -1 } }", "-1", "A negative border must be reported at its value");
+    expect("view V { Column { margin: 1 2 3 } }", "1 2 3", "Three margins must be reported");
+    expect("view V { Column { padding: 4 -2 } }", "4 -2", "A negative padding must be reported at its value");
+    expect("view V { Column { corner_radius: -3 } }", "-3", "A negative corner radius must be reported");
+    expect("view V { Column { overflow: hidden } }", "hidden", "An undeclared overflow must be reported");
+    expect("view V { Column { position: fixed } }", "fixed", "An undeclared position must be reported");
+    expect("view V { Column { left: \"8\" } }", "\"8\"", "A quoted offset must be reported");
+    expect("view V { Column { top: 10% } }", "10%", "A percentage offset must be reported");
+}
+
 // A horizontal RadioGroup written in a view presents what the same C++ RadioGroup presents, and a press, an arrow
 // key and Activate check the same keys in both.
 void radio_group_parity() {
@@ -2730,6 +2791,7 @@ int main() {
         fonts();
         font_roles();
         styles();
+        box_style_parity();
         diagnostics();
         runtime_names();
         reload();
