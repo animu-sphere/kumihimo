@@ -9,6 +9,7 @@
 #include <cmath>
 #include <deque>
 #include <set>
+#include <utility>
 
 namespace kumihimo::authoring {
 namespace {
@@ -108,6 +109,7 @@ struct detail::ViewLoader {
     };
     std::vector<Repetition> repetitions;
     std::size_t depth = 0; // Elements being composed, outermost first.
+    bool styling = false;  // Whether a style's declarations are being made, which read no names.
     // What an invocation passes to a named slot, where it was written and whether a Slot placed it.
     struct Fill {
         std::vector<Element> content;
@@ -741,6 +743,15 @@ struct detail::ViewLoader {
                 valid = false;
                 continue;
             }
+            const auto form = member.value.form;
+            if (styling &&
+                (form == Written::Form::name || form == Written::Form::expression || form == Written::Form::bind)) {
+                report("view_value", member.value.span,
+                       "A style's shader values are written out, such as `0.4` or `#FF0000`; read host values in "
+                       "an element's fill instead.");
+                valid = false;
+                continue;
+            }
             if (fill_setting(member.name)) {
                 valid = setting(member, made) && valid;
                 continue;
@@ -910,16 +921,18 @@ struct detail::ViewLoader {
     }
     // The declarations a style's properties, or those of one of its state blocks, make.
     StyleDeclarations declarations(const Node& node) {
+        // A style is resolved once for the sheet, so its shader values are written out rather than read.
+        struct Styling {
+            bool& flag;
+            bool earlier;
+            ~Styling() { flag = earlier; }
+        } scoped{styling, std::exchange(styling, true)};
         Props props;
         std::set<std::string, std::less<>> seen;
         for (const auto& property : node.properties) {
             const auto& name = property.name;
             if (!seen.insert(name).second)
                 report("view_property", property.span, "Set `" + name + "` once.");
-            else if (property.value.form == Written::Form::shader)
-                report("view_value", property.value.span,
-                       "A style cannot give a shader fill yet; give it on the element as `" + name + ": " +
-                           property.value.text + " { ... }`.");
             else if (name == "id" || name == "key" || name == "classes" || name == "font_role" || name == "style" ||
                      !common(property, props))
                 report("view_property", property.span,
