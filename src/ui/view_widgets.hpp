@@ -164,6 +164,11 @@ inline constexpr P table_properties[] = {
      .required = true,
      .accepts = "the record field whose string or number tells the rows apart"},
 };
+inline constexpr P external_texture_properties[] = {
+    {.name = "label", .type = string, .required = true, .accepts = "a string"},
+    {.name = "texture", .type = string, .required = true, .accepts = "the name of the host's texture slot"},
+    {.name = "fit", .type = keyword, .fallback = "fill", .accepts = "fill, contain or cover"},
+};
 inline constexpr P line_plot_properties[] = {
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
     {.name = "series", .type = data, .required = true, .accepts = "std::vector<PlotSeries>"},
@@ -205,6 +210,7 @@ inline constexpr W widgets[] = {
     {"VerticalScrollbar", scrollbar_properties, none},
     {"HorizontalScrollbar", scrollbar_properties, none},
     {"Table", table_properties, columns},
+    {"ExternalTextureView", external_texture_properties, elements},
     {"LinePlot", line_plot_properties, none},
 };
 

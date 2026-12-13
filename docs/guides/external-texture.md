@@ -31,6 +31,28 @@ The image paints above the view's background and below its inset shadow, border,
 
 In a UI JSON document the view is an ordinary Box with the string properties `external_texture` (the slot) and `external_texture_fit`; see the [format](../../formats/kumihimo-ui/README.md).
 
+### Place it from a view
+
+A [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views) writes the same view, with its overlay as children; an expression names one slot per record:
+
+```text
+ExternalTextureView {
+    id: scene
+    label: "Scene"
+    texture: "scene"
+    fit: cover
+    Row { id: toolbar stack_horizontal: start stack_vertical: start
+        Button { id: orbit label: "Orbit" on activate: app.orbit }
+    }
+}
+for layer in layers {
+    ExternalTextureView { key: layer.id id: "shadow-" + layer.id label: "Shadow layer " + layer.id
+                          texture: "shadow-" + layer.id fit: contain width: 64 height: 64 }
+}
+```
+
+A slot the host has not bound shows the view's own background, as in C++.
+
 ## Produce frames at the requested size
 
 After layout, ask what each slot needs:
