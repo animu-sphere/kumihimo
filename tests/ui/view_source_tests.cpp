@@ -2684,8 +2684,9 @@ void color_picker_parity() {
     const auto open = cpp.state("background_open", false);
     take(cpp.mount([&] {
         auto parts = ColorPicker("Background", bind(color), bind(open), {.node = {.id = "background"}});
-        return Column({ScrollView({Text("Scene").id("heading"), std::move(parts.field)}).id("inspector").height(60),
-                       std::move(parts.panel)})
+        return Column({ScrollView({Text("Scene").id("heading"), std::move(parts.field), std::move(parts.panel)})
+                           .id("inspector")
+                           .height(60)})
             .id("root");
     }));
     const auto background = view.state("background", HsvColor{210, 0.4, 0.6});
@@ -2730,6 +2731,10 @@ view Inspector {
     const auto hue = box(view, "background-hue");
     check(hue.origin.y > inspector.origin.y + inspector.size.height,
           "The panel must open past the scroll view's edge, unclipped");
+    const auto& elements = view.inspection().elements;
+    const auto panel = take(resolve_target(view.inspection(), AuthorIdTarget{"background-panel"})).index;
+    check(elements[panel].parent == take(resolve_target(view.inspection(), AuthorIdTarget{"inspector"})).index,
+          "The view composes the panel beside its trigger, inside the scroll view");
     for (auto* app : {&cpp, &view}) (void)send(*app, KeyDown{Key::right}, CommandSource::keyboard);
     check(background.read() == HsvColor{210, 0.45, 0.6} && color.read() == background.read(),
           "A key on the area must set the bound color alike");
