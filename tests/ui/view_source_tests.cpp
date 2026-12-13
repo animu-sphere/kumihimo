@@ -2024,6 +2024,135 @@ view V { Column { id: root  Column { id: card  width: 40  height: 40  style: Glo
           "A host-free check must check a shader instance's alias only");
 }
 
+// Animated shader parameters written in a view request what the same C++ tracks request, and paint samples them
+// at the host time alike; a parameter given only by its animation takes its first keyframe as its value.
+void shader_animation() {
+    PlaceholderTextShaper text;
+    const ShaderParameters aurora{ShaderProfile::fill_v1,
+                                  {{"intensity", ProceduralValueKind::number},
+                                   {"tint", ProceduralValueKind::color},
+                                   {"center", ProceduralValueKind::point}}};
+    const ShaderParameters blob{ShaderProfile::sdf_v1, {{"wobble", ProceduralValueKind::number}}};
+    const ShaderParameters mosaic{ShaderProfile::fill_texture_v1, {{"tiles", ProceduralValueKind::texture}}};
+    const ViewShaders shaders = [&](std::string_view file) -> std::optional<ViewShader> {
+        if (file == "shaders/aurora.slang") return ViewShader{"test.aurora", aurora};
+        if (file == "shaders/blob.slang") return ViewShader{"test.blob", blob};
+        if (file == "shaders/mosaic.slang") return ViewShader{"test.mosaic", mosaic};
+        return std::nullopt;
+    };
+    ShaderCatalog catalog;
+    catalog.fills.emplace("test.aurora", aurora);
+    catalog.shapes.emplace("test.blob", blob);
+    const std::string header = "import shader \"shaders/aurora.slang\" as Aurora\nimport shader "
+                               "\"shaders/blob.slang\" as Blob\nimport shader \"shaders/mosaic.slang\" as Mosaic\n";
+    const std::string badge = header + R"view(
+view Badge {
+    Column {
+        id: root
+        Column {
+            id: badge
+            width: 40
+            height: 40
+            background: Aurora {
+                center: 0.5 0.5
+                animate intensity {
+                    0s: 0.14
+                    3s: peak
+                    6s: 0.14
+                    repeat: true
+                    easing: ease_in_out
+                }
+                animate tint { 0s: #000000  1500ms: #FFFFFF }
+                fallback: #203040
+            }
+            shape: Blob {
+                wobble: 0.2
+                animate wobble { 0s: 0.2  2s: 0.6 }
+            }
+        }
+    }
+}
+)view";
+    Runtime cpp({.viewport = {160, 80}, .text = &text, .shaders = &catalog}),
+        view({.viewport = {160, 80}, .text = &text, .shaders = &catalog});
+    const auto peak = view.state("peak", .34f);
+    using Key = ShaderParameterKeyframe;
+    take(cpp.mount(
+        Column({Column({})
+                    .id("badge")
+                    .width(40.f)
+                    .height(40.f)
+                    .fill(Shader("test.aurora")
+                              .param("intensity", .14f)
+                              .param("tint", Color{0, 0, 0, 1})
+                              .param("center", Point{.5f, .5f})
+                              .animate("intensity",
+                                       {{Key{0, .14f}, Key{3, .34f}, Key{6, .14f}}, Easing::ease_in_out, true})
+                              .animate("tint", {{Key{0, Color{0, 0, 0, 1}}, Key{1.5f, Color{1, 1, 1, 1}}}})
+                              .fallback(Color{0x20 / 255.0f, 0x30 / 255.0f, 0x40 / 255.0f, 1}))
+                    .shape(Sdf("test.blob").param("wobble", .2f).animate("wobble", {{Key{0, .2f}, Key{2, .6f}}}))})
+            .id("root")));
+    view.view_shaders(shaders);
+    take(view.mount(take(Runtime::load_view(badge, "badge.kumihimo"))));
+    same(cpp, view, "A view's animated parameters must request what the same C++ tracks request");
+    for (const double time : {1.0, 4.5, 7.25}) {
+        take(cpp.advance(time));
+        take(view.advance(time));
+        same(cpp, view, "A view's animated parameters must paint what the same C++ tracks paint at a host time");
+    }
+    check(time_dependent(view.frame()), "A repeating animation must ask for further frames");
+
+    const auto scope = ViewScope().shaders(shaders).state("peak", peak);
+    const auto expect = [&](std::string_view fill, std::string_view code, std::string_view covered,
+                            const char* message) {
+        const auto source = header + "view V { Column { background: " + std::string(fill) + " } }";
+        check(reports(load(source, scope), code, source, covered), message);
+    };
+    const std::string rest = "tint: #FFFFFF  center: 0 0";
+    expect("Aurora { " + rest + "  animate glow { 0s: 1  1s: 2 } }", "view_property", "glow",
+           "An animation must name a declared parameter");
+    expect("Mosaic { animate tiles { 0s: 1  1s: 2 } }", "view_value", "tiles", "A texture parameter must not animate");
+    expect("Aurora { " + rest + "  animate intensity { 0s: 1 } }", "view_value", "intensity",
+           "An animation must have at least two keyframes");
+    expect("Aurora { " + rest + "  animate intensity { 1s: 1  2s: 2 } }", "view_value", "1s",
+           "An animation must start at 0s");
+    expect("Aurora { " + rest + "  animate intensity { 0s: 1  2s: 2  2000ms: 3 } }", "view_value", "2000ms",
+           "Keyframe times must increase");
+    expect("Aurora { " + rest + "  animate intensity { 0s: 1  1s: #FFFFFF } }", "view_value", "#FFFFFF",
+           "A keyframe must take the parameter's kind");
+    expect("Aurora { intensity: 1  center: 0 0  animate tint { 0s: #000000  1s: peak } }", "view_name", "peak",
+           "A color keyframe must not read a number state");
+    expect("Aurora { " + rest + "  animate intensity { 0s: 1  1s: 2  loop: true } }", "view_property", "loop: true",
+           "An animation must take only its own settings");
+    expect("Aurora { " + rest + "  animate intensity { 0s: 1  1s: 2  repeat: yes } }", "view_value", "yes",
+           "An animation's repeat must be true or false");
+    expect("Aurora { " + rest + "  animate intensity { 0s: 1  1s: 2  easing: wobbly } }", "view_value", "wobbly",
+           "An animation's easing must be one the runtime has");
+    expect("Aurora { " + rest + "  animate intensity { 0s: 1  1s: 2 }  animate intensity { 0s: 1  1s: 2 } }",
+           "view_property", "animate intensity { 0s: 1  1s: 2 }", "A parameter must animate once");
+    expect("Aurora { " + rest + "  animate intensity { 0s: 1  1s: token(level) } }", "view_value", "token(level)",
+           "A keyframe must not read a token");
+    for (const auto& [source, covered] : {std::pair{header + "view V { Column { background: Aurora { animate "
+                                                             "intensity { 0: 1  1s: 2 } } } }",
+                                                    std::string_view("0")},
+                                          std::pair{header + "view V { Column { gap: 2s } }", std::string_view("2s")}})
+        check(reports(load(source, scope), "view_syntax", source, covered),
+              "A keyframe's time must be written in s or ms, and only a keyframe takes one");
+    {
+        const auto source = header + "style S { background: Aurora { " + rest +
+                            "  animate intensity { 0s: 1  1s: peak } } }\nview V { Column { } }";
+        check(reports(take(LoadedView::parse(source, "test.kumihimo")).sheet(scope), "view_value", source, "peak"),
+              "A style's keyframe must not read a name");
+    }
+    // The formatter writes an animation as a block and keeps its times as written.
+    const std::string messy = header + "view V { Column { background: Aurora { " + rest +
+                              "\nanimate  intensity {0s : 1\n 1500ms:2 repeat:true } } } }";
+    const auto formatted = take(format_view(messy, "a.kumihimo"));
+    check(take(format_view(formatted, "a.kumihimo")) == formatted && formatted.find("1500ms: 2") != std::string::npos &&
+              formatted.find("animate intensity {") != std::string::npos,
+          "format_view must write an animation as a block, idempotently, keeping its times");
+}
+
 // A Slang shape written in a view requests what the same C++ Sdf requests, with its stroke and glow, and a fill
 // paints inside it; where no backend has the shape, the element's own corner radius gives the fallback geometry.
 void shader_shapes() {
@@ -3667,6 +3796,7 @@ int main() {
         combobox_parts();
         shaders();
         shader_shapes();
+        shader_animation();
         theme_tokens();
         diagnostics();
         runtime_names();
