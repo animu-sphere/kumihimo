@@ -155,8 +155,8 @@ struct PropertyFieldsProps {
     // composed as its <id>-status Text while nonempty. Kumihimo reads no file system.
     std::map<std::string, std::string, std::less<>> statuses;
 };
-// Generated Inspector parts. Compose `rows` in a PropertyGrid and `layers` directly under the root
-// after ordinary content.
+// Generated Inspector parts. Compose `rows` in a PropertyGrid and `layers` anywhere below the root, such as right
+// after the PropertyGrid.
 struct PropertyFieldParts {
     std::vector<InspectorRow> rows;
     std::vector<Element> layers; // ComboBox and SearchableComboBox lists and ColorPicker panels, in declaration order.

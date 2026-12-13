@@ -160,20 +160,36 @@ Result<NodeHandle> resolve_target(const InspectionSnapshot& snapshot, const Insp
         // Topmost painted first: the reverse of the z_index paint order over the observed hierarchy.
         const auto layer = [](const InspectionElement& element) {
             return std::any_of(element.properties.begin(), element.properties.end(), [](const auto& property) {
-                const auto* modal = property.value ? std::get_if<bool>(&*property.value) : nullptr;
+                const auto* flag = property.value ? std::get_if<bool>(&*property.value) : nullptr;
                 return ((property.name == property_names::popup_anchor ||
                          property.name == property_names::drag_preview_x) &&
                         property.authored) ||
-                       (property.name == property_names::modal && modal && *modal);
+                       ((property.name == property_names::modal || property.name == property_names::portal) && flag &&
+                        *flag);
             });
         };
+        const auto modal = [](const InspectionElement& element) {
+            return std::any_of(element.properties.begin(), element.properties.end(), [](const auto& property) {
+                const auto* flag = property.value ? std::get_if<bool>(&*property.value) : nullptr;
+                return property.name == property_names::modal && flag && *flag;
+            });
+        };
+        // Layers, and the Modal with the layers declared inside it, which are presented above the others.
+        std::vector<bool> layers(elements.size()), topmost(elements.size());
+        for (std::size_t i = 0; i < elements.size(); ++i) {
+            layers[i] = layer(elements[i]);
+            const auto above = elements[i].parent;
+            topmost[i] = modal(elements[i]) || (above != no_inspection_parent && above < i && topmost[above]);
+        }
+        // Stacking follows presentation: a layer below the root is presented as a child of the root.
         const auto parent = [&](std::uint32_t i) {
-            return elements[i].parent == no_inspection_parent ? detail::no_order_parent : elements[i].parent;
+            if (elements[i].parent == no_inspection_parent) return detail::no_order_parent;
+            return layers[i] ? 0u : elements[i].parent;
         };
         const auto order = detail::stacking_order(elements.size(), parent, [&](std::uint32_t i) {
-            const auto at = elements[i].parent;
-            return detail::stacking_key(at != no_inspection_parent && elements[at].parent == no_inspection_parent,
-                                        layer(elements[i]), elements[i].style.z_index);
+            const auto at = parent(i);
+            return detail::stacking_key(at != detail::no_order_parent && elements[at].parent == no_inspection_parent,
+                                        layers[i], elements[i].style.z_index, topmost[i]);
         });
         for (auto it = order.rbegin(); it != order.rend(); ++it) {
             const auto i = *it;

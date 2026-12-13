@@ -129,14 +129,29 @@ std::vector<Diagnostic> validate_layout_snapshot(const UiTree* tree, std::span<c
         std::uint32_t parent;
     };
     std::vector<Expected> expected;
+    // Presentation preorder: the ordinary content, then each presented layer's subtree under the root box, with
+    // the layers inside it left to their own turn.
     const auto visit = [&](const auto& self, NodeHandle node, std::uint32_t parent) -> void {
         if (styles[node.index].display == Display::none) return;
-        if (popup_anchor(*tree->get(node)) && !popup_anchor_box(*tree, *layout, *tree->get(node))) return;
         const auto index = static_cast<std::uint32_t>(expected.size());
         expected.push_back({node, parent});
-        for (const auto child : tree->children(node)) self(self, child, index);
+        for (const auto child : tree->children(node))
+            if (!root_layer(*tree->get(child))) self(self, child, index);
     };
     visit(visit, tree->root(), no_layout_parent);
+    if (!expected.empty()) {
+        const auto layers = displayed_layers(*tree, styles);
+        std::vector<bool> presented(layers.size(), false);
+        for (std::size_t at = 0; at < layers.size(); ++at) {
+            const auto enclosing = layers[at].enclosing;
+            const auto& node = *tree->get({tree->root().tree, layers[at].node});
+            if ((enclosing != no_enclosing_layer && !presented[enclosing]) ||
+                (popup_anchor(node) && !popup_anchor_box(*tree, *layout, node)))
+                continue;
+            presented[at] = true;
+            visit(visit, {tree->root().tree, layers[at].node}, 0);
+        }
+    }
     const auto& boxes = layout->boxes;
     const Path boxes_path("/layout/boxes");
     if (boxes.size() != expected.size())

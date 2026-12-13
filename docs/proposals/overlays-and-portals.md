@@ -1,17 +1,15 @@
 # Overlays and portals
 
-> Generalized portals and stacked modal layers remain proposed. Bounded root-sibling [Popup/Tooltip](../guides/popup-tooltip.md), single-level [Menu/ContextMenu](../guides/menu-context.md) and single [Modal/Dialog](../guides/modal-dialog.md) operations are implemented without presentation reparenting. Active scope is in [current work](../roadmap/current.md).
+> [Portals](../architecture/layout.md#implemented-portals) are implemented: Popup, Tooltip, menus, combo box lists, color picker panels, drag previews and the single Modal are layers declared at any depth and presented in the root's overlay layer. Nested or stacked modal lifetimes, popups anchored inside another layer and additional focus scopes remain proposed. Active scope is in [current work](../roadmap/current.md).
 
-The implemented [Stack layout](../architecture/layout.md#implemented-stack-placement) is an in-parent overlay, and [anchored popups](../architecture/layout.md#implemented-anchored-popups) and the [Modal](../architecture/input.md#implemented-modal-interaction) are explicitly composed root children with ordinary ancestry; none relocates presentation. None promotes OverlayRoot, Portal or nested/stacked modal lifetimes.
+## Proposed follow-ups
 
-## Proposed overlays and portals
+A layer keeps its declaration's identity, style inheritance, disabled state, Modal scope, containment, sequential focus order and semantic parent, while clips, transforms, opacity, paint and hit order follow its presentation. Extensions must keep that split and the single presentation order that layout, paint, input and inspection share, rather than inventing independent z-order schemes. Overlays remain logical UI managed by the runtime; native windows remain host-managed.
 
-An overlay root provides a presentation layer for popups, tooltips, context menus, and modals outside ordinary content clipping. A portal changes presentation ancestry while retaining declared component/state ownership and stable identity. Define logical versus presentation parentage explicitly before adding it to the document schema.
-
-`OverlayRoot` and `Portal` are candidate shared abstractions for composed Tooltip, Dropdown, ContextMenu, Popup, ComboBox and Modal behavior. The delivered Menu/ContextMenu and ComboBox operations reuse bounded root-sibling popup placement; they do not require Portal. Extract a shared relocation abstraction only from demonstrated widget needs, such as a future nested overlay. The inventory does not justify a generalized portal system. Presentation relocation does not transfer the portal child's local state, subscriptions, source origin, or command ownership to the overlay root. The [SemanticTree](../architecture/semantics.md) must express the declared logical relationships rather than deriving meaning solely from the relocated paint hierarchy; concrete relationship encoding is a schema decision.
-
-The model owns mount/unmount, keyed identity, and cleanup. [Layout](../architecture/layout.md#scrolling-and-overlay-geometry) owns anchor/viewport placement; [rendering](../architecture/rendering.md#proposed-overlay-paint) owns presentation order/clips; [input](../architecture/input.md#proposed-overlay-interaction) owns modal focus and hit eligibility. These consumers must use the same layer identity rather than inventing independent z-order schemes. Overlays are logical UI managed by the runtime; native windows remain host-managed. The [authoring facade](cpp-authoring.md#proposed-runtime-facade) shares opening, closing, focus restoration, input blocking and semantic connection across overlay widgets.
+- **Anchors inside layers.** A popup anchored to content of an earlier layer, such as a ComboBox list inside a Dialog, needs placement against an anchor that is itself presented in a layer, and Popup and Modal dispatch that cooperate on dismissal and scope. MenuBar submenus already anchor to an item of an earlier menu.
+- **Nested or stacked Modals.** More than one Modal needs an ordered stack of scopes, each restoring focus to an opener that is eligible in the accepted generation, with ordinary actions and command scopes under the logical owner.
+- **Focus scopes.** A non-modal layer may need its own bounded Tab order, such as a floating tool panel.
 
 ## Promotion criteria
 
-Promote a portal or overlay behavior only when a fixture requires content outside ordinary clipping or a bounded modal interaction that existing composition cannot express. Name placement, hit eligibility and focus recovery outcomes before adding a primitive catalog.
+Promote a follow-up only when an application operation needs it, naming placement, hit eligibility and focus recovery outcomes first, and verify that relocated paint, clips, targeting, focus recovery, inspection, source mapping and replay agree for the same generation.

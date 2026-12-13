@@ -6,7 +6,7 @@ A drag preview is a small piece of content that follows the pointer while someth
 
 ## Compose
 
-Put the preview directly under the root, after ordinary content and popups and before a Modal, and only while a drag is in progress:
+Declare the preview anywhere below the root, only while a drag is in progress; it is a [Portal](portal.md) layer, presented above the content in tree preorder among the popups and below a Modal:
 
 ```cpp
 namespace ui = kumihimo::authoring;

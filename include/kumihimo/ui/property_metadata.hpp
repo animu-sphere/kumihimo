@@ -30,6 +30,7 @@ inline constexpr std::string_view popup_match_width = "popup_match_width";
 inline constexpr std::string_view popup_side = "popup_side";
 inline constexpr std::string_view popup_x = "popup_x";
 inline constexpr std::string_view popup_y = "popup_y";
+inline constexpr std::string_view portal = "portal";
 inline constexpr std::string_view separator = "separator";
 inline constexpr std::string_view scrollbar = "scrollbar";
 inline constexpr std::string_view toggle_role = "toggle_role";

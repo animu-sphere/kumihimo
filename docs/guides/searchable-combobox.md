@@ -22,7 +22,7 @@ auto form = ui::Column({
 });
 ```
 
-`SearchableComboBox(label, query, chosen, options, actions, props)` returns `SearchableComboBoxParts{field, list}`. Compose `field` where the control belongs and `list` as a direct root child after ordinary content, like a [ComboBox](combobox.md) list. The arguments are:
+`SearchableComboBox(label, query, chosen, options, actions, props)` returns `SearchableComboBoxParts{field, list}`. Compose `field` where the control belongs and `list` anywhere below the root, usually right after `field`, like a [ComboBox](combobox.md) list. The arguments are:
 
 - `query`: a single-line `TextEditState`, the text the field presents. The host owns it and edits it through `actions.query`, as for a [TextInput](text-number-input.md).
 - `chosen`: the accepted option's key, marked with `*` in the list. A key that the shown options leave out marks nothing.

@@ -24,7 +24,9 @@ struct ScrollGeometry {
 // Allocation and presentation geometry of one displayed node, in root logical units.
 struct LayoutBox {
     NodeHandle node;
-    std::uint32_t parent = no_layout_parent; // Index into LayoutResult::boxes.
+    // Index into LayoutResult::boxes of the presentation parent: the tree parent's box, or the root box for a layer
+    // (a Portal, Popup, Modal or drag preview) declared below the root.
+    std::uint32_t parent = no_layout_parent;
     Rect border_box;
     Edges border;
     Edges padding;
@@ -68,7 +70,7 @@ enum class SizeSource : std::uint8_t {
     grown,        // Flex growth along the parent's main axis.
     shrunk,       // Flex shrinking along the parent's main axis.
     offsets,      // An absolute box between a pair of offsets.
-    layer,        // A popup, modal or drag preview fitted to the viewport boundary or its anchor.
+    layer,        // A Portal, popup, modal or drag preview fitted to the viewport boundary or its anchor.
 };
 
 // One axis of an explained box, in border-box logical units. Indefinite values are NaN and limits without a
@@ -95,7 +97,9 @@ struct LayoutExplanation {
     bool operator==(const LayoutExplanation&) const = default;
 };
 
-// Boxes in tree preorder. Display::none and unavailable-anchor popup subtrees are absent.
+// Boxes in presentation preorder: the ordinary content in tree preorder, then each presented layer's subtree in
+// presentation order, without the layers inside it; see docs/architecture/layout.md#implemented-portals.
+// Display::none subtrees, popups without an available anchor and the layers inside an absent layer are absent.
 // Owned; handles refer to the input tree.
 struct LayoutResult {
     std::vector<LayoutBox> boxes;

@@ -120,68 +120,85 @@ private:
             }
     }
 
+    // Places every displayed layer after the ordinary content, in tree preorder, as a child of the root box: its
+    // presentation escapes the clips, transforms and opacity around its declaration. A layer inside a layer that
+    // is not presented is not presented either.
     void place_popups(Size viewport) {
         const auto boundary = intersect({{}, viewport}, result_.boxes.front().content_box());
-        for (const auto child : tree_.children(tree_.root())) {
-            const auto& node = *tree_.get(child);
-            if (detail::modal(node)) {
-                if (styles_[child.index].display != Display::none) place(child.index, 0, boundary);
-                continue;
-            }
-            if (styles_[child.index].display == Display::none) continue;
-            reference_[child.index] = boundary.size;
-            if (detail::drag_preview(node)) {
-                place_drag_preview(child.index, node, boundary);
-                continue;
-            }
-            if (!detail::popup_anchor(node)) continue;
-            const auto* anchor_box = detail::popup_anchor_box(tree_, result_, node);
-            if (!anchor_box) continue;
-            const auto anchor = anchor_box->visual_bounds();
-            const auto& style = styles_[child.index];
-            const auto& side = std::get<std::string>(*effective_property(node, property_names::popup_side));
-            const bool horizontal = side == "left" || side == "right";
-            // A matched bottom/top popup is at least as wide as its anchor's border box.
-            const bool match = !horizontal && !node.properties.contains(property_names::popup_x) &&
-                               std::get<bool>(*effective_property(node, property_names::popup_match_width));
-            const float width =
-                std::min(std::max(preferred(child.index, true), match ? anchor.size.width : 0.f), boundary.size.width);
-            const Size size{limits(style, true).clamp(width),
-                            limits(style, false)
-                                .clamp(std::min(boundary.size.height,
-                                                basis(child.index, limits(style, true).clamp(width)).height))};
-            if (const auto* x = effective_property(node, property_names::popup_x)) {
-                const double left = boundary.origin.x;
-                const double top = boundary.origin.y;
-                const Point origin{
-                    static_cast<float>(std::clamp(std::get<double>(*x), left,
-                                                  std::max(left, left + boundary.size.width - size.width))),
-                    static_cast<float>(std::clamp(std::get<double>(*effective_property(node, property_names::popup_y)),
-                                                  top, std::max(top, top + boundary.size.height - size.height)))};
-                place(child.index, 0, {origin, size});
-                continue;
-            }
-            bool after = side == "bottom" || side == "right";
-            const double gap = std::get<double>(*effective_property(node, property_names::popup_gap));
-            const double start = along(boundary.origin, horizontal);
-            const double end = start + along(boundary.size, horizontal);
-            const double anchor_start = along(anchor.origin, horizontal);
-            const double anchor_end = anchor_start + along(anchor.size, horizontal);
-            const double before_room = anchor_start - gap - start;
-            const double after_room = end - anchor_end - gap;
-            const double needed = along(size, horizontal);
-            if ((after ? after_room : before_room) < needed &&
-                (after ? before_room > after_room : after_room > before_room))
-                after = !after;
-            Point origin = anchor.origin;
-            const double main = after ? anchor_end + gap : anchor_start - gap - needed;
-            along(origin, horizontal) = static_cast<float>(std::clamp(main, start, std::max(start, end - needed)));
-            const double cross_start = along(boundary.origin, !horizontal);
-            along(origin, !horizontal) = static_cast<float>(std::clamp(
-                static_cast<double>(along(origin, !horizontal)), cross_start,
-                std::max(cross_start, cross_start + along(boundary.size, !horizontal) - along(size, !horizontal))));
-            place(child.index, 0, {origin, size});
+        const auto layers = detail::displayed_layers(tree_, styles_);
+        std::vector<bool> presented(layers.size(), false);
+        for (std::size_t at = 0; at < layers.size(); ++at) {
+            const auto enclosing = layers[at].enclosing;
+            if (enclosing != detail::no_enclosing_layer && !presented[enclosing]) continue;
+            const auto before = result_.boxes.size();
+            place_layer(layers[at].node, boundary);
+            presented[at] = result_.boxes.size() != before;
         }
+    }
+
+    void place_layer(std::uint32_t index, const Rect& boundary) {
+        const NodeHandle child = handle(index);
+        const auto& node = *tree_.get(child);
+        if (detail::modal(node)) {
+            place(child.index, 0, boundary);
+            return;
+        }
+        reference_[child.index] = boundary.size;
+        if (detail::drag_preview(node)) {
+            place_drag_preview(child.index, node, boundary);
+            return;
+        }
+        if (!detail::popup_anchor(node)) {
+            // A Portal sits against the boundary as an absolute child would against its containing box.
+            place(child.index, 0, absolute_box(child.index, boundary, boundary));
+            return;
+        }
+        const auto* anchor_box = detail::popup_anchor_box(tree_, result_, node);
+        if (!anchor_box) return;
+        const auto anchor = anchor_box->visual_bounds();
+        const auto& style = styles_[child.index];
+        const auto& side = std::get<std::string>(*effective_property(node, property_names::popup_side));
+        const bool horizontal = side == "left" || side == "right";
+        // A matched bottom/top popup is at least as wide as its anchor's border box.
+        const bool match = !horizontal && !node.properties.contains(property_names::popup_x) &&
+                           std::get<bool>(*effective_property(node, property_names::popup_match_width));
+        const float width =
+            std::min(std::max(preferred(child.index, true), match ? anchor.size.width : 0.f), boundary.size.width);
+        const Size size{
+            limits(style, true).clamp(width),
+            limits(style, false)
+                .clamp(std::min(boundary.size.height, basis(child.index, limits(style, true).clamp(width)).height))};
+        if (const auto* x = effective_property(node, property_names::popup_x)) {
+            const double left = boundary.origin.x;
+            const double top = boundary.origin.y;
+            const Point origin{
+                static_cast<float>(
+                    std::clamp(std::get<double>(*x), left, std::max(left, left + boundary.size.width - size.width))),
+                static_cast<float>(std::clamp(std::get<double>(*effective_property(node, property_names::popup_y)), top,
+                                              std::max(top, top + boundary.size.height - size.height)))};
+            place(child.index, 0, {origin, size});
+            return;
+        }
+        bool after = side == "bottom" || side == "right";
+        const double gap = std::get<double>(*effective_property(node, property_names::popup_gap));
+        const double start = along(boundary.origin, horizontal);
+        const double end = start + along(boundary.size, horizontal);
+        const double anchor_start = along(anchor.origin, horizontal);
+        const double anchor_end = anchor_start + along(anchor.size, horizontal);
+        const double before_room = anchor_start - gap - start;
+        const double after_room = end - anchor_end - gap;
+        const double needed = along(size, horizontal);
+        if ((after ? after_room : before_room) < needed &&
+            (after ? before_room > after_room : after_room > before_room))
+            after = !after;
+        Point origin = anchor.origin;
+        const double main = after ? anchor_end + gap : anchor_start - gap - needed;
+        along(origin, horizontal) = static_cast<float>(std::clamp(main, start, std::max(start, end - needed)));
+        const double cross_start = along(boundary.origin, !horizontal);
+        along(origin, !horizontal) = static_cast<float>(std::clamp(
+            static_cast<double>(along(origin, !horizontal)), cross_start,
+            std::max(cross_start, cross_start + along(boundary.size, !horizontal) - along(size, !horizontal))));
+        place(child.index, 0, {origin, size});
     }
 
     // A drag preview sits `drag_preview_offset` right of and below the pointer. On an axis where that

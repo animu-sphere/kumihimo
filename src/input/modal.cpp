@@ -17,10 +17,9 @@ void check_modal(std::vector<Diagnostic>& errors, const HitTestInput& input, con
         errors.push_back({"stale_target", Severity::error, "/focused", "Pass focus from the current snapshot."});
 }
 
-bool descendant(const HitTestInput& input, const detail::Targeting& targeting, NodeHandle node, NodeHandle ancestor) {
-    for (auto at = targeting.box(node); at != no_layout_parent; at = input.layout->boxes[at].parent)
-        if (input.layout->boxes[at].node == ancestor) return true;
-    return false;
+// Logical containment: a layer declared inside the Modal counts as inside it wherever it is presented.
+bool descendant(const HitTestInput& input, NodeHandle node, NodeHandle ancestor) {
+    return detail::tree_descendant(*input.tree, node, ancestor);
 }
 
 } // namespace
@@ -32,11 +31,11 @@ ModalDispatchResult ModalDispatcher::update(const HitTestInput& input, std::opti
     result.active = node && targeting.eligible(*node);
     result.reset_pointer = result.active != open_;
     if (result.active) {
-        if (!open_ && focused && !descendant(input, targeting, *focused, *node))
-            restore_ = input.tree->get(*focused)->id;
+        if (!open_ && focused && !descendant(input, *focused, *node)) restore_ = input.tree->get(*focused)->id;
         const auto at = focused ? targeting.box(*focused) : no_layout_parent;
         if (!open_ || at == no_layout_parent || !targeting.focusable(at)) {
-            for (std::size_t i = 0; i < input.layout->boxes.size(); ++i)
+            // The first focusable control in tree preorder; scope leaves only the Modal's own.
+            for (const auto i : detail::logical_order(*input.layout))
                 if (targeting.focusable(i)) {
                     result.focus = input.layout->boxes[i].node;
                     break;

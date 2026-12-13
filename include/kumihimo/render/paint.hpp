@@ -58,9 +58,9 @@ private:
 
 std::vector<Diagnostic> validate(const PaintInput&);
 
-// Owned background/border/glyph commands in tree preorder with siblings ordered by z_index, in root logical
-// coordinates.
-// Ancestor opacity multiplies command alpha. A node with Composition::layer or visible backdrop blur wraps its
+// Owned background/border/glyph commands in the layout's presentation preorder with siblings ordered by z_index, in
+// root logical coordinates, so Portals paint after the ordinary content.
+// Presentation-ancestor opacity multiplies command alpha. A node with Composition::layer or visible backdrop blur wraps its
 // own and its descendants' commands in PushLayer/PopLayer under its recorded clip. The commands paint relative
 // to the layer, which composes once with the opacity accumulated through the node. Layers need a backdrop or
 // foreground to emit commands, and zero cumulative opacity omits the subtree. More than max_draw_layer_depth

@@ -19,7 +19,7 @@ enum class SemanticRole : std::uint8_t {
     button,    // A node with an `activate` binding. Text descendants name it and get no entries.
     text,      // A Text node outside a button.
     separator, // A Box with separator=true; its activate binding requests host adjustment.
-    dialog,    // The root-sibling Modal; labelled_by supplies its title.
+    dialog,    // The Modal; labelled_by supplies its title.
     list,
     tree,
     list_item,
@@ -38,7 +38,7 @@ enum class SemanticRole : std::uint8_t {
     toolbar,      // A Box with collection_role=toolbar grouping ordinary controls.
     combobox,     // A select-only trigger (collection_role) or an editable query field (edit_role); `value` is the
                   // selected option label or the presented query, `expanded` its list state.
-    listbox,      // The root-sibling option list of a combobox.
+    listbox,      // The option list popup of a combobox.
     option,       // A listbox entry; `selected` marks the accepted choice.
     group,        // A Box with collection_role=group naming related ordinary controls, such as VectorInput components.
     color_picker, // A color trigger; `value` is its #RRGGBB color, `expanded` its panel state.

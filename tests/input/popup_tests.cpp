@@ -265,16 +265,14 @@ void validation_and_serialization() {
     invalid.root.children.back().properties["popup_anchor"] = std::string("item");
     check(has(validate(invalid, actions), "popup_anchor", "/root/children/2/properties/popup_anchor"),
           "Popup descendants cannot be cyclic anchors");
-    invalid = f.tree->document();
-    std::swap(invalid.root.children[1], invalid.root.children[2]);
-    check(has(validate(invalid, actions), "popup_order", "/root/children/2"),
-          "Ordinary content after a popup must be rejected");
-    invalid = f.tree->document();
-    auto nested = std::move(invalid.root.children.back());
-    invalid.root.children.pop_back();
-    invalid.root.children[0].children.push_back(std::move(nested));
-    check(has(validate(invalid, actions), "popup_parent", "/root/children/0/children/2"),
-          "Nested popup placement must require explicit root composition");
+    auto reordered = f.tree->document();
+    std::swap(reordered.root.children[1], reordered.root.children[2]);
+    check(validate(reordered, actions).empty(), "Ordinary content may follow a popup, which presents above it");
+    auto nested = f.tree->document();
+    auto popup = std::move(nested.root.children.back());
+    nested.root.children.pop_back();
+    nested.root.children[0].children.push_back(std::move(popup));
+    check(validate(nested, actions).empty(), "A popup may be declared beside its anchor inside the scroll area");
 }
 } // namespace
 

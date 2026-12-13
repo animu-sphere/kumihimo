@@ -698,6 +698,15 @@ Element VerticalSeparator(Props props) {
     const auto again = detail::again(props, [=](Props p) { return VerticalSeparator(std::move(p)); });
     return detail::Lowerer::attach(again, Element(separator(std::move(props), true)));
 }
+Element Portal(std::vector<Element> children, Props props) {
+    const auto again = detail::again(props, [=](Props p) { return Portal(children, std::move(p)); });
+    props.style.direction = FlexDirection::column;
+    auto data = std::make_shared<detail::ElementData>();
+    data->props = std::move(props);
+    data->properties[std::string(property_names::portal)] = true;
+    data->children = std::move(children);
+    return detail::Lowerer::attach(again, Element(std::move(data)));
+}
 Element Popup(std::string anchor, std::vector<Element> children, PopupProps props) {
     const auto again = detail::again(props, [=](PopupProps p) { return Popup(anchor, children, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();

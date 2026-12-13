@@ -23,7 +23,7 @@ auto form = ui::Column({
 
 Register every action and command as usual, including disabled commands; project command eligibility into each item's `disabled` flag. `MenuItem` shares the `ListItem` key/label/action/disabled record, but commands have no selected/expanded state. The menu label and item labels must be nonempty; keys must be unique and nonempty. The host owns open state and context position. Keep at most one menu open in this operation.
 
-Both menus require a stable `node.id` and are direct root children after ordinary content. Generated IDs are `<id>-title`, `<id>-item-<key>` and `<id>-label-<key>`. Props supply ordinary sizes, styles, classes and source. Menus are scrollable columns by default; constrain their size if needed.
+Both menus require a stable `node.id` and are [Portal](portal.md) layers declared anywhere below the root, usually beside their anchor or target. Generated IDs are `<id>-title`, `<id>-item-<key>` and `<id>-label-<key>`. Props supply ordinary sizes, styles, classes and source. Menus are scrollable columns by default; constrain their size if needed.
 
 `Menu` uses the ordinary [Popup side/gap and flip/shift rules](popup-tooltip.md). `ContextMenu` instead places its leading corner at the requested **root-logical** point and shifts it inside the root-content/viewport boundary on resize. Its `target` remains the visibility/lifetime anchor, not a strict reference. Missing, hidden, zero-area or fully clipped targets suppress the subtree. Scrolling a still-visible target retains the requested context point; this is not an anchor-relative offset. Root clips and minimum-size floors still apply.
 

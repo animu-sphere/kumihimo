@@ -43,16 +43,18 @@ template<class Parent, class Key> std::vector<std::uint32_t> stacking_order(std:
     return order;
 }
 
-// Sort key of one child: root layers follow every ordinary root child in declared order, ignoring z_index; other
-// children order by ascending z_index.
-inline std::pair<bool, std::int32_t> stacking_key(bool root_child, bool layer, std::int32_t z_index) {
+// Sort key of one child: root layers follow every ordinary root child in presentation order, ignoring z_index, with
+// the topmost (the Modal and the layers inside it) last; other children order by ascending z_index.
+inline std::pair<bool, std::int32_t> stacking_key(bool root_child, bool layer, std::int32_t z_index,
+                                                  bool topmost = false) {
     const bool raised = root_child && layer;
-    return {raised, raised ? 0 : z_index};
+    return {raised, raised ? std::int32_t{topmost} : z_index};
 }
 
-// Box indices in paint order over a validated snapshot: tree preorder in which each box's displayed children are
-// stably ordered by ascending z_index, each child followed by its whole subtree. Root layers keep following the
-// ordinary root children. Hit testing visits the reverse. Equals box order when every z_index is zero.
+// Box indices in paint order over a validated snapshot: presentation preorder in which each box's displayed children
+// are stably ordered by ascending z_index, each child followed by its whole subtree. Layers, children of the root box
+// in presentation order, keep following the ordinary root children. Hit testing visits the reverse. Equals box order
+// when every z_index is zero.
 inline std::vector<std::uint32_t> paint_order(const UiTree& tree, std::span<const ResolvedStyle> styles,
                                               const LayoutResult& layout) {
     const auto& boxes = layout.boxes;

@@ -48,10 +48,14 @@ public:
         // named by all of its Text in order, including the text of its links and inline elements.
         std::vector<std::uint32_t> paragraph(boxes.size(), no_semantic_parent);
         std::vector<std::string> whole;
-        for (std::size_t i = 0; i < boxes.size(); ++i) {
+        // Entries follow tree preorder and logical parents, so a layer belongs where it is declared rather than
+        // where it is presented.
+        const auto declared = detail::logical_parents(*input_.tree, *input_.layout);
+        for (const auto i : detail::logical_order(*input_.layout)) {
             const auto& box = boxes[i];
+            const auto parent_box = declared[i];
             const auto& node = *input_.tree->get(box.node);
-            auto inherited = box.parent == no_layout_parent ? no_semantic_parent : owner[box.parent];
+            auto inherited = parent_box == no_layout_parent ? no_semantic_parent : owner[parent_box];
             auto logical = effective_property(node, property_names::tree_parent);
             while (logical) {
                 const auto parent = *input_.tree->find(std::get<NodeReference>(*logical).id);
@@ -62,9 +66,9 @@ public:
                 logical = effective_property(*input_.tree->get(parent), property_names::tree_parent);
             }
             owner[i] = inherited;
-            if (box.parent != no_layout_parent) paragraph[i] = paragraph[box.parent];
+            if (parent_box != no_layout_parent) paragraph[i] = paragraph[parent_box];
             presentation[i] =
-                detail::drag_preview(node) || (box.parent != no_layout_parent && presentation[box.parent]);
+                detail::drag_preview(node) || (parent_box != no_layout_parent && presentation[parent_box]);
             if (!box.visible || presentation[i]) continue;
 
             const auto binding = node.events.find("activate");
@@ -197,7 +201,7 @@ public:
                 continue;
             }
 
-            SemanticNode entry{box.node, node.id, inherited, static_cast<std::uint32_t>(i), *role};
+            SemanticNode entry{box.node, node.id, inherited, i, *role};
             entry.enabled = targeting_.eligible(i);
             // Entries are displayed and visible, so this is exactly focus dispatch eligibility.
             entry.focusable = targeting_.focusable(i);
