@@ -999,18 +999,18 @@ struct detail::ViewLoader {
         if (!valid) return std::nullopt;
         return Requested{shader->identity, std::move(values), std::move(animation)};
     }
-    // The procedural fill an instance on `background` requests, and the color painted where no backend draws the
-    // shader: its time at host time 0, its shader seconds per host second (0 is a static fill), the opacity that
-    // scales its alpha and its fallback color, transparent unless given.
+    // The procedural fill an instance on `background` requests, and the color or gradient painted where no backend
+    // draws the shader: its time at host time 0, its shader seconds per host second (0 is a static fill), the
+    // opacity that scales its alpha and its fallback, transparent unless given.
     struct ShaderFill {
         ProceduralFill request;
-        Color fallback;
+        std::variant<Color, Gradient> fallback;
     };
     std::optional<ShaderFill> shader_fill(const Property& property) {
         ShaderFill made;
         const auto apply = [&](const Property& member) {
             if (member.name == "fallback") {
-                const auto value = color(member);
+                const auto value = paint(member);
                 if (value) made.fallback = *value;
                 return value.has_value();
             }
@@ -1158,19 +1158,30 @@ struct detail::ViewLoader {
             if (property == name) return std::pair{field, type};
         return std::nullopt;
     }
-    // A background: a color, or an imported shader's procedural fill with the fallback color it paints where no
-    // backend draws the shader, transparent unless given.
+    // A color or a gradient: `linear(...)`, `radial(...)` or `conic(...)`.
+    std::optional<std::variant<Color, Gradient>> paint(const Property& property) {
+        if (property.value.form == Written::Form::gradient) return *property.value.gradient;
+        if (property.value.form == Written::Form::color) return property.value.color;
+        report("view_value", property.value.span,
+               "Give `" + property.name + "` a color or a gradient: linear(...), radial(...) or conic(...).");
+        return std::nullopt;
+    }
+    // A background's whole paint, as the C++ fill modifier declares it: a color, a gradient, or an imported shader's
+    // procedural fill with the color or gradient it paints where no backend draws the shader, transparent unless
+    // given. Declaring one kind clears the others, so a state that gives a color hides a base rule's gradient.
     void background(const Property& property, StyleDeclarations& style) {
+        const auto painted = [&](const std::variant<Color, Gradient>& paint, std::optional<ProceduralFill> shader) {
+            const auto* gradient = std::get_if<Gradient>(&paint);
+            style.background = gradient ? Color{} : std::get<Color>(paint);
+            style.background_gradient = gradient ? std::optional<Gradient>{*gradient} : std::optional<Gradient>{};
+            style.background_procedural = std::move(shader);
+        };
         if (property.value.form != Written::Form::shader) {
-            if (const auto value = color(property)) style.background = *value;
+            if (const auto value = paint(property)) painted(*value, std::nullopt);
             return;
         }
         if (checking) fallback_given(property);
-        if (auto fill = shader_fill(property)) {
-            style.background = fill->fallback;
-            style.background_gradient = std::optional<Gradient>{};
-            style.background_procedural = std::optional<ProceduralFill>{std::move(fill->request)};
-        }
+        if (auto fill = shader_fill(property)) painted(fill->fallback, std::move(fill->request));
     }
     // Reports, as a warning, a fill that gives no fallback or a transparent one: where no backend draws its shader,
     // such as the CPU reference, snapshots and a host without the artifact, the fill paints nothing.
