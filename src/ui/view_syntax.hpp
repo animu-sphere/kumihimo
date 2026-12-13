@@ -142,6 +142,7 @@ struct Requirement {
         decimal,
         number,
         text_edit,
+        color,
         strings,
         records,
         data,
@@ -303,7 +304,7 @@ private:
         using T = Requirement::Type;
         const std::pair<std::string_view, T> words[] = {
             {"string", T::string}, {"bool", T::boolean},        {"int", T::integer}, {"float", T::decimal},
-            {"number", T::number}, {"text_edit", T::text_edit}, {"data", T::data}};
+            {"number", T::number}, {"text_edit", T::text_edit}, {"color", T::color}, {"data", T::data}};
         bool known = false;
         for (const auto& [word, value] : words)
             if (type.text == word) {
@@ -320,11 +321,11 @@ private:
             known = true;
         }
         const bool input = made.kind == Requirement::Kind::input;
-        if (!known || (input && made.type == T::text_edit) ||
+        if (!known || (input && (made.type == T::text_edit || made.type == T::color)) ||
             (!input && (made.type == T::strings || made.type == T::records || made.type == T::data)))
             fail(type.span, input ? "Give an input a type: string, bool, int, float, number, list<string>, "
                                     "list<record> or data."
-                                  : "Give a binding a type: bool, int, float, number, string or text_edit.");
+                                  : "Give a binding a type: bool, int, float, number, string, text_edit or color.");
         return made;
     }
 

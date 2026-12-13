@@ -222,7 +222,8 @@ std::string shortest_text(float value) {
 // the Dropdown focuses its trigger; a text
 // field sets its state to the runtime's edit, and a request without one, such as a press on the field, changes
 // nothing. A Slider sets the stop a drag or key requested, or steps up one stop without one; a SplitPane sets the
-// size its handle requested. A Dropdown option selects its key, closes the choices and focuses the trigger.
+// size its handle requested. A ColorPicker's area and hue strip set the color they requested. A Dropdown option
+// selects its key, closes the choices and focuses the trigger.
 Command binding_command(const std::string& action, const BoundCommand& bound) {
     const auto name = action.substr(action.find('.') + 1);
     if (const auto* checked = std::get_if<Signal<bool>>(&bound.state))
@@ -288,6 +289,10 @@ Command binding_command(const std::string& action, const BoundCommand& bound) {
                 if (!value) return change.fail(value.diagnostics.front().code, value.diagnostics.front().message);
                 change.set(state, static_cast<float>(*value.value));
             });
+    if (const auto* color = std::get_if<Signal<HsvColor>>(&bound.state))
+        return Command(action, "Set " + name).run([state = *color](Change& change) {
+            if (const auto requested = change.color()) change.set(state, *requested);
+        });
     if (const auto* size = std::get_if<Signal<float>>(&bound.state))
         return Command(action, "Set " + name).run([state = *size](Change& change) {
             if (const auto requested = change.size()) change.set(state, *requested);

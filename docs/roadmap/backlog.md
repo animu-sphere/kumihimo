@@ -185,7 +185,7 @@ The [language proposal](../proposals/kumihimo-language.md) holds the design and 
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| Shared widget schema | Descriptors registered by the code that owns each widget; a compound widget with commands and parts such as ColorPicker; Inspector, Path-finder and agent metadata and custom widget consumption from the same descriptors | A compound widget has C++/view parity, and a tool reads kinds, properties and types without a table of its own |
+| Shared widget schema | Descriptors registered by the code that owns each widget; Inspector, Path-finder and agent metadata and custom widget consumption from the same descriptors | A tool reads kinds, properties and types without a table of its own |
 | Component authoring | Writable props, IDs scoped by owner path and key, slot props and UI-local state as needed | Multiple keyed instances keep identity, focus and validated edits without colliding IDs, state or commands |
 | Structured values and command arguments | Record, list, optional and resource types and command parameters in views, over the facade's typed command arguments | Inspector collection operations use no shadow state and replay correctly |
 | Style and theme sources | `style` declarations, typed token references and `part` blocks lowering into the shared cascade and widget styling | A HUD presentation written as a view and in C++ lowers alike; undefined tokens and type errors are located |

@@ -1192,6 +1192,7 @@ struct SchemaRun {
         (void)app.state("count", 5);
         (void)app.state("scale", 120.0f);
         (void)app.state("draft", take(make_text_edit_state(1, "Ada")));
+        (void)app.state("tint", HsvColor{120, 0.5, 0.5});
         (void)app.state("frames", std::vector<PlotSeries>{{.key = "cpu", .label = "CPU", .values = {4, 6, 5}}});
         (void)app.state("uploads", std::vector<ViewRecord>{{{"kind", std::string("mesh")}, {"count", 2.0}}});
         (void)take(app.command(Command("app.press", "Press")));
@@ -1223,6 +1224,7 @@ std::string smallest(std::string_view kind) {
         {"HorizontalScrollbar", "id: w label: \"H\" target: box on activate: app.press"},
         {"LinePlot", "id: w label: \"P\" series: frames"},
         {"ExternalTextureView", "id: w label: \"E\" texture: \"scene\""},
+        {"ColorPicker", "id: w label: \"C\" value: bind(tint) open: bind(on)"},
         {"Table", "id: w label: \"T\" rows: uploads row_key: kind TableColumn { key: count label: \"C\" }"},
     };
     const auto found = bodies.find(kind);
@@ -1244,7 +1246,7 @@ void schema() {
         return std::any_of(everywhere.begin(), everywhere.end(),
                            [&](const ViewPropertyDescriptor& property) { return property.name == name; });
     };
-    check(view_widgets().size() == 24 && find_view_widget("LinePlot") == &view_widgets().back() &&
+    check(view_widgets().size() == 25 && find_view_widget("LinePlot") == &view_widgets().back() &&
               !find_view_widget("TreeTable") && !find_view_widget("slider"),
           "The schema must list each built-in kind once, found by its exact name");
     check(view_entry_properties().size() == 2 && view_entry_properties()[0].required &&
@@ -1791,6 +1793,90 @@ view Uploads {
           "A TableColumn outside a Table must be located");
 }
 
+// A ColorPicker written in a view presents what the same bound C++ ColorPicker presents. In a short scrolling
+// inspector its panel, composed under the root, opens past the scroll view's edge; a key on the area and a press on
+// the hue strip there set the same color in both, and Escape closes the panel through the open state.
+void color_picker_parity() {
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {320, 320}, .text = &text}), view({.viewport = {320, 320}, .text = &text});
+    const auto color = cpp.state("background", HsvColor{210, 0.4, 0.6});
+    const auto open = cpp.state("background_open", false);
+    take(cpp.mount([&] {
+        auto parts = ColorPicker("Background", bind(color), bind(open), {.node = {.id = "background"}});
+        return Column({ScrollView({Text("Scene").id("heading"), std::move(parts.field)}).id("inspector").height(60),
+                       std::move(parts.panel)})
+            .id("root");
+    }));
+    const auto background = view.state("background", HsvColor{210, 0.4, 0.6});
+    const auto shown = view.state("background_open", false);
+    take(view.mount(take(Runtime::load_view(R"view(
+view Inspector {
+    binding background: color
+    binding background_open: bool
+    Column {
+        id: root
+        ScrollView {
+            id: inspector
+            height: 60
+            Text { id: heading text: "Scene" }
+            ColorPicker { id: background label: "Background" value: bind(background) open: bind(background_open) }
+        }
+    }
+}
+)view",
+                                            "inspector.kumihimo"))));
+    same(cpp, view, "A view's ColorPicker must present what the bound C++ ColorPicker presents");
+    std::int64_t time = 0;
+    const auto send = [&](Runtime& app, auto data, CommandSource source) {
+        return take(app.dispatch({std::chrono::microseconds(++time), data}, source));
+    };
+    const auto box = [](const Runtime& app, std::string_view id) {
+        return app.inspection()
+            .elements[take(resolve_target(app.inspection(), AuthorIdTarget{std::string(id)})).index]
+            .geometry->border_box;
+    };
+    const auto click = [&](Runtime& app, std::string_view id) {
+        const auto at = box(app, id);
+        const Point middle{at.origin.x + at.size.width / 2, at.origin.y + at.size.height / 2};
+        (void)send(app, PointerDown{{1}, middle}, CommandSource::pointer);
+        (void)send(app, PointerUp{{1}, middle}, CommandSource::pointer);
+    };
+    for (auto* app : {&cpp, &view}) click(*app, "background");
+    check(open.read() && shown.read() && view.focused() == "background-area",
+          "The trigger must open the panel through the open state and focus the area");
+    same(cpp, view, "A view's open ColorPicker must present what the C++ one presents");
+    const auto inspector = box(view, "inspector");
+    const auto hue = box(view, "background-hue");
+    check(hue.origin.y > inspector.origin.y + inspector.size.height,
+          "The panel must open past the scroll view's edge, unclipped");
+    for (auto* app : {&cpp, &view}) (void)send(*app, KeyDown{Key::right}, CommandSource::keyboard);
+    check(background.read() == HsvColor{210, 0.45, 0.6} && color.read() == background.read(),
+          "A key on the area must set the bound color alike");
+    for (auto* app : {&cpp, &view}) click(*app, "background-hue");
+    check(std::abs(background.read().hue - 180) < 2 && color.read() == background.read(),
+          "A press on the hue strip must set the bound color under the pointer alike");
+    same(cpp, view, "A view's ColorPicker must present the picked color alike");
+    for (auto* app : {&cpp, &view}) (void)send(*app, KeyDown{Key::escape}, CommandSource::keyboard);
+    check(!open.read() && !shown.read() && view.focused() == "background",
+          "Escape must close the panel through the open state and focus the trigger");
+    same(cpp, view, "A view's closed ColorPicker must present what the C++ one presents");
+
+    const auto scope = ViewScope()
+                           .state("tint", cpp.state("tint", HsvColor{}))
+                           .state("name", cpp.state("name", std::string("a")))
+                           .state("on", cpp.state("on", false));
+    const std::string named =
+        R"(view V { Column { ColorPicker { id: c label: "C" value: bind(name) open: bind(on) } } })";
+    check(reports(load(named, scope), "view_name", named, "bind(name)"),
+          "A string state must not be a ColorPicker's value");
+    const std::string read = R"(view V { Column { Text { text: tint } } })";
+    check(reports(load(read, scope), "view_name", read, "tint"), "A color state must not be read as a text");
+    const std::string bare = R"(view V { ColorPicker { id: c label: "C" value: bind(tint) open: bind(on) } })";
+    check(reports(load(bare, scope), "view_property", bare,
+                  R"(ColorPicker { id: c label: "C" value: bind(tint) open: bind(on) })"),
+          "A ColorPicker's panel must need a root that holds children");
+}
+
 // ExternalTextureViews written in a view present what the same C++ ExternalTextureViews present: one per record with
 // its slot named by an expression, and a scene whose overlay toolbar takes the pointer. Each requests its slot.
 void external_texture_parity() {
@@ -2107,7 +2193,8 @@ view Undeclared {
     syntax("view V { input a: text_edit Column { } }", "text_edit", "An input must not be a text edit");
     syntax("view V { binding a: list<string> Column { } }", "list", "A binding must not be a list");
     syntax("view V { input a: list<int> Column { } }", "int", "A list must hold strings or records");
-    syntax("view V { input a: color Column { } }", "color", "An unknown type must be rejected");
+    syntax("view V { input a: color Column { } }", "color", "An input must not be a color");
+    syntax("view V { binding a: colour Column { } }", "colour", "An unknown type must be rejected");
     syntax("view V { input app.*: string Column { } }", "app.*", "Only a command may be a family");
     syntax("view V { Column { Button { id: b label: \"B\" on activate: app.* } } }", "app.*",
            "A command family must be named only in the interface");
@@ -2138,6 +2225,8 @@ void checking() {
     input frames: data
     binding scale: number
     binding mode: string
+    binding tint: color
+    binding tint_open: bool
     command app.select.*
     Column {
         id: root
@@ -2151,6 +2240,7 @@ void checking() {
         Slider { id: scale  label: "Scale"  value: bind(scale)  min: 0.5  max: 2  step: 0.25 }
         Text { text: "Mode " + mode }
         LinePlot { id: plot  label: "Plot"  series: frames }
+        ColorPicker { id: tint  label: "Tint"  value: bind(tint)  open: bind(tint_open) }
     }
 })";
     const auto right_view = take(LoadedView::parse(right, "test.kumihimo"));
@@ -2443,6 +2533,7 @@ int main() {
         schema();
         line_plot_parity();
         external_texture_parity();
+        color_picker_parity();
         grid_parity();
         stack_parity();
         table_parity();

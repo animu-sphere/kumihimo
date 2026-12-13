@@ -24,7 +24,7 @@ std::string type_of(const Scalar& value) {
 
 // The type a state of the scope holds, in the order of ViewScope::State's alternatives.
 constexpr ViewStateTypes state_types[] = {ViewStateTypes::boolean, ViewStateTypes::text_edit, ViewStateTypes::integer,
-                                          ViewStateTypes::decimal, ViewStateTypes::string};
+                                          ViewStateTypes::decimal, ViewStateTypes::string,    ViewStateTypes::color};
 
 } // namespace
 
@@ -47,7 +47,7 @@ struct detail::ViewLoader {
     const ViewScope& fallback;
     const ViewTree& tree;
     std::vector<Diagnostic> errors;
-    std::vector<Element> lists; // ComboBox lists, composed last under the root.
+    std::vector<Element> lists; // ComboBox lists and ColorPicker panels, composed last under the root.
     // The first ComboBox and its file, which a root that holds no children names.
     std::optional<std::pair<std::size_t, SourceSpan>> list_owner;
     // A prop of the component being composed or an item of an enclosing loop. A record item is its name without a
@@ -185,7 +185,7 @@ struct detail::ViewLoader {
             if (requirement.family) continue;
             const auto& names = scope(requirement.name);
             const auto state = names.states_.find(requirement.name);
-            // The state's alternative: bool, text edit, int, float, string.
+            // The state's alternative: bool, text edit, int, float, string, color.
             const int held = state == names.states_.end() ? -1 : static_cast<int>(state->second.index());
             const auto list = names.lists_.find(requirement.name);
             const int listed = list == names.lists_.end() ? -1 : static_cast<int>(list->second.index());
@@ -203,6 +203,8 @@ struct detail::ViewLoader {
                         return held == 2 || held == 3;
                     case T::string:
                         return held == 4;
+                    case T::color:
+                        return held == 5;
                     default:
                         return false;
                 }
@@ -221,16 +223,9 @@ struct detail::ViewLoader {
             else
                 supplied = is(requirement.type);
             if (supplied) continue;
-            const char* const types[] = {"a string",
-                                         "a bool",
-                                         "an int",
-                                         "a float",
-                                         "an int or float",
-                                         "a text edit",
-                                         "a list of strings",
-                                         "a list of records",
-                                         "host data",
-                                         ""};
+            const char* const types[] = {"a string",          "a bool",      "an int",  "a float",
+                                         "an int or float",   "a text edit", "a color", "a list of strings",
+                                         "a list of records", "host data",   ""};
             const std::string type = types[static_cast<int>(requirement.type)];
             const auto need = requirement.kind == K::command   ? std::string("a registered command")
                               : requirement.kind == K::binding ? type + " state to bind"
@@ -291,7 +286,10 @@ struct detail::ViewLoader {
                     },
                     found->second);
                 if (value) return value;
-                report("view_name", span, "'" + name + "' is a text edit state, which only a TextInput binds.");
+                report("view_name", span,
+                       std::holds_alternative<Signal<HsvColor>>(found->second)
+                           ? "'" + name + "' is a color state, which only a ColorPicker binds."
+                           : "'" + name + "' is a text edit state, which only a TextInput binds.");
                 return std::nullopt;
             }
         } catch (const ReactiveError& error) {
@@ -1358,6 +1356,14 @@ struct detail::ViewLoader {
         if (!list_owner) list_owner = {{modules.back(), node.span}};
         return std::move(parts.field);
     }
+    std::optional<Element> lower_color_picker(const Node& node, Props&& props, Arguments& arguments, bool) {
+        if (!arguments.valid) return std::nullopt;
+        auto parts = ColorPicker(*arguments.get<std::string>("label"), bind(arguments.signal<HsvColor>("value")),
+                                 bind(arguments.signal<bool>("open")), {.node = std::move(props)});
+        lists.push_back(std::move(parts.panel));
+        if (!list_owner) list_owner = {{modules.back(), node.span}};
+        return std::move(parts.field);
+    }
     std::optional<Element> lower_radio_group(const Node& node, Props&& props, Arguments& arguments, bool) {
         auto options = entries(node, "Option");
         if (!arguments.valid || !options) return std::nullopt;
@@ -1495,6 +1501,7 @@ constexpr Lowering lowerings[] = {
     {"Dropdown", &Loader::lower_choice},
     {"ComboBox", &Loader::lower_choice},
     {"RadioGroup", &Loader::lower_radio_group},
+    {"ColorPicker", &Loader::lower_color_picker},
     {"HorizontalSplitPane", &Loader::lower_split_pane},
     {"VerticalSplitPane", &Loader::lower_split_pane},
     {"VerticalScrollbar", &Loader::lower_scrollbar},
@@ -1713,9 +1720,9 @@ Result<Element> LoadedView::compose(const ViewScope& fallback) const {
     auto element = loader.element(tree_->root, true);
     if (!loader.lists.empty()) {
         loader.modules = {loader.list_owner->first};
-        loader.report(
-            "view_property", loader.list_owner->second,
-            "A ComboBox's list is composed under the view's root: make the root a Column, Row or ScrollView.");
+        loader.report("view_property", loader.list_owner->second,
+                      "A ComboBox's list or a ColorPicker's panel is composed under the view's root: make the root a "
+                      "Column, Row or ScrollView.");
     }
     if (!loader.errors.empty()) return {std::nullopt, std::move(loader.errors)};
     return {std::move(*element), {}};
@@ -1788,6 +1795,9 @@ std::vector<Diagnostic> check_view(const LoadedView& view) {
                 case T::text_edit:
                     if (auto edit = make_text_edit_state(1, "")) scope.state(name, probe.state(name, *edit.value));
                     break;
+                case T::color:
+                    scope.state(name, probe.state(name, HsvColor{}));
+                    break;
                 case T::strings:
                     scope.list(name, Value<std::vector<std::string>>(std::vector<std::string>{"item"}));
                     break;
@@ -1813,9 +1823,9 @@ std::vector<Diagnostic> check_view(const LoadedView& view) {
     (void)loader.element(tree.root, true);
     if (!loader.lists.empty()) {
         loader.modules = {loader.list_owner->first};
-        loader.report(
-            "view_property", loader.list_owner->second,
-            "A ComboBox's list is composed under the view's root: make the root a Column, Row or ScrollView.");
+        loader.report("view_property", loader.list_owner->second,
+                      "A ComboBox's list or a ColorPicker's panel is composed under the view's root: make the root a "
+                      "Column, Row or ScrollView.");
     }
     // A component composed several times reports a problem of its body once.
     std::vector<Diagnostic> unique;
