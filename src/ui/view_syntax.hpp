@@ -168,6 +168,34 @@ struct Component {
 };
 // A line of a view's interface: `input <name>: <type>`, `binding <name>: <type>`, `command <id>` or
 // `command <prefix>.*`, which names every command whose ID starts with `<prefix>.`.
+// A written type: `string`, `bool`, `number`, a record's name, `list<T>` or `optional<T>`.
+struct TypeName {
+    enum class Kind { string, boolean, number, record, list, optional } kind = Kind::string;
+    std::string record;         // The record's name.
+    std::vector<TypeName> item; // A list's or an optional's one type.
+    SourceSpan span;
+    // As written, such as `list<Item>`.
+    std::string text() const {
+        constexpr const char* words[] = {"string", "bool", "number", "", "list", "optional"};
+        if (kind == Kind::record) return record;
+        if (item.empty()) return words[static_cast<int>(kind)];
+        return std::string(words[static_cast<int>(kind)]) + "<" + item.front().text() + ">";
+    }
+};
+// `record <Name> { <field>: <type> ... }`: the fields of the records a view names by it, each a string, a bool, a
+// number or an optional one.
+struct RecordDeclaration {
+    struct Field {
+        std::string name;
+        TypeName type;
+        SourceSpan span; // From the name to the type.
+    };
+    std::string name;
+    std::vector<Field> fields; // In source order.
+    SourceSpan span;           // From `record` to `}`.
+    SourceSpan name_span;
+    std::size_t module = 0; // The file that declares it, among those a view loads.
+};
 struct Requirement {
     enum class Kind { input, binding, command } kind = Kind::input;
     enum class Type {
@@ -186,14 +214,16 @@ struct Requirement {
     std::string name;    // The name, the command ID, or a family's prefix without `.*`.
     bool family = false; // `command <prefix>.*`
     SourceSpan span;     // From its keyword to its type or ID, or to the `)` of a command's parameters.
-    // `command <id>(<parameter>: <string | bool | number>, ...)`: the typed parameters the view requests it with,
-    // each of which the host's command must take.
+    // `command <id>(<parameter>: <type>, ...)`: the typed parameters the view requests it with, each of which the
+    // host's command must take, a string, bool, number, record, `list<T>` or `optional<T>`.
     struct Parameter {
         std::string name;
-        Type type = Type::string;
+        TypeName type;
         SourceSpan span;
     };
     std::optional<std::vector<Parameter>> parameters;
+    std::string record; // `input <name>: list<Record>`: the record its items are; empty for `list<record>`.
+    SourceSpan record_span;
 };
 // `style <Name> { <property>: <value> ... <state> { ... } part <name> { ... } }`: its properties, each state block as
 // a child node whose kind is the state's name and which holds properties only, and each part block as a child node
@@ -231,7 +261,7 @@ struct Import {
 };
 // An import, a view, a component definition or a style, as it stands in the source.
 struct Declaration {
-    enum class Kind { import, view, component, style, token } kind = Kind::view;
+    enum class Kind { import, view, component, style, token, record } kind = Kind::view;
     std::string name;      // The view's, component's or style's name, or the imported path.
     SourceSpan span;       // From its keyword, or `export`, to its `}` or path.
     std::size_t open = 0;  // Its `{`.
@@ -242,8 +272,9 @@ struct SourceTree {
     std::vector<Requirement> interface; // The view's, in source order.
     Node root;
     std::map<std::string, Component, std::less<>> components;
-    std::vector<Style> styles;            // In source order.
-    std::vector<TokenDeclaration> tokens; // In source order.
+    std::vector<Style> styles;              // In source order.
+    std::vector<TokenDeclaration> tokens;   // In source order.
+    std::vector<RecordDeclaration> records; // In source order.
     std::vector<Import> imports;
     std::vector<Declaration> declarations; // In source order.
 };
@@ -422,6 +453,25 @@ public:
                 if (current_.token == Token::semicolon) advance();
                 parsed.declarations.push_back({Declaration::Kind::token, name.text, declared.span, 0});
                 parsed.tokens.push_back(std::move(declared));
+            } else if (keyword.text == "record") {
+                const auto name = take(Token::name, "Name the record after `record`.");
+                for (const auto& earlier : parsed.records)
+                    if (earlier.name == name.text) fail(name.span, "Declare record '" + name.text + "' once.");
+                RecordDeclaration declared{.name = name.text, .name_span = name.span};
+                const auto open = take(Token::open, "Open the record's fields with `{`.").span.begin;
+                while (current_.token != Token::close) {
+                    const auto field = take(Token::name, "Declare a field: `<name>: <type>`.");
+                    take(Token::colon, "Write `:` and the field's type after its name.");
+                    auto type = type_name(Typing::field);
+                    for (const auto& earlier : declared.fields)
+                        if (earlier.name == field.text) fail(field.span, "Declare field `" + field.text + "` once.");
+                    const auto end = type.span.end;
+                    declared.fields.push_back({field.text, std::move(type), {field.span.begin, end}});
+                    if (current_.token == Token::semicolon || current_.token == Token::comma) advance();
+                }
+                declared.span = {keyword.span.begin, take(Token::close, "").span.end};
+                parsed.declarations.push_back({Declaration::Kind::record, name.text, declared.span, open});
+                parsed.records.push_back(std::move(declared));
             } else if (keyword.text == "style") {
                 const auto name = take(Token::name, "Name the style after `style`.");
                 for (const auto& earlier : parsed.styles)
@@ -432,7 +482,8 @@ public:
                 parsed.styles.push_back({name.text, std::move(body)});
             } else {
                 fail(keyword.span,
-                     "Start with `view <Name> {`, `component <Name> {`, `style <Name> {` or `token <name>`.");
+                     "Start with `view <Name> {`, `component <Name> {`, `style <Name> {`, `record <Name> {` or "
+                     "`token <name>`.");
             }
         } while (current_.token != Token::end);
         // A view's own file is never imported, so it exports nothing.
@@ -440,8 +491,10 @@ public:
             fail(*exported_, "A view's file is not imported: export components from a file without a view.",
                  "view_import");
         if (!viewed && !module) {
-            if (!parsed.components.empty() || !parsed.styles.empty() || !parsed.tokens.empty())
-                fail(*first, "This file declares no view, only components, styles or tokens, so a view imports it. "
+            if (!parsed.components.empty() || !parsed.styles.empty() || !parsed.tokens.empty() ||
+                !parsed.records.empty())
+                fail(*first, "This file declares no view, only components, styles, tokens or records, so a view "
+                             "imports it. "
                              "Load or check the views that import it, such as those listed in "
                              "kumihimo_add_documents FILES: their imports are checked with them.");
             fail(*first, "Write a view: `view <Name> { <element> }`.");
@@ -460,6 +513,48 @@ private:
         return taken;
     }
 
+    // A record's name starts with an upper-case letter, as a kind's does.
+    static bool record_name(std::string_view word) {
+        return !word.empty() && word.front() >= 'A' && word.front() <= 'Z';
+    }
+    // Where a type is written: a record's field takes a string, bool or number, or an optional one; a command
+    // parameter also a record, or a list of one of those.
+    enum class Typing { field, parameter };
+    // `inside` is the list or optional whose type this is: a list's items are no list or optional, and an optional's
+    // value no optional.
+    TypeName type_name(Typing typing, std::string_view inside = {}) {
+        using K = TypeName::Kind;
+        const char* const which = typing == Typing::field
+                                      ? "Give the field a type: string, bool, number or optional<...> of one."
+                                      : "Give the parameter a type: string, bool, number, a record's name, list<...> "
+                                        "or optional<...>.";
+        const auto word = take(Token::name, which);
+        TypeName made;
+        made.span = word.span;
+        if (word.text == "string")
+            made.kind = K::string;
+        else if (word.text == "bool")
+            made.kind = K::boolean;
+        else if (word.text == "number")
+            made.kind = K::number;
+        else if (typing == Typing::parameter && record_name(word.text)) {
+            made.kind = K::record;
+            made.record = word.text;
+        } else if (word.text == "optional" || (typing == Typing::parameter && word.text == "list")) {
+            made.kind = word.text == "list" ? K::list : K::optional;
+            if (inside == "list" || (!inside.empty() && word.text == "optional"))
+                fail(word.span, inside == "list" ? "Give a list's items a string, bool, number or record type."
+                                                 : "Write `optional<...>` once, outermost.");
+            const bool list = word.text == "list";
+            take(Token::less, list ? "Write the list's item type in `< >`." : "Write the optional's type in `< >`.");
+            made.item.push_back(type_name(typing, word.text));
+            made.span.end = take(Token::greater,
+                                 list ? "Close the list's item type with `>`." : "Close the optional's type with `>`.")
+                                .span.end;
+        } else
+            fail(word.span, which);
+        return made;
+    }
     static bool requirement_keyword(std::string_view word) {
         return word == "input" || word == "binding" || word == "command";
     }
@@ -481,20 +576,13 @@ private:
                 if (made.family) fail(current_.span, "Declare parameters for one command, not for a family.");
                 advance();
                 made.parameters.emplace();
-                const char* const which = "Give a parameter a type: string, bool or number.";
                 while (current_.token != Token::right) {
                     if (!made.parameters->empty()) take(Token::comma, "Separate parameters with `,`.");
                     const auto named = take(Token::name, "Name the parameter: `<name>: <type>`.");
                     take(Token::colon, "Write `:` and the parameter's type after its name.");
-                    const auto type = take(Token::name, which);
-                    Requirement::Parameter parameter{
-                        named.text, Requirement::Type::string, {named.span.begin, type.span.end}};
-                    if (type.text == "bool")
-                        parameter.type = Requirement::Type::boolean;
-                    else if (type.text == "number")
-                        parameter.type = Requirement::Type::number;
-                    else if (type.text != "string")
-                        fail(type.span, which);
+                    auto type = type_name(Typing::parameter);
+                    const auto end = type.span.end;
+                    Requirement::Parameter parameter{named.text, std::move(type), {named.span.begin, end}};
                     for (const auto& other : *made.parameters)
                         if (other.name == parameter.name)
                             fail(named.span, "Declare parameter `" + parameter.name + "` once.");
@@ -521,11 +609,15 @@ private:
                 known = true;
             }
         if (type.text == "list") {
-            take(Token::less, "Write the list's item type in `< >`: `list<string>` or `list<record>`.");
-            const auto item = take(Token::name, "Give the list's items a type: `string` or `record`.");
-            if (item.text != "string" && item.text != "record")
-                fail(item.span, "Give the list's items a type: `string` or `record`.");
+            take(Token::less, "Write the list's item type in `< >`: `list<string>`, `list<record>` or `list<Item>`.");
+            const auto item = take(Token::name, "Give the list's items a type: `string`, `record` or a record's name.");
+            if (item.text != "string" && item.text != "record" && !record_name(item.text))
+                fail(item.span, "Give the list's items a type: `string`, `record` or a record's name.");
             made.type = item.text == "string" ? T::strings : T::records;
+            if (record_name(item.text)) {
+                made.record = item.text;
+                made.record_span = item.span;
+            }
             made.span.end = take(Token::greater, "Close the list's item type with `>`.").span.end;
             known = true;
         }
