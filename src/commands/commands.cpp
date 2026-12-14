@@ -48,6 +48,8 @@ void text(Checker& check, const std::string& s, const std::string& path, bool no
     if (s.size() > bound) check.error("out_of_range", path, "Reduce the value to the declared byte bound.");
     if (!detail::valid_utf8(s)) check.error("invalid_utf8", path, "Supply valid UTF-8.");
 }
+void fields(Checker&, const std::vector<CommandParameter>&, const CommandArguments&, const std::string&,
+            const CommandObjectIds*);
 void value(Checker& check, const CommandParameter& p, const CommandValue& v, const std::string& path,
            const CommandObjectIds* objects) {
     bool matches = false;
@@ -64,6 +66,12 @@ void value(Checker& check, const CommandParameter& p, const CommandValue& v, con
             break;
         case CommandParameterType::object_id:
             matches = std::holds_alternative<CommandObjectId>(v);
+            break;
+        case CommandParameterType::list:
+            matches = std::holds_alternative<CommandList>(v);
+            break;
+        case CommandParameterType::record:
+            matches = std::holds_alternative<CommandRecord>(v);
             break;
     }
     if (!matches) {
@@ -84,14 +92,72 @@ void value(Checker& check, const CommandParameter& p, const CommandValue& v, con
         text(check, object->value, path, true, p.max_bytes);
         if (objects && !objects->contains(object->value))
             check.error("invalid_reference", path, "Publish the referenced host object ID in this generation.");
+    } else if (const auto* list = std::get_if<CommandList>(&v)) {
+        if (list->items.size() > p.max_items)
+            check.error("out_of_range", path, "Supply at most the declared number of list items.");
+        else if (p.fields.size() == 1)
+            for (std::size_t i = 0; i < list->items.size(); ++i)
+                value(check, p.fields.front(), list->items[i], path + "/" + std::to_string(i), objects);
+    } else if (const auto* record = std::get_if<CommandRecord>(&v)) {
+        fields(check, p.fields, record->fields, path, objects);
     }
+}
+// Checks named values against their fields: each named value against its field, and every required field without a
+// default present.
+void fields(Checker& check, const std::vector<CommandParameter>& declared, const CommandArguments& input,
+            const std::string& path, const CommandObjectIds* objects) {
+    if (input.size() > max_command_parameters) {
+        check.error("out_of_range", path, "Supply at most 64 fields.");
+        return;
+    }
+    // Inspect caller-controlled values before copying; unknown names are bounded
+    // by schema identity and are reported without echoing an unbounded key.
+    for (const auto& [name, v] : input) {
+        const auto field_path =
+            path + "/" + (name.size() <= 128 ? detail::pointer_token(name) : std::string("<oversized>"));
+        const auto p = std::find_if(declared.begin(), declared.end(), [&](const auto& f) { return f.name == name; });
+        if (p == declared.end())
+            check.error("unknown_argument", field_path, "Use a declared field name.");
+        else
+            value(check, *p, v, field_path, objects);
+    }
+    for (const auto& p : declared) {
+        if (input.contains(p.name)) continue;
+        if (p.default_value)
+            value(check, p, *p.default_value, path + "/" + p.name, objects);
+        else if (p.required)
+            check.error("missing_argument", path + "/" + p.name, "Supply this required field.");
+    }
+}
+// A checked value with the defaults of its records' absent fields, at every depth.
+CommandValue completed(const CommandParameter& p, CommandValue v);
+CommandArguments completed(const std::vector<CommandParameter>& declared, CommandArguments values) {
+    for (const auto& p : declared) {
+        if (auto found = values.find(p.name); found != values.end())
+            found->second = completed(p, std::move(found->second));
+        else if (p.default_value)
+            values.emplace(p.name, completed(p, *p.default_value));
+    }
+    return values;
+}
+CommandValue completed(const CommandParameter& p, CommandValue v) {
+    if (auto* list = std::get_if<CommandList>(&v); list && p.fields.size() == 1)
+        for (auto& item : list->items) item = completed(p.fields.front(), std::move(item));
+    else if (auto* record = std::get_if<CommandRecord>(&v))
+        record->fields = completed(p.fields, std::move(record->fields));
+    return v;
 }
 bool available(const CommandDescriptor& d, CommandMode mode) {
     return d.availability == CommandAvailability::both ||
            (d.availability == CommandAvailability::development && mode == CommandMode::development) ||
            (d.availability == CommandAvailability::production && mode == CommandMode::production);
 }
-void schema(Checker& check, const std::vector<CommandParameter>& fields, const std::string& path) {
+void schema(Checker& check, const std::vector<CommandParameter>& fields, const std::string& path,
+            std::size_t depth = 1) {
+    if (depth > max_command_parameter_depth) {
+        check.error("out_of_range", path, "Nest list and record parameters at most 8 deep.");
+        return;
+    }
     if (fields.size() > max_command_parameters) {
         check.error("out_of_range", path, "Declare at most 64 fields.");
         return;
@@ -104,7 +170,7 @@ void schema(Checker& check, const std::vector<CommandParameter>& fields, const s
             check.error("invalid_identifier", pp + "/name", "Use a lower-case identifier segment within 128 bytes.");
         if (!names.insert(p.name).second)
             check.error("duplicate_parameter", pp + "/name", "Declare each field name once.");
-        check.enumeration(p.type, CommandParameterType::object_id, pp + "/type");
+        check.enumeration(p.type, CommandParameterType::record, pp + "/type");
         if ((p.minimum && !std::isfinite(*p.minimum)) || (p.maximum && !std::isfinite(*p.maximum)) ||
             (p.minimum && p.maximum && *p.minimum > *p.maximum))
             check.error("invalid_bounds", pp, "Use ordered finite inclusive number bounds.");
@@ -128,40 +194,28 @@ void schema(Checker& check, const std::vector<CommandParameter>& fields, const s
             }
         } else if (!p.choices.empty())
             check.error("invalid_schema", pp + "/choices", "Choices apply only to enumeration fields.");
+        if (p.type == CommandParameterType::list) {
+            if (p.fields.size() != 1)
+                check.error("invalid_schema", pp + "/fields", "Describe a list's items with exactly one field.");
+            else
+                schema(check, p.fields, pp + "/fields", depth + 1);
+            if (p.max_items > max_command_list_items)
+                check.error("out_of_range", pp + "/max_items", "Use an item bound at most 256.");
+        } else if (p.type == CommandParameterType::record) {
+            schema(check, p.fields, pp + "/fields", depth + 1);
+        } else if (!p.fields.empty()) {
+            check.error("invalid_schema", pp + "/fields", "Fields apply only to list and record parameters.");
+        }
         if (p.default_value) value(check, p, *p.default_value, pp + "/default", nullptr);
     }
 }
-Result<CommandArguments> normalize(const std::vector<CommandParameter>& fields, const CommandArguments& input,
+Result<CommandArguments> normalize(const std::vector<CommandParameter>& declared, const CommandArguments& input,
                                    const std::string& path, const CommandObjectIds* objects) {
     std::vector<Diagnostic> errors;
     Checker check(errors);
-    if (input.size() > max_command_parameters) {
-        check.error("out_of_range", path, "Supply at most 64 fields.");
-        return {std::nullopt, std::move(errors)};
-    }
-    // Inspect caller-controlled values before copying; unknown names are bounded
-    // by schema identity and are reported without echoing an unbounded key.
-    for (const auto& [name, v] : input) {
-        const auto field_path =
-            path + "/" + (name.size() <= 128 ? detail::pointer_token(name) : std::string("<oversized>"));
-        const auto p = std::find_if(fields.begin(), fields.end(), [&](const auto& f) { return f.name == name; });
-        if (p == fields.end())
-            check.error("unknown_argument", field_path, "Use a declared field name.");
-        else
-            value(check, *p, v, field_path, objects);
-    }
-    for (const auto& p : fields) {
-        if (input.contains(p.name)) continue;
-        if (p.default_value)
-            value(check, p, *p.default_value, path + "/" + p.name, objects);
-        else if (p.required)
-            check.error("missing_argument", path + "/" + p.name, "Supply this required field.");
-    }
+    fields(check, declared, input, path, objects);
     if (!errors.empty()) return {std::nullopt, std::move(errors)};
-    auto out = input;
-    for (const auto& p : fields)
-        if (p.default_value) out.try_emplace(p.name, *p.default_value);
-    return {std::move(out), {}};
+    return {completed(declared, input), {}};
 }
 CommandState state(const detail::CommandSnapshotData& data, const std::string& id) {
     const auto found = data.states.find(id);

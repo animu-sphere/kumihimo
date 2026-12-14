@@ -17,7 +17,8 @@ constexpr std::array<std::string_view, 2> precondition_names{"generation", "targ
 constexpr std::array<std::string_view, 3> status_names{"supported", "not_declared", "unavailable"};
 constexpr std::array<std::string_view, 3> availability_names{"both", "development", "production"};
 constexpr std::array<std::string_view, 2> mode_names{"development", "production"};
-constexpr std::array<std::string_view, 5> parameter_types{"boolean", "number", "string", "enumeration", "object_id"};
+constexpr std::array<std::string_view, 7> parameter_types{"boolean",   "number", "string", "enumeration",
+                                                          "object_id", "list",   "record"};
 // Semantic JSON v1 role spellings, in SemanticRole order.
 constexpr std::array<std::string_view, 44> role_names{
     "root",      "button",       "text",       "separator",     "dialog",       "list",        "tree",
@@ -94,16 +95,26 @@ JsonValue text(std::string_view value) { return JsonValue{std::string(value)}; }
 template<std::size_t N> JsonValue name(auto value, const std::array<std::string_view, N>& names) {
     return text(names[static_cast<std::size_t>(value)]);
 }
+// A list is an array of its items and a record an object of its fields; an object ID is its string.
 JsonValue command_value(const CommandValue& value) {
     return std::visit(
         [](const auto& v) -> JsonValue {
             using T = std::decay_t<decltype(v)>;
-            if constexpr (std::is_same_v<T, CommandObjectId>)
+            if constexpr (std::is_same_v<T, CommandObjectId>) {
                 return text(v.value);
-            else
+            } else if constexpr (std::is_same_v<T, CommandList>) {
+                Array items;
+                for (const auto& item : v.items) items.push_back(command_value(item));
+                return JsonValue{std::move(items)};
+            } else if constexpr (std::is_same_v<T, CommandRecord>) {
+                Object fields;
+                for (const auto& [name, field] : v.fields) fields[name] = command_value(field);
+                return JsonValue{std::move(fields)};
+            } else {
                 return JsonValue{v};
+            }
         },
-        value);
+        value.base());
 }
 JsonValue parameters(const std::vector<CommandParameter>& fields) {
     Array out;
@@ -123,6 +134,11 @@ JsonValue parameters(const std::vector<CommandParameter>& fields) {
             for (const auto& choice : field.choices) choices.push_back(text(choice));
             o["choices"] = JsonValue{std::move(choices)};
         }
+        if (field.type == CommandParameterType::list) {
+            o["max_items"] = JsonValue{static_cast<double>(field.max_items)};
+            if (field.fields.size() == 1) o["item"] = std::get<Array>(parameters(field.fields).value).front();
+        }
+        if (field.type == CommandParameterType::record) o["fields"] = parameters(field.fields);
         out.push_back(JsonValue{std::move(o)});
     }
     return JsonValue{std::move(out)};

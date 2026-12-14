@@ -232,6 +232,76 @@ void arguments_and_observations() {
               "invalid_reference", "/arguments/item"),
           "Object defaults must revalidate against published host IDs");
 }
+// List and record parameters validate every item and field against their declarations, with nested defaults
+// materialized and optional fields left absent, and registration rejects malformed structured schemas.
+void structured_arguments() {
+    CommandParameter id{.name = "id", .type = CommandParameterType::object_id};
+    CommandParameter weight{.name = "weight", .type = CommandParameterType::number, .default_value = 1.0};
+    CommandParameter note{.name = "note", .type = CommandParameterType::string, .required = false};
+    CommandParameter entry{.name = "item", .type = CommandParameterType::record, .fields = {id, weight, note}};
+    CommandParameter items{.name = "items", .type = CommandParameterType::list, .fields = {entry}, .max_items = 3};
+    CommandParameter tags{.name = "tags",
+                          .type = CommandParameterType::list,
+                          .required = false,
+                          .default_value = CommandList{},
+                          .fields = {{.name = "tag", .type = CommandParameterType::string}}};
+    CommandDescriptor d;
+    d.id = "inventory.move";
+    d.label = "Move";
+    d.parameters = {items, tags};
+    const auto r = CommandRegistry::create({d});
+    check(bool(r), "Structured parameters must register");
+    const auto s = CommandSnapshot::publish(*r.value, 1, CommandMode::production, {{"inventory.move", {true}}},
+                                            {"item-1", "item-2"});
+    const auto resolve = [&](CommandArguments args) {
+        return s.value->resolve({1, "inventory.move", std::move(args), CommandSource::agent, 1});
+    };
+    const auto row = [](std::string id, CommandArguments more = {}) {
+        more.emplace("id", CommandObjectId{std::move(id)});
+        return CommandValue{CommandRecord{std::move(more)}};
+    };
+    const auto accepted = resolve(
+        {{"items", CommandList{{row("item-1"), row("item-2", {{"weight", 2.0}, {"note", std::string("x")}})}}}});
+    check(bool(accepted), "A list of records must resolve");
+    check(accepted.value->record().arguments ==
+              CommandArguments{{"items", CommandList{{row("item-1", {{"weight", 1.0}}),
+                                                      row("item-2", {{"weight", 2.0}, {"note", std::string("x")}})}}},
+                               {"tags", CommandList{}}},
+          "Nested defaults must materialize and an absent optional field stay absent");
+    const auto reject = [&](CommandArguments args, const char* code, const char* path) {
+        const auto result = resolve(std::move(args));
+        check(!result && has(result.diagnostics, code, path), "A structured argument must fail at its item or field");
+    };
+    reject({{"items", CommandRecord{}}}, "argument_type", "/arguments/items");
+    reject({{"items", CommandList{{row("item-1"), row("item-1"), row("item-1"), row("item-1")}}}}, "out_of_range",
+           "/arguments/items");
+    reject({{"items", CommandList{{row("item-1"), CommandValue{std::string("item-2")}}}}}, "argument_type",
+           "/arguments/items/1");
+    reject({{"items", CommandList{{row("missing")}}}}, "invalid_reference", "/arguments/items/0/id");
+    reject({{"items", CommandList{{CommandRecord{}}}}}, "missing_argument", "/arguments/items/0/id");
+    reject({{"items", CommandList{{row("item-1", {{"extra", true}})}}}}, "unknown_argument",
+           "/arguments/items/0/extra");
+    reject({{"items", CommandList{}}, {"tags", CommandList{{CommandValue{1.0}}}}}, "argument_type",
+           "/arguments/tags/0");
+
+    const auto rejected = [&](CommandParameter parameter, const char* code, const char* path) {
+        auto bad = d;
+        bad.parameters = {std::move(parameter)};
+        const auto result = CommandRegistry::create({bad});
+        check(!result && has(result.diagnostics, code, path), "A malformed structured schema must be rejected");
+    };
+    rejected({.name = "items", .type = CommandParameterType::list}, "invalid_schema",
+             "/commands/0/parameters/0/fields");
+    rejected({.name = "flag", .fields = {id}}, "invalid_schema", "/commands/0/parameters/0/fields");
+    auto big = items;
+    big.max_items = max_command_list_items + 1;
+    rejected(big, "out_of_range", "/commands/0/parameters/0/max_items");
+    CommandParameter deep{.name = "leaf", .type = CommandParameterType::boolean};
+    for (std::size_t i = 0; i < max_command_parameter_depth; ++i)
+        deep = {.name = "level", .type = CommandParameterType::record, .fields = {deep}};
+    rejected(deep, "out_of_range",
+             "/commands/0/parameters/0/fields/0/fields/0/fields/0/fields/0/fields/0/fields/0/fields/0/fields");
+}
 void input_and_replay_agreement() {
     const auto r = registry();
     const auto s = snapshot(r);
@@ -674,6 +744,7 @@ int main() {
     try {
         registration_and_discovery();
         arguments_and_observations();
+        structured_arguments();
         input_and_replay_agreement();
         eligibility_and_lifetime();
         execution_rejection_and_lifetime();

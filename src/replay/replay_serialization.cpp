@@ -6,6 +6,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <type_traits>
 #include <utility>
@@ -625,16 +626,37 @@ std::optional<std::map<std::string, Point, std::less<>>> offsets(const Object& o
 }
 
 // A view's recorded command arguments: `[{"id": <author ID>, "values": {<name>: <value>}}]`, where a value is a
-// bool, a number, a string or `{"object_id": <string>}`. Any order loads; saving writes them sorted by ID.
+// bool, a number, a string, `{"object_id": <string>}`, a list as an array of values or `{"record": {<name>:
+// <value>}}`. Any order loads; saving writes them sorted by ID.
+CommandArguments command_values(const JsonValue& value, const std::string& path);
 CommandValue command_value(const JsonValue& value, const std::string& path) {
     if (const auto* flag = std::get_if<bool>(&value.value)) return *flag;
     if (const auto* number = std::get_if<double>(&value.value)) return *number;
     if (const auto* text = std::get_if<std::string>(&value.value)) return *text;
-    if (std::holds_alternative<Object>(value.value)) {
-        const auto& o = object(value, path, {"object_id"});
-        return CommandObjectId{string(o.at("object_id"), path + "/object_id")};
+    if (const auto* items = std::get_if<Array>(&value.value)) {
+        if (items->size() > max_command_list_items) fail("out_of_range", path, "Record at most 256 list items.");
+        CommandList list;
+        for (std::size_t i = 0; i < items->size(); ++i)
+            list.items.push_back(command_value((*items)[i], path + "/" + std::to_string(i)));
+        return list;
     }
-    fail("schema_type", path, "Expected a boolean, a number, a string or an object ID.");
+    if (const auto* o = std::get_if<Object>(&value.value)) {
+        if (o->contains("record")) {
+            object(value, path, {"record"});
+            return CommandRecord{command_values(o->at("record"), path + "/record")};
+        }
+        object(value, path, {"object_id"});
+        return CommandObjectId{string(o->at("object_id"), path + "/object_id")};
+    }
+    fail("schema_type", path, "Expected a boolean, a number, a string, an object ID, a list or a record.");
+}
+CommandArguments command_values(const JsonValue& value, const std::string& path) {
+    const auto& named = as<Object>(value, path, "an object");
+    if (named.size() > max_command_parameters) fail("out_of_range", path, "Record at most 64 arguments or fields.");
+    CommandArguments made;
+    for (const auto& [name, field] : named)
+        made.emplace(name, command_value(field, path + "/" + detail::pointer_token(name)));
+    return made;
 }
 ReplayArguments arguments(const Object& o, const std::string& path) {
     const auto found = o.find("arguments");
@@ -646,12 +668,7 @@ ReplayArguments arguments(const Object& o, const std::string& path) {
     for (std::size_t i = 0; i < values.size(); ++i) {
         const auto at = path + "/arguments/" + std::to_string(i);
         const auto& item = object(values[i], at, {"id", "values"});
-        const auto& named = as<Object>(item.at("values"), at + "/values", "an object");
-        if (named.size() > max_command_parameters)
-            fail("out_of_range", at + "/values", "Record at most 64 arguments per control.");
-        CommandArguments made;
-        for (const auto& [name, value] : named)
-            made.emplace(name, command_value(value, at + "/values/" + detail::pointer_token(name)));
+        auto made = command_values(item.at("values"), at + "/values");
         if (!result.emplace(string(item.at("id"), at + "/id"), std::move(made)).second)
             fail("duplicate_value", at + "/id", "Record each control's arguments once.");
     }
@@ -854,6 +871,37 @@ void check_offsets(const std::optional<std::map<std::string, Point, std::less<>>
     }
 }
 
+void check_command_values(const CommandArguments& values, const std::string& path, detail::Checker& check,
+                          std::size_t depth) {
+    if (values.size() > max_command_parameters)
+        check.error("out_of_range", path, "Record at most 64 arguments or fields.");
+    const std::function<void(const CommandValue&, const std::string&, std::size_t)> one =
+        [&](const CommandValue& value, const std::string& where, std::size_t level) {
+            if (level > max_command_parameter_depth) {
+                check.error("out_of_range", where, "Nest lists and records at most 8 deep.");
+                return;
+            }
+            if (const auto* number = std::get_if<double>(&value); number && !std::isfinite(*number))
+                check.error("invalid_number", where, "Record finite numbers.");
+            const auto* text = std::get_if<std::string>(&value);
+            const auto* object = std::get_if<CommandObjectId>(&value);
+            if ((text && !detail::valid_utf8(*text)) || (object && !detail::valid_utf8(object->value)))
+                check.error("invalid_utf8", where, "Use valid UTF-8.");
+            if (const auto* list = std::get_if<CommandList>(&value)) {
+                if (list->items.size() > max_command_list_items)
+                    check.error("out_of_range", where, "Record at most 256 list items.");
+                for (std::size_t i = 0; i < list->items.size(); ++i)
+                    one(list->items[i], where + "/" + std::to_string(i), level + 1);
+            } else if (const auto* record = std::get_if<CommandRecord>(&value)) {
+                check_command_values(record->fields, where + "/record", check, level + 1);
+            }
+        };
+    for (const auto& [name, value] : values) {
+        const auto where = path + "/" + detail::pointer_token(name);
+        if (!detail::valid_utf8(name)) check.error("invalid_utf8", where, "Use valid UTF-8 names.");
+        one(value, where, depth);
+    }
+}
 void check_arguments(const ReplayArguments& recorded, const std::string& path, detail::Checker& check) {
     if (recorded.size() > max_document_nodes)
         check.error("out_of_range", path + "/arguments", "Record at most one argument set per document node (10000).");
@@ -863,18 +911,7 @@ void check_arguments(const ReplayArguments& recorded, const std::string& path, d
         if (!identifier(id))
             check.error("invalid_identifier", at + "/id",
                         "Author IDs must be nonempty valid UTF-8 without control characters.");
-        if (values.size() > max_command_parameters)
-            check.error("out_of_range", at + "/values", "Record at most 64 arguments per control.");
-        for (const auto& [name, value] : values) {
-            const auto where = at + "/values/" + detail::pointer_token(name);
-            if (!detail::valid_utf8(name)) check.error("invalid_utf8", where, "Use valid UTF-8 parameter names.");
-            if (const auto* number = std::get_if<double>(&value); number && !std::isfinite(*number))
-                check.error("invalid_number", where, "Record finite numbers.");
-            const auto* text = std::get_if<std::string>(&value);
-            const auto* object = std::get_if<CommandObjectId>(&value);
-            if ((text && !detail::valid_utf8(*text)) || (object && !detail::valid_utf8(object->value)))
-                check.error("invalid_utf8", where, "Use valid UTF-8.");
-        }
+        check_command_values(values, at + "/values", check, 1);
     }
 }
 
@@ -1328,24 +1365,37 @@ JsonValue host_json(const ReplayHostSlot& slot) {
                             {"readiness", name(slot.readiness, readiness_names)},
                             {"value", JsonValue{slot.value}}}};
 }
+JsonValue command_values_json(const CommandArguments& values);
+JsonValue command_value_json(const CommandValue& value) {
+    return std::visit(
+        [](const auto& v) -> JsonValue {
+            using T = std::decay_t<decltype(v)>;
+            if constexpr (std::is_same_v<T, CommandObjectId>) {
+                return JsonValue{Object{{"object_id", text(v.value)}}};
+            } else if constexpr (std::is_same_v<T, CommandList>) {
+                Array items;
+                for (const auto& item : v.items) items.push_back(command_value_json(item));
+                return JsonValue{std::move(items)};
+            } else if constexpr (std::is_same_v<T, CommandRecord>) {
+                return JsonValue{Object{{"record", command_values_json(v.fields)}}};
+            } else {
+                return JsonValue{v};
+            }
+        },
+        value.base());
+}
+JsonValue command_values_json(const CommandArguments& values) {
+    Object named;
+    for (const auto& [name, value] : values) named[name] = command_value_json(value);
+    return JsonValue{std::move(named)};
+}
 // A view's recorded command arguments sorted by author ID, written only when it has some so recordings without
 // them keep their bytes.
 void write_arguments(Object& out, const ReplayArguments& recorded) {
     if (recorded.empty()) return;
     Array items;
     for (const auto& [id, values] : recorded) {
-        Object named;
-        for (const auto& [name, value] : values)
-            named[name] = std::visit(
-                [](const auto& v) -> JsonValue {
-                    using T = std::decay_t<decltype(v)>;
-                    if constexpr (std::is_same_v<T, CommandObjectId>)
-                        return JsonValue{Object{{"object_id", text(v.value)}}};
-                    else
-                        return JsonValue{v};
-                },
-                value);
-        items.push_back(JsonValue{Object{{"id", text(id)}, {"values", JsonValue{std::move(named)}}}});
+        items.push_back(JsonValue{Object{{"id", text(id)}, {"values", command_values_json(values)}}});
     }
     out["arguments"] = JsonValue{std::move(items)};
 }

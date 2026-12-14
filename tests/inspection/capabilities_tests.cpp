@@ -40,7 +40,15 @@ CommandRegistry registry() {
               {.name = "count", .type = CommandParameterType::number, .required = false, .minimum = 0., .maximum = 10.},
               {.name = "placement", .type = CommandParameterType::enumeration, .choices = {"before", "after"}},
               {.name = "item", .type = CommandParameterType::object_id},
-              {.name = "flag", .type = CommandParameterType::boolean, .default_value = true}},
+              {.name = "flag", .type = CommandParameterType::boolean, .default_value = true},
+              {.name = "moves",
+               .type = CommandParameterType::list,
+               .required = false,
+               .default_value = CommandList{{CommandRecord{{{"to", 1.0}}}}},
+               .fields = {{.name = "move",
+                           .type = CommandParameterType::record,
+                           .fields = {{.name = "to", .type = CommandParameterType::number}}}},
+               .max_items = 4}},
          .results = {{.name = "opened", .type = CommandParameterType::object_id}}},
         {.id = "doc.print", .label = "Print"},
         {.id = "debug.dump", .label = "Dump", .availability = CommandAvailability::development},
@@ -133,7 +141,7 @@ void production_projection() {
           "Production discovery omits development commands and orders by ID");
     const auto& open = manifest.commands()[0];
     check(!open.state.enabled && open.state.disabled_reason == "Nothing to open." &&
-              open.descriptor.parameters.size() == 5 && open.descriptor.results.size() == 1,
+              open.descriptor.parameters.size() == 6 && open.descriptor.results.size() == 1,
           "Commands keep eligibility, disabled reasons and schemas");
     const auto& print = manifest.commands()[1];
     check(!print.state.enabled && !print.state.checked && print.state.disabled_reason == "printer query failed",
@@ -194,6 +202,7 @@ void canonical_json_and_ownership() {
             R"({"default":"a.txt","max_bytes":64,"name":"path","required":true,"type":"string"})",
             R"({"maximum":10,"minimum":0,"name":"count","required":false,"type":"number"})",
             R"({"default":true,"name":"flag","required":true,"type":"boolean"})",
+            R"({"default":[{"to":1}],"item":{"fields":[{"name":"to","required":true,"type":"number"}],"name":"move","required":true,"type":"record"},"max_items":4,"name":"moves","required":false,"type":"list"})",
             R"("disabled_reason":"Nothing to open.")",
             R"("objects":["cube","sphere"])",
             R"({"actions":[],"focusable":true,"id":"field","name":"Field","node":9,"role":"text"})",
