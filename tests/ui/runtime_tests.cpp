@@ -1775,6 +1775,31 @@ void command_arguments() {
     for (const auto* id : {"wrong", "unknown", "missing"})
         check(!rejecting.activate(id), "Arguments the command's parameters reject must fail the activation");
     check(ran == 0, "A rejected request must run nothing");
+    // A recording declares each view's arguments, so playback reports the arguments each request carried, also
+    // after a replacement that changes only them.
+    Runtime recorded({.viewport = viewport, .text = &text});
+    const auto which = recorded.state("which", std::string("a"));
+    std::vector<std::string> requested;
+    const auto pick = take(recorded.command(Command("app.pick", "Pick")
+                                                .parameter({.name = "id", .type = CommandParameterType::string})
+                                                .run([&](Change& change) {
+                                                    const auto id = std::get<std::string>(change.arguments().at("id"));
+                                                    requested.push_back(id);
+                                                    change.set(which, std::string("b"));
+                                                })));
+    take(recorded.mount(
+        [&] { return Column({Button("Pick", pick.with({{"id", which.read()}})).id("pick")}).id("root"); }));
+    check(recorded.record().empty(), "Recording must start");
+    (void)take(recorded.activate("pick"));
+    (void)take(recorded.activate("pick"));
+    const auto recording = take(recorded.recording());
+    check(recording.arguments.at("pick") == CommandArguments{{"id", std::string("a")}},
+          "A recording must declare its initial view's arguments");
+    const auto played = take(play_replay(recording, text));
+    check(requested == std::vector<std::string>{"a", "b"} && played.actions.size() == 2 &&
+              played.actions[0].arguments == CommandArguments{{"id", std::string("a")}} &&
+              played.actions[1].arguments == CommandArguments{{"id", std::string("b")}},
+          "Playback must report the arguments each request carried, after a replacement that changes only them");
 }
 // Controls other than Button request one registered command each with its own arguments: a Checkbox and a Switch
 // given a handle with arguments, a ListView, TreeView, Menu, MenuBar and CommandPalette row given them, and a
