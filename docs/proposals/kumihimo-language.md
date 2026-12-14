@@ -1,6 +1,6 @@
 # `.kumihimo` source language
 
-> Partly implemented: a `view` and its `component`s, of the Settings starter's widgets and LinePlot, published as widget descriptors, with layout and style properties, bindings, commands, `if`, `for` over lists of strings or keyed records, bounded expressions, string, bool, number and command props, default and named slots, and components imported from other files, all of them or those an import list names under aliases, with exports, whose names the host binds or a runtime resolves to its own, with its grammar, canonical formatter, typed view interface, host-free check and explicit reload of a mounted view, is [Implemented `.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views). The rest of this page is proposed: its extended syntax and names are candidates, not a grammar or API contract, and none of them runs on the current parser. Unscheduled work is in the [backlog](../roadmap/backlog.md#kumihimo-language-candidates), active scope in [current work](../roadmap/current.md).
+> Partly implemented: a `view` and its `component`s, of the Settings starter's widgets and LinePlot, published as widget descriptors, with layout and style properties, bindings, commands, `if`, `for` over lists of strings or keyed records, bounded expressions, string, bool, number, command and binding props, default and named slots, and components imported from other files, all of them or those an import list names under aliases, with exports, whose names the host binds or a runtime resolves to its own, with its grammar, canonical formatter, typed view interface, host-free check and explicit reload of a mounted view, is [Implemented `.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views). The rest of this page is proposed: its extended syntax and names are candidates, not a grammar or API contract, and none of them runs on the current parser. Unscheduled work is in the [backlog](../roadmap/backlog.md#kumihimo-language-candidates), active scope in [current work](../roadmap/current.md).
 
 ## Goal
 
@@ -207,7 +207,7 @@ SettingsRow {
 }
 ```
 
-Built-in elements and user components share one invocation shape. Prop types, whether a prop is required and its default, the count and type of children, and slot scope are checked. Components with `string`, `bool` and `number` props, defaults, command props, one default `Slot` and named slots are [implemented](../architecture/ui-model.md#implemented-kumihimo-views).
+Built-in elements and user components share one invocation shape. Prop types, whether a prop is required and its default, the count and type of children, and slot scope are checked. Components with `string`, `bool` and `number` props, defaults, command props, binding props, one default `Slot` and named slots are [implemented](../architecture/ui-model.md#implemented-kumihimo-views).
 
 ```text
 component VolumeControl {
@@ -220,7 +220,7 @@ component VolumeControl {
 }
 ```
 
-Writable props keep the original state handle and its validation path and create no synchronizing state of their own. Writable props, read values and command props have distinct types, and no implicit two-way binding crosses a component. Slot content resolves names in the caller's scope; slot props that pass values back to it state their direction and type.
+Binding props, such as `value` above, which the Settings starter's `Level` uses, are [implemented](../architecture/ui-model.md#implemented-kumihimo-views): they keep the caller's state handle and its validation path and create no synchronizing state of their own; binding props, read values and command props have distinct types, and no implicit two-way binding crosses a component. Proposed: slot content resolves names in the caller's scope, and slot props that pass values back to it state their direction and type.
 
 `id` names an author's target for observation and operation, and `key` the continuing identity within a repetition. Component owner paths and stable keys qualify IDs, designed together with the common IR, semantics and Replay, and state never moves by index. Component-local state is limited to transient UI state, with defined creation, disposal, recreation, reload compatibility and resource release; application state stays with the host. Done when several instances of one component never collide in IDs, state or commands, and reordering keeps focus and selection.
 
