@@ -1519,6 +1519,29 @@ struct detail::ViewLoader {
                "No style named '" + *name + "' is declared in this file or a file it imports.");
         return std::nullopt;
     }
+    // The class `variant: <name>` gives an element whose `style:` names `style`: `<style>.<name>`, for a variant
+    // block the style declares. An empty string chooses none.
+    std::optional<std::string> variant_class(const Property& property, const std::string& style) {
+        const auto& written = property.value;
+        const bool literal =
+            written.form == Written::Form::string || (written.form == Written::Form::name && !local(written.text));
+        auto name = identifier(property);
+        if (!name || name->empty() || (checking && !literal)) return std::nullopt;
+        const auto& visible = tree.visible_styles[modules.back()];
+        const auto found = visible.find(style);
+        if (found == visible.end()) return std::nullopt; // A style `check_view` made up.
+        std::string names;
+        for (const auto& block : found->second->body.children) {
+            if (!block.kind.starts_with("variant ")) continue;
+            if (block.variable == *name) return style + "." + *name;
+            names += (names.empty() ? "`" : ", `") + block.variable + "`";
+        }
+        report("view_name", written.span,
+               "The style " + style + " declares no variant '" + *name + "'" +
+                   (names.empty() ? "; declare one with `variant " + *name + " { }` in it."
+                                  : "; its variants are " + names + "."));
+        return std::nullopt;
+    }
     // The declarations a style's properties, or those of one of its state blocks, make.
     StyleDeclarations declarations(const Node& node, std::vector<ThemeBinding>& variables) {
         // A style is resolved once for the sheet, so its shader values are written out rather than read; its
@@ -1567,14 +1590,18 @@ struct detail::ViewLoader {
             if (std::find(widget.parts.begin(), widget.parts.end(), name) != widget.parts.end()) return true;
         return false;
     }
-    // The rules of one style's body, or of one of its part blocks, for the class `subject`: its properties, then
-    // each state block and, in a style, each part block, in source order.
-    void style_rules(const Node& body, const std::string& subject, bool part, std::vector<StyleRule>& rules) {
+    // The rules of one style's body, or of one of its part or variant blocks, for the class `subject`: its
+    // properties, then each state block and each part block in source order, and then, in a style, each variant
+    // block, so a variant's rules follow and replace the style's own.
+    void style_rules(const Node& body, const std::string& subject, StyleBlock within, std::vector<StyleRule>& rules) {
+        using Within = StyleBlock;
         rules.push_back(rule(StyleSelector::of_class(subject), body));
         std::set<std::string, std::less<>> seen;
+        std::vector<const Node*> variants;
         for (const auto& block : body.children) {
             if (!block.variable.empty()) {
-                if (!known_part(block.variable)) {
+                const bool variant = block.kind.starts_with("variant ");
+                if (!variant && !known_part(block.variable)) {
                     std::string names;
                     for (const auto& widget : view_widgets())
                         for (const auto name : widget.parts)
@@ -1584,8 +1611,10 @@ struct detail::ViewLoader {
                            "No element composes a part named '" + block.variable + "'; parts are " + names + ".");
                 } else if (!seen.insert(block.kind).second) {
                     report("view_property", block.span, "Write one `" + block.kind + "` block in a style.");
+                } else if (variant) {
+                    variants.push_back(&block);
                 } else {
-                    style_rules(block, subject + "::" + block.variable, true, rules);
+                    style_rules(block, subject + "::" + block.variable, Within::part, rules);
                 }
                 continue;
             }
@@ -1602,9 +1631,14 @@ struct detail::ViewLoader {
                 states.selected = true;
             else {
                 report("view_property", block.span,
-                       std::string(part ? "A part's" : "A style's") +
+                       std::string(within == Within::part      ? "A part's"
+                                   : within == Within::variant ? "A variant's"
+                                                               : "A style's") +
                            " blocks are `hover`, `active`, `focus`, `disabled` and `selected`" +
-                           (part ? "" : " and parts") + ", not `" + block.kind + "`.");
+                           (within == Within::part      ? ""
+                            : within == Within::variant ? " and parts"
+                                                        : ", parts and variants") +
+                           ", not `" + block.kind + "`.");
                 continue;
             }
             if (!seen.insert(block.kind).second) {
@@ -1613,6 +1647,8 @@ struct detail::ViewLoader {
             }
             rules.push_back(rule(StyleSelector::of_class(subject, states), block));
         }
+        for (const auto* variant : variants)
+            style_rules(*variant, subject + "." + variant->variable, Within::variant, rules);
     }
     // The rules of every style the view's files declare, in the order the files were loaded and each file's source
     // order.
@@ -1622,7 +1658,7 @@ struct detail::ViewLoader {
         std::vector<StyleRule> rules;
         for (const auto& style : tree.styles) {
             modules = {style.module};
-            style_rules(style.body, style.name, false, rules);
+            style_rules(style.body, style.name, StyleBlock::style, rules);
         }
         modules = outer;
         return rules;
@@ -2647,7 +2683,9 @@ std::optional<Element> detail::ViewLoader::element(const Node& node, bool root) 
     props.source = SourceLocation{file(), node.span};
     std::map<std::string, const Property*, std::less<>> own; // Kind-specific properties and events.
     std::set<std::string, std::less<>> seen;
-    std::optional<std::string> styled; // The class of the style `style:` names, after `classes`.
+    std::optional<std::string> styled;       // The class of the style `style:` names, after `classes`.
+    const Property* varied = nullptr;        // `variant:`, read once the style is known.
+    std::optional<std::string> varied_class; // The class of the variant it chooses, after the style's.
     for (const auto& property : node.properties) {
         const auto key = (property.event ? "on " : "") + property.name;
         if (!seen.insert(key).second) {
@@ -2659,10 +2697,20 @@ std::optional<Element> detail::ViewLoader::element(const Node& node, bool root) 
             styled = style_class(property);
             continue;
         }
+        if (key == "variant") {
+            varied = &property;
+            continue;
+        }
         if (!property.event && common(property, props)) continue;
         own[key] = &property;
     }
+    if (varied && !seen.contains("style"))
+        report("view_property", varied->span,
+               "`variant` chooses a variant of the style `style:` names; give the element `style:` too.");
+    else if (varied && styled)
+        if (auto chosen = variant_class(*varied, *styled)) varied_class = std::move(*chosen);
     if (styled) props.classes.push_back(std::move(*styled));
+    if (varied_class) props.classes.push_back(std::move(*varied_class));
     if (widget->children == ViewChildren::none && !node.children.empty())
         report("view_property", node.children.front().span, node.kind + " holds no child elements.");
     Arguments arguments;

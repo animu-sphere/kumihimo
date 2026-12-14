@@ -258,6 +258,9 @@ inline Diagnostic view_error(const char* code, const std::string& file, SourceSp
             span.begin, DiagnosticSource{{file, span}, DiagnosticOrigin::value}};
 }
 
+// Where a style block stands: a style's body, a `part <name>` block or a `variant <name>` block.
+enum class StyleBlock { style, part, variant };
+
 class Parser {
 public:
     // Reads `source` from `start`, adding the span of each `//` comment it passes to `comments`, if given.
@@ -626,18 +629,26 @@ private:
         if (current_.token == Token::semicolon) advance();
         return made;
     }
-    // A style, or a part block of one, whose name has been read: `{`, its properties, state blocks and, in a style,
-    // `part <name>` blocks, then `}`. A state block holds properties only.
-    Node style(const Lexeme& name, bool part = false) {
+    // A style, or a part or variant block of one, whose name has been read: `{`, its properties, state blocks and,
+    // in a style or a variant, `part <name>` blocks, and in a style `variant <name>` blocks, then `}`. A state block
+    // holds properties only.
+    Node style(const Lexeme& name, StyleBlock within = StyleBlock::style) {
         Node node;
         node.span = name.span;
-        node.open = take(Token::open, part ? "Open the part block with `{`." : "Open the style with `{`.").span.begin;
+        node.open = take(Token::open, within == StyleBlock::part      ? "Open the part block with `{`."
+                                      : within == StyleBlock::variant ? "Open the variant block with `{`."
+                                                                      : "Open the style with `{`.")
+                        .span.begin;
         while (current_.token != Token::close) {
             const auto member = take(Token::name, "Write a property or a state block, such as `hover {`.");
-            if (!part && member.text == "part" && current_.token == Token::name) {
+            const bool part = member.text == "part" && current_.token == Token::name;
+            const bool variant = member.text == "variant" && current_.token == Token::name;
+            if (variant && within != StyleBlock::style)
+                fail(member.span, "Write a `variant` block in a style, not in a part or another variant.");
+            if ((part && within != StyleBlock::part) || variant) {
                 const auto named = take(Token::name, "");
-                auto block = style(named, true);
-                block.kind = "part " + named.text;
+                auto block = style(named, part ? StyleBlock::part : StyleBlock::variant);
+                block.kind = member.text + " " + named.text;
                 block.variable = named.text;
                 block.span.begin = member.span.begin;
                 node.children.push_back(std::move(block));
