@@ -1106,6 +1106,133 @@ void slot_diagnostics() {
               "view_syntax", ""),
           "A command prop must take no default");
 }
+// A component's binding props bind the states their invocations pass, with no state of their own: a view of two
+// Level components presents what the same C++ Sliders and Checkbox present, its controls change the caller's states
+// and a component passes a binding prop on to another.
+void binding_prop_parity() {
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {320, 200}, .text = &text}), view({.viewport = {320, 200}, .text = &text});
+    const auto cpp_volume = cpp.state("volume", 40);
+    const auto cpp_scale = cpp.state("scale", 1.0f);
+    const auto cpp_muted = cpp.state("muted", false);
+    take(cpp.mount(
+        Column({Column({Text("Volume"), Slider("Volume", bind(cpp_volume), SliderRange{0, 100, 5}).id("volume")}),
+                Column({Text("Scale"), Slider("Scale", bind(cpp_scale), NumberRange{.5f, 2, .25f}).id("scale"),
+                        Checkbox("Muted", bind(cpp_muted)).id("muted")})})
+            .id("root")));
+    const auto volume = view.state("volume", 40);
+    const auto scale = view.state("scale", 1.0f);
+    const auto muted = view.state("muted", false);
+    take(view.mount(take(Runtime::load_view(R"view(
+component Level {
+    prop name: string
+    prop label: string
+    prop value: binding<number>
+    prop min: number
+    prop max: number
+    prop step: number
+    Column {
+        Text { text: label }
+        Slider { id: name  label: label  value: bind(value)  min: min  max: max  step: step }
+        Slot { }
+    }
+}
+component Toggle {
+    prop label: string
+    prop checked: binding<bool>
+    Checkbox { id: muted  label: label  checked: bind(checked) }
+}
+component Muted {
+    prop on: binding<bool>
+    Toggle { label: "Muted"  checked: bind(on) }
+}
+view Levels {
+    Column {
+        id: root
+        Level { name: "volume"  label: "Volume"  value: bind(volume)  min: 0  max: 100  step: 5 }
+        Level {
+            name: "scale"
+            label: "Scale"
+            value: bind(scale)
+            min: 0.5
+            max: 2
+            step: 0.25
+            Muted { on: bind(muted) }
+        }
+    }
+}
+)view",
+                                            "levels.kumihimo"))));
+    same(cpp, view, "Binding props must present what the same C++ controls present");
+    std::int64_t time = 0;
+    for (const auto* id : {"volume", "scale"})
+        for (auto* app : {&cpp, &view}) {
+            (void)take(app->update([&](Change& change) { change.focus(id); }));
+            (void)take(
+                app->dispatch({std::chrono::microseconds(++time), KeyDown{Key::right}}, CommandSource::keyboard));
+        }
+    for (auto* app : {&cpp, &view}) (void)take(app->activate("muted"));
+    same(cpp, view, "Controls bound through binding props must present alike after input");
+    check(volume.read() == 45 && scale.read() == 1.25f && muted.read(),
+          "A control bound through a binding prop, directly or passed on, must change the caller's state");
+
+    // A binding prop reads its state's value too, and the text follows the state.
+    Runtime read({.viewport = {320, 80}, .text = &text});
+    const auto name = read.state("name", std::string("Ada"));
+    take(read.mount(take(Runtime::load_view(
+        "component Name { prop value: binding<string>  Text { id: shown  text: value } }\n"
+        "component Greeting { prop value: binding<string>  Text { id: greeting  text: \"Hi \" + value } }\n"
+        "view V { Column { Name { value: bind(name) } Greeting { value: bind(name) } } }",
+        "read.kumihimo"))));
+    (void)take(read.update([&](Change& change) { change.set(name, std::string("Grace")); }));
+    check(take(read.semantic("shown")).name == "Grace" && take(read.semantic("greeting")).name == "Hi Grace",
+          "A binding prop must read its state's current value");
+}
+
+// Binding props are checked where they are declared and where they are given.
+void binding_prop_diagnostics() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 160}, .text = &text});
+    const auto on = app.state("on", false);
+    const auto count = app.state("count", 3);
+    const auto go = take(app.command(Command("app.go", "Go")));
+    const auto scope = ViewScope().state("on", on).state("count", count).command(go);
+    const std::string toggle =
+        "component T { prop checked: binding<bool>  Checkbox { id: c  label: \"C\"  checked: bind(checked) } }\n";
+    const auto expect = [&](std::string_view view, std::string_view code, std::string_view covered,
+                            const char* message) {
+        const auto source = toggle + std::string(view);
+        check(reports(load(source, scope), code, source, covered), message);
+    };
+    expect("view V { Column { T { checked: on } } }", "view_value", "on", "A binding prop must be given with bind()");
+    expect("view V { Column { T { checked: bind(count) } } }", "view_name", "bind(count)",
+           "A binding prop must be given a state of its type");
+    expect("view V { Column { T { checked: bind(missing) } } }", "view_name", "bind(missing)",
+           "A binding prop must be given a state the view reaches");
+    expect("view V { Column { T { } } }", "view_property", "T { }", "A binding prop must be given");
+    const auto own = [&](std::string_view source, std::string_view code, std::string_view covered,
+                         const char* message) { check(reports(load(source, scope), code, source, covered), message); };
+    own("component C { prop n: binding<number>  Checkbox { id: c  label: \"C\"  checked: bind(n) } }\n"
+        "view V { Column { C { n: bind(count) } } }",
+        "view_name", "bind(n)", "A binding prop's state must suit what the body binds it to, located in the body");
+    own("component C { prop label: string  Checkbox { id: c  label: label  checked: bind(label) } }\n"
+        "view V { Column { C { label: \"x\" } } }",
+        "view_value", "bind(label)", "A value prop must not be bound");
+    own("component C { prop b: binding<bool>  Button { id: c  label: \"C\"  on activate: b } }\n"
+        "view V { Column { C { b: bind(on) } } }",
+        "view_value", "b", "A binding prop must not be requested as a command");
+    own("component C { prop b: binding<bool>  Column { } }\ncomponent D { prop label: string  C { b: bind(label) } }\n"
+        "view V { Column { D { label: \"x\" } } }",
+        "view_value", "bind(label)", "A value prop must not be passed as a binding prop");
+    own("component C { prop b: binding<bool>  Column { } }\nview V { input on: bool  Column { C { b: bind(on) } } }",
+        "view_name", "bind(on)", "A binding prop must be given a state the view's interface declares as a binding");
+    check(has(load("component C { prop b: binding<bool> = on  Column { } } view V { Column { } }", scope).diagnostics,
+              "view_syntax", ""),
+          "A binding prop must take no default");
+    check(has(load("component C { prop b: binding<vector>  Column { } } view V { Column { } }", scope).diagnostics,
+              "view_syntax", ""),
+          "A binding prop must name a state type");
+}
 // Components with props and a Slot, `if`/`else if`/`else`, `for` over a list, and expressions, composed again for
 // every replacement once mounted.
 void composition() {
@@ -4087,18 +4214,20 @@ view V {
           "format_view must keep imports together before a definition");
 
     // A source that does not parse is reported, not formatted.
-    // Command props and named slot fills keep their form.
+    // Command props, binding props and named slot fills keep their form.
     const std::string slotted =
-        "component C {  prop go:command\n  Column { Slot { name: h }  Slot { } } }\nview V {\nC "
-        "{ on go: x\nslot h {\n  Text { text: \"a\" } }\n slot  h { }\nText { text: \"b\" } } }\n";
+        "component C {  prop go:command\n prop v : binding < number >\n  Column { Slot { name: h }  Slot { } } }\nview V {\nC "
+        "{ on go: x\nv: bind( n )\nslot h {\n  Text { text: \"a\" } }\n slot  h { }\nText { text: \"b\" } } }\n";
     const std::string slotted_canonical = R"(component C {
     prop go: command
+    prop v: binding<number>
     Column { Slot { name: h }  Slot { } }
 }
 
 view V {
     C {
         on go: x
+        v: bind(n)
         slot h {
             Text { text: "a" }
         }
@@ -4109,7 +4238,7 @@ view V {
 )";
     check(take(format_view(slotted, "slots.kumihimo")) == slotted_canonical &&
               take(format_view(slotted_canonical, "slots.kumihimo")) == slotted_canonical,
-          "format_view must write command props and slot fills canonically");
+          "format_view must write command props, binding props and slot fills canonically");
     check(take(format_view("style P{part value{color:#000000\nhover{color:#FFFFFF}}}\nview V { Text { text: \"a\" } }",
                            "parts.kumihimo")) ==
               "style P {\n    part value {\n        color: #000000\n        hover { color: #FFFFFF }\n    }\n}\n\n"
@@ -4207,6 +4336,8 @@ int main() {
         record_diagnostics();
         slot_parity();
         slot_diagnostics();
+        binding_prop_parity();
+        binding_prop_diagnostics();
         schema();
         line_plot_parity();
         external_texture_parity();
@@ -4227,7 +4358,7 @@ int main() {
         formatting();
         std::cout
             << ".kumihimo view parity, Settings widget, style, name binding, reload, composition, record, "
-               "slot, schema, LinePlot, shader, theme token, interface, host-free check, diagnostic, location, import and formatting checks passed\n";
+               "slot, binding prop, schema, LinePlot, shader, theme token, interface, host-free check, diagnostic, location, import and formatting checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

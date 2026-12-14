@@ -145,10 +145,13 @@ struct Node {
     std::size_t open = 0;           // An element's `{`.
     std::vector<SourceSpan> blocks; // From `{` to `}` of each arm, or of a loop's body.
 };
-// `prop <name>: <string | bool | number> [= <value>]` or `prop <name>: command`
+// `prop <name>: <string | bool | number> [= <value>]`, `prop <name>: command` or `prop <name>: binding<<type>>`
 struct Prop {
-    enum class Type { string, boolean, number, command } type = Type::string;
+    enum class Type { string, boolean, number, command, binding } type = Type::string;
     std::string name;
+    // For a binding prop: the state types it passes on and its type as written, such as `number`.
+    ViewStateTypes states = ViewStateTypes::none;
+    std::string state;
     std::optional<Written> fallback;
     SourceSpan span;
 };
@@ -500,7 +503,8 @@ private:
         Prop made;
         made.name = take(Token::name, "Name the prop after `prop`.").text;
         take(Token::colon, "Write `:` and the prop's type after its name.");
-        const auto type = take(Token::name, "Give the prop a type: string, bool, number or command.");
+        const auto type = take(Token::name, "Give the prop a type: string, bool, number, command or binding<type>.");
+        made.span = {keyword.span.begin, type.span.end};
         if (type.text == "string")
             made.type = Prop::Type::string;
         else if (type.text == "bool")
@@ -509,13 +513,32 @@ private:
             made.type = Prop::Type::number;
         else if (type.text == "command")
             made.type = Prop::Type::command;
-        else
-            fail(type.span, "Give the prop a type: string, bool, number or command.");
-        made.span = {keyword.span.begin, type.span.end};
+        else if (type.text == "binding") {
+            made.type = Prop::Type::binding;
+            constexpr const char* which = "Give the binding a state type: `binding<bool>`, `binding<int>`, "
+                                          "`binding<float>`, `binding<number>`, `binding<string>`, "
+                                          "`binding<text_edit>` or `binding<color>`.";
+            take(Token::less, which);
+            const auto state = take(Token::name, which);
+            using S = ViewStateTypes;
+            const std::pair<std::string_view, S> words[] = {{"bool", S::boolean},  {"int", S::integer},
+                                                            {"float", S::decimal}, {"number", S::integer | S::decimal},
+                                                            {"string", S::string}, {"text_edit", S::text_edit},
+                                                            {"color", S::color}};
+            for (const auto& [word, types] : words)
+                if (state.text == word) made.states = types;
+            if (made.states == S::none) fail(state.span, which);
+            made.state = state.text;
+            made.span.end = take(Token::greater, "Close the binding's state type with `>`.").span.end;
+        } else
+            fail(type.span, "Give the prop a type: string, bool, number, command or binding<type>.");
         if (current_.token == Token::assign) {
             if (made.type == Prop::Type::command)
                 fail(current_.span, "Give a command prop no default; an invocation names its command with `on " +
                                         made.name + ": <command>`.");
+            if (made.type == Prop::Type::binding)
+                fail(current_.span, "Give a binding prop no default; an invocation passes its state with `" +
+                                        made.name + ": bind(<state>)`.");
             advance();
             made.fallback = value();
             made.span.end = made.fallback->span.end;

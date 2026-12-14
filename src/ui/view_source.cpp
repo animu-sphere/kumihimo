@@ -103,11 +103,13 @@ struct detail::ViewLoader {
     std::optional<std::pair<std::size_t, SourceSpan>> list_owner;
     // A prop of the component being composed or an item of an enclosing loop. A record item is its name without a
     // value, followed by each of its fields as `<item>.<field>`; a command prop holds the name its command has in
-    // the scope, which only `on activate:` requests.
+    // the scope, which only `on activate:` requests, and a binding prop the name its state has there, which
+    // `bind(<prop>)` binds and an expression reads.
     struct Local {
         std::string name;
         std::optional<Scalar> value;
         bool command = false;
+        bool binding = false;
     };
     std::vector<Local> locals; // Innermost last.
     // Each `for` being composed, innermost last: the element nesting it repeats elements at, whether it repeats over
@@ -177,6 +179,14 @@ struct detail::ViewLoader {
     }
     // Whether a name reads a prop, an item or an item's field rather than the scope.
     bool local(std::string_view name) const { return local_entry(name) || record_of(name); }
+    // The name the scope knows a written name by: the state a binding prop passes on, or the name itself unless it
+    // names another prop or an item.
+    std::optional<std::string> scoped(const std::string& name) const {
+        if (const auto* entry = local_entry(name))
+            return entry->binding ? std::optional(std::get<std::string>(*entry->value)) : std::nullopt;
+        if (record_of(name)) return std::nullopt;
+        return name;
+    }
 
     // How a view uses a name it reaches, which its interface, if it declares one, must allow.
     enum class Reach { read, bind, list, data, command };
@@ -331,6 +341,7 @@ struct detail::ViewLoader {
                        "'" + name + "' is a command prop, which `on activate: " + name + "` requests.");
                 return std::nullopt;
             }
+            if (found->binding) return read_scope(std::get<std::string>(*found->value), span);
             if (found->value) return *found->value;
             report("view_value", span, "'" + name + "' is a record; read one of its fields as " + name + ".<field>.");
             return std::nullopt;
@@ -341,6 +352,10 @@ struct detail::ViewLoader {
                        "'" + std::string(*record) + "' has no field '" + name.substr(record->size() + 1) + "'.");
             return std::nullopt;
         }
+        return read_scope(name, span);
+    }
+    // The value a name of the scope holds now.
+    std::optional<Scalar> read_scope(const std::string& name, SourceSpan span) {
         if (!reaches(name, span, Reach::read)) return std::nullopt;
         const auto& names = scope(name);
         try {
@@ -441,11 +456,11 @@ struct detail::ViewLoader {
     // The text a property shows: a string, a scope value or string state the text follows, or a value read now.
     std::optional<Value<std::string>> text(const Property& property) {
         const auto& written = property.value;
-        if (written.form == Written::Form::name && !local(written.text)) {
-            if (!reaches(written.text, written.span, Reach::read)) return std::nullopt;
-            const auto& names = scope(written.text);
-            if (const auto found = names.values_.find(written.text); found != names.values_.end()) return found->second;
-            if (const auto found = names.states_.find(written.text); found != names.states_.end())
+        if (const auto name = written.form == Written::Form::name ? scoped(written.text) : std::nullopt) {
+            if (!reaches(*name, written.span, Reach::read)) return std::nullopt;
+            const auto& names = scope(*name);
+            if (const auto found = names.values_.find(*name); found != names.values_.end()) return found->second;
+            if (const auto found = names.states_.find(*name); found != names.states_.end())
                 if (const auto* state = std::get_if<Signal<std::string>>(&found->second))
                     return Value<std::string>(*state);
         }
@@ -460,21 +475,34 @@ struct detail::ViewLoader {
         if (written.form == Written::Form::name && !local(written.text)) return written.text;
         return typed<std::string>(property, "a name or a string");
     }
-    // The state `bind(<state>)` names, of a type `types` holds, such as "a bool state".
-    const ViewScope::State* state(const Property& property, ViewStateTypes types, std::string_view type) {
+    // The state `bind(<state>)` names, of a type `types` holds, such as "a bool state": a state of the scope or
+    // the one a binding prop passes on. `resolved` receives the name the state has in the scope.
+    const ViewScope::State* state(const Property& property, ViewStateTypes types, std::string_view type,
+                                  std::string* resolved = nullptr) {
         const auto& written = property.value;
         if (written.form != Written::Form::bind) {
             report("view_value", written.span, "Bind `" + property.name + "` to a state: `bind(<state>)`.");
             return nullptr;
         }
-        if (!reaches(written.text, written.span, Reach::bind)) return nullptr;
-        const auto& names = scope(written.text);
-        const auto found = names.states_.find(written.text);
-        if (found != names.states_.end() && includes(types, state_types[found->second.index()])) return &found->second;
+        const auto name = scoped(written.text);
+        if (!name) {
+            report("view_value", written.span,
+                   "'" + written.text + "' is a prop or an item, not a state; bind a state or a binding prop.");
+            return nullptr;
+        }
+        if (!reaches(*name, written.span, Reach::bind)) return nullptr;
+        const auto& names = scope(*name);
+        const auto found = names.states_.find(*name);
+        if (found != names.states_.end() && includes(types, state_types[found->second.index()])) {
+            if (resolved) *resolved = *name;
+            return &found->second;
+        }
+        const std::string passed = *name == written.text ? "" : " (passed as '" + written.text + "')";
         report("view_name", written.span,
-               found != names.states_.end() || names.contains(written.text)
-                   ? "'" + written.text + "' is not " + std::string(type) + "; `" + property.name + "` binds one."
-                   : "No state the view reaches is named '" + written.text + "'.");
+               found != names.states_.end() || names.contains(*name)
+                   ? "'" + *name + "'" + passed + " is not " + std::string(type) + "; `" + property.name +
+                         "` binds one."
+                   : "No state the view reaches is named '" + *name + "'.");
         return nullptr;
     }
     // The host data a property names, of any type; the widget that reads it checks its type.
@@ -502,6 +530,8 @@ struct detail::ViewLoader {
         const auto* given = written.form == Written::Form::name ? local_entry(written.text) : nullptr;
         if (given && given->command)
             name = std::get<std::string>(*given->value);
+        else if (given && given->binding)
+            report("view_value", written.span, "'" + written.text + "' is a binding prop, not a command.");
         else if (written.form == Written::Form::name && !local(written.text))
             name = written.text;
         else if (written.form == Written::Form::name || written.form == Written::Form::expression)
@@ -709,12 +739,12 @@ struct detail::ViewLoader {
     std::optional<Color> shader_color(const Property& property) {
         const auto& written = property.value;
         if (written.form == Written::Form::color) return written.color;
-        if (written.form == Written::Form::name && !local(written.text)) {
-            const auto& names = scope(written.text);
-            const auto state = names.states_.find(written.text);
+        if (const auto name = written.form == Written::Form::name ? scoped(written.text) : std::nullopt) {
+            const auto& names = scope(*name);
+            const auto state = names.states_.find(*name);
             if (state == names.states_.end() || !std::holds_alternative<Signal<HsvColor>>(state->second))
                 return host_data<Color>(property, "a color state or Color host data");
-            if (!reaches(written.text, written.span, Reach::read)) return std::nullopt;
+            if (!reaches(*name, written.span, Reach::read)) return std::nullopt;
             try {
                 return to_color(std::get<Signal<HsvColor>>(state->second).read());
             } catch (const ReactiveError& error) {
@@ -1687,6 +1717,10 @@ struct detail::ViewLoader {
         const auto type_name = [](Prop::Type type) {
             return type == Prop::Type::string ? "a string" : type == Prop::Type::number ? "a number" : "a bool";
         };
+        const auto article = [](const std::string& word) {
+            return std::string(std::string_view("aeiou").find(word.front()) == std::string_view::npos ? "a " : "an ") +
+                   word;
+        };
         std::vector<Local> props;
         bool valid = true;
         std::set<std::string, std::less<>> seen;
@@ -1718,6 +1752,15 @@ struct detail::ViewLoader {
                 std::string name;
                 if (command(property, &name))
                     props.push_back({property.name, Scalar(std::move(name)), true});
+                else
+                    valid = false;
+                continue;
+            }
+            if (declared->type == Prop::Type::binding) {
+                // The prop holds the state's name in the scope, so the component binds the caller's state itself.
+                std::string name;
+                if (state(property, declared->states, article(declared->state) + " state", &name))
+                    props.push_back({property.name, Scalar(std::move(name)), false, true});
                 else
                     valid = false;
                 continue;
