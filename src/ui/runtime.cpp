@@ -380,6 +380,17 @@ struct Runtime::View {
     std::map<std::string, TextEditState, std::less<>> edits; // Text fields' presented states by author ID.
     std::map<std::string, SliderControl, std::less<>> sliders;
     std::map<std::string, ScrollbarControl, std::less<>> scrollbar_controls;
+    // What each Button given a CommandHandle with arguments requests its command with, by author ID.
+    std::map<std::string, CommandArguments, std::less<>> arguments;
+    // The arguments an action of this view requests its command with: those its control's element gave for
+    // activation, and none otherwise.
+    CommandArguments arguments_for(const ActionRequest& action) const {
+        if (action.binding != "activate" || arguments.empty()) return {};
+        const auto* node = tree->get(action.target);
+        if (!node || !node->id) return {};
+        const auto found = arguments.find(*node->id);
+        return found == arguments.end() ? CommandArguments{} : found->second;
+    }
     // Captures by author ID, which keep their drags across replacements as focus and pointer state do.
     std::map<std::string, SplitPaneDispatcher, std::less<>> splits;
     std::map<std::string, ScrollbarDispatcher, std::less<>> scrollbars;
@@ -1019,6 +1030,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     view->edits = std::move(authored.value->edits);
     view->sliders = std::move(authored.value->sliders);
     view->scrollbar_controls = std::move(authored.value->scrollbars);
+    view->arguments = std::move(authored.value->arguments);
     for (auto& [id, reorder] : authored.value->reorders) {
         if (auto errors = own(reorder.drag); !errors.empty()) return {std::nullopt, std::move(errors)};
         if (!view->commands.lookup(reorder.command))
@@ -1212,8 +1224,8 @@ Result<RuntimeUpdate> Runtime::request(NodeHandle node, RuntimeUpdate update, Ch
     const auto current = accepted_->semantic();
     auto action = request_semantic_action(current, node, "activate");
     if (!action) return fail<RuntimeUpdate>(action);
-    auto invocation = accepted_->commands.resolve_action(current, *action.value, accepted_->commands.generation(), {},
-                                                         source, ++sequence_);
+    auto invocation = accepted_->commands.resolve_action(current, *action.value, accepted_->commands.generation(),
+                                                         accepted_->arguments_for(*action.value), source, ++sequence_);
     return execute(std::move(invocation), std::move(update), std::move(change), reveal);
 }
 
@@ -1321,8 +1333,8 @@ std::optional<Result<RuntimeUpdate>> Runtime::capture(const InputEvent& event, C
     if (focus || !pointer_input(event)) slider_.reset();
     if (!action) return Result<RuntimeUpdate>{std::move(update), {}};
     const auto current = view.semantic();
-    auto invocation =
-        view.commands.resolve_action(current, *action, view.commands.generation(), {}, source, ++sequence_);
+    auto invocation = view.commands.resolve_action(current, *action, view.commands.generation(),
+                                                   view.arguments_for(*action), source, ++sequence_);
     // A drag leaves focus where the press put it; a key reveals the focused control as any command does.
     return execute(std::move(invocation), std::move(update), std::move(change), !pointer_input(event));
 }
@@ -1544,8 +1556,8 @@ Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource sour
     // A replacement makes later owners of the same event stale; they are rejected like any stale request.
     for (const auto& action : actions) {
         const auto current = accepted_->semantic();
-        auto invocation = accepted_->commands.resolve_action(current, action, accepted_->commands.generation(), {},
-                                                             source, ++sequence_);
+        auto invocation = accepted_->commands.resolve_action(current, action, accepted_->commands.generation(),
+                                                             accepted_->arguments_for(action), source, ++sequence_);
         auto result = execute(std::move(invocation), std::move(update), {}, !pointer);
         if (!result) return result;
         update = std::move(*result.value);
@@ -1645,8 +1657,9 @@ void Runtime::pick(const InputEvent& event, CommandSource source, Popped& popped
             Change change;
             change.color_ = *result.color;
             const auto current = accepted_->semantic();
-            auto invocation = accepted_->commands.resolve_action(
-                current, *result.action, accepted_->commands.generation(), {}, source, ++sequence_);
+            auto invocation =
+                accepted_->commands.resolve_action(current, *result.action, accepted_->commands.generation(),
+                                                   accepted_->arguments_for(*result.action), source, ++sequence_);
             auto requested =
                 execute(std::move(invocation), std::move(update), std::move(change), !pointer_input(event));
             if (!requested) {
@@ -1730,8 +1743,9 @@ void Runtime::search(const InputEvent& event, CommandSource source, Popped& popp
         }
         if (result.action && accepted_->commands.generation() == presented) {
             const auto current = accepted_->semantic();
-            auto invocation = accepted_->commands.resolve_action(
-                current, *result.action, accepted_->commands.generation(), {}, source, ++sequence_);
+            auto invocation =
+                accepted_->commands.resolve_action(current, *result.action, accepted_->commands.generation(),
+                                                   accepted_->arguments_for(*result.action), source, ++sequence_);
             if (failed(execute(std::move(invocation), std::move(update), {}, reveal))) return;
         }
         if (!result.open && !result.dismiss) continue;
@@ -1744,8 +1758,9 @@ void Runtime::search(const InputEvent& event, CommandSource source, Popped& popp
             popped.done = fail<RuntimeUpdate>(action);
             return;
         }
-        auto invocation = accepted_->commands.resolve_action(current, *action.value, accepted_->commands.generation(),
-                                                             {}, source, ++sequence_);
+        auto invocation =
+            accepted_->commands.resolve_action(current, *action.value, accepted_->commands.generation(),
+                                               accepted_->arguments_for(*action.value), source, ++sequence_);
         if (failed(execute(std::move(invocation), std::move(update), {}, reveal))) return;
     }
     if (consumed) {
@@ -1908,8 +1923,9 @@ void Runtime::bar(const InputEvent& event, CommandSource source, Popped& popped)
         }
         if (result.action && accepted_->commands.generation() == presented) {
             const auto current = accepted_->semantic();
-            auto invocation = accepted_->commands.resolve_action(
-                current, *result.action, accepted_->commands.generation(), {}, source, ++sequence_);
+            auto invocation =
+                accepted_->commands.resolve_action(current, *result.action, accepted_->commands.generation(),
+                                                   accepted_->arguments_for(*result.action), source, ++sequence_);
             auto requested = execute(std::move(invocation), std::move(update), {}, reveal);
             if (!requested) {
                 popped.done = std::move(requested);
@@ -2027,8 +2043,9 @@ void Runtime::scrub(const InputEvent& event, CommandSource source, Popped& poppe
         Change change;
         change.scrub_ = Scrub{scrub_origin_, *result.steps};
         const auto current = accepted_->semantic();
-        auto invocation = accepted_->commands.resolve_action(current, *result.action, accepted_->commands.generation(),
-                                                             {}, source, ++sequence_);
+        auto invocation =
+            accepted_->commands.resolve_action(current, *result.action, accepted_->commands.generation(),
+                                               accepted_->arguments_for(*result.action), source, ++sequence_);
         // A drag leaves focus where the press put it; Escape reveals the focused control as any key does.
         done = execute(std::move(invocation), std::move(*done.value), std::move(change), !pointer_input(event));
         if (done && done.value->executions.back().outcome.status != CommandOutcomeStatus::success) scrub_.reset();
@@ -2621,8 +2638,9 @@ Result<RuntimeUpdate> Runtime::activate(std::string_view author_id, CommandSourc
         const auto current = accepted_->semantic();
         auto action = request_semantic_action(current, *target.value, "activate");
         if (!action) return fail<RuntimeUpdate>(action);
-        auto invocation = accepted_->commands.resolve_action(current, *action.value, accepted_->commands.generation(),
-                                                             {}, source, ++sequence_);
+        auto invocation =
+            accepted_->commands.resolve_action(current, *action.value, accepted_->commands.generation(),
+                                               accepted_->arguments_for(*action.value), source, ++sequence_);
         auto result = settle(execute(std::move(invocation), {}), source);
         if (replay_ && result) mirror(ReplaySemanticAction{AuthorIdTarget{std::string(author_id)}});
         return recorded(std::move(result));
