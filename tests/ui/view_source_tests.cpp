@@ -1470,10 +1470,10 @@ void command_argument_diagnostics() {
     expect("component C { prop go: command  Button { id: b  label: \"B\"  on activate: go(id: \"a\") } }\n"
            "view V { Column { C { on go: app.remove(id: \"x\") } } }",
            "view_value", "go(id: \"a\")", "A command prop must not be given arguments where it is requested");
-    expect("view V { Column { ScrollView { id: s  Text { text: \"t\" } } VerticalScrollbar { id: v  label: \"S\"  "
-           "target: s  on activate: app.go() } VerticalScrollbar { id: w  label: \"S\"  target: s  on activate: "
-           "app.remove(id: \"a\") } } }",
-           "view_value", "app.remove(id: \"a\")", "Only a Button must request a command with arguments");
+    check(static_cast<bool>(load("view V { Column { ScrollView { id: s  Text { text: \"t\" } } VerticalScrollbar { "
+                                 "id: v  label: \"S\"  target: s  on activate: app.remove(id: \"a\") } } }",
+                                 scope)),
+          "A scrollbar must request its command with arguments as a Button does");
     check(static_cast<bool>(load("view V { Button { id: b  label: \"B\"  on activate: app.go() } }", scope)),
           "A call without arguments must request a command without parameters");
 

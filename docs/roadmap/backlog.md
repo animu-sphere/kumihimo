@@ -200,7 +200,7 @@ Select API slices by concrete authoring friction in Settings, Inspector / Hierar
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
 | Projected bindings | Typed member and keyed-item projections of host structs through the existing change path | The Inspector edits a structured model without shadow state; rejected edits keep the earlier value and stale projections are diagnosed |
-| Typed command arguments | Arguments for controls other than Button, such as menu items, Checkboxes and Scrollbars, and Replay recording of the arguments each requested action carries | A menu item and a row's Button request one command with their own arguments alike; playback reports the arguments each action carried |
+| Typed command arguments | Replay recording of the arguments each requested action carries | Playback reports the arguments each action carried |
 | Collection authoring | Observable and derived (filtered, sorted, mapped) keyed collections, with host-owned data and selection semantics | Insert, remove, reorder and filter preserve valid identity and selection without redundant state |
 | Unified diagnostics | Stage, node identity and revision on the shared `Diagnostic` record for construction, change, reload and shader preparation failures | A C++ consumer or tool attributes a failure to its stage and node from the record alone |
 | Facade simplification | Remove unnecessary wrappers and inconsistent entry points; keep public headers lean | A representative app uses the ordinary facade without internal headers; existing contracts and compile-cost checks pass |

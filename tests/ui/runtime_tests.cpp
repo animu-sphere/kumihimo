@@ -1776,6 +1776,79 @@ void command_arguments() {
         check(!rejecting.activate(id), "Arguments the command's parameters reject must fail the activation");
     check(ran == 0, "A rejected request must run nothing");
 }
+// Controls other than Button request one registered command each with its own arguments: a Checkbox and a Switch
+// given a handle with arguments, a ListView, TreeView, Menu, MenuBar and CommandPalette row given them, and a
+// scrollbar thumb, whose arguments a modifier keeps.
+void control_command_arguments() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {480, 640}, .text = &text});
+    std::vector<std::string> picked;
+    const auto pick = take(app.command(
+        Command("app.pick", "Pick")
+            .parameter({.name = "id", .type = CommandParameterType::string})
+            .run([&](Change& change) { picked.push_back(std::get<std::string>(change.arguments().at("id"))); })));
+    const auto with = [&](std::string id) { return pick.with({{"id", std::move(id)}}); };
+    const auto args = [](std::string id) { return CommandArguments{{"id", std::move(id)}}; };
+    take(app.mount([&] {
+        const auto list = app.scroll("list").value_or(ScrollBox{});
+        std::vector<Element> lines;
+        for (int i = 0; i < 8; ++i) lines.push_back(Text("Line " + std::to_string(i)));
+        auto bar = MenuBar("Application menu",
+                           {{.key = "file",
+                             .label = "File",
+                             .action = "app.pick",
+                             .items = {{.key = "new", .label = "New", .action = "app.pick", .arguments = args("bar")}},
+                             .disabled = false}},
+                           {.node = {.id = "bar"}, .open = std::string("file")});
+        std::vector<Element> children{
+            Checkbox("Check", false, with("check")).id("check").padding(2),
+            Switch("Switch", false, with("switch"), {.node = {.id = "switch"}}),
+            ListView("Rows", std::nullopt,
+                     {{.key = "a", .label = "A", .action = "app.pick", .arguments = args("list")}},
+                     {.node = {.id = "list-view"}}),
+            TreeView("Tree", std::nullopt,
+                     {{.key = "t", .label = "T", .action = "app.pick", .arguments = args("tree")}},
+                     {.node = {.id = "tree"}}),
+            Button("Open", "app.pick").id("opener"),
+            Menu("Menu", "opener", {{.key = "m", .label = "M", .action = "app.pick", .arguments = args("menu")}},
+                 {.node = {.id = "menu"}, .open = true}),
+            Row({ScrollView(std::move(lines)).id("list").height(40.f).grow(1),
+                 VerticalScrollbar("List scroll", list.viewport.height, list.geometry, with("scroll"),
+                                   {.node = {.id = "scroll"}, .target = "list"})
+                     .padding(0)}),
+            std::move(bar.bar)};
+        for (auto& menu : bar.menus) children.push_back(std::move(menu));
+        return Column(std::move(children)).id("root");
+    }));
+    for (const auto* id :
+         {"check", "switch", "list-view-item-a", "tree-item-t", "menu-item-m", "bar-file-menu-item-new"})
+        (void)take(app.activate(id));
+    check((picked == std::vector<std::string>{"check", "switch", "list", "tree", "menu", "bar"}),
+          "A Checkbox, Switch and each collection and menu row must request the command with its own arguments");
+    (void)take(app.update([](Change& change) { change.focus("scroll-thumb"); }));
+    const auto moved = take(app.dispatch({1us, KeyDown{Key::end}}, CommandSource::keyboard));
+    check(moved.executions.size() == 1 &&
+              std::get<std::string>(moved.executions[0].invocation.arguments.at("id")) == "scroll",
+          "A scrollbar given a handle with arguments must request its command with them");
+
+    Runtime palette({.viewport = {480, 640}, .text = &text});
+    std::vector<std::string> ran;
+    const auto query = palette.state("query", take(make_text_edit_state(1, "")));
+    (void)take(palette.command(Command("palette.query", "Search")));
+    (void)take(palette.command(
+        Command("app.run", "Run")
+            .parameter({.name = "id", .type = CommandParameterType::string})
+            .run([&](Change& change) { ran.push_back(std::get<std::string>(change.arguments().at("id"))); })));
+    take(palette.mount([&] {
+        return Column({CommandPalette("Commands", query.read(), "palette.query",
+                                      {{.key = "x", .label = "X", .action = "app.run", .arguments = args("palette")}},
+                                      std::string("x"), {.node = {.id = "palette"}, .open = true})})
+            .id("root");
+    }));
+    (void)take(palette.activate("palette-list-item-x"));
+    check((ran == std::vector<std::string>{"palette"}),
+          "A CommandPalette row must request its command with its arguments");
+}
 void command_handles() {
     PlaceholderTextShaper text;
     Runtime app({.viewport = viewport, .text = &text});
@@ -4119,6 +4192,7 @@ int main() {
         value_bindings();
         command_handles();
         command_arguments();
+        control_command_arguments();
         state_rules();
         decimal_and_tab_bindings();
         radio_binding();
