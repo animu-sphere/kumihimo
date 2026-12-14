@@ -3898,6 +3898,103 @@ void imports() {
           "A view must load at most max_view_files files");
 }
 
+// Import lists, aliases and exports: two components of one name are used together, and an unexported, unselected or
+// ambiguous name is reported where it stands.
+void aliases_and_exports() {
+    std::map<std::string, std::string, std::less<>> files{
+        {"inline/field.kumihimo", "component Field {\n    prop label: string\n"
+                                  "    Row { gap: 12  Text { text: label }  Column { Slot { } } }\n}\n"},
+        {"stacked/field.kumihimo", "export component Field {\n    prop label: string\n"
+                                   "    Column { gap: 4  Caption { text: label }  Slot { } }\n}\n"
+                                   "component Caption {\n    prop text: string\n    Text { text: text }\n}\n"},
+        {"kit.kumihimo", "component A { Column { } }\ncomponent B { Row { } }\n"},
+    };
+    const ViewSources sources = [&](std::string_view file) -> std::optional<std::string> {
+        const auto found = files.find(file);
+        return found == files.end() ? std::nullopt : std::optional(found->second);
+    };
+    const std::string main_source = "import { Field } from \"inline/field.kumihimo\"\n"
+                                    "import { Field as StackedField } from \"stacked/field.kumihimo\"\n\n"
+                                    "view Main {\n    Column {\n        id: root\n"
+                                    "        Field { label: \"Name\"  Text { text: \"Ada\" } }\n"
+                                    "        StackedField { label: \"Role\"  Text { text: \"Admin\" } }\n    }\n}\n";
+    const std::string inline_source = "component Field {\n    prop label: string\n"
+                                      "    Row { gap: 12  Text { text: label }  Column { Slot { } } }\n}\n"
+                                      "component StackedField {\n    prop label: string\n"
+                                      "    Column { gap: 4  Caption { text: label }  Slot { } }\n}\n"
+                                      "component Caption {\n    prop text: string\n    Text { text: text }\n}\n"
+                                      "view Main {\n    Column {\n        id: root\n"
+                                      "        Field { label: \"Name\"  Text { text: \"Ada\" } }\n"
+                                      "        StackedField { label: \"Role\"  Text { text: \"Admin\" } }\n    }\n}\n";
+    PlaceholderTextShaper text_a, text_b;
+    Runtime imported({.viewport = {320, 160}, .text = &text_a}), written({.viewport = {320, 160}, .text = &text_b});
+    take(imported.mount(take(Runtime::load_view(main_source, "main.kumihimo", sources))));
+    take(written.mount(take(Runtime::load_view(inline_source, "inline.kumihimo"))));
+    same(imported, written, "Two components of one name imported under two names must compose as if written apart");
+
+    // Each problem is reported with its code at the bytes it covers, and its message says why.
+    const auto expect = [&](std::string source, std::string_view code, std::string_view covered, std::string_view says,
+                            const char* message) {
+        const auto result = load_view(source, "main.kumihimo", {}, sources);
+        bool found = false;
+        for (const auto& error : result.diagnostics) {
+            if (error.code != code || !error.source || error.source->location.file != "main.kumihimo") continue;
+            const auto& span = error.source->location.span;
+            found = found || (source.substr(span.begin, span.end - span.begin) == covered &&
+                              error.message.find(says) != std::string::npos);
+        }
+        check(found, message);
+    };
+    // A file that exports some components keeps the others to itself.
+    expect("import \"stacked/field.kumihimo\"\nview V { Column { Caption { text: \"x\" } } }", "view_kind",
+           "Caption { text: \"x\" }", "does not export component 'Caption'",
+           "An unexported component must be reported where it is used");
+    expect("import { Caption } from \"stacked/field.kumihimo\"\nview V { Column { } }", "view_import", "Caption",
+           "does not export component 'Caption'", "An import list must not name an unexported component");
+    expect("import { Missing } from \"kit.kumihimo\"\nview V { Column { } }", "view_import", "Missing",
+           "defines no component 'Missing'", "An import list must not name a component the file lacks");
+    // A file that exports nothing exports every component; an import list takes only those it names.
+    check(load_view("import \"kit.kumihimo\"\nview V { Column { A { }  B { } } }", "main.kumihimo", {}, sources)
+              .diagnostics.empty(),
+          "A file that marks no export must export every component");
+    expect("import { A } from \"kit.kumihimo\"\nview V { Column { B { } } }", "view_kind", "B { }",
+           "is not imported; name it in the import list",
+           "A component an import list leaves out must be reported where it is used");
+    expect("import { A as First } from \"kit.kumihimo\"\nview V { Column { A { } } }", "view_kind", "A { }",
+           "is imported as 'First' here", "A component used by its name instead of its alias must be reported");
+    // Two components of one name collide until one takes another name.
+    expect("import \"inline/field.kumihimo\"\nimport \"stacked/field.kumihimo\"\nview V { Column { } }", "view_import",
+           "import \"stacked/field.kumihimo\"", "import one under another name",
+           "Two imported components of one name must collide and say how to rename one");
+    expect("import { A as Field } from \"kit.kumihimo\"\ncomponent Field { Row { } }\nview V { Column { } }",
+           "view_import", "Field", "names components of both", "A component must not take a name an import list gives");
+    expect("import { A as Button } from \"kit.kumihimo\"\nview V { Column { } }", "view_import", "A as Button",
+           "is a widget kind", "An alias must not name a widget kind");
+    expect("import { A as X, B as X } from \"kit.kumihimo\"\nview V { Column { } }", "view_import", "B as X",
+           "Import one component as 'X'", "An import list must not give one name twice");
+    expect("export component C { Column { } }\nview V { Column { C { } } }", "view_import", "export",
+           "export components from a file without a view", "A view's file must not export");
+    expect("import { } from \"kit.kumihimo\"\nview V { Column { } }", "view_syntax", "}", "Name a component",
+           "An empty import list must be a syntax error");
+    expect("import { A } \"kit.kumihimo\"\nview V { Column { } }", "view_syntax", "\"kit.kumihimo\"", "from",
+           "An import list must be followed by `from`");
+    expect("import { A, } from \"kit.kumihimo\"\nview V { Column { } }", "view_syntax", "}", "Name a component",
+           "An import list must not end with `,`");
+    // One component may be imported under its name and an alias at once.
+    check(load_view("import \"kit.kumihimo\"\nimport { A as First } from \"kit.kumihimo\"\n"
+                    "view V { Column { A { }  First { } } }",
+                    "main.kumihimo", {}, sources)
+              .diagnostics.empty(),
+          "A component must be usable under its name and an alias");
+
+    // The formatter writes import lists and exports canonically.
+    const auto formatted =
+        take(format_view("import {A as B,C}  from \"x.kumihimo\"\nexport  component D{Column{}}", "y.kumihimo"));
+    check(formatted == "import { A as B, C } from \"x.kumihimo\"\n\nexport component D {\n    Column { }\n}\n" &&
+              take(format_view(formatted, "y.kumihimo")) == formatted,
+          "format_view must write an import list and an export canonically");
+}
+
 // format_view writes the canonical form, keeps every comment and changes nothing the source means.
 void formatting() {
     const std::string messy = "// header\r\n\r\n\r\n"
@@ -4126,6 +4223,7 @@ int main() {
         view_interface();
         checking();
         imports();
+        aliases_and_exports();
         formatting();
         std::cout
             << ".kumihimo view parity, Settings widget, style, name binding, reload, composition, record, "

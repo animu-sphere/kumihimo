@@ -64,8 +64,11 @@ struct detail::ViewTree {
     Node root;
     std::vector<std::string> files; // The view's file, then each file it imports, in the order they were loaded.
     std::deque<Component> components;
-    // For each file, by name: its own components and those of the files it imports.
+    // For each file, by the name it uses: its own components and those it imports.
     std::vector<std::map<std::string, const Component*, std::less<>>> visible;
+    // For each file, by name: why a component a file it imports defines is not usable there, which an element of
+    // that kind is told.
+    std::vector<std::map<std::string, std::string, std::less<>>> hidden;
     // Each file's styles in source order, those of an imported file before those of the file importing it.
     std::deque<Style> styles;
     // For each file, by name: its own styles and those of the files it imports.
@@ -2396,8 +2399,11 @@ std::optional<Element> detail::ViewLoader::element(const Node& node, bool root) 
     if (!widget) {
         const auto& visible = tree.visible[modules.back()];
         if (const auto found = visible.find(node.kind); found != visible.end()) return invoke(node, *found->second);
+        const auto& hidden = tree.hidden[modules.back()];
         std::string message;
-        if (node.kind == "Option")
+        if (const auto reason = hidden.find(node.kind); reason != hidden.end())
+            message = reason->second;
+        else if (node.kind == "Option")
             message = "Write an Option inside a Dropdown, ComboBox or RadioGroup.";
         else if (node.kind == "Tab")
             message = "Write a Tab inside Tabs.";
@@ -2475,13 +2481,30 @@ struct ImportLoader {
                                   const char* code = "view_import") {
         throw Failure{view_error(code, file, span, std::move(message))};
     }
-    // Makes a component usable by name in a file, unless another of that name already is.
-    void add(std::size_t module, const Component& component, const std::string& file, SourceSpan span) {
-        const auto [found, added] = tree.visible[module].emplace(component.name, &component);
+    // Makes a component usable in a file under `name`, unless another component already is.
+    void add(std::size_t module, const std::string& name, const Component& component, const std::string& file,
+             SourceSpan span) {
+        if (name != component.name && widget_table::find(name))
+            fail(file, span,
+                 "'" + name + "' is a widget kind; import component '" + component.name +
+                     "' under another name with `as`.");
+        const auto [found, added] = tree.visible[module].emplace(name, &component);
         if (!added && found->second != &component)
             fail(file, span,
-                 "Component '" + component.name + "' is defined in both " + tree.files[found->second->module] +
-                     " and " + tree.files[component.module] + "; a file uses one component of a name.");
+                 "'" + name + "' names components of both " + tree.files[found->second->module] + " and " +
+                     tree.files[component.module] + "; import one under another name: `import { " + component.name +
+                     " as <Name> } from \"...\"`.");
+        tree.hidden[module].erase(name);
+    }
+    // The components a loaded file exports: those it marks `export`, or all of them when it marks none.
+    std::vector<const Component*> exports(std::size_t found) const {
+        std::vector<const Component*> made;
+        for (const auto* component : own[found])
+            if (component->exported) made.push_back(component);
+        return made.empty() ? own[found] : made;
+    }
+    static bool exported(const std::vector<const Component*>& exports, const Component* component) {
+        return std::find(exports.begin(), exports.end(), component) != exports.end();
     }
     // Parses a file, loads what it imports and returns its index among the view's files.
     std::size_t load(std::string_view source, const std::string& file, bool imported) {
@@ -2490,6 +2513,7 @@ struct ImportLoader {
         const auto module = tree.files.size();
         tree.files.push_back(file);
         tree.visible.emplace_back();
+        tree.hidden.emplace_back();
         tree.visible_styles.emplace_back();
         tree.shaders.emplace_back();
         tree.images.emplace_back();
@@ -2560,7 +2584,41 @@ struct ImportLoader {
                                  : "Supply the view's sources to import '" + *path + "'.");
                 found = load(*text, *path, true);
             }
-            for (const auto* component : own[found]) add(module, *component, file, import.span);
+            const auto exported_here = exports(found);
+            const auto hide = [&](const Component* component, std::string reason) {
+                if (!tree.visible[module].contains(component->name))
+                    tree.hidden[module].emplace(component->name, std::move(reason));
+            };
+            if (!import.selective) {
+                for (const auto* component : own[found]) {
+                    if (exported(exported_here, component))
+                        add(module, component->name, *component, file, import.span);
+                    else
+                        hide(component, *path + " does not export component '" + component->name + "'.");
+                }
+            } else {
+                for (const auto& name : import.names) {
+                    const auto component = std::find_if(own[found].begin(), own[found].end(),
+                                                        [&](const Component* c) { return c->name == name.name; });
+                    if (component == own[found].end())
+                        fail(file, name.span, *path + " defines no component '" + name.name + "'.");
+                    if (!exported(exported_here, *component))
+                        fail(file, name.span,
+                             *path + " does not export component '" + name.name +
+                                 "'; import one it marks `export component`.");
+                    add(module, name.alias, **component, file, name.span);
+                }
+                for (const auto* component : exported_here) {
+                    const auto named = std::find_if(import.names.begin(), import.names.end(),
+                                                    [&](const ImportedName& n) { return n.name == component->name; });
+                    hide(component, named != import.names.end()
+                                        ? "Component '" + component->name + "' of " + *path + " is imported as '" +
+                                              named->alias + "' here."
+                                        : "Component '" + component->name + "' of " + *path +
+                                              " is not imported; name it in the import list: `import { " +
+                                              component->name + " } from \"" + import.path + "\"`.");
+                }
+            }
             for (const auto* style : own_styles[found]) tree.visible_styles[module].emplace(style->name, style);
             for (const auto* token : own_tokens[found]) tree.visible_tokens[module].emplace(token->name, token);
         }
@@ -2569,7 +2627,7 @@ struct ImportLoader {
             const auto span = component.span;
             const auto& stored = tree.components.emplace_back(std::move(component));
             own[module].push_back(&stored);
-            add(module, stored, file, span);
+            add(module, stored.name, stored, file, span);
         }
         // A style is the rules of the class of its name, which every file of the view shares.
         for (auto& style : parsed.styles) {

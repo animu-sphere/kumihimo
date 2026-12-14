@@ -44,7 +44,7 @@ public:
                 if (declaration.kind == Declaration::Kind::view)
                     for (const auto& requirement : parsed.interface) items.push_back({requirement.span, nullptr});
                 if (declaration.kind == Declaration::Kind::component) {
-                    keyword = "component ";
+                    keyword = declaration.exported ? "export component " : "component ";
                     const auto& component = parsed.components.find(declaration.name)->second;
                     for (const auto& prop : component.props) items.push_back({prop.span, nullptr});
                     root = &component.root;
