@@ -158,6 +158,7 @@ struct Component {
     Node root;
     SourceSpan span;        // Its name.
     std::size_t module = 0; // The file that defines it, among those a view loads.
+    bool exported = false;  // `export component`.
 };
 // A line of a view's interface: `input <name>: <type>`, `binding <name>: <type>`, `command <id>` or
 // `command <prefix>.*`, which names every command whose ID starts with `<prefix>.`.
@@ -198,19 +199,29 @@ struct TokenDeclaration {
     SourceSpan name_span;   // The name.
     std::size_t module = 0; // The file that declares it, among those a view loads.
 };
-// `import "<file>"`, or a resource: `import shader|image|font "<file>" as <Alias>`.
+// A component an import list names, `<Name>` or `<Name> as <Alias>`.
+struct ImportedName {
+    std::string name;
+    std::string alias; // The name the importing file uses: the alias, or the name itself.
+    SourceSpan span;   // From the name to the alias.
+};
+// `import "<file>"`, `import { <Name> [as <Alias>], ... } from "<file>"`, or a resource:
+// `import shader|image|font "<file>" as <Alias>`.
 struct Import {
     enum class Kind { view, shader, image, font } kind = Kind::view;
     std::string path;
     SourceSpan span; // From `import` to the path, or to the alias.
     std::string alias;
+    bool selective = false;          // An import list: only the components it names.
+    std::vector<ImportedName> names; // An import list's components, in source order.
 };
 // An import, a view, a component definition or a style, as it stands in the source.
 struct Declaration {
     enum class Kind { import, view, component, style, token } kind = Kind::view;
-    std::string name;     // The view's, component's or style's name, or the imported path.
-    SourceSpan span;      // From its keyword to its `}` or path.
-    std::size_t open = 0; // Its `{`.
+    std::string name;      // The view's, component's or style's name, or the imported path.
+    SourceSpan span;       // From its keyword, or `export`, to its `}` or path.
+    std::size_t open = 0;  // Its `{`.
+    bool exported = false; // `export component`.
 };
 struct SourceTree {
     std::string name;
@@ -275,6 +286,31 @@ public:
                     noun = current_.text;
                     advance();
                 }
+                // `{ <Name> [as <Alias>], ... } from` before the path imports only the components it names.
+                std::vector<ImportedName> names;
+                const bool selective = kind == Import::Kind::view && current_.token == Token::open;
+                if (selective) {
+                    advance();
+                    do {
+                        const auto name = take(Token::name, "Name a component to import, such as `{ Field }`.");
+                        ImportedName imported{name.text, name.text, name.span};
+                        if (current_.token == Token::name && current_.text == "as") {
+                            advance();
+                            const auto alias = take(Token::name, "Name the component after `as`.");
+                            imported.alias = alias.text;
+                            imported.span.end = alias.span.end;
+                        }
+                        for (const auto& earlier : names)
+                            if (earlier.alias == imported.alias)
+                                fail(imported.span,
+                                     "Import one component as '" + imported.alias + "' in an import list.",
+                                     "view_import");
+                        names.push_back(std::move(imported));
+                    } while (current_.token == Token::comma && (advance(), true));
+                    take(Token::close, "Separate the imported components with `,` and close the list with `}`.");
+                    const auto from = take(Token::name, "Name the file after the list: `} from \"<file>\"`.");
+                    if (from.text != "from") fail(from.span, "Name the file after the list: `} from \"<file>\"`.");
+                }
                 const auto path =
                     take(Token::string,
                          kind == Import::Kind::view     ? "Name the imported file in quotes: `import \"<file>\"`."
@@ -284,7 +320,7 @@ public:
                                                           "<Alias>`."
                                                         : "Name the font in quotes: `import font \"<file>\" as "
                                                           "<Alias>`.");
-                Import import{kind, path.text, {keyword.span.begin, path.span.end}, {}};
+                Import import{kind, path.text, {keyword.span.begin, path.span.end}, {}, selective, std::move(names)};
                 if (kind != Import::Kind::view) {
                     const auto named = "Name the " + noun + " after its file: `as <Alias>`.";
                     const auto as = take(Token::name, named.c_str());
@@ -303,7 +339,33 @@ public:
                 continue;
             }
             defined = true;
-            if (keyword.text == "view") {
+            // `export component` makes a component usable by the files that import its file.
+            const bool exported = keyword.text == "export";
+            if (exported) {
+                if (!exported_) exported_ = keyword.span;
+                const auto next = take(Token::name, "Export a component: `export component <Name> {`.");
+                if (next.text != "component") fail(next.span, "Export a component: `export component <Name> {`.");
+            }
+            if (exported || keyword.text == "component") {
+                const auto name = take(Token::name, "Name the component after `component`.");
+                if (parsed.components.contains(name.text))
+                    fail(name.span, "Define component '" + name.text + "' once.");
+                Component component{name.text, {}, {}, name.span};
+                component.exported = exported;
+                const auto open = take(Token::open, "Open the component with `{`.").span.begin;
+                while (current_.token == Token::name && current_.text == "prop") {
+                    auto declared = prop();
+                    for (const auto& earlier : component.props)
+                        if (earlier.name == declared.name)
+                            fail(declared.span, "Declare prop `" + declared.name + "` once.");
+                    component.props.push_back(std::move(declared));
+                }
+                component.root = element(take(Token::name, "Write the component's element after its props."), 1);
+                const auto close = take(Token::close, "Close the component with `}` after its one element.").span.end;
+                parsed.declarations.push_back(
+                    {Declaration::Kind::component, name.text, {keyword.span.begin, close}, open, exported});
+                parsed.components.emplace(name.text, std::move(component));
+            } else if (keyword.text == "view") {
                 if (viewed) fail(keyword.span, "Write one view in a source.");
                 viewed = true;
                 parsed.name = take(Token::name, "Name the view after `view`.").text;
@@ -322,24 +384,6 @@ public:
                 const auto close = take(Token::close, "Close the view with `}` after its one element.").span.end;
                 parsed.declarations.push_back(
                     {Declaration::Kind::view, parsed.name, {keyword.span.begin, close}, open});
-            } else if (keyword.text == "component") {
-                const auto name = take(Token::name, "Name the component after `component`.");
-                if (parsed.components.contains(name.text))
-                    fail(name.span, "Define component '" + name.text + "' once.");
-                Component component{name.text, {}, {}, name.span};
-                const auto open = take(Token::open, "Open the component with `{`.").span.begin;
-                while (current_.token == Token::name && current_.text == "prop") {
-                    auto declared = prop();
-                    for (const auto& earlier : component.props)
-                        if (earlier.name == declared.name)
-                            fail(declared.span, "Declare prop `" + declared.name + "` once.");
-                    component.props.push_back(std::move(declared));
-                }
-                component.root = element(take(Token::name, "Write the component's element after its props."), 1);
-                const auto close = take(Token::close, "Close the component with `}` after its one element.").span.end;
-                parsed.declarations.push_back(
-                    {Declaration::Kind::component, name.text, {keyword.span.begin, close}, open});
-                parsed.components.emplace(name.text, std::move(component));
             } else if (keyword.text == "token") {
                 const auto name = take(Token::name, "Name the token after `token`.");
                 for (const auto& earlier : parsed.tokens)
@@ -374,6 +418,10 @@ public:
                      "Start with `view <Name> {`, `component <Name> {`, `style <Name> {` or `token <name>`.");
             }
         } while (current_.token != Token::end);
+        // A view's own file is never imported, so it exports nothing.
+        if (viewed && exported_)
+            fail(*exported_, "A view's file is not imported: export components from a file without a view.",
+                 "view_import");
         if (!viewed && !module) {
             if (!parsed.components.empty() || !parsed.styles.empty() || !parsed.tokens.empty())
                 fail(*first, "This file declares no view, only components, styles or tokens, so a view imports it. "
@@ -1143,8 +1191,9 @@ private:
     std::size_t at_ = 0;
     std::vector<SourceSpan>* comments_ = nullptr;
     Lexeme current_;
-    std::string previous_; // The name before the current token, if it was one.
-    bool family_ = false;  // The current token is a command family, `<prefix>.*`.
+    std::string previous_;               // The name before the current token, if it was one.
+    bool family_ = false;                // The current token is a command family, `<prefix>.*`.
+    std::optional<SourceSpan> exported_; // The first `export`.
     bool after_command() const { return previous_ == "command"; }
 };
 

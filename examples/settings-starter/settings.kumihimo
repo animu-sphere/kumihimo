@@ -3,6 +3,8 @@
 // are not identifiers.
 
 import "field.kumihimo"
+// Its Field shares a name with the one above, so it is used as StackedField.
+import { Field as StackedField } from "stacked/field.kumihimo"
 
 // The Apply and Cancel Buttons, which request the commands an invocation gives them.
 component Actions {
@@ -132,8 +134,11 @@ view Settings {
                     Text { id: summary  text: summary  classes: "status" }
                     Actions { on apply: settings.apply  on cancel: settings.cancel }
                     Text { id: "save-result"  text: saved  classes: "status" }
-                    Slider { id: volume  label: "Volume"  value: bind(volume)  min: 0  max: 100  step: 5  classes: "control" }
-                    Slider { id: scale  label: "Scale"  value: bind(scale)  min: 0.75  max: 2  step: 0.25  classes: "control" }
+                    StackedField {
+                        label: "Levels"
+                        Slider { id: volume  label: "Volume"  value: bind(volume)  min: 0  max: 100  step: 5  classes: "control" }
+                        Slider { id: scale  label: "Scale"  value: bind(scale)  min: 0.75  max: 2  step: 0.25  classes: "control" }
+                    }
                     // The ComboBox's list is composed under the view's root after ordinary content.
                     ComboBox {
                         id: density

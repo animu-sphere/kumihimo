@@ -1,0 +1,16 @@
+// StackedField("Levels", ...) in main.cpp: a caption above the controls. settings.kumihimo imports this Field as
+// StackedField, beside the Field of field.kumihimo.
+export component Field {
+    prop label: string
+    Column {
+        gap: 4
+        Caption { text: label }
+        Slot { }
+    }
+}
+
+// The caption's look, which only this file's Field uses: it is not exported.
+component Caption {
+    prop text: string
+    Text { text: text  classes: "status" }
+}

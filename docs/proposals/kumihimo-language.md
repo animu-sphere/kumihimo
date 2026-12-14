@@ -1,6 +1,6 @@
 # `.kumihimo` source language
 
-> Partly implemented: a `view` and its `component`s, of the Settings starter's widgets and LinePlot, published as widget descriptors, with layout and style properties, bindings, commands, `if`, `for` over lists of strings or keyed records, bounded expressions, string, bool, number and command props, default and named slots, and components imported from other files, whose names the host binds or a runtime resolves to its own, with its grammar, canonical formatter, typed view interface, host-free check and explicit reload of a mounted view, is [Implemented `.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views). The rest of this page is proposed: its extended syntax and names are candidates, not a grammar or API contract, and none of them runs on the current parser. Unscheduled work is in the [backlog](../roadmap/backlog.md#kumihimo-language-candidates), active scope in [current work](../roadmap/current.md).
+> Partly implemented: a `view` and its `component`s, of the Settings starter's widgets and LinePlot, published as widget descriptors, with layout and style properties, bindings, commands, `if`, `for` over lists of strings or keyed records, bounded expressions, string, bool, number and command props, default and named slots, and components imported from other files, all of them or those an import list names under aliases, with exports, whose names the host binds or a runtime resolves to its own, with its grammar, canonical formatter, typed view interface, host-free check and explicit reload of a mounted view, is [Implemented `.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views). The rest of this page is proposed: its extended syntax and names are candidates, not a grammar or API contract, and none of them runs on the current parser. Unscheduled work is in the [backlog](../roadmap/backlog.md#kumihimo-language-candidates), active scope in [current work](../roadmap/current.md).
 
 ## Goal
 
@@ -253,7 +253,7 @@ import "./components/settings_row.kumihimo"
 import shader "./shaders/aurora.slang" as Aurora
 ```
 
-Importing a file's components by a path relative to the importing file, resolved within one root through a host's sources, with cycles, colliding names, paths outside the root and missing files rejected, is [implemented](../architecture/ui-model.md#implemented-kumihimo-views). Aliases, selective imports and exports are introduced when a multi-file consumer actually collides on names, keeping the diagnostics for references outside the root, cycles, duplicates and unexported names. Shader and resource imports are [below](#slang-and-resources).
+Importing a file's components by a path relative to the importing file, resolved within one root through a host's sources, with cycles, colliding names, paths outside the root and missing files rejected, and import lists with aliases and `export component`, which the Settings starter uses for its two `Field` components, are [implemented](../architecture/ui-model.md#implemented-kumihimo-views). Proposed: namespaced imports, such as `Kit.Field`, and exports of styles and tokens, if a consumer needs them; a style and a token name what the whole view shares today. Shader and resource imports are [below](#slang-and-resources).
 
 ### Conditionals, repetition and identity
 

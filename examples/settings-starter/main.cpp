@@ -51,6 +51,11 @@ struct FieldProps {
 ui::Element Field(FieldProps props, std::vector<ui::Element> children) {
     return ui::Row({ui::Text(std::move(props.label)), ui::Column(std::move(children))}).gap(props.gap);
 }
+// A caption above the controls, which stacked/field.kumihimo writes as its own Field.
+ui::Element StackedField(std::string label, std::vector<ui::Element> children) {
+    children.insert(children.begin(), ui::Text(std::move(label)).classes({"status"}));
+    return ui::Column(std::move(children)).gap(4);
+}
 // The categories: an ID that names the section's Button and command, and the label it shows.
 struct Section {
     std::string id, label;
@@ -112,8 +117,8 @@ ui::Element Settings(const std::string& selected, ui::Binding<TextEditState> use
                             ui::Button("Cancel", commands.cancel).id("cancel").classes({"control"})})
                        .gap(12));
     rows.push_back(ui::Text(saved).id("save-result").classes({"status"}));
-    rows.push_back(ui::Slider("Volume", volume, volume_range).id("volume").classes({"control"}));
-    rows.push_back(ui::Slider("Scale", scale, scale_range).id("scale").classes({"control"}));
+    rows.push_back(StackedField("Levels", {ui::Slider("Volume", volume, volume_range).id("volume").classes({"control"}),
+                                           ui::Slider("Scale", scale, scale_range).id("scale").classes({"control"})}));
     // The ComboBox's field sits in the form; its list is composed under the root after ordinary content.
     auto density_parts =
         ui::ComboBox("Density", density, densities, density_open, {.node = {.id = "density", .classes = {"control"}}});
@@ -1423,6 +1428,7 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     } folder;
     std::filesystem::create_directories(folder.path);
     const auto write = [&](const std::string& file, const std::string& source) {
+        std::filesystem::create_directories((folder.path / file).parent_path());
         std::ofstream stream(folder.path / file, std::ios::binary | std::ios::trunc);
         stream << source;
         require(static_cast<bool>(stream), "The watched view could not be written");
@@ -1430,8 +1436,9 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     for (const auto& file : options.view->files()) write(file, *options.sources(file));
     settings_watch::ViewWatch watch(folder.path, "settings.kumihimo");
     (void)take(watch.load());
-    require(watch.watched() == std::set<std::string, std::less<>>{"field.kumihimo", "settings.kumihimo"},
-            "The watch does not follow the view's import");
+    require(watch.watched() ==
+                std::set<std::string, std::less<>>{"field.kumihimo", "settings.kumihimo", "stacked/field.kumihimo"},
+            "The watch does not follow the view's imports");
     auto now = settings_watch::ViewWatch::Clock::time_point{};
     const auto save = [&](const std::string& file, std::string_view from, std::string_view to) {
         auto source = *watch.read(file);
@@ -1477,6 +1484,16 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     save("settings.kumihimo", "settings.aply", "settings.apply");
     take(app.reload(bound(take(settled()))));
     require(unchanged(), "Fixing both files did not reload the edited view as it was");
+    // Importing stacked/field.kumihimo whole, without its import list, gives the form two components named Field:
+    // the load is rejected at that import, and the accepted view stays until the alias is back.
+    save("settings.kumihimo", "import { Field as StackedField } from ", "import ");
+    const auto ambiguous = settled();
+    require(!ambiguous && ambiguous.diagnostics.front().code == "view_import" &&
+                watch.describe(ambiguous.diagnostics).starts_with("settings.kumihimo(") && unchanged(),
+            "Two imported components of one name were not reported at the import");
+    save("settings.kumihimo", "import \"stacked/", "import { Field as StackedField } from \"stacked/");
+    take(app.reload(bound(take(settled()))));
+    require(unchanged(), "Restoring the alias did not reload the view as it was");
     send(KeyDown{Key::right});
     require(volume.read() == applied.volume + 5 && output_volume == volume.read() && app.focused() == "volume",
             "The edited view stopped taking input after rejected reloads");
@@ -1541,7 +1558,7 @@ int main(int argc, char** argv) {
         std::cout << composed_out.str();
         // The same form written in settings.kumihimo, run through the same script: every accepted frame and every
         // observed name must match the C++ composition's.
-        // settings.kumihimo imports field.kumihimo from the same folder.
+        // settings.kumihimo imports field.kumihimo and stacked/field.kumihimo from its folder.
         const auto source = read_view("settings.kumihimo");
         require(source.has_value(), "Cannot read " SETTINGS_STARTER_VIEW);
         const auto view = take(ui::Runtime::load_view(*source, "settings.kumihimo", read_view));

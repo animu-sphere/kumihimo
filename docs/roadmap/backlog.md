@@ -189,7 +189,6 @@ The [language proposal](../proposals/kumihimo-language.md) holds the design and 
 | Structured values and command arguments | Record, list, optional and resource types and command parameters in views, over the facade's typed command arguments | Inspector collection operations use no shadow state and replay correctly |
 | Style and theme sources | Widget variants, and tokens of further types such as sizes, fonts and gradients | A HUD presentation written as a view and in C++ lowers alike, including its variants |
 | Motion declarations | `transition` and `animation` declarations over the shared transitions and host-clock animation | A reference HUD reproduces timed observations and interruption behavior |
-| Imports and exports | Aliases, selective imports and exports once a multi-file consumer collides on names | Two components of one name are used together; unexported and ambiguous names are located |
 | Language tooling | A language server on the compiler's resolver and the published widget descriptors, beside `kumihimo_view check` | An editor locates the errors CI's check reports, at the same places |
 | Source-aware editing | Source maps, comment-preserving CST or structured patches, revision checks | Path-finder applies a minimal edit and rejects a conflicting one |
 | Distribution and host parity | Typed code generation, prevalidated IR, Web host mapping | Source and ahead-of-time loads, and supported native and Web observations, agree |
