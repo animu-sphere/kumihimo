@@ -2475,11 +2475,6 @@ struct detail::ViewLoader {
             .node = std::move(props), .target = box_id, .hovered = hovered && *hovered, .focused = focused && *focused};
         const auto& title = *arguments.get<std::string>("label");
         const auto& requested = *arguments.get<CommandHandle>("activate");
-        if (!requested.arguments().empty()) {
-            report("view_value", arguments["activate"].property->value.span,
-                   "Only a Button requests its command with arguments; a Scrollbar requests it without.");
-            return std::nullopt;
-        }
         return node.kind == "VerticalScrollbar"
                    ? VerticalScrollbar(title, box.viewport.height, box.geometry, requested, std::move(bar))
                    : HorizontalScrollbar(title, box.viewport.width, box.geometry, requested, std::move(bar));

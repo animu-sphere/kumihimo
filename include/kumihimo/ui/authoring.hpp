@@ -458,6 +458,8 @@ struct ListItem {
     bool disabled = false;
     // Optional SVG markup in the vector_image subset, shown before the label; empty shows none.
     std::string icon;
+    // What the row requests its command with, such as CommandHandle::arguments(); empty for none.
+    CommandArguments arguments;
 };
 // One CommandPalette row. The key is unique within the palette and forms generated IDs; the action is
 // the command the row requests, mapped to its descriptor like any other action.
@@ -468,6 +470,7 @@ struct CommandPaletteItem {
     std::string shortcut; // Muted text at the row's end; empty composes none.
     std::string action;
     bool disabled = false;
+    CommandArguments arguments; // What the row requests its command with; empty for none.
 };
 // Commands the runtime facade requests for a CommandPalette; it routes the palette when both are set.
 struct CommandPaletteActions {
@@ -500,6 +503,7 @@ struct MenuBarItem {
     std::string action;    // The command; for a submenu item, the host opens its submenu, or closes it while open.
     bool disabled = false; // Disables the row and, for a submenu item, every nested item.
     std::vector<MenuBarItem> items; // Nonempty makes a submenu item; its submenu is <menu>-item-<key>-menu.
+    CommandArguments arguments;     // What a command row requests its command with; empty for none.
 };
 // One menu of a MenuBar: its trigger and its commands and submenu items.
 struct MenuBarMenu {
@@ -532,6 +536,8 @@ struct TreeItem {
     std::vector<TreeItem> children;
     // Optional SVG markup in the vector_image subset, shown before the label; empty shows none.
     std::string icon;
+    // What activating the row requests `action` with; the toggle action takes none. Empty for none.
+    CommandArguments arguments;
 };
 // A row drag in progress in a ListView or TreeView that the runtime facade routes: the dragged item's key, the
 // pointer for a drag preview and the insertion point a release would drop on, if any.
@@ -869,12 +875,15 @@ Element Button(Value<std::string> label, const CommandHandle& command, ButtonPro
 // the class <class>::<part> for each class of the Checkbox; it projects a
 // checkbox named by the label with `selected` as its checked state. Requires a stable ID.
 Element Checkbox(Value<std::string> label, Value<bool> checked, std::string action, CheckboxProps = {});
+// Requests the registered command, as the form with command.id() would, with the arguments the handle carries.
+Element Checkbox(Value<std::string> label, Value<bool> checked, const CommandHandle& command, CheckboxProps = {});
 // Bound to state: requests the generated command, which toggles the state.
 Element Checkbox(Value<std::string> label, Binding<bool> checked, CheckboxProps = {});
 // The same controlled contract as an on/off switch: a 32x18 rounded <id>-track whose
 // <id>-thumb sits at the start when off and the end when on, then the <id>-label Text.
 // Projects a switch role; the track turns blue when on. Requires a stable ID.
 Element Switch(Value<std::string> label, Value<bool> on, std::string action, SwitchProps = {});
+Element Switch(Value<std::string> label, Value<bool> on, const CommandHandle& command, SwitchProps = {});
 Element Switch(Value<std::string> label, Binding<bool> on, SwitchProps = {}); // Toggles the bound state.
 // Controlled single-line observation: <id>-label, <id>-value (committed text) and byte
 // selection Text children; an open composition presents its preedit instead. Projects a
@@ -1122,7 +1131,7 @@ Element ScrollView(std::vector<Element> children, Props = {});
 Element VerticalScrollbar(std::string label, float viewport, ScrollGeometry, std::string action, ScrollbarProps = {});
 // The same control below a ScrollView, using its accepted padding-box width and horizontal offset.
 Element HorizontalScrollbar(std::string label, float viewport, ScrollGeometry, std::string action, ScrollbarProps = {});
-// Request the registered command, as the forms with command.id() would.
+// Request the registered command, as the forms with command.id() would, with the arguments the handle carries.
 Element VerticalScrollbar(std::string label, float viewport, ScrollGeometry, const CommandHandle& command,
                           ScrollbarProps = {});
 Element HorizontalScrollbar(std::string label, float viewport, ScrollGeometry, const CommandHandle& command,
@@ -1523,7 +1532,9 @@ struct Presentation {
     std::map<std::string, CollectionReorder, std::less<>> reorders;
     // The tab dragging of each DockSpace with DockSpaceProps::rearrange, under its author ID.
     std::map<std::string, DockControl, std::less<>> docks;
-    // The arguments each Button given a CommandHandle with arguments requests its command with, under its author ID.
+    // The arguments each control requests its command with, under the author ID of the node whose activation
+    // requests it: a Button's, Checkbox's or Switch's own, a scrollbar's <id>-thumb, and a ListView, TreeView, menu,
+    // MenuBar or CommandPalette row's <id>-item-<key>.
     std::map<std::string, CommandArguments, std::less<>> arguments;
     // What each bound control's generated command does, under its generated action. Lowering validates these
     // actions without the context naming them; a host maps each to a command that stages the control's value.

@@ -138,6 +138,18 @@ struct Lowerer {
         data->part = std::move(name);
         return Element(std::move(data));
     }
+    // `element`, whose node requests its command with `arguments` when activated, as composing it again does.
+    static Element requesting(Element element, CommandArguments arguments) {
+        if (arguments.empty()) return element;
+        auto data = std::make_shared<ElementData>(*element.data_);
+        data->arguments = arguments;
+        if (const auto& again = element.data_->again.value)
+            data->again.value =
+                std::make_shared<const Again>(Again{again->props, [again, arguments](Props props) {
+                                                        return requesting(again->compose(std::move(props)), arguments);
+                                                    }});
+        return Element(std::move(data));
+    }
     // Lets modifiers compose `element` again from changed node props.
     static Element attach(const Again& again, Element element) {
         auto data = element.data_.use_count() == 1 ? std::const_pointer_cast<ElementData>(element.data_)
@@ -169,7 +181,8 @@ struct Lowerer {
                         bool fill);
     static Element dock_node(const std::string& id, const std::string& label, const DockNode&,
                              std::map<std::string, DockPanel, std::less<>>&, const DockSpaceProps&);
-    static Element scrollbar(bool horizontal, std::string, float, ScrollGeometry, std::string, ScrollbarProps);
+    static Element scrollbar(bool horizontal, std::string, float, ScrollGeometry, std::string, ScrollbarProps,
+                             CommandArguments = {});
     static Element button(Value<std::string>, std::string, CommandArguments, ButtonProps);
     static Element collection(std::string, ChosenKeys, std::vector<TreeItem>, CollectionProps, std::string_view);
     static Element flat_collection(std::string, ChosenKeys, std::vector<ListItem>, CollectionProps, std::string_view);
@@ -822,7 +835,11 @@ MenuBarParts MenuBar(std::string label, std::vector<MenuBarMenu> menus, MenuBarP
             std::vector<MenuItem> rows;
             rows.reserve(items.size());
             for (const auto& item : items)
-                rows.push_back({item.key, item.label, item.action, item.disabled || disabled});
+                rows.push_back({.key = item.key,
+                                .label = item.label,
+                                .action = item.action,
+                                .disabled = item.disabled || disabled,
+                                .arguments = item.arguments});
             auto menu_props = props.menu;
             menu_props.id = id;
             if (!menu_props.source) menu_props.source = source;
@@ -965,7 +982,11 @@ Element CommandPalette(Value<std::string> title, Value<TextEditState> query, std
     rows.reserve(std::min(items.size(), max_document_nodes + 1));
     for (const auto& item : items) {
         if (rows.size() > max_document_nodes) break;
-        rows.push_back({item.key, item.label, item.action, item.disabled});
+        rows.push_back({.key = item.key,
+                        .label = item.label,
+                        .action = item.action,
+                        .disabled = item.disabled,
+                        .arguments = item.arguments});
     }
     const bool empty = items.empty();
     auto list = ListView(props.list_label, active, std::move(rows),
@@ -1155,6 +1176,11 @@ Result<std::string> detail::state_action(const std::string& path) {
     return {"state." + std::string(name), {}};
 }
 
+Element Checkbox(Value<std::string> label, Value<bool> checked, const CommandHandle& command, CheckboxProps props) {
+    return detail::Lowerer::requesting(Checkbox(std::move(label), std::move(checked), command.id(), std::move(props)),
+                                       command.arguments());
+}
+
 Element Checkbox(Value<std::string> label, Binding<bool> checked, CheckboxProps props) {
     return detail::Lowerer::bound(std::move(checked), std::move(props),
                                   [label](Value<bool> value, std::string action, CheckboxProps p) {
@@ -1200,6 +1226,10 @@ Element Switch(Value<std::string> label, Value<bool> on, std::string action, Swi
     data->children.push_back(detail::Lowerer::part(
         Text(std::move(label), {.id = prefix + "-label", .source = data->props.source}), "label"));
     return detail::Lowerer::attach(again, Element(std::move(data)));
+}
+Element Switch(Value<std::string> label, Value<bool> on, const CommandHandle& command, SwitchProps props) {
+    return detail::Lowerer::requesting(Switch(std::move(label), std::move(on), command.id(), std::move(props)),
+                                       command.arguments());
 }
 namespace {
 // Shared TextInput/NumberInput owner: a focusable Box named by its generated <id>-label
@@ -1685,6 +1715,7 @@ detail::Lowerer::collection_row(const std::string& prefix, const std::optional<S
     entry->props.style.padding = Edges{2, 4, 2, static_cast<float>(depth - 1) * 16 + 4};
     entry->props.style.gap = 4.f;
     entry->action = value.action;
+    entry->arguments = value.arguments;
     entry->disabled = disabled;
     entry->properties["collection_role"] = std::string(role);
     if (!menu) entry->properties["selected"] = selected;
@@ -1917,7 +1948,8 @@ Element detail::Lowerer::flat_collection(std::string label, ChosenKeys chosen, s
                            .label = std::move(item.label),
                            .action = std::move(item.action),
                            .disabled = item.disabled,
-                           .icon = std::move(item.icon)});
+                           .icon = std::move(item.icon),
+                           .arguments = std::move(item.arguments)});
     }
     return collection(std::move(label), std::move(chosen), std::move(entries), std::move(props), role);
 }
@@ -1931,7 +1963,8 @@ std::vector<TreeItem> tree_entries(std::vector<ListItem> items) {
                            .label = std::move(item.label),
                            .action = std::move(item.action),
                            .disabled = item.disabled,
-                           .icon = std::move(item.icon)});
+                           .icon = std::move(item.icon),
+                           .arguments = std::move(item.arguments)});
     return entries;
 }
 } // namespace
@@ -4499,7 +4532,7 @@ std::vector<Diagnostic> split_limits_errors(SplitPaneLimits limits) {
 
 // One generated track for either axis; only the main-axis metrics and styles differ.
 Element detail::Lowerer::scrollbar(bool horizontal, std::string label, float viewport, ScrollGeometry scroll,
-                                   std::string action, ScrollbarProps props) {
+                                   std::string action, ScrollbarProps props, CommandArguments arguments) {
     auto data = std::make_shared<detail::ElementData>();
     const char* name = horizontal ? "HorizontalScrollbar" : "VerticalScrollbar";
     const float extent = horizontal ? scroll.extent.width : scroll.extent.height;
@@ -4553,6 +4586,7 @@ Element detail::Lowerer::scrollbar(bool horizontal, std::string label, float vie
     thumb->properties["labelled_by"] = NodeReference{id + "-label"};
     thumb->disabled = props.disabled || maximum <= 0 || travel <= 0;
     thumb->action = std::move(action);
+    thumb->arguments = std::move(arguments);
     thumb->children.push_back(
         Text(std::move(label) + ": " + std::to_string(valid ? offset : 0) + " / " + std::to_string(maximum),
              {.id = id + "-label", .style = {.display = Display::none}, .source = props.node.source}));
@@ -4597,11 +4631,19 @@ Element HorizontalScrollbar(std::string label, float viewport, ScrollGeometry sc
 
 Element VerticalScrollbar(std::string label, float viewport, ScrollGeometry scroll, const CommandHandle& command,
                           ScrollbarProps props) {
-    return VerticalScrollbar(std::move(label), viewport, scroll, command.id(), std::move(props));
+    const auto again = detail::again(
+        props, [=](ScrollbarProps p) { return VerticalScrollbar(label, viewport, scroll, command, std::move(p)); });
+    return detail::Lowerer::attach(again,
+                                   detail::Lowerer::scrollbar(false, std::move(label), viewport, scroll, command.id(),
+                                                              std::move(props), command.arguments()));
 }
 Element HorizontalScrollbar(std::string label, float viewport, ScrollGeometry scroll, const CommandHandle& command,
                             ScrollbarProps props) {
-    return HorizontalScrollbar(std::move(label), viewport, scroll, command.id(), std::move(props));
+    const auto again = detail::again(
+        props, [=](ScrollbarProps p) { return HorizontalScrollbar(label, viewport, scroll, command, std::move(p)); });
+    return detail::Lowerer::attach(again,
+                                   detail::Lowerer::scrollbar(true, std::move(label), viewport, scroll, command.id(),
+                                                              std::move(props), command.arguments()));
 }
 
 Result<float> split_pane_size_at(SplitPaneLimits limits, float available, float requested) {
