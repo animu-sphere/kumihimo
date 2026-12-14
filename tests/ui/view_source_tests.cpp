@@ -7,6 +7,7 @@
 #include <iostream>
 #include <map>
 #include <sstream>
+#include <tuple>
 
 using namespace kumihimo;
 using namespace kumihimo::authoring;
@@ -1369,6 +1370,144 @@ void scoped_id_diagnostics() {
           "Two unnamed instances writing one ID must still be rejected as duplicate author IDs");
     check(mounts(card + "view V { Column { C { id: a } C { id: b } } }"),
           "Two named instances writing one ID must mount");
+}
+// Registers `app.remove`, which takes a row's `id` and an optional `undo`, recording what each request removes.
+CommandHandle removing(Runtime& app, std::vector<std::string>& removed) {
+    return take(app.command(
+        Command("app.remove", "Remove")
+            .parameter({.name = "id", .type = CommandParameterType::string})
+            .parameter(
+                {.name = "undo", .type = CommandParameterType::boolean, .required = false, .default_value = true})
+            .run([&](Change& change) {
+                removed.push_back(std::get<std::string>(change.arguments().at("id")) +
+                                  (std::get<bool>(change.arguments().at("undo")) ? "" : "!"));
+            })));
+}
+// A view requests one registered command with named arguments, `app.remove(id: row.id)`, from every row: it
+// presents what the same C++ Buttons given `remove.with(...)` present, and each row's activation runs the command
+// with its own validated arguments, also through a command prop an invocation gives with arguments.
+void command_argument_parity() {
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {320, 200}, .text = &text}), view({.viewport = {320, 200}, .text = &text});
+    std::vector<std::string> cpp_removed, removed;
+    const auto cpp_remove = removing(cpp, cpp_removed);
+    take(cpp.mount(Column({Button("Remove Alpha", cpp_remove.with({{"id", std::string("a")}})).id("remove-a"),
+                           Button("Remove Beta", cpp_remove.with({{"id", std::string("b")}})).id("remove-b"),
+                           Button("Clear", cpp_remove.with({{"id", std::string("all")}, {"undo", false}})).id("clear"),
+                           Button("Go", cpp_remove.with({{"id", std::string("x")}})).id("go-x")})
+                       .id("root")));
+    (void)removing(view, removed);
+    const auto row = [](std::string id, std::string label) {
+        return ViewRecord{{"id", std::move(id)}, {"label", std::move(label)}};
+    };
+    const auto rows = view.state("rows", std::vector<ViewRecord>{row("a", "Alpha"), row("b", "Beta")});
+    take(view.mount(take(Runtime::load_view(R"view(
+component Action {
+    prop name: string
+    prop go: command
+    Button { id: name  label: "Go"  on activate: go }
+}
+view Rows {
+    input rows: list<record>
+    command app.remove(id: string, undo: bool)
+    Column {
+        id: root
+        for row in rows {
+            Button { key: row.id  id: "remove-" + row.id  label: "Remove " + row.label  on activate: app.remove(id: row.id) }
+        }
+        Button { id: clear  label: "Clear"  on activate: app.remove(id: "all", undo: false) }
+        Action { name: "go-x"  on go: app.remove(id: "x") }
+    }
+}
+)view",
+                                            "rows.kumihimo"))));
+    same(cpp, view, "Buttons requesting a command with arguments must present what the same C++ Buttons present");
+    std::int64_t time = 0;
+    const auto center = [&](const Runtime& app, std::string_view id) {
+        const auto& inspection = app.inspection();
+        const auto box = inspection.elements[take(resolve_target(inspection, AuthorIdTarget{std::string(id)})).index]
+                             .geometry->border_box;
+        return Point{box.origin.x + box.size.width / 2, box.origin.y + box.size.height / 2};
+    };
+    for (auto* app : {&cpp, &view}) {
+        (void)take(app->dispatch({std::chrono::microseconds(++time), PointerDown{{1}, center(*app, "remove-b")}},
+                                 CommandSource::pointer));
+        (void)take(app->dispatch({std::chrono::microseconds(++time), PointerUp{{1}, center(*app, "remove-b")}},
+                                 CommandSource::pointer));
+        for (const auto* id : {"remove-a", "clear", "go-x"}) (void)take(app->activate(id));
+    }
+    check((removed == std::vector<std::string>{"b", "a", "all!", "x"}) && removed == cpp_removed,
+          "Each row must request the shared command with its own arguments, as the C++ Buttons do");
+}
+
+// A command's named arguments are checked where they are written, against the host's parameters, and an interface
+// that declares a command's parameters is checked against the host's command at its declaration.
+void command_argument_diagnostics() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 160}, .text = &text});
+    std::vector<std::string> removed;
+    const auto remove = removing(app, removed);
+    const auto plain = take(app.command(Command("app.go", "Go")));
+    const auto scope = ViewScope().command(remove).command(plain);
+    const auto expect = [&](std::string_view source, std::string_view code, std::string_view covered,
+                            const char* message) {
+        check(reports(load(source, scope), code, source, covered), message);
+    };
+    expect("view V { Button { id: b  label: \"B\"  on activate: app.remove(nope: 1, id: \"a\") } }", "view_property",
+           "nope: 1", "An argument the command does not take must be reported");
+    expect("view V { Button { id: b  label: \"B\"  on activate: app.remove(id: 3) } }", "view_value", "3",
+           "An argument of the wrong type must be reported at its value");
+    expect("view V { Button { id: b  label: \"B\"  on activate: app.remove(undo: true) } }", "view_property",
+           "app.remove(undo: true)", "A missing required argument must be reported at the call");
+    expect("view V { Button { id: b  label: \"B\"  on activate: app.remove(id: \"a\", id: \"b\") } }", "view_property",
+           "id: \"b\"", "An argument must be given once");
+    expect("view V { Button { id: b  label: \"B\"  on activate: app.remove } }", "view_property", "app.remove",
+           "A command with a required parameter must not be requested without arguments");
+    expect("view V { Button { id: b  label: \"B\"  on activate: app.missing(id: \"a\") } }", "view_name",
+           "app.missing(id: \"a\")", "A call must name a command the view reaches");
+    expect("view V { Text { text: app.remove(id: \"a\") } }", "view_value", "app.remove(id: \"a\")",
+           "A call must not be read as a value");
+    expect("component C { prop go: command  Button { id: b  label: \"B\"  on activate: go(id: \"a\") } }\n"
+           "view V { Column { C { on go: app.remove(id: \"x\") } } }",
+           "view_value", "go(id: \"a\")", "A command prop must not be given arguments where it is requested");
+    expect("view V { Column { ScrollView { id: s  Text { text: \"t\" } } VerticalScrollbar { id: v  label: \"S\"  "
+           "target: s  on activate: app.go() } VerticalScrollbar { id: w  label: \"S\"  target: s  on activate: "
+           "app.remove(id: \"a\") } } }",
+           "view_value", "app.remove(id: \"a\")", "Only a Button must request a command with arguments");
+    check(static_cast<bool>(load("view V { Button { id: b  label: \"B\"  on activate: app.go() } }", scope)),
+          "A call without arguments must request a command without parameters");
+
+    // An interface's parameters are checked against the host's command at their declaration.
+    expect("view V { command app.remove(id: string, nope: bool)  Column { } }", "view_interface", "nope: bool",
+           "A declared parameter the host's command does not take must be reported");
+    expect("view V { command app.remove(id: number)  Column { } }", "view_interface", "id: number",
+           "A declared parameter of another type must be reported");
+    expect("view V { command app.remove(undo: bool)  Column { } }", "view_interface", "command app.remove(undo: bool)",
+           "A required parameter the declaration leaves out must be reported");
+    check(static_cast<bool>(load("view V { command app.remove(id: string)  Column { } }", scope)),
+          "A declaration may leave out a parameter with a default");
+    check(has(load("view V { command app.x.*(id: string)  Column { } }", scope).diagnostics, "view_syntax", ""),
+          "A family must declare no parameters");
+
+    // check_view checks calls against the declared parameters without a host.
+    const auto checked = [](const std::string& source) {
+        return Result<bool>{std::nullopt, check_view(take(LoadedView::parse(source, "test.kumihimo")))};
+    };
+    const std::string declared = "view V {\n    command app.remove(id: string)\n    Column {\n";
+    const auto call = [&](const std::string& button) { return declared + "        " + button + "\n    }\n}"; };
+    for (const auto& [button, code, covered, message] :
+         {std::tuple{std::string("Button { id: b  label: \"B\"  on activate: app.remove(id: 3) }"), "view_value",
+                     std::string("3"), "check_view must report an argument of the wrong type"},
+          std::tuple{std::string("Button { id: b  label: \"B\"  on activate: app.remove(id: \"a\", undo: true) }"),
+                     "view_property", std::string("undo: true"),
+                     "check_view must report an argument the declaration does not name"}}) {
+        const auto source = call(button);
+        check(reports(checked(source), code, source, covered), message);
+    }
+    check(check_view(take(LoadedView::parse(call("Button { id: b  label: \"B\"  on activate: app.remove(id: \"a\") }"),
+                                            "test.kumihimo")))
+              .empty(),
+          "check_view must accept a call that matches the declaration");
 }
 // Components with props and a Slot, `if`/`else if`/`else`, `for` over a list, and expressions, composed again for
 // every replacement once mounted.
@@ -4376,6 +4515,13 @@ view V {
     check(take(format_view(slotted, "slots.kumihimo")) == slotted_canonical &&
               take(format_view(slotted_canonical, "slots.kumihimo")) == slotted_canonical,
           "format_view must write command props, binding props and slot fills canonically");
+    check(
+        take(format_view("view V {\ncommand  app.remove( id : string ,undo:bool )\nButton { id: b  label: \"B\"  "
+                         "on activate: app.remove( id : \"a\" ,undo:false ) } }",
+                         "calls.kumihimo")) ==
+            "view V {\n    command app.remove(id: string, undo: bool)\n    Button { id: b  label: \"B\"  on activate: "
+            "app.remove(id: \"a\", undo: false) }\n}\n",
+        "format_view must write command parameters and named arguments canonically");
     check(take(format_view("style P{part value{color:#000000\nhover{color:#FFFFFF}}}\nview V { Text { text: \"a\" } }",
                            "parts.kumihimo")) ==
               "style P {\n    part value {\n        color: #000000\n        hover { color: #FFFFFF }\n    }\n}\n\n"
@@ -4477,6 +4623,8 @@ int main() {
         binding_prop_diagnostics();
         scoped_ids();
         scoped_id_diagnostics();
+        command_argument_parity();
+        command_argument_diagnostics();
         schema();
         line_plot_parity();
         external_texture_parity();
@@ -4497,7 +4645,7 @@ int main() {
         formatting();
         std::cout
             << ".kumihimo view parity, Settings widget, style, name binding, reload, composition, record, "
-               "slot, binding prop, scoped ID, schema, LinePlot, shader, theme token, interface, host-free check, diagnostic, location, import and formatting checks passed\n";
+               "slot, binding prop, scoped ID, command argument, schema, LinePlot, shader, theme token, interface, host-free check, diagnostic, location, import and formatting checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

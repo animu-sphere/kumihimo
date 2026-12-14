@@ -1,6 +1,6 @@
 # `.kumihimo` source language
 
-> Partly implemented: a `view` and its `component`s, of the Settings starter's widgets and LinePlot, published as widget descriptors, with layout and style properties, bindings, commands, `if`, `for` over lists of strings or keyed records, bounded expressions, string, bool, number, command and binding props, IDs qualified by an invocation's ID or key, default and named slots, and components imported from other files, all of them or those an import list names under aliases, with exports, whose names the host binds or a runtime resolves to its own, with its grammar, canonical formatter, typed view interface, host-free check and explicit reload of a mounted view, is [Implemented `.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views). The rest of this page is proposed: its extended syntax and names are candidates, not a grammar or API contract, and none of them runs on the current parser. Unscheduled work is in the [backlog](../roadmap/backlog.md#kumihimo-language-candidates), active scope in [current work](../roadmap/current.md).
+> Partly implemented: a `view` and its `component`s, of the Settings starter's widgets and LinePlot, published as widget descriptors, with layout and style properties, bindings, commands, `if`, `for` over lists of strings or keyed records, bounded expressions, commands requested with named arguments, string, bool, number, command and binding props, IDs qualified by an invocation's ID or key, default and named slots, and components imported from other files, all of them or those an import list names under aliases, with exports, whose names the host binds or a runtime resolves to its own, with its grammar, canonical formatter, typed view interface, host-free check and explicit reload of a mounted view, is [Implemented `.kumihimo` views](../architecture/ui-model.md#implemented-kumihimo-views). The rest of this page is proposed: its extended syntax and names are candidates, not a grammar or API contract, and none of them runs on the current parser. Unscheduled work is in the [backlog](../roadmap/backlog.md#kumihimo-language-candidates), active scope in [current work](../roadmap/current.md).
 
 ## Goal
 
@@ -180,7 +180,7 @@ view Settings {
 }
 ```
 
-A view that declares the read inputs, writable bindings, commands and command families it needs, checked before anything is composed, is [implemented](../architecture/ui-model.md#implemented-kumihimo-views); a view that declares nothing still resolves its names implicitly. Proposed: when, if ever, an interface becomes required, interfaces for imported components, and typed commands in place of command families once [typed commands](#types-and-typed-commands) exist.
+A view that declares the read inputs, writable bindings, commands and command families it needs, checked before anything is composed, is [implemented](../architecture/ui-model.md#implemented-kumihimo-views); a view that declares nothing still resolves its names implicitly. Proposed: when, if ever, an interface becomes required, and interfaces for imported components; a command declared with parameters, `command settings.select(id: string)`, can stand in for a command family, as in the Settings starter.
 
 ### Components, props and slots
 
@@ -244,7 +244,7 @@ for item in items {
 }
 ```
 
-A typed command refers to a registered command with typed arguments, never to an arbitrary function. Argument serialization, eligibility, rejection of stale keys, undo/redo, semantic actions and Replay share the path the C++ [typed command arguments](../roadmap/backlog.md#api-facade-follow-ups) use. Done when a rejected binding keeps its earlier value, a rejected command has no side effects, an accepted one runs once, and Inspector collection operations use no shadow state and replay correctly.
+Requests with named arguments, `on activate: app.remove(id: item.id)`, checked against the host command's parameters and the interface's `command app.remove(id: string)`, and command props given them, are [implemented](../architecture/ui-model.md#implemented-kumihimo-views); the positional form above is not, and record, list and optional types are proposed. A typed command refers to a registered command with typed arguments, never to an arbitrary function. Argument serialization, eligibility, rejection of stale keys, undo/redo, semantic actions and Replay share the path the C++ [typed command arguments](../roadmap/backlog.md#api-facade-follow-ups) use. Done when a rejected binding keeps its earlier value, a rejected command has no side effects, an accepted one runs once, and Inspector collection operations use no shadow state and replay correctly.
 
 ### Imports and name resolution
 

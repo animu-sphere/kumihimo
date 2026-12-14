@@ -99,6 +99,8 @@ struct Written {
     // `animation` is `animate <parameter> { <time>: <value> ... }` in a shader instance, whose parameter is `text` and
     // whose members are its keyframes and settings in source order.
     // `gradient` is `linear(...)`, `radial(...)` or `conic(...)`, held in `gradient`.
+    // `call` is a command requested with named arguments, `<command>(<parameter>: <value>, ...)`, whose command is
+    // `text` and whose arguments are its members, each a property named by its parameter.
     enum class Form {
         string,
         numbers,
@@ -110,7 +112,8 @@ struct Written {
         shader,
         token,
         animation,
-        gradient
+        gradient,
+        call
     } form = Form::string;
     std::vector<WrittenTrack> tracks;
     std::string text;                 // The first string, the name or the bound state's name.
@@ -120,7 +123,7 @@ struct Written {
     Color color;
     std::shared_ptr<const Expr> expression;
     std::shared_ptr<const Gradient> gradient;
-    std::shared_ptr<const std::vector<Property>> members; // A shader instance's or an animation's members.
+    std::shared_ptr<const std::vector<Property>> members; // A shader instance's, an animation's or a call's members.
     std::size_t open = 0;                                 // A shader instance's or an animation's `{`.
     SourceSpan span;
 };
@@ -182,7 +185,15 @@ struct Requirement {
     } type = Type::command;
     std::string name;    // The name, the command ID, or a family's prefix without `.*`.
     bool family = false; // `command <prefix>.*`
-    SourceSpan span;     // From its keyword to its type or ID.
+    SourceSpan span;     // From its keyword to its type or ID, or to the `)` of a command's parameters.
+    // `command <id>(<parameter>: <string | bool | number>, ...)`: the typed parameters the view requests it with,
+    // each of which the host's command must take.
+    struct Parameter {
+        std::string name;
+        Type type = Type::string;
+        SourceSpan span;
+    };
+    std::optional<std::vector<Parameter>> parameters;
 };
 // `style <Name> { <property>: <value> ... <state> { ... } part <name> { ... } }`: its properties, each state block as
 // a child node whose kind is the state's name and which holds properties only, and each part block as a child node
@@ -463,6 +474,32 @@ private:
             made.span = {keyword.span.begin, current_.span.end};
             family_ = false;
             advance();
+            if (current_.token == Token::left) {
+                if (made.family) fail(current_.span, "Declare parameters for one command, not for a family.");
+                advance();
+                made.parameters.emplace();
+                const char* const which = "Give a parameter a type: string, bool or number.";
+                while (current_.token != Token::right) {
+                    if (!made.parameters->empty()) take(Token::comma, "Separate parameters with `,`.");
+                    const auto named = take(Token::name, "Name the parameter: `<name>: <type>`.");
+                    take(Token::colon, "Write `:` and the parameter's type after its name.");
+                    const auto type = take(Token::name, which);
+                    Requirement::Parameter parameter{
+                        named.text, Requirement::Type::string, {named.span.begin, type.span.end}};
+                    if (type.text == "bool")
+                        parameter.type = Requirement::Type::boolean;
+                    else if (type.text == "number")
+                        parameter.type = Requirement::Type::number;
+                    else if (type.text != "string")
+                        fail(type.span, which);
+                    for (const auto& other : *made.parameters)
+                        if (other.name == parameter.name)
+                            fail(named.span, "Declare parameter `" + parameter.name + "` once.");
+                    made.parameters->push_back(std::move(parameter));
+                }
+                made.span.end = current_.span.end;
+                advance();
+            }
             return made;
         }
         const auto name = take(Token::name, "Name what the view reaches after `input` or `binding`.");
@@ -846,8 +883,20 @@ private:
             written.form = Written::Form::gradient;
             written.gradient = std::make_shared<const Gradient>(gradient(name.text));
         } else {
-            fail(name.span, "Use bind(<state>), token(<name>), rgb(r, g, b), rgba(r, g, b, a), or a gradient: "
-                            "linear(...), radial(...) or conic(...).");
+            // A command requested with named arguments: `<command>(<parameter>: <value>, ...)`.
+            written.form = Written::Form::call;
+            written.text = name.text;
+            std::vector<Property> arguments;
+            while (current_.token != Token::right) {
+                if (!arguments.empty()) take(Token::comma, "Separate a command's arguments with `,`.");
+                const auto parameter =
+                    take(Token::name, "Name each argument by its parameter: `<parameter>: <value>`.");
+                take(Token::colon, "Write `:` and the argument after the parameter's name.");
+                Property argument{parameter.text, false, value(), {parameter.span.begin, 0}};
+                argument.span.end = argument.value.span.end;
+                arguments.push_back(std::move(argument));
+            }
+            written.members = std::make_shared<const std::vector<Property>>(std::move(arguments));
         }
         written.span.end = current_.span.end;
         take(Token::right, "Close the call with `)`.");

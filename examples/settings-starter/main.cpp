@@ -56,7 +56,7 @@ ui::Element StackedField(std::string label, std::vector<ui::Element> children) {
     children.insert(children.begin(), ui::Text(std::move(label)).classes({"status"}));
     return ui::Column(std::move(children)).gap(4);
 }
-// The categories: an ID that names the section's Button and command, and the label it shows.
+// The categories: an ID that names the section's Button and the argument it selects with, and the label it shows.
 struct Section {
     std::string id, label;
 };
@@ -81,7 +81,7 @@ struct ScrollbarView {
 // The commands the form's Buttons and scrollbar request, as the runtime registered them.
 struct SettingsCommands {
     ui::CommandHandle apply, cancel, scroll;
-    std::map<std::string, ui::CommandHandle> sections;
+    ui::CommandHandle select; // Takes the chosen section's `id`.
 };
 // Constructor arguments say what each control means and does; modifiers give it an ID, classes and layout.
 ui::Element Settings(const std::string& selected, ui::Binding<TextEditState> username, ui::Binding<bool> enabled,
@@ -91,7 +91,7 @@ ui::Element Settings(const std::string& selected, ui::Binding<TextEditState> use
                      ui::Binding<bool> density_open, const ScrollbarView& scrollbar, const SettingsCommands& commands) {
     std::vector<ui::Element> choices;
     for (const auto& [id, label] : sections)
-        choices.push_back(ui::Button((selected == id ? "* " : "") + label, commands.sections.at(id))
+        choices.push_back(ui::Button((selected == id ? "* " : "") + label, commands.select.with({{"id", id}}))
                               .id("section-" + id)
                               .classes({"control"}));
     std::vector<ui::Element> rows{ui::Text("Section " + selected).id("selected-section").classes({"status"})};
@@ -281,11 +281,15 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     });
     // The runtime requests the form's offset itself before this runs; accepting it needs nothing more.
     const auto scroll = command("settings.scroll", "Scroll settings", [](ui::Change&) {});
-    std::map<std::string, ui::CommandHandle> select;
-    for (const auto& [id, label] : sections)
-        select.emplace(id, command("settings.section." + id, "Select " + label,
-                                   [&, id](ui::Change& change) { change.set(selected, id); }));
-    const SettingsCommands registered{apply, cancel, scroll, std::move(select)};
+    // One command selects any section: each category Button requests it with its section's ID, which the
+    // parameter's choices validate.
+    CommandParameter section{.name = "id", .type = CommandParameterType::enumeration};
+    for (const auto& [id, label] : sections) section.choices.push_back(id);
+    const auto select = take(
+        app.command(ui::Command("settings.select", "Select section").parameter(section).run([&](ui::Change& change) {
+            change.set(selected, std::get<std::string>(change.arguments().at("id")));
+        })));
+    const SettingsCommands registered{apply, cancel, scroll, select};
 
     // The names a loaded view binds itself, the same for the view mounted and every view reloaded later. Its other
     // names resolve to the runtime's states, summary and commands of the same name.
