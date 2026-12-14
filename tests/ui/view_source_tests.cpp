@@ -1233,6 +1233,143 @@ void binding_prop_diagnostics() {
               "view_syntax", ""),
           "A binding prop must name a state type");
 }
+// A card in C++ whose Button's author ID is qualified by the card's own, as a view qualifies a component's IDs.
+Element OwnedCard(std::string title, const CommandHandle& go, const std::string& owner, bool named) {
+    auto card = Column({Text(std::move(title)), Button("Go", go).id(owner + "/press")});
+    return named ? card.id(owner) : card;
+}
+// Whether a mounted element has this author ID.
+bool has_id(const Runtime& app, std::string_view id) {
+    return static_cast<bool>(resolve_target(app.inspection(), AuthorIdTarget{std::string(id)}));
+}
+// An invocation's `id`, or the key its `for` gives it, qualifies the IDs its component's body writes as
+// `<owner>/<id>`, so several instances never collide: they present what the same C++ IDs present, requests reach
+// each instance's own command, owners nest, reordering keeps focus with the keyed instance and a Scrollbar's target
+// in a body names its own instance's scroll box.
+void scoped_ids() {
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {320, 320}, .text = &text}), view({.viewport = {320, 320}, .text = &text});
+    std::vector<std::string> ran;
+    const auto row = [](std::string id, std::string label) {
+        return ViewRecord{{"id", std::move(id)}, {"label", std::move(label)}};
+    };
+    const auto register_commands = [&](Runtime& app) {
+        std::map<std::string, CommandHandle> made;
+        for (const std::string id : {"first", "second", "a", "b"})
+            made.emplace(id, take(app.command(
+                                 Command("app.go." + id, "Go " + id).run([&, id](Change&) { ran.push_back(id); }))));
+        return made;
+    };
+    const auto cpp_commands = register_commands(cpp);
+    take(cpp.mount(Column({OwnedCard("First", cpp_commands.at("first"), "first", true),
+                           OwnedCard("Second", cpp_commands.at("second"), "second", true),
+                           OwnedCard("Alpha", cpp_commands.at("a"), "a", false),
+                           OwnedCard("Beta", cpp_commands.at("b"), "b", false)})
+                       .id("root")));
+    (void)register_commands(view);
+    const auto rows = view.state("rows", std::vector<ViewRecord>{row("a", "Alpha"), row("b", "Beta")});
+    take(view.mount(take(Runtime::load_view(R"view(
+component Card {
+    prop title: string
+    prop go: command
+    Column {
+        Text { text: title }
+        Button { id: press  label: "Go"  on activate: go }
+    }
+}
+view Cards {
+    Column {
+        id: root
+        Card { id: first  title: "First"  on go: app.go.first }
+        Card { id: second  title: "Second"  on go: app.go.second }
+        for row in rows {
+            Card { key: row.id  title: row.label  on go: "app.go." + row.id }
+        }
+    }
+}
+)view",
+                                            "cards.kumihimo"))));
+    same(cpp, view, "Instances of one component must present what the same C++ qualified IDs present");
+    for (const auto* id : {"second/press", "first/press", "b/press"}) (void)take(view.activate(id));
+    check((ran == std::vector<std::string>{"second", "first", "b"}) && has_id(view, "first") && !has_id(view, "a") &&
+              !has_id(view, "press"),
+          "A qualified ID must request its own instance's command, and only a named invocation names its root");
+
+    (void)take(view.update([&](Change& change) { change.focus("b/press"); }));
+    (void)take(view.update(
+        [&](Change& change) { change.set(rows, std::vector<ViewRecord>{row("b", "Beta"), row("a", "Alpha")}); }));
+    check(view.focused() == "b/press", "Reordering keyed instances must keep focus with the instance's qualified ID");
+
+    // Owners nest: an invocation in a component's body is qualified by its caller's owners too.
+    Runtime nested({.viewport = {320, 320}, .text = &text});
+    (void)register_commands(nested);
+    take(nested.mount(take(Runtime::load_view(R"view(
+component Card {
+    prop go: command
+    Column { Button { id: press  label: "Go"  on activate: go } }
+}
+component Pair {
+    Row {
+        Card { id: left  on go: app.go.first }
+        Card { id: right  on go: app.go.second }
+    }
+}
+view Pairs { Column { Pair { id: top } Pair { id: bottom } } }
+)view",
+                                              "pairs.kumihimo"))));
+    ran.clear();
+    (void)take(nested.activate("bottom/left/press"));
+    (void)take(nested.activate("top/right/press"));
+    check((ran == std::vector<std::string>{"first", "second"}) && has_id(nested, "top") && has_id(nested, "top/left") &&
+              has_id(nested, "bottom/right"),
+          "Nested invocations must qualify IDs by every owner, outermost first");
+
+    // A Scrollbar's target in a body names the scroll box of its own instance.
+    Runtime panes({.viewport = {320, 320}, .text = &text});
+    (void)take(panes.command(Command("app.scroll", "Scroll")));
+    take(panes.mount(take(Runtime::load_view(R"view(
+component Pane {
+    prop more: bool
+    Row {
+        ScrollView {
+            id: box
+            height: 40
+            Text { text: "1" }
+            Text { text: "2" }
+            Text { text: "3" }
+            if more { Text { text: "4" }  Text { text: "5" }  Text { text: "6" } }
+        }
+        VerticalScrollbar { id: bar  label: "Scroll"  target: box  on activate: app.scroll }
+    }
+}
+view Panes { Column { Pane { id: short  more: false } Pane { id: long  more: true } } }
+)view",
+                                             "panes.kumihimo"))));
+    const auto range = [&](std::string_view id) { return take(panes.semantic(std::string(id) + "/bar-thumb")).name; };
+    check(panes.scroll("short/box") && panes.scroll("long/box") && range("short") != range("long"),
+          "Each instance's Scrollbar must present its own scroll box");
+}
+
+// Invocation IDs are checked where they are written.
+void scoped_id_diagnostics() {
+    const std::string card = "component C { Column { Text { id: t  text: \"x\" } } }\n";
+    const auto syntax = [](std::string_view source, const char* message) {
+        check(has(load(source).diagnostics, "view_syntax", ""), message);
+    };
+    syntax("component C { prop id: string  Column { } } view V { Column { } }", "A prop must not be named `id`");
+    syntax("component C { prop key: string  Column { } } view V { Column { } }", "A prop must not be named `key`");
+    const auto source = card + "view V { Column { C { id: \"\" } } }";
+    check(reports(load(source), "view_value", source, "\"\""), "An invocation's ID must not be empty");
+    const auto mounts = [](const std::string& view) {
+        PlaceholderTextShaper text;
+        Runtime app({.viewport = {320, 160}, .text = &text});
+        return static_cast<bool>(app.mount(take(Runtime::load_view(view, "test.kumihimo"))));
+    };
+    check(!mounts(card + "view V { Column { C { } C { } } }"),
+          "Two unnamed instances writing one ID must still be rejected as duplicate author IDs");
+    check(mounts(card + "view V { Column { C { id: a } C { id: b } } }"),
+          "Two named instances writing one ID must mount");
+}
 // Components with props and a Slot, `if`/`else if`/`else`, `for` over a list, and expressions, composed again for
 // every replacement once mounted.
 void composition() {
@@ -4338,6 +4475,8 @@ int main() {
         slot_diagnostics();
         binding_prop_parity();
         binding_prop_diagnostics();
+        scoped_ids();
+        scoped_id_diagnostics();
         schema();
         line_plot_parity();
         external_texture_parity();
@@ -4358,7 +4497,7 @@ int main() {
         formatting();
         std::cout
             << ".kumihimo view parity, Settings widget, style, name binding, reload, composition, record, "
-               "slot, binding prop, schema, LinePlot, shader, theme token, interface, host-free check, diagnostic, location, import and formatting checks passed\n";
+               "slot, binding prop, scoped ID, schema, LinePlot, shader, theme token, interface, host-free check, diagnostic, location, import and formatting checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
