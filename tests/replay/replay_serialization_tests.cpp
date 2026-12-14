@@ -450,6 +450,61 @@ void reload_offsets_round_trip() {
     check(load(save(source)) == source, "A host update's view must carry its offsets under replay v2");
 }
 
+// A view's control arguments round-trip, initially and with each replacement, and playback reports the arguments
+// each activate request carried, as a runtime requested the command with them.
+void command_arguments_round_trip() {
+    using kumihimo::CommandArguments;
+    auto source = recording();
+    source.arguments = {{"start", CommandArguments{{"level", 2.5}, {"fast", true}, {"name", std::string("日本")}}},
+                        {"quit", CommandArguments{{"item", kumihimo::CommandObjectId{"save-1"}}}}};
+    auto reload = kumihimo::ReplayReload{source.document, source.styles};
+    reload.arguments = {{"start", CommandArguments{{"level", 3.0}}}};
+    source.steps = {kumihimo::ReplaySemanticAction{kumihimo::AuthorIdTarget{"start"}},
+                    kumihimo::ReplaySemanticAction{kumihimo::AuthorIdTarget{"quit"}}, reload,
+                    kumihimo::ReplaySemanticAction{kumihimo::AuthorIdTarget{"start"}},
+                    kumihimo::ReplaySemanticAction{kumihimo::AuthorIdTarget{"quit"}}};
+    const auto json = save(source);
+    check(load(json) == source && save(load(json)) == json, "Recorded arguments must round-trip");
+    check(json.find("\"arguments\":[{\"id\":\"quit\",\"values\":{\"item\":{\"object_id\":\"save-1\"}}},{\"id\":"
+                    "\"start\"") != std::string::npos,
+          "Arguments must save sorted by author ID, with object IDs tagged");
+    check(save(recording()).find("arguments") == std::string::npos,
+          "A recording without arguments must keep its legacy encoding");
+    const auto output = play(load(json));
+    check(output.actions.size() == 4, "Every activation must be reported");
+    check(output.actions[0].action == "start-game" && output.actions[0].arguments == source.arguments.at("start") &&
+              output.actions[1].arguments == source.arguments.at("quit"),
+          "An action must carry the arguments its view declares for its owner");
+    check(output.actions[2].arguments == reload.arguments.at("start") && output.actions[3].arguments.empty(),
+          "A replacement's arguments must replace the earlier view's, including for controls it declares none for");
+    auto other = output;
+    other.actions[0].arguments = {{"level", 1.0}};
+    const auto differences = kumihimo::compare_replay(output, other);
+    check(has(differences, "replay_mismatch", "/actions/0") &&
+              differences.front().message.find("level: 2.5") != std::string::npos,
+          "Comparison must report an action whose arguments differ, naming them");
+
+    const auto duplicate = kumihimo::load_replay(changed(json, "{\"id\":\"start\"", "{\"id\":\"quit\""));
+    check(!duplicate && has(duplicate.diagnostics, "duplicate_value", "/arguments/1/id"),
+          "A control's arguments must be recorded once");
+    const auto wrong = kumihimo::load_replay(changed(json, "\"level\":2.5", "\"level\":[1]"));
+    check(!wrong && has(wrong.diagnostics, "schema_type", "/arguments/1/values/level"),
+          "A value other than a bool, number, string or object ID must be rejected");
+    auto invalid = source;
+    invalid.arguments["start"]["level"] = std::numeric_limits<double>::quiet_NaN();
+    check(has(kumihimo::save_replay(invalid).diagnostics, "invalid_number", "/arguments/1/values/level"),
+          "Saving must reject a number that is not finite");
+    invalid = source;
+    std::get<kumihimo::ReplayReload>(invalid.steps[2]).arguments = {{"", {}}};
+    check(has(kumihimo::save_replay(invalid).diagnostics, "invalid_identifier", "/steps/2/arguments/0/id"),
+          "Saving must reject an empty author ID");
+
+    source.version = kumihimo::replay_host_version;
+    source.environment.host = {{"menu-state", "menu"}};
+    source.steps = {kumihimo::ReplayHostUpdate{{"menu-state", "menu", 1, kumihimo::ReplayReadiness::loading}, reload}};
+    check(load(save(source)) == source, "A host update's view must carry its arguments under replay v2");
+}
+
 void z_index_styles_round_trip() {
     auto source = recording();
     source.styles[0].display = kumihimo::Display::stack;
@@ -1279,6 +1334,7 @@ int main() {
         span_and_absolute_styles_round_trip();
         wrap_styles_round_trip();
         reload_offsets_round_trip();
+        command_arguments_round_trip();
         z_index_styles_round_trip();
         composition_styles_round_trip();
         gradient_styles_round_trip();

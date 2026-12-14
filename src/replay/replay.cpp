@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <memory>
+#include <iomanip>
 #include <sstream>
 #include <string_view>
 #include <utility>
@@ -77,7 +78,7 @@ public:
                 return false;
             }
         }
-        if (!install_view(std::move(tree), recording_.styles, std::nullopt, {}, "")) return false;
+        if (!install_view(std::move(tree), recording_.styles, std::nullopt, recording_.arguments, {}, "")) return false;
         for (auto& step : steps) {
             if (!apply(std::move(step))) return false;
         }
@@ -115,7 +116,7 @@ public:
         } else if (const auto* reload = std::get_if<ReplayReload>(&step)) {
             cancel_pending();
             auto tree = create_tree(reload->document, at);
-            ok = tree && install_view(std::move(tree), reload->styles, reload->offsets, i, at);
+            ok = tree && install_view(std::move(tree), reload->styles, reload->offsets, reload->arguments, i, at);
         } else if (const auto* update = std::get_if<ReplayHostUpdate>(&step)) {
             ok = host_update(*update, i, at);
         } else if (const auto* focus = std::get_if<ReplayFocus>(&step)) {
@@ -236,7 +237,8 @@ private:
         const auto index = static_cast<std::size_t>(found - slots.begin());
         cancel_pending();
         slots[index] = update.slot;
-        return install_view(std::move(tree), update.view.styles, update.view.offsets, step, view_at);
+        return install_view(std::move(tree), update.view.styles, update.view.offsets, update.view.arguments, step,
+                            view_at);
     }
 
     // Tree, styles and layout travel together when a view is installed.
@@ -245,6 +247,7 @@ private:
         std::vector<ResolvedStyle> targets;
         std::vector<ResolvedStyle> styles;
         LayoutResult layout;
+        ReplayArguments arguments;
         HitTestInput input() const { return {tree.get(), styles, &layout}; }
     };
 
@@ -271,7 +274,7 @@ private:
     // requested offsets can then reveal recovered focus.
     bool install_view(std::unique_ptr<UiTree> tree, const std::vector<ResolvedStyle>& styles,
                       const std::optional<std::map<std::string, Point, std::less<>>>& requested,
-                      std::optional<std::size_t> step, const std::string& at) {
+                      const ReplayArguments& arguments, std::optional<std::size_t> step, const std::string& at) {
         std::vector<Point> offsets(tree->size(), Point{});
         if (requested) {
             std::size_t index = 0;
@@ -289,7 +292,7 @@ private:
                 ++index;
             }
         }
-        Snapshot next{std::move(tree), styles, {}, {}};
+        Snapshot next{std::move(tree), styles, {}, {}, arguments};
         auto paint = layout_and_paint(next, offsets, at);
         if (!paint) return false;
         state_.offsets = std::move(offsets);
@@ -581,9 +584,13 @@ private:
 
     void record(std::size_t step, std::vector<ActionRequest>& requests) {
         for (auto& request : requests) {
+            const auto& id = current_.tree->get(request.target)->id;
+            CommandArguments arguments;
+            if (request.binding == "activate" && id)
+                if (const auto found = current_.arguments.find(*id); found != current_.arguments.end())
+                    arguments = found->second;
             output_.actions.push_back({step, output_.generations.size() - 1, std::move(request.binding),
-                                       std::move(request.action), request.target.index,
-                                       current_.tree->get(request.target)->id});
+                                       std::move(request.action), request.target.index, id, std::move(arguments)});
         }
     }
 
@@ -634,10 +641,28 @@ std::string format(const ScrollGeometry& scroll) {
     return "(extent " + format(scroll.extent.width) + "x" + format(scroll.extent.height) + ", offset " +
            format(scroll.offset.x) + ", " + format(scroll.offset.y) + ")";
 }
+std::string format(const CommandValue& value) {
+    return std::visit(
+        [](const auto& v) -> std::string {
+            using T = std::decay_t<decltype(v)>;
+            if constexpr (std::is_same_v<T, bool>)
+                return v ? "true" : "false";
+            else if constexpr (std::is_same_v<T, double>)
+                return (std::ostringstream{} << std::setprecision(17) << v).str();
+            else if constexpr (std::is_same_v<T, std::string>)
+                return "'" + v + "'";
+            else
+                return "object '" + v.value + "'";
+        },
+        value);
+}
 std::string format(const ReplayAction& action) {
-    return action.binding + " '" + action.action + "' from " + (action.id ? "'" + *action.id + "'" : "node") + " #" +
-           std::to_string(action.node) + " at step " + std::to_string(action.step) + " (generation " +
-           std::to_string(action.generation) + ")";
+    std::string arguments;
+    for (const auto& [name, value] : action.arguments)
+        arguments += (arguments.empty() ? " with " : ", ") + name + ": " + format(value);
+    return action.binding + " '" + action.action + "'" + arguments + " from " +
+           (action.id ? "'" + *action.id + "'" : "node") + " #" + std::to_string(action.node) + " at step " +
+           std::to_string(action.step) + " (generation " + std::to_string(action.generation) + ")";
 }
 
 std::string format(const ReplaySemanticNode& entry) {

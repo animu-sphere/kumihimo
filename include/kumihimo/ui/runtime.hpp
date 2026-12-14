@@ -881,6 +881,7 @@ private:
     // The session the recording plays back to while recording, and the diagnostic that stopped it.
     std::optional<ReplaySession> replay_;
     std::optional<Diagnostic> replay_error_;
+    ReplayArguments replayed_arguments_; // The control arguments the recording's current view declares.
     CommandExecutor executor_;
     std::uint64_t generation_ = 0, sequence_ = 0;
 };

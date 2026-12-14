@@ -1,5 +1,6 @@
 #pragma once
 
+#include <kumihimo/commands/arguments.hpp>
 #include <kumihimo/input/focus.hpp>
 #include <kumihimo/inspection/inspection.hpp>
 #include <kumihimo/render/draw_list.hpp>
@@ -36,6 +37,10 @@ struct ReplayHostSlot {
     bool operator==(const ReplayHostSlot&) const = default;
 };
 
+// What each control of a view requests its command with when activated, by the author ID of the node whose
+// activation requests it, as a runtime's Presentation::arguments holds them. Empty for none.
+using ReplayArguments = std::map<std::string, CommandArguments, std::less<>>;
+
 // New logical viewport applied at an update point.
 struct ReplayResize {
     Size viewport;
@@ -62,6 +67,7 @@ struct ReplayReload {
     UiDocument document;
     std::vector<ResolvedStyle> styles;
     std::optional<std::map<std::string, Point, std::less<>>> offsets;
+    ReplayArguments arguments; // The replacement's own; the earlier view's do not carry over.
     bool operator==(const ReplayReload&) const = default;
 };
 // One update point publishes a readiness transition, declared value, and host-built replacement view.
@@ -138,6 +144,7 @@ struct ReplayRecording {
     Size viewport;
     UiDocument document;
     std::vector<ResolvedStyle> styles; // One per node in tree preorder; no stylesheet resolution.
+    ReplayArguments arguments;         // The initial view's, until a reload or host update replaces them.
     std::vector<ReplayStep> steps;
     bool operator==(const ReplayRecording&) const = default;
 };
@@ -186,6 +193,9 @@ struct ReplayAction {
     std::string action;
     std::uint32_t node = 0;        // Binding owner's tree preorder index.
     std::optional<std::string> id; // Binding owner's author ID, when it has one.
+    // What the request carries: the arguments its generation declares under the owner's author ID for an
+    // `activate` request, as a runtime requests the command with them, and none otherwise.
+    CommandArguments arguments;
     bool operator==(const ReplayAction&) const = default;
 };
 struct ReplayOutput {

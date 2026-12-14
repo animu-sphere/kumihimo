@@ -2804,10 +2804,12 @@ std::vector<Diagnostic> Runtime::record(ReplayEnvironment environment) {
     recording.viewport = viewport_;
     recording.document = accepted_->tree->document();
     recording.styles = accepted_->styles;
+    recording.arguments = accepted_->arguments;
     auto session = ReplaySession::open(std::move(recording), *options_.text);
     if (!session) return session.diagnostics;
     replay_.emplace(std::move(*session.value));
     replay_error_.reset();
+    replayed_arguments_ = accepted_->arguments;
     if (time_ != 0 && replay_->recording().environment.animation == ReplayAnimation::clock)
         mirror(ReplayTick{std::chrono::microseconds{std::llround(time_ * 1e6)}});
     (void)recorded({RuntimeUpdate{}, {}});
@@ -2839,7 +2841,7 @@ std::optional<std::string> Runtime::replayed_focus() const {
 
 bool Runtime::replayed() const {
     // Paint differs first in most cases, and costs less than capturing the session's inspection.
-    if (replay_->output().generations.empty()) return false;
+    if (replay_->output().generations.empty() || replayed_arguments_ != accepted_->arguments) return false;
     if (external_textures_.empty()) {
         if (replay_->output().generations.back().paint != accepted_->paint) return false;
     } else {
@@ -2890,10 +2892,12 @@ Result<RuntimeUpdate> Runtime::recorded(Result<RuntimeUpdate> result) {
         }
         ReplayReload reload{accepted_->tree->document(), accepted_->styles};
         reload.offsets.emplace(accepted_->requested.begin(), accepted_->requested.end());
+        reload.arguments = accepted_->arguments;
         if (auto reloaded = replay_->apply(std::move(reload)); !reloaded) {
             stop_recording(reloaded.diagnostics.front());
             return result;
         }
+        replayed_arguments_ = accepted_->arguments;
     }
     if (!replayed())
         stop_recording(

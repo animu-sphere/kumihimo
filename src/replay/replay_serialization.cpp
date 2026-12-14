@@ -624,6 +624,40 @@ std::optional<std::map<std::string, Point, std::less<>>> offsets(const Object& o
     return result;
 }
 
+// A view's recorded command arguments: `[{"id": <author ID>, "values": {<name>: <value>}}]`, where a value is a
+// bool, a number, a string or `{"object_id": <string>}`. Any order loads; saving writes them sorted by ID.
+CommandValue command_value(const JsonValue& value, const std::string& path) {
+    if (const auto* flag = std::get_if<bool>(&value.value)) return *flag;
+    if (const auto* number = std::get_if<double>(&value.value)) return *number;
+    if (const auto* text = std::get_if<std::string>(&value.value)) return *text;
+    if (std::holds_alternative<Object>(value.value)) {
+        const auto& o = object(value, path, {"object_id"});
+        return CommandObjectId{string(o.at("object_id"), path + "/object_id")};
+    }
+    fail("schema_type", path, "Expected a boolean, a number, a string or an object ID.");
+}
+ReplayArguments arguments(const Object& o, const std::string& path) {
+    const auto found = o.find("arguments");
+    if (found == o.end()) return {};
+    const auto& values = array(found->second, path + "/arguments");
+    if (values.size() > max_document_nodes)
+        fail("out_of_range", path + "/arguments", "Record at most one argument set per document node (10000).");
+    ReplayArguments result;
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        const auto at = path + "/arguments/" + std::to_string(i);
+        const auto& item = object(values[i], at, {"id", "values"});
+        const auto& named = as<Object>(item.at("values"), at + "/values", "an object");
+        if (named.size() > max_command_parameters)
+            fail("out_of_range", at + "/values", "Record at most 64 arguments per control.");
+        CommandArguments made;
+        for (const auto& [name, value] : named)
+            made.emplace(name, command_value(value, at + "/values/" + detail::pointer_token(name)));
+        if (!result.emplace(string(item.at("id"), at + "/id"), std::move(made)).second)
+            fail("duplicate_value", at + "/id", "Record each control's arguments once.");
+    }
+    return result;
+}
+
 InspectionTarget target(const JsonValue& value, const std::string& path) {
     const auto& kind = tag(value, path, "kind");
     if (kind == "id") {
@@ -705,16 +739,18 @@ ReplayStep step(const JsonValue& value, const std::string& path, const Validatio
                                               "a nonnegative integer microsecond count within 2^53 - 1"))}};
     }
     if (type == "reload") {
-        const auto& o = object(value, path, {"type", "document", "styles"}, {"offsets"});
+        const auto& o = object(value, path, {"type", "document", "styles"}, {"offsets", "arguments"});
         auto replacement = document(o.at("document"), path + "/document", context);
-        return ReplayReload{std::move(replacement), styles(o.at("styles"), path + "/styles"), offsets(o, path)};
+        return ReplayReload{std::move(replacement), styles(o.at("styles"), path + "/styles"), offsets(o, path),
+                            arguments(o, path)};
     }
     if (type == "host_update") {
         const auto& o = fields({"type", "slot", "view"});
-        const auto& view = object(o.at("view"), path + "/view", {"document", "styles"}, {"offsets"});
+        const auto& view = object(o.at("view"), path + "/view", {"document", "styles"}, {"offsets", "arguments"});
         return ReplayHostUpdate{host_slot(o.at("slot"), path + "/slot"),
                                 {document(view.at("document"), path + "/view/document", context),
-                                 styles(view.at("styles"), path + "/view/styles"), offsets(view, path + "/view")}};
+                                 styles(view.at("styles"), path + "/view/styles"), offsets(view, path + "/view"),
+                                 arguments(view, path + "/view")}};
     }
     if (type == "focus") return ReplayFocus{target(fields({"type", "target"}).at("target"), path + "/target")};
     if (type == "semantic_action") {
@@ -737,7 +773,8 @@ bool identifier(std::string_view value) {
 
 ReplayRecording read(const JsonValue& value) {
     const auto& root =
-        object(value, "", {"version", "actions", "policy", "environment", "viewport", "document", "styles", "steps"});
+        object(value, "", {"version", "actions", "policy", "environment", "viewport", "document", "styles", "steps"},
+               {"arguments"});
     ReplayRecording result;
     result.version = unsigned32(root.at("version"), "/version");
     if (result.version != replay_version && result.version != replay_host_version)
@@ -786,6 +823,7 @@ ReplayRecording read(const JsonValue& value) {
     result.viewport = size(root.at("viewport"), "/viewport");
     result.document = document(root.at("document"), "/document", result.context);
     result.styles = styles(root.at("styles"), "/styles");
+    result.arguments = arguments(root, "");
     const auto& steps = array(root.at("steps"), "/steps");
     if (steps.size() > max_replay_steps)
         fail("out_of_range", "/steps", "Use at most " + std::to_string(max_replay_steps) + " replay steps.");
@@ -813,6 +851,30 @@ void check_offsets(const std::optional<std::map<std::string, Point, std::less<>>
             check.error("invalid_identifier", at + "/id",
                         "Author IDs must be nonempty valid UTF-8 without control characters.");
         check.point(offset, at + "/offset");
+    }
+}
+
+void check_arguments(const ReplayArguments& recorded, const std::string& path, detail::Checker& check) {
+    if (recorded.size() > max_document_nodes)
+        check.error("out_of_range", path + "/arguments", "Record at most one argument set per document node (10000).");
+    std::size_t index = 0;
+    for (const auto& [id, values] : recorded) {
+        const auto at = path + "/arguments/" + std::to_string(index++);
+        if (!identifier(id))
+            check.error("invalid_identifier", at + "/id",
+                        "Author IDs must be nonempty valid UTF-8 without control characters.");
+        if (values.size() > max_command_parameters)
+            check.error("out_of_range", at + "/values", "Record at most 64 arguments per control.");
+        for (const auto& [name, value] : values) {
+            const auto where = at + "/values/" + detail::pointer_token(name);
+            if (!detail::valid_utf8(name)) check.error("invalid_utf8", where, "Use valid UTF-8 parameter names.");
+            if (const auto* number = std::get_if<double>(&value); number && !std::isfinite(*number))
+                check.error("invalid_number", where, "Record finite numbers.");
+            const auto* text = std::get_if<std::string>(&value);
+            const auto* object = std::get_if<CommandObjectId>(&value);
+            if ((text && !detail::valid_utf8(*text)) || (object && !detail::valid_utf8(object->value)))
+                check.error("invalid_utf8", where, "Use valid UTF-8.");
+        }
     }
 }
 
@@ -863,6 +925,7 @@ std::vector<Diagnostic> check_values(const ReplayRecording& recording, bool docu
         }
     };
     styles(recording.styles, "/styles");
+    check_arguments(recording.arguments, "", check);
     for (std::size_t i = 0; i < recording.steps.size(); ++i) {
         const auto at = "/steps/" + std::to_string(i);
         std::visit(
@@ -889,6 +952,7 @@ std::vector<Diagnostic> check_values(const ReplayRecording& recording, bool docu
                     if (documents) relocate(errors, validate(step.document, recording.context), at + "/document");
                     styles(step.styles, at + "/styles");
                     check_offsets(step.offsets, at, check);
+                    check_arguments(step.arguments, at, check);
                 } else if constexpr (std::is_same_v<T, ReplayHostUpdate>) {
                     if (recording.version != replay_host_version)
                         check.error("unsupported_event", at, "Host updates require Replay version 2.");
@@ -897,6 +961,7 @@ std::vector<Diagnostic> check_values(const ReplayRecording& recording, bool docu
                         relocate(errors, validate(step.view.document, recording.context), at + "/view/document");
                     styles(step.view.styles, at + "/view/styles");
                     check_offsets(step.view.offsets, at + "/view", check);
+                    check_arguments(step.view.arguments, at + "/view", check);
                 } else if constexpr (std::is_same_v<T, ReplayFocus>) {
                     check_target(step.target, at + "/target", check);
                 } else {
@@ -1263,6 +1328,27 @@ JsonValue host_json(const ReplayHostSlot& slot) {
                             {"readiness", name(slot.readiness, readiness_names)},
                             {"value", JsonValue{slot.value}}}};
 }
+// A view's recorded command arguments sorted by author ID, written only when it has some so recordings without
+// them keep their bytes.
+void write_arguments(Object& out, const ReplayArguments& recorded) {
+    if (recorded.empty()) return;
+    Array items;
+    for (const auto& [id, values] : recorded) {
+        Object named;
+        for (const auto& [name, value] : values)
+            named[name] = std::visit(
+                [](const auto& v) -> JsonValue {
+                    using T = std::decay_t<decltype(v)>;
+                    if constexpr (std::is_same_v<T, CommandObjectId>)
+                        return JsonValue{Object{{"object_id", text(v.value)}}};
+                    else
+                        return JsonValue{v};
+                },
+                value);
+        items.push_back(JsonValue{Object{{"id", text(id)}, {"values", JsonValue{std::move(named)}}}});
+    }
+    out["arguments"] = JsonValue{std::move(items)};
+}
 // A replacement view's document and styles, and its requested offsets sorted by author ID when it has them.
 Object view_json(const ReplayReload& view) {
     Object result{{"document", detail::write_document_json(view.document)}, {"styles", styles_json(view.styles)}};
@@ -1272,6 +1358,7 @@ Object view_json(const ReplayReload& view) {
             offsets.push_back(JsonValue{Object{{"id", text(id)}, {"offset", point_json(offset)}}});
         result["offsets"] = JsonValue{std::move(offsets)};
     }
+    write_arguments(result, view.arguments);
     return result;
 }
 JsonValue step_json(const ReplayStep& step) {
@@ -1327,14 +1414,13 @@ JsonValue write(const ReplayRecording& recording) {
     Object policy{{"press_focus", JsonValue{recording.policy.press_focus}},
                   {"reveal_focus", JsonValue{recording.policy.reveal_focus}}};
     if (recording.policy.compatible_pointer) policy["compatible_pointer"] = JsonValue{true};
-    return JsonValue{Object{{"version", number(recording.version)},
-                            {"actions", JsonValue{std::move(actions)}},
-                            {"policy", JsonValue{std::move(policy)}},
-                            {"environment", JsonValue{std::move(environment)}},
-                            {"viewport", size_json(recording.viewport)},
-                            {"document", detail::write_document_json(recording.document)},
-                            {"styles", styles_json(recording.styles)},
-                            {"steps", JsonValue{std::move(steps)}}}};
+    Object root{
+        {"version", number(recording.version)},      {"actions", JsonValue{std::move(actions)}},
+        {"policy", JsonValue{std::move(policy)}},    {"environment", JsonValue{std::move(environment)}},
+        {"viewport", size_json(recording.viewport)}, {"document", detail::write_document_json(recording.document)},
+        {"styles", styles_json(recording.styles)},   {"steps", JsonValue{std::move(steps)}}};
+    write_arguments(root, recording.arguments);
+    return JsonValue{std::move(root)};
 }
 
 } // namespace
