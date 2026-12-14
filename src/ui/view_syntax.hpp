@@ -501,7 +501,10 @@ private:
     Prop prop() {
         const auto keyword = take(Token::name, "");
         Prop made;
-        made.name = take(Token::name, "Name the prop after `prop`.").text;
+        const auto named = take(Token::name, "Name the prop after `prop`.");
+        made.name = named.text;
+        if (made.name == "id" || made.name == "key")
+            fail(named.span, "`" + made.name + "` is the invocation's own; give the prop another name.");
         take(Token::colon, "Write `:` and the prop's type after its name.");
         const auto type = take(Token::name, "Give the prop a type: string, bool, number, command or binding<type>.");
         made.span = {keyword.span.begin, type.span.end};

@@ -24,15 +24,14 @@ component Actions {
 }
 
 // A Slider bound to the state an invocation passes: the binding prop keeps the caller's state, with no state of its
-// own.
+// own. The invocation's `id` names the Slider, the component's root.
 component Level {
-    prop name: string
     prop label: string
     prop value: binding<number>
     prop min: number
     prop max: number
     prop step: number
-    Slider { id: name  label: label  value: bind(value)  min: min  max: max  step: step  classes: "control" }
+    Slider { label: label  value: bind(value)  min: min  max: max  step: step  classes: "control" }
 }
 
 view Settings {
@@ -148,8 +147,8 @@ view Settings {
                     Text { id: "save-result"  text: saved  classes: "status" }
                     StackedField {
                         label: "Levels"
-                        Level { name: "volume"  label: "Volume"  value: bind(volume)  min: 0  max: 100  step: 5 }
-                        Level { name: "scale"  label: "Scale"  value: bind(scale)  min: 0.75  max: 2  step: 0.25 }
+                        Level { id: volume  label: "Volume"  value: bind(volume)  min: 0  max: 100  step: 5 }
+                        Level { id: scale  label: "Scale"  value: bind(scale)  min: 0.75  max: 2  step: 0.25 }
                     }
                     // The ComboBox's list is composed under the view's root after ordinary content.
                     ComboBox {

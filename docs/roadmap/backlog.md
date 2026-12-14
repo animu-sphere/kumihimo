@@ -185,7 +185,7 @@ The [language proposal](../proposals/kumihimo-language.md) holds the design and 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
 | Shared widget schema | Descriptors registered by the code that owns each widget; Inspector, Path-finder and agent metadata and custom widget consumption from the same descriptors | A tool reads kinds, properties and types without a table of its own |
-| Component authoring | IDs scoped by owner path and key, slot props and UI-local state as needed | Multiple keyed instances keep identity, focus and validated edits without colliding IDs, state or commands |
+| Component authoring | Slot props that pass values back to the caller, and UI-local state as needed | Slot content reads a value its component passes with a stated direction and type; component-local state is created, disposed and kept across reload by stated rules |
 | Structured values and command arguments | Record, list, optional and resource types and command parameters in views, over the facade's typed command arguments | Inspector collection operations use no shadow state and replay correctly |
 | Style and theme sources | Widget variants, and tokens of further types such as sizes, fonts and gradients | A HUD presentation written as a view and in C++ lowers alike, including its variants |
 | Motion declarations | `transition` and `animation` declarations over the shared transitions and host-clock animation | A reference HUD reproduces timed observations and interruption behavior |

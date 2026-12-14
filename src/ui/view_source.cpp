@@ -151,8 +151,18 @@ struct detail::ViewLoader {
     };
     Filling* filling = nullptr;
     std::vector<const Component*> active; // Components being composed, to reject one that uses itself.
-    std::vector<std::size_t> modules{0};  // The file whose elements are being composed, innermost last.
-    std::size_t expanded = 0;             // Elements composed, bounded by max_document_nodes.
+    // The ID or key of each component invocation being composed that gives one, outermost first: the owner path
+    // that qualifies the IDs its body writes, as `<owner>/<id>`.
+    std::vector<std::string> owners;
+    // The key keyed() accepted for the element being composed, which a component invocation takes as its owner.
+    std::optional<std::string> accepted_key;
+    std::string qualified(std::string id) const {
+        std::string path;
+        for (const auto& owner : owners) path += owner + '/';
+        return path + id;
+    }
+    std::vector<std::size_t> modules{0}; // The file whose elements are being composed, innermost last.
+    std::size_t expanded = 0;            // Elements composed, bounded by max_document_nodes.
     // check_view composes against values made from the view's interface: every `if` arm and every `for` body once,
     // and what those values cannot know, such as a record's fields, a command family's members and host data's
     // C++ type, is left unchecked rather than reported.
@@ -1270,7 +1280,7 @@ struct detail::ViewLoader {
             return true;
         }
         if (name == "id") {
-            if (auto value = identifier(property)) props.id = std::move(*value);
+            if (auto value = identifier(property)) props.id = qualified(std::move(*value));
         } else if (name == "classes") {
             if (property.value.form == Written::Form::string)
                 props.classes = property.value.strings;
@@ -1670,6 +1680,7 @@ struct detail::ViewLoader {
     // Checks an element's `key`. An element a `for` repeats may take one, a string or a number distinct among the
     // elements that `for` repeats, and needs one when the `for` repeats over records; no other element takes one.
     void keyed(const Node& node) {
+        accepted_key.reset();
         const auto found = std::find_if(node.properties.begin(), node.properties.end(), [](const Property& property) {
             return !property.event && property.name == "key";
         });
@@ -1702,6 +1713,10 @@ struct detail::ViewLoader {
             return;
         }
         repetition->keys.push_back(*key);
+        if (const auto* text = std::get_if<std::string>(&*key))
+            accepted_key = *text;
+        else
+            accepted_key = format_number(std::get<double>(*key));
     }
 
     // A component invocation: its props evaluated where it stands, its children composed there for its Slot, and
@@ -1723,6 +1738,9 @@ struct detail::ViewLoader {
         };
         std::vector<Local> props;
         bool valid = true;
+        // The invocation's ID, or else the key its `for` accepted.
+        std::optional<std::string> owner = std::exchange(accepted_key, std::nullopt);
+        bool named = false; // Whether the owner is the invocation's ID.
         std::set<std::string, std::less<>> seen;
         for (const auto& property : node.properties) {
             const auto key = (property.event ? "on " : "") + property.name;
@@ -1731,7 +1749,18 @@ struct detail::ViewLoader {
                 valid = false;
                 continue;
             }
-            if (key == "key") continue; // The `for` that repeats the invocation reads it.
+            if (key == "key") continue; // The `for` that repeats the invocation checks it.
+            if (key == "id") {
+                // The invocation's ID names the component's root and qualifies the IDs its body writes.
+                if (auto value = identifier(property)) {
+                    if (value->empty())
+                        report("view_value", property.value.span, "Give `id` a name that is not empty.");
+                    owner = std::move(*value);
+                    named = true;
+                } else
+                    valid = false;
+                continue;
+            }
             const auto declared = std::find_if(component.props.begin(), component.props.end(),
                                                [&](const Prop& prop) { return prop.name == property.name; });
             if (declared == component.props.end()) {
@@ -1813,7 +1842,14 @@ struct detail::ViewLoader {
         slots.push_back({&content, &filled.fills});
         active.push_back(&component);
         modules.push_back(component.module);
+        const auto root_id = named ? qualified(*owner) : std::string();
+        if (owner) owners.push_back(*owner);
         auto made = element(component.root);
+        if (owner) owners.pop_back();
+        const bool root_named =
+            std::any_of(component.root.properties.begin(), component.root.properties.end(),
+                        [](const Property& property) { return !property.event && property.name == "id"; });
+        if (made && named && !root_named) made = made->id(root_id);
         modules.pop_back();
         active.pop_back();
         const bool placed = slots.back().placed;
@@ -2299,7 +2335,8 @@ struct detail::ViewLoader {
     }
     std::optional<Element> lower_scrollbar(const Node& node, Props&& props, Arguments& arguments, bool) {
         if (!arguments.valid) return std::nullopt;
-        const auto& box_id = *arguments.get<std::string>("target");
+        // A target written in a component's body names the scroll box its body writes.
+        const auto box_id = qualified(*arguments.get<std::string>("target"));
         const auto& find = bound.scroll_boxes_ ? bound.scroll_boxes_ : fallback.scroll_boxes_;
         const auto box = find ? find(box_id).value_or(ScrollBox{}) : ScrollBox{};
         const auto* hovered = arguments.get<bool>("hovered");
