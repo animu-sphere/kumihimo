@@ -14,6 +14,7 @@
 #include <kumihimo/ui/shape_fill.hpp>
 #include <kumihimo/style/vector_path.hpp>
 #include <map>
+#include <memory>
 #include <set>
 #include <span>
 
@@ -112,6 +113,11 @@ public:
     const std::string& id() const noexcept { return id_; }
     // The arguments a control given this handle requests the command with; empty for none.
     const CommandArguments& arguments() const noexcept { return arguments_; }
+    // The command's typed parameters, in order, as it was registered with them.
+    const std::vector<CommandParameter>& parameters() const noexcept {
+        static const std::vector<CommandParameter> none;
+        return parameters_ ? *parameters_ : none;
+    }
     // The same command, requested with these arguments in place of any earlier ones, such as one row's ID, so
     // several controls request one registered command each with its own. The runtime validates them against the
     // command's parameters, with their defaults, whenever a control requests it, as Runtime::invoke does.
@@ -120,12 +126,16 @@ public:
         made.arguments_ = std::move(arguments);
         return made;
     }
-    bool operator==(const CommandHandle&) const = default;
+    // Handles are equal when they name one command with the same arguments.
+    bool operator==(const CommandHandle& other) const { return id_ == other.id_ && arguments_ == other.arguments_; }
 
 private:
-    explicit CommandHandle(std::string id) : id_(std::move(id)) {}
+    CommandHandle(std::string id, std::vector<CommandParameter> parameters)
+        : id_(std::move(id)),
+          parameters_(std::make_shared<const std::vector<CommandParameter>>(std::move(parameters))) {}
     std::string id_;
     CommandArguments arguments_;
+    std::shared_ptr<const std::vector<CommandParameter>> parameters_;
     friend class Runtime;
 };
 

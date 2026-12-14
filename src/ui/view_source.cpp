@@ -110,6 +110,7 @@ struct detail::ViewLoader {
         std::optional<Scalar> value;
         bool command = false;
         bool binding = false;
+        CommandArguments arguments; // What a command prop's command is requested with.
     };
     std::vector<Local> locals; // Innermost last.
     // Each `for` being composed, innermost last: the element nesting it repeats elements at, whether it repeats over
@@ -286,9 +287,11 @@ struct detail::ViewLoader {
                 }
             };
             bool supplied = false;
-            if (requirement.kind == K::command)
-                supplied = names.commands_.contains(requirement.name);
-            else if (requirement.kind == K::binding)
+            if (requirement.kind == K::command) {
+                const auto found = names.commands_.find(requirement.name);
+                supplied = found != names.commands_.end();
+                if (supplied && requirement.parameters) check_parameters(requirement, found->second.parameters());
+            } else if (requirement.kind == K::binding)
                 supplied = is(requirement.type);
             else if (requirement.type == T::string)
                 supplied = names.values_.contains(requirement.name) || is(T::string);
@@ -313,6 +316,37 @@ struct detail::ViewLoader {
                        : "The host supplies nothing named '" + requirement.name + "'; the view's interface needs " +
                              need + ".");
         }
+    }
+
+    // Checks the parameters a command's declaration names against the host's command: each one it declares the
+    // command takes, of a type its values convert to, and each one the command requires without a default it declares.
+    void check_parameters(const Requirement& requirement, const std::vector<CommandParameter>& taken) {
+        using P = CommandParameterType;
+        using T = Requirement::Type;
+        for (const auto& declared : *requirement.parameters) {
+            const auto found = std::find_if(taken.begin(), taken.end(),
+                                            [&](const CommandParameter& p) { return p.name == declared.name; });
+            if (found == taken.end()) {
+                report("view_interface", declared.span,
+                       "The host's '" + requirement.name + "' takes no parameter `" + declared.name + "`.");
+                continue;
+            }
+            const auto type = found->type == P::boolean ? T::boolean : found->type == P::number ? T::number : T::string;
+            if (type != declared.type) {
+                const char* const words[] = {"string", "bool", "", "", "number"};
+                report("view_interface", declared.span,
+                       "The host's '" + requirement.name + "' takes `" + declared.name + "` as a " +
+                           words[static_cast<int>(type)] + "; declare it as `" + declared.name + ": " +
+                           words[static_cast<int>(type)] + "`.");
+            }
+        }
+        for (const auto& parameter : taken)
+            if (parameter.required && !parameter.default_value &&
+                std::none_of(requirement.parameters->begin(), requirement.parameters->end(),
+                             [&](const Requirement::Parameter& declared) { return declared.name == parameter.name; }))
+                report("view_interface", requirement.span,
+                       "The host's '" + requirement.name + "' requires `" + parameter.name +
+                           "`; declare it among the command's parameters.");
     }
 
     // The font the host registered under this name, preferring what the view binds. A host table, not a scope
@@ -448,6 +482,13 @@ struct detail::ViewLoader {
             return Scalar(static_cast<double>(written.numbers.front()));
         if (written.form == Written::Form::name) return read(written.text, written.span);
         if (written.form == Written::Form::expression) return evaluate(*written.expression);
+        if (written.form == Written::Form::call) {
+            report("view_value", written.span,
+                   "A command with arguments is requested by `on activate:` or given to a command prop, not read as "
+                   "`" +
+                       property.name + "`.");
+            return std::nullopt;
+        }
         report("view_value", written.span, "Give `" + property.name + "` one string, number, name or expression.");
         return std::nullopt;
     }
@@ -533,13 +574,23 @@ struct detail::ViewLoader {
         return nullptr;
     }
     // The command `on activate:` requests: a command name, a command prop, or a prop, item or expression that makes
-    // a name. `resolved` receives the name the command has in the scope.
-    const CommandHandle* command(const Property& property, std::string* resolved = nullptr) {
+    // a name, or a command named with arguments, `<command>(<parameter>: <value>, ...)`, which are checked against
+    // its parameters. The handle carries the arguments it is requested with; `resolved` receives the name the
+    // command has in the scope.
+    std::optional<CommandHandle> command(const Property& property, std::string* resolved = nullptr) {
         const auto& written = property.value;
         std::optional<std::string> name;
-        const auto* given = written.form == Written::Form::name ? local_entry(written.text) : nullptr;
-        if (given && given->command)
+        const bool call = written.form == Written::Form::call;
+        const auto* given = written.form == Written::Form::name || call ? local_entry(written.text) : nullptr;
+        if (given && given->command && call)
+            report("view_value", written.span,
+                   "'" + written.text + "' is a command prop; give its arguments where the invocation gives it.");
+        else if (given && given->command)
             name = std::get<std::string>(*given->value);
+        else if (call && (given || record_of(written.text)))
+            report("view_value", written.span, "'" + written.text + "' is a prop or an item, not a command.");
+        else if (call)
+            name = written.text;
         else if (given && given->binding)
             report("view_value", written.span, "'" + written.text + "' is a binding prop, not a command.");
         else if (written.form == Written::Form::name && !local(written.text))
@@ -548,16 +599,95 @@ struct detail::ViewLoader {
             name = typed<std::string>(property, "a command name");
         else
             report("view_value", written.span, "Name a command after `on activate:`.");
-        if (!name) return nullptr;
-        if (!reaches(*name, written.span, Reach::command)) return nullptr;
+        if (!name) return std::nullopt;
+        if (!reaches(*name, written.span, Reach::command)) return std::nullopt;
         const auto& names = scope(*name);
-        if (const auto found = names.commands_.find(*name); found != names.commands_.end()) {
-            if (resolved) *resolved = *name;
-            return &found->second;
+        const auto found = names.commands_.find(*name);
+        if (found == names.commands_.end()) {
+            if (!(checking && family_member(*name)))
+                report("view_name", written.span, "No command the view reaches is named '" + *name + "'.");
+            return std::nullopt;
         }
-        if (checking && family_member(*name)) return nullptr;
-        report("view_name", written.span, "No command the view reaches is named '" + *name + "'.");
-        return nullptr;
+        if (resolved) *resolved = *name;
+        if (given && given->command) return found->second.with(given->arguments);
+        if (!call) {
+            for (const auto& parameter : found->second.parameters())
+                if (parameter.required && !parameter.default_value) {
+                    report("view_property", written.span,
+                           "'" + *name + "' needs `" + parameter.name + "`; request it as `" + *name + "(" +
+                               parameter.name + ": <value>)`.");
+                    return std::nullopt;
+                }
+            return found->second;
+        }
+        auto arguments = command_arguments(written, found->second.parameters());
+        if (!arguments) return std::nullopt;
+        return found->second.with(std::move(*arguments));
+    }
+    // The arguments a call gives, each read now and checked against the parameter it names, with every required
+    // parameter given.
+    std::optional<CommandArguments> command_arguments(const Written& call,
+                                                      const std::vector<CommandParameter>& parameters) {
+        using P = CommandParameterType;
+        CommandArguments made;
+        bool valid = true;
+        for (const auto& argument : *call.members) {
+            const auto parameter = std::find_if(parameters.begin(), parameters.end(),
+                                                [&](const CommandParameter& p) { return p.name == argument.name; });
+            if (parameter == parameters.end()) {
+                report("view_property", argument.span,
+                       "'" + call.text + "' takes no parameter `" + argument.name + "`.");
+                valid = false;
+                continue;
+            }
+            if (made.contains(argument.name)) {
+                report("view_property", argument.span, "Give `" + argument.name + "` once.");
+                valid = false;
+                continue;
+            }
+            const auto value = scalar(argument);
+            if (!value) {
+                valid = false;
+                continue;
+            }
+            const auto* text = std::get_if<std::string>(&*value);
+            const auto* number = std::get_if<double>(&*value);
+            const auto* flag = std::get_if<bool>(&*value);
+            std::optional<CommandValue> converted;
+            switch (parameter->type) {
+                case P::string:
+                case P::enumeration:
+                    if (text) converted = *text;
+                    break;
+                case P::object_id:
+                    if (text) converted = CommandObjectId{*text};
+                    break;
+                case P::number:
+                    if (number) converted = *number;
+                    break;
+                case P::boolean:
+                    if (flag) converted = *flag;
+                    break;
+            }
+            if (!converted) {
+                const char* const expected[] = {"a bool", "a number", "a string", "a string", "a string"};
+                report("view_value", argument.value.span,
+                       "Give `" + argument.name + "` " + expected[static_cast<int>(parameter->type)] + ", not " +
+                           type_of(*value) + ".");
+                valid = false;
+                continue;
+            }
+            made.emplace(argument.name, std::move(*converted));
+        }
+        for (const auto& parameter : parameters)
+            if (parameter.required && !parameter.default_value && !made.contains(parameter.name) &&
+                !std::any_of(call.members->begin(), call.members->end(),
+                             [&](const Property& argument) { return argument.name == parameter.name; })) {
+                report("view_property", call.span, "'" + call.text + "' needs `" + parameter.name + "`.");
+                valid = false;
+            }
+        if (!valid) return std::nullopt;
+        return made;
     }
     std::optional<float> number(const Property& property) {
         const auto& written = property.value;
@@ -1779,8 +1909,8 @@ struct detail::ViewLoader {
             }
             if (commanded) {
                 std::string name;
-                if (command(property, &name))
-                    props.push_back({property.name, Scalar(std::move(name)), true});
+                if (const auto handle = command(property, &name))
+                    props.push_back({property.name, Scalar(std::move(name)), true, false, handle->arguments()});
                 else
                     valid = false;
                 continue;
@@ -1956,8 +2086,8 @@ struct detail::ViewLoader {
         const ViewPropertyDescriptor* descriptor;
         const Property* property = nullptr;
         std::variant<std::monostate, Value<std::string>, std::string, float, int, bool, Color, PlotRange,
-                     const ViewScope::State*, const CommandHandle*, const ViewScope::Data*, std::vector<GridTrack>,
-                     GridTrack, std::vector<ViewRecord>>
+                     const ViewScope::State*, CommandHandle, const ViewScope::Data*, std::vector<GridTrack>, GridTrack,
+                     std::vector<ViewRecord>>
             value;
     };
     // An element's widget properties in its descriptor's order, and whether every one is present where required
@@ -2031,7 +2161,7 @@ struct detail::ViewLoader {
                 if (const auto* found = state(property, descriptor.states, descriptor.accepts)) out = found;
                 break;
             case ViewValueType::command:
-                if (const auto* found = command(property)) out = found;
+                if (auto found = command(property)) out = std::move(*found);
                 break;
             case ViewValueType::data:
                 if (const auto* found = data(property, descriptor.accepts)) out = found;
@@ -2148,7 +2278,7 @@ struct detail::ViewLoader {
     }
     std::optional<Element> lower_button(const Node&, Props&& props, Arguments& arguments, bool) {
         if (!arguments.valid) return std::nullopt;
-        return Button(*arguments.get<Value<std::string>>("label"), **arguments.get<const CommandHandle*>("activate"),
+        return Button(*arguments.get<Value<std::string>>("label"), *arguments.get<CommandHandle>("activate"),
                       {.node = std::move(props)});
     }
     std::optional<Element> lower_checkbox(const Node&, Props&& props, Arguments& arguments, bool) {
@@ -2344,7 +2474,12 @@ struct detail::ViewLoader {
         ScrollbarProps bar{
             .node = std::move(props), .target = box_id, .hovered = hovered && *hovered, .focused = focused && *focused};
         const auto& title = *arguments.get<std::string>("label");
-        const auto& requested = **arguments.get<const CommandHandle*>("activate");
+        const auto& requested = *arguments.get<CommandHandle>("activate");
+        if (!requested.arguments().empty()) {
+            report("view_value", arguments["activate"].property->value.span,
+                   "Only a Button requests its command with arguments; a Scrollbar requests it without.");
+            return std::nullopt;
+        }
         return node.kind == "VerticalScrollbar"
                    ? VerticalScrollbar(title, box.viewport.height, box.geometry, requested, std::move(bar))
                    : HorizontalScrollbar(title, box.viewport.width, box.geometry, requested, std::move(bar));
@@ -2835,7 +2970,15 @@ std::vector<Diagnostic> check_view(const LoadedView& view, const ViewShaders& sh
                 continue;
             }
             if (requirement.family) continue;
-            if (auto handle = probe.command(Command(name, name))) scope.command(*handle.value);
+            // A command declared with parameters takes them, so the view's requests are checked against them.
+            Command made(name, name);
+            if (requirement.parameters)
+                for (const auto& parameter : *requirement.parameters)
+                    made.parameter({.name = parameter.name,
+                                    .type = parameter.type == T::boolean  ? CommandParameterType::boolean
+                                            : parameter.type == T::number ? CommandParameterType::number
+                                                                          : CommandParameterType::string});
+            if (auto handle = probe.command(std::move(made))) scope.command(*handle.value);
             continue;
         }
         try {

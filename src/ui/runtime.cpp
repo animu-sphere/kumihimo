@@ -617,7 +617,7 @@ template<class Work> Result<RuntimeUpdate> Runtime::profiled(Work&& work) {
 Result<CommandHandle> Runtime::command(Command command) {
     if (registry_)
         return fail<CommandHandle>(error("runtime_mounted", "Register commands before mounting the runtime."));
-    CommandHandle handle(command.descriptor_.id);
+    CommandHandle handle(command.descriptor_.id, command.descriptor_.parameters);
     names_.command(handle);
     commands_.push_back(std::move(command));
     return {std::move(handle), {}};

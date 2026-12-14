@@ -55,7 +55,7 @@ view Settings {
     command settings.apply
     command settings.cancel
     command settings.scroll
-    command settings.section.*
+    command settings.select(id: string)
 
     Column {
         id: settings
@@ -80,7 +80,7 @@ view Settings {
                             key: section.id
                             id: "section-" + section.id
                             label: "* " + section.label
-                            on activate: "settings.section." + section.id
+                            on activate: settings.select(id: section.id)
                             classes: "control"
                         }
                     } else {
@@ -88,7 +88,7 @@ view Settings {
                             key: section.id
                             id: "section-" + section.id
                             label: section.label
-                            on activate: "settings.section." + section.id
+                            on activate: settings.select(id: section.id)
                             classes: "control"
                         }
                     }
