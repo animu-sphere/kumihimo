@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kumihimo/reactive/runtime.hpp>
+#include <kumihimo/commands/arguments.hpp>
 #include <kumihimo/input/collection_drop_target.hpp>
 #include <kumihimo/input/dock_drop_target.hpp>
 #include <kumihimo/input/text_edit.hpp>
@@ -109,11 +110,22 @@ class CommandHandle final {
 public:
     // The command's ID, which is also the action name the controls given this handle request.
     const std::string& id() const noexcept { return id_; }
+    // The arguments a control given this handle requests the command with; empty for none.
+    const CommandArguments& arguments() const noexcept { return arguments_; }
+    // The same command, requested with these arguments in place of any earlier ones, such as one row's ID, so
+    // several controls request one registered command each with its own. The runtime validates them against the
+    // command's parameters, with their defaults, whenever a control requests it, as Runtime::invoke does.
+    CommandHandle with(CommandArguments arguments) const {
+        auto made = *this;
+        made.arguments_ = std::move(arguments);
+        return made;
+    }
     bool operator==(const CommandHandle&) const = default;
 
 private:
     explicit CommandHandle(std::string id) : id_(std::move(id)) {}
     std::string id_;
+    CommandArguments arguments_;
     friend class Runtime;
 };
 
@@ -839,7 +851,8 @@ Element VerticalSeparator(Props = {});
 // label, 6 units apart unless Props::style sets direction, alignment or gap. The icon takes the Button's text
 // color for currentColor and adds no name or semantic entry.
 Element Button(Value<std::string> label, std::string action, ButtonProps = {});
-// Requests the registered command, as Button(label, command.id()) would.
+// Requests the registered command, as Button(label, command.id()) would, with the arguments the handle carries;
+// a Button given arguments needs a stable ID, which records them.
 Element Button(Value<std::string> label, const CommandHandle& command, ButtonProps = {});
 // Controlled value: activation only requests a host command. A row with a
 // presentational "[x]" / "[ ]" marker Text and its <id>-label Text, the parts `marker` and `label`, which take
@@ -1500,6 +1513,8 @@ struct Presentation {
     std::map<std::string, CollectionReorder, std::less<>> reorders;
     // The tab dragging of each DockSpace with DockSpaceProps::rearrange, under its author ID.
     std::map<std::string, DockControl, std::less<>> docks;
+    // The arguments each Button given a CommandHandle with arguments requests its command with, under its author ID.
+    std::map<std::string, CommandArguments, std::less<>> arguments;
     // What each bound control's generated command does, under its generated action. Lowering validates these
     // actions without the context naming them; a host maps each to a command that stages the control's value.
     std::map<std::string, BoundCommand, std::less<>> bindings;

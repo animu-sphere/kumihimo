@@ -85,6 +85,7 @@ struct ElementData {
     std::optional<HsvColor> color_picker;         // A ColorPicker trigger's presented color, under its author ID.
     std::optional<CollectionReorder> reorder;     // A ListView's or TreeView's row dragging, under its author ID.
     std::optional<DockControl> dock;              // A DockSpace's tab dragging, under its author ID.
+    CommandArguments arguments; // What a Button's activation requests its command with, under its author ID.
     // The generated actions a bound control requests and what their commands do.
     std::vector<std::pair<std::string, BoundCommand>> bindings;
     // A bound control that takes its state as a plain value: lowering composes it from the state as the
@@ -169,6 +170,7 @@ struct Lowerer {
     static Element dock_node(const std::string& id, const std::string& label, const DockNode&,
                              std::map<std::string, DockPanel, std::less<>>&, const DockSpaceProps&);
     static Element scrollbar(bool horizontal, std::string, float, ScrollGeometry, std::string, ScrollbarProps);
+    static Element button(Value<std::string>, std::string, CommandArguments, ButtonProps);
     static Element collection(std::string, ChosenKeys, std::vector<TreeItem>, CollectionProps, std::string_view);
     static Element flat_collection(std::string, ChosenKeys, std::vector<ListItem>, CollectionProps, std::string_view);
     static Element table(std::string, std::vector<TableColumn>, std::vector<DataGridRow>, TableProps, bool);
@@ -434,6 +436,7 @@ struct Lowerer {
             if (data.color_picker) result.color_pickers[*data.props.id] = *data.color_picker;
             if (data.reorder) result.reorders.emplace(*data.props.id, *data.reorder);
             if (data.dock) result.docks.emplace(*data.props.id, *data.dock);
+            if (!data.arguments.empty()) result.arguments.emplace(*data.props.id, data.arguments);
         }
         node.kind = data.kind;
         node.id = data.props.id;
@@ -1063,15 +1066,21 @@ Element detail::Lowerer::icon_box(std::string svg, std::optional<std::string> id
     return Element(std::move(data));
 }
 
-Element Button(Value<std::string> label, const CommandHandle& command, ButtonProps props) {
-    return Button(std::move(label), command.id(), std::move(props));
-}
-Element Button(Value<std::string> label, std::string action, ButtonProps props) {
-    const auto again = detail::again(props, [=](ButtonProps p) { return Button(label, action, std::move(p)); });
+Element detail::Lowerer::button(Value<std::string> label, std::string action, CommandArguments arguments,
+                                ButtonProps props) {
+    const auto again =
+        detail::again(props, [=](ButtonProps p) { return Lowerer::button(label, action, arguments, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
     data->props = std::move(props.node);
     data->disabled = std::move(props.disabled);
     data->action = std::move(action);
+    data->arguments = std::move(arguments);
+    if (!data->arguments.empty() && (!data->props.id || data->props.id->empty()))
+        data->diagnostics.push_back({"button_id",
+                                     Severity::error,
+                                     {},
+                                     "Give a Button that requests its command with arguments a stable nonempty "
+                                     "author ID, which records them."});
     if (!props.icon.empty()) {
         auto& style = data->props.style;
         if (!style.direction) style.direction = FlexDirection::row;
@@ -1082,6 +1091,12 @@ Element Button(Value<std::string> label, std::string action, ButtonProps props) 
     }
     data->children.push_back(Text(std::move(label), {.source = data->props.source}));
     return detail::Lowerer::attach(again, Element(std::move(data)));
+}
+Element Button(Value<std::string> label, const CommandHandle& command, ButtonProps props) {
+    return detail::Lowerer::button(std::move(label), command.id(), command.arguments(), std::move(props));
+}
+Element Button(Value<std::string> label, std::string action, ButtonProps props) {
+    return detail::Lowerer::button(std::move(label), std::move(action), {}, std::move(props));
 }
 namespace {
 // Shared Checkbox/Switch owner: a focusable row named by its generated <id>-label Text.

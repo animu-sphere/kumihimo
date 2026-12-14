@@ -1706,6 +1706,76 @@ void value_bindings() {
 } // namespace
 
 // A registered command's handle requests it from a Button or scrollbar without spelling its ID again.
+// Several Buttons request one registered command, each with its own arguments from CommandHandle::with: a press,
+// a key and a semantic activation of one row run the command alike with that row's validated arguments, modifiers
+// keep them, a Button that gives arguments needs an ID, and arguments the parameters reject run nothing.
+void command_arguments() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = viewport, .text = &text});
+    std::int64_t tick = 0;
+    const auto at = [&] { return std::chrono::microseconds{++tick}; };
+    std::vector<std::string> removed;
+    const auto remove = take(app.command(
+        Command("app.remove", "Remove")
+            .parameter({.name = "id", .type = CommandParameterType::string})
+            .parameter(
+                {.name = "undo", .type = CommandParameterType::boolean, .required = false, .default_value = true})
+            .run([&](Change& change) {
+                const auto& arguments = change.arguments();
+                removed.push_back(std::get<std::string>(arguments.at("id")) +
+                                  (std::get<bool>(arguments.at("undo")) ? "" : "!"));
+            })));
+    check(remove.with({{"id", std::string("a")}}).id() == remove.id() && remove.arguments().empty() &&
+              !(remove.with({{"id", std::string("a")}}) == remove.with({{"id", std::string("b")}})),
+          "A handle with arguments must name the same command and differ only in its arguments");
+    take(app.mount([&] {
+        std::vector<Element> rows;
+        for (const std::string id : {"a", "b", "c"})
+            rows.push_back(Button("Remove " + id, remove.with({{"id", id}})).id("remove-" + id).classes({"row"}));
+        rows.push_back(
+            Button("Remove for good", remove.with({{"id", std::string("d")}, {"undo", false}})).id("remove-d"));
+        return Column(std::move(rows)).id("root");
+    }));
+    (void)take(app.dispatch({at(), PointerDown{{1}, center(app, "remove-b")}}, CommandSource::pointer));
+    (void)take(app.dispatch({at(), PointerUp{{1}, center(app, "remove-b")}}, CommandSource::pointer));
+    (void)take(app.update([](Change& change) { change.focus("remove-c"); }));
+    (void)take(app.dispatch({at(), Activate{}}, CommandSource::keyboard));
+    (void)take(app.activate("remove-a", CommandSource::accessibility));
+    (void)take(app.activate("remove-d"));
+    check((removed == std::vector<std::string>{"b", "c", "a", "d!"}),
+          "A press, a key and a semantic activation must each request the shared command with their row's "
+          "arguments, with the parameters' defaults");
+    const auto activation = take(app.activate("remove-b"));
+    check(activation.executions.size() == 1 &&
+              std::get<std::string>(activation.executions.front().invocation.arguments.at("id")) == "b" &&
+              removed.back() == "b",
+          "An execution must record the arguments it ran with");
+
+    // A Button without an ID cannot record its arguments.
+    Runtime unnamed({.viewport = viewport, .text = &text});
+    const auto other = take(unnamed.command(
+        Command("app.remove", "Remove").parameter({.name = "id", .type = CommandParameterType::string})));
+    const auto unnamed_mount =
+        unnamed.mount([&] { return Column({Button("Remove", other.with({{"id", std::string("a")}}))}); });
+    check(!unnamed_mount && std::any_of(unnamed_mount.diagnostics.begin(), unnamed_mount.diagnostics.end(),
+                                        [](const Diagnostic& error) { return error.code == "button_id"; }),
+          "A Button that gives arguments must need an author ID");
+
+    // Arguments the parameters reject run nothing; a Button without them lacks the required one.
+    Runtime rejecting({.viewport = viewport, .text = &text});
+    int ran = 0;
+    const auto strict = take(rejecting.command(Command("app.remove", "Remove")
+                                                   .parameter({.name = "id", .type = CommandParameterType::string})
+                                                   .run([&](Change&) { ++ran; })));
+    take(rejecting.mount([&] {
+        return Column({Button("Wrong", strict.with({{"id", 3.0}})).id("wrong"),
+                       Button("Unknown", strict.with({{"id", std::string("a")}, {"extra", true}})).id("unknown"),
+                       Button("Missing", strict).id("missing")});
+    }));
+    for (const auto* id : {"wrong", "unknown", "missing"})
+        check(!rejecting.activate(id), "Arguments the command's parameters reject must fail the activation");
+    check(ran == 0, "A rejected request must run nothing");
+}
 void command_handles() {
     PlaceholderTextShaper text;
     Runtime app({.viewport = viewport, .text = &text});
@@ -4048,6 +4118,7 @@ int main() {
         bindings();
         value_bindings();
         command_handles();
+        command_arguments();
         state_rules();
         decimal_and_tab_bindings();
         radio_binding();
@@ -4070,7 +4141,7 @@ int main() {
         profiling();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, clipboard, caret placement, capture, focus, "
-               "interaction style, appearance, click offset, frame time, document, binding, command handle, state rule, decimal, tab and radio binding, ComboBox popup and binding, ColorPicker, SearchableComboBox, menu, menu bar, command palette, number scrub, adjustment and binding, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording, host integration and profiling "
+               "interaction style, appearance, click offset, frame time, document, binding, command handle, command argument, state rule, decimal, tab and radio binding, ComboBox popup and binding, ColorPicker, SearchableComboBox, menu, menu bar, command palette, number scrub, adjustment and binding, typed drag and drop, row reorder, tab rearrange, IME routing, replay recording, host integration and profiling "
                "checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

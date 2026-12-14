@@ -1,5 +1,6 @@
 #pragma once
 
+#include <kumihimo/commands/arguments.hpp>
 #include <kumihimo/semantics/semantics.hpp>
 #include <map>
 #include <memory>
@@ -12,13 +13,6 @@ inline constexpr std::size_t max_commands = 1024;
 inline constexpr std::size_t max_command_parameters = 64;
 inline constexpr std::size_t max_command_string_bytes = 4096;
 
-// Object references are distinct from strings; the host publishes the permitted IDs.
-struct CommandObjectId {
-    std::string value;
-    bool operator==(const CommandObjectId&) const = default;
-};
-using CommandValue = std::variant<bool, double, std::string, CommandObjectId>;
-using CommandArguments = std::map<std::string, CommandValue, std::less<>>;
 enum class CommandParameterType : std::uint8_t { boolean, number, string, enumeration, object_id };
 struct CommandParameter {
     std::string name; // [a-z][a-z0-9_]*
