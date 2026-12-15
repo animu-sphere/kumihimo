@@ -113,7 +113,8 @@ struct Written {
         token,
         animation,
         gradient,
-        call
+        call,
+        transition
     } form = Form::string;
     std::vector<WrittenTrack> tracks;
     std::string text;                 // The first string, the name or the bound state's name.
@@ -123,8 +124,9 @@ struct Written {
     Color color;
     std::shared_ptr<const Expr> expression;
     std::shared_ptr<const Gradient> gradient;
-    std::shared_ptr<const std::vector<Property>> members; // A shader instance's, an animation's or a call's members.
-    std::size_t open = 0;                                 // A shader instance's or an animation's `{`.
+    // A shader instance's, an animation's, a call's or a transition's members.
+    std::shared_ptr<const std::vector<Property>> members;
+    std::size_t open = 0; // A shader instance's, an animation's or a transition's `{`.
     SourceSpan span;
 };
 struct Property {
@@ -132,7 +134,9 @@ struct Property {
     bool event = false; // `on <name>: ...`
     Written value;
     SourceSpan span;
-    std::optional<float> seconds; // An animation's keyframe, `<time>: <value>`, whose name is the time as written.
+    // An animation's keyframe, `<time>: <value>`, whose name is the time as written, or a transition's field, whose
+    // value's text is its easing, empty where none is written.
+    std::optional<float> seconds;
 };
 // An element, an `if` with its arms, a `for` with its body or a `slot <name>` with what fills that named slot.
 struct Node {
@@ -757,12 +761,20 @@ private:
                 node.properties.push_back(property(member, false));
                 continue;
             }
+            if (member.text == "transition") {
+                node.properties.push_back(transition(member));
+                continue;
+            }
             Node state;
             state.kind = member.text;
             state.span = member.span;
             state.open = take(Token::open, "").span.begin;
             while (current_.token != Token::close) {
                 const auto inner = take(Token::name, "Write a property in a state block.");
+                if (current_.token == Token::open && inner.text == "transition") {
+                    state.properties.push_back(transition(inner));
+                    continue;
+                }
                 if (current_.token == Token::open)
                     fail(current_.span, "Write properties in a state block, not another block.");
                 state.properties.push_back(property(inner, false));
@@ -1168,6 +1180,44 @@ private:
             key.span.end = key.value.span.end;
             if (current_.token == Token::semicolon) advance();
             members.push_back(std::move(key));
+        }
+        made.value.members = std::make_shared<const std::vector<Property>>(std::move(members));
+        made.value.span.end = made.span.end = current_.span.end;
+        advance();
+        return made;
+    }
+
+    // A style's transition, whose `transition` has been read: `{`, each field with its time and an optional easing,
+    // `<field>: <time> [<easing>]` such as `background: 150ms ease_out`, then `}`. A name after a time is its easing
+    // unless `:` follows it, which makes it the next field.
+    Property transition(const Lexeme& keyword) {
+        Property made{keyword.text, false, {}, keyword.span};
+        made.value.form = Written::Form::transition;
+        made.value.text = keyword.text;
+        made.value.span = keyword.span;
+        made.value.open = take(Token::open, "").span.begin;
+        std::vector<Property> members;
+        while (current_.token != Token::close) {
+            const auto field =
+                take(Token::name, "Give the transition a field and its time, such as `background: 150ms ease_out`.");
+            take(Token::colon, "Write `:` after a transition's field, such as `background: 150ms`.");
+            if (current_.token != Token::number || !current_.seconds)
+                fail(current_.span, "Give `" + field.text + "` a time with `s` or `ms`, such as `150ms`.");
+            Property entry{field.text, false, {}, {field.span.begin, current_.span.end}, current_.number};
+            entry.value.span = current_.span;
+            advance();
+            if (current_.token == Token::name) {
+                auto peek = lookahead();
+                peek.advance();
+                if (peek.current_.token != Token::colon) {
+                    entry.value.text = current_.text;
+                    entry.value.span = current_.span;
+                    entry.span.end = current_.span.end;
+                    advance();
+                }
+            }
+            if (current_.token == Token::semicolon) advance();
+            members.push_back(std::move(entry));
         }
         made.value.members = std::make_shared<const std::vector<Property>>(std::move(members));
         made.value.span.end = made.span.end = current_.span.end;

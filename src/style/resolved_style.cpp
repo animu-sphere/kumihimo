@@ -145,8 +145,44 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
         check.error("invalid_transform_scale", path + "/transform/scale",
                     "Use finite positive scales with representable reciprocals.");
     if (style.transition) {
-        check.non_negative(style.transition->duration, path + "/transition/duration");
-        check.enumeration(style.transition->easing, Easing::ease_in_out, path + "/transition/easing");
+        const auto& transition = *style.transition;
+        check.non_negative(transition.duration, path + "/transition/duration");
+        check.enumeration(transition.easing, Easing::ease_in_out, path + "/transition/easing");
+        // Each field's own timing, for a field the transition names.
+        const std::pair<std::optional<TransitionTiming> TransitionTimings::*, bool TransitionProperties::*> fields[] = {
+            {&TransitionTimings::opacity, &TransitionProperties::opacity},
+            {&TransitionTimings::background, &TransitionProperties::background},
+            {&TransitionTimings::border_color, &TransitionProperties::border_color},
+            {&TransitionTimings::color, &TransitionProperties::color},
+            {&TransitionTimings::corner_radius, &TransitionProperties::corner_radius},
+            {&TransitionTimings::box_shadow, &TransitionProperties::box_shadow},
+            {&TransitionTimings::outline, &TransitionProperties::outline},
+            {&TransitionTimings::width, &TransitionProperties::width},
+            {&TransitionTimings::height, &TransitionProperties::height},
+            {&TransitionTimings::margin, &TransitionProperties::margin},
+            {&TransitionTimings::padding, &TransitionProperties::padding},
+            {&TransitionTimings::gap, &TransitionProperties::gap},
+            {&TransitionTimings::left, &TransitionProperties::left},
+            {&TransitionTimings::top, &TransitionProperties::top},
+            {&TransitionTimings::right, &TransitionProperties::right},
+            {&TransitionTimings::bottom, &TransitionProperties::bottom},
+            {&TransitionTimings::transform, &TransitionProperties::transform},
+            {&TransitionTimings::layout, &TransitionProperties::layout},
+        };
+        static constexpr const char* names[] = {
+            "/opacity", "/background", "/border_color", "/color",  "/corner_radius", "/box_shadow",
+            "/outline", "/width",      "/height",       "/margin", "/padding",       "/gap",
+            "/left",    "/top",        "/right",        "/bottom", "/transform",     "/layout"};
+        const auto timings = path + "/transition/timings";
+        for (std::size_t i = 0; i < std::size(fields); ++i) {
+            const auto& own = transition.timings.*fields[i].first;
+            if (!own) continue;
+            const auto at = timings + names[i];
+            if (!(transition.properties.*fields[i].second))
+                check.error("transition_timing", at, "Name the field in the transition's properties to time it.");
+            check.non_negative(own->duration, at + "/duration");
+            check.enumeration(own->easing, Easing::ease_in_out, at + "/easing");
+        }
     }
     if (style.child_presence) {
         const auto timing = [&](FadeTiming fade, const detail::Path& field) {

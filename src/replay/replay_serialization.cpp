@@ -119,6 +119,14 @@ constexpr std::array<bool TransitionProperties::*, transition_property_names.siz
     &TransitionProperties::margin,  &TransitionProperties::padding,       &TransitionProperties::gap,
     &TransitionProperties::left,    &TransitionProperties::top,           &TransitionProperties::right,
     &TransitionProperties::bottom,  &TransitionProperties::transform,     &TransitionProperties::layout};
+constexpr std::array<std::optional<TransitionTiming> TransitionTimings::*, transition_property_names.size()>
+    transition_timing_fields{
+        &TransitionTimings::opacity, &TransitionTimings::background,    &TransitionTimings::border_color,
+        &TransitionTimings::color,   &TransitionTimings::corner_radius, &TransitionTimings::box_shadow,
+        &TransitionTimings::outline, &TransitionTimings::width,         &TransitionTimings::height,
+        &TransitionTimings::margin,  &TransitionTimings::padding,       &TransitionTimings::gap,
+        &TransitionTimings::left,    &TransitionTimings::top,           &TransitionTimings::right,
+        &TransitionTimings::bottom,  &TransitionTimings::transform,     &TransitionTimings::layout};
 constexpr std::array<std::string_view, 2> visibility_names{"visible", "hidden"};
 constexpr std::array<std::string_view, 3> button_names{"primary", "secondary", "middle"};
 constexpr std::array<std::string_view, 4> direction_key_names{"up", "down", "left", "right"};
@@ -356,7 +364,7 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
     ResolvedStyle s;
     if (const auto field = o.find("transition"); field != o.end()) {
         const auto at = path + "/transition";
-        const auto& encoded = object(field->second, at, {"properties", "duration", "easing"});
+        const auto& encoded = object(field->second, at, {"properties", "duration", "easing"}, {"timings"});
         Transition transition;
         const auto& names = array(encoded.at("properties"), at + "/properties");
         for (std::size_t i = 0; i < names.size(); ++i) {
@@ -369,6 +377,17 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
         }
         transition.duration = real(encoded.at("duration"), at + "/duration");
         transition.easing = choice<Easing>(encoded.at("easing"), at + "/easing", easing_names);
+        if (const auto timings = encoded.find("timings"); timings != encoded.end())
+            for (const auto& [name, given] : as<Object>(timings->second, at + "/timings", "an object")) {
+                const auto location = at + "/timings/" + detail::pointer_token(name);
+                const auto found = std::find(transition_property_names.begin(), transition_property_names.end(), name);
+                if (found == transition_property_names.end())
+                    fail("unknown_value", location, "Name a transition property.");
+                const auto& timing = object(given, location, {"duration", "easing"});
+                transition.timings.*transition_timing_fields[std::size_t(found - transition_property_names.begin())] =
+                    TransitionTiming{real(timing.at("duration"), location + "/duration"),
+                                     choice<Easing>(timing.at("easing"), location + "/easing", easing_names)};
+            }
         s.transition = transition;
     }
     if (const auto field = o.find("child_presence"); field != o.end()) {
@@ -1280,9 +1299,20 @@ JsonValue style_json(const ResolvedStyle& s) {
         for (std::size_t i = 0; i < transition_property_names.size(); ++i)
             if (s.transition->properties.*transition_property_fields[i])
                 properties.push_back(text(transition_property_names[i]));
-        result["transition"] = JsonValue{Object{{"properties", JsonValue{std::move(properties)}},
-                                                {"duration", real_json(s.transition->duration)},
-                                                {"easing", text(easing_names[std::size_t(s.transition->easing)])}}};
+        Object transition{{"properties", JsonValue{std::move(properties)}},
+                          {"duration", real_json(s.transition->duration)},
+                          {"easing", text(easing_names[std::size_t(s.transition->easing)])}};
+        // Each field's own timing, written only where one is given so other recordings keep their bytes.
+        if (s.transition->timings.any()) {
+            Object timings;
+            for (std::size_t i = 0; i < transition_property_names.size(); ++i)
+                if (const auto& own = s.transition->timings.*transition_timing_fields[i])
+                    timings[std::string(transition_property_names[i])] =
+                        JsonValue{Object{{"duration", real_json(own->duration)},
+                                         {"easing", text(easing_names[std::size_t(own->easing)])}}};
+            transition["timings"] = JsonValue{std::move(timings)};
+        }
+        result["transition"] = JsonValue{std::move(transition)};
     }
     if (s.child_presence) {
         const auto fade = [](FadeTiming timing) {

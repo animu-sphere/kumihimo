@@ -111,6 +111,16 @@ template<class F> void each_property(const TransitionProperties& p, F&& f) {
     f(17, p.transform, &ResolvedStyle::transform);
 }
 
+// The timing entry of each field each_property visits, by its index.
+using Timing = std::optional<TransitionTiming> TransitionTimings::*;
+constexpr Timing timing_fields[] = {
+    &TransitionTimings::opacity, &TransitionTimings::background,    &TransitionTimings::border_color,
+    &TransitionTimings::color,   &TransitionTimings::corner_radius, &TransitionTimings::box_shadow,
+    &TransitionTimings::outline, &TransitionTimings::box_shadow,    &TransitionTimings::width,
+    &TransitionTimings::height,  &TransitionTimings::margin,        &TransitionTimings::padding,
+    &TransitionTimings::gap,     &TransitionTimings::left,          &TransitionTimings::top,
+    &TransitionTimings::right,   &TransitionTimings::bottom,        &TransitionTimings::transform};
+
 } // namespace
 
 double ease(Easing easing, double t) noexcept {
@@ -169,15 +179,17 @@ std::vector<Diagnostic> StyleTransitions::update(const UiTree& tree, std::span<c
         bool tracked = false;
         each_property(transition ? transition->properties : TransitionProperties{},
                       [&](std::size_t p, bool named, auto field) {
-                          if (!named || transition->duration <= 0) return;
+                          if (!named) return;
+                          const auto timing = transition->timing(timing_fields[p]);
+                          if (timing.duration <= 0) return;
                           if (!(old_target.*field == target.*field)) {
-                              if (now + transition->duration <= now || old_shown.*field == target.*field ||
+                              if (now + timing.duration <= now || old_shown.*field == target.*field ||
                                   !interpolates(old_shown.*field, target.*field))
                                   return;
                               next.from.*field = old_shown.*field;
                               // A group keeps fading as a group while opacity eases away from its layer.
                               if (p == 0) next.from.composition = old_shown.composition;
-                              next.tracks[p] = Track{now, transition->duration, transition->easing};
+                              next.tracks[p] = Track{now, timing.duration, timing.easing};
                               tracked = true;
                           } else if (old_node && old_node->tracks[p] &&
                                      now < old_node->tracks[p]->start + old_node->tracks[p]->duration) {

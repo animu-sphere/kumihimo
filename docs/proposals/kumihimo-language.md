@@ -340,7 +340,7 @@ animation Pulse {
 }
 ```
 
-The existing property transitions are exposed first; geometry, enter and exit, keyframes, shader parameter animation, sequence and parallel composition and springs follow as the shared [animation](animation.md) runtime implements and verifies them. The host clock, easing, interpolation per type, start and stop, retargeting, competing animations, disposal, reduced motion and agreement with input and semantic geometry are shared. Infinite repetition is a bounded evaluation per frame, not a loop in the language. Done when the same input, time, settings and resources reproduce the same observations; continuing or restarting across reload and mid-animation state changes follows stated rules; and an unsupported interpolation is rejected rather than silently ignored.
+The existing property transitions are exposed first, and a style's `transition { background: 150ms ease_out  opacity: 300ms }` block is [implemented](../architecture/ui-model.md#implemented-kumihimo-views) with per-field timing; geometry, enter and exit, keyframes, shader parameter animation, sequence and parallel composition and springs follow as the shared [animation](animation.md) runtime implements and verifies them. The host clock, easing, interpolation per type, start and stop, retargeting, competing animations, disposal, reduced motion and agreement with input and semantic geometry are shared. Infinite repetition is a bounded evaluation per frame, not a loop in the language. Done when the same input, time, settings and resources reproduce the same observations; continuing or restarting across reload and mid-animation state changes follows stated rules; and an unsupported interpolation is rejected rather than silently ignored.
 
 ## Compiler and tooling
 

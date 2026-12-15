@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 namespace kumihimo {
 
@@ -57,13 +58,53 @@ struct ChildPresence {
     bool operator==(const ChildPresence&) const = default;
 };
 
+// The timing of one field: seconds of host time along an easing.
+struct TransitionTiming {
+    float duration = 0; // Finite seconds >= 0; zero presents the target immediately.
+    Easing easing = Easing::ease;
+    bool operator==(const TransitionTiming&) const = default;
+};
+// Timing for individual fields, one entry per field of TransitionProperties; an entry replaces the transition's own
+// duration and easing for its field, which `properties` must name.
+struct TransitionTimings {
+    std::optional<TransitionTiming> opacity;
+    std::optional<TransitionTiming> background;
+    std::optional<TransitionTiming> border_color;
+    std::optional<TransitionTiming> color;
+    std::optional<TransitionTiming> corner_radius;
+    std::optional<TransitionTiming> box_shadow; // Also extra_shadows.
+    std::optional<TransitionTiming> outline;
+    std::optional<TransitionTiming> width;
+    std::optional<TransitionTiming> height;
+    std::optional<TransitionTiming> margin;
+    std::optional<TransitionTiming> padding;
+    std::optional<TransitionTiming> gap;
+    std::optional<TransitionTiming> left;
+    std::optional<TransitionTiming> top;
+    std::optional<TransitionTiming> right;
+    std::optional<TransitionTiming> bottom;
+    std::optional<TransitionTiming> transform;
+    std::optional<TransitionTiming> layout;
+    bool any() const noexcept {
+        return opacity || background || border_color || color || corner_radius || box_shadow || outline || width ||
+               height || margin || padding || gap || left || top || right || bottom || transform || layout;
+    }
+    bool operator==(const TransitionTimings&) const = default;
+};
 // How a node's named fields move to a new target: over `duration` seconds of host time along
-// `easing`, starting when the host accepts the generation that changed them. The target style's
-// transition applies, so a rule can choose different timing for entering and leaving a state.
+// `easing`, or a field's own timing, starting when the host accepts the generation that changed
+// them. The target style's transition applies, so a rule can choose different timing for entering
+// and leaving a state.
 struct Transition {
     TransitionProperties properties;
     float duration = 0; // Finite seconds >= 0; zero presents the target immediately.
     Easing easing = Easing::ease;
+    TransitionTimings timings; // Per-field timing that replaces `duration` and `easing` for the fields it gives.
+    // The timing of one field: its own entry, or the transition's duration and easing.
+    TransitionTiming timing(std::optional<TransitionTiming> TransitionTimings::* field) const noexcept {
+        const auto& own = timings.*field;
+        return own ? *own : TransitionTiming{duration, easing};
+    }
     bool operator==(const Transition&) const = default;
 };
 

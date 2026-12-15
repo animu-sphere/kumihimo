@@ -8,7 +8,8 @@ namespace kumihimo {
 namespace {
 
 bool moves(const ResolvedStyle& style) {
-    return style.transition && style.transition->properties.layout && style.transition->duration > 0;
+    return style.transition && style.transition->properties.layout &&
+           style.transition->timing(&TransitionTimings::layout).duration > 0;
 }
 
 float mix(float from, float to, double progress) { return float(from + (double(to) - from) * progress); }
@@ -91,11 +92,11 @@ std::vector<Diagnostic> LayoutTransitions::update(const UiTree& tree, std::span<
         const auto previous = ids_.find(*node.id);
         if (previous != ids_.end() && boxes_[previous->second] && boxes_[previous->second]->frame == next.frame) {
             const auto& old = *boxes_[previous->second];
-            const auto& transition = *style.transition;
+            const auto timing = style.transition->timing(&TransitionTimings::layout);
             if (old.rect != next.rect) {
                 const auto from = presented(old, now);
-                if (from != next.rect && now + transition.duration > now)
-                    next.track = Track{from, now, transition.duration, transition.easing};
+                if (from != next.rect && now + timing.duration > now)
+                    next.track = Track{from, now, timing.duration, timing.easing};
             } else if (old.track && now < old.track->start + old.track->duration) {
                 // Unchanged allocation: the running move continues toward it.
                 next.track = old.track;
