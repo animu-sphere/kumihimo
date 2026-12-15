@@ -236,7 +236,7 @@ struct Style {
 // `token <name>: <color | number | edges> = <value>`: a typed theme token, which a style reads with `token(<name>)`
 // and a host Theme variable of its name replaces.
 struct TokenDeclaration {
-    enum class Type { color, number, edges } type = Type::color;
+    enum class Type { color, number, edges, size, font, gradient } type = Type::color;
     std::string name;
     Written value;          // The default, used where the host's theme has no variable of the name.
     SourceSpan span;        // From `token` to the value.
@@ -437,7 +437,8 @@ public:
                 for (const auto& earlier : parsed.tokens)
                     if (earlier.name == name.text) fail(name.span, "Declare token '" + name.text + "' once.");
                 take(Token::colon, "Write `:` and the token's type after its name: `token <name>: color = <value>`.");
-                const auto type = take(Token::name, "Give the token a type: color, number or edges.");
+                const auto type =
+                    take(Token::name, "Give the token a type: color, number, edges, size, font or gradient.");
                 TokenDeclaration declared{.name = name.text, .name_span = name.span};
                 if (type.text == "color")
                     declared.type = TokenDeclaration::Type::color;
@@ -445,8 +446,14 @@ public:
                     declared.type = TokenDeclaration::Type::number;
                 else if (type.text == "edges")
                     declared.type = TokenDeclaration::Type::edges;
+                else if (type.text == "size")
+                    declared.type = TokenDeclaration::Type::size;
+                else if (type.text == "font")
+                    declared.type = TokenDeclaration::Type::font;
+                else if (type.text == "gradient")
+                    declared.type = TokenDeclaration::Type::gradient;
                 else
-                    fail(type.span, "Give the token a type: color, number or edges.");
+                    fail(type.span, "Give the token a type: color, number, edges, size, font or gradient.");
                 take(Token::assign, "Give the token its default after `=`: `token <name>: color = #4466FF`.");
                 declared.value = value();
                 declared.span = {keyword.span.begin, declared.value.span.end};

@@ -1538,7 +1538,7 @@ struct detail::ViewLoader {
         return made;
     }
     static const char* token_type(TokenDeclaration::Type type) {
-        static const char* const names[] = {"a color", "a number", "edges"};
+        static const char* const names[] = {"a color", "a number", "edges", "a size", "a font", "a gradient"};
         return names[static_cast<int>(type)];
     }
     // Checks each token's default against its type, in the token's own file.
@@ -1563,6 +1563,22 @@ struct detail::ViewLoader {
                 case TokenDeclaration::Type::edges:
                     if (const auto made = edges(property)) value = *made;
                     break;
+                case TokenDeclaration::Type::size:
+                    if (const auto made = size(property)) value = *made;
+                    break;
+                case TokenDeclaration::Type::font:
+                    // A font the host registered or the file imports; check_view, without a host, leaves it unread.
+                    if (const auto name = identifier(property))
+                        if (const auto made = font(*name, token.value.span)) value = *made;
+                    break;
+                case TokenDeclaration::Type::gradient:
+                    if (token.value.form == Written::Form::gradient)
+                        value = std::optional<Gradient>{*token.value.gradient};
+                    else
+                        report("view_value", token.value.span,
+                               "Give the gradient token `" + token.name +
+                                   "` a gradient: linear(...), radial(...) or conic(...).");
+                    break;
             }
             token_values[&token] = value;
         }
@@ -1570,7 +1586,8 @@ struct detail::ViewLoader {
     }
     // Binds the field to the token `token(<name>)` names, of the type the field takes, with the token's default as
     // the fallback where the host's theme has no variable of the name; false when it cannot.
-    bool bind_token(const Property& property, std::string field, TokenDeclaration::Type expected) {
+    bool bind_token(const Property& property, std::string field, TokenDeclaration::Type expected,
+                    std::string_view takes = {}) {
         const auto& written = property.value;
         const auto& visible = tree.visible_tokens[modules.back()];
         const auto found = visible.find(written.text);
@@ -1583,7 +1600,7 @@ struct detail::ViewLoader {
         if (token.type != expected) {
             report("view_value", written.span,
                    "'" + token.name + "' is " + token_type(token.type) + " token; `" + property.name + "` takes " +
-                       token_type(expected) + ".");
+                       (takes.empty() ? std::string(token_type(expected)) : std::string(takes)) + ".");
             return false;
         }
         const auto value = token_values.find(&token);
@@ -1591,11 +1608,13 @@ struct detail::ViewLoader {
         if (bindings) bindings->push_back({std::move(field), {token.name, *value->second}});
         return true;
     }
-    // The field and token type of a property a style can give a token.
-    static std::optional<std::pair<std::string_view, TokenDeclaration::Type>> token_field(std::string_view name) {
+    // The fields, each with the token type it takes, that a style property can bind to a token: a background takes
+    // a color or a gradient, every other property one type.
+    static std::vector<std::pair<std::string_view, TokenDeclaration::Type>> token_fields(std::string_view name) {
         using T = TokenDeclaration::Type;
-        static constexpr std::array<std::tuple<std::string_view, std::string_view, T>, 10> fields{{
+        static constexpr std::array<std::tuple<std::string_view, std::string_view, T>, 14> fields{{
             {"background", "background", T::color},
+            {"background", "background_gradient", T::gradient},
             {"color", "color", T::color},
             {"border_color", "border_color", T::color},
             {"gap", "gap", T::number},
@@ -1605,10 +1624,37 @@ struct detail::ViewLoader {
             {"padding", "padding", T::edges},
             {"margin", "margin", T::edges},
             {"border", "border", T::edges},
+            {"width", "width", T::size},
+            {"height", "height", T::size},
+            {"font", "text/font", T::font},
         }};
+        std::vector<std::pair<std::string_view, T>> made;
         for (const auto& [property, field, type] : fields)
-            if (property == name) return std::pair{field, type};
-        return std::nullopt;
+            if (property == name) made.emplace_back(field, type);
+        return made;
+    }
+    // Binds a style's property to the token `token(<name>)` names, in the field that takes the token's type; false
+    // when the property takes no token. A background declares the element's whole fill, as a written one does, so a
+    // color token clears the gradient and the shader fill, and a gradient token the color and the shader fill.
+    bool token_property(const Property& property, StyleDeclarations& style) {
+        using T = TokenDeclaration::Type;
+        const auto fields = token_fields(property.name);
+        if (fields.empty()) return false;
+        const auto& visible = tree.visible_tokens[modules.back()];
+        const auto found = visible.find(property.value.text);
+        auto chosen = fields.front();
+        if (found != visible.end())
+            for (const auto& field : fields)
+                if (field.second == found->second->type) chosen = field;
+        const auto takes = fields.size() > 1 ? "a color or a gradient" : std::string_view{};
+        if (!bind_token(property, std::string(chosen.first), chosen.second, takes) || property.name != "background")
+            return true;
+        if (chosen.second == T::gradient)
+            style.background = Color{};
+        else
+            style.background_gradient = std::optional<Gradient>{};
+        style.background_procedural = std::optional<ProceduralFill>{};
+        return true;
     }
     // A color or a gradient: `linear(...)`, `radial(...)` or `conic(...)`.
     std::optional<std::variant<Color, Gradient>> paint(const Property& property) {
@@ -1814,14 +1860,13 @@ struct detail::ViewLoader {
             if (!seen.insert(name).second)
                 report("view_property", property.span, "Set `" + name + "` once.");
             else if (property.value.form == Written::Form::token) {
-                if (const auto field = token_field(name))
-                    (void)bind_token(property, std::string(field->first), field->second);
-                else
+                if (!token_property(property, props.style))
                     report("view_value", property.value.span,
                            "`" + name +
                                "` takes no token; tokens give colors to `background`, `color` and `border_color`, "
-                               "numbers to `gap`, `corner_radius`, `grow` and `font_size`, and edges to `padding`, "
-                               "`margin` and `border`.");
+                               "numbers to `gap`, `corner_radius`, `grow` and `font_size`, edges to `padding`, "
+                               "`margin` and `border`, sizes to `width` and `height`, a font to `font` and a "
+                               "gradient to `background`.");
             } else if (name == "id" || name == "key" || name == "classes" || name == "font_role" || name == "style" ||
                        !common(property, props))
                 report("view_property", property.span,

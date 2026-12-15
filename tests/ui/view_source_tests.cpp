@@ -3428,11 +3428,14 @@ view V {
     };
     expect("style S { background: token(nope) }", "view_name", "token(nope)", "An undeclared token must be rejected");
     expect("style S { gap: token(accent) }", "view_value", "token(accent)", "A token of another type must be rejected");
-    expect("style S { width: token(radius) }", "view_value", "token(radius)",
+    expect("style S { align: token(radius) }", "view_value", "token(radius)",
            "A property that takes no token must reject one");
+    expect("style S { width: token(radius) }", "view_value", "token(radius)",
+           "A size property must reject a number token");
     expect("token bad: number = \"x\"", "view_value", "\"x\"", "A token's default must have its type");
     expect("token bad: color = 4 4", "view_value", "4 4", "A color token's default must be a color");
-    expect("token bad: size = 1", "view_syntax", "size", "A token type must be color, number or edges");
+    expect("token bad: length = 1", "view_syntax", "length",
+           "A token type must be color, number, edges, size, font or gradient");
     expect("token accent: color = #000000", "view_syntax", "accent", "A file must declare a token once");
     {
         const auto source = tokens + "view V { Column { background: token(accent) } }";
@@ -3461,6 +3464,118 @@ view V {
                                                 "check.kumihimo"))),
               "view_name", ""),
           "A host-free check must report an undeclared token");
+}
+
+// Size, font and gradient tokens bind `width` and `height`, `font` and `background` as theme variables with their
+// defaults as fallbacks: a style reading them presents what the same values written out present, a theme giving
+// their variables restyles the view, and a background reading a color token hides a gradient one, as a written color
+// hides a written gradient.
+void token_types() {
+    PlaceholderTextShaper text;
+    const std::string source = R"view(
+token wide: size = 50%
+token tall: size = 30
+token body: font = mono
+token sky: gradient = linear(0 0, 0 1, #203040, #000000)
+token accent: color = #FF0000
+
+style Panel {
+    width: token(wide)
+    height: token(tall)
+    font: token(body)
+    background: token(sky)
+    hover { background: token(accent) }
+}
+
+view V {
+    Column {
+        id: root
+        width: 200
+        height: 200
+        Text { id: panel  text: "A"  style: Panel }
+        Text { id: literal  text: "A"  width: 50%  height: 30  font: mono  background: linear(0 0, 0 1, #203040, #000000) }
+    }
+}
+)view";
+    Runtime app({.viewport = {320, 240}, .text = &text});
+    app.font("mono", FontId{4});
+    take(app.mount(take(Runtime::load_view(source, "tokens.kumihimo"))));
+    const auto style = [&](std::string_view id) {
+        const auto& inspection = app.inspection();
+        return inspection.elements[take(resolve_target(inspection, AuthorIdTarget{std::string(id)})).index].style;
+    };
+    const auto panel = style("panel"), literal = style("literal");
+    check(panel.width == Dimension::percent(50) && panel.height == Dimension::points(30) &&
+              panel.text.font == FontId{4} && panel.background_gradient && panel.width == literal.width &&
+              panel.height == literal.height && panel.text.font == literal.text.font &&
+              panel.background_gradient == literal.background_gradient && panel.background == literal.background,
+          "Size, font and gradient tokens must give their defaults as the same values written out do");
+
+    const auto sheet =
+        take(take(Runtime::load_view(source, "tokens.kumihimo")).sheet(ViewScope().font("mono", FontId{4})));
+    std::vector<std::string> bound;
+    for (const auto& binding : sheet.rules.front().variables)
+        bound.push_back(binding.property + "=" + binding.variable.name);
+    check(
+        (bound == std::vector<std::string>{"width=wide", "height=tall", "text/font=body", "background_gradient=sky"}) &&
+            sheet.rules.front().declarations.background == Color{} &&
+            sheet.rules.front().declarations.background_procedural ==
+                std::optional<std::optional<ProceduralFill>>{std::optional<ProceduralFill>{}},
+        "Each token must bind its field, and a gradient token must declare the background's whole fill");
+    const auto& hovered = sheet.rules.back();
+    check(hovered.selector.states.hover && hovered.variables.size() == 1 &&
+              hovered.variables.front().property == "background" &&
+              hovered.declarations.background_gradient ==
+                  std::optional<std::optional<Gradient>>{std::optional<Gradient>{}},
+          "A color token must clear the gradient as a written color does");
+
+    // A theme giving the variables restyles the view.
+    const Gradient dusk = LinearGradient{{0, 0}, {1, 0}, Color{1, 0, 0, 1}, Color{0, 0, 1, 1}, {}};
+    Theme theme;
+    theme.variables = {{"wide", ThemeValue{Dimension::points(80)}},
+                       {"body", ThemeValue{FontId{6}}},
+                       {"sky", ThemeValue{std::optional<Gradient>{dusk}}}};
+    check(take(app.update([&](Change& change) { change.theme(theme); })).replaced &&
+              style("panel").width == Dimension::points(80) && style("panel").text.font == FontId{6} &&
+              style("panel").background_gradient == std::optional<Gradient>{dusk} &&
+              style("literal").width == Dimension::percent(50),
+          "A theme giving size, font and gradient variables must restyle the elements that read them");
+    const auto geometry = app.inspection()
+                              .elements[take(resolve_target(app.inspection(), AuthorIdTarget{"panel"})).index]
+                              .geometry->border_box;
+    (void)take(
+        app.dispatch({std::chrono::microseconds(1), PointerMove{{1}, {geometry.origin.x + 4, geometry.origin.y + 4}}},
+                     CommandSource::pointer));
+    check(style("panel").background == Color{1, 0, 0, 1} && !style("panel").background_gradient,
+          "A hover block's color token must hide the base rule's gradient token");
+
+    // Diagnostics.
+    const auto in_sheet = [](const std::string& written) {
+        auto parsed = LoadedView::parse(written, "test.kumihimo");
+        if (!parsed) return Result<StyleSheet>{std::nullopt, parsed.diagnostics};
+        return parsed.value->sheet();
+    };
+    const auto expect = [&](std::string body, std::string_view code, std::string_view covered, const char* message) {
+        const auto written = "token radius: number = 6\ntoken sky: gradient = linear(0 0, 0 1, #000000, #FFFFFF)\n" +
+                             body + "\nview V { Column { } }";
+        check(reports(in_sheet(written), code, written, covered), message);
+    };
+    expect("token bad: size = \"x\"", "view_value", "\"x\"", "A size token's default must be a size");
+    expect("token bad: gradient = #FFFFFF", "view_value", "#FFFFFF", "A gradient token's default must be a gradient");
+    expect("token bad: font = nope\nstyle S { font: token(bad) }", "view_name", "nope",
+           "A font token's default must be a font the host registered");
+    expect("style S { background: token(radius) }", "view_value", "token(radius)",
+           "A background must reject a token that is neither a color nor a gradient");
+    expect("style S { color: token(sky) }", "view_value", "token(sky)", "A text color must reject a gradient token");
+    check(check_view(take(LoadedView::parse("token body: font = nope\nstyle S { font: token(body) }\nview V {\n"
+                                            "    input t: string\n    Text { text: t  style: S }\n}\n",
+                                            "check.kumihimo")))
+              .empty(),
+          "A host-free check must leave a font token's default unchecked");
+    check(take(format_view("token  wide:size=50%\ntoken sky :gradient= linear(0 0,0 1,#000000,#FFFFFF)\n",
+                           "test.kumihimo")) ==
+              "token wide: size = 50%\ntoken sky: gradient = linear(0 0, 0 1, #000000, #FFFFFF)\n",
+          "The formatter must write size and gradient tokens canonically");
 }
 
 // A horizontal RadioGroup written in a view presents what the same C++ RadioGroup presents, and a press, an arrow
@@ -4870,6 +4985,7 @@ int main() {
         shader_textures();
         shader_animation();
         theme_tokens();
+        token_types();
         diagnostics();
         runtime_names();
         reload();
