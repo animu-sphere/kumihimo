@@ -456,7 +456,9 @@ void command_arguments_round_trip() {
     using kumihimo::CommandArguments;
     auto source = recording();
     source.arguments = {{"start", CommandArguments{{"level", 2.5}, {"fast", true}, {"name", std::string("日本")}}},
-                        {"quit", CommandArguments{{"item", kumihimo::CommandObjectId{"save-1"}}}}};
+                        {"quit", CommandArguments{{"item", kumihimo::CommandObjectId{"save-1"}},
+                                                  {"moves", kumihimo::CommandList{{kumihimo::CommandRecord{
+                                                                {{"to", 1.0}, {"tags", kumihimo::CommandList{}}}}}}}}}};
     auto reload = kumihimo::ReplayReload{source.document, source.styles};
     reload.arguments = {{"start", CommandArguments{{"level", 3.0}}}};
     source.steps = {kumihimo::ReplaySemanticAction{kumihimo::AuthorIdTarget{"start"}},
@@ -465,9 +467,9 @@ void command_arguments_round_trip() {
                     kumihimo::ReplaySemanticAction{kumihimo::AuthorIdTarget{"quit"}}};
     const auto json = save(source);
     check(load(json) == source && save(load(json)) == json, "Recorded arguments must round-trip");
-    check(json.find("\"arguments\":[{\"id\":\"quit\",\"values\":{\"item\":{\"object_id\":\"save-1\"}}},{\"id\":"
-                    "\"start\"") != std::string::npos,
-          "Arguments must save sorted by author ID, with object IDs tagged");
+    check(json.find("\"arguments\":[{\"id\":\"quit\",\"values\":{\"item\":{\"object_id\":\"save-1\"},\"moves\":[{"
+                    "\"record\":{\"tags\":[],\"to\":1}}]}},{\"id\":\"start\"") != std::string::npos,
+          "Arguments must save sorted by author ID, with object IDs and records tagged and lists as arrays");
     check(save(recording()).find("arguments") == std::string::npos,
           "A recording without arguments must keep its legacy encoding");
     const auto output = play(load(json));
@@ -487,13 +489,21 @@ void command_arguments_round_trip() {
     const auto duplicate = kumihimo::load_replay(changed(json, "{\"id\":\"start\"", "{\"id\":\"quit\""));
     check(!duplicate && has(duplicate.diagnostics, "duplicate_value", "/arguments/1/id"),
           "A control's arguments must be recorded once");
-    const auto wrong = kumihimo::load_replay(changed(json, "\"level\":2.5", "\"level\":[1]"));
+    const auto wrong = kumihimo::load_replay(changed(json, "\"level\":2.5", "\"level\":null"));
     check(!wrong && has(wrong.diagnostics, "schema_type", "/arguments/1/values/level"),
-          "A value other than a bool, number, string or object ID must be rejected");
+          "A value other than a bool, number, string, object ID, list or record must be rejected");
+    const auto field = kumihimo::load_replay(changed(json, "\"record\":{", "\"record\":{\"bad\":null,"));
+    check(!field && has(field.diagnostics, "schema_type", "/arguments/0/values/moves/0/record/bad"),
+          "A record's field must be located inside it");
     auto invalid = source;
     invalid.arguments["start"]["level"] = std::numeric_limits<double>::quiet_NaN();
     check(has(kumihimo::save_replay(invalid).diagnostics, "invalid_number", "/arguments/1/values/level"),
           "Saving must reject a number that is not finite");
+    invalid = source;
+    invalid.arguments["quit"]["moves"] =
+        kumihimo::CommandList{{kumihimo::CommandRecord{{{"to", std::numeric_limits<double>::infinity()}}}}};
+    check(has(kumihimo::save_replay(invalid).diagnostics, "invalid_number", "/arguments/0/values/moves/0/record/to"),
+          "Saving must locate a number that is not finite inside a list's record");
     invalid = source;
     std::get<kumihimo::ReplayReload>(invalid.steps[2]).arguments = {{"", {}}};
     check(has(kumihimo::save_replay(invalid).diagnostics, "invalid_identifier", "/steps/2/arguments/0/id"),

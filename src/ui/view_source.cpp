@@ -331,6 +331,12 @@ struct detail::ViewLoader {
                        "The host's '" + requirement.name + "' takes no parameter `" + declared.name + "`.");
                 continue;
             }
+            if (found->type == P::list || found->type == P::record) {
+                report("view_interface", declared.span,
+                       "The host's '" + requirement.name + "' takes `" + declared.name + "` as a " +
+                           (found->type == P::list ? "list" : "record") + ", which a view cannot declare yet.");
+                continue;
+            }
             const auto type = found->type == P::boolean ? T::boolean : found->type == P::number ? T::number : T::string;
             if (type != declared.type) {
                 const char* const words[] = {"string", "bool", "", "", "number"};
@@ -668,9 +674,13 @@ struct detail::ViewLoader {
                 case P::boolean:
                     if (flag) converted = *flag;
                     break;
+                case P::list:
+                case P::record:
+                    break;
             }
             if (!converted) {
-                const char* const expected[] = {"a bool", "a number", "a string", "a string", "a string"};
+                const char* const expected[] = {"a bool",   "a number", "a string", "a string",
+                                                "a string", "a list",   "a record"};
                 report("view_value", argument.value.span,
                        "Give `" + argument.name + "` " + expected[static_cast<int>(parameter->type)] + ", not " +
                            type_of(*value) + ".");

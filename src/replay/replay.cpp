@@ -651,10 +651,20 @@ std::string format(const CommandValue& value) {
                 return (std::ostringstream{} << std::setprecision(17) << v).str();
             else if constexpr (std::is_same_v<T, std::string>)
                 return "'" + v + "'";
-            else
+            else if constexpr (std::is_same_v<T, CommandObjectId>)
                 return "object '" + v.value + "'";
+            else if constexpr (std::is_same_v<T, CommandList>) {
+                std::string items;
+                for (const auto& item : v.items) items += (items.empty() ? "" : ", ") + format(item);
+                return "[" + items + "]";
+            } else {
+                std::string fields;
+                for (const auto& [name, field] : v.fields)
+                    fields += (fields.empty() ? "" : ", ") + name + ": " + format(field);
+                return "{" + fields + "}";
+            }
         },
-        value);
+        value.base());
 }
 std::string format(const ReplayAction& action) {
     std::string arguments;
