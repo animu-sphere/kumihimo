@@ -71,7 +71,7 @@ A widget can name the nodes it generates as public parts, so a sheet styles a ma
 | [Table, DataGrid and TreeTable](../guides/table.md#restyle-its-parts) | `header_row`, and in it each `header`, whose translucent background is a widget default, holding its `header_label`, kept to one line by a `max_content` width default; each body `row`, and in it each `cell` |
 | [Slider](ui-model.md#implemented-c-form-authoring) | `caption`, and in it `label` and `value`; `track`, and in it `fill` and `thumb`, whose sizes, gaps and colors are widget defaults; pointer presses and drags read the laid-out track and thumb, so a restyled Slider takes the same values |
 
-[`kumihimo_view schema`](ui-model.md#implemented-kumihimo-views) lists each kind's parts, and a `.kumihimo` style's `part <name> { }` blocks lower to these classes.
+[`kumihimo_view schema`](ui-model.md#implemented-kumihimo-views) lists each kind's parts, and a `.kumihimo` style's `part <name> { }` blocks lower to these classes; a [variant](ui-model.md#implemented-kumihimo-views)'s part blocks lower to `<style>.<variant>::<part>`, since a part takes every class of its owner.
 
 ## Property vocabulary
 

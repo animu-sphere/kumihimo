@@ -1756,10 +1756,14 @@ void schema() {
                              : property.type == ViewValueType::shape ? "S { }"
                              : property.name.ends_with("span")       ? "2"
                                                                      : "4";
-        // `style` names a style the file declares, and `shape` a shape shader it imports.
+        // `style` names a style the file declares, `variant` one of its variants, and `shape` a shape shader the file
+        // imports.
+        const bool variant = property.name == "variant";
         const auto source = std::string(property.name == "style" ? "style x { } " : "") +
+                            (variant ? "style x { variant x { } } " : "") +
                             (property.type == ViewValueType::shape ? "import shader \"s.slang\" as S\n" : "") +
-                            "view V { Column { " + std::string(property.name) + ": " + sample + " } }";
+                            "view V { Column { " + (variant ? "style: x  " : "") + std::string(property.name) + ": " +
+                            sample + " } }";
         const auto shape = [](std::string_view) {
             return std::optional<ViewShader>(ViewShader{"test.shape", {ShaderProfile::sdf_v1, {}}});
         };
@@ -2113,6 +2117,148 @@ style Value {
               find_view_widget("Accordion")->parts.size() == 5 && find_view_widget("Slider")->parts.size() == 6 &&
               find_view_widget("Button")->parts.empty(),
           "The schema must list each kind's parts");
+}
+
+// A style's variant blocks lower to rules for the class `<style>.<variant>` after the style's own rules, so they replace
+// what the style declares, and `variant:` gives an element that class after the style's: a bare name, a string and a
+// component prop choose alike, and an empty string chooses none.
+void variants() {
+    PlaceholderTextShaper text;
+    const Color red{1, 0, 0, 1}, green{0, 1, 0, 1}, blue{0, 0, 1, 1};
+    const std::string chip = R"view(
+style Chip {
+    padding: 4
+    background: #00FF00
+    part marker { color: #00FF00 }
+    variant danger {
+        background: #FF0000
+        hover { background: #0000FF }
+        part marker { color: #0000FF }
+    }
+    variant plain { }
+}
+)view";
+    const auto chips = [](std::string_view header, std::string_view a, std::string_view b, std::string_view c) {
+        return std::string(header) + R"view(
+view Chips {
+    Column {
+        Checkbox { id: a  )view" +
+               std::string(a) + R"view(  label: "A"  checked: bind(on) }
+        Checkbox { id: b  )view" +
+               std::string(b) + R"view(  label: "B"  checked: bind(on) }
+        Checkbox { id: c  )view" +
+               std::string(c) + R"view(  label: "C"  checked: bind(on) }
+    }
+}
+)view";
+    };
+    const auto styled =
+        chips(chip, "style: Chip  variant: danger", "style: Chip  variant: \"plain\"", "style: Chip  variant: \"\"");
+    const auto classed =
+        chips("", "classes: \"Chip\" \"Chip.danger\"", "classes: \"Chip\" \"Chip.plain\"", "classes: \"Chip\"");
+    auto base = Solid(green).declarations();
+    base.padding = Edges{4, 4, 4, 4};
+    const StyleSheet host{{
+        {StyleSelector::of_class("Chip"), base, {}},
+        {StyleSelector::of_class("Chip::marker"), {.color = green}, {}},
+        {StyleSelector::of_class("Chip.danger"), Solid(red).declarations(), {}},
+        {StyleSelector::of_class("Chip.danger", {.hover = true}), Solid(blue).declarations(), {}},
+        {StyleSelector::of_class("Chip.danger::marker"), {.color = blue}, {}},
+        {StyleSelector::of_class("Chip.plain"), {}, {}},
+    }};
+    struct Run {
+        Runtime app;
+        Run(PlaceholderTextShaper& text, const StyleSheet* sheet, const std::string& source)
+            : app({.viewport = {320, 240}, .text = &text, .sheet = sheet}) {
+            (void)app.state("on", true);
+            take(app.mount(take(Runtime::load_view(source, "chips.kumihimo"))));
+        }
+    };
+    const auto sheet = take(take(Runtime::load_view(styled, "chips.kumihimo")).sheet());
+    check(sheet == host,
+          "Variant blocks must lower to rules for the classes `<style>.<variant>`, after the style's own");
+    Run view(text, nullptr, styled), cpp(text, &host, classed);
+    same(cpp.app, view.app, "A view's variants must present what the same classes and rules in C++ present");
+    const auto element = [](const Runtime& app, std::string_view id, std::size_t offset = 0) {
+        const auto& inspection = app.inspection();
+        return inspection.elements[take(resolve_target(inspection, AuthorIdTarget{std::string(id)})).index + offset]
+            .style;
+    };
+    check(element(view.app, "a").background == red && element(view.app, "b").background == green &&
+              element(view.app, "c").background == green,
+          "A variant's base rule must replace the style's, and `plain` and an empty string must keep the style's");
+    check(element(view.app, "a", 1).color == blue && element(view.app, "b", 1).color == green,
+          "A variant's part block must replace the style's part rule");
+    std::int64_t time = 0;
+    const auto centre = [&](const Runtime& app) {
+        const auto& elements = app.inspection().elements;
+        const auto geometry =
+            elements[take(resolve_target(app.inspection(), AuthorIdTarget{"a"})).index].geometry->border_box;
+        return Point{geometry.origin.x + geometry.size.width / 2, geometry.origin.y + geometry.size.height / 2};
+    };
+    for (auto* run : {&cpp, &view})
+        (void)take(run->app.dispatch({std::chrono::microseconds(++time), PointerMove{{1}, centre(run->app)}},
+                                     CommandSource::pointer));
+    same(cpp.app, view.app, "A hovered variant must present what the hovered host rules present");
+    check(element(view.app, "a").background == blue, "A variant's hover block must apply on hover");
+
+    // A component prop chooses the variant of its invocation, and an expression chooses one too.
+    const auto tagged = [](std::string_view header, std::string_view chosen) {
+        return std::string(header) + R"view(
+component Tagged {
+    prop tone: string
+    Checkbox { id: tagged  )view" +
+               std::string(chosen) +
+               R"view(  label: "T"  checked: bind(on) }
+}
+view Tags { Column { Tagged { tone: "danger" } } }
+)view";
+    };
+    Run prop(text, nullptr, tagged(chip, "style: Chip  variant: tone")),
+        prop_cpp(text, &host, tagged("", "classes: \"Chip\" \"Chip.danger\""));
+    same(prop_cpp.app, prop.app, "A component prop must choose a variant as a bare name does");
+    Run joined(text, nullptr, tagged(chip, "style: Chip  variant: \"dan\" + \"ger\""));
+    same(prop_cpp.app, joined.app, "An expression must choose a variant as a bare name does");
+
+    // Diagnostics, from load_view and check_view alike where the value is written out.
+    const auto expect = [&](const std::string& written, std::string_view code, std::string_view covered,
+                            const char* message) { check(reports(load(written), code, written, covered), message); };
+    const std::string plain = " view V { Text { text: \"A\"  style: S } }";
+    expect("style S { variant v { } variant v { } }" + plain, "view_property", "variant v { }",
+           "A repeated variant block must be reported");
+    expect("style S { variant v { pressed { } } }" + plain, "view_property", "pressed { }",
+           "A variant's block must be a state or a part");
+    expect("style S { variant v { part knob { } } }" + plain, "view_property", "part knob { }",
+           "A variant's part block must name a part some element composes");
+    expect("style S { variant v { variant w { } } }" + plain, "view_syntax", "variant",
+           "A variant block must not hold another");
+    expect("style S { part value { variant v { } } }" + plain, "view_syntax", "variant",
+           "A part block must not hold a variant");
+    expect("style S { variant: v }" + plain, "view_property", "variant: v",
+           "A style must not set `variant` as a property");
+    const std::string without = "view V { Text { text: \"A\"  variant: v } }";
+    expect(without, "view_property", "variant: v", "`variant` without `style` must be reported");
+    const std::string undeclared = "style S { variant v { } } view V { Text { text: \"A\"  style: S  variant: w } }";
+    expect(undeclared, "view_name", "w", "A variant the style does not declare must be reported");
+    const auto checked = [](const std::string& source) {
+        return Result<bool>{std::nullopt, check_view(take(LoadedView::parse(source, "test.kumihimo")))};
+    };
+    const auto declared = [](std::string_view header, std::string_view element) {
+        return std::string(header) + "view V {\n    input title: string\n    " + std::string(element) + "\n}";
+    };
+    const auto unknown = declared("style S { variant v { } } ", "Text { text: title  style: S  variant: w }");
+    const auto bare = declared("", "Text { text: title  variant: v }");
+    check(reports(checked(unknown), "view_name", unknown, "w") &&
+              reports(checked(bare), "view_property", bare, "variant: v"),
+          "check_view must report a written-out variant the style does not declare, and one without a style");
+    check(check_view(take(LoadedView::parse(declared(chip, "Text { text: title  style: Chip  variant: danger }"),
+                                            "test.kumihimo")))
+              .empty(),
+          "check_view must accept a declared variant");
+    const auto formatted =
+        take(format_view("style S{variant v{background:#FF0000 part marker{color:#0000FF}}}", "test.kumihimo"));
+    check(formatted == "style S {\n    variant v { background: #FF0000  part marker { color: #0000FF } }\n}\n",
+          "format_view must print a variant block as a part block");
 }
 
 // One Slider behavior in two presentations: a Settings Slider with the widget's look and a HUD Slider whose style's
@@ -4600,6 +4746,7 @@ int main() {
         styles();
         box_style_parity();
         parts();
+        variants();
         hud_slider();
         switch_parts();
         combobox_parts();
@@ -4644,7 +4791,7 @@ int main() {
         aliases_and_exports();
         formatting();
         std::cout
-            << ".kumihimo view parity, Settings widget, style, name binding, reload, composition, record, "
+            << ".kumihimo view parity, Settings widget, style, style variant, name binding, reload, composition, record, "
                "slot, binding prop, scoped ID, command argument, schema, LinePlot, shader, theme token, interface, host-free check, diagnostic, location, import and formatting checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
