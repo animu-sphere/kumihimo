@@ -8,6 +8,7 @@
 #include <charconv>
 #include <cmath>
 #include <deque>
+#include <functional>
 #include <set>
 #include <span>
 #include <utility>
@@ -87,6 +88,14 @@ struct detail::ViewTree {
     std::deque<TokenDeclaration> tokens;   // Each file's tokens in source order, as styles are.
     // For each file, by name: its own tokens and those of the files it imports.
     std::vector<std::map<std::string, const TokenDeclaration*, std::less<>>> visible_tokens;
+    std::deque<RecordDeclaration> records; // Each file's records, as tokens are.
+    // For each file, by name: its own records and those of the files it imports.
+    std::vector<std::map<std::string, const RecordDeclaration*, std::less<>>> visible_records;
+    // A record the view's own file reaches by name, or null.
+    const RecordDeclaration* record(std::string_view named) const {
+        const auto found = visible_records.front().find(named);
+        return found == visible_records.front().end() ? nullptr : found->second;
+    }
 };
 
 // Composes parsed elements with the C++ form functions, reporting every problem it finds. A name resolves to a
@@ -111,6 +120,9 @@ struct detail::ViewLoader {
         bool command = false;
         bool binding = false;
         CommandArguments arguments; // What a command prop's command is requested with.
+        // A `for` item of a list the interface declares as `list<Record>`: the record it is, whose fields alone it
+        // has.
+        const RecordDeclaration* record = nullptr;
     };
     std::vector<Local> locals; // Innermost last.
     // Each `for` being composed, innermost last: the element nesting it repeats elements at, whether it repeats over
@@ -321,8 +333,6 @@ struct detail::ViewLoader {
     // Checks the parameters a command's declaration names against the host's command: each one it declares the
     // command takes, of a type its values convert to, and each one the command requires without a default it declares.
     void check_parameters(const Requirement& requirement, const std::vector<CommandParameter>& taken) {
-        using P = CommandParameterType;
-        using T = Requirement::Type;
         for (const auto& declared : *requirement.parameters) {
             const auto found = std::find_if(taken.begin(), taken.end(),
                                             [&](const CommandParameter& p) { return p.name == declared.name; });
@@ -331,20 +341,10 @@ struct detail::ViewLoader {
                        "The host's '" + requirement.name + "' takes no parameter `" + declared.name + "`.");
                 continue;
             }
-            if (found->type == P::list || found->type == P::record) {
+            if (const auto why = mismatch(declared.type, *found))
                 report("view_interface", declared.span,
-                       "The host's '" + requirement.name + "' takes `" + declared.name + "` as a " +
-                           (found->type == P::list ? "list" : "record") + ", which a view cannot declare yet.");
-                continue;
-            }
-            const auto type = found->type == P::boolean ? T::boolean : found->type == P::number ? T::number : T::string;
-            if (type != declared.type) {
-                const char* const words[] = {"string", "bool", "", "", "number"};
-                report("view_interface", declared.span,
-                       "The host's '" + requirement.name + "' takes `" + declared.name + "` as a " +
-                           words[static_cast<int>(type)] + "; declare it as `" + declared.name + ": " +
-                           words[static_cast<int>(type)] + "`.");
-            }
+                       "The host's '" + requirement.name + "' takes `" + declared.name + "` as " + spelled(*found) +
+                           ": " + *why + ".");
         }
         for (const auto& parameter : taken)
             if (parameter.required && !parameter.default_value &&
@@ -353,6 +353,120 @@ struct detail::ViewLoader {
                 report("view_interface", requirement.span,
                        "The host's '" + requirement.name + "' requires `" + parameter.name +
                            "`; declare it among the command's parameters.");
+    }
+    // A host parameter's type as a view writes it, such as `list<record { id: string }>`.
+    static std::string spelled(const CommandParameter& p, bool outer = true) {
+        using P = CommandParameterType;
+        std::string made;
+        switch (p.type) {
+            case P::boolean:
+                made = "bool";
+                break;
+            case P::number:
+                made = "number";
+                break;
+            case P::string:
+            case P::enumeration:
+            case P::object_id:
+                made = "string";
+                break;
+            case P::list:
+                made = "list<" + (p.fields.size() == 1 ? spelled(p.fields.front(), false) : std::string()) + ">";
+                break;
+            case P::record:
+                made = "record {";
+                for (const auto& field : p.fields) made += " " + field.name + ": " + spelled(field) + "";
+                made += " }";
+                break;
+        }
+        return outer && !p.required && !p.default_value ? "optional<" + made + ">" : made;
+    }
+    // Why values of a written type do not convert to a host parameter, or nothing when they do: a string to a string,
+    // enumeration or object ID, a bool or number to its own, a list's items to its item and a record's fields to the
+    // host record's, each of which it declares, every one the host requires without a default included. An optional
+    // type needs a parameter the host does not require.
+    std::optional<std::string> mismatch(const TypeName& type, const CommandParameter& host) const {
+        using K = TypeName::Kind;
+        using P = CommandParameterType;
+        if (type.kind == K::optional) {
+            if (host.required && !host.default_value) return "it is required, so declare it without optional<...>";
+            return mismatch(type.item.front(), host);
+        }
+        const auto declare = "declare it as " + spelled(host, false);
+        switch (type.kind) {
+            case K::string:
+                if (host.type == P::string || host.type == P::enumeration || host.type == P::object_id) return {};
+                return declare;
+            case K::boolean:
+                if (host.type == P::boolean) return {};
+                return declare;
+            case K::number:
+                if (host.type == P::number) return {};
+                return declare;
+            case K::list:
+                if (host.type != P::list || host.fields.size() != 1) return declare;
+                if (const auto why = mismatch(type.item.front(), host.fields.front())) return "its items: " + *why;
+                return {};
+            case K::record: {
+                if (host.type != P::record) return declare;
+                const auto* record = tree.record(type.record);
+                if (!record) return {};
+                for (const auto& field : record->fields) {
+                    const auto taken = std::find_if(host.fields.begin(), host.fields.end(),
+                                                    [&](const CommandParameter& p) { return p.name == field.name; });
+                    if (taken == host.fields.end())
+                        return "record " + record->name + " declares field `" + field.name +
+                               "`, which it does not take";
+                    if (const auto why = mismatch(field.type, *taken))
+                        return "record " + record->name + "'s field `" + field.name + "`: " + *why;
+                }
+                for (const auto& field : host.fields)
+                    if (field.required && !field.default_value &&
+                        std::none_of(record->fields.begin(), record->fields.end(),
+                                     [&](const RecordDeclaration::Field& f) { return f.name == field.name; }))
+                        return "it requires field `" + field.name + "`, which record " + record->name +
+                               " does not declare";
+                return {};
+            }
+            case K::optional:
+                break;
+        }
+        return {};
+    }
+    // The parameter a written type declares, for a command check_view makes up: an optional one is not required.
+    static CommandParameter parameter_of(const ViewTree& tree, std::string name, const TypeName& type) {
+        using K = TypeName::Kind;
+        using P = CommandParameterType;
+        if (type.kind == K::optional) {
+            auto made = parameter_of(tree, std::move(name), type.item.front());
+            made.required = false;
+            return made;
+        }
+        CommandParameter made{.name = std::move(name)};
+        switch (type.kind) {
+            case K::string:
+                made.type = P::string;
+                break;
+            case K::boolean:
+                made.type = P::boolean;
+                break;
+            case K::number:
+                made.type = P::number;
+                break;
+            case K::list:
+                made.type = P::list;
+                made.fields.push_back(parameter_of(tree, "item", type.item.front()));
+                break;
+            case K::record:
+                made.type = P::record;
+                if (const auto* record = tree.record(type.record))
+                    for (const auto& field : record->fields)
+                        made.fields.push_back(parameter_of(tree, field.name, field.type));
+                break;
+            case K::optional:
+                break;
+        }
+        return made;
     }
 
     // The font the host registered under this name, preferring what the view binds. A host table, not a scope
@@ -397,9 +511,18 @@ struct detail::ViewLoader {
             return std::nullopt;
         }
         if (const auto record = record_of(name)) {
-            if (!checking)
+            const auto field = name.substr(record->size() + 1);
+            if (const auto* declared = local_entry(*record)->record) {
+                const auto found = std::find_if(declared->fields.begin(), declared->fields.end(),
+                                                [&](const RecordDeclaration::Field& f) { return f.name == field; });
                 report("view_name", span,
-                       "'" + std::string(*record) + "' has no field '" + name.substr(record->size() + 1) + "'.");
+                       found == declared->fields.end()
+                           ? "'" + std::string(*record) + "' is a " + declared->name + ", which declares no field '" +
+                                 field + "'."
+                           : "'" + std::string(*record) + "' has no '" + field + "': its optional field is absent.");
+            } else if (!checking) {
+                report("view_name", span, "'" + std::string(*record) + "' has no field '" + field + "'.");
+            }
             return std::nullopt;
         }
         return read_scope(name, span);
@@ -630,6 +753,127 @@ struct detail::ViewLoader {
         if (!arguments) return std::nullopt;
         return found->second.with(std::move(*arguments));
     }
+    // A record or list field's value as a parameter of a scalar type takes it, or nothing when its type differs.
+    static std::optional<CommandValue> converted(const ViewField& value, const CommandParameter& p) {
+        using P = CommandParameterType;
+        const auto* text = std::get_if<std::string>(&value);
+        if ((p.type == P::string || p.type == P::enumeration) && text) return CommandValue{*text};
+        if (p.type == P::object_id && text) return CommandValue{CommandObjectId{*text}};
+        if (p.type == P::number && std::holds_alternative<double>(value)) return CommandValue{std::get<double>(value)};
+        if (p.type == P::boolean && std::holds_alternative<bool>(value)) return CommandValue{std::get<bool>(value)};
+        return std::nullopt;
+    }
+    // A record a record parameter takes from a record's fields: each field it declares that the record has, and every
+    // one it requires without a default. `what` names the record where a problem is reported.
+    std::optional<CommandValue> record_argument(const ViewRecord& record, const CommandParameter& p,
+                                                const std::string& what, SourceSpan span, bool typed) {
+        CommandRecord made;
+        for (const auto& field : p.fields) {
+            const auto found = record.find(field.name);
+            if (found == record.end()) {
+                // check_view's records of an untyped list have no fields to give.
+                if (field.required && !field.default_value && (typed || !checking)) {
+                    report("view_value", span,
+                           what + " has no field '" + field.name + "', which `" + p.name + "` needs.");
+                    return std::nullopt;
+                }
+                continue;
+            }
+            if (field.type == CommandParameterType::list || field.type == CommandParameterType::record) {
+                report("view_value", span,
+                       "`" + p.name + "`'s field `" + field.name + "` takes " + spelled(field) +
+                           ", which a record's field does not give.");
+                return std::nullopt;
+            }
+            auto value = converted(found->second, field);
+            if (!value) {
+                report("view_value", span,
+                       what + " has '" + field.name + "' as " + type_of(found->second) + "; `" + p.name +
+                           "` takes it as " + spelled(field, false) + ".");
+                return std::nullopt;
+            }
+            made.fields.emplace(field.name, std::move(*value));
+        }
+        return CommandValue{std::move(made)};
+    }
+    // A list or record argument: for a record, the item of a `for` over records; for a list, a list the view reaches,
+    // whose strings or records give its items.
+    std::optional<CommandValue> structured_argument(const Property& argument, const CommandParameter& p,
+                                                    const std::string& command) {
+        const auto& written = argument.value;
+        const bool record = p.type == CommandParameterType::record;
+        if (written.form != Written::Form::name) {
+            report("view_value", written.span,
+                   record ? "Give `" + argument.name + "` a record: the item of a `for` over records."
+                          : "Give `" + argument.name + "` a list the view reaches, by its name.");
+            return std::nullopt;
+        }
+        const auto& name = written.text;
+        if (record) {
+            const auto* entry = local_entry(name);
+            if (!entry || entry->value || entry->command || entry->binding) {
+                report("view_value", written.span,
+                       "'" + name + "' is not a record; give `" + argument.name +
+                           "` the item of a `for` over records, which '" + command + "' takes as " + spelled(p) + ".");
+                return std::nullopt;
+            }
+            // The item's fields stand after it among the locals, as the innermost `for` over it pushed them.
+            ViewRecord fields;
+            const auto prefix = name + ".";
+            for (auto it = locals.rbegin(); it != locals.rend() && &*it != entry; ++it)
+                if (it->name.starts_with(prefix) && it->value)
+                    fields.emplace(it->name.substr(prefix.size()), *it->value);
+            return record_argument(fields, p, "'" + name + "'", written.span, entry->record != nullptr);
+        }
+        if (local(name)) {
+            report("view_value", written.span,
+                   "'" + name + "' is a prop or an item; give `" + argument.name + "` a list the view reaches.");
+            return std::nullopt;
+        }
+        if (!reaches(name, written.span, Reach::list)) return std::nullopt;
+        const auto& names = scope(name);
+        const auto found = names.lists_.find(name);
+        if (found == names.lists_.end()) {
+            report("view_name", written.span,
+                   names.contains(name) ? "'" + name + "' is not a list; `" + argument.name + "` takes one."
+                                        : "No list the view reaches is named '" + name + "'.");
+            return std::nullopt;
+        }
+        Items items;
+        try {
+            std::visit([&](const auto& list) { items = list.read(); }, found->second);
+        } catch (const ReactiveError& error) {
+            errors.push_back(error.diagnostic());
+            return std::nullopt;
+        }
+        if (p.fields.size() != 1) return std::nullopt;
+        const auto& item = p.fields.front();
+        CommandList made;
+        if (const auto* strings = std::get_if<std::vector<std::string>>(&items)) {
+            if (item.type != CommandParameterType::string && item.type != CommandParameterType::enumeration &&
+                item.type != CommandParameterType::object_id) {
+                report("view_value", written.span,
+                       "'" + name + "' is a list of strings; `" + argument.name + "` takes " + spelled(p, false) + ".");
+                return std::nullopt;
+            }
+            for (const auto& text : *strings) made.items.push_back(*converted(ViewField(text), item));
+        } else {
+            if (item.type != CommandParameterType::record) {
+                report("view_value", written.span,
+                       "'" + name + "' is a list of records; `" + argument.name + "` takes " + spelled(p, false) + ".");
+                return std::nullopt;
+            }
+            const auto& records = std::get<std::vector<ViewRecord>>(items);
+            const bool typed = typed_records(name) != nullptr;
+            for (std::size_t i = 0; i < records.size(); ++i) {
+                auto value = record_argument(records[i], item, "Record " + std::to_string(i) + " of '" + name + "'",
+                                             written.span, typed);
+                if (!value) return std::nullopt;
+                made.items.push_back(std::move(*value));
+            }
+        }
+        return CommandValue{std::move(made)};
+    }
     // The arguments a call gives, each read now and checked against the parameter it names, with every required
     // parameter given.
     std::optional<CommandArguments> command_arguments(const Written& call,
@@ -649,6 +893,14 @@ struct detail::ViewLoader {
             if (made.contains(argument.name)) {
                 report("view_property", argument.span, "Give `" + argument.name + "` once.");
                 valid = false;
+                continue;
+            }
+            if (parameter->type == P::list || parameter->type == P::record) {
+                auto structured = structured_argument(argument, *parameter, call.text);
+                if (structured)
+                    made.emplace(argument.name, std::move(*structured));
+                else
+                    valid = false;
                 continue;
             }
             const auto value = scalar(argument);
@@ -1698,13 +1950,17 @@ struct detail::ViewLoader {
                 const auto items = list(node);
                 if (!items) continue;
                 const auto* records = std::get_if<std::vector<ViewRecord>>(&*items);
+                const auto* declared = records ? typed_records(node.collection) : nullptr;
+                if (declared && !conforms(*records, *declared, node)) continue;
                 repetitions.push_back({&node, depth, records != nullptr, {}});
                 if (records)
                     for (const auto& record : *records) {
                         const auto outer = locals.size();
-                        locals.push_back({node.variable, std::nullopt});
+                        locals.push_back({.name = node.variable, .value = std::nullopt, .record = declared});
                         for (const auto& [field, value] : record)
-                            locals.push_back({node.variable + "." + field, value});
+                            if (!declared || std::any_of(declared->fields.begin(), declared->fields.end(),
+                                                         [&](const auto& f) { return f.name == field; }))
+                                locals.push_back({node.variable + "." + field, value});
                         children(node.children, out);
                         locals.resize(outer);
                     }
@@ -1786,6 +2042,45 @@ struct detail::ViewLoader {
         for (const auto& child : node.children) declared_slots(child, names);
         for (const auto& arm : node.arms)
             for (const auto& child : arm) declared_slots(child, names);
+    }
+
+    // The record a list the interface declares as `list<Record>` holds, for a name that reads no prop or item.
+    const RecordDeclaration* typed_records(std::string_view name) const {
+        if (local(name)) return nullptr;
+        for (const auto& requirement : tree.interface)
+            if (requirement.kind == Requirement::Kind::input && requirement.name == name && !requirement.record.empty())
+                return tree.record(requirement.record);
+        return nullptr;
+    }
+    // Whether a field's value is of a record field's type, optional or not.
+    static bool of_type(const ViewField& value, const TypeName& type) {
+        using K = TypeName::Kind;
+        const auto kind = type.kind == K::optional ? type.item.front().kind : type.kind;
+        return (kind == K::string && std::holds_alternative<std::string>(value)) ||
+               (kind == K::number && std::holds_alternative<double>(value)) ||
+               (kind == K::boolean && std::holds_alternative<bool>(value));
+    }
+    // Whether every record of a typed list has each field its record declares, unless optional, of its type; reports
+    // the first that does not at the `for`'s list.
+    bool conforms(const std::vector<ViewRecord>& records, const RecordDeclaration& declared, const Node& node) {
+        for (std::size_t i = 0; i < records.size(); ++i)
+            for (const auto& field : declared.fields) {
+                const auto found = records[i].find(field.name);
+                const auto which = "Record " + std::to_string(i) + " of '" + node.collection + "'";
+                if (found == records[i].end()) {
+                    if (field.type.kind == TypeName::Kind::optional) continue;
+                    report("view_value", node.collection_span,
+                           which + " has no field '" + field.name + "', which " + declared.name + " requires.");
+                    return false;
+                }
+                if (!of_type(found->second, field.type)) {
+                    report("view_value", node.collection_span,
+                           which + " has '" + field.name + "' as " + type_of(found->second) + "; " + declared.name +
+                               " declares it " + field.type.text() + ".");
+                    return false;
+                }
+            }
+        return true;
     }
 
     // The records of a list a property names, such as a Table's rows.
@@ -2740,10 +3035,11 @@ namespace {
 struct ImportLoader {
     const ViewSources& sources;
     detail::ViewTree& tree;
-    std::vector<std::string> loading;                             // Files being loaded, outermost first.
-    std::vector<std::vector<const Component*>> own;               // Each loaded file's components.
-    std::vector<std::vector<const Style*>> own_styles;            // Each loaded file's styles.
-    std::vector<std::vector<const TokenDeclaration*>> own_tokens; // Each loaded file's tokens.
+    std::vector<std::string> loading;                               // Files being loaded, outermost first.
+    std::vector<std::vector<const Component*>> own;                 // Each loaded file's components.
+    std::vector<std::vector<const Style*>> own_styles;              // Each loaded file's styles.
+    std::vector<std::vector<const TokenDeclaration*>> own_tokens;   // Each loaded file's tokens.
+    std::vector<std::vector<const RecordDeclaration*>> own_records; // Each loaded file's records.
 
     [[noreturn]] static void fail(const std::string& file, SourceSpan span, std::string message,
                                   const char* code = "view_import") {
@@ -2790,6 +3086,8 @@ struct ImportLoader {
         own_styles.emplace_back();
         own_tokens.emplace_back();
         tree.visible_tokens.emplace_back();
+        own_records.emplace_back();
+        tree.visible_records.emplace_back();
         if (imported)
             for (const auto& declaration : parsed.declarations)
                 if (declaration.kind == Declaration::Kind::view)
@@ -2889,6 +3187,7 @@ struct ImportLoader {
             }
             for (const auto* style : own_styles[found]) tree.visible_styles[module].emplace(style->name, style);
             for (const auto* token : own_tokens[found]) tree.visible_tokens[module].emplace(token->name, token);
+            for (const auto* record : own_records[found]) tree.visible_records[module].emplace(record->name, record);
         }
         for (auto& [name, component] : parsed.components) {
             component.module = module;
@@ -2921,8 +3220,37 @@ struct ImportLoader {
             own_tokens[module].push_back(&stored);
             tree.visible_tokens[module].emplace(stored.name, &stored);
         }
+        // A record names a type the whole view shares.
+        for (auto& record : parsed.records) {
+            for (const auto& earlier : tree.records)
+                if (earlier.name == record.name)
+                    fail(file, record.name_span,
+                         "Record '" + record.name + "' is declared in both " + tree.files[earlier.module] + " and " +
+                             file + "; a record names a type the whole view shares.");
+            record.module = module;
+            const auto& stored = tree.records.emplace_back(std::move(record));
+            own_records[module].push_back(&stored);
+            tree.visible_records[module].emplace(stored.name, &stored);
+        }
         loading.pop_back();
         if (!imported) {
+            // The interface names records its file reaches.
+            const auto known = [&](const std::string& name, SourceSpan span) {
+                if (!tree.visible_records[module].contains(name))
+                    fail(file, span,
+                         "No record is named '" + name + "'; declare `record " + name +
+                             " { ... }` in this file or one it imports.",
+                         "view_name");
+            };
+            const std::function<void(const TypeName&)> visit = [&](const TypeName& type) {
+                if (type.kind == TypeName::Kind::record) known(type.record, type.span);
+                for (const auto& item : type.item) visit(item);
+            };
+            for (const auto& requirement : parsed.interface) {
+                if (!requirement.record.empty()) known(requirement.record, requirement.record_span);
+                if (requirement.parameters)
+                    for (const auto& parameter : *requirement.parameters) visit(parameter.type);
+            }
             tree.name = std::move(parsed.name);
             tree.interface = std::move(parsed.interface);
             tree.root = std::move(parsed.root);
@@ -2940,7 +3268,7 @@ std::optional<std::string> import_path(std::string_view path, std::string_view f
 Result<LoadedView> LoadedView::parse(std::string_view source, std::string file, const ViewSources& sources) {
     auto tree = std::make_shared<detail::ViewTree>();
     try {
-        ImportLoader{sources, *tree, {}, {}, {}, {}}.load(source, file, false);
+        ImportLoader{sources, *tree, {}, {}, {}, {}, {}}.load(source, file, false);
     } catch (const Failure& failure) {
         return {std::nullopt, {failure.diagnostic}};
     }
@@ -3027,10 +3355,7 @@ std::vector<Diagnostic> check_view(const LoadedView& view, const ViewShaders& sh
             Command made(name, name);
             if (requirement.parameters)
                 for (const auto& parameter : *requirement.parameters)
-                    made.parameter({.name = parameter.name,
-                                    .type = parameter.type == T::boolean  ? CommandParameterType::boolean
-                                            : parameter.type == T::number ? CommandParameterType::number
-                                                                          : CommandParameterType::string});
+                    made.parameter(detail::ViewLoader::parameter_of(tree, parameter.name, parameter.type));
             if (auto handle = probe.command(std::move(made))) scope.command(*handle.value);
             continue;
         }
@@ -3061,9 +3386,21 @@ std::vector<Diagnostic> check_view(const LoadedView& view, const ViewShaders& sh
                 case T::strings:
                     scope.list(name, Value<std::vector<std::string>>(std::vector<std::string>{"item"}));
                     break;
-                case T::records:
-                    scope.list(name, Value<std::vector<ViewRecord>>(std::vector<ViewRecord>{ViewRecord{}}));
+                case T::records: {
+                    // A typed list's record has each field it declares, so the view's reads of them are checked.
+                    ViewRecord made;
+                    if (const auto* record = requirement.record.empty() ? nullptr : tree.record(requirement.record))
+                        for (const auto& field : record->fields) {
+                            using N = TypeName::Kind;
+                            const auto kind =
+                                field.type.kind == N::optional ? field.type.item.front().kind : field.type.kind;
+                            made.emplace(field.name, kind == N::number    ? ViewField(0.0)
+                                                     : kind == N::boolean ? ViewField(false)
+                                                                          : ViewField(std::string()));
+                        }
+                    scope.list(name, Value<std::vector<ViewRecord>>(std::vector<ViewRecord>{std::move(made)}));
                     break;
+                }
                 case T::data:
                 case T::command:
                     scope.data(name, Value<Unknown>(Unknown{}));

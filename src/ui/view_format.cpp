@@ -34,7 +34,13 @@ public:
             }
             std::vector<Member> items;
             const char* keyword = "view ";
-            if (declaration.kind == Declaration::Kind::style) {
+            if (declaration.kind == Declaration::Kind::record) {
+                keyword = "record ";
+                const auto record =
+                    std::find_if(parsed.records.begin(), parsed.records.end(),
+                                 [&](const RecordDeclaration& record) { return record.name == declaration.name; });
+                for (const auto& field : record->fields) items.push_back({field.span, nullptr});
+            } else if (declaration.kind == Declaration::Kind::style) {
                 keyword = "style ";
                 const auto style = std::find_if(parsed.styles.begin(), parsed.styles.end(),
                                                 [&](const Style& style) { return style.name == declaration.name; });
@@ -53,7 +59,7 @@ public:
             }
             const auto close = declaration.span.end - 1;
             if (items.empty() && !comment_in(declaration.span)) {
-                // An empty style.
+                // An empty style or record.
                 flush(declaration.span.begin, 0);
                 begin_line(0, declaration.span.begin);
                 out_ += keyword + declaration.name + " { }";

@@ -1509,6 +1509,119 @@ void command_argument_diagnostics() {
               .empty(),
           "check_view must accept a call that matches the declaration");
 }
+// `record` declarations type a view's lists and its commands' record, list and optional parameters: a `for` item is
+// given as a record and a list the view reaches as a list, each converted by the host's parameters, and the
+// declarations, the host's records and the fields a view reads are checked.
+void structured_types() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {320, 200}, .text = &text});
+    const CommandParameter row{.name = "row",
+                               .type = CommandParameterType::record,
+                               .fields = {{.name = "id", .type = CommandParameterType::object_id},
+                                          {.name = "weight", .type = CommandParameterType::number},
+                                          {.name = "note", .type = CommandParameterType::string, .required = false}}};
+    auto rows_parameter = CommandParameter{.name = "rows", .type = CommandParameterType::list, .fields = {row}};
+    rows_parameter.fields.front().name = "item";
+    std::vector<CommandArguments> requested;
+    const auto keep = [&](Change& change) { requested.push_back(change.arguments()); };
+    const auto pick = take(app.command(Command("app.pick", "Pick").parameter(row).run(keep)));
+    const auto move =
+        take(app.command(Command("app.move", "Move")
+                             .parameter(rows_parameter)
+                             .parameter({.name = "tags",
+                                         .type = CommandParameterType::list,
+                                         .required = false,
+                                         .fields = {{.name = "tag", .type = CommandParameterType::string}}})
+                             .run(keep)));
+    check(app.objects(CommandObjectIds{"a", "b"}).empty(), "The fixture publishes its object IDs");
+    const auto rows = app.state(
+        "rows", std::vector<ViewRecord>{{{"id", std::string("a")}, {"weight", 2.0}},
+                                        {{"id", std::string("b")}, {"weight", 3.0}, {"note", std::string("n")}}});
+    (void)app.state("tags", std::vector<std::string>{"x", "y"});
+    const std::string source = R"view(
+record Row {
+    id: string
+    weight: number
+    note: optional<string>
+}
+
+view Moves {
+    input rows: list<Row>
+    input tags: list<string>
+    command app.pick(row: Row)
+    command app.move(rows: list<Row>, tags: optional<list<string>>)
+    Column {
+        id: root
+        for row in rows {
+            Button { key: row.id  id: "pick-" + row.id  label: row.id  on activate: app.pick(row: row) }
+        }
+        Button { id: all  label: "All"  on activate: app.move(rows: rows, tags: tags) }
+    }
+}
+)view";
+    take(app.mount(take(Runtime::load_view(source, "moves.kumihimo"))));
+    for (const auto* id : {"pick-a", "pick-b", "all"}) (void)take(app.activate(id));
+    const auto a = CommandValue{CommandRecord{{{"id", CommandObjectId{"a"}}, {"weight", 2.0}}}};
+    const auto b =
+        CommandValue{CommandRecord{{{"id", CommandObjectId{"b"}}, {"weight", 3.0}, {"note", std::string("n")}}}};
+    check(requested.size() == 3 && requested[0] == CommandArguments{{"row", a}} &&
+              requested[1] == CommandArguments{{"row", b}} &&
+              requested[2] == CommandArguments{{"rows", CommandList{{a, b}}},
+                                               {"tags", CommandList{{std::string("x"), std::string("y")}}}},
+          "A `for` item must be given as a record and a list as a list, each converted by the host's parameters");
+    check(take(format_view(source, "moves.kumihimo")) == source.substr(1), "A record must format canonically");
+    (void)rows;
+    (void)pick;
+    (void)move;
+
+    const auto scope = ViewScope().command(pick).command(move).list(
+        "rows", Value<std::vector<ViewRecord>>(std::vector<ViewRecord>{{{"id", std::string("a")}, {"weight", 1.0}}}));
+    const auto heavy = ViewScope().list("rows", Value<std::vector<ViewRecord>>(std::vector<ViewRecord>{
+                                                    {{"id", std::string("a")}, {"weight", std::string("heavy")}}}));
+    const auto expect = [&](std::string_view written, std::string_view code, std::string_view covered,
+                            const char* message) {
+        check(reports(load(written, scope), code, written, covered), message);
+    };
+    const std::string row_record = "record Row { id: string  weight: number  note: optional<string> }\n";
+    expect("view V { input rows: list<Missing>  Column { } }", "view_name", "Missing",
+           "A list of an undeclared record must be reported");
+    expect("record R { a: string  a: number }\nview V { Column { } }", "view_syntax", "a",
+           "A field must be declared once");
+    expect("record R { a: list<string> }\nview V { Column { } }", "view_syntax", "list",
+           "A record's field must be a string, bool, number or an optional one");
+    expect("record R { a: string }\nview V { command app.pick(row: R)  Column { } }", "view_interface", "row: R",
+           "A record without a field the host requires must be reported");
+    expect("record R { id: string  weight: number  extra: bool }\nview V { command app.pick(row: R)  Column { } }",
+           "view_interface", "row: R", "A record field the host does not take must be reported");
+    expect(row_record + "view V { command app.pick(row: optional<Row>)  Column { } }", "view_interface",
+           "row: optional<Row>", "An optional declaration of a required parameter must be reported");
+    expect(row_record + "view V { command app.move(rows: list<string>)  Column { } }", "view_interface",
+           "rows: list<string>", "A list of another item type must be reported");
+    expect(row_record +
+               "view V { input rows: list<Row>  Column { for row in rows { Text { key: row.id  text: row.nope } } } }",
+           "view_name", "row.nope", "Reading a field the record does not declare must be reported");
+    const auto mistyped = row_record + "view V { input rows: list<Row>  Column { for row in rows { Text { key: row.id  "
+                                       "text: row.id } } } }";
+    check(reports(load(mistyped, heavy), "view_value", mistyped, "rows"),
+          "A host record whose field has another type must be reported at the list");
+    expect(row_record + "view V { input rows: list<Row>  command app.pick(row: Row)  Column { for row in rows { "
+                        "Button { key: row.id  id: row.id  label: \"P\"  on activate: app.pick(row: \"a\") } } } }",
+           "view_value", "\"a\"", "A record parameter must be given a record item");
+
+    // check_view reads a typed list's declared fields and checks calls against the declared parameters.
+    const auto checked = [](const std::string& written) {
+        return Result<bool>{std::nullopt, check_view(take(LoadedView::parse(written, "test.kumihimo")))};
+    };
+    const auto typed = row_record + "view V {\n    input rows: list<Row>\n    command app.pick(row: Row)\n"
+                                    "    Column { for row in rows { Button { key: row.id  id: row.id  label: ";
+    check(
+        check_view(take(LoadedView::parse(typed + "row.id  on activate: app.pick(row: row) } } }\n}", "test.kumihimo")))
+            .empty(),
+        "check_view must accept reads of declared fields and a record given to a record parameter");
+    const auto misspelled = typed + "row.nmae  on activate: app.pick(row: row) } } }\n}";
+    check(reports(checked(misspelled), "view_name", misspelled, "row.nmae"),
+          "check_view must report a field the record does not declare");
+}
 // Components with props and a Slot, `if`/`else if`/`else`, `for` over a list, and expressions, composed again for
 // every replacement once mounted.
 void composition() {
@@ -4772,6 +4885,7 @@ int main() {
         scoped_id_diagnostics();
         command_argument_parity();
         command_argument_diagnostics();
+        structured_types();
         schema();
         line_plot_parity();
         external_texture_parity();
@@ -4792,7 +4906,7 @@ int main() {
         formatting();
         std::cout
             << ".kumihimo view parity, Settings widget, style, style variant, name binding, reload, composition, record, "
-               "slot, binding prop, scoped ID, command argument, schema, LinePlot, shader, theme token, interface, host-free check, diagnostic, location, import and formatting checks passed\n";
+               "slot, binding prop, scoped ID, command argument, structured type, schema, LinePlot, shader, theme token, interface, host-free check, diagnostic, location, import and formatting checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
