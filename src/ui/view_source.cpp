@@ -230,7 +230,8 @@ struct detail::ViewLoader {
         if (found) switch (reach) {
                 case Reach::read:
                     allowed = found->kind == K::binding ||
-                              (found->kind == K::input && !list(found->type) && found->type != T::data);
+                              (found->kind == K::input && !list(found->type) && found->type != T::data &&
+                               found->type != T::image && found->type != T::font);
                     break;
                 case Reach::bind:
                     allowed = found->kind == K::binding;
@@ -239,7 +240,7 @@ struct detail::ViewLoader {
                     allowed = found->kind == K::input && list(found->type);
                     break;
                 case Reach::data:
-                    allowed = found->kind == K::input && found->type == T::data;
+                    allowed = found->kind == K::input && (found->type == T::data || found->type == T::image);
                     break;
                 case Reach::command:
                     allowed = found->kind == K::command;
@@ -311,17 +312,34 @@ struct detail::ViewLoader {
                 supplied = listed == (requirement.type == T::strings ? 0 : 1);
             else if (requirement.type == T::data)
                 supplied = names.data_.contains(requirement.name);
+            else if (requirement.type == T::image) {
+                const auto found = names.data_.find(requirement.name);
+                supplied = found != names.data_.end() && found->second.type == std::type_index(typeid(ImageHandle));
+            } else if (requirement.type == T::font)
+                supplied = bound.fonts_.contains(requirement.name) || fallback.fonts_.contains(requirement.name);
             else
                 supplied = is(requirement.type);
             if (supplied) continue;
-            const char* const types[] = {"a string",          "a bool",      "an int",  "a float",
-                                         "an int or float",   "a text edit", "a color", "a list of strings",
-                                         "a list of records", "host data",   ""};
+            const char* const types[] = {"a string",
+                                         "a bool",
+                                         "an int",
+                                         "a float",
+                                         "an int or float",
+                                         "a text edit",
+                                         "a color",
+                                         "a list of strings",
+                                         "a list of records",
+                                         "host data",
+                                         "an ImageHandle given as host data",
+                                         "a font registered under the name",
+                                         ""};
             const std::string type = types[static_cast<int>(requirement.type)];
-            const auto need = requirement.kind == K::command   ? std::string("a registered command")
-                              : requirement.kind == K::binding ? type + " state to bind"
-                              : requirement.type == T::data    ? type
-                                                               : type + " to read";
+            const auto need =
+                requirement.kind == K::command   ? std::string("a registered command")
+                : requirement.kind == K::binding ? type + " state to bind"
+                : requirement.type == T::data || requirement.type == T::image || requirement.type == T::font
+                    ? type
+                    : type + " to read";
             report("view_interface", requirement.span,
                    names.contains(requirement.name)
                        ? "'" + requirement.name + "' is not " + need + ", which the view's interface declares."
@@ -428,6 +446,11 @@ struct detail::ViewLoader {
                                " does not declare";
                 return {};
             }
+            case K::image:
+            case K::font:
+                // The resource's identity, the file it imports or a host font's name.
+                if (host.type == P::string || host.type == P::object_id) return {};
+                return declare + ", or give it a string or object ID parameter";
             case K::optional:
                 break;
         }
@@ -445,6 +468,8 @@ struct detail::ViewLoader {
         CommandParameter made{.name = std::move(name)};
         switch (type.kind) {
             case K::string:
+            case K::image:
+            case K::font:
                 made.type = P::string;
                 break;
             case K::boolean:
@@ -876,8 +901,38 @@ struct detail::ViewLoader {
     }
     // The arguments a call gives, each read now and checked against the parameter it names, with every required
     // parameter given.
+    // The type the view's interface declares a command's parameter with, inside any optional<...>, or nothing.
+    const TypeName* declared_type(std::string_view command, std::string_view parameter) const {
+        for (const auto& requirement : tree.interface)
+            if (requirement.kind == Requirement::Kind::command && !requirement.family && requirement.name == command &&
+                requirement.parameters)
+                for (const auto& declared : *requirement.parameters)
+                    if (declared.name == parameter)
+                        return declared.type.kind == TypeName::Kind::optional ? &declared.type.item.front()
+                                                                              : &declared.type;
+        return nullptr;
+    }
+    // A resource a call passes, as its identity: the file of an image or a font the file imports, such as
+    // `images/tiles.png`, or the name of a font the host registered, which check_view, without a host, accepts.
+    std::optional<std::string> resource_argument(const Property& argument, TypeName::Kind kind) {
+        const auto& written = argument.value;
+        const bool image = kind == TypeName::Kind::image;
+        if (written.form == Written::Form::name && !local(written.text)) {
+            const auto& imports = (image ? tree.images : tree.fonts)[modules.back()];
+            if (const auto found = imports.find(written.text); found != imports.end()) return found->second.file;
+            if (!image && (checking || bound.fonts_.contains(written.text) || fallback.fonts_.contains(written.text)))
+                return written.text;
+        }
+        report("view_value", written.span,
+               image ? "Give `" + argument.name +
+                           "` an image the file imports, by its alias: `import image \"<file>\" as "
+                           "<Alias>`."
+                     : "Give `" + argument.name + "` a font the file imports or the host registered, by its name.");
+        return std::nullopt;
+    }
     std::optional<CommandArguments> command_arguments(const Written& call,
                                                       const std::vector<CommandParameter>& parameters) {
+        using TK = TypeName::Kind;
         using P = CommandParameterType;
         CommandArguments made;
         bool valid = true;
@@ -893,6 +948,17 @@ struct detail::ViewLoader {
             if (made.contains(argument.name)) {
                 report("view_property", argument.span, "Give `" + argument.name + "` once.");
                 valid = false;
+                continue;
+            }
+            if (const auto* type = declared_type(call.text, argument.name);
+                type && (type->kind == TK::image || type->kind == TK::font)) {
+                // The interface checked that the host takes the identity as a string or an object ID.
+                if (const auto identity = resource_argument(argument, type->kind))
+                    made.emplace(argument.name, parameter->type == P::object_id
+                                                    ? CommandValue{CommandObjectId{*identity}}
+                                                    : CommandValue{*identity});
+                else
+                    valid = false;
                 continue;
             }
             if (parameter->type == P::list || parameter->type == P::record) {
@@ -3528,6 +3594,12 @@ std::vector<Diagnostic> check_view(const LoadedView& view, const ViewShaders& sh
                 case T::data:
                 case T::command:
                     scope.data(name, Value<Unknown>(Unknown{}));
+                    break;
+                case T::image:
+                    scope.data(name, Value<ImageHandle>(ImageHandle{}));
+                    break;
+                case T::font:
+                    scope.font(name, FontId{});
                     break;
             }
         } catch (const ReactiveError& error) {
