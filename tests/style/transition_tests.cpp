@@ -363,6 +363,40 @@ void effects_and_paint_fields() {
           "Without the box_shadow flag a shadow list changes at once");
 }
 
+// A field's own timing replaces the transition's duration and easing for it, so one change eases two fields over
+// different times; validation requires the transition to name a timed field.
+void per_field_timing() {
+    const auto ui = tree();
+    Transition mixed{{.background = true, .corner_radius = true}, 1, Easing::linear};
+    mixed.timings.corner_radius = TransitionTiming{.5f, Easing::linear};
+    check(mixed.timing(&TransitionTimings::corner_radius) == TransitionTiming{.5f, Easing::linear} &&
+              mixed.timing(&TransitionTimings::background) == TransitionTiming{1, Easing::linear},
+          "A field's timing must be its own entry, or the transition's duration and easing");
+    auto first = styles_for(*ui, white, mixed), second = styles_for(*ui, blue, mixed);
+    second[1].corner_radius = 8;
+    StyleTransitions transitions;
+    check(transitions.update(*ui, first, 0).empty() && transitions.update(*ui, second, 0).empty(),
+          "Generations with per-field timing are accepted");
+    const auto quarter = transitions.present(.25)[1];
+    check(near(quarter.corner_radius, 4) && near(quarter.background, {.8f, .85f, .95f, 1}),
+          "Each field must ease over its own time");
+    const auto half = transitions.present(.5)[1];
+    check(half.corner_radius == 8 && near(half.background, {.6f, .7f, .9f, 1}) && transitions.settles_at() == 1.0,
+          "A field whose own time has passed must present its target while a longer one runs on");
+
+    auto unnamed = styles_for(*ui, blue, Transition{{.background = true}, 1});
+    unnamed[1].transition->timings.opacity = TransitionTiming{1, Easing::ease};
+    check(has(validate(unnamed[1], "/style"), "transition_timing", "/style/transition/timings/opacity"),
+          "A timing for a field the transition does not name must be rejected");
+    auto negative = styles_for(*ui, blue, Transition{{.background = true}, 1});
+    negative[1].transition->timings.background = TransitionTiming{-1, Easing::ease};
+    check(has(validate(negative[1], "/style"), "out_of_range", "/style/transition/timings/background/duration"),
+          "A negative field timing must be rejected");
+    negative[1].transition->timings.background = TransitionTiming{1, static_cast<Easing>(9)};
+    check(has(validate(negative[1], "/style"), "unknown_value", "/style/transition/timings/background/easing"),
+          "An undeclared field easing must be rejected");
+}
+
 void diagnostics_and_resolution() {
     const auto ui = tree();
     StyleTransitions transitions;
@@ -434,6 +468,7 @@ int main() {
         snapping_rules();
         effects_and_paint_fields();
         diagnostics_and_resolution();
+        per_field_timing();
         std::cout << "Style transition checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

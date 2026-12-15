@@ -3578,6 +3578,122 @@ view V {
           "The formatter must write size and gradient tokens canonically");
 }
 
+// A style's `transition { <field>: <time> [<easing>] ... }` lowers to a Transition naming those fields with their own
+// timings: a changed style eases each field over its own time as the same C++ declaration does, `all` names every
+// field with the transition's timing, and an empty block declares none.
+void transitions() {
+    PlaceholderTextShaper text;
+    const std::string styles = R"view(
+style Dim {
+    height: 40
+    corner_radius: 0
+    background: #1A1A4D
+    transition { background: 1s linear  corner_radius: 500ms linear }
+}
+style Lit {
+    height: 40
+    corner_radius: 8
+    background: #00CCE6
+    transition { background: 1s linear  corner_radius: 500ms linear }
+}
+)view";
+    const std::string source = styles + R"view(
+view V {
+    Column {
+        id: root
+        if lit { Column { id: card  style: Lit } } else { Column { id: card  style: Dim } }
+    }
+}
+)view";
+    Transition timed{{.background = true, .corner_radius = true}};
+    timed.timings.background = TransitionTiming{1, Easing::linear};
+    timed.timings.corner_radius = TransitionTiming{.5f, Easing::linear};
+    const auto sheet = take(take(Runtime::load_view(source, "motion.kumihimo")).sheet());
+    check(sheet.rules.size() == 2 && sheet.rules[0].declarations.transition == std::optional<Transition>{timed},
+          "A transition block must lower to a Transition naming its fields with their own timings");
+
+    // The view eases what the same C++ transition eases.
+    const Color dim{0x1a / 255.0f, 0x1a / 255.0f, 0x4d / 255.0f, 1}, lit{0, 0xcc / 255.0f, 0xe6 / 255.0f, 1};
+    const auto run = [&](bool view) {
+        auto app =
+            std::make_unique<Runtime>(RuntimeOptions{.viewport = {320, 120}, .text = &text, .transitions = true});
+        const auto on = app->state("lit", false);
+        if (view)
+            take(app->mount(take(Runtime::load_view(source, "motion.kumihimo"))));
+        else
+            take(app->mount([on, dim, lit, timed] {
+                return Column({Column({})
+                                   .id("card")
+                                   .height(40.f)
+                                   .style({.corner_radius = on.read() ? 8.f : 0.f})
+                                   .fill(Solid(on.read() ? lit : dim))
+                                   .transition(timed)})
+                    .id("root");
+            }));
+        return std::pair{std::move(app), on};
+    };
+    const auto card = [](const Runtime& app) {
+        for (const auto& command : app.frame().commands)
+            if (const auto* rect = std::get_if<DrawRect>(&command); rect && rect->rect.size.height == 40) return *rect;
+        throw std::runtime_error("The card is missing from paint");
+    };
+    auto [view, view_lit] = run(true);
+    auto [cpp, cpp_lit] = run(false);
+    for (auto* app : {&view, &cpp}) {
+        auto& state = app == &view ? view_lit : cpp_lit;
+        (void)take((*app)->update([&](Change& change) { change.set(state, true); }));
+    }
+    for (const double time : {.25, .5, 1.0}) {
+        (void)take(view->advance(time));
+        (void)take(cpp->advance(time));
+        check(card(*view).color == card(*cpp).color && card(*view).corner_radius == card(*cpp).corner_radius,
+              "A view's transition must paint what the same C++ transition paints");
+    }
+    (void)take(view->update([&](Change& change) { change.set(view_lit, false); }));
+    (void)take(view->advance(1.25));
+    const auto quarter = card(*view);
+    check(std::abs(quarter.corner_radius - 4) < .01f && quarter.color != dim && quarter.color != lit,
+          "Each field must ease over its own time: a radius half way after a quarter second while the fill runs on");
+    (void)take(view->advance(1.5));
+    check(card(*view).corner_radius == 0 && card(*view).color != dim && view->transitions_settle() == 2.0,
+          "A field whose own time has passed must present its target while a longer one runs on");
+
+    // `all` names every field; the fields it also names keep their own timing; an empty block declares none.
+    const auto lowered = [](const std::string& style) {
+        const auto made = take(take(LoadedView::parse(style + "\nview V { Column { } }", "test.kumihimo")).sheet());
+        return made.rules;
+    };
+    auto every = lowered("style S { transition { all: 200ms ease_in  opacity: 1s } hover { transition { } } }");
+    Transition all{TransitionProperties::all(), .2f, Easing::ease_in};
+    all.timings.opacity = TransitionTiming{1, Easing::ease};
+    check(every.size() == 2 && every[0].declarations.transition == std::optional<Transition>{all} &&
+              every[1].declarations.transition == std::optional<std::optional<Transition>>{std::optional<Transition>{}},
+          "`all` must name every field with the transition's timing, and an empty block must declare none");
+
+    // Diagnostics.
+    const auto expect = [&](const std::string& written, std::string_view code, std::string_view covered,
+                            const char* message) {
+        const auto source = written + " view V { Column { } }";
+        auto parsed = LoadedView::parse(source, "test.kumihimo");
+        const auto result = parsed ? parsed.value->sheet() : Result<StyleSheet>{std::nullopt, parsed.diagnostics};
+        check(reports(result, code, source, covered), message);
+    };
+    expect("style S { transition { display: 1s } }", "view_property", "display",
+           "A field a transition cannot ease must be reported");
+    expect("style S { transition { color: 1s  color: 2s } }", "view_property", "color: 2s",
+           "A field timed twice must be reported");
+    expect("style S { transition { color: 1s bounce } }", "view_value", "bounce", "An unknown easing must be reported");
+    expect("style S { transition { color: 1 } }", "view_syntax", "1", "A time without its unit must be reported");
+    expect("style S { transition { color: -1s } }", "view_value", "-1s", "A negative time must be reported");
+    check(lowered("style S { part value { hover { transition { color: 100ms } } } }")
+              .back()
+              .declarations.transition.has_value(),
+          "A part's state block must take a transition");
+    check(take(format_view("style S{transition{background:150ms ease_out opacity:300ms}}", "test.kumihimo")) ==
+              "style S {\n    transition { background: 150ms ease_out  opacity: 300ms }\n}\n",
+          "The formatter must write a transition block canonically");
+}
+
 // A horizontal RadioGroup written in a view presents what the same C++ RadioGroup presents, and a press, an arrow
 // key and Activate check the same keys in both.
 void radio_group_parity() {
@@ -4986,6 +5102,7 @@ int main() {
         shader_animation();
         theme_tokens();
         token_types();
+        transitions();
         diagnostics();
         runtime_names();
         reload();

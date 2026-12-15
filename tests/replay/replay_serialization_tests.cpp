@@ -721,6 +721,17 @@ void transition_styles_round_trip() {
     check(moving.find("\"properties\":[\"background\",\"box_shadow\",\"outline\",\"layout\"]") != std::string::npos &&
               load(moving) == source,
           "A layout transition encodes and loads as the last property");
+    source.styles[0].transition->timings.outline = kumihimo::TransitionTiming{.25f, kumihimo::Easing::linear};
+    const auto timed = save(source);
+    check(timed.find("\"timings\":{\"outline\":{\"duration\":0.25,\"easing\":\"linear\"}}") != std::string::npos &&
+              load(timed) == source && save(load(timed)) == timed,
+          "A field's own timing must encode under `timings` and round-trip");
+    auto rejected = kumihimo::load_replay(changed(timed, "\"timings\":{\"outline\"", "\"timings\":{\"opacity\""));
+    check(!rejected && has(rejected.diagnostics, "transition_timing", "/styles/0/transition/timings/opacity"),
+          "A timing for a field the transition does not name must reject");
+    rejected = kumihimo::load_replay(changed(timed, "\"timings\":{\"outline\"", "\"timings\":{\"display\""));
+    check(!rejected && has(rejected.diagnostics, "unknown_value", "/styles/0/transition/timings/display"),
+          "A timing for an unknown field must reject");
 }
 
 void geometry_styles_round_trip() {

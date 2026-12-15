@@ -6,7 +6,7 @@
 
 Animate resolved opacity, transforms, color, size, scroll offset and [Look parameters](look.md) through an injected host clock. No hidden wall clock or CSS animation compatibility is required. Geometry changes invalidate layout; paint-only changes need not. Complex game animation remains host-owned. Animated values are presentation: by default an animation does not write its interpolated values back into domain state every frame, and each animated property defines interruption, retargeting and what happens when its element disappears.
 
-[Property transitions](../architecture/styling.md#implemented-property-transitions), [box transforms](../architecture/layout.md#implemented-box-transforms) and [enter and exit fades](../architecture/styling.md#implemented-enter-and-exit-animation) own the implemented scope. Open: scroll-offset animation, rotation and skew, per-field timing, delays and custom curves.
+[Property transitions](../architecture/styling.md#implemented-property-transitions), [box transforms](../architecture/layout.md#implemented-box-transforms) and [enter and exit fades](../architecture/styling.md#implemented-enter-and-exit-animation) own the implemented scope. Open: scroll-offset animation, rotation and skew, delays and custom curves.
 
 Opacity/transform and other paint-only changes may avoid layout, but compositor-only execution needs a concrete retained-render contract and evidence. Color can require repaint/upload; clip/transform changes may also affect input or semantic bounds. Do not classify all visual animations as GPU-only or skip those consumers.
 

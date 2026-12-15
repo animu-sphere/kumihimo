@@ -186,8 +186,8 @@ The [language proposal](../proposals/kumihimo-language.md) holds the design and 
 | --- | --- | --- |
 | Shared widget schema | Descriptors registered by the code that owns each widget; Inspector, Path-finder and agent metadata and custom widget consumption from the same descriptors | A tool reads kinds, properties and types without a table of its own |
 | Component authoring | Slot props that pass values back to the caller, and UI-local state as needed | Slot content reads a value its component passes with a stated direction and type; component-local state is created, disposed and kept across reload by stated rules |
+| Motion declarations | `animation` declarations over host-clock animation, and transitions written on an element rather than in a style | A reference HUD reproduces timed observations and interruption behavior |
 | Structured values and command arguments | Record and list literals, records in props, lists inside records and resource types in views and as command arguments | Inspector collection operations use no shadow state and replay correctly |
-| Motion declarations | `transition` and `animation` declarations over the shared transitions and host-clock animation | A reference HUD reproduces timed observations and interruption behavior |
 | Language tooling | A language server on the compiler's resolver and the published widget descriptors, beside `kumihimo_view check` | An editor locates the errors CI's check reports, at the same places |
 | Source-aware editing | Source maps, comment-preserving CST or structured patches, revision checks | Path-finder applies a minimal edit and rejects a conflicting one |
 | Distribution and host parity | Typed code generation, prevalidated IR, Web host mapping | Source and ahead-of-time loads, and supported native and Web observations, agree |

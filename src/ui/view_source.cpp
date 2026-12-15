@@ -1840,6 +1840,83 @@ struct detail::ViewLoader {
                                   : "; its variants are " + names + "."));
         return std::nullopt;
     }
+    // A style's `transition { <field>: <time> [<easing>] ... }`: each field it names with that field's own timing, or
+    // with `all` every field with the transition's timing, which the fields it also names replace. An empty block
+    // declares none, so a state block can switch its style's motion off.
+    std::optional<std::optional<Transition>> transition(const Property& property) {
+        using Timing = std::optional<TransitionTiming> TransitionTimings::*;
+        static constexpr std::array<std::tuple<std::string_view, bool TransitionProperties::*, Timing>, 18> fields{{
+            {"opacity", &TransitionProperties::opacity, &TransitionTimings::opacity},
+            {"background", &TransitionProperties::background, &TransitionTimings::background},
+            {"border_color", &TransitionProperties::border_color, &TransitionTimings::border_color},
+            {"color", &TransitionProperties::color, &TransitionTimings::color},
+            {"corner_radius", &TransitionProperties::corner_radius, &TransitionTimings::corner_radius},
+            {"box_shadow", &TransitionProperties::box_shadow, &TransitionTimings::box_shadow},
+            {"outline", &TransitionProperties::outline, &TransitionTimings::outline},
+            {"width", &TransitionProperties::width, &TransitionTimings::width},
+            {"height", &TransitionProperties::height, &TransitionTimings::height},
+            {"margin", &TransitionProperties::margin, &TransitionTimings::margin},
+            {"padding", &TransitionProperties::padding, &TransitionTimings::padding},
+            {"gap", &TransitionProperties::gap, &TransitionTimings::gap},
+            {"left", &TransitionProperties::left, &TransitionTimings::left},
+            {"top", &TransitionProperties::top, &TransitionTimings::top},
+            {"right", &TransitionProperties::right, &TransitionTimings::right},
+            {"bottom", &TransitionProperties::bottom, &TransitionTimings::bottom},
+            {"transform", &TransitionProperties::transform, &TransitionTimings::transform},
+            {"layout", &TransitionProperties::layout, &TransitionTimings::layout},
+        }};
+        static constexpr std::array<std::string_view, 5> easings{"linear", "ease", "ease_in", "ease_out",
+                                                                 "ease_in_out"};
+        const auto& entries = *property.value.members;
+        if (entries.empty()) return std::optional<Transition>{};
+        Transition made;
+        bool valid = true;
+        std::set<std::string, std::less<>> seen;
+        for (const auto& entry : entries) {
+            if (!seen.insert(entry.name).second) {
+                report("view_property", entry.span, "Time `" + entry.name + "` once.");
+                valid = false;
+                continue;
+            }
+            TransitionTiming timing{*entry.seconds, Easing::ease};
+            if (!(timing.duration >= 0)) {
+                report("view_value", entry.value.span, "Give `" + entry.name + "` a time of at least 0s.");
+                valid = false;
+            }
+            if (!entry.value.text.empty()) {
+                const auto easing = std::find(easings.begin(), easings.end(), entry.value.text);
+                if (easing == easings.end()) {
+                    report("view_value", entry.value.span,
+                           "Ease `" + entry.name + "` with linear, ease, ease_in, ease_out or ease_in_out, not `" +
+                               entry.value.text + "`.");
+                    valid = false;
+                } else {
+                    timing.easing = static_cast<Easing>(easing - easings.begin());
+                }
+            }
+            if (entry.name == "all") {
+                made.properties = TransitionProperties::all();
+                made.duration = timing.duration;
+                made.easing = timing.easing;
+                continue;
+            }
+            const auto field = std::find_if(fields.begin(), fields.end(),
+                                            [&](const auto& known) { return std::get<0>(known) == entry.name; });
+            if (field == fields.end()) {
+                report("view_property", {entry.span.begin, entry.span.begin + entry.name.size()},
+                       "A transition times `all` or a field: opacity, background, border_color, color, "
+                       "corner_radius, box_shadow, outline, width, height, margin, padding, gap, left, top, right, "
+                       "bottom, transform or layout, not `" +
+                           entry.name + "`.");
+                valid = false;
+                continue;
+            }
+            made.properties.*std::get<1>(*field) = true;
+            made.timings.*std::get<2>(*field) = timing;
+        }
+        if (!valid) return std::nullopt;
+        return std::optional<Transition>{std::move(made)};
+    }
     // The declarations a style's properties, or those of one of its state blocks, make.
     StyleDeclarations declarations(const Node& node, std::vector<ThemeBinding>& variables) {
         // A style is resolved once for the sheet, so its shader values are written out rather than read; its
@@ -1859,7 +1936,9 @@ struct detail::ViewLoader {
             const auto& name = property.name;
             if (!seen.insert(name).second)
                 report("view_property", property.span, "Set `" + name + "` once.");
-            else if (property.value.form == Written::Form::token) {
+            else if (property.value.form == Written::Form::transition) {
+                if (auto made = transition(property)) props.style.transition = std::move(*made);
+            } else if (property.value.form == Written::Form::token) {
                 if (!token_property(property, props.style))
                     report("view_value", property.value.span,
                            "`" + name +
