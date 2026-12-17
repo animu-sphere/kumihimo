@@ -4,7 +4,8 @@
 # the installed tools component.
 #
 #   kumihimo_add_documents(<target> FILES <view>... [ROOT <dir>] [OUTPUT_DIRECTORY <dir>]
-#                          [SHADERS <file>=<manifest>...])
+#                          [SHADERS <file>=<manifest>...]
+#                          [SHAPED_FILLS <shape>+<fill>=<shape manifest>,<fill manifest>...])
 #
 # Each view is checked with every file it imports, which resolve within ROOT
 # (default: the current source directory). When none has problems, the views
@@ -22,6 +23,13 @@
 # a shader import without one is a problem, and a changed manifest checks the
 # documents again.
 #
+# SHAPED_FILLS names, for a shape shader and a fill shader a view gives one
+# element together, by their paths within ROOT, the two manifests the build
+# wrote for the pair (relative to the current binary directory), such as
+# shaders/blob.slang+shaders/aurora.slang=shaped.blob-aurora.shape.parameters.json,shaped.blob-aurora.fill.parameters.json.
+# Such an element is checked against the pair's manifests instead of the
+# standalone shaders' SHADERS names.
+#
 # The check runs on the build machine: KUMIHIMO_VIEW_EXECUTABLE names a
 # kumihimo_view built for it, and is required when cross compiling, where
 # kumihimo::view_cli is built for the target. Otherwise kumihimo::view_cli runs.
@@ -31,10 +39,11 @@ set(KUMIHIMO_VIEW_EXECUTABLE "" CACHE FILEPATH
     "kumihimo_view for the build machine that checks .kumihimo documents; required when cross compiling")
 
 function(kumihimo_add_documents target)
-    cmake_parse_arguments(PARSE_ARGV 1 args "" "ROOT;OUTPUT_DIRECTORY" "FILES;SHADERS")
+    cmake_parse_arguments(PARSE_ARGV 1 args "" "ROOT;OUTPUT_DIRECTORY" "FILES;SHADERS;SHAPED_FILLS")
     if(args_UNPARSED_ARGUMENTS OR args_KEYWORDS_MISSING_VALUES OR NOT args_FILES)
         message(FATAL_ERROR "kumihimo_add_documents(${target}): expected FILES <view>... "
-            "[ROOT <dir>] [OUTPUT_DIRECTORY <dir>] [SHADERS <file>=<manifest>...].")
+            "[ROOT <dir>] [OUTPUT_DIRECTORY <dir>] [SHADERS <file>=<manifest>...] "
+            "[SHAPED_FILLS <shape>+<fill>=<shape manifest>,<fill manifest>...].")
     endif()
     if(NOT TARGET ${target})
         message(FATAL_ERROR "kumihimo_add_documents(${target}): ${target} is not a target.")
@@ -90,6 +99,17 @@ function(kumihimo_add_documents target)
         get_filename_component(manifest "${CMAKE_MATCH_2}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
         list(APPEND shaders --shader "${CMAKE_MATCH_1}=${manifest}")
         list(APPEND manifests "${manifest}")
+    endforeach()
+    foreach(pair IN LISTS args_SHAPED_FILLS)
+        if(NOT pair MATCHES "^([^=+]+\\+[^=+]+)=([^,]+),(.+)$")
+            message(FATAL_ERROR "kumihimo_add_documents(${target}): SHAPED_FILLS takes "
+                "<shape>+<fill>=<shape manifest>,<fill manifest>, not '${pair}'.")
+        endif()
+        set(shaders_of_pair "${CMAKE_MATCH_1}")
+        get_filename_component(shape_manifest "${CMAKE_MATCH_2}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+        get_filename_component(fill_manifest "${CMAKE_MATCH_3}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+        list(APPEND shaders --shaped-fill "${shaders_of_pair}=${shape_manifest},${fill_manifest}")
+        list(APPEND manifests "${shape_manifest}" "${fill_manifest}")
     endforeach()
     # The imports are known only to the check, which names them in this file with
     # absolute paths; CMP0116 has every generator read them so, whatever the

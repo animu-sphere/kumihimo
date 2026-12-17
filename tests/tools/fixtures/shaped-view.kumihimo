@@ -1,0 +1,14 @@
+// A view whose badge gives a shape and a fill together, a shaped fill. kumihimo_view check, given the pair's
+// manifests, checks both instances against them: the pair's fill declares no `intensity`, although the standalone
+// aurora does.
+import shader "shaders/aurora.slang" as Aurora
+import shader "shaders/blob.slang" as Blob
+
+view Badge {
+    input level: number
+
+    Column {
+        shape: Blob { wobble: 1 }
+        background: Aurora { intensity: level  fallback: #203040 }
+    }
+}

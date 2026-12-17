@@ -143,6 +143,14 @@ if(KUMIHIMO_BUILD_TOOLS)
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fixtures/shader-view.kumihimo)
     set_tests_properties(view_check_shader_fallback PROPERTIES
         PASS_REGULAR_EXPRESSION "shader-view.kumihimo:9:21: warning: shader_fallback")
+    set(view_fixture_shaders ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fixtures/shaders)
+    kumihimo_add_check(view_check_shaped_fill kumihimo_view contract core check
+        --shader shaders/aurora.slang=${view_fixture_shaders}/aurora.parameters.json
+        --shader shaders/blob.slang=${view_fixture_shaders}/blob.parameters.json
+        --shaped-fill shaders/blob.slang+shaders/aurora.slang=${view_fixture_shaders}/blob-aurora.shape.parameters.json,${view_fixture_shaders}/blob-aurora.fill.parameters.json
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fixtures/shaped-view.kumihimo)
+    set_tests_properties(view_check_shaped_fill PROPERTIES PASS_REGULAR_EXPRESSION
+        "shaped-view.kumihimo:12:30: view_property: 'Aurora' in its shaped fill with 'Blob' declares no parameter 'intensity'")
     kumihimo_add_check(view_schema kumihimo_view contract core schema)
     set_tests_properties(view_schema PROPERTIES PASS_REGULAR_EXPRESSION "\"kind\": \"LinePlot\"")
 endif()

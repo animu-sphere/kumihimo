@@ -37,6 +37,13 @@ struct ViewShader {
 // what a file names and which declaration it has now, so a view composed after a shader reload is checked against
 // the reloaded declaration.
 using ViewShaders = std::function<std::optional<ViewShader>(std::string_view file)>;
+// The declaration of the shaped fill a shape shader and a fill shader make together, by the identities their files
+// resolve to, as the host's renderer registers the pair: its own shape and fill manifests, such as
+// ShaderCatalog::shaped_fills holds, or no value when the host registered no such pair. A backend draws an element
+// whose `shape` and shader `background` are given together from the pair's own artifact, so the view checks both
+// instances against the pair's manifests.
+using ViewShapedFills =
+    std::function<std::optional<ShapedFillDeclaration>(std::string_view shape, std::string_view fill)>;
 // The image of a file `import image "<file>" as <Alias>` names, by its identity relative to the host's asset root,
 // such as "images/tiles.png": the handle the host's renderer binds it as, or no value when the host has none of that
 // name. Core reads no image: a texture parameter carries the handle, and the host keeps the image bound while frames
@@ -100,6 +107,13 @@ public:
         shaders_ = std::move(shaders);
         return *this;
     }
+    // The shaped fills the host registered, which check a `shape` and a shader `background` given together in one
+    // element or one style block against the pair's declaration. Without them, or for a pair they do not hold, each
+    // instance is checked against its own shader's declaration. Runtime supplies its ShaderCatalog's.
+    ViewScope& shaped_fills(ViewShapedFills shaped_fills) {
+        shaped_fills_ = std::move(shaped_fills);
+        return *this;
+    }
     // What each `import image` of the view names. A view whose texture parameter names an imported image needs one;
     // without it, composing reports view_import at the import.
     ViewScope& images(ViewImages images) {
@@ -139,6 +153,7 @@ private:
     std::map<std::string, Data, std::less<>> data_;
     std::map<std::string, FontId, std::less<>> fonts_;
     ViewShaders shaders_;
+    ViewShapedFills shaped_fills_;
     ViewImages images_;
     ViewFonts fonts_by_file_;
     std::function<std::optional<ScrollBox>(std::string_view)> scroll_boxes_;
@@ -257,6 +272,11 @@ public:
         scope_.shaders(std::move(shaders));
         return *this;
     }
+    // The shaped fills the host registered; it replaces the fallback's.
+    LoadedView& shaped_fills(ViewShapedFills shaped_fills) {
+        scope_.shaped_fills(std::move(shaped_fills));
+        return *this;
+    }
     // The identity of each shader file the view's files import, in the order they were loaded, each once: the files
     // a host watches to reload the view's shaders.
     const std::vector<std::string>& shader_files() const noexcept;
@@ -289,7 +309,7 @@ public:
 
 private:
     explicit LoadedView(std::shared_ptr<const detail::ViewTree> tree) : tree_(std::move(tree)) {}
-    friend std::vector<Diagnostic> check_view(const LoadedView&, const ViewShaders&);
+    friend std::vector<Diagnostic> check_view(const LoadedView&, const ViewShaders&, const ViewShapedFills&);
     std::shared_ptr<const detail::ViewTree> tree_;
     ViewScope scope_;
 };
@@ -301,9 +321,12 @@ private:
 // unchecked: a record's fields, a command family's members, host data's C++ type and what lowering checks, such as
 // missing or repeated IDs. A view that declares no interface reports nothing here: parsing already checked its
 // syntax and imports. Without `shaders` a shader instance checks only its alias; with them, each instance is checked
-// against the declaration they resolve, as composing does, and an import they do not resolve is reported. A fill
-// that gives no `fallback` is reported as a shader_fallback warning, since where no backend draws its shader, such
-// as the CPU reference, it paints nothing. Returns every diagnostic, located as composition locates them.
-std::vector<Diagnostic> check_view(const LoadedView& view, const ViewShaders& shaders = {});
+// against the declaration they resolve, as composing does, and an import they do not resolve is reported; with
+// `shaped_fills` too, a `shape` and a shader `background` given together are checked against their pair's
+// declaration. A fill that gives no `fallback` is reported as a shader_fallback warning, since where no backend
+// draws its shader, such as the CPU reference, it paints nothing. Returns every diagnostic, located as composition
+// locates them.
+std::vector<Diagnostic> check_view(const LoadedView& view, const ViewShaders& shaders = {},
+                                   const ViewShapedFills& shaped_fills = {});
 
 } // namespace kumihimo::authoring

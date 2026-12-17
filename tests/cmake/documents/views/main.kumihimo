@@ -1,6 +1,8 @@
-// The view check-documents.cmake builds, which imports its caption and a shader whose manifest it edits.
+// The view check-documents.cmake builds, which imports its caption and a shader whose manifest it edits, and gives a
+// shape and that shader together, a shaped fill whose own manifests it edits too.
 import "part.kumihimo"
 import shader "shaders/glow.slang" as Glow
+import shader "shaders/ring.slang" as Ring
 
 view Main {
     input summary: string
@@ -9,5 +11,9 @@ view Main {
         background: Glow { level: 0.5  fallback: #000000 }
         Caption { label: "Documents" }
         Text { text: summary }
+        Column {
+            shape: Ring { width: 2 }
+            background: Glow { level: 0.5  fallback: #000000 }
+        }
     }
 }

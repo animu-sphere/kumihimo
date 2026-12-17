@@ -3,7 +3,8 @@ cmake_minimum_required(VERSION 3.21)
 # shader, with kumihimo_add_documents and checks that the build checks the
 # documents only when a view, an import or the shader's manifest changes, writes
 # the checked copies, and fails at the line and column of a mistake in the
-# import or of a value the edited manifest no longer declares.
+# import or of a value the edited manifest, or the shaped fill's own fill
+# manifest, no longer declares.
 #   cmake -DVIEW=<kumihimo_view> -DSOURCE=<repo> -DBINARY=<empty directory> -DCONFIG=<config>
 #         -DGENERATOR=<generator> [-DPLATFORM=<platform>] [-DINSTANCE=<instance>] [-DMAKE_PROGRAM=<program>]
 #         -P tests/cmake/check-documents.cmake
@@ -118,7 +119,7 @@ file(READ "${manifest}" declared)
 string(REPLACE "\"level\"" "\"strength\"" renamed "${declared}")
 file(WRITE "${manifest}" "${renamed}")
 build_host("Renamed shader parameter" fail ran)
-if(NOT build_output MATCHES "views/main[.]kumihimo:9:28: view_property: 'Glow' declares no parameter 'level'")
+if(NOT build_output MATCHES "views/main[.]kumihimo:11:28: view_property: 'Glow' declares no parameter 'level'")
     message(FATAL_ERROR "The failed build did not locate the stale shader value in main.kumihimo.\n${build_output}")
 endif()
 execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
@@ -126,5 +127,23 @@ file(WRITE "${manifest}" "${declared}")
 build_host("Restored shader parameter" pass ran)
 if(NOT ran)
     message(FATAL_ERROR "Restoring the manifest did not check the documents again.\n${build_output}")
+endif()
+
+# The shaped fill's own fill manifest, not the standalone shader's, checks the instance given with the shape.
+set(manifest "${project}/manifests/ring-glow.fill.parameters.json")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
+file(READ "${manifest}" declared)
+string(REPLACE "\"level\"" "\"strength\"" renamed "${declared}")
+file(WRITE "${manifest}" "${renamed}")
+build_host("Renamed shaped fill parameter" fail ran)
+if(NOT build_output MATCHES
+   "views/main[.]kumihimo:16:32: view_property: 'Glow' in its shaped fill with 'Ring' declares no parameter 'level'")
+    message(FATAL_ERROR "The failed build did not check the shaped fill against its own manifest.\n${build_output}")
+endif()
+execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.1)
+file(WRITE "${manifest}" "${declared}")
+build_host("Restored shaped fill parameter" pass ran)
+if(NOT ran)
+    message(FATAL_ERROR "Restoring the shaped fill's manifest did not check the documents again.\n${build_output}")
 endif()
 message(STATUS "kumihimo_add_documents checked the documents only when a view, an import or a manifest changed.")

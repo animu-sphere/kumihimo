@@ -586,6 +586,14 @@ Runtime::Runtime(RuntimeOptions options)
     : options_(options), sheet_(options.sheet ? options.sheet : &no_sheet), theme_(options.theme), host_sheet_(sheet_),
       shaders_(options.shaders), viewport_(options.viewport) {
     names_.scroll_boxes([this](std::string_view author_id) { return scroll(author_id); });
+    // A view's shaped fills are checked against the catalog the composition is prepared with, a change's replacement
+    // among them.
+    names_.shaped_fills([this](std::string_view shape, std::string_view fill) -> std::optional<ShapedFillDeclaration> {
+        if (!shaders_) return std::nullopt;
+        const auto found = shaders_->shaped_fills.find(std::pair<std::string, std::string>(shape, fill));
+        if (found == shaders_->shaped_fills.end()) return std::nullopt;
+        return found->second;
+    });
 }
 Runtime::~Runtime() = default;
 

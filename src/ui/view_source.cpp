@@ -136,6 +136,9 @@ struct detail::ViewLoader {
     std::vector<Repetition> repetitions;
     std::size_t depth = 0; // Elements being composed, outermost first.
     bool styling = false;  // Whether a style's declarations are being made, which read no names.
+    // The properties of the element or style block being lowered, where a `shape` and a shader `background` given
+    // together make a shaped fill.
+    const std::vector<Property>* together = nullptr;
     // The theme bindings of the style rule being made, which `token(<name>)` adds to.
     std::vector<ThemeBinding>* bindings = nullptr;
     // Each token's default, made once for the styles that read it; none where the default is wrong.
@@ -1374,9 +1377,35 @@ struct detail::ViewLoader {
         NamedShaderParameters values;
         ShaderParameterAnimation animation;
     };
+    // The shaped fill the host registered for this instance and the shader instance given with it, `shape` beside a
+    // shader `background` or the other way round, among the same element's or style block's properties: its
+    // declaration and the other instance's alias. No value without one, or when the host registered no such pair.
+    struct Pair {
+        ShapedFillDeclaration declaration;
+        std::string partner;
+    };
+    std::optional<Pair> pair_of(const Instance& kind, const Property& property, const ViewShaders& resolve) {
+        const auto& pairs = bound.shaped_fills_ ? bound.shaped_fills_ : fallback.shaped_fills_;
+        if (!pairs || !together) return std::nullopt;
+        const bool shape = kind.profile_wanted == ShaderProfile::sdf_v1;
+        const auto other = std::find_if(together->begin(), together->end(), [&](const Property& candidate) {
+            return candidate.name == (shape ? "background" : "shape") && !candidate.event &&
+                   candidate.value.form == Written::Form::shader;
+        });
+        if (other == together->end()) return std::nullopt;
+        const auto& imports = tree.shaders[modules.back()];
+        const auto mine = imports.find(property.value.text), theirs = imports.find(other->value.text);
+        if (mine == imports.end() || theirs == imports.end()) return std::nullopt;
+        const auto own = resolve(mine->second.file), partner = resolve(theirs->second.file);
+        if (!own || !partner) return std::nullopt;
+        auto declared = shape ? pairs(own->identity, partner->identity) : pairs(partner->identity, own->identity);
+        if (!declared) return std::nullopt;
+        return Pair{std::move(*declared), other->value.text};
+    }
     // The shader and parameter values an instance requests, with `apply` taking each of its own settings; no value,
     // with each problem reported, when the instance is not valid. A parameter the instance animates but gives no
-    // value takes its first keyframe's.
+    // value takes its first keyframe's. An instance given with its pair's other instance is checked against the
+    // pair's declaration.
     std::optional<Requested> instance(const Instance& kind, const Property& property,
                                       const std::function<bool(const Property&)>& apply) {
         const auto& written = property.value;
@@ -1402,23 +1431,28 @@ struct detail::ViewLoader {
             report("view_import", import->second.span, "The host has no shader '" + import->second.file + "'.");
             return std::nullopt;
         }
-        const auto& declared = shader->parameters;
-        if ((declared.profile == ShaderProfile::sdf_v1) != (kind.profile_wanted == ShaderProfile::sdf_v1)) {
+        if ((shader->parameters.profile == ShaderProfile::sdf_v1) != (kind.profile_wanted == ShaderProfile::sdf_v1)) {
             report("view_value", alias,
-                   declared.profile == ShaderProfile::sdf_v1
+                   shader->parameters.profile == ShaderProfile::sdf_v1
                        ? "'" + written.text + "' is a shape shader (sdf-v1); `" + property.name +
                              "` takes a fill shader, and `shape` a shape shader."
                        : "'" + written.text + "' is a fill shader; `" + property.name +
                              "` takes a shape shader (sdf-v1), and `background` a fill shader.");
             return std::nullopt;
         }
+        const auto pair = pair_of(kind, property, resolve);
+        const auto& declared = !pair                                          ? shader->parameters
+                               : kind.profile_wanted == ShaderProfile::sdf_v1 ? pair->declaration.shape
+                                                                              : pair->declaration.fill;
+        // How diagnostics name the instance: in a pair, as the pair's artifact declares it.
+        const auto named = "'" + written.text + "'" + (pair ? " in its shaped fill with '" + pair->partner + "'" : "");
         // The instance's own settings share the block with the parameters, so a shader cannot declare their names.
         for (const auto& parameter : declared.parameters)
             if (setting(kind, parameter.name)) {
                 report("view_value", alias,
-                       "'" + written.text + "' declares a parameter `" + parameter.name +
-                           "`, a name a view gives the " + std::string(kind.role) + " itself; give this " +
-                           std::string(kind.role) + " in C++ or rename the parameter.");
+                       named + " declares a parameter `" + parameter.name + "`, a name a view gives the " +
+                           std::string(kind.role) + " itself; give this " + std::string(kind.role) +
+                           " in C++ or rename the parameter.");
                 return std::nullopt;
             }
         bool valid = true;
@@ -1469,7 +1503,7 @@ struct detail::ViewLoader {
                 for (const auto& parameter : declared.parameters)
                     names += (names.empty() ? "" : ", ") + ("`" + parameter.name + "`");
                 report("view_property", member.span,
-                       "'" + written.text + "' declares no parameter '" + member.name + "'" +
+                       named + " declares no parameter '" + member.name + "'" +
                            (names.empty() ? std::string("; it declares none") : "; it declares " + names) + ", and a " +
                            std::string(kind.role) + " takes " + std::string(kind.settings_list) + ".");
                 valid = false;
@@ -1511,7 +1545,7 @@ struct detail::ViewLoader {
                 continue;
             }
             report("view_value", alias,
-                   "Give '" + written.text + "' a value for `" + parameter.name + "`, which declares no default.");
+                   "Give " + named + " a value for `" + parameter.name + "`, which declares no default.");
             valid = false;
         }
         if (!valid) return std::nullopt;
@@ -2018,6 +2052,7 @@ struct detail::ViewLoader {
         } scoped{*this, std::exchange(styling, true), std::exchange(bindings, &variables)};
         Props props;
         std::set<std::string, std::less<>> seen;
+        const auto* outer = std::exchange(together, &node.properties);
         for (const auto& property : node.properties) {
             const auto& name = property.name;
             if (!seen.insert(name).second)
@@ -2037,6 +2072,7 @@ struct detail::ViewLoader {
                 report("view_property", property.span,
                        "A style declares how elements look, such as `padding` or `background`, not `" + name + "`.");
         }
+        together = outer;
         return std::move(props.style);
     }
     // The rule a style's properties, or one of its blocks, make for this selector, with the theme variables its
@@ -3191,6 +3227,7 @@ std::optional<Element> detail::ViewLoader::element(const Node& node, bool root) 
     std::optional<std::string> styled;       // The class of the style `style:` names, after `classes`.
     const Property* varied = nullptr;        // `variant:`, read once the style is known.
     std::optional<std::string> varied_class; // The class of the variant it chooses, after the style's.
+    const auto* outer = std::exchange(together, &node.properties);
     for (const auto& property : node.properties) {
         const auto key = (property.event ? "on " : "") + property.name;
         if (!seen.insert(key).second) {
@@ -3209,6 +3246,7 @@ std::optional<Element> detail::ViewLoader::element(const Node& node, bool root) 
         if (!property.event && common(property, props)) continue;
         own[key] = &property;
     }
+    together = outer;
     if (varied && !seen.contains("style"))
         report("view_property", varied->span,
                "`variant` chooses a variant of the style `style:` names; give the element `style:` too.");
@@ -3536,7 +3574,8 @@ bool command_id(std::string_view id, bool prefix) {
 }
 } // namespace
 
-std::vector<Diagnostic> check_view(const LoadedView& view, const ViewShaders& shaders) {
+std::vector<Diagnostic> check_view(const LoadedView& view, const ViewShaders& shaders,
+                                   const ViewShapedFills& shaped_fills) {
     const auto& tree = *view.tree_;
     if (tree.interface.empty()) return {};
     // Host data of a C++ type the checker cannot know, which the widget reading it leaves unchecked.
@@ -3547,6 +3586,7 @@ std::vector<Diagnostic> check_view(const LoadedView& view, const ViewShaders& sh
     Runtime probe({.viewport = {640, 480}, .text = &text});
     ViewScope scope;
     if (shaders) scope.shaders(shaders);
+    if (shaped_fills) scope.shaped_fills(shaped_fills);
     std::vector<Diagnostic> errors;
     using K = Requirement::Kind;
     using T = Requirement::Type;

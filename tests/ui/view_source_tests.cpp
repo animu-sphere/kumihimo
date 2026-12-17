@@ -3224,6 +3224,83 @@ view Badge {
 
 // A Slang shape written in a view requests what the same C++ Sdf requests, with its stroke and glow, and a fill
 // paints inside it; where no backend has the shape, the element's own corner radius gives the fallback geometry.
+// A `shape` and a shader `background` given together, on an element or in one style block, are checked against the
+// shaped fill the host registered for the pair, not against the standalone shaders: a pair keeps its own manifests,
+// which a partial shader reload can leave apart from the standalone ones. Without a registered pair, each instance
+// is checked against its own shader.
+void shaped_fill_pairs() {
+    PlaceholderTextShaper text;
+    // The standalone shaders were reloaded with other parameters; the pair's artifact kept its own.
+    const ShaderParameters blob{ShaderProfile::sdf_v1, {{"radius", ProceduralValueKind::number}}};
+    const ShaderParameters aurora{ShaderProfile::fill_v1, {{"hue", ProceduralValueKind::number}}};
+    ShapedFillDeclaration pair{{ShaderProfile::sdf_v1, {{"wobble", ProceduralValueKind::number}}},
+                               {ShaderProfile::fill_v1, {{"intensity", ProceduralValueKind::number}}}};
+    const ViewShaders shaders = [&](std::string_view file) -> std::optional<ViewShader> {
+        if (file == "shaders/blob.slang") return ViewShader{"test.blob", blob};
+        if (file == "shaders/aurora.slang") return ViewShader{"test.aurora", aurora};
+        return std::nullopt;
+    };
+    const ViewShapedFills pairs = [&](std::string_view shape,
+                                      std::string_view fill) -> std::optional<ShapedFillDeclaration> {
+        if (shape == "test.blob" && fill == "test.aurora") return pair;
+        return std::nullopt;
+    };
+    const std::string header = "import shader \"shaders/blob.slang\" as Blob\nimport shader "
+                               "\"shaders/aurora.slang\" as Aurora\n";
+    const std::string together = "background: Aurora { intensity: 0.5  fallback: #203040 }  shape: Blob { wobble: 1 }";
+    const auto element = [&](std::string_view properties) {
+        return header + "view V { Column { id: root  Column { id: badge  width: 40  height: 40  " +
+               std::string(properties) + " } } }";
+    };
+    const auto styled = [&](std::string_view properties) {
+        return header + "style Badge { " + std::string(properties) +
+               " }\nview V { Column { id: root  Column { id: badge  width: 40  height: 40  style: Badge } } }";
+    };
+    const auto scope = ViewScope().shaders(shaders).shaped_fills(pairs);
+    check(load(element(together), scope).diagnostics.empty(),
+          "An element's pair must be checked against the pair's declaration, not the reloaded standalone shaders");
+    check(take(Runtime::load_view(styled(together), "test.kumihimo")).sheet(scope).diagnostics.empty(),
+          "A style block's pair must be checked against the pair's declaration");
+    check(reports(load(element(together), ViewScope().shaders(shaders)), "view_property", element(together),
+                  "intensity: 0.5"),
+          "Without the pair, each instance must be checked against its own shader");
+    const auto alone = element("background: Aurora { intensity: 0.5  fallback: #203040 }");
+    check(reports(load(alone, scope), "view_property", alone, "intensity: 0.5"),
+          "A fill without a shape must be checked against its standalone shader");
+
+    // A pair manifest that drops a parameter the standalone fill still declares is reported where the view gives it.
+    pair.fill.parameters.clear();
+    const auto dropped = load(element(together), scope);
+    check(reports(dropped, "view_property", element(together), "intensity: 0.5") &&
+              std::any_of(dropped.diagnostics.begin(), dropped.diagnostics.end(),
+                          [](const Diagnostic& d) {
+                              return d.message.find("in its shaped fill with 'Blob'") != std::string::npos;
+                          }),
+          "A parameter the pair does not declare must be reported, naming the pair");
+    const auto checked =
+        check_view(take(LoadedView::parse(header + "view V {\n    input x: string\n    Column { " + together + " } }",
+                                          "test.kumihimo")),
+                   shaders, pairs);
+    check(std::any_of(checked.begin(), checked.end(), [](const Diagnostic& d) { return d.code == "view_property"; }),
+          "check_view must check a pair against the shaped fills it is given");
+    pair.fill.parameters = {{"intensity", ProceduralValueKind::number}};
+
+    // A runtime checks a pair against its catalog's shaped fills, and a change's catalog replaces them.
+    ShaderCatalog catalog;
+    catalog.shapes.emplace("test.blob", blob);
+    catalog.fills.emplace("test.aurora", aurora);
+    catalog.shaped_fills.emplace(std::pair<std::string, std::string>("test.blob", "test.aurora"), pair);
+    Runtime app({.viewport = {160, 80}, .text = &text, .shaders = &catalog});
+    app.view_shaders(shaders);
+    take(app.mount(take(Runtime::load_view(styled(together), "test.kumihimo"))));
+    auto dropped_catalog = catalog;
+    dropped_catalog.shaped_fills.begin()->second.fill.parameters.clear();
+    const auto replaced = app.update([&](Change& change) { change.shaders(dropped_catalog); });
+    check(!replaced && std::any_of(replaced.diagnostics.begin(), replaced.diagnostics.end(),
+                                   [](const Diagnostic& d) { return d.code == "view_property"; }),
+          "A change whose catalog's pair drops a parameter the view gives must be rejected at the view");
+}
+
 void shader_shapes() {
     PlaceholderTextShaper text;
     const ShaderParameters blob{
@@ -5351,6 +5428,7 @@ int main() {
         combobox_parts();
         shaders();
         shader_shapes();
+        shaped_fill_pairs();
         font_imports();
         gradients();
         shader_textures();
