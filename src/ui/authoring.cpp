@@ -1108,9 +1108,12 @@ Element detail::Lowerer::button(Value<std::string> label, std::string action, Co
         if (!style.align) style.align = Align::center;
         if (!style.gap) style.gap = 6.f;
         auto id = data->props.id ? std::optional(*data->props.id + "-icon") : std::nullopt;
-        data->children.push_back(detail::Lowerer::icon_box(std::move(props.icon), std::move(id), data->props.source));
+        data->children.push_back(detail::Lowerer::part(
+            detail::Lowerer::icon_box(std::move(props.icon), std::move(id), data->props.source), "icon"));
     }
-    data->children.push_back(Text(std::move(label), {.source = data->props.source}));
+    // The icon and the label are the Button's parts, which a style's `part icon` and `part label` blocks style.
+    data->owns_parts = true;
+    data->children.push_back(detail::Lowerer::part(Text(std::move(label), {.source = data->props.source}), "label"));
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 Element Button(Value<std::string> label, const CommandHandle& command, ButtonProps props) {
