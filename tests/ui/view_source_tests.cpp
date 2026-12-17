@@ -2183,6 +2183,62 @@ view Boxes {
     expect("view V { Column { top: 10% } }", "10%", "A percentage offset must be reported");
 }
 
+// A style's `part label` block styles the label a Button composes: a narrow label wraps inside its centered Button and
+// takes the part's color, as the same rules in the host's sheet present it, and a Button of another style keeps its
+// label as it was.
+void button_parts() {
+    PlaceholderTextShaper text;
+    const Color red{1, 0, 0, 1};
+    const auto source = [](std::string_view header, std::string_view styled) {
+        return std::string(header) + R"view(
+view Menu {
+    Column {
+        id: root
+        Button { id: start  )view" +
+               std::string(styled) + R"view(  label: "Start Game"  on activate: app.press }
+        Button { id: quit  label: "Quit Game"  on activate: app.press }
+    }
+}
+)view";
+    };
+    const std::string styled = source(R"view(
+style MenuButton {
+    align: center
+    part label {
+        width: 40
+        color: #FF0000
+    }
+}
+)view",
+                                      "style: MenuButton");
+    const std::string classed = source("", "classes: \"MenuButton\"");
+    const StyleSheet host{{
+        {StyleSelector::of_class("MenuButton"), {.align = Align::center}, {}},
+        {StyleSelector::of_class("MenuButton::label"), {.width = Dimension::points(40), .color = red}, {}},
+    }};
+    struct Run {
+        Runtime app;
+        Run(PlaceholderTextShaper& text, const StyleSheet* sheet, const std::string& source)
+            : app({.viewport = {320, 240}, .text = &text, .sheet = sheet}) {
+            take(app.command(Command("app.press", "Press")));
+            take(app.mount(take(Runtime::load_view(source, "menu.kumihimo"))));
+        }
+    };
+    Run view(text, nullptr, styled), cpp(text, &host, classed);
+    check(take(take(Runtime::load_view(styled, "menu.kumihimo")).sheet()) == host,
+          "A Button's part block must lower to a rule for the class `<style>::label`");
+    same(cpp.app, view.app, "A view's Button label part must present what the same rules in the host's sheet present");
+    const auto& inspection = view.app.inspection();
+    const auto label = [&](std::string_view id) -> const InspectionElement& {
+        return inspection.elements[take(resolve_target(inspection, AuthorIdTarget{std::string(id)})).index + 1];
+    };
+    const auto& start = label("start");
+    check(start.style.color == red && start.geometry->border_box.size == Size{40, 40},
+          "The styled label must take its part's color and wrap to two lines at its part's width");
+    check(label("quit").style.color != red && label("quit").geometry->border_box.size.height == 20,
+          "A Button without the style must keep its label on one line in its own color");
+}
+
 // A style's `part <name>` blocks style the parts a widget composes, each lowering to a rule for the class
 // `<style>::<part>`: a view whose Dropdown, Checkbox and Accordion take a style with parts presents what the same view
 // presents with those rules in the host's sheet, and the Dropdown's value takes its part's color, not its label.
@@ -2279,7 +2335,7 @@ style Value {
            "A part block must not hold another");
     check(find_view_widget("Dropdown")->parts.size() == 4 && find_view_widget("Checkbox")->parts.size() == 2 &&
               find_view_widget("Accordion")->parts.size() == 5 && find_view_widget("Slider")->parts.size() == 6 &&
-              find_view_widget("Button")->parts.empty(),
+              find_view_widget("Button")->parts.size() == 2 && find_view_widget("Text")->parts.empty(),
           "The schema must list each kind's parts");
 }
 
@@ -5288,6 +5344,7 @@ int main() {
         styles();
         box_style_parity();
         parts();
+        button_parts();
         variants();
         hud_slider();
         switch_parts();

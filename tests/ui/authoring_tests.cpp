@@ -551,6 +551,16 @@ void icons() {
               save.children[1].kind == NodeKind::text && lowered.document.root.children[1].children.size() == 1,
           "A Button icon must lower to a vector_image Box before the label, and no icon to none");
     check(validate_sources(lowered.document, lowered.sources).empty(), "An icon needs its Button's source origin");
+    check(save.children[0].classes.empty() && save.children[1].classes.empty(),
+          "A Button without classes must give its parts none");
+    const auto classed =
+        take(ui.lower(Button("Save", "toggle", {.node = {.id = "save", .classes = {"Tool", "wide"}}, .icon = svg}),
+                      actions))
+            .document.root;
+    check(classed.classes == std::vector<std::string>{"Tool", "wide"} &&
+              classed.children[0].classes == std::vector<std::string>{"Tool::icon", "wide::icon"} &&
+              classed.children[1].classes == std::vector<std::string>{"Tool::label", "wide::label"},
+          "A Button's icon and label must be parts taking a class from each of its classes");
 
     const auto tree = take(UiTree::create(lowered.document, actions));
     check(tree->find("tree-icon-a") && !tree->find("tree-icon-b") && tree->find("list-icon-f"),

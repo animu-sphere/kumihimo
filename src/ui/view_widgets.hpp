@@ -226,6 +226,7 @@ inline constexpr P line_plot_properties[] = {
 
 // The public parts of the kinds that compose them; each lowers with the class `<class>::<part>` for every class of
 // its widget.
+inline constexpr std::string_view button_parts[] = {"icon", "label"};
 inline constexpr std::string_view checkbox_parts[] = {"marker", "label"};
 inline constexpr std::string_view switch_parts[] = {"track", "thumb", "label"};
 inline constexpr std::string_view accordion_parts[] = {"section", "header", "marker", "label", "panel"};
@@ -243,7 +244,7 @@ inline constexpr W widgets[] = {
     {"Stack", {}, elements},
     {"Grid", grid_properties, elements},
     {"Text", text_properties, none},
-    {"Button", button_properties, none},
+    {"Button", button_properties, none, button_parts},
     {"Checkbox", checkbox_properties, none, checkbox_parts},
     {"Switch", switch_properties, none, switch_parts},
     {"TextInput", text_input_properties, none},

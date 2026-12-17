@@ -63,6 +63,7 @@ A widget can name the nodes it generates as public parts, so a sheet styles a ma
 
 | Widget | Parts |
 | --- | --- |
+| Button | `icon` (a C++ Button's 16-unit icon Box, when it has one), then `label` (its Text); a `.kumihimo` style's `part label { width: 70 }` narrows the label so it wraps |
 | [Checkbox](../guides/checkbox-switch.md) | `marker` (the `[x]`/`[ ]` Text), `label` |
 | [Switch](../guides/checkbox-switch.md) | `track`, and in it `thumb`, then `label`; the track's size, padding, colors and thumb placement and the thumb's size and color are widget defaults, the checked look among them, so a `selected` rule gives the checked track its own look |
 | [Accordion](../guides/accordion.md#generated-parts) | `section`, `header`, `marker`, `label`, `panel` |
