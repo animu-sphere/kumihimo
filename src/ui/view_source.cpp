@@ -1806,6 +1806,8 @@ struct detail::ViewLoader {
             if (const auto value = number(property)) style.aspect_ratio = *value;
         } else if (name == "grow") {
             if (const auto value = number(property)) style.grow = *value;
+        } else if (name == "justify") {
+            if (const auto value = keyword(property, justify_words)) style.justify = *value;
         } else if (name == "align") {
             if (const auto value = keyword(property, align_words)) style.align = *value;
         } else if (name == "align_self") {
@@ -1854,6 +1856,24 @@ struct detail::ViewLoader {
                     report("view_value", property.value.span, "Give `corner_radius` points of at least 0.");
                 else
                     style.corner_radius = *value;
+            }
+        } else if (name == "antialias") {
+            if (const auto value = typed<bool>(property, "a bool")) style.background_antialias = *value;
+        } else if (name == "opacity") {
+            if (const auto value = number(property)) {
+                if (!(*value >= 0 && *value <= 1))
+                    report("view_value", property.value.span, "Give `opacity` a number from 0 to 1.");
+                else
+                    style.opacity = *value;
+            }
+        } else if (name == "composition") {
+            if (const auto value = keyword(property, composition_words)) style.composition = *value;
+        } else if (name == "backdrop_blur") {
+            if (const auto value = number(property)) {
+                if (!(*value >= 0 && *value <= max_backdrop_blur_radius))
+                    report("view_value", property.value.span, "Give `backdrop_blur` a radius from 0 to 64 points.");
+                else
+                    style.backdrop_blur = *value;
             }
         } else if (name == "overflow") {
             if (const auto value = keyword(property, overflow_words)) style.overflow = *value;

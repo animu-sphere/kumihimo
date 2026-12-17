@@ -297,17 +297,15 @@ struct Menu {
     static constexpr std::uint32_t mosaic_cells = 8;
     static constexpr kumihimo::Color grout = rgb(28, 30, 38), glint{1, .95f, .8f, .6f};
     static constexpr float mosaic_phase = 0, mosaic_rate = 1.7f;
-    // What the host's sheet adds to the view: the buttons' color fade and the glass strip's blur. The strip's tiles and
-    // glint blur under its tint while the tiles above it and the outer columns stay sharp.
-    static constexpr float button_fade = .12f; // Seconds for a button's color change.
-    static constexpr float glass_blur = 6;
     std::vector<std::array<std::uint8_t, 3>> tiles; // tiles.ppm's texels, in rows from the top.
     // sRGB bytes of tile (x, y).
     const std::array<std::uint8_t, 3>& mosaic_tile(std::uint32_t x, std::uint32_t y) const {
         return tiles.at(std::size_t(y) * mosaic_cells + x);
     }
     kumihimo::StyleSheet sheet; // The host's sheet, borrowed by the runtime; the view's styles resolve after it.
-    const kumihimo::Theme theme{{{"grout", kumihimo::ThemeValue{grout}}}}; // Borrowed by the runtime.
+    // Borrowed by the runtime. With real fonts, the view's `list_height` token grows to keep two-line labels' third
+    // button partly clipped.
+    kumihimo::Theme theme{{{"grout", kumihimo::ThemeValue{grout}}}};
     // The declarations the view's shader imports resolve to, which every composition reads.
     Manifests manifests;
     kumihimo::ShaderCatalog catalog; // `manifests` by shader identity, which the runtime checks requests against.
@@ -368,6 +366,7 @@ struct Menu {
                 throw std::runtime_error("Menu font alias rejected");
             }
             menu_font = *real->find_alias("ui-sans");
+            theme.variables.push_back({"list_height", kumihimo::ThemeValue{kumihimo::Dimension::points(171.3f)}});
             glyph_cache = std::make_unique<kumihimo::GlyphCache>(*real);
             text = std::move(real);
 #else
@@ -484,40 +483,15 @@ struct Menu {
                                             manifest("shaped.blob-aurora.fill.parameters.json")});
         return catalog;
     }
-    // The host's rules, for what the view cannot write yet: the screen's centering and font, the list's height,
-    // which suits the menu's text, the preview's layer opacity, smoothed edges, the glass strip's backdrop blur and
-    // the buttons' color fade. The view's styles resolve after these and declare other fields.
+    // The host's rule, for the font the view cannot name without real fonts: with them, the screen's text takes the
+    // menu's alias. The view's styles resolve after it and declare every other field.
     kumihimo::StyleSheet host_sheet() const {
-        using S = kumihimo::StyleSelector;
         kumihimo::StyleSheet rules;
-        const auto rule = [&](S selector, auto declare) {
-            kumihimo::StyleDeclarations values;
-            declare(values);
-            rules.rules.push_back({std::move(selector), values});
-        };
-        rule(S::of_id("screen"), [&](auto& s) {
-            s.justify = kumihimo::Justify::center;
-            s.text.font = menu_font;
-        });
-        // A fixed-height scrolling list cuts Credits roughly in half at a fractional edge when unscrolled; two-line
-        // real text keeps a partly clipped third button.
-        rule(S::of_id("list"), [&](auto& s) { s.height = kumihimo::Dimension::points(glyph_cache ? 171.3f : 141.3f); });
-        rule(S::of_id("badge"), [](auto& s) { s.background_antialias = true; });
-        rule(S::of_id("preview"), [](auto& s) {
-            s.opacity = preview_opacity;
-            s.composition = kumihimo::Composition::layer;
-        });
-        rule(S::of_id("emblem"), [](auto& s) { s.background_antialias = true; });
-        rule(S::of_id("glass"), [](auto& s) {
-            s.background_antialias = true;
-            s.backdrop_blur = glass_blur;
-        });
-        // Hover, press and focus colors ease in the runtime's paint on the animation clock.
-        rule(S::of_class("MenuButton"), [](auto& s) {
-            s.transition = kumihimo::Transition{.properties = {.background = true, .border_color = true},
-                                                .duration = button_fade,
-                                                .easing = kumihimo::Easing::ease_out};
-        });
+        if (glyph_cache) {
+            kumihimo::StyleDeclarations screen;
+            screen.text.font = menu_font;
+            rules.rules.push_back({kumihimo::StyleSelector::of_id("screen"), screen});
+        }
         return rules;
     }
     // Replaces the shader declarations with `declared`'s: the runtime composes the view again, whose shader imports

@@ -22,6 +22,15 @@ inline constexpr std::array<std::pair<std::string_view, AlignSelf>, 6> align_sel
      {"end", AlignSelf::end},
      {"stretch", AlignSelf::stretch},
      {"baseline", AlignSelf::baseline}}};
+// The bare keywords `justify` takes.
+inline constexpr std::array<std::pair<std::string_view, Justify>, 4> justify_words{
+    {{"start", Justify::start},
+     {"center", Justify::center},
+     {"end", Justify::end},
+     {"space_between", Justify::space_between}}};
+// The bare keywords `composition` takes.
+inline constexpr std::array<std::pair<std::string_view, Composition>, 2> composition_words{
+    {{"direct", Composition::direct}, {"layer", Composition::layer}}};
 // The bare keywords a Grid or Stack child's cell alignment takes.
 inline constexpr std::array<std::pair<std::string_view, Align>, 4> cell_words{
     {{"start", Align::start}, {"center", Align::center}, {"end", Align::end}, {"stretch", Align::stretch}}};
