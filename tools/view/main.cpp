@@ -22,8 +22,9 @@ using namespace kumihimo;
 
 constexpr std::string_view usage = R"(Usage:
   kumihimo_view format [--check | --write] <file.kumihimo>...
-  kumihimo_view check [--json] [--root <folder>] [--shader <file>=<manifest>]... [--output <folder> [--depfile <file>]]
-                      <view.kumihimo>...
+  kumihimo_view check [--json] [--root <folder>] [--shader <file>=<manifest>]...
+                      [--shaped-fill <shape>+<fill>=<shape manifest>,<fill manifest>]...
+                      [--output <folder> [--depfile <file>]] <view.kumihimo>...
   kumihimo_view schema
 
 format writes each source in the canonical .kumihimo form: four spaces per level, one declaration,
@@ -47,6 +48,11 @@ check loads each view with the files it imports, which resolve within the root f
   the root, such as shaders/aurora.slang=build/procedural.aurora.parameters.json, and can be given for each one.
   With any --shader, each shader instance is checked against its manifest as a host checks it, and a shader import
   without one is reported; without --shader, an instance checks only its alias.
+  --shaped-fill names the two manifests the build wrote for a shaped fill, the pair of a shape shader and a fill
+  shader, by the shaders' paths within the root, such as
+  shaders/blob.slang+shaders/aurora.slang=shaped.blob-aurora.shape.parameters.json,shaped.blob-aurora.fill.parameters.json.
+  An element or style block giving that shape and fill together, both named by --shader, is checked against the
+  pair's manifests instead of the standalone shaders'.
   --json prints one JSON object on stdout instead: {"views": [{"file", "interface", "files"}],
   "diagnostics": [{"file", "line", "column", "severity", "code", "message"}]}, lines and columns from 1.
   --output, which needs --root, writes each view and every file it imports into the folder at its path within the
@@ -192,9 +198,29 @@ int check(const std::vector<std::string_view>& args) {
     bool as_json = false;
     std::optional<std::filesystem::path> root, output, depfile;
     std::vector<std::filesystem::path> files;
-    // Each --shader's declaration, by the shader's identity within the root.
+    // Each --shader's declaration, by the shader's identity within the root, and each --shaped-fill's, by the
+    // identities of its shape and its fill.
     std::map<std::string, ShaderParameters, std::less<>> manifests;
+    std::map<std::pair<std::string, std::string>, ShapedFillDeclaration> pairs;
     std::vector<std::filesystem::path> manifest_files;
+    // The declaration a manifest file holds, or none, with the problem printed.
+    const auto load = [&](std::string_view file) -> std::optional<ShaderParameters> {
+        const std::filesystem::path manifest{std::string(file)};
+        std::string text;
+        if (!read(manifest, text)) {
+            std::cerr << manifest.string() << ": cannot read the file\n";
+            return std::nullopt;
+        }
+        auto loaded = load_shader_parameters(text);
+        if (!loaded) {
+            for (const auto& diagnostic : loaded.diagnostics)
+                std::cerr << manifest.string() << ": " << diagnostic.code << ": " << diagnostic.path << ": "
+                          << diagnostic.message << '\n';
+            return std::nullopt;
+        }
+        manifest_files.push_back(manifest);
+        return std::move(*loaded.value);
+    };
     for (std::size_t i = 1; i < args.size(); ++i) {
         if (args[i] == "--json")
             as_json = true;
@@ -204,21 +230,26 @@ int check(const std::vector<std::string_view>& args) {
             const auto equals = given.find('=');
             if (equals == std::string_view::npos || equals == 0 || equals + 1 == given.size())
                 return usage_error("--shader needs <file>=<manifest>, such as shaders/aurora.slang=aurora.json");
-            const std::filesystem::path manifest(std::string(given.substr(equals + 1)));
-            std::string text;
-            if (!read(manifest, text)) {
-                std::cerr << manifest.string() << ": cannot read the file\n";
-                return 2;
-            }
-            auto loaded = load_shader_parameters(text);
-            if (!loaded) {
-                for (const auto& diagnostic : loaded.diagnostics)
-                    std::cerr << manifest.string() << ": " << diagnostic.code << ": " << diagnostic.path << ": "
-                              << diagnostic.message << '\n';
-                return 2;
-            }
-            manifests.insert_or_assign(std::string(given.substr(0, equals)), std::move(*loaded.value));
-            manifest_files.push_back(manifest);
+            auto loaded = load(given.substr(equals + 1));
+            if (!loaded) return 2;
+            manifests.insert_or_assign(std::string(given.substr(0, equals)), std::move(*loaded));
+        } else if (args[i] == "--shaped-fill") {
+            constexpr std::string_view form = "--shaped-fill needs <shape>+<fill>=<shape manifest>,<fill manifest>";
+            if (++i == args.size()) return usage_error(std::string(form));
+            const auto given = args[i];
+            const auto equals = given.find('=');
+            const auto plus = given.substr(0, equals).find('+');
+            const auto comma = equals == std::string_view::npos ? equals : given.find(',', equals);
+            if (equals == std::string_view::npos || plus == std::string_view::npos || plus == 0 || plus + 1 == equals ||
+                comma == std::string_view::npos || comma == equals + 1 || comma + 1 == given.size())
+                return usage_error(std::string(form));
+            auto shape = load(given.substr(equals + 1, comma - equals - 1));
+            if (!shape) return 2;
+            auto fill = load(given.substr(comma + 1));
+            if (!fill) return 2;
+            pairs.insert_or_assign(
+                {std::string(given.substr(0, plus)), std::string(given.substr(plus + 1, equals - plus - 1))},
+                ShapedFillDeclaration{std::move(*shape), std::move(*fill)});
         } else if (args[i] == "--root" || args[i] == "--output" || args[i] == "--depfile") {
             const auto option = args[i];
             if (++i == args.size()) return usage_error(std::string(option) + " needs a path");
@@ -270,8 +301,15 @@ int check(const std::vector<std::string_view>& args) {
                 if (found == manifests.end()) return std::nullopt;
                 return authoring::ViewShader{found->first, found->second};
             };
+        authoring::ViewShapedFills shaped_fills;
+        if (!pairs.empty())
+            shaped_fills = [&](std::string_view shape, std::string_view fill) -> std::optional<ShapedFillDeclaration> {
+                const auto found = pairs.find({std::string(shape), std::string(fill)});
+                if (found == pairs.end()) return std::nullopt;
+                return found->second;
+            };
         std::vector<Diagnostic> diagnostics =
-            loaded ? authoring::check_view(*loaded.value, shaders) : loaded.diagnostics;
+            loaded ? authoring::check_view(*loaded.value, shaders, shaped_fills) : loaded.diagnostics;
         const bool interface = loaded && loaded.value->declares_interface();
         std::string listed;
         if (loaded)
