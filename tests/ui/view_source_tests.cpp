@@ -3694,6 +3694,152 @@ view V {
           "The formatter must write a transition block canonically");
 }
 
+// Resource types: `input <name>: image` is an ImageHandle the host gives as data and `input <name>: font` a font it
+// registered under the name, both checked at the interface; a command parameter declared `image` or `font` takes an
+// imported image or font, or a registered font's name, and the command receives the resource's identity.
+void resource_types() {
+    PlaceholderTextShaper text;
+    const ShaderParameters mosaic{ShaderProfile::fill_texture_v1,
+                                  {{"tiles", ProceduralValueKind::texture}, {"overlay", ProceduralValueKind::texture}}};
+    ShaderCatalog catalog;
+    catalog.fills.emplace("test.mosaic", mosaic);
+    const ViewShaders shaders = [&](std::string_view file) -> std::optional<ViewShader> {
+        if (file == "shaders/mosaic.slang") return ViewShader{"test.mosaic", mosaic};
+        return std::nullopt;
+    };
+    const ViewImages images = [](std::string_view file) -> std::optional<ImageHandle> {
+        if (file == "images/tiles.png") return ImageHandle{7};
+        return std::nullopt;
+    };
+    const ViewFonts fonts = [](std::string_view file) -> std::optional<FontId> {
+        if (file == "fonts/display.ttf") return FontId{6};
+        return std::nullopt;
+    };
+    const auto source = [](std::string_view call) {
+        return std::string(R"view(import shader "../shaders/mosaic.slang" as Mosaic
+import image "../images/tiles.png" as Tiles
+import font "../fonts/display.ttf" as Display
+
+view Assets {
+    input camera: image
+    input body: font
+    command app.use(picture: image, face: font, spare: optional<font>)
+    Column {
+        id: root
+        Column { id: emblem  width: 40  height: 40  background: Mosaic { tiles: Tiles  overlay: camera  fallback: #203040 } }
+        Text { id: caption  text: "A"  font: body }
+        Button { id: use  label: "Use"  on activate: )view") +
+               std::string(call) + R"view( }
+    }
+}
+)view";
+    };
+    const auto good = source("app.use(picture: Tiles, face: Display, spare: body)");
+    std::vector<CommandArguments> requested;
+    // The diagnostic's code and the text its span covers, in the view's own file.
+    const auto at = [](const auto& result, std::string_view code, std::string_view written, std::string_view covered) {
+        return std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [&](const Diagnostic& error) {
+            if (error.code != code || !error.source) return false;
+            const auto& span = error.source->location.span;
+            return written.substr(span.begin, span.end - span.begin) == covered;
+        });
+    };
+    struct Host {
+        Runtime app;
+        Host(PlaceholderTextShaper& text, const ShaderCatalog& catalog, std::vector<CommandArguments>& requested,
+             CommandParameterType picture = CommandParameterType::object_id, bool font = true)
+            : app({.viewport = {240, 120}, .text = &text, .shaders = &catalog}) {
+            (void)take(
+                app.command(Command("app.use", "Use")
+                                .parameter({.name = "picture", .type = picture})
+                                .parameter({.name = "face", .type = CommandParameterType::string})
+                                .parameter({.name = "spare", .type = CommandParameterType::string, .required = false})
+                                .run([&requested](Change& change) { requested.push_back(change.arguments()); })));
+            (void)app.objects(CommandObjectIds{"images/tiles.png"});
+            if (font) app.font("body", FontId{5});
+        }
+    };
+    const auto loaded = [&](const std::string& written, bool camera = true) {
+        auto made = take(Runtime::load_view(written, "ui/assets.kumihimo"));
+        if (camera) made.data("camera", Value<ImageHandle>(ImageHandle{9}));
+        return made;
+    };
+    {
+        Host host(text, catalog, requested);
+        host.app.view_shaders(shaders);
+        host.app.view_images(images);
+        host.app.view_fonts(fonts);
+        take(host.app.mount(loaded(good)));
+        const auto& inspection = host.app.inspection();
+        const auto caption = take(resolve_target(inspection, AuthorIdTarget{"caption"})).index;
+        check(inspection.elements[caption].style.text.font == FontId{5}, "A font input must select the host's font");
+        bool overlay = false;
+        for (const auto& command : host.app.frame().commands)
+            if (const auto* rect = std::get_if<DrawRect>(&command); rect && rect->procedural)
+                overlay = rect->procedural->named_parameters->at("overlay") == ProceduralValue{ImageHandle{9}};
+        check(overlay, "An image input must give a texture the host's handle");
+        (void)take(host.app.activate("use"));
+        check(requested.size() == 1 &&
+                  requested[0] == CommandArguments{{"picture", CommandObjectId{"images/tiles.png"}},
+                                                   {"face", std::string("fonts/display.ttf")},
+                                                   {"spare", std::string("body")}},
+              "Resource arguments must reach the command as the identities of the files imported, or a font's name");
+    }
+
+    // The interface: an image input given no ImageHandle, a font input the host did not register and a resource
+    // parameter the host takes as a number are reported at their declarations.
+    const auto rejected = [&](const LoadedView& view, Host& host, std::string_view declaration, const char* message) {
+        host.app.view_shaders(shaders);
+        host.app.view_images(images);
+        host.app.view_fonts(fonts);
+        const auto mounted = host.app.mount(view);
+        check(!mounted && at(mounted, "view_interface", good, declaration), message);
+    };
+    {
+        Host host(text, catalog, requested);
+        rejected(loaded(good, false), host, "input camera: image",
+                 "An image input the host does not give must be reported");
+    }
+    {
+        Host host(text, catalog, requested);
+        auto view = loaded(good, false);
+        view.data("camera", Value<std::string>(std::string("feed")));
+        rejected(view, host, "input camera: image", "An image input given data of another type must be reported");
+    }
+    {
+        Host host(text, catalog, requested, CommandParameterType::object_id, false);
+        rejected(loaded(good), host, "input body: font", "A font input the host did not register must be reported");
+    }
+    {
+        Host host(text, catalog, requested, CommandParameterType::number);
+        rejected(loaded(good), host, "picture: image",
+                 "A resource parameter the host takes as a number must be reported");
+    }
+
+    // Arguments and syntax, from load_view and check_view.
+    const auto checked = [](const std::string& written) {
+        return Result<bool>{std::nullopt, check_view(take(LoadedView::parse(written, "ui/assets.kumihimo")))};
+    };
+    const auto camera = source("app.use(picture: camera, face: Display)");
+    check(at(checked(camera), "view_value", camera, "camera"),
+          "An image argument must be an imported image, not host data");
+    const auto missing = source("app.use(picture: Missing, face: Display)");
+    check(at(checked(missing), "view_value", missing, "Missing"), "An image argument must name an import");
+    check(checked(good).diagnostics.empty(), "check_view must accept resource inputs and arguments");
+    for (const auto& [written, covered, message] :
+         {std::tuple{std::string("view V {\n    command app.x(a: list<image>)\n    Column { }\n}"),
+                     std::string("image"), "A list of resources must be reported"},
+          std::tuple{std::string("view V {\n    binding b: font\n    Column { }\n}"), std::string("font"),
+                     "A resource binding must be reported"}}) {
+        auto parsed = LoadedView::parse(written, "test.kumihimo");
+        check(!parsed && reports(parsed, "view_syntax", written, covered), message);
+    }
+    check(take(format_view("view V {\n  input  feed :image\n command app.x( a:font )\n Column { }\n}\n",
+                           "test.kumihimo")) ==
+              "view V {\n    input feed: image\n    command app.x(a: font)\n    Column { }\n}\n",
+          "The formatter must write resource types canonically");
+}
+
 // A horizontal RadioGroup written in a view presents what the same C++ RadioGroup presents, and a press, an arrow
 // key and Activate check the same keys in both.
 void radio_group_parity() {
@@ -5103,6 +5249,7 @@ int main() {
         theme_tokens();
         token_types();
         transitions();
+        resource_types();
         diagnostics();
         runtime_names();
         reload();

@@ -174,13 +174,14 @@ struct Component {
 // `command <prefix>.*`, which names every command whose ID starts with `<prefix>.`.
 // A written type: `string`, `bool`, `number`, a record's name, `list<T>` or `optional<T>`.
 struct TypeName {
-    enum class Kind { string, boolean, number, record, list, optional } kind = Kind::string;
+    // `image` and `font` name a resource a command takes as the identity its file imports, or a host font's name.
+    enum class Kind { string, boolean, number, record, list, optional, image, font } kind = Kind::string;
     std::string record;         // The record's name.
     std::vector<TypeName> item; // A list's or an optional's one type.
     SourceSpan span;
     // As written, such as `list<Item>`.
     std::string text() const {
-        constexpr const char* words[] = {"string", "bool", "number", "", "list", "optional"};
+        constexpr const char* words[] = {"string", "bool", "number", "", "list", "optional", "image", "font"};
         if (kind == Kind::record) return record;
         if (item.empty()) return words[static_cast<int>(kind)];
         return std::string(words[static_cast<int>(kind)]) + "<" + item.front().text() + ">";
@@ -213,6 +214,8 @@ struct Requirement {
         strings,
         records,
         data,
+        image, // `input <name>: image`: an ImageHandle the host supplies as data.
+        font,  // `input <name>: font`: a font the host registered under the name.
         command
     } type = Type::command;
     std::string name;    // The name, the command ID, or a family's prefix without `.*`.
@@ -535,10 +538,10 @@ private:
     // value no optional.
     TypeName type_name(Typing typing, std::string_view inside = {}) {
         using K = TypeName::Kind;
-        const char* const which = typing == Typing::field
-                                      ? "Give the field a type: string, bool, number or optional<...> of one."
-                                      : "Give the parameter a type: string, bool, number, a record's name, list<...> "
-                                        "or optional<...>.";
+        const char* const which =
+            typing == Typing::field ? "Give the field a type: string, bool, number or optional<...> of one."
+                                    : "Give the parameter a type: string, bool, number, image, font, a record's name, "
+                                      "list<...> or optional<...>.";
         const auto word = take(Token::name, which);
         TypeName made;
         made.span = word.span;
@@ -548,7 +551,10 @@ private:
             made.kind = K::boolean;
         else if (word.text == "number")
             made.kind = K::number;
-        else if (typing == Typing::parameter && record_name(word.text)) {
+        else if (typing == Typing::parameter && (word.text == "image" || word.text == "font")) {
+            if (inside == "list") fail(word.span, "Give a list's items a string, bool, number or record type.");
+            made.kind = word.text == "image" ? K::image : K::font;
+        } else if (typing == Typing::parameter && record_name(word.text)) {
             made.kind = K::record;
             made.record = word.text;
         } else if (word.text == "optional" || (typing == Typing::parameter && word.text == "list")) {
@@ -610,9 +616,11 @@ private:
         const auto type = take(Token::name, "Give the name a type.");
         made.span = {keyword.span.begin, type.span.end};
         using T = Requirement::Type;
-        const std::pair<std::string_view, T> words[] = {
-            {"string", T::string}, {"bool", T::boolean},        {"int", T::integer}, {"float", T::decimal},
-            {"number", T::number}, {"text_edit", T::text_edit}, {"color", T::color}, {"data", T::data}};
+        const std::pair<std::string_view, T> words[] = {{"string", T::string}, {"bool", T::boolean},
+                                                        {"int", T::integer},   {"float", T::decimal},
+                                                        {"number", T::number}, {"text_edit", T::text_edit},
+                                                        {"color", T::color},   {"data", T::data},
+                                                        {"image", T::image},   {"font", T::font}};
         bool known = false;
         for (const auto& [word, value] : words)
             if (type.text == word) {
@@ -634,9 +642,10 @@ private:
         }
         const bool input = made.kind == Requirement::Kind::input;
         if (!known || (input && (made.type == T::text_edit || made.type == T::color)) ||
-            (!input && (made.type == T::strings || made.type == T::records || made.type == T::data)))
+            (!input && (made.type == T::strings || made.type == T::records || made.type == T::data ||
+                        made.type == T::image || made.type == T::font)))
             fail(type.span, input ? "Give an input a type: string, bool, int, float, number, list<string>, "
-                                    "list<record> or data."
+                                    "list<record>, data, image or font."
                                   : "Give a binding a type: bool, int, float, number, string, text_edit or color.");
         return made;
     }
