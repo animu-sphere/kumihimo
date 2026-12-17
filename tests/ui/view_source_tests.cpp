@@ -410,6 +410,50 @@ view Aligned {
           "Children must take the row's alignment unless they override it");
 }
 
+// Justify, opacity, composition, backdrop blur and antialiasing, written in a style or on an element, present what
+// the same declarations present from C++.
+void composition_parity() {
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {320, 160}, .text = &text}), view({.viewport = {320, 160}, .text = &text});
+    const StyleDeclarations glass{.opacity = .7f,
+                                  .background = Color{1, 1, 1, .25f},
+                                  .corner_radius = 6.f,
+                                  .composition = Composition::layer,
+                                  .backdrop_blur = 6.f,
+                                  .background_antialias = true};
+    const StyleDeclarations pill{.opacity = .5f, .composition = Composition::direct, .background_antialias = false};
+    take(cpp.mount(Column({Column({Text("Faded")}).id("glass").width(80).height(30).style(glass),
+                           Column({}).id("pill").width(20).height(10).style(pill)})
+                       .id("screen")
+                       .justify(Justify::center)));
+    take(view.mount(take(Runtime::load_view(R"view(
+style Glass {
+    opacity: 0.7
+    background: rgba(1, 1, 1, 0.25)
+    corner_radius: 6
+    composition: layer
+    backdrop_blur: 6
+    antialias: true
+}
+view Faded {
+    Column {
+        id: screen
+        justify: center
+        Column { id: glass  style: Glass  width: 80  height: 30  Text { text: "Faded" } }
+        Column { id: pill  width: 20  height: 10  opacity: 0.5  composition: direct  antialias: false }
+    }
+}
+)view",
+                                            "faded.kumihimo"))));
+    same(cpp, view,
+         "A view's justify, opacity, composition, backdrop blur and antialiasing must present what C++ declares");
+    const auto& elements = view.inspection().elements;
+    const auto& glassed = elements[take(resolve_target(view.inspection(), AuthorIdTarget{"glass"})).index];
+    check(glassed.geometry->border_box.origin.y == 60 && glassed.style.composition == Composition::layer &&
+              glassed.style.backdrop_blur == 6 && glassed.style.background_antialias,
+          "The style must center the column's children and give the glass its layer, blur and smooth edges");
+}
+
 // A width or height written as a percentage presents what Dimension::percent presents.
 void percent_parity() {
     PlaceholderTextShaper text;
@@ -629,6 +673,12 @@ void diagnostics() {
     expect("view V { Column { padding: 4 50% } }", "view_syntax", "50%", "A percentage must stand alone");
     expect("view V { Row { Column { align_self: \"end\" } } }", "view_value", "\"end\"",
            "An alignment must be a bare keyword");
+    expect("view V { Column { justify: stretch } }", "view_value", "stretch", "Justify must not take stretch");
+    expect("view V { Column { opacity: 1.5 } }", "view_value", "1.5", "An opacity must be at most 1");
+    expect("view V { Column { composition: group } }", "view_value", "group",
+           "An unknown composition must be rejected");
+    expect("view V { Column { backdrop_blur: 65 } }", "view_value", "65", "A backdrop blur must be at most 64");
+    expect("view V { Column { antialias: \"yes\" } }", "view_value", "\"yes\"", "Antialiasing must be a bool");
     expect("view V { Option { key: a label: \"A\" } }", "view_kind", "Option { key: a label: \"A\" }",
            "An Option outside a Dropdown or ComboBox must be rejected");
     expect("view V { Tabs { id: t label: \"T\" selected: bind(name) Text { text: \"x\" } } }", "view_kind",
@@ -1866,9 +1916,10 @@ void schema() {
                              : property.type == ViewValueType::color || property.type == ViewValueType::fill ? "#102030"
                              : property.type == ViewValueType::keyword
                                  ? std::string(property.accepts.substr(0, property.accepts.find(',')))
-                             : property.type == ViewValueType::shape ? "S { }"
-                             : property.name.ends_with("span")       ? "2"
-                                                                     : "4";
+                             : property.type == ViewValueType::shape   ? "S { }"
+                             : property.type == ViewValueType::boolean ? "true"
+                             : property.name.ends_with("span")         ? "2"
+                                                                       : "1";
         // `style` names a style the file declares, `variant` one of its variants, and `shape` a shape shader the file
         // imports.
         const bool variant = property.name == "variant";
@@ -5228,6 +5279,7 @@ int main() {
         first_app_parity();
         settings_form_parity();
         alignment_parity();
+        composition_parity();
         percent_parity();
         intrinsic_parity();
         aspect_ratio_parity();

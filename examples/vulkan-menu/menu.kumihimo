@@ -2,8 +2,7 @@
 // mosaic emblem sampling an imported tile image. main.cpp resolves each import: a shader to the identity and
 // parameter manifest its renderer registered, the image to the handle it bound. With --hot-reload, saving this file
 // reloads the view, and rebuilding a shader checks this view against the new manifest before the renderer takes it.
-// The host's sheet adds what a view cannot write yet: the screen's centering, the fonts, the list's height, the
-// preview's layer opacity, the glass's backdrop blur, smoothed edges and the buttons' color transitions.
+// With real fonts, the host's sheet gives the screen the menu's font alias and its theme a taller list.
 
 import shader "shaders/aurora.slang" as Aurora
 import shader "shaders/blob.slang" as Blob
@@ -12,9 +11,13 @@ import image "images/tiles.ppm" as Tiles
 
 // One theme variable for the mosaic's grout; the host's theme supplies it.
 token grout: color = #1C1E26
+// The list's height, which cuts Credits roughly in half at a fractional edge when unscrolled. The host's theme makes
+// it taller for two-line real text, which keeps a partly clipped third button.
+token list_height: size = 141.3
 
 // The backdrop: a two-color wash with one wave-shaped glow band drifting at 0.8 radians per second.
 style Screen {
+    justify: center
     align: center
     background: Aurora {
         top: #12141A
@@ -41,11 +44,13 @@ style Title {
 }
 
 style List {
+    height: token(list_height)
     gap: 12
     overflow: scroll
 }
 
-// Hover, press and focus change colors only, so a button keeps its geometry in every state.
+// Hover, press and focus change colors only, so a button keeps its geometry in every state; the colors ease over
+// 120 ms on the runtime's animation clock.
 style MenuButton {
     padding: 10 16
     border: 1
@@ -55,6 +60,10 @@ style MenuButton {
     background: #2F4A80
     font_size: 20
     color: #FFFFFF
+    transition {
+        background: 120ms ease_out
+        border_color: 120ms ease_out
+    }
     hover { background: #4268B0 }
     active { background: #203258 }
     focus { border_color: #FFD666 }
@@ -69,6 +78,7 @@ style Badge {
     width: 30
     height: 30
     corner_radius: 15
+    antialias: true
     shape: Blob {
         time: 0.5
         stroke: 1.5
@@ -98,7 +108,8 @@ style Badge {
     }
 }
 
-// A caption pill in the panel's top padding.
+// A caption pill in the panel's top padding, dimmed as one offscreen layer: its border covers its fill and its label
+// covers both before the group fades, instead of each showing through the others.
 style Preview {
     position: absolute
     top: 3
@@ -110,6 +121,8 @@ style Preview {
     background: #D65478
     font_size: 8
     color: #FFFFFF
+    opacity: 0.7
+    composition: layer
 }
 
 // An emblem in the screen's bottom-right corner: one tile per texel of the imported image, a glint sweeping them at
@@ -121,6 +134,7 @@ style Emblem {
     width: 64
     height: 64
     corner_radius: 8
+    antialias: true
     background: Mosaic {
         tiles: Tiles
         grout: token(grout)
@@ -130,7 +144,7 @@ style Emblem {
     }
 }
 
-// A frosted strip over the emblem's lower tiles.
+// A frosted strip over the emblem's lower tiles, which blur under its tint.
 style Glass {
     position: absolute
     right: 22
@@ -140,6 +154,8 @@ style Glass {
     border: 1
     border_color: rgba(1, 1, 1, 0.4)
     corner_radius: 6
+    antialias: true
+    backdrop_blur: 6
     background: rgba(1, 1, 1, 0.16)
 }
 
