@@ -1,5 +1,9 @@
 #include <kumihimo/layout/layout_box.hpp>
+#include <kumihimo/render/cpu_renderer.hpp>
+#include <kumihimo/render/paint.hpp>
+#include <kumihimo/text/glyph_cache.hpp>
 #include "../check.hpp"
+#include <array>
 #include <iostream>
 
 using namespace kumihimo;
@@ -150,6 +154,78 @@ void flexing_and_stretch() {
     check(s.size(1).width == 200, "Growing must still change a min-content basis");
 }
 
+// A child placed without stretching, across a column, a Stack or a Grid area, takes its natural width up to the room
+// it is given: a wider automatic or fit_content width narrows to the room, though not below its min-content width, so
+// a centered label wraps inside a narrow column, as CSS sizes it at fit-content.
+void aligned_widths_fit() {
+    // Root column (0) centering a 60-wide column (1) that centers a label (2).
+    Fixture f(box({box({label("abcd efgh")})}));
+    f.styles[0].align = Align::center;
+    f.styles[1].width = Dimension::points(60);
+    f.styles[1].align = Align::center;
+    auto result = f.layout();
+    check(result.boxes[2].border_box == Rect{{70, 0}, {60, 40}} && result.boxes[1].border_box.size.height == 40,
+          "A centered 72-wide label must narrow to the column's 60 and wrap, and the column measure it there");
+    f.styles[1].align = Align::end;
+    check(f.layout().boxes[2].border_box == Rect{{70, 0}, {60, 40}}, "An end-aligned label must narrow too");
+    f.styles[1].align = Align::start;
+    f.styles[2].margin = Edges{0, 4, 0, 6};
+    check(f.layout().boxes[2].border_box == Rect{{76, 0}, {50, 40}}, "Margins must narrow the room");
+    f.styles[2].margin = {};
+    f.styles[2].min_width = 66;
+    check(f.layout().boxes[2].border_box.size.width == 66, "min_width must win over the room");
+    f.styles[2].min_width = 0;
+    f.styles[2].width = Dimension::fit_content();
+    check(f.layout().boxes[2].border_box.size == Size{60, 40}, "A fit_content width must narrow as an automatic one");
+    f.styles[2].width = {};
+
+    // The CPU reference paints the narrowed label's two lines inside the column, and nothing past it.
+    f.styles[1].align = Align::center;
+    f.styles[2].background = {0, 1, 0, 1};
+    result = f.layout();
+    const auto paint = take(build_paint_list({f.tree.get(), f.styles, &result, &f.text}));
+    // Glyphs rasterize to nothing, so only the backgrounds paint.
+    struct Blank : GlyphRasterizer {
+        std::uint64_t face_revision(FontId) const override { return 1; }
+        Result<GlyphBitmap> rasterize(const GlyphRasterRequest&) override { return {GlyphBitmap{}, {}}; }
+    } blank;
+    GlyphCache glyphs(blank);
+    CpuFrameCapture frames(&glyphs);
+    const auto image = take(frames.capture({0, {200, 60}, 1, {200, 60}, &paint}));
+    const auto pixel = [&](unsigned x, unsigned y) {
+        const auto at = (std::size_t(y) * image.extent.width + x) * 4;
+        return std::array<std::uint8_t, 4>{image.pixels[at], image.pixels[at + 1], image.pixels[at + 2],
+                                           image.pixels[at + 3]};
+    };
+    constexpr std::array<std::uint8_t, 4> green{0, 255, 0, 255};
+    check(pixel(120, 10) == green && pixel(120, 30) == green && pixel(134, 10) != green && pixel(120, 50) != green,
+          "The CPU reference must paint the narrowed label as two lines within the column");
+
+    // A label narrower than the room keeps its width; a box whose min-content is wider overflows at the leading edge.
+    Fixture narrow(box({box({label("ab"), box({box()})})}));
+    narrow.styles[1].width = Dimension::points(60);
+    narrow.styles[1].align = Align::center;
+    narrow.styles[4].width = Dimension::points(80);
+    narrow.styles[4].height = Dimension::points(10);
+    result = narrow.layout();
+    check(result.boxes[2].border_box == Rect{{22, 0}, {16, 20}}, "A label narrower than the room must keep its width");
+    check(result.boxes[3].border_box == Rect{{0, 20}, {80, 10}},
+          "A box must not narrow below its min-content width, and overflows at the leading edge");
+
+    // A Stack and a Grid area narrow their non-stretched children the same way.
+    Fixture stack(box({box({label("abcd efgh")})}));
+    stack.styles[1].display = Display::stack;
+    stack.styles[1].width = Dimension::points(60);
+    stack.styles[2].stack_horizontal = Align::center;
+    check(stack.size(2) == Size{60, 40}, "A centered Stack child must narrow to the Stack and wrap");
+    stack.styles[1].display = Display::grid;
+    stack.styles[1].grid_columns = {GridTrack::points(60)};
+    stack.styles[1].grid_rows = {GridTrack{}};
+    stack.styles[2].grid_horizontal = Align::start;
+    check(stack.size(2) == Size{60, 40} && stack.size(1).height == 40,
+          "A started Grid child must narrow to its column and the row measure it there");
+}
+
 void rejection() {
     Fixture f(box({box()}));
     f.styles[1].width.kind = static_cast<Dimension::Kind>(9);
@@ -164,9 +240,10 @@ int main() {
         text_widths();
         nested_boxes();
         flexing_and_stretch();
+        aligned_widths_fit();
         rejection();
         std::cout << "Intrinsic min-content, max-content and fit-content widths of text, rows, columns and Grids, "
-                     "limits, heights, flexing, stretch and rejection passed.\n";
+                     "limits, heights, flexing, stretch, fitted aligned widths and rejection passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

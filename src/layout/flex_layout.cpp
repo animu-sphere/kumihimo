@@ -49,7 +49,8 @@ public:
     explicit Engine(const LayoutInput& input)
         : tree_(*input.tree), styles_(input.styles), offsets_(input.scroll_offsets), text_(*input.text),
           basis_(tree_.size()), reference_(tree_.size(), indefinite), measured_(tree_.size()), placed_(tree_.size()),
-          displayed_(tree_.size()), intrinsic_(tree_.size()), explain_(input.explain), measures_(tree_.size()) {
+          displayed_(tree_.size()), intrinsic_(tree_.size()), least_(tree_.size()), explain_(input.explain),
+          measures_(tree_.size()) {
         // Width layouts rearrange a copy of the styles as boxes are measured and placed at different widths.
         if (std::any_of(styles_.begin(), styles_.end(), [](const auto& s) { return !s.width_layouts.empty(); })) {
             base_ = styles_;
@@ -555,9 +556,22 @@ private:
 
     float aligned_width(Align align, std::uint32_t child, float available) {
         const auto& style = styles_[child];
-        return align == Align::stretch && stretchable(child, true)
-                   ? limits(style, true).clamp(available - total(style.margin, true))
-                   : preferred(child, true);
+        const float room = available - total(style.margin, true);
+        return align == Align::stretch && stretchable(child, true) ? limits(style, true).clamp(room)
+                                                                   : fitted_width(child, room);
+    }
+    // A width the parent places without stretching: its clamped basis, except that an automatic or fit_content
+    // width wider than the room narrows to it, though not below its min-content width, so its content wraps there.
+    float fitted_width(std::uint32_t child, float room) {
+        const float natural = preferred(child, true);
+        if (!(natural > room) || !stretchable(child, true)) return natural;
+        return limits(styles_[child], true).clamp(std::min(basis(child).width, std::max(room, least_width(child))));
+    }
+    // A box's min-content width before its own limits, measured once per pass.
+    float least_width(std::uint32_t index) {
+        if (intrinsic_[index]) return intrinsic_[index]->first;
+        if (!least_[index]) least_[index] = min_content(index);
+        return *least_[index];
     }
 
     // Whether a Flex box breaks its children into lines: a wrapping row always, a wrapping column only against a
@@ -1060,7 +1074,7 @@ private:
             const float room = cross_space - total(child.margin, !row);
             const bool stretch = align == Align::stretch && stretchable(children[i], !row);
             const float natural_cross =
-                row ? limits(child, false).clamp(basis(children[i], sizes[i]).height) : preferred(children[i], true);
+                row ? limits(child, false).clamp(basis(children[i], sizes[i]).height) : fitted_width(children[i], room);
             const float cross = stretch ? limits(child, !row).clamp(room) : natural_cross;
             const float free = std::max(0.0f, room - cross);
             float offset = 0;
@@ -1192,11 +1206,17 @@ private:
                 if (!same(axis.size, hypothetical) && source != SizeSource::fit_content) {
                     const bool main =
                         parent.display == Display::flex && horizontal == (parent.direction == FlexDirection::row);
+                    // A width placed without stretching that is narrower than its basis was fitted to the room.
+                    const auto across = parent.display == Display::grid    ? style.grid_horizontal
+                                        : parent.display == Display::stack ? style.stack_horizontal
+                                                                           : cross_align(parent, index);
+                    const bool narrowed = horizontal && across != Align::stretch && axis.size < hypothetical;
                     source = root                               ? SizeSource::viewport
                              : layer                            ? SizeSource::layer
                              : absolute(index)                  ? SizeSource::offsets
                              : main && axis.size > hypothetical ? SizeSource::grown
                              : main                             ? SizeSource::shrunk
+                             : narrowed                         ? SizeSource::narrowed
                                                                 : SizeSource::stretched;
                 }
                 axis.source = source;
@@ -1403,6 +1423,7 @@ private:
     std::vector<std::vector<std::uint32_t>> placed_, displayed_;
     // Per box whose width asks for them, its min-content and max-content border-box widths.
     std::vector<std::optional<std::pair<float, float>>> intrinsic_;
+    std::vector<std::optional<float>> least_; // Min-content widths fitted_width measured, by box.
     bool explain_ = false;
     // Per node, text shaper measurements; per box when explaining, the reference it was placed with.
     std::vector<std::uint32_t> measures_;

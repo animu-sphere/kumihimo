@@ -71,6 +71,7 @@ enum class SizeSource : std::uint8_t {
     shrunk,       // Flex shrinking along the parent's main axis.
     offsets,      // An absolute box between a pair of offsets.
     layer,        // A Portal, popup, modal or drag preview fitted to the viewport boundary or its anchor.
+    narrowed,     // A width placed without stretching, narrowed to the parent's room but not below min-content.
 };
 
 // One axis of an explained box, in border-box logical units. Indefinite values are NaN and limits without a
