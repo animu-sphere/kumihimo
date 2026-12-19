@@ -816,9 +816,10 @@ void controlled_slider() {
               first.styles[7].grow == .5f,
           "Slider caption, identity or thumb position differs");
     // The track, fill and thumb look is widget defaults, which rules replace; the value decides only the shares.
-    check(first.defaults.size() == first.styles.size() && first.defaults[4].width == Dimension::points(200) &&
-              first.defaults[6].width == Dimension::points(8) && !first.styles[4].width && !first.styles[6].width &&
-              first.defaults[0] == StyleDeclarations{},
+    check(first.defaults.size() == first.styles.size() &&
+              first.defaults[4].declarations.width == Dimension::points(200) &&
+              first.defaults[6].declarations.width == Dimension::points(8) && !first.styles[4].width &&
+              !first.styles[6].width && first.defaults[0] == kumihimo::WidgetDefault{},
           "A Slider's generated look must be widget defaults");
     const auto classed =
         take(ui.lower(Slider("Volume", 30, range, "toggle", {.node = {.id = "volume", .classes = {"Hud"}}}), actions));

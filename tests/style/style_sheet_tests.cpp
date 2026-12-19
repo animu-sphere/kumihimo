@@ -453,11 +453,11 @@ void test_widget_defaults() {
     const auto tree = menu();
     using S = kumihimo::StyleSelector;
     const kumihimo::StyleSheet sheet{{{S::of_id("a"), background(blue)}}};
-    std::vector<kumihimo::StyleDeclarations> defaults(tree->size());
-    defaults[tree->find("a")->index].background = red;
-    defaults[tree->find("b")->index].background = red;
-    defaults[tree->find("b")->index].color = green;
-    defaults[tree->find("panel")->index].color = white;
+    std::vector<kumihimo::WidgetDefault> defaults(tree->size());
+    defaults[tree->find("a")->index].declarations.background = red;
+    defaults[tree->find("b")->index].declarations.background = red;
+    defaults[tree->find("b")->index].declarations.color = green;
+    defaults[tree->find("panel")->index].declarations.color = white;
     kumihimo::Theme theme;
     theme.defaults.rules.push_back({S::of_id("b"), {.corner_radius = 2.0f}, {}});
     theme.defaults.rules.push_back({S::of_class("panel"), {.color = blue}, {}});
@@ -473,8 +473,8 @@ void test_widget_defaults() {
     const auto overridden = kumihimo::resolve_styles({tree.get(), &sheet, {}, overrides, nullptr, defaults});
     check(overridden && (*overridden.value)[tree->find("b")->index].background == white,
           "An instance override must replace a widget default");
-    std::vector<kumihimo::StyleDeclarations> wrong(1);
-    wrong[0].gap = -1.0f;
+    std::vector<kumihimo::WidgetDefault> wrong(1);
+    wrong[0].declarations.gap = -1.0f;
     const auto rejected = kumihimo::resolve_styles({tree.get(), &sheet, {}, {}, nullptr, wrong});
     check(!rejected && has(rejected.diagnostics, "default_count", "/defaults") &&
               has(rejected.diagnostics, "out_of_range", "/defaults/0/gap"),

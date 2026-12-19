@@ -365,7 +365,7 @@ struct Runtime::View {
     ValidationContext actions;
     std::unique_ptr<UiTree> tree;
     std::vector<StyleDeclarations> instance; // The composition's instance styles, to resolve again.
-    std::vector<StyleDeclarations> defaults; // Its widget defaults, likewise.
+    std::vector<WidgetDefault> defaults;     // Its widget defaults, likewise.
     std::vector<ResolvedStyle> styles;
     Size viewport;
     LayoutResult layout;

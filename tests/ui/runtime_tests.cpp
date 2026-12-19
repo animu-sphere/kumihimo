@@ -1,5 +1,6 @@
 #include <kumihimo/ui/runtime.hpp>
 #include <kumihimo/replay/replay_serialization.hpp>
+#include <kumihimo/style/widget_tokens.hpp>
 #include "../check.hpp"
 #include <iostream>
 
@@ -889,10 +890,10 @@ void interaction_styles() {
               border("save") == focus,
           "A disabled control must show its disabled rule instead of hover, and focus must recover to a neighbour");
 
-    // Without interaction rules the frame stays as it is.
+    // Without interaction rules the frame stays as it is: a Checkbox has no hover look, unlike a Button.
     Runtime plain({.viewport = viewport, .text = &text});
     (void)plain.command(Command("app.save", "Save").action("save"));
-    take(plain.mount(Column({Button("Save", "save").id("save")}).id("form")));
+    take(plain.mount(Column({Checkbox("Save", false, "save", {.node = {.id = "save"}})}).id("form")));
     check(!take(plain.dispatch({1us, PointerMove{{1}, center(plain, "save")}}, CommandSource::pointer)).replaced,
           "Hover without interaction rules must not replace the presentation");
 }
@@ -4094,9 +4095,14 @@ void profiling() {
     TickingClock clock;
     auto profiler = take(FrameProfiler::create({.enabled = true, .clock = &clock}));
     std::size_t prepared = 0;
+    // The Button look's focus border is held at its unfocused color, so a focus move changes no style.
+    const StyleSheet unfocused{{{StyleSelector::of_id("add", {.focus = true}),
+                                 {.border_color = std::get<Color>(default_token_value(WidgetToken::border))},
+                                 {}}}};
     const auto run = [&](FrameProfiler* recorder) {
         auto app = std::make_unique<Runtime>(RuntimeOptions{.viewport = viewport,
                                                             .text = &text,
+                                                            .sheet = &unfocused,
                                                             .prepare =
                                                                 [&](const UiDrawList&) {
                                                                     ++prepared;
@@ -4169,7 +4175,7 @@ void profiling() {
     const auto focused = take(app->dispatch({2us, FocusNext{}}, CommandSource::keyboard));
     check(app->focused() == "add" && !focused.replaced && last().outcome == FrameOutcome::unchanged &&
               available(last(), CpuStage::semantics) && skipped(last(), CpuStage::paint),
-          "A focus move without focus rules resolves styles, paints nothing new and captures semantics again");
+          "A focus move that changes no style resolves styles, paints nothing new and captures semantics again");
     // Nothing here follows time, so a new time paints the same frame.
     check(!take(app->advance(.5)).replaced && !take(app->advance(.5)).replaced, "Advancing keeps a static frame");
     const auto all = frames();

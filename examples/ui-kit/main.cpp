@@ -4,6 +4,7 @@
 // file's C++-only table; --snapshot writes a named scenario as a snapshot bundle, without a window.
 #include <kumihimo/ui/runtime.hpp>
 #include <kumihimo/ui/view_schema.hpp>
+#include <kumihimo/style/widget_tokens.hpp>
 #include <kumihimo/render/cpu_renderer.hpp>
 #include <kumihimo/inspection/offscreen_runner.hpp>
 #include <kumihimo/snapshot/snapshot_bundle.hpp>
@@ -270,6 +271,7 @@ private:
                                             {ui::Button("Add", act).id("toolbar-add"),
                                              ui::Button("Play", act).id("toolbar-play")},
                                             {.id = "toolbar"}),
+                                ui::Button("Disabled", act, {.node = {.id = "button-disabled"}, .disabled = true}),
                                 ui::Breadcrumb("Location",
                                                {{"scene", "Scene", act}, {"cube", "Cube", act}, {"mesh", "Mesh"}},
                                                {.node = {.id = "breadcrumb"}})}),
@@ -343,8 +345,41 @@ struct Scenario {
     std::string_view summary;
     void (*run)(ui::Runtime&);
 };
+// The center of the element with this author ID, where a pointer reaches it.
+Point center(ui::Runtime& app, std::string_view id) {
+    for (const auto& element : app.inspection().elements)
+        if (element.id == id && element.geometry) {
+            const auto& box = element.geometry->border_box;
+            return {box.origin.x + box.size.width / 2, box.origin.y + box.size.height / 2};
+        }
+    throw std::runtime_error("The UI Kit shows no " + std::string(id));
+}
+void theme(ui::Runtime& app, Theme theme) {
+    take(app.update([&](ui::Change& change) { change.theme(std::move(theme)); }));
+}
 constexpr Scenario scenarios[] = {
-    {"baseline", "Launch state in the default theme", [](ui::Runtime&) {}},
+    {"baseline", "Launch state without a theme: every widget look falls back to the default values",
+     [](ui::Runtime&) {}},
+    {"dark", "The dark theme: the same widget looks and frame reading the dark token values",
+     [](ui::Runtime& app) { theme(app, dark_theme()); }},
+    {"brand", "A brand theme over the default one: a teal accent and focus and rounder controls",
+     [](ui::Runtime& app) {
+         auto brand = default_theme();
+         set_token(brand, WidgetToken::accent, Color{.06f, .55f, .5f, 1});
+         set_token(brand, WidgetToken::focus, Color{.06f, .55f, .5f, 1});
+         set_token(brand, WidgetToken::control_radius, 12.f);
+         theme(app, std::move(brand));
+     }},
+    {"states", "Button states in the default theme: Cancel hovered, Add pressed and Save focused",
+     [](ui::Runtime& app) {
+         std::int64_t time = 0;
+         const auto send = [&](auto data) {
+             take(app.dispatch({std::chrono::microseconds(++time), std::move(data)}, CommandSource::pointer));
+         };
+         send(PointerDown{{2}, center(app, "toolbar-add")});
+         take(app.update([](ui::Change& change) { change.focus("button"); }));
+         send(PointerMove{{1}, center(app, "button-cancel")});
+     }},
 };
 
 int snapshot(std::string_view name, const std::string& directory) {

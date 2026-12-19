@@ -30,6 +30,7 @@ add_library(kumihimo_core
     src/style/transition.cpp
     src/style/vector_image.cpp
     src/style/vector_path.cpp
+    src/style/widget_tokens.cpp
     src/layout/layout_box.cpp
     src/layout/layout_snapshot.cpp
     src/layout/flex_layout.cpp

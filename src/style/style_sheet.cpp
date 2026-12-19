@@ -30,6 +30,13 @@ struct NodeStates {
          selected = false;
 };
 
+bool matches(const StyleStates& required, const NodeStates& states) {
+    return (!required.hover || states.hover) && (!required.active || states.active) &&
+           (!required.focus || states.focus) && (!required.disabled || states.disabled) &&
+           (!required.drop_target || states.drop_target) && (!required.drop_over || states.drop_over) &&
+           (!required.selected || states.selected);
+}
+
 bool matches(const StyleSelector& selector, const UiNode& node, const NodeStates& states) {
     switch (selector.kind) {
         case StyleSelector::Kind::type:
@@ -42,11 +49,7 @@ bool matches(const StyleSelector& selector, const UiNode& node, const NodeStates
             if (node.id != selector.name) return false;
             break;
     }
-    const auto& required = selector.states;
-    return (!required.hover || states.hover) && (!required.active || states.active) &&
-           (!required.focus || states.focus) && (!required.disabled || states.disabled) &&
-           (!required.drop_target || states.drop_target) && (!required.drop_over || states.drop_over) &&
-           (!required.selected || states.selected);
+    return matches(selector.states, states);
 }
 
 // The rules a node can match, found by its kind, classes and id instead of by testing every rule. Every selector
@@ -203,6 +206,17 @@ std::vector<Diagnostic> validate(const StyleSheet& sheet) {
 }
 
 namespace {
+// Each distinct widget look once, in node order, located at the first node that has it. Nodes share a look by
+// pointer, so it is checked and its variables applied once per pass, not once per node.
+std::vector<detail::LookSite> look_sites(std::span<const WidgetDefault> defaults) {
+    std::vector<detail::LookSite> sites;
+    std::unordered_map<const WidgetLook*, std::size_t> seen;
+    for (std::size_t i = 0; i < defaults.size(); ++i)
+        if (const auto* look = defaults[i].look.get(); look && seen.emplace(look, sites.size()).second)
+            sites.push_back({look, index_path("/defaults", i) + "/look"});
+    return sites;
+}
+
 std::vector<Diagnostic> validate_input_shape(const StyleInput& input) {
     std::vector<Diagnostic> errors;
     detail::Checker check(errors);
@@ -238,8 +252,12 @@ std::vector<Diagnostic> validate_input_shape(const StyleInput& input) {
         errors.insert(errors.end(), declared.begin(), declared.end());
     }
     for (std::size_t i = 0; i < input.defaults.size(); ++i) {
-        auto declared = validate(input.defaults[i], index_path("/defaults", i));
+        auto declared = validate(input.defaults[i].declarations, index_path("/defaults", i));
         errors.insert(errors.end(), declared.begin(), declared.end());
+    }
+    for (const auto& site : look_sites(input.defaults)) {
+        auto looked = detail::validate_look(*site.look, site.path);
+        errors.insert(errors.end(), looked.begin(), looked.end());
     }
     return errors;
 }
@@ -247,7 +265,8 @@ std::vector<Diagnostic> validate_input_shape(const StyleInput& input) {
 
 std::vector<Diagnostic> validate(const StyleInput& input) {
     auto errors = validate_input_shape(input);
-    if (errors.empty()) errors = detail::prepare_theme(input.theme, *input.sheet).diagnostics;
+    if (errors.empty())
+        errors = detail::prepare_theme(input.theme, *input.sheet, look_sites(input.defaults)).diagnostics;
     return errors;
 }
 
@@ -256,8 +275,11 @@ Result<std::vector<ResolvedStyle>> resolve_styles(const StyleInput& input) {
     if (!errors.empty()) return {std::nullopt, std::move(errors)};
     const auto& tree = *input.tree;
     const auto& rules = input.sheet->rules;
-    auto prepared = detail::prepare_theme(input.theme, *input.sheet);
+    const auto sites = look_sites(input.defaults);
+    auto prepared = detail::prepare_theme(input.theme, *input.sheet, sites);
     if (!prepared) return {std::nullopt, std::move(prepared.diagnostics)};
+    std::unordered_map<const WidgetLook*, const detail::PreparedLook*> looks;
+    for (std::size_t i = 0; i < sites.size(); ++i) looks.emplace(sites[i].look, &prepared.value->looks[i]);
 
     // Tree indices are preorder, so every parent precedes its children.
     std::vector<std::uint32_t> parents(tree.size(), 0);
@@ -315,7 +337,17 @@ Result<std::vector<ResolvedStyle>> resolve_styles(const StyleInput& input) {
                 }
             }
         };
-        if (!input.defaults.empty()) apply(input.defaults[i], style);
+        if (!input.defaults.empty()) {
+            const auto& widget = input.defaults[i];
+            apply(widget.declarations, style);
+            if (widget.look) {
+                const auto& look = *looks.at(widget.look.get());
+                apply(look.declarations, style);
+                const auto& states_looks = widget.look->states;
+                for (std::size_t s = 0; s < states_looks.size(); ++s)
+                    if (matches(states_looks[s].states, states[i])) apply(look.states[s], style);
+            }
+        }
         if (input.theme) layer(input.theme->defaults.rules, *theme_index, prepared.value->theme);
         layer(rules, sheet_index, prepared.value->sheet);
         if (!input.overrides.empty()) apply(input.overrides[i], style);
