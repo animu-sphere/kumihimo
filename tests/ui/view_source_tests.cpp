@@ -2233,9 +2233,10 @@ style MenuButton {
         return inspection.elements[take(resolve_target(inspection, AuthorIdTarget{std::string(id)})).index + 1];
     };
     const auto& start = label("start");
-    check(start.style.color == red && start.geometry->border_box.size == Size{40, 40},
+    // Two lines of the Button look's 14-unit ui text, each 1.25 em.
+    check(start.style.color == red && start.geometry->border_box.size == Size{40, 35},
           "The styled label must take its part's color and wrap to two lines at its part's width");
-    check(label("quit").style.color != red && label("quit").geometry->border_box.size.height == 20,
+    check(label("quit").style.color != red && label("quit").geometry->border_box.size.height == 17.5f,
           "A Button without the style must keep its label on one line in its own color");
 }
 

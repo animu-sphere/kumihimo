@@ -1,5 +1,6 @@
 // The Button's widget look through the runtime: a Button without classes reads the widget tokens, written in C++
-// or in a view alike; a theme restyles it without moving it; its states change its fill, border or text color; and
+// or in a view alike; its geometry and text follow the geometry tokens and the ui font role; a color theme restyles
+// it without moving it; its states change its fill, border or text color; and
 // application styles outrank it. Composite widgets that lower a Button for a disclosure toggle keep their own look.
 #include <kumihimo/ui/runtime.hpp>
 #include <kumihimo/style/widget_tokens.hpp>
@@ -77,6 +78,36 @@ void default_look_and_theme_switch() {
     take(f.app.update([](ui::Change& change) { change.theme(Theme{}); }));
     check(f.style("save").background == light(WidgetToken::control),
           "A theme without the tokens falls back to the default values");
+}
+
+// The look's geometry and type: at least the control height with its label centered, the ui role's size and weight
+// in place of an inherited size, an icon at the control gap; a theme's role and geometry variables restyle them.
+void geometry_and_type() {
+    Fixture f;
+    const auto svg = std::string(R"(<svg viewBox="0 0 16 16"><rect width="16" height="16"/></svg>)");
+    take(f.app.mount(ui::Column({ui::Button("Save", f.save).id("save"),
+                                 ui::Button("Open", f.save, {.node = {.id = "open"}, .icon = svg})})
+                         .id("root")
+                         .font_size(20)
+                         .align(Align::start)));
+    const auto label = [&](std::string_view id, std::size_t child = 1) {
+        return f.app.presentation().layout.boxes[f.node(id).index + child].border_box;
+    };
+    const auto middle = [](Rect r) { return r.origin.y + r.size.height / 2; };
+    check(f.box("save").size.height == 32 && middle(label("save")) == middle(f.box("save")) &&
+              f.style("save").text.size == 14 && f.style("save").text.weight == 400 &&
+              label("save").size.height == 17.5f,
+          "A Button is the control height with its label centered in the ui role's text, whatever its parent's size");
+    check(label("open", 2).origin.x == label("open", 1).origin.x + 16 + 6,
+          "An icon Button separates its icon from its label by the control gap");
+    auto theme = default_theme();
+    set_token(theme, WidgetToken::control_height, 40.f);
+    set_token(theme, WidgetToken::control_gap, 10.f);
+    set_font_roles(theme, {.ui = FontRoleStyle{{}, 16, 500}});
+    take(f.app.update([&](ui::Change& change) { change.theme(theme); }));
+    check(f.box("save").size.height == 40 && f.style("save").text.size == 16 && f.style("save").text.weight == 500 &&
+              label("open", 2).origin.x == label("open", 1).origin.x + 16 + 10,
+          "A theme's geometry tokens and ui role restyle every Button");
 }
 
 void states() {
@@ -172,6 +203,7 @@ style Narrow { part label { width: 70 } }
 int main() {
     try {
         default_look_and_theme_switch();
+        geometry_and_type();
         states();
         precedence_and_view_parity();
         narrow_label_and_plain_toggles();

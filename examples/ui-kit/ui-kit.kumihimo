@@ -14,28 +14,50 @@ token text_secondary: color = #52525B
 token text_muted: color = #646470
 token accent: color = #5558D9
 token on_accent: color = #FFFFFF
+token gap: number = 8
+token gap_large: number = 16
+token surface_radius: number = 8
+token surface_padding: edges = 16
 
-// The canvas behind the cards, which main.cpp gives the screen's root, and the text color every element inherits.
+// The canvas behind the cards, which main.cpp gives the screen's root, and the text color and size every element
+// inherits: the ui font role's 14 units, which the Button look reads too.
 style Kit {
     padding: 24
-    gap: 16
+    gap: token(gap_large)
     background: token(canvas)
     color: token(text)
+    font_size: 14
+}
+
+// A section of the screen: a heading over its lanes.
+style Section {
+    gap: token(gap_large)
+}
+
+// The lanes of a section side by side, each as tall as its cards.
+style Lanes {
+    gap: token(gap_large)
+    align: start
+}
+
+// Controls side by side in a card.
+style Inline {
+    gap: token(gap)
 }
 
 // One column of cards.
 style Lane {
-    gap: 16
+    gap: token(gap_large)
     width: 300
 }
 
 // A card holding one widget family.
 style Card {
-    padding: 16
-    gap: 12
+    padding: token(surface_padding)
+    gap: token(gap)
     border: 1
     border_color: token(border)
-    corner_radius: 8
+    corner_radius: token(surface_radius)
     background: token(surface)
 }
 
@@ -96,12 +118,11 @@ view UiKit {
 
     Column {
         id: "view-widgets"
-        gap: 16
+        style: Section
         Text { text: "View widgets: every kind kumihimo_view schema lists"  style: Heading }
         Row {
             id: lanes
-            gap: 16
-            align: start
+            style: Lanes
 
             Column {
                 id: "lane-actions"
@@ -111,7 +132,7 @@ view UiKit {
                     style: Card
                     Text { text: "Buttons"  style: Heading }
                     Row {
-                        gap: 8
+                        style: Inline
                         Button { id: button  label: "Save"  on activate: ui_kit.activate }
                         Button { id: "button-cancel"  label: "Cancel"  on activate: ui_kit.activate }
                     }

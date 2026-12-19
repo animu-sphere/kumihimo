@@ -566,7 +566,8 @@ void icons() {
     check(tree->find("tree-icon-a") && !tree->find("tree-icon-b") && tree->find("list-icon-f"),
           "Only rows with an icon get an icon Box");
     const StyleSheet sheet;
-    const auto styles = take(resolve_styles({tree.get(), &sheet, {}, lowered.styles}));
+    // The Button look's control gap separates the icon from the label.
+    const auto styles = take(resolve_styles({tree.get(), &sheet, {}, lowered.styles, nullptr, lowered.defaults}));
     PlaceholderTextShaper shaper;
     const auto layout = take(compute_layout({tree.get(), styles, {400, 300}, &shaper}));
     const auto box = [&](NodeHandle node) {

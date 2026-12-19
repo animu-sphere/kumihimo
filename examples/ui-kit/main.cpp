@@ -216,7 +216,7 @@ private:
                                ui::HorizontalSeparator().id("horizontal-separator"),
                                ui::Row({ui::Text("Left"), ui::Spacer().id("spacer"),
                                         ui::VerticalSeparator().id("vertical-separator").height(20), ui::Text("Right")})
-                                   .gap(8)}),
+                                   .classes({"Inline"})}),
                          card("card-editing", "Editing",
                               {ui::TextEditor("Notes", ui::bind(notes_), {.node = {.id = "text-editor"}}),
                                ui::SearchBox("Search", ui::bind(search_),
@@ -281,8 +281,7 @@ private:
                                                 {.node = {.id = "progress-bar-indeterminate"}}),
                                 ui::Spinner("Loading", 3, {.node = {.id = "spinner"}})})}),
                 })
-                .gap(16)
-                .align(Align::start),
+                .classes({"Lanes"}),
         };
 
         std::vector<ui::Element> root{
