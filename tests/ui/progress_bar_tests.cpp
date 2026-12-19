@@ -4,6 +4,7 @@
 #include <kumihimo/render/paint.hpp>
 #include <kumihimo/replay/replay_serialization.hpp>
 #include <kumihimo/semantics/semantic_snapshot.hpp>
+#include <kumihimo/style/widget_tokens.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <array>
@@ -35,17 +36,18 @@ struct Fixture {
     std::vector<ResolvedStyle> styles;
     PlaceholderTextShaper text;
     LayoutResult layout;
-    explicit Fixture(std::optional<double> progress, ui::ProgressBarProps props = {.node = {.id = "export"}}) {
+    explicit Fixture(std::optional<double> progress, ui::ProgressBarProps props = {.node = {.id = "export"}},
+                     const Theme* theme = nullptr, const StyleSheet& sheet = {}) {
         props.node.style.width = Dimension::points(200);
         authored = take(session.lower(
             ui::Column({ui::ProgressBar("Exporting", progress, std::move(props))},
                        {.id = "root", .style = {.align = Align::start, .padding = Edges{10, 10, 10, 10}}})));
         tree = take(UiTree::create(authored.document));
-        const StyleSheet sheet;
-        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles}));
+        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles, theme, authored.defaults}));
         layout = take(compute_layout({tree.get(), styles, {320, 120}, &text}));
     }
     SemanticInput semantic() const { return {tree.get(), styles, &layout}; }
+    const ResolvedStyle& style(std::string_view id) const { return styles[tree->find(id)->index]; }
     bool has_node(std::string_view id) const { return tree->find(id).has_value(); }
     const LayoutBox& box(std::string_view id) const {
         const auto target = *tree->find(id);
@@ -133,9 +135,10 @@ void indeterminate() {
           "An indeterminate ProgressBar carries no value and a lead/fill/rest track");
     check(near(f.width("export-lead"), 60) && near(f.width("export-fill"), 80) && near(f.width("export-rest"), 60),
           "The indeterminate fill is a centered 40% segment");
-    const auto fill = f.styles[f.tree->find("export-fill")->index];
-    check(fill.background_gradient.has_value() && fill.background.a == 0,
-          "The indeterminate segment fades in and out instead of reading as an amount");
+    const auto& fill = f.style("export-fill");
+    check(fill.background == std::get<Color>(default_token_value(WidgetToken::accent)) && fill.corner_radius == 3.f &&
+              f.style("export-track").corner_radius == 3.f,
+          "The indeterminate segment is a rounded accent pill, apart from both ends, instead of reading as an amount");
 }
 
 void diagnostics() {
@@ -247,6 +250,45 @@ void document_vocabulary() {
 }
 
 // The CPU reference backend paints the fill's share of the track in the accent color.
+// The bar's looks read the tokens: a theme switch restyles the track and fill without moving them, and rules on the
+// parts replace the looks while the shares stay the value's.
+void look() {
+    const auto color = [](WidgetToken token, bool dark = false) {
+        return std::get<Color>(dark ? dark_token_value(token) : default_token_value(token));
+    };
+    Fixture light(0.47);
+    check(light.style("export-track").background == color(WidgetToken::control_pressed) &&
+              light.style("export-fill").background == color(WidgetToken::accent) &&
+              light.style("export").gap == std::get<float>(default_token_value(WidgetToken::gap_small)) &&
+              light.style("export-header").gap == std::get<float>(default_token_value(WidgetToken::gap)),
+          "Without a theme the bar shows the track and accent tokens and the gaps");
+    const auto dark_theme_value = dark_theme();
+    Fixture dark(0.47, {.node = {.id = "export"}}, &dark_theme_value);
+    check(dark.style("export-track").background == color(WidgetToken::control_pressed, true) &&
+              dark.style("export-fill").background == color(WidgetToken::accent, true),
+          "The dark theme changes the bar's tokens");
+    for (const auto* id : {"export", "export-header", "export-value", "export-track", "export-fill", "export-rest"})
+        check(dark.box(id).border_box == light.box(id).border_box,
+              std::string("Switching themes keeps ") + id + " in place");
+
+    StyleSheet sheet;
+    sheet.rules.push_back(
+        {.selector = StyleSelector::of_class("Busy::fill"), .declarations = {.background = Color{1, 0, 0, 1}}});
+    sheet.rules.push_back(
+        {.selector = StyleSelector::of_class("Busy::track"), .declarations = {.height = Dimension::points(10)}});
+    Fixture styled(0.47, {.node = {.id = "export", .classes = {"Busy"}}}, &dark_theme_value, sheet);
+    check(styled.style("export-fill").background == Color{1, 0, 0, 1} &&
+              near(styled.box("export-track").border_box.size.height, 10) &&
+              near(styled.width("export-fill"), light.width("export-fill")),
+          "Rules on the fill and track parts replace their looks and keep the fill's share");
+    const auto& root = styled.authored.document.root;
+    check(find(root, "export-header").classes == std::vector<std::string>{"Busy::header"} &&
+              find(root, "export-label").classes == std::vector<std::string>{"Busy::label"} &&
+              find(root, "export-value").classes == std::vector<std::string>{"Busy::value"} &&
+              find(root, "export-rest").classes.empty(),
+          "The header, label and value are parts; the remaining share is not");
+}
+
 void cpu_frame() {
     Fixture f(0.5);
     auto list = take(build_paint_list({f.tree.get(), f.styles, &f.layout, &f.text}));
@@ -267,6 +309,15 @@ void cpu_frame() {
     const auto remaining = pixel(track.origin.x + 150, y);
     check(filled[2] > filled[0] && filled != remaining && remaining[0] > 200,
           "The fill paints the accent and the remainder the light track");
+
+    const auto dark_theme_value = dark_theme();
+    Fixture dark(0.5, {.node = {.id = "export"}}, &dark_theme_value);
+    auto dark_list = take(build_paint_list({dark.tree.get(), dark.styles, &dark.layout, &dark.text}));
+    std::erase_if(dark_list.commands,
+                  [](const DrawCommand& command) { return std::holds_alternative<DrawGlyphRun>(command); });
+    std::fill(target.begin(), target.end(), std::uint8_t{0});
+    check(renderer.submit({2, {320, 120}, 1}, dark_list).empty(), "The dark frame submits");
+    check(pixel(track.origin.x + 150, y)[0] < 100, "In the dark theme the remainder paints a dark track");
 }
 } // namespace
 
@@ -278,9 +329,10 @@ int main() {
         diagnostics();
         semantics();
         document_vocabulary();
+        look();
         cpu_frame();
-        std::cout << "ProgressBar percentage, composition, indeterminate, diagnostics, semantics, vocabulary and CPU "
-                     "frame checks passed.\n";
+        std::cout << "ProgressBar percentage, composition, indeterminate, diagnostics, semantics, vocabulary, look and "
+                     "CPU frame checks passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

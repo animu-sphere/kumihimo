@@ -3706,6 +3706,26 @@ Element Slider(std::string label, Binding<float> value, NumberRange range, Slide
     });
 }
 
+namespace {
+// The looks a ProgressBar's parts share: a 6-unit control_pressed track with 3-unit corners holding an accent fill,
+// which is a rounded segment while the amount is unknown, under a header whose ends are a group gap apart.
+struct ProgressLooks {
+    std::shared_ptr<const WidgetLook> root, header, track, fill, segment;
+};
+const ProgressLooks& progress_looks() {
+    const auto shared = [](WidgetLook look) { return std::make_shared<const WidgetLook>(std::move(look)); };
+    static const ProgressLooks looks{
+        .root = shared({.variables = {token_binding("gap", WidgetToken::gap_small)}}),
+        .header = shared({.variables = {token_binding("gap", WidgetToken::gap)}}),
+        .track = shared({.declarations = {.height = Dimension::points(6), .corner_radius = 3.f},
+                         .variables = {token_binding("background", WidgetToken::control_pressed)}}),
+        .fill = shared({.variables = {token_binding("background", WidgetToken::accent)}}),
+        .segment = shared(
+            {.declarations = {.corner_radius = 3.f}, .variables = {token_binding("background", WidgetToken::accent)}})};
+    return looks;
+}
+} // namespace
+
 Element ProgressBar(std::string label, std::optional<double> progress, ProgressBarProps props) {
     const auto again =
         detail::again(props, [=](ProgressBarProps p) { return ProgressBar(label, progress, std::move(p)); });
@@ -3725,43 +3745,44 @@ Element ProgressBar(std::string label, std::optional<double> progress, ProgressB
                                      "is unknown."});
         progress = 0.;
     }
-    constexpr Color track{0.85f, 0.87f, 0.9f, 1};
-    constexpr Color accent{0.25f, 0.5f, 0.85f, 1};
+    const auto& looks = progress_looks();
     auto part = [&](const char* suffix, StyleDeclarations style = {}) {
         return Props{.id = prefix + suffix, .style = std::move(style), .source = props.node.source};
     };
+    // Names the generated element a part of the bar, with the look it shares, if any.
+    const auto named = [](Element element, const char* name, std::shared_ptr<const WidgetLook> look = {}) {
+        if (look) element = detail::Lowerer::looked(std::move(element), std::move(look));
+        return detail::Lowerer::part(std::move(element), name);
+    };
     // Each share takes its percentage of the track, so the shares divide the track at any width.
-    auto share = [&](const char* suffix, double weight, StyleDeclarations style = {}) {
-        style.width = Dimension::percent(static_cast<float>(weight * 100));
-        return Column({}, part(suffix, std::move(style)));
+    auto share = [&](const char* suffix, double weight) {
+        return Column({}, part(suffix, {.width = Dimension::percent(static_cast<float>(weight * 100))}));
     };
     std::vector<Element> header;
     // The label wraps before it pushes the percentage out of a narrow bar.
-    header.push_back(Text(label, part("-label", {.min_width = 0.f, .shrink = 1.f})));
-    if (progress && props.show_value) header.push_back(Text(progress_percent_text(*progress), part("-value")));
+    header.push_back(named(Text(label, part("-label", {.min_width = 0.f, .shrink = 1.f})), "label"));
+    if (progress && props.show_value)
+        header.push_back(named(Text(progress_percent_text(*progress), part("-value")), "value"));
     std::vector<Element> shares;
     if (progress) {
-        shares.push_back(share("-fill", *progress, {.background = accent}));
+        shares.push_back(named(share("-fill", *progress), "fill", looks.fill));
         shares.push_back(share("-rest", 1 - *progress));
     } else {
-        LinearGradient sweep{.start = {0, .5f}, .end = {1, .5f}};
-        sweep.stops = {{0, {accent.r, accent.g, accent.b, 0}}, {.5f, accent}, {1, {accent.r, accent.g, accent.b, 0}}};
         shares.push_back(share("-lead", .3));
-        shares.push_back(share("-fill", .4, {.background_gradient = Gradient{std::move(sweep)}}));
+        shares.push_back(named(share("-fill", .4), "fill", looks.segment));
         shares.push_back(share("-rest", .3));
     }
-    data->children.push_back(Row(std::move(header), part("-header", {.justify = Justify::space_between, .gap = 8.f})));
     data->children.push_back(
-        Row(std::move(shares),
-            // The track clips its shares to its rounded ends, so even a sliver of progress follows the curve.
-            part("-track", {.overflow = Overflow::clip,
-                            .height = Dimension::points(6),
-                            .background = track,
-                            .corner_radius = 3.f,
-                            .clip_shape = ClipShape::background})));
+        named(Row(std::move(header), part("-header", {.justify = Justify::space_between})), "header", looks.header));
+    data->children.push_back(
+        named(Row(std::move(shares),
+                  // The track clips its shares to its rounded ends, so even a sliver of progress follows the curve.
+                  part("-track", {.overflow = Overflow::clip, .clip_shape = ClipShape::background})),
+              "track", looks.track));
     data->props = std::move(props.node);
     data->props.style.direction = FlexDirection::column;
-    if (!data->props.style.gap) data->props.style.gap = 4.f;
+    data->look = looks.root;
+    data->owns_parts = true;
     data->properties[std::string(property_names::progress_bar)] = true;
     if (progress) data->properties[std::string(property_names::progress_value)] = *progress;
     data->properties[std::string(property_names::labelled_by)] = NodeReference{prefix + "-label"};
