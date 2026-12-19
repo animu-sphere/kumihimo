@@ -61,7 +61,7 @@ Fixture identities are document-scoped author IDs and exact role/name matches, w
 
 ## Implemented live animation clock recording
 
-The [Win32 Vulkan menu](rendering.md#implemented-win32-vulkan-example-host) accepts `--record-clock <file>` in its default placeholder-text configuration. The host saves Replay JSON v1 with `environment.animation` set to `clock`. The first successfully presented frame supplies the document, resolved styles, viewport and device scale. The initial Replay generation starts at zero.
+The [Win32 Vulkan menu](rendering.md#implemented-win32-vulkan-example-host) accepts `--record-clock <file>` in its default placeholder-text configuration. The host saves Replay JSON v1 with `environment.animation` set to `clock`. The first successfully presented frame supplies the document, resolved styles, viewport and device scale; the host takes the document, styles and actions from the runtime's [`record` and `stop_recording`](ui-model.md#implemented-c-runtime-facade), so the runtime keeps no recording of its own. The initial Replay generation starts at zero.
 
 Each successful presentation contributes a `ReplayTick` with the integer microseconds used to paint it. A viewport or device-scale change adds a `ReplayResize` or `ReplayScale` immediately before that frame's tick. The tick's generation therefore has the time, viewport and scale of the presented frame. Hiding the window, by minimizing, covering, cloaking, locking the session or turning the display off, pauses the live clock and presentation, so the recording has no ticks during that interval and playback resumes at the same shown time as the live host.
 

@@ -623,12 +623,12 @@ public:
             recording_.environment.animation = kumihimo::ReplayAnimation::clock;
             // The runtime's own recording starts from the presentation it accepted: the document it composed from
             // the view, the styles it resolved for each of its nodes in preorder and the actions it declares. This
-            // recording takes those and adds the host's presented frames.
+            // recording takes those and adds the host's presented frames, so the runtime stops its own at once.
             if (const auto errors = menu.runtime->record(recording_.environment); !errors.empty()) {
                 print(errors);
                 throw std::runtime_error("The runtime could not record the menu");
             }
-            auto presented = take(menu.runtime->recording(), "The runtime's recording failed");
+            auto presented = take(menu.runtime->stop_recording(), "The runtime's recording failed");
             recording_.context = std::move(presented.context);
             recording_.document = std::move(presented.document);
             recording_.styles = std::move(presented.styles);

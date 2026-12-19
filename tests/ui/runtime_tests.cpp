@@ -1302,6 +1302,9 @@ void eased_fills() {
               take(recorded->advance(.25)).executions.empty() && take(recorded->invoke("app.toggle")).replaced &&
               has(recorded->recording().diagnostics, "runtime_replay", ""),
           "Recording must stop rather than record an eased presentation playback does not reach");
+    check(has(recorded->stop_recording().diagnostics, "runtime_replay", "") &&
+              has(recorded->recording().diagnostics, "runtime_replay_inactive", ""),
+          "Stopping a recording that failed must return its diagnostic and leave nothing recorded");
     auto [plain, plain_lit] = run(false, fade);
     check(take(plain->invoke("app.toggle")).replaced && card(*plain).color == cyan && !plain->transitioning() &&
               !plain->transitions_settle(),
@@ -2544,6 +2547,20 @@ void replay_recording() {
                       [](const ReplayAction& action) { return action.id == "extra"; }),
           "A semantic activation must be recorded as a semantic action step");
     check(take(load_replay(take(save_replay(recorded)))) == recorded, "The recording must save and load unchanged");
+
+    // Stopping returns the recording so far and keeps no session: later calls record nothing until record() again.
+    check(take(app.stop_recording()) == recorded, "Stopping must return the recording so far");
+    check(has(app.recording().diagnostics, "runtime_replay_inactive", "") &&
+              has(app.stop_recording().diagnostics, "runtime_replay_inactive", ""),
+          "Nothing must be recorded after stopping");
+    check(take(app.dispatch({at(), FocusNext{}}, CommandSource::keyboard)).replaced &&
+              has(app.recording().diagnostics, "runtime_replay_inactive", ""),
+          "A later replacement must not start recording again");
+    check(app.record().empty(), "record() must start a new recording after stopping");
+    const auto restarted = take(app.recording());
+    check(restarted.steps.size() < recorded.steps.size() &&
+              take(play_replay(restarted, text)).generations.back().paint == app.frame(),
+          "A new recording must start from the accepted presentation");
 }
 // A host that routes some input with dispatchers of its own observes the accepted presentation, marks its own
 // interaction state, prepares paint resources, publishes the object IDs its typed commands take and asks for
