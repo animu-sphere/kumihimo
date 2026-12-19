@@ -69,14 +69,14 @@ A `WidgetDefault` is one node's widget default: its own `declarations`, which th
 | `surface` | `Color` | `#FFFFFF` | `#18181B` | cards, panels, StatusBar and toast fill |
 | `control` | `Color` | `#EFEFF3` | `#2A2A2F` | Button fill |
 | `control_hover` | `Color` | `#E5E5EB` | `#34343B` | Button and toast button `hover` fill |
-| `control_pressed` | `Color` | `#D9D9E1` | `#3F3F47` | Button and toast button `active` fill |
+| `control_pressed` | `Color` | `#D9D9E1` | `#3F3F47` | Button and toast button `active` fill, Slider track |
 | `border` | `Color` | `#E0E0E6` | `#303036` | Button and toast border, StatusBar top border |
 | `border_strong` | `Color` | `#858590` | `#777780` | strong separators |
-| `text` | `Color` | `#18181B` | `#F4F4F5` | Button label, toast text |
+| `text` | `Color` | `#18181B` | `#F4F4F5` | Button label, toast text, Slider thumb |
 | `text_secondary` | `Color` | `#52525B` | `#A1A1AA` | secondary text, StatusBar text, toast Dismiss |
 | `text_muted` | `Color` | `#646470` | `#8B8B96` | captions, hints, LinePlot axis values and selection marker |
-| `text_disabled` | `Color` | `#A1A1AA` | `#5C5C66` | Button and toast button `disabled` label |
-| `accent` | `Color` | `#5558D9` | `#A5A6FF` | emphasis, selection, toast action |
+| `text_disabled` | `Color` | `#A1A1AA` | `#5C5C66` | Button and toast button `disabled` label, disabled Slider fill and thumb |
+| `accent` | `Color` | `#5558D9` | `#A5A6FF` | emphasis, selection, toast action, Slider fill |
 | `on_accent` | `Color` | `#FFFFFF` | `#18181B` | text on `accent` |
 | `focus` | `Color` | `#5558D9` | `#A5A6FF` | Button and toast button `focus` border |
 | `selection` | `Color` | `#E6E6FA` | `#2C2D4F` | a selected TreeTable row's fill |
@@ -84,7 +84,7 @@ A `WidgetDefault` is one node's widget default: its own `declarations`, which th
 | `control_padding` | `Edges` | `5 12 5 12` | `5 12 5 12` | Button padding |
 | `control_height` | `float` | `32` | `32` | Button minimum height |
 | `control_gap` | `float` | `6` | `6` | the gap between a Button's icon and label, and a LinePlot's axis and area |
-| `gap_small` | `float` | `4` | `4` | closely related items, such as a LinePlot's rows |
+| `gap_small` | `float` | `4` | `4` | closely related items, such as a LinePlot's rows and a Slider's caption |
 | `gap` | `float` | `8` | `8` | the items of a group, such as toasts and a toast's body |
 | `gap_large` | `float` | `16` | `16` | groups, such as cards; StatusBar items |
 | `surface_radius` | `float` | `8` | `8` | card, panel and toast corners |
@@ -100,7 +100,9 @@ The [toast](../guides/toast.md#restyle-its-parts) looks are a `surface` card ins
 
 A [TreeTable](../guides/tree-table.md) row's look has only a `selected` state, which fills the row with `selection`; unselected rows have no fill.
 
-The [LinePlot](../guides/line-plot.md#parts) looks put the area on `canvas` with `text_muted` text, which its selection marker paints as `currentColor`, color the axis `text_muted`, and space the plot by `gap_small`, its body by `control_gap` and its legend entries by `gap_small`, with 12 units between entries. Widgets other than Button, StatusBar, the toasts, TreeTable rows and LinePlot keep their earlier defaults until they read tokens.
+The [LinePlot](../guides/line-plot.md#parts) looks put the area on `canvas` with `text_muted` text, which its selection marker paints as `currentColor`, color the axis `text_muted`, and space the plot by `gap_small`, its body by `control_gap` and its legend entries by `gap_small`, with 12 units between entries.
+
+The [Slider](ui-model.md#implemented-c-form-authoring) looks fill the track with `control_pressed`, the fill with `accent` and the thumb with `text`, mute the fill and thumb to `text_disabled` while disabled, and space the Slider and its caption by `gap_small`; the parts' sizes stay per-node widget defaults. Widgets other than Button, StatusBar, the toasts, TreeTable rows, LinePlot and Slider keep their earlier defaults until they read tokens.
 
 ## Implemented widget parts
 

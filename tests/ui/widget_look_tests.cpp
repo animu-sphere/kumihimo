@@ -198,6 +198,39 @@ style Narrow { part label { width: 70 } }
     check(tree.style("tree-toggle-scene").background == Color{} && tree.style("tree-toggle-scene").padding == Edges{},
           "A tree's disclosure toggle has no Button look");
 }
+// A Slider's track, fill and thumb read the tokens: a dark switch restyles them without moving the thumb, a disabled
+// Slider mutes its fill and thumb, and a rule on a part replaces its look.
+void slider_look() {
+    const auto sliders = [](StyleSheet sheet = {}) {
+        auto f = std::make_unique<Fixture>(std::move(sheet));
+        take(f->app.mount(
+            ui::Column(
+                {ui::Slider("Volume", 30, {0, 100, 10}, "app.save", {.node = {.id = "volume", .classes = {"Hud"}}}),
+                 ui::Slider("Locked", 30, {0, 100, 10}, "app.save", {.node = {.id = "locked"}, .disabled = true})})
+                .id("root")));
+        return f;
+    };
+    auto f = sliders();
+    check(f->style("volume-track").background == light(WidgetToken::control_pressed) &&
+              f->style("volume-fill").background == light(WidgetToken::accent) &&
+              f->style("volume-thumb").background == light(WidgetToken::text) &&
+              f->style("volume").gap == std::get<float>(default_token_value(WidgetToken::gap_small)),
+          "A Slider shows the track, accent fill and text thumb tokens and the small gap");
+    check(f->style("locked-fill").background == light(WidgetToken::text_disabled) &&
+              f->style("locked-thumb").background == light(WidgetToken::text_disabled) &&
+              f->style("locked-track").background == light(WidgetToken::control_pressed),
+          "A disabled Slider mutes its fill and thumb");
+    const auto thumb = f->box("volume-thumb");
+    take(f->app.update([](ui::Change& change) { change.theme(dark_theme()); }));
+    check(f->style("volume-fill").background == dark(WidgetToken::accent) &&
+              f->style("volume-track").background == dark(WidgetToken::control_pressed) &&
+              f->style("volume-thumb").background == dark(WidgetToken::text) && f->box("volume-thumb") == thumb,
+          "The dark theme changes the Slider's tokens and keeps its thumb in place");
+    auto ruled = sliders({{{StyleSelector::of_class("Hud::fill"), {.background = Color{1, 0, 0, 1}}}}});
+    check(ruled->style("volume-fill").background == Color{1, 0, 0, 1} &&
+              ruled->style("locked-fill").background == light(WidgetToken::text_disabled),
+          "A rule on the fill part replaces its look");
+}
 } // namespace
 
 int main() {
@@ -207,6 +240,7 @@ int main() {
         states();
         precedence_and_view_parity();
         narrow_label_and_plain_toggles();
+        slider_look();
         std::cout << "Widget look checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
