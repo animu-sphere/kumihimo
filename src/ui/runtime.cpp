@@ -2708,7 +2708,7 @@ Result<RuntimeUpdate> Runtime::advance(double time) {
         if (replay_ && update.replaced && replay_->recording().environment.animation == ReplayAnimation::clock) {
             const auto microseconds = std::llround(time * 1e6);
             if (auto ticked = replay_->apply(ReplayTick{std::chrono::microseconds{microseconds}}); !ticked)
-                stop_recording(ticked.diagnostics.front());
+                fail_recording(ticked.diagnostics.front());
         }
         return recorded({std::move(update), {}});
     });
@@ -2834,7 +2834,14 @@ Result<ReplayRecording> Runtime::recording() const {
 
 void Runtime::mirror(ReplayStep step) { (void)replay_->apply(std::move(step)); }
 
-void Runtime::stop_recording(Diagnostic diagnostic) {
+Result<ReplayRecording> Runtime::stop_recording() {
+    auto result = recording();
+    replay_.reset();
+    replay_error_.reset();
+    return result;
+}
+
+void Runtime::fail_recording(Diagnostic diagnostic) {
     replay_.reset();
     replay_error_ = std::move(diagnostic);
 }
@@ -2893,7 +2900,7 @@ Result<RuntimeUpdate> Runtime::recorded(Result<RuntimeUpdate> result) {
             recording.context = actions_;
             auto session = ReplaySession::open(std::move(recording), *options_.text);
             if (!session) {
-                stop_recording(session.diagnostics.front());
+                fail_recording(session.diagnostics.front());
                 return result;
             }
             replay_.emplace(std::move(*session.value));
@@ -2902,13 +2909,13 @@ Result<RuntimeUpdate> Runtime::recorded(Result<RuntimeUpdate> result) {
         reload.offsets.emplace(accepted_->requested.begin(), accepted_->requested.end());
         reload.arguments = accepted_->arguments;
         if (auto reloaded = replay_->apply(std::move(reload)); !reloaded) {
-            stop_recording(reloaded.diagnostics.front());
+            fail_recording(reloaded.diagnostics.front());
             return result;
         }
         replayed_arguments_ = accepted_->arguments;
     }
     if (!replayed())
-        stop_recording(
+        fail_recording(
             error("runtime_replay", "Playback cannot reach the accepted presentation, so recording stopped."));
     return result;
 }

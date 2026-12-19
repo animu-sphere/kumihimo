@@ -619,6 +619,9 @@ public:
     // The recording so far. Fails with runtime_replay_inactive before record() and with the diagnostic that
     // stopped it.
     Result<ReplayRecording> recording() const;
+    // Ends the recording and returns it, as recording() would, so later calls no longer keep its session; a later
+    // record() starts a new one. recording() then fails with runtime_replay_inactive.
+    Result<ReplayRecording> stop_recording();
 
     // The accepted presentation. Valid after a successful mount, until the next accepted replacement.
     const UiDrawList& frame() const;
@@ -758,7 +761,7 @@ private:
     void mirror(ReplayStep);
     bool replayed() const;                             // Whether the session presents what the runtime accepted.
     std::optional<std::string> replayed_focus() const; // Author ID of the session's focus.
-    void stop_recording(Diagnostic);
+    void fail_recording(Diagnostic);
     // Cancels the open composition through its field's command, requested without a control.
     Result<RuntimeUpdate> cancel(RuntimeUpdate, CommandSource);
     // Cancels the open composition when the call that produced this result left its field unfocused, unable to
