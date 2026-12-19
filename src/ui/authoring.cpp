@@ -3967,6 +3967,25 @@ Result<LinePlotGeometry> line_plot_geometry(std::span<const PlotSeries> series, 
 
 std::string format_plot_value(double value) { return plot_number(value); }
 
+namespace {
+// The looks a LinePlot's parts share. The area is the canvas color, a well inside the surface the plot sits on, and
+// its text color, which the selection marker paints as currentColor, is muted like the axis values.
+struct LinePlotLooks {
+    std::shared_ptr<const WidgetLook> root, body, axis, area, legend, entry;
+};
+const LinePlotLooks& line_plot_looks() {
+    const auto shared = [](WidgetLook look) { return std::make_shared<const WidgetLook>(std::move(look)); };
+    static const LinePlotLooks looks{.root = shared({.variables = {token_binding("gap", WidgetToken::gap_small)}}),
+                                     .body = shared({.variables = {token_binding("gap", WidgetToken::control_gap)}}),
+                                     .axis = shared({.variables = {token_binding("color", WidgetToken::text_muted)}}),
+                                     .area = shared({.variables = {token_binding("background", WidgetToken::canvas),
+                                                                   token_binding("color", WidgetToken::text_muted)}}),
+                                     .legend = shared({.declarations = {.gap = 12.f}}),
+                                     .entry = shared({.variables = {token_binding("gap", WidgetToken::gap_small)}})};
+    return looks;
+}
+} // namespace
+
 Element LinePlot(std::string label, std::vector<PlotSeries> series, LinePlotProps props) {
     const auto again = detail::again(props, [=](LinePlotProps p) { return LinePlot(label, series, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
@@ -3981,6 +4000,12 @@ Element LinePlot(std::string label, std::vector<PlotSeries> series, LinePlotProp
     auto part = [&](std::string suffix, StyleDeclarations style = {}) {
         return Props{.id = prefix + suffix, .style = std::move(style), .source = props.node.source};
     };
+    const auto& looks = line_plot_looks();
+    // Names the generated element a part of the plot, with the look it shares, if any.
+    const auto named = [](Element element, const char* name, std::shared_ptr<const WidgetLook> look = {}) {
+        if (look) element = detail::Lowerer::looked(std::move(element), std::move(look));
+        return detail::Lowerer::part(std::move(element), name);
+    };
     const auto unit = props.unit.empty() ? std::string() : " " + props.unit;
     const auto present = [&](double value) { return plot_number(value) + unit; };
     const std::size_t samples = series.empty() ? props.keys.size() : series.front().values.size();
@@ -3990,27 +4015,28 @@ Element LinePlot(std::string label, std::vector<PlotSeries> series, LinePlotProp
     std::string svg;
     if (geometry) {
         const auto& g = *geometry.value;
-        axis.push_back(Text(present(g.range.maximum), part("-maximum")));
-        axis.push_back(Text(present(g.range.minimum), part("-minimum")));
+        axis.push_back(named(Text(present(g.range.maximum), part("-maximum")), "maximum"));
+        axis.push_back(named(Text(present(g.range.minimum), part("-minimum")), "minimum"));
         const auto width = plot_coordinate(props.width), height = plot_coordinate(props.height);
         std::string shapes;
-        const auto line = [&](const std::string& d, const Color& color, const char* stroke_width,
+        const auto line = [&](const std::string& d, const std::string& stroke, const char* stroke_width,
                               const char* extra = "") {
-            shapes += "<path d=\"" + d + "\" fill=\"none\" stroke=\"" + format_hex_color(color) + "\" stroke-width=\"" +
-                      stroke_width + "\"" + extra + "/>";
+            shapes += "<path d=\"" + d + "\" fill=\"none\" stroke=\"" + stroke + "\" stroke-width=\"" + stroke_width +
+                      "\"" + extra + "/>";
         };
         for (std::size_t i = 0; i < g.references.size(); ++i)
             if (g.references[i]) {
                 const auto y = plot_coordinate(*g.references[i]);
-                line("M0 " + y + " L" + width + " " + y, props.references[i].color, "1");
+                line("M0 " + y + " L" + width + " " + y, format_hex_color(props.references[i].color), "1");
             }
         if (g.selected) {
             const auto x = plot_coordinate(*g.selected);
-            line("M" + x + " 0 L" + x + " " + height, {0.45f, 0.45f, 0.5f, 1}, "1");
+            // The marker paints the area's text color, which the area look mutes.
+            line("M" + x + " 0 L" + x + " " + height, "currentColor", "1");
         }
         for (std::size_t i = 0; i < g.series.size(); ++i)
             if (!g.series[i].verbs.empty())
-                line(plot_path_data(g.series[i]), series[i].color, "1.5",
+                line(plot_path_data(g.series[i]), format_hex_color(series[i].color), "1.5",
                      " stroke-linecap=\"round\" stroke-linejoin=\"round\"");
         if (!shapes.empty())
             svg = "<svg viewBox=\"0 0 " + width + " " + height + "\" preserveAspectRatio=\"none\">" + shapes + "</svg>";
@@ -4018,28 +4044,32 @@ Element LinePlot(std::string label, std::vector<PlotSeries> series, LinePlotProp
     const float width = std::isfinite(props.width) ? std::max(props.width, 1.f) : 1.f;
     const float height = std::isfinite(props.height) ? std::max(props.height, 1.f) : 1.f;
     std::vector<Element> body;
-    body.push_back(Column(std::move(axis), part("-axis", {.justify = Justify::space_between,
-                                                          .align = Align::end,
-                                                          .height = Dimension::points(height),
-                                                          .shrink = 0.f})));
+    body.push_back(named(Column(std::move(axis), part("-axis", {.justify = Justify::space_between,
+                                                                .align = Align::end,
+                                                                .height = Dimension::points(height),
+                                                                .shrink = 0.f})),
+                         "axis", looks.axis));
     {
         auto area = std::make_shared<detail::ElementData>();
-        area->props = part("-area", {.width = Dimension::points(width),
-                                     .height = Dimension::points(height),
-                                     .shrink = 0.f,
-                                     .background = Color{0.97f, 0.97f, 0.98f, 1}});
+        area->props =
+            part("-area", {.width = Dimension::points(width), .height = Dimension::points(height), .shrink = 0.f});
+        area->look = looks.area;
+        area->part = "area";
         if (!svg.empty()) area->properties[std::string(property_names::vector_image)] = std::move(svg);
         body.push_back(Element(std::move(area)));
     }
 
     std::vector<Element> legend;
     const auto entry = [&](std::string id, const Color& color, std::string text) {
-        legend.push_back(Row({Column({}, part(id + "-mark", {.width = Dimension::points(12),
-                                                             .height = Dimension::points(3),
-                                                             .shrink = 0.f,
-                                                             .background = color})),
-                              Text(std::move(text), part(id + "-label"))},
-                             part(id, {.align = Align::center, .gap = 4.f})));
+        // The mark's color is the line's, which the host's data decides, so it stays the mark's own.
+        legend.push_back(named(Row({named(Column({}, part(id + "-mark", {.width = Dimension::points(12),
+                                                                         .height = Dimension::points(3),
+                                                                         .shrink = 0.f,
+                                                                         .background = color})),
+                                          "mark"),
+                                    named(Text(std::move(text), part(id + "-label")), "entry_label")},
+                                   part(id, {.align = Align::center})),
+                               "entry", looks.entry));
     };
     for (const auto& line : series) entry("-series-" + line.key, line.color, line.label);
     for (std::size_t i = 0; i < props.references.size(); ++i)
@@ -4081,13 +4111,16 @@ Element LinePlot(std::string label, std::vector<PlotSeries> series, LinePlotProp
                 break;
             }
 
-    data->children.push_back(Text(label, part("-label")));
-    data->children.push_back(Row(std::move(body), part("-body", {.gap = 6.f})));
-    data->children.push_back(Row(std::move(legend), part("-legend", {.flex_wrap = FlexWrap::wrap, .gap = 12.f})));
-    data->children.push_back(Text(std::move(summary), part("-summary", {.min_width = 0.f, .shrink = 1.f})));
+    data->children.push_back(named(Text(label, part("-label")), "label"));
+    data->children.push_back(named(Row(std::move(body), part("-body")), "body", looks.body));
+    data->children.push_back(
+        named(Row(std::move(legend), part("-legend", {.flex_wrap = FlexWrap::wrap})), "legend", looks.legend));
+    data->children.push_back(
+        named(Text(std::move(summary), part("-summary", {.min_width = 0.f, .shrink = 1.f})), "summary"));
     data->props = std::move(props.node);
     data->props.style.direction = FlexDirection::column;
-    if (!data->props.style.gap) data->props.style.gap = 4.f;
+    data->look = looks.root;
+    data->owns_parts = true;
     data->properties["collection_role"] = std::string("group");
     data->properties[std::string(property_names::labelled_by)] = NodeReference{prefix + "-label"};
     return detail::Lowerer::attach(again, Element(std::move(data)));

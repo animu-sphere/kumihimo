@@ -27,7 +27,7 @@ Each `PlotSeries` holds a key, a label, one value per sample position, oldest fi
 - `range`: the values at the area's bottom and top. When absent, the range runs from the smaller of 0 and the lowest value to a step of 1, 2, 2.5 or 5 times a power of ten above the highest value or reference: 3.2 and 9.1 with a 16.67 budget give 0 to 20. Empty, all-zero and all-missing series give 0 to 1. Values outside a declared range are drawn at its edge.
 - `capacity`: the sample positions across the width, the newest at the right edge, so a history that is still filling keeps its scale instead of stretching. 0 means the number of samples.
 - `keys`: the identity of each sample position, such as the frame sequence it measured. Without keys the positions are numbered from 1.
-- `selected`: a key to mark with a vertical line and report in the summary. A key that is no longer present marks nothing, so a selection can outlive the samples a bounded history drops.
+- `selected`: a key to mark with a vertical line in the area's text color and report in the summary. A key that is no longer present marks nothing, so a selection can outlive the samples a bounded history drops.
 - `references`: horizontal lines at labelled values, such as a 16.67 ms frame budget. A reference is a value to compare against, not a guarantee.
 
 The host owns the samples, their bound and the selection. It composes the plot again when they change, ideally at a display rate of its own, such as 10 Hz, rather than every measured frame. The plot has no focus, actions, input or clock: select a sample through the host's own controls, such as a frame table beside it.
@@ -53,17 +53,19 @@ A runtime offers its `std::vector<PlotSeries>`, `std::vector<std::uint64_t>` and
 
 ## Parts
 
-The plot requires a stable nonempty ID (`line_plot_id`) and a nonempty label (`line_plot_label`). Reserve the generated IDs:
+The plot requires a stable nonempty ID (`line_plot_id`) and a nonempty label (`line_plot_label`). Reserve the generated IDs, each named here with the [part](../architecture/styling.md#implemented-widget-parts) it is:
 
-- `<id>`: a Column (default gap 4).
-- `<id>-label`: the label Text, which names the plot.
-- `<id>-body`: a Row (gap 6) holding the axis and the area.
-- `<id>-axis`: a Column as tall as the area, with `<id>-maximum` at its top and `<id>-minimum` at its bottom: the range's values with the unit.
-- `<id>-area`: a Box of the declared size with a light background, painting the references, the selection marker and the series, in that order, as one [vector image](vector-image.md).
-- `<id>-legend`: a wrapping Row (gap 12) of `<id>-series-<key>` and `<id>-reference-<n>` Rows. Each holds a 12-by-3 `-mark` in the line's color and a `-label` Text: the series label, or the reference label with its value. Series are told apart by their names, not by color alone.
-- `<id>-summary`: a Text reporting, per series, its sample count, latest value (or `missing`), highest available value and missing count, then the selected key's values, for example `CPU update: 5 samples, latest 4 ms, highest 9.2 ms, 1 missing. Selected 104: CPU update 9.2 ms`.
+- `<id>`: a Column (gap 4, the `gap_small` token).
+- `<id>-label` (`label`): the label Text, which names the plot.
+- `<id>-body` (`body`): a Row (gap 6, `control_gap`) holding the axis and the area.
+- `<id>-axis` (`axis`): a Column as tall as the area, in the `text_muted` color, with `<id>-maximum` (`maximum`) at its top and `<id>-minimum` (`minimum`) at its bottom: the range's values with the unit.
+- `<id>-area` (`area`): a Box of the declared size on the `canvas` color, painting the references, the selection marker and the series, in that order, as one [vector image](vector-image.md). Its text color, `text_muted`, is the marker's `currentColor`.
+- `<id>-legend` (`legend`): a wrapping Row (gap 12) of `<id>-series-<key>` and `<id>-reference-<n>` Rows (`entry`, gap 4, `gap_small`). Each holds a 12-by-3 `-mark` (`mark`) in the line's color and a `-label` Text (`entry_label`): the series label, or the reference label with its value. Series are told apart by their names, not by color alone.
+- `<id>-summary` (`summary`): a Text reporting, per series, its sample count, latest value (or `missing`), highest available value and missing count, then the selected key's values, for example `CPU update: 5 samples, latest 4 ms, highest 9.2 ms, 1 missing. Selected 104: CPU update 9.2 ms`.
 
 Values present with at most two decimals and no trailing zeros, as `format_plot_value(value)` returns them.
+
+The colors and gaps above are [widget looks](../architecture/styling.md#implemented-widget-looks) that read the theme's tokens, so `dark_theme()` darkens the area without moving anything. A part takes the class `<class>::<part>` for each of the plot's classes, so a sheet rule on `Chart::area`, or a view style's `part area { }` block, gives the area of every plot with the class `Chart` its own fill, and a `color` on it recolors the selection marker. The series and reference colors are the host's data and the marks keep them.
 
 ## Geometry
 
