@@ -300,6 +300,8 @@ inline constexpr std::string_view dropdown_parts[] = {"trigger", "label", "value
 inline constexpr std::string_view combobox_parts[] = {"value", "marker", "list", "option", "check", "label"};
 inline constexpr std::string_view slider_parts[] = {"caption", "label", "value", "track", "fill", "thumb"};
 inline constexpr std::string_view table_parts[] = {"header_row", "header", "header_label", "row", "cell"};
+inline constexpr std::string_view line_plot_parts[] = {"label",  "body",  "axis", "maximum",     "minimum", "area",
+                                                       "legend", "entry", "mark", "entry_label", "summary"};
 
 using enum ViewChildren;
 using W = ViewWidgetDescriptor;
@@ -329,7 +331,7 @@ inline constexpr W widgets[] = {
     {"HorizontalScrollbar", scrollbar_properties, none},
     {"Table", table_properties, columns, table_parts},
     {"ExternalTextureView", external_texture_properties, elements},
-    {"LinePlot", line_plot_properties, none},
+    {"LinePlot", line_plot_properties, none, line_plot_parts},
 };
 
 constexpr const W* find(std::string_view kind) {

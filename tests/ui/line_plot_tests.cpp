@@ -2,6 +2,7 @@
 #include <kumihimo/render/cpu_renderer.hpp>
 #include <kumihimo/render/paint.hpp>
 #include <kumihimo/semantics/semantic_snapshot.hpp>
+#include <kumihimo/style/widget_tokens.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <array>
@@ -48,17 +49,18 @@ struct Fixture {
     std::vector<ResolvedStyle> styles;
     PlaceholderTextShaper text;
     LayoutResult layout;
-    Fixture(std::vector<ui::PlotSeries> series, ui::LinePlotProps props) {
+    Fixture(std::vector<ui::PlotSeries> series, ui::LinePlotProps props, const Theme* theme = nullptr,
+            const StyleSheet& sheet = {}) {
         props.node.id = "frames";
         authored = take(session.lower(
             ui::Column({ui::LinePlot("Frame time", std::move(series), std::move(props))},
                        {.id = "root", .style = {.align = Align::start, .padding = Edges{10, 10, 10, 10}}})));
         tree = take(UiTree::create(authored.document));
-        const StyleSheet sheet;
-        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles}));
+        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles, theme, authored.defaults}));
         layout = take(compute_layout({tree.get(), styles, {480, 240}, &text}));
     }
     SemanticInput semantic() const { return {tree.get(), styles, &layout}; }
+    const ResolvedStyle& style(std::string_view id) const { return styles[tree->find(id)->index]; }
     const UiNode& node(std::string_view id) const { return *tree->get(*tree->find(id)); }
     std::string text_of(std::string_view id) const { return std::get<std::string>(node(id).properties.at("text")); }
     const LayoutBox& box(std::string_view id) const {
@@ -252,6 +254,52 @@ void semantics() {
           "The drawn area adds no entry of its own");
 }
 
+// The plot's looks read the tokens: the area is the canvas color with muted text, which the selection marker paints
+// as currentColor, and the axis values are muted; a theme switch moves nothing, and rules on the parts replace the
+// looks.
+void look() {
+    const auto color = [](WidgetToken token, bool dark = false) {
+        return std::get<Color>(dark ? dark_token_value(token) : default_token_value(token));
+    };
+    Fixture light(live_series(), live_props());
+    check(light.style("frames-area").background == color(WidgetToken::canvas) &&
+              light.style("frames-area").color == color(WidgetToken::text_muted) &&
+              light.style("frames-maximum").color == color(WidgetToken::text_muted) &&
+              light.style("frames-summary").color != color(WidgetToken::text_muted),
+          "The area is the canvas color and the axis values are muted; the summary keeps the body text");
+    check(light.style("frames").gap == std::get<float>(default_token_value(WidgetToken::gap_small)) &&
+              light.style("frames-body").gap == std::get<float>(default_token_value(WidgetToken::control_gap)) &&
+              light.style("frames-legend").gap == 12.f &&
+              light.style("frames-series-cpu").gap == light.style("frames").gap,
+          "The gaps come from the looks");
+    const auto svg = std::get<std::string>(light.node("frames-area").properties.at("vector_image"));
+    check(svg.find("stroke=\"currentColor\"") != std::string::npos, "The selection marker paints currentColor");
+
+    const auto dark_theme_value = dark_theme();
+    Fixture dark(live_series(), live_props(), &dark_theme_value);
+    check(dark.style("frames-area").background == color(WidgetToken::canvas, true) &&
+              dark.style("frames-area").color == color(WidgetToken::text_muted, true),
+          "The dark theme changes the area's colors");
+    for (const auto* id : {"frames", "frames-axis", "frames-area", "frames-legend", "frames-summary"})
+        check(dark.box(id).border_box == light.box(id).border_box,
+              std::string("Switching themes keeps ") + id + " in place");
+
+    StyleSheet sheet;
+    sheet.rules.push_back(
+        {.selector = StyleSelector::of_class("Chart::area"), .declarations = {.background = Color{0, 0, 1, 1}}});
+    sheet.rules.push_back(
+        {.selector = StyleSelector::of_class("Chart::entry_label"), .declarations = {.color = Color{1, 0, 0, 1}}});
+    auto props = live_props();
+    props.node.classes = {"Chart"};
+    Fixture styled(live_series(), props, &dark_theme_value, sheet);
+    check(styled.style("frames-area").background == Color{0, 0, 1, 1} &&
+              styled.style("frames-series-gpu-label").color == Color{1, 0, 0, 1},
+          "Rules on the area and entry label parts replace their looks");
+    check(styled.node("frames-series-cpu-mark").classes == std::vector<std::string>{"Chart::mark"} &&
+              styled.node("frames-summary").classes == std::vector<std::string>{"Chart::summary"},
+          "The generated nodes are parts of the plot's classes");
+}
+
 // The CPU reference backend draws the series over the area and leaves missing samples unpainted.
 void cpu_frame() {
     Fixture f({line({5, 5, std::nullopt, std::nullopt, 5, 5})},
@@ -288,9 +336,10 @@ int main() {
         diagnostics();
         composition();
         semantics();
+        look();
         cpu_frame();
         std::cout << "LinePlot range, positions, gaps, downsampling, references, selection, diagnostics, composition, "
-                     "semantics and CPU frame checks passed.\n";
+                     "semantics, look and CPU frame checks passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -65,7 +65,7 @@ A `WidgetDefault` is one node's widget default: its own `declarations`, which th
 
 | Token | Type | Default | Dark | Read by |
 | --- | --- | --- | --- | --- |
-| `canvas` | `Color` | `#F7F7F9` | `#111113` | application backgrounds |
+| `canvas` | `Color` | `#F7F7F9` | `#111113` | application backgrounds, the LinePlot area |
 | `surface` | `Color` | `#FFFFFF` | `#18181B` | cards, panels, StatusBar and toast fill |
 | `control` | `Color` | `#EFEFF3` | `#2A2A2F` | Button fill |
 | `control_hover` | `Color` | `#E5E5EB` | `#34343B` | Button and toast button `hover` fill |
@@ -74,7 +74,7 @@ A `WidgetDefault` is one node's widget default: its own `declarations`, which th
 | `border_strong` | `Color` | `#858590` | `#777780` | strong separators |
 | `text` | `Color` | `#18181B` | `#F4F4F5` | Button label, toast text |
 | `text_secondary` | `Color` | `#52525B` | `#A1A1AA` | secondary text, StatusBar text, toast Dismiss |
-| `text_muted` | `Color` | `#646470` | `#8B8B96` | captions, hints |
+| `text_muted` | `Color` | `#646470` | `#8B8B96` | captions, hints, LinePlot axis values and selection marker |
 | `text_disabled` | `Color` | `#A1A1AA` | `#5C5C66` | Button and toast button `disabled` label |
 | `accent` | `Color` | `#5558D9` | `#A5A6FF` | emphasis, selection, toast action |
 | `on_accent` | `Color` | `#FFFFFF` | `#18181B` | text on `accent` |
@@ -83,8 +83,8 @@ A `WidgetDefault` is one node's widget default: its own `declarations`, which th
 | `control_radius` | `float` | `6` | `6` | Button corner radius |
 | `control_padding` | `Edges` | `5 12 5 12` | `5 12 5 12` | Button padding |
 | `control_height` | `float` | `32` | `32` | Button minimum height |
-| `control_gap` | `float` | `6` | `6` | the gap between a Button's icon and label |
-| `gap_small` | `float` | `4` | `4` | closely related items |
+| `control_gap` | `float` | `6` | `6` | the gap between a Button's icon and label, and a LinePlot's axis and area |
+| `gap_small` | `float` | `4` | `4` | closely related items, such as a LinePlot's rows |
 | `gap` | `float` | `8` | `8` | the items of a group, such as toasts and a toast's body |
 | `gap_large` | `float` | `16` | `16` | groups, such as cards; StatusBar items |
 | `surface_radius` | `float` | `8` | `8` | card, panel and toast corners |
@@ -98,7 +98,9 @@ The [StatusBar](../guides/status-bar.md) look is a 24-unit strip with 8 units of
 
 The [toast](../guides/toast.md#restyle-its-parts) looks are a `surface` card inside a 1-unit `border` border with `surface_radius` corners, `text` text and a soft shadow; action and Dismiss buttons with no fill, a 1-unit transparent border and 1 by 7 units of padding, in `accent` and `text_secondary`, that fill with `control_hover` and `control_pressed`, turn the border to `focus` and the label to `text_disabled` when disabled; and `gap` between the toasts and in each body. A mark's severity color is its widget default.
 
-A [TreeTable](../guides/tree-table.md) row's look has only a `selected` state, which fills the row with `selection`; unselected rows have no fill. Widgets other than Button, StatusBar, the toasts and TreeTable rows keep their earlier defaults until they read tokens.
+A [TreeTable](../guides/tree-table.md) row's look has only a `selected` state, which fills the row with `selection`; unselected rows have no fill.
+
+The [LinePlot](../guides/line-plot.md#parts) looks put the area on `canvas` with `text_muted` text, which its selection marker paints as `currentColor`, color the axis `text_muted`, and space the plot by `gap_small`, its body by `control_gap` and its legend entries by `gap_small`, with 12 units between entries. Widgets other than Button, StatusBar, the toasts, TreeTable rows and LinePlot keep their earlier defaults until they read tokens.
 
 ## Implemented widget parts
 
@@ -115,6 +117,7 @@ A widget can name the nodes it generates as public parts, so a sheet styles a ma
 | [Table, DataGrid and TreeTable](../guides/table.md#restyle-its-parts) | `header_row`, and in it each `header`, whose translucent background is a widget default, holding its `header_label`, kept to one line by a `max_content` width default; each body `row`, and in it each `cell` |
 | [StatusBar](../guides/status-bar.md) | its [look](#implemented-widget-looks) is on the root; `leading` and `trailing` (the item groups), and in them each `item` (an item's Text, after the classes `StatusBarProps::item` gives it) |
 | [ToastStack](../guides/toast.md#restyle-its-parts) | `toast` (each card, which carries its [look](#implemented-widget-looks)), and in it `mark`, `body`, `message`, `action` and `dismiss`; the buttons' parts follow the classes `ToastStackProps::button` gives them |
+| [LinePlot](../guides/line-plot.md#parts) | `label`, `body`, and in it `axis`, holding `maximum` and `minimum`, and `area`; `legend`, and in it each `entry`, holding `mark` and `entry_label`; `summary` |
 | [Slider](ui-model.md#implemented-c-form-authoring) | `caption`, and in it `label` and `value`; `track`, and in it `fill` and `thumb`, whose sizes, gaps and colors are widget defaults; pointer presses and drags read the laid-out track and thumb, so a restyled Slider takes the same values |
 
 [`kumihimo_view schema`](ui-model.md#implemented-kumihimo-views) lists each kind's parts, and a `.kumihimo` style's `part <name> { }` blocks lower to these classes; a [variant](ui-model.md#implemented-kumihimo-views)'s part blocks lower to `<style>.<variant>::<part>`, since a part takes every class of its owner.
