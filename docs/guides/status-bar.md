@@ -28,15 +28,24 @@ Each `StatusItem` has:
 - `text`: nonempty text that says what it reports, such as `17 items` or `No edits`, not a bare `17`. Agents read the text as the item's name.
 - `placement`: `leading`, the default, or `trailing`. Leading items follow one another from the left edge; trailing items end at the right edge. Put what changes most, such as the selection or a running operation, at the leading end, and counts at the trailing end.
 
-`StatusBarProps` holds the node props and `item`, the classes, styles and source of every item Text. The bar is 24 units tall with a top border, 8 units of padding at each side, a light blue-gray fill and 12-unit text; node styles replace any of these.
+`StatusBarProps` holds the node props and `item`, the classes, styles and source of every item Text. The bar's [widget look](../architecture/styling.md#implemented-widget-looks) is 24 units tall with a top border, 8 units of padding at each side and 12-unit secondary text in the `caption` font role, and reads its fill, border and text colors from the theme's tokens, so `dark_theme()` darkens it without moving anything. Theme and sheet rules replace the look; node styles replace either.
 
 The bar fails with `status_bar_id` without a stable nonempty ID, `status_bar_label` for an empty label, `status_item_keys` for an empty, repeated or reserved key, `status_item_text` for empty text, `status_item_placement` for an unknown placement, `status_item_id` when `item` has an ID, and `status_bar_limit` past the document's node limit. Reserve the generated IDs:
 
 - `<id>`: the bar, a Row projected as a `status_bar` named by its title.
 - `<id>-title`: the display-none Text holding the label.
-- `<id>-leading`: a Row of the leading items, 16 units apart. It takes the width the trailing items leave and clips its end.
-- `<id>-trailing`: a Row of the trailing items, 16 units apart, at the right edge.
-- `<id>-<key>`: an item's Text. Items never wrap or shrink.
+- `<id>-leading`: the `leading` part, a Row of the leading items, 16 units apart. It takes the width the trailing items leave and clips its end.
+- `<id>-trailing`: the `trailing` part, a Row of the trailing items, 16 units apart, at the right edge.
+- `<id>-<key>`: an `item` part, an item's Text. Items never wrap or shrink.
+
+## Restyle its parts
+
+The bar names its generated groups and items as [parts](../architecture/styling.md#implemented-widget-parts), which take the class `<class>::<part>` for each of the bar's classes:
+
+- `leading` and `trailing`: the item groups, whose 16-unit gap, the `gap_large` token, is a widget default.
+- `item`: each item's Text, after the classes `item` gives it.
+
+A sheet rule on `AppStatus::item` colors every item of a bar with the class `AppStatus`, and `AppStatus::trailing` with a smaller `gap` packs the counts closer. The clipping of the leading group and the full width of the trailing one stay the bar's own.
 
 ## Own the state in the host
 
@@ -59,4 +68,4 @@ Items are text only: there are no icons, progress parts, separators between item
 
 ## Check it
 
-`kumihimo_status_bar_tests` checks the parts and their order, the strip's height and placement below growing content, the leading and trailing ends, a narrow bar, author classes and styles, diagnostics, the role and text entries, Semantic JSON, an inspection target, a semantic diff of a changed item, UI JSON validation and encoding, and a CPU frame with hit testing. The Inspector's window-free smoke and its snapshot scenarios use it in an application.
+`kumihimo_status_bar_tests` checks the parts and their order, the token look in both palettes with sheet rules on the bar and its parts, the strip's height and placement below growing content, the leading and trailing ends, a narrow bar, author classes and styles, diagnostics, the role and text entries, Semantic JSON, an inspection target, a semantic diff of a changed item, UI JSON validation and encoding, and a CPU frame with hit testing. The Inspector's window-free smoke and its snapshot scenarios use it in an application.

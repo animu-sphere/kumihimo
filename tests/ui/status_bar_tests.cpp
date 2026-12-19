@@ -5,6 +5,7 @@
 #include <kumihimo/render/cpu_renderer.hpp>
 #include <kumihimo/render/paint.hpp>
 #include <kumihimo/semantics/semantic_snapshot.hpp>
+#include <kumihimo/style/widget_tokens.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <array>
@@ -45,7 +46,8 @@ struct Fixture {
     PlaceholderTextShaper text;
     LayoutResult layout;
     explicit Fixture(std::vector<ui::StatusItem> items = sample(),
-                     ui::StatusBarProps props = {.node = {.id = "status"}}, Size size = {480, 240}) {
+                     ui::StatusBarProps props = {.node = {.id = "status"}}, Size size = {480, 240},
+                     const Theme* theme = nullptr, const StyleSheet& sheet = {}) {
         authored = take(session.lower(
             ui::Column(
                 {ui::Button("Content", "content.open",
@@ -57,10 +59,10 @@ struct Fixture {
                            .background = Color{.9f, .9f, .9f, 1}}}),
             actions));
         tree = take(UiTree::create(authored.document, actions));
-        const StyleSheet sheet;
-        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles}));
+        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles, theme, authored.defaults}));
         layout = take(compute_layout({tree.get(), styles, size, &text}));
     }
+    const ResolvedStyle& style(std::string_view id) const { return styles[tree->find(id)->index]; }
     SemanticInput semantic() const { return {tree.get(), styles, &layout}; }
     const LayoutBox& box(std::string_view id) const {
         const auto target = *tree->find(id);
@@ -135,8 +137,9 @@ void composition() {
                               .item = {.classes = {"muted"}}});
     check(near(styled.border("status").size.height, 30) &&
               find(styled.authored.document.root, "status").classes == std::vector<std::string>{"bar"} &&
-              find(styled.authored.document.root, "status-items").classes == std::vector<std::string>{"muted"},
-          "Author classes and styles, and item classes, are kept");
+              find(styled.authored.document.root, "status-items").classes ==
+                  std::vector<std::string>{"muted", "bar::item"},
+          "Author classes and styles, and item classes before the item part's, are kept");
 
     Fixture empty({});
     check(find(empty.authored.document.root, "status-leading").children.empty() &&
@@ -261,6 +264,53 @@ void document_vocabulary() {
     check(take(load_document(saved)) == document, "The role round trips");
 }
 
+// The bar's widget look reads the tokens: a theme switch restyles it without moving it, and theme and sheet rules,
+// including rules for its parts, replace the look while node styles still come last.
+void look() {
+    const auto color = [](WidgetToken token, bool dark = false) {
+        return std::get<Color>(dark ? dark_token_value(token) : default_token_value(token));
+    };
+    Fixture light;
+    const auto& bar = light.style("status");
+    check(bar.background == color(WidgetToken::surface) && bar.border_color == color(WidgetToken::border) &&
+              bar.color == color(WidgetToken::text_secondary) && bar.text.size == 12.f && bar.text.weight == 400 &&
+              bar.gap == std::get<float>(default_token_value(WidgetToken::gap_large)) &&
+              light.style("status-leading").gap == bar.gap && light.style("status-trailing").gap == bar.gap,
+          "Without a theme the bar shows the default surface, border, secondary text, caption size and large gap");
+    check(light.style("status-items").color == color(WidgetToken::text_secondary) &&
+              light.style("status-items").text.size == 12.f,
+          "Items inherit the bar's text color and size");
+
+    const auto dark_theme_value = dark_theme();
+    Fixture dark(sample(), {.node = {.id = "status"}}, {480, 240}, &dark_theme_value);
+    check(dark.style("status").background == color(WidgetToken::surface, true) &&
+              dark.style("status").border_color == color(WidgetToken::border, true) &&
+              dark.style("status-items").color == color(WidgetToken::text_secondary, true),
+          "The dark theme changes the bar's token values");
+    for (const auto* id : {"status", "status-leading", "status-trailing", "status-selection", "status-items"})
+        check(dark.border(id) == light.border(id), std::string("Switching themes keeps ") + id + " in place");
+
+    StyleSheet sheet;
+    sheet.rules.push_back(
+        {.selector = StyleSelector::of_class("bar"), .declarations = {.background = Color{0, 0, 1, 1}}});
+    sheet.rules.push_back(
+        {.selector = StyleSelector::of_class("bar::item"), .declarations = {.color = Color{1, 0, 0, 1}}});
+    sheet.rules.push_back({.selector = StyleSelector::of_class("bar::trailing"), .declarations = {.gap = 4.f}});
+    Fixture styled(sample(),
+                   {.node = {.id = "status", .classes = {"bar"}, .style = {.border_color = Color{0, 1, 0, 1}}}},
+                   {480, 240}, &dark_theme_value, sheet);
+    check(styled.style("status").background == Color{0, 0, 1, 1} &&
+              styled.style("status").border_color == Color{0, 1, 0, 1} &&
+              styled.style("status-selection").color == Color{1, 0, 0, 1} &&
+              styled.style("status-trailing").gap == 4.f && styled.style("status-leading").gap == bar.gap,
+          "Sheet rules replace the look and style the item and trailing parts, and node styles come last");
+    check(find(styled.authored.document.root, "status-items").classes == std::vector<std::string>{"bar::item"} &&
+              find(styled.authored.document.root, "status-leading").classes ==
+                  std::vector<std::string>{"bar::leading"} &&
+              find(styled.authored.document.root, "status-title").classes.empty(),
+          "The groups and items are parts of the bar's classes; the hidden title is not");
+}
+
 // The CPU reference backend paints the strip's top border and fill, and hit testing reaches the items.
 void cpu_frame() {
     Fixture f;
@@ -279,8 +329,8 @@ void cpu_frame() {
     const auto edge = pixel({240, strip.origin.y});
     const auto fill = pixel({240, strip.origin.y + 12});
     const auto content = pixel({240, strip.origin.y - 4});
-    check(edge[0] < fill[0] && edge[2] < fill[2] && fill[2] >= fill[0] && fill[0] < content[0],
-          "The bar paints a darker top border over a light blue-gray fill below the white content");
+    check(edge[0] < fill[0] && edge[2] < fill[2] && fill == content,
+          "The bar paints a darker top border over the white surface fill, like the white content above it");
 
     const auto hit = take(hit_test({f.tree.get(), f.styles, &f.layout}, f.center("status-items")));
     check(hit.target && f.tree->get(*hit.target)->id == "status-items", "A press on an item hits the item");
@@ -293,9 +343,10 @@ int main() {
         diagnostics();
         semantics();
         document_vocabulary();
+        look();
         cpu_frame();
-        std::cout
-            << "StatusBar composition, diagnostics, semantics, document vocabulary and CPU frame checks passed.\n";
+        std::cout << "StatusBar composition, look, diagnostics, semantics, document vocabulary and CPU frame checks "
+                     "passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -144,6 +144,13 @@ struct Lowerer {
         data->part = std::move(name);
         return Element(std::move(data));
     }
+    // Gives this generated element the look its widget shares among every node of its kind.
+    static Element looked(Element element, std::shared_ptr<const WidgetLook> look) {
+        auto data = element.data_.use_count() == 1 ? std::const_pointer_cast<ElementData>(element.data_)
+                                                   : std::make_shared<ElementData>(*element.data_);
+        data->look = std::move(look);
+        return Element(std::move(data));
+    }
     // `element`, whose node requests its command with `arguments` when activated, as composing it again does.
     static Element requesting(Element element, CommandArguments arguments) {
         if (arguments.empty()) return element;
@@ -4183,6 +4190,32 @@ Element ToastStack(std::vector<Toast> toasts, ToastStackProps props) {
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
+namespace {
+// The look every StatusBar shares: a 24-unit strip with a top border, 8 units of padding at each side and 16-unit
+// line height, filled with the surface token under the border token, with secondary text in the caption role's size
+// and weight and the large gap between its item groups.
+std::shared_ptr<const WidgetLook> status_bar_look() {
+    static const auto look = std::make_shared<const WidgetLook>(
+        WidgetLook{.declarations = {.height = Dimension::points(24),
+                                    .border = Edges{1, 0, 0, 0},
+                                    .padding = Edges{0, 8, 0, 8},
+                                    .text = {.line_height = std::optional<float>{16.f}}},
+                   .variables = {token_binding("background", WidgetToken::surface),
+                                 token_binding("border_color", WidgetToken::border),
+                                 token_binding("color", WidgetToken::text_secondary),
+                                 token_binding("gap", WidgetToken::gap_large),
+                                 {"text/size", font_role_size_reference(FontRole::caption)},
+                                 {"text/weight", font_role_weight_reference(FontRole::caption)}}});
+    return look;
+}
+// The look a StatusBar's leading and trailing groups share: the large gap between their items.
+std::shared_ptr<const WidgetLook> status_group_look() {
+    static const auto look =
+        std::make_shared<const WidgetLook>(WidgetLook{.variables = {token_binding("gap", WidgetToken::gap_large)}});
+    return look;
+}
+} // namespace
+
 Element StatusBar(std::string label, std::vector<StatusItem> items, StatusBarProps props) {
     const auto again = detail::again(props, [=](StatusBarProps p) { return StatusBar(label, items, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
@@ -4211,35 +4244,33 @@ Element StatusBar(std::string label, std::vector<StatusItem> items, StatusBarPro
         // Items keep their width and never wrap; the leading Row clips them instead.
         if (!text.style.shrink) text.style.shrink = 0.f;
         (item.placement == StatusPlacement::trailing ? trailing : leading)
-            .push_back(Text(std::move(item.text), std::move(text)));
+            .push_back(detail::Lowerer::part(Text(std::move(item.text), std::move(text)), "item"));
     }
     auto part = [&](const char* suffix, StyleDeclarations style) {
         return Props{.id = prefix + suffix, .style = std::move(style), .source = source};
     };
+    // The leading and trailing groups are parts that share the group look; what keeps the leading items clipped
+    // and the trailing ones at full width stays their own.
+    auto group = [&](std::vector<Element> children, const char* suffix, const char* name, StyleDeclarations style) {
+        return detail::Lowerer::part(
+            detail::Lowerer::looked(Row(std::move(children), part(suffix, std::move(style))), status_group_look()),
+            name);
+    };
     Props title = part("-title", {.display = Display::none});
     data->children.push_back(Text(std::move(label), std::move(title)));
-    data->children.push_back(Row(std::move(leading), part("-leading", {.align = Align::center,
-                                                                       .overflow = Overflow::clip,
-                                                                       .min_width = 0.f,
-                                                                       .gap = 16.f,
-                                                                       .grow = 1.f,
-                                                                       .shrink = 1.f})));
     data->children.push_back(
-        Row(std::move(trailing), part("-trailing", {.align = Align::center, .gap = 16.f, .shrink = 0.f})));
+        group(std::move(leading), "-leading", "leading",
+              {.align = Align::center, .overflow = Overflow::clip, .min_width = 0.f, .grow = 1.f, .shrink = 1.f}));
+    data->children.push_back(
+        group(std::move(trailing), "-trailing", "trailing", {.align = Align::center, .shrink = 0.f}));
     data->props = std::move(props.node);
+    data->look = status_bar_look();
+    data->owns_parts = true;
     auto& style = data->props.style;
     style.direction = FlexDirection::row;
     if (!style.align) style.align = Align::center;
     if (!style.overflow) style.overflow = Overflow::clip;
-    if (!style.height) style.height = Dimension::points(24);
     if (!style.shrink) style.shrink = 0.f;
-    if (!style.border) style.border = Edges{1, 0, 0, 0};
-    if (!style.padding) style.padding = Edges{0, 8, 0, 8};
-    if (!style.gap) style.gap = 16.f;
-    if (!style.background) style.background = Color{.97f, .98f, 1, 1};
-    if (!style.border_color) style.border_color = Color{.8f, .84f, .9f, 1};
-    if (!style.text.size) style.text.size = 12.f;
-    if (!style.text.line_height) style.text.line_height = std::optional<float>{16.f};
     data->properties[std::string(property_names::collection_role)] = std::string("status_bar");
     data->properties[std::string(property_names::labelled_by)] = NodeReference{prefix + "-title"};
     return detail::Lowerer::attach(again, Element(std::move(data)));

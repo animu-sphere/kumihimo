@@ -66,14 +66,14 @@ A `WidgetDefault` is one node's widget default: its own `declarations`, which th
 | Token | Type | Default | Dark | Read by |
 | --- | --- | --- | --- | --- |
 | `canvas` | `Color` | `#F7F7F9` | `#111113` | application backgrounds |
-| `surface` | `Color` | `#FFFFFF` | `#18181B` | cards, panels |
+| `surface` | `Color` | `#FFFFFF` | `#18181B` | cards, panels, StatusBar fill |
 | `control` | `Color` | `#EFEFF3` | `#2A2A2F` | Button fill |
 | `control_hover` | `Color` | `#E5E5EB` | `#34343B` | Button `hover` fill |
 | `control_pressed` | `Color` | `#D9D9E1` | `#3F3F47` | Button `active` fill |
-| `border` | `Color` | `#E0E0E6` | `#303036` | Button border |
+| `border` | `Color` | `#E0E0E6` | `#303036` | Button border, StatusBar top border |
 | `border_strong` | `Color` | `#858590` | `#777780` | strong separators |
 | `text` | `Color` | `#18181B` | `#F4F4F5` | Button label |
-| `text_secondary` | `Color` | `#52525B` | `#A1A1AA` | secondary text |
+| `text_secondary` | `Color` | `#52525B` | `#A1A1AA` | secondary text, StatusBar text |
 | `text_muted` | `Color` | `#646470` | `#8B8B96` | captions, hints |
 | `text_disabled` | `Color` | `#A1A1AA` | `#5C5C66` | Button `disabled` label |
 | `accent` | `Color` | `#5558D9` | `#A5A6FF` | emphasis, selection |
@@ -85,13 +85,15 @@ A `WidgetDefault` is one node's widget default: its own `declarations`, which th
 | `control_gap` | `float` | `6` | `6` | the gap between a Button's icon and label |
 | `gap_small` | `float` | `4` | `4` | closely related items |
 | `gap` | `float` | `8` | `8` | the items of a group |
-| `gap_large` | `float` | `16` | `16` | groups, such as cards |
+| `gap_large` | `float` | `16` | `16` | groups, such as cards; StatusBar items |
 | `surface_radius` | `float` | `8` | `8` | card and panel corners |
 | `surface_padding` | `Edges` | `16 16 16 16` | `16 16 16 16` | card and panel padding |
 
 Widget looks read text through the [font roles](text.md#implemented-font-roles): `font_role_size_reference(role)` and `font_role_weight_reference(role)` reference a role's `font.<role>.size` and `font.<role>.weight` variables, falling back to the default role table (the icon role to ui's). Both palettes declare those variables for the default roles, `ui` 14 at 400, `heading` 18 at 600, `caption` 12 at 400 and `mono` and `numeric` 13 at 400, with a rule for each role's class that binds text size and weight to them, so an element naming a role takes its size and weight from a palette alone. The font stays the host's: those rules leave it inherited, and `set_font_roles` replaces them with rules that bind the font as well.
 
-The Button look is a 1-unit border, centered content and these bindings, with the `ui` role's text size and weight; it attaches to every Button the public C++ `Button` and a `.kumihimo` Button lower, not to the disclosure toggles of trees or the options of a Dropdown, which lower plain Buttons. Widgets other than Button keep their earlier defaults until they read tokens.
+The Button look is a 1-unit border, centered content and these bindings, with the `ui` role's text size and weight; it attaches to every Button the public C++ `Button` and a `.kumihimo` Button lower, not to the disclosure toggles of trees or the options of a Dropdown, which lower plain Buttons.
+
+The [StatusBar](../guides/status-bar.md) look is a 24-unit strip with 8 units of padding at each side and 16-unit line height: a `surface` fill under a 1-unit `border` top border, `text_secondary` text in the `caption` role's size and weight, and `gap_large` between its item groups; its `leading` and `trailing` parts share a look with `gap_large` between their items. What keeps the bar one clipped row, and the leading items clipped while the trailing ones keep their width, stays instance declarations. Widgets other than Button and StatusBar keep their earlier defaults until they read tokens.
 
 ## Implemented widget parts
 
@@ -106,6 +108,7 @@ A widget can name the nodes it generates as public parts, so a sheet styles a ma
 | Dropdown | `trigger`, and in it `label`, `value` (the chosen option's label) and `marker` (`[+]`/`[-]`) |
 | [ComboBox](../guides/combobox.md#restyle-its-parts) | `value` and `marker` (`v`/`^`) in the field; `list`, and in it each `option`, whose padding and gap are widget defaults, holding `check` (`*`) and `label`; the list composes apart from the field and takes its parts from the ComboBox's classes |
 | [Table, DataGrid and TreeTable](../guides/table.md#restyle-its-parts) | `header_row`, and in it each `header`, whose translucent background is a widget default, holding its `header_label`, kept to one line by a `max_content` width default; each body `row`, and in it each `cell` |
+| [StatusBar](../guides/status-bar.md) | its [look](#implemented-widget-looks) is on the root; `leading` and `trailing` (the item groups), and in them each `item` (an item's Text, after the classes `StatusBarProps::item` gives it) |
 | [Slider](ui-model.md#implemented-c-form-authoring) | `caption`, and in it `label` and `value`; `track`, and in it `fill` and `thumb`, whose sizes, gaps and colors are widget defaults; pointer presses and drags read the laid-out track and thumb, so a restyled Slider takes the same values |
 
 [`kumihimo_view schema`](ui-model.md#implemented-kumihimo-views) lists each kind's parts, and a `.kumihimo` style's `part <name> { }` blocks lower to these classes; a [variant](ui-model.md#implemented-kumihimo-views)'s part blocks lower to `<style>.<variant>::<part>`, since a part takes every class of its owner.
