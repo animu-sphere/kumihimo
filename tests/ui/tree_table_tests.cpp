@@ -3,6 +3,7 @@
 #include <kumihimo/input/focus.hpp>
 #include <kumihimo/semantics/semantic_snapshot.hpp>
 #include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/style/widget_tokens.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <iostream>
@@ -251,12 +252,55 @@ void invalid() {
 }
 } // namespace
 
+// A selected row's fill is the row look's selection token, so a theme switch restyles it without moving it, and a
+// sheet rule on the row part or the selected instance style replaces it; unselected rows keep no fill.
+void look() {
+    TableView view(
+        ui::TreeTable("Stage", ui::MultipleSelection{{"cube", "key"}}, columns, stage_rows({.lights = true}), props));
+    const auto resolve = [&](const Theme* theme, const StyleSheet& sheet = {}) {
+        return take(resolve_styles({view.tree.get(), &sheet, {}, view.authored.styles, theme, view.authored.defaults}));
+    };
+    const auto at = [&](const std::vector<ResolvedStyle>& styles, std::string_view id) {
+        return styles[view.node(id).index];
+    };
+    const auto selection = [](const ThemeValue& value) { return std::get<Color>(value); };
+    const auto light = resolve(nullptr);
+    check(at(light, "stage-item-cube").background == selection(default_token_value(WidgetToken::selection)) &&
+              at(light, "stage-item-key").background == at(light, "stage-item-cube").background &&
+              at(light, "stage-item-sphere").background == Color{0, 0, 0, 0},
+          "Selected rows take the selection fill and other rows none");
+    const auto dark = dark_theme();
+    const auto darkened = resolve(&dark);
+    check(at(darkened, "stage-item-cube").background == selection(dark_token_value(WidgetToken::selection)),
+          "The dark theme changes the selection fill");
+    const auto moved = take(compute_layout({view.tree.get(), darkened, {360, 320}, &view.text}));
+    check(moved.boxes == take(compute_layout({view.tree.get(), light, {360, 320}, &view.text})).boxes,
+          "Switching themes moves no row");
+
+    StyleSheet sheet;
+    sheet.rules.push_back({.selector = StyleSelector::of_class("Prims::row", {.selected = true}),
+                           .declarations = {.background = Color{1, 0, 1, 1}}});
+    TableView classed(ui::TreeTable("Stage", std::string("cube"), columns, stage_rows({}),
+                                    {.node = {.id = "stage", .classes = {"Prims"}}}));
+    const auto ruled = take(
+        resolve_styles({classed.tree.get(), &sheet, {}, classed.authored.styles, &dark, classed.authored.defaults}));
+    check(ruled[classed.node("stage-item-cube").index].background == Color{1, 0, 1, 1},
+          "A selected rule on the row part replaces the selection fill");
+    TableView instance(ui::TreeTable("Stage", std::string("cube"), columns, stage_rows({}),
+                                     {.node = {.id = "stage"}, .selected = {.background = Color{0, 1, 0, 1}}}));
+    const auto styled = take(
+        resolve_styles({instance.tree.get(), &sheet, {}, instance.authored.styles, &dark, instance.authored.defaults}));
+    check(styled[instance.node("stage-item-cube").index].background == Color{0, 1, 0, 1},
+          "The selected instance style comes last");
+}
+
 int main() {
     try {
         structure();
         navigation();
         editing();
         invalid();
+        look();
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

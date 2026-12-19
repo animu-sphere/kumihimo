@@ -1006,8 +1006,9 @@ struct TreeTableProps {
     Props node; // Stable ID required. Its width sizes all columns and its height constrains scrolling.
     StyleDeclarations header;
     StyleDeclarations cell;
-    // Instance style of each selected row, after its generated layout. Pass {} to style it from a sheet.
-    StyleDeclarations selected{.background = Color{.88f, .93f, 1, 1}};
+    // Instance style of each selected row, after its generated layout and over the row look's selection fill,
+    // which theme and sheet rules replace.
+    StyleDeclarations selected;
     float indent = 16; // Leading space per level in the first column, in logical units.
     bool disabled = false;
 };
