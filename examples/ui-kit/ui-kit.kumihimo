@@ -135,6 +135,7 @@ view UiKit {
                         style: Inline
                         Button { id: button  label: "Save"  on activate: ui_kit.activate }
                         Button { id: "button-cancel"  label: "Cancel"  on activate: ui_kit.activate }
+                        Button { id: "button-off"  label: "Delete"  on activate: ui_kit.activate  disabled: true }
                     }
                     Button { id: "button-primary"  label: "Publish"  on activate: ui_kit.activate  style: Primary }
                     Text { text: "Primary: an application style"  style: Note }
@@ -147,12 +148,14 @@ view UiKit {
                     Checkbox { id: "checkbox-off"  label: "Beta features"  checked: bind(beta) }
                     Switch { id: switch  label: "Wi-Fi"  on: bind(wifi) }
                     Switch { id: "switch-off"  label: "Sync"  on: bind(sync) }
+                    Checkbox { id: "checkbox-disabled"  label: "Telemetry"  checked: bind(beta)  disabled: true }
                     RadioGroup {
                         id: "radio-group"
                         label: "Quality"
                         selected: bind(quality)
                         Option { key: draft  label: "Draft" }
                         Option { key: final  label: "Final" }
+                        Option { key: print  label: "Print"  disabled: true }
                     }
                 }
                 Column {
@@ -161,6 +164,7 @@ view UiKit {
                     Text { text: "Sliders"  style: Heading }
                     Slider { id: slider  label: "Volume"  value: bind(volume)  min: 0  max: 100  step: 1 }
                     Slider { id: "slider-decimal"  label: "Roughness"  value: bind(roughness)  min: 0  max: 1  step: 0.05 }
+                    Slider { id: "slider-disabled"  label: "Locked"  value: bind(volume)  disabled: true }
                 }
             }
 

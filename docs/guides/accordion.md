@@ -51,7 +51,7 @@ auto sections = ui::Accordion({{"shadows", "Shadows", ui::bind(shadows_open), {u
                               {.node = {.id = "sections"}});
 ```
 
-Each header requests its state's generated command `state.<name>`, which toggles the state, so a press, Activate and a semantic request take one path and focus stays on the header. Any number of sections can be open. A [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views) writes the same control as an `Accordion` of `Section { key label expanded: bind(...) }` entries whose children are the content.
+Each header requests its state's generated command `state.<name>`, which toggles the state, so a press, Activate and a semantic request take one path and focus stays on the header. Any number of sections can be open. A [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views) writes the same control as an `Accordion` of `Section { key label expanded: bind(...) }` entries whose children are the content; `disabled` on the Accordion or on a Section disables its headers, as `CollectionProps::disabled` and `BoundAccordionSection::disabled` do.
 
 ## Build and check
 

@@ -1284,6 +1284,7 @@ struct BoundAccordionSection {
     std::string label;
     Binding<bool> expanded;
     std::vector<Element> content;
+    bool disabled = false; // Disables the header only; the content keeps its own state.
 };
 // Bound to each section's expanded state: each header requests its state's generated command state.<name>, which
 // toggles it, so a press, Activate and a semantic request expand or collapse the section through one path.

@@ -2464,6 +2464,7 @@ Element Accordion(std::vector<BoundAccordionSection> sections, CollectionProps p
                              .label = section.label,
                              .action = L::action(section.expanded),
                              .expanded = expanded.value_or(false),
+                             .disabled = section.disabled,
                              .content = section.content});
             if (expanded)
                 bindings.push_back({L::action(section.expanded), BoundCommand{.state = L::state(section.expanded)}});

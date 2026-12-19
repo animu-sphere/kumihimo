@@ -2600,11 +2600,13 @@ struct detail::ViewLoader {
         std::vector<Element> panel;
         const ViewScope::State* expanded = nullptr;
         GridTrack width = GridTrack::fraction();
+        bool disabled = false;
     };
     std::optional<Entry> entry(const Node& node, std::span<const ViewPropertyDescriptor> descriptors) {
         std::optional<std::string> key, label;
         const ViewScope::State* toggled = nullptr;
         GridTrack made_width = GridTrack::fraction();
+        bool made_disabled = false;
         bool valid = true;
         std::set<std::string, std::less<>> seen;
         for (const auto& property : node.properties) {
@@ -2634,6 +2636,10 @@ struct detail::ViewLoader {
             } else if (name == "expanded") {
                 toggled = state(property, descriptor->states, descriptor->accepts);
                 valid = valid && toggled;
+            } else if (name == "disabled") {
+                const auto value = typed<bool>(property, "a bool");
+                made_disabled = value.value_or(false);
+                valid = valid && value;
             }
         }
         for (const auto& descriptor : descriptors)
@@ -2644,6 +2650,7 @@ struct detail::ViewLoader {
         Entry made;
         made.expanded = toggled;
         made.width = made_width;
+        made.disabled = made_disabled;
         if (node.kind == "Option" || node.kind == "TableColumn") {
             if (!node.children.empty()) {
                 report("view_property", node.children.front().span, node.kind + " holds no child elements.");
@@ -2816,6 +2823,12 @@ struct detail::ViewLoader {
         return std::nullopt;
     }
 
+    // Whether a control's `disabled` property, false when absent, disables it.
+    static bool disabled(const Arguments& arguments) {
+        const auto* value = arguments.get<bool>("disabled");
+        return value && *value;
+    }
+
     // Composes an element: a component invocation, or a built-in kind validated through its descriptor and lowered
     // by its lowering.
     std::optional<Element> element(const Node& node, bool root = false);
@@ -2876,22 +2889,22 @@ struct detail::ViewLoader {
     std::optional<Element> lower_button(const Node&, Props&& props, Arguments& arguments, bool) {
         if (!arguments.valid) return std::nullopt;
         return Button(*arguments.get<Value<std::string>>("label"), *arguments.get<CommandHandle>("activate"),
-                      {.node = std::move(props)});
+                      {.node = std::move(props), .disabled = disabled(arguments)});
     }
     std::optional<Element> lower_checkbox(const Node&, Props&& props, Arguments& arguments, bool) {
         if (!arguments.valid) return std::nullopt;
         return Checkbox(*arguments.get<Value<std::string>>("label"), bind(arguments.signal<bool>("checked")),
-                        {.node = std::move(props)});
+                        {.node = std::move(props), .disabled = disabled(arguments)});
     }
     std::optional<Element> lower_switch(const Node&, Props&& props, Arguments& arguments, bool) {
         if (!arguments.valid) return std::nullopt;
         return Switch(*arguments.get<Value<std::string>>("label"), bind(arguments.signal<bool>("on")),
-                      {.node = std::move(props)});
+                      {.node = std::move(props), .disabled = disabled(arguments)});
     }
     std::optional<Element> lower_text_input(const Node&, Props&& props, Arguments& arguments, bool) {
         if (!arguments.valid) return std::nullopt;
         return TextInput(*arguments.get<Value<std::string>>("label"), bind(arguments.signal<TextEditState>("value")),
-                         {.node = std::move(props)});
+                         {.node = std::move(props), .disabled = disabled(arguments)});
     }
     std::optional<Element> lower_number_input(const Node&, Props&& props, Arguments& arguments, bool) {
         if (!arguments.valid) return std::nullopt;
@@ -2900,7 +2913,8 @@ struct detail::ViewLoader {
              {std::pair{"min", &range.minimum}, std::pair{"max", &range.maximum}, std::pair{"step", &range.step}})
             if (const auto* number = arguments.get<float>(name)) *field = decimal(*number);
         return NumberInput(*arguments.get<Value<std::string>>("label"), bind(arguments.signal<TextEditState>("draft")),
-                           bind(arguments.signal<float>("value")), range, {.node = std::move(props)});
+                           bind(arguments.signal<float>("value")), range,
+                           {.node = std::move(props), .disabled = disabled(arguments)});
     }
     // A VectorInput's Component entries, each converted by the published component descriptors.
     std::optional<std::vector<BoundVectorComponent>> components(const Node& node) {
@@ -2962,7 +2976,7 @@ struct detail::ViewLoader {
              {std::pair{"min", &range.minimum}, std::pair{"max", &range.maximum}, std::pair{"step", &range.step}})
             if (const auto* number = arguments.get<float>(name)) *field = decimal(*number);
         return VectorInput(*arguments.get<Value<std::string>>("label"), std::move(*parts), range,
-                           {.node = std::move(props)});
+                           {.node = std::move(props), .disabled = disabled(arguments)});
     }
     std::optional<Element> lower_slider(const Node&, Props&& props, Arguments& arguments, bool) {
         const auto* found = arguments.get<const ViewScope::State*>("value");
@@ -2978,7 +2992,8 @@ struct detail::ViewLoader {
                         arguments.valid = false;
                 }
             if (!arguments.valid) return std::nullopt;
-            return Slider(*arguments.get<std::string>("label"), bind(*stops), range, {.node = std::move(props)});
+            return Slider(*arguments.get<std::string>("label"), bind(*stops), range,
+                          {.node = std::move(props), .disabled = disabled(arguments)});
         }
         NumberRange range;
         for (auto [name, field] :
@@ -2986,15 +3001,16 @@ struct detail::ViewLoader {
             if (const auto* number = arguments.get<float>(name)) *field = decimal(*number);
         if (!arguments.valid) return std::nullopt;
         return Slider(*arguments.get<std::string>("label"), bind(std::get<Signal<float>>(**found)), range,
-                      {.node = std::move(props)});
+                      {.node = std::move(props), .disabled = disabled(arguments)});
     }
     std::optional<Element> lower_tabs(const Node& node, Props&& props, Arguments& arguments, bool) {
         auto tabs = entries(node, "Tab");
         if (!arguments.valid || !tabs) return std::nullopt;
         std::vector<TabPanel> panels;
-        for (auto& tab : *tabs) panels.emplace_back(std::move(tab.key), std::move(tab.label), std::move(tab.panel));
+        for (auto& tab : *tabs)
+            panels.emplace_back(std::move(tab.key), std::move(tab.label), std::move(tab.panel), tab.disabled);
         return Tabs(*arguments.get<std::string>("label"), bind(arguments.signal<std::string>("selected")),
-                    std::move(panels), {.node = std::move(props)});
+                    std::move(panels), {.node = std::move(props), .disabled = disabled(arguments)});
     }
     std::optional<Element> lower_accordion(const Node& node, Props&& props, Arguments& arguments, bool) {
         auto sections = entries(node, "Section", widget_table::section_properties);
@@ -3002,8 +3018,9 @@ struct detail::ViewLoader {
         std::vector<BoundAccordionSection> made;
         for (auto& section : *sections)
             made.push_back({std::move(section.key), std::move(section.label),
-                            bind(std::get<Signal<bool>>(*section.expanded)), std::move(section.panel)});
-        return Accordion(std::move(made), {.node = std::move(props)});
+                            bind(std::get<Signal<bool>>(*section.expanded)), std::move(section.panel),
+                            section.disabled});
+        return Accordion(std::move(made), {.node = std::move(props), .disabled = disabled(arguments)});
     }
     std::optional<Element> lower_choice(const Node& node, Props&& props, Arguments& arguments, bool) {
         auto options = entries(node, "Option");
@@ -3013,12 +3030,18 @@ struct detail::ViewLoader {
         const auto open = bind(arguments.signal<bool>("open"));
         if (node.kind == "Dropdown") {
             std::vector<DropdownOption> choices;
-            for (auto& option : *options) choices.push_back({std::move(option.key), std::move(option.label)});
-            return Dropdown(std::move(title), key, std::move(choices), open, {.node = std::move(props)});
+            for (auto& option : *options)
+                choices.push_back(
+                    {.key = std::move(option.key), .label = std::move(option.label), .disabled = option.disabled});
+            return Dropdown(std::move(title), key, std::move(choices), open,
+                            {.node = std::move(props), .disabled = disabled(arguments)});
         }
         std::vector<ComboBoxOption> choices;
-        for (auto& option : *options) choices.push_back({std::move(option.key), std::move(option.label)});
-        auto parts = ComboBox(std::move(title), key, std::move(choices), open, {.node = std::move(props)});
+        for (auto& option : *options)
+            choices.push_back(
+                {.key = std::move(option.key), .label = std::move(option.label), .disabled = option.disabled});
+        auto parts = ComboBox(std::move(title), key, std::move(choices), open,
+                              {.node = std::move(props), .disabled = disabled(arguments)});
         lists.push_back(std::move(parts.list));
         if (!list_owner) list_owner = {{modules.back(), node.span}};
         return std::move(parts.field);
@@ -3026,7 +3049,8 @@ struct detail::ViewLoader {
     std::optional<Element> lower_color_picker(const Node& node, Props&& props, Arguments& arguments, bool) {
         if (!arguments.valid) return std::nullopt;
         auto parts = ColorPicker(*arguments.get<std::string>("label"), bind(arguments.signal<HsvColor>("value")),
-                                 bind(arguments.signal<bool>("open")), {.node = std::move(props)});
+                                 bind(arguments.signal<bool>("open")),
+                                 {.node = std::move(props), .disabled = disabled(arguments)});
         lists.push_back(std::move(parts.panel));
         if (!list_owner) list_owner = {{modules.back(), node.span}};
         return std::move(parts.field);
@@ -3036,12 +3060,13 @@ struct detail::ViewLoader {
         if (!arguments.valid || !options) return std::nullopt;
         std::vector<RadioOption> choices;
         for (auto& option : *options)
-            choices.push_back({.key = std::move(option.key), .label = std::move(option.label)});
+            choices.push_back(
+                {.key = std::move(option.key), .label = std::move(option.label), .disabled = option.disabled});
         if (const auto* orientation = arguments.get<std::string>("orientation");
             orientation && *orientation == "horizontal")
             props.style.direction = FlexDirection::row;
         return RadioGroup(*arguments.get<std::string>("label"), bind(arguments.signal<std::string>("selected")),
-                          std::move(choices), {.node = std::move(props)});
+                          std::move(choices), {.node = std::move(props), .disabled = disabled(arguments)});
     }
     std::optional<Element> lower_split_pane(const Node& node, Props&& props, Arguments& arguments, bool) {
         const auto before = errors.size();
@@ -3050,7 +3075,7 @@ struct detail::ViewLoader {
         if (panes.size() != 2 && errors.size() == before)
             report("view_property", node.span, node.kind + " holds exactly two panes.");
         if (!arguments.valid || panes.size() != 2) return std::nullopt;
-        SplitPaneProps split{.node = std::move(props)};
+        SplitPaneProps split{.node = std::move(props), .disabled = disabled(arguments)};
         if (const auto* label = arguments.get<std::string>("label")) split.label = *label;
         if (const auto* minimum = arguments.get<float>("min_first")) split.limits.minimum_first = *minimum;
         if (const auto* minimum = arguments.get<float>("min_second")) split.limits.minimum_second = *minimum;
@@ -3068,8 +3093,11 @@ struct detail::ViewLoader {
         const auto box = find ? find(box_id).value_or(ScrollBox{}) : ScrollBox{};
         const auto* hovered = arguments.get<bool>("hovered");
         const auto* focused = arguments.get<bool>("focused");
-        ScrollbarProps bar{
-            .node = std::move(props), .target = box_id, .hovered = hovered && *hovered, .focused = focused && *focused};
+        ScrollbarProps bar{.node = std::move(props),
+                           .target = box_id,
+                           .disabled = disabled(arguments),
+                           .hovered = hovered && *hovered,
+                           .focused = focused && *focused};
         const auto& title = *arguments.get<std::string>("label");
         const auto& requested = *arguments.get<CommandHandle>("activate");
         return node.kind == "VerticalScrollbar"

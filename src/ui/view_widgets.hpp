@@ -81,6 +81,10 @@ inline constexpr P element_properties[] = {
 inline constexpr P entry_properties[] = {
     {.name = "key", .type = identifier, .required = true, .accepts = "a name or a string, distinct among the entries"},
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
+    {.name = "disabled",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true disables the entry"},
 };
 
 inline constexpr P component_properties[] = {
@@ -96,6 +100,10 @@ inline constexpr P section_properties[] = {
     {.name = "key", .type = identifier, .required = true, .accepts = "a name or a string, distinct among the sections"},
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
     {.name = "expanded", .type = state, .required = true, .accepts = "a bool state", .states = S::boolean},
+    {.name = "disabled",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true disables the entry"},
 };
 
 inline constexpr P grid_properties[] = {
@@ -124,18 +132,34 @@ inline constexpr P text_properties[] = {
 inline constexpr P button_properties[] = {
     {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
     {.name = "activate", .type = command, .required = true, .event = true, .accepts = "a registered command"},
+    {.name = "disabled",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true disables the control"},
 };
 inline constexpr P checkbox_properties[] = {
     {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
     {.name = "checked", .type = state, .required = true, .accepts = "a bool state", .states = S::boolean},
+    {.name = "disabled",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true disables the control"},
 };
 inline constexpr P switch_properties[] = {
     {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
     {.name = "on", .type = state, .required = true, .accepts = "a bool state", .states = S::boolean},
+    {.name = "disabled",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true disables the control"},
 };
 inline constexpr P text_input_properties[] = {
     {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
     {.name = "value", .type = state, .required = true, .accepts = "a text edit state", .states = S::text_edit},
+    {.name = "disabled",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true disables the control"},
 };
 inline constexpr P number_input_properties[] = {
     {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
@@ -144,12 +168,20 @@ inline constexpr P number_input_properties[] = {
     {.name = "min", .type = number, .fallback = "0", .accepts = "a number"},
     {.name = "max", .type = number, .fallback = "100", .accepts = "a number"},
     {.name = "step", .type = number, .fallback = "1", .accepts = "a positive number"},
+    {.name = "disabled",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true disables the control"},
 };
 inline constexpr P vector_input_properties[] = {
     {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
     {.name = "min", .type = number, .fallback = "0", .accepts = "a number"},
     {.name = "max", .type = number, .fallback = "100", .accepts = "a number"},
     {.name = "step", .type = number, .fallback = "1", .accepts = "a positive number"},
+    {.name = "disabled",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true disables the control"},
 };
 inline constexpr P slider_properties[] = {
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
@@ -161,25 +193,45 @@ inline constexpr P slider_properties[] = {
     {.name = "min", .type = number, .fallback = "0", .accepts = "a number, whole for an int state"},
     {.name = "max", .type = number, .fallback = "100", .accepts = "a number, whole for an int state"},
     {.name = "step", .type = number, .fallback = "1", .accepts = "a number, whole for an int state"},
+    {.name = "disabled",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true disables the control"},
 };
 inline constexpr P choice_properties[] = {
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
     {.name = "selected", .type = state, .required = true, .accepts = "a string state", .states = S::string},
     {.name = "open", .type = state, .required = true, .accepts = "a bool state", .states = S::boolean},
+    {.name = "disabled",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true disables the control"},
 };
 inline constexpr P color_picker_properties[] = {
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
     {.name = "value", .type = state, .required = true, .accepts = "a color state", .states = S::color},
     {.name = "open", .type = state, .required = true, .accepts = "a bool state", .states = S::boolean},
+    {.name = "disabled",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true disables the control"},
 };
 inline constexpr P radio_group_properties[] = {
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
     {.name = "selected", .type = state, .required = true, .accepts = "a string state", .states = S::string},
     {.name = "orientation", .type = keyword, .fallback = "vertical", .accepts = "vertical or horizontal"},
+    {.name = "disabled",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true disables the control"},
 };
 inline constexpr P tabs_properties[] = {
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
     {.name = "selected", .type = state, .required = true, .accepts = "a string state", .states = S::string},
+    {.name = "disabled",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true disables the control"},
 };
 inline constexpr P split_pane_properties[] = {
     {.name = "label", .type = string, .fallback = "\"Resize panes\"", .accepts = "a string"},
@@ -187,6 +239,10 @@ inline constexpr P split_pane_properties[] = {
     {.name = "min_second", .type = number, .fallback = "80", .accepts = "points"},
     {.name = "handle_size", .type = number, .fallback = "8", .accepts = "points"},
     {.name = "size", .type = state, .required = true, .accepts = "a float state", .states = S::decimal},
+    {.name = "disabled",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true disables the control"},
 };
 inline constexpr P scrollbar_properties[] = {
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
@@ -194,6 +250,16 @@ inline constexpr P scrollbar_properties[] = {
     {.name = "activate", .type = command, .required = true, .event = true, .accepts = "a registered command"},
     {.name = "hovered", .type = boolean, .fallback = "false", .accepts = "a bool"},
     {.name = "focused", .type = boolean, .fallback = "false", .accepts = "a bool"},
+    {.name = "disabled",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true disables the control"},
+};
+inline constexpr P accordion_properties[] = {
+    {.name = "disabled",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true disables the control"},
 };
 inline constexpr P table_properties[] = {
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
@@ -252,7 +318,7 @@ inline constexpr W widgets[] = {
     {"VectorInput", vector_input_properties, components},
     {"Slider", slider_properties, none, slider_parts},
     {"Tabs", tabs_properties, tabs},
-    {"Accordion", {}, sections, accordion_parts},
+    {"Accordion", accordion_properties, sections, accordion_parts},
     {"Dropdown", choice_properties, options, dropdown_parts},
     {"ComboBox", choice_properties, options, combobox_parts},
     {"RadioGroup", radio_group_properties, options},
