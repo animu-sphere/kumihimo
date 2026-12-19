@@ -16,18 +16,18 @@ auto busy = ui::ProgressBar("Collecting items", std::nullopt, {.node = {.id = "c
 
 `ProgressBarProps` holds the node props and `show_value`, which is true by default. With `show_value = false` the percentage Text is left out and the bar shows only its label and track.
 
-The bar requires a stable nonempty ID (`progress_bar_id`) and a nonempty label (`progress_bar_label`). A fraction outside [0, 1], or one that is not finite, fails with `progress_value`. Reserve the generated IDs:
+The bar requires a stable nonempty ID (`progress_bar_id`) and a nonempty label (`progress_bar_label`). A fraction outside [0, 1], or one that is not finite, fails with `progress_value`. Reserve the generated IDs. Each but the plain shares is a [part](../architecture/styling.md#implemented-widget-parts), named in parentheses, which takes the class `<class>::<part>` for each of the bar's classes:
 
-- `<id>`: a Column (default gap 4) holding the header and the track.
-- `<id>-header`: a Row with its children at both ends (gap 8).
-- `<id>-label`: the label Text. It wraps before it pushes the percentage out of a narrow bar.
-- `<id>-value`: the percentage Text, such as `47%`, at the header's trailing edge. It is present only while the bar is determinate and `show_value` is true.
-- `<id>-track`: a 6-unit-high Row filling the bar's width, with a light background and 3-unit corners. It [clips its shares to that rounded shape](../architecture/rendering.md#implemented-shape-clipping), so the fill's start follows the curve at any width.
-- `<id>-fill`: while determinate, the completed share of the track in blue, with a square leading edge; while indeterminate, a 40% segment in the middle of the track that fades out toward both ends.
+- `<id>`: a Column (gap 4, the `gap_small` token) holding the header and the track.
+- `<id>-header` (`header`): a Row with its children at both ends (gap 8, `gap`).
+- `<id>-label` (`label`): the label Text. It wraps before it pushes the percentage out of a narrow bar.
+- `<id>-value` (`value`): the percentage Text, such as `47%`, at the header's trailing edge. It is present only while the bar is determinate and `show_value` is true.
+- `<id>-track` (`track`): a 6-unit-high Row filling the bar's width, on the `control_pressed` color with 3-unit corners. It [clips its shares to that rounded shape](../architecture/rendering.md#implemented-shape-clipping), so the fill's start follows the curve at any width.
+- `<id>-fill` (`fill`): while determinate, the completed share of the track in the `accent` color, with a square leading edge; while indeterminate, a 40% `accent` segment with 3-unit corners in the middle of the track, apart from both ends, so it does not read as an amount.
 - `<id>-lead`: while indeterminate, the space before the segment.
 - `<id>-rest`: the space after the fill.
 
-The fill and its neighbors take their shares of the track as [percentage widths](../architecture/layout.md#implemented-percentage-sizing), so the fill covers the completed share of the track at any width. Style the parts by ID, for example to change the fill color or the track height.
+The fill and its neighbors take their shares of the track as [percentage widths](../architecture/layout.md#implemented-percentage-sizing), so the fill covers the completed share of the track at any width. The colors, gaps, track height and corners are [widget looks](../architecture/styling.md#implemented-widget-looks) that read the theme's tokens, so `dark_theme()` darkens the track without moving anything. A sheet rule on `Busy::fill` or `Busy::track` restyles the fill or the track of every bar with the class `Busy`; the shares' widths stay the value's.
 
 The percentage is `progress_percent_text(fraction)`: the whole percent rounded down, so a bar shows `100%` only when the work is complete. For example, 0.999 shows `99%`.
 
@@ -49,4 +49,4 @@ The indeterminate segment does not move by itself: Kumihimo reads no clock, and 
 
 ## Check it
 
-`kumihimo_progress_bar_tests` checks the percentage text, the parts and their widths, indeterminate presentation, diagnostics, the role and value, Semantic JSON, inspection targets, UI JSON validation and encoding, and a CPU frame. The Inspector's window-free smoke and its `check` and `check-done` snapshot scenarios use it in an application.
+`kumihimo_progress_bar_tests` checks the percentage text, the parts and their widths, indeterminate presentation, the token looks in both palettes with rules on the parts, diagnostics, the role and value, Semantic JSON, inspection targets, UI JSON validation and encoding, and a CPU frame. The Inspector's window-free smoke and its `check` and `check-done` snapshot scenarios use it in an application.
