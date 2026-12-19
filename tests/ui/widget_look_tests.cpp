@@ -231,6 +231,41 @@ void slider_look() {
               ruled->style("locked-fill").background == light(WidgetToken::text_disabled),
           "A rule on the fill part replaces its look");
 }
+// A SplitPane handle reads the border token and strengthens under the pointer, turns to the focus color when focused
+// and to the accent while dragged, without moving; a rule on the handle part replaces the look.
+void split_handle_look() {
+    ui::Session session;
+    const ValidationContext actions{{"resize"}};
+    const auto lowered = [&](std::vector<std::string> classes) {
+        return take(session.lower(ui::HorizontalSplitPane(ui::Column({}), ui::Column({}), 120, "resize",
+                                                          {.node = {.id = "panes", .classes = std::move(classes)}}),
+                                  actions));
+    };
+    const auto authored = lowered({"Workspace"});
+    const auto tree = take(UiTree::create(authored.document, actions));
+    const auto handle = *tree->find("panes-handle");
+    const auto resolve = [&](InteractionState state, const Theme* theme = nullptr, StyleSheet sheet = {}) {
+        return take(resolve_styles(
+            {tree.get(), &sheet, std::move(state), authored.styles, theme, authored.defaults}))[handle.index];
+    };
+    check(resolve({}).background == light(WidgetToken::border) &&
+              resolve({.hovered = {handle}}).background == light(WidgetToken::border_strong) &&
+              resolve({.focused = handle}).background == light(WidgetToken::focus) &&
+              resolve({.hovered = {handle}, .active = {handle}, .focused = handle}).background ==
+                  light(WidgetToken::accent),
+          "The handle shows the border token, a stronger border on hover, focus, and the accent while dragged");
+    const auto dark_theme_value = dark_theme();
+    check(resolve({}, &dark_theme_value).background == dark(WidgetToken::border) &&
+              resolve({}, &dark_theme_value).width == resolve({}).width,
+          "The dark theme changes the handle's color and keeps its size");
+    check(resolve({}, nullptr, {{{StyleSelector::of_class("Workspace::handle"), {.background = Color{1, 0, 0, 1}}}}})
+                  .background == Color{1, 0, 0, 1},
+          "A rule on the handle part replaces its look");
+    check(tree->get(*tree->find("panes-first"))->classes == std::vector<std::string>{"Workspace::first"} &&
+              tree->get(*tree->find("panes-second"))->classes == std::vector<std::string>{"Workspace::second"} &&
+              tree->get(handle)->classes == std::vector<std::string>{"Workspace::handle"},
+          "The panes and the handle are parts");
+}
 } // namespace
 
 int main() {
@@ -241,6 +276,7 @@ int main() {
         precedence_and_view_parity();
         narrow_label_and_plain_toggles();
         slider_look();
+        split_handle_look();
         std::cout << "Widget look checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

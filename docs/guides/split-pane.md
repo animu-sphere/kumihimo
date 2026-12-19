@@ -22,6 +22,8 @@ The first size is a controlled logical border-box size, not a percentage. Minima
 
 Reserve `inspector-first`, `inspector-handle`, `inspector-handle-label` and `inspector-second`. The hidden label names the separator and its current logical size. No new widget node kind, numeric accessibility range or native accessibility adapter is introduced.
 
+The panes and the handle are [parts](../architecture/styling.md#implemented-widget-parts), `first`, `handle` and `second`, which take the class `<class>::<part>` for each of the SplitPane's classes. The handle's [widget look](../architecture/styling.md#implemented-widget-looks) fills it with the `border` token, `border_strong` under the pointer, `focus` while focused and `accent` while dragged, so `dark_theme()` darkens it. A sheet rule on `Workspace::handle`, or a view style's `part handle { }` block, replaces the look; the handle's thickness is the limits' `handle_size`, which input reads, so set it there.
+
 ## Route and accept
 
 Create one host-owned `kumihimo::SplitPaneDispatcher splitter("inspector", 8)`. For each normalized event, pass the current coherent `HitTestInput` and refreshed eligible focus:
