@@ -3319,9 +3319,7 @@ std::optional<std::string> active_option(const std::vector<ComboBoxOption>& show
 
 namespace {
 // sRGB transfer function decoding one encoded component to linear light.
-float linear_component(double encoded) {
-    return static_cast<float>(encoded <= 0.04045 ? encoded / 12.92 : std::pow((encoded + 0.055) / 1.055, 2.4));
-}
+float linear_component(double encoded) { return static_cast<float>(srgb_to_linear(encoded)); }
 // Gradients interpolate in linear light, so dense sRGB samples keep the hue ramp near the sRGB model.
 constexpr int color_picker_hue_stops = 49;
 // Overlay alpha samples; between them alpha interpolates linearly.

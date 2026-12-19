@@ -127,6 +127,42 @@ void color_model() {
     check(format_hex_color({.4f, .6f, .8f, 1}) == "#6699CC" && format_hex_color({.5f, .5f, .5f, 0}) == "#808080" &&
               format_hex_color({-1, 2, NAN, 1}) == "#00FF00" && format_hex_color({1, 0, 0.0019608f, 1}) == "#FF0001",
           "Hex text rounds halves upward, clamps, ignores alpha and reads nonfinite components as zero");
+
+    // to_hsv inverts to_color: corners, a muted color, grays taking the given hue, clamping and alpha.
+    const auto hsv_near = [](const HsvColor& a, const HsvColor& b) {
+        return near(a.hue, b.hue, 1e-4) && near(a.saturation, b.saturation, 1e-6) && near(a.value, b.value, 1e-6);
+    };
+    check(hsv_near(to_hsv({1, 0, 0, 1}), {0, 1, 1}) && hsv_near(to_hsv({0, 1, 0, 1}), {120, 1, 1}) &&
+              hsv_near(to_hsv({0, 0, 1, 1}), {240, 1, 1}) && hsv_near(to_hsv({1, 1, 0, 1}), {60, 1, 1}) &&
+              hsv_near(to_hsv({0, 1, 1, 1}), {180, 1, 1}) && hsv_near(to_hsv({1, 0, 1, 1}), {300, 1, 1}) &&
+              hsv_near(to_hsv({1, 0, .5f, 1}), {330, 1, 1}) && hsv_near(to_hsv({.4f, .6f, .8f, 1}), {210, .5, .8}),
+          "to_hsv must find the hue, saturation and value of sRGB components");
+    check(to_hsv({.5f, .5f, .5f, 1}) == HsvColor{0, 0, .5} && to_hsv({.5f, .5f, .5f, 1}, 123) == HsvColor{123, 0, .5} &&
+              to_hsv({0, 0, 0, 1}, 77) == HsvColor{77, 0, 0} && to_hsv({1, 1, 1, 1}, 400) == HsvColor{0, 0, 1} &&
+              to_hsv({.5f, .5f, .5f, 1}, NAN) == HsvColor{0, 0, .5},
+          "A gray must take the given hue, and an invalid one must read as 0");
+    check(to_hsv({2, -1, NAN, 1}) == HsvColor{0, 1, 1} && to_hsv({.4f, .6f, .8f, 0}) == to_hsv({.4f, .6f, .8f, 1}) &&
+              valid(to_hsv({INFINITY, .3f, .7f, 1})),
+          "to_hsv must clamp components, read nonfinite ones as zero and ignore alpha");
+    bool round_trip = true;
+    for (int byte = 0; byte < 256; byte += 5)
+        for (const Color color : {Color{byte / 255.f, .2f, .9f, 1}, Color{.7f, byte / 255.f, .1f, 1},
+                                  Color{byte / 255.f, byte / 255.f, byte / 255.f, 1}}) {
+            const auto hsv = to_hsv(color, 42);
+            round_trip = round_trip && valid(hsv) && near(to_color(hsv), color, 1e-6) &&
+                         format_hex_color(to_color(hsv)) == format_hex_color(color);
+        }
+    check(round_trip, "to_color must invert to_hsv to the same color and hex text");
+
+    // The sRGB transfer functions are inverse, continuous at their linear segment and match known values.
+    check(srgb_to_linear(0) == 0 && srgb_to_linear(1) == 1 && linear_to_srgb(0) == 0 && near(linear_to_srgb(1), 1) &&
+              near(srgb_to_linear(0.5), 0.214041, 1e-6) && near(linear_to_srgb(0.214041), 0.5, 1e-6) &&
+              near(srgb_to_linear(0.04045), 0.04045 / 12.92, 1e-9) &&
+              near(linear_to_srgb(0.0031308), 0.0031308 * 12.92, 1e-6),
+          "The sRGB transfer functions must match the standard curve");
+    bool inverse = true;
+    for (int i = 0; i <= 100; ++i) inverse = inverse && near(linear_to_srgb(srgb_to_linear(i / 100.)), i / 100., 1e-9);
+    check(inverse, "linear_to_srgb must invert srgb_to_linear");
 }
 
 void composition_and_semantics() {
