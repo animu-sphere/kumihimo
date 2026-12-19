@@ -3,6 +3,7 @@
 #include <kumihimo/render/cpu_renderer.hpp>
 #include <kumihimo/render/paint.hpp>
 #include <kumihimo/semantics/semantic_snapshot.hpp>
+#include <kumihimo/style/widget_tokens.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <array>
@@ -34,13 +35,13 @@ struct Fixture {
     std::vector<ResolvedStyle> styles;
     PlaceholderTextShaper text;
     LayoutResult layout;
-    explicit Fixture(std::uint32_t step, ui::SpinnerProps props = {.node = {.id = "load"}}, float width = 320) {
+    explicit Fixture(std::uint32_t step, ui::SpinnerProps props = {.node = {.id = "load"}}, float width = 320,
+                     const Theme* theme = nullptr, const StyleSheet& sheet = {}) {
         authored = take(session.lower(
             ui::Column({ui::Spinner("Loading preview", step, std::move(props))},
                        {.id = "root", .style = {.align = Align::start, .padding = Edges{10, 10, 10, 10}}})));
         tree = take(UiTree::create(authored.document));
-        const StyleSheet sheet;
-        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles}));
+        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles, theme, authored.defaults}));
         layout = take(compute_layout({tree.get(), styles, {width, 120}, &text}));
     }
     SemanticInput semantic() const { return {tree.get(), styles, &layout}; }
@@ -50,7 +51,7 @@ struct Fixture {
                              [&](const LayoutBox& box) { return box.node == target; });
     }
     const ResolvedStyle& style(std::string_view id) const { return styles[tree->find(id)->index]; }
-    float alpha(std::uint32_t dot) const { return style("load-dot-" + std::to_string(dot)).background.a; }
+    float alpha(std::uint32_t dot) const { return style("load-dot-" + std::to_string(dot)).opacity; }
     Point center(std::string_view id) const {
         const auto& border = box(id).border_box;
         return {border.origin.x + border.size.width / 2, border.origin.y + border.size.height / 2};
@@ -189,6 +190,36 @@ void semantics() {
 }
 
 // The CPU reference backend paints the head darker than the faint dots behind it.
+// The dots read the accent token, so a theme restyles them without moving them while the step keeps fading the trail
+// by opacity, and rules on the parts replace the look.
+void look() {
+    const auto accent = [](bool dark) {
+        return std::get<Color>(dark ? dark_token_value(WidgetToken::accent) : default_token_value(WidgetToken::accent));
+    };
+    Fixture light(0);
+    for (std::uint32_t i = 0; i < ui::spinner_dots; ++i)
+        check(light.style("load-dot-" + std::to_string(i)).background == accent(false),
+              "Every dot shows the accent token");
+    check(light.style("load").gap == std::get<float>(default_token_value(WidgetToken::gap)),
+          "The ring and the label are the group gap apart");
+    const auto dark_theme_value = dark_theme();
+    Fixture dark(0, {.node = {.id = "load"}}, 320, &dark_theme_value);
+    check(dark.style("load-dot-0").background == accent(true) && near(dark.alpha(7), light.alpha(7)) &&
+              dark.box("load-dot-3").border_box == light.box("load-dot-3").border_box &&
+              dark.box("load-label").border_box == light.box("load-label").border_box,
+          "The dark theme changes the dots' color and keeps their fade and places");
+    StyleSheet sheet;
+    sheet.rules.push_back(
+        {.selector = StyleSelector::of_class("Busy::dot"), .declarations = {.background = Color{1, 0, 0, 1}}});
+    Fixture styled(0, {.node = {.id = "load", .classes = {"Busy"}}}, 320, nullptr, sheet);
+    check(styled.style("load-dot-5").background == Color{1, 0, 0, 1} && near(styled.alpha(7), light.alpha(7)),
+          "A rule on the dot part replaces the color and keeps the fade");
+    const auto& root = styled.authored.document.root;
+    check(find(root, "load-ring").classes == std::vector<std::string>{"Busy::ring"} &&
+              find(root, "load-label").classes == std::vector<std::string>{"Busy::label"},
+          "The ring and the label are parts");
+}
+
 void cpu_frame() {
     Fixture f(2);
     auto list = take(build_paint_list({f.tree.get(), f.styles, &f.layout, &f.text}));
@@ -217,8 +248,9 @@ int main() {
         turning();
         diagnostics();
         semantics();
+        look();
         cpu_frame();
-        std::cout << "Spinner steps, composition, turning, diagnostics, semantics and CPU frame checks passed.\n";
+        std::cout << "Spinner steps, composition, turning, diagnostics, semantics, look and CPU frame checks passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

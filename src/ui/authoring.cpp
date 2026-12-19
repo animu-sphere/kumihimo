@@ -3795,6 +3795,22 @@ std::uint32_t spinner_step(double elapsed) {
     return static_cast<std::uint32_t>(std::fmod(std::floor(elapsed / spinner_step_seconds + 1e-9), spinner_dots));
 }
 
+namespace {
+// The looks a Spinner shares: accent dots, whose trail the step fades by opacity, and the group gap between the ring
+// and the label.
+std::shared_ptr<const WidgetLook> spinner_look() {
+    static const auto look =
+        std::make_shared<const WidgetLook>(WidgetLook{.variables = {token_binding("gap", WidgetToken::gap)}});
+    return look;
+}
+std::shared_ptr<const WidgetLook> spinner_dot_look() {
+    static const auto look = std::make_shared<const WidgetLook>(
+        WidgetLook{.declarations = {.background_shape = FillShape::ellipse, .background_antialias = true},
+                   .variables = {token_binding("background", WidgetToken::accent)}});
+    return look;
+}
+} // namespace
+
 Element Spinner(std::string label, std::uint32_t step, SpinnerProps props) {
     const auto again = detail::again(props, [=](SpinnerProps p) { return Spinner(label, step, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
@@ -3804,7 +3820,6 @@ Element Spinner(std::string label, std::uint32_t step, SpinnerProps props) {
             {"spinner_id", Severity::error, {}, "Give the Spinner a stable nonempty author ID."});
     if (label.empty())
         data->diagnostics.push_back({"spinner_label", Severity::error, {}, "Give the Spinner a nonempty label."});
-    constexpr Color accent{0.25f, 0.5f, 0.85f, 1};
     constexpr float ring = 16, dot = 4, radius = 6;
     constexpr double turn = 6.283185307179586;
     auto part = [&](std::string suffix, StyleDeclarations style = {}) {
@@ -3817,28 +3832,35 @@ Element Spinner(std::string label, std::uint32_t step, SpinnerProps props) {
         const double angle = turn * i / spinner_dots;
         const auto behind = (head + spinner_dots - i) % spinner_dots;
         const float alpha = std::max(.2f, 1 - .15f * static_cast<float>(behind));
-        dots.push_back(Column(
-            {}, part("-dot-" + std::to_string(i),
-                     {.width = Dimension::points(dot),
-                      .height = Dimension::points(dot),
-                      .background = Color{accent.r, accent.g, accent.b, alpha},
-                      .position = Position::absolute,
-                      .left = std::optional<float>{static_cast<float>(ring / 2 + radius * std::sin(angle) - dot / 2)},
-                      .top = std::optional<float>{static_cast<float>(ring / 2 - radius * std::cos(angle) - dot / 2)},
-                      .background_shape = FillShape::ellipse,
-                      .background_antialias = true})));
+        // The dot's place on the ring and its fade are what the step decides, so they stay instance declarations.
+        dots.push_back(detail::Lowerer::part(
+            detail::Lowerer::looked(
+                Column({}, part("-dot-" + std::to_string(i), {.width = Dimension::points(dot),
+                                                              .height = Dimension::points(dot),
+                                                              .opacity = alpha,
+                                                              .position = Position::absolute,
+                                                              .left = std::optional<float>{static_cast<float>(
+                                                                  ring / 2 + radius * std::sin(angle) - dot / 2)},
+                                                              .top = std::optional<float>{static_cast<float>(
+                                                                  ring / 2 - radius * std::cos(angle) - dot / 2)}})),
+                spinner_dot_look()),
+            "dot"));
     }
-    data->children.push_back(Column(std::move(dots), part("-ring", {.width = Dimension::points(ring),
-                                                                    .height = Dimension::points(ring),
-                                                                    .min_width = ring,
-                                                                    .min_height = ring,
-                                                                    .shrink = 0.f})));
+    data->children.push_back(
+        detail::Lowerer::part(Column(std::move(dots), part("-ring", {.width = Dimension::points(ring),
+                                                                     .height = Dimension::points(ring),
+                                                                     .min_width = ring,
+                                                                     .min_height = ring,
+                                                                     .shrink = 0.f})),
+                              "ring"));
     // The label wraps before it pushes the ring out of a narrow row.
-    data->children.push_back(Text(std::move(label), part("-label", {.min_width = 0.f, .shrink = 1.f})));
+    data->children.push_back(
+        detail::Lowerer::part(Text(std::move(label), part("-label", {.min_width = 0.f, .shrink = 1.f})), "label"));
     data->props = std::move(props.node);
     data->props.style.direction = FlexDirection::row;
     if (!data->props.style.align) data->props.style.align = Align::center;
-    if (!data->props.style.gap) data->props.style.gap = 8.f;
+    data->look = spinner_look();
+    data->owns_parts = true;
     data->properties[std::string(property_names::progress_bar)] = true;
     data->properties[std::string(property_names::labelled_by)] = NodeReference{prefix + "-label"};
     return detail::Lowerer::attach(again, Element(std::move(data)));

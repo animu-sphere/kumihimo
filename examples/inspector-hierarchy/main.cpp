@@ -4309,7 +4309,7 @@ void check_smoke() {
     };
     // The opacity of a Spinner dot; the head is opaque.
     const auto dot = [&](int index) {
-        return app.view.styles[app.view.tree->find("check-progress-dot-" + std::to_string(index))->index].background.a;
+        return app.view.styles[app.view.tree->find("check-progress-dot-" + std::to_string(index))->index].opacity;
     };
     require(!shown("check-status") && !app.working() && command("check.start").enabled &&
                 !command("check.cancel").enabled &&

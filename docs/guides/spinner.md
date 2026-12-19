@@ -12,14 +12,14 @@ auto busy = ui::Spinner("Loading preview", ui::spinner_step(elapsed), {.node = {
 
 `step` is the dot the head is on. `spinner_step(elapsed)` turns host seconds into a step: the head moves one dot clockwise every `spinner_step_seconds` (0.1), so one turn of the `spinner_dots` (8) dots takes 0.8 seconds. Any step works, taken modulo the dot count, and negative or non-finite times show step 0. The host owns the work and its clock, and composes the spinner again whenever the step changes. The spinner has no focus, actions or input of its own: put Cancel and other controls beside it.
 
-The spinner requires a stable nonempty ID (`spinner_id`) and a nonempty label (`spinner_label`). Reserve the generated IDs:
+The spinner requires a stable nonempty ID (`spinner_id`) and a nonempty label (`spinner_label`). Reserve the generated IDs. The ring, the dots and the label are [parts](../architecture/styling.md#implemented-widget-parts), named in parentheses, which take the class `<class>::<part>` for each of the spinner's classes:
 
-- `<id>`: a Row (default gap 8, children centered on the cross axis) holding the ring and the label.
-- `<id>-ring`: a 16-unit square that does not shrink.
-- `<id>-dot-<n>`: dots 0 to 7, 4-unit circles placed absolutely around the ring's center at radius 6, clockwise from the top. The head is the opaque blue dot; each dot behind it is 15% more transparent, down to 20% opacity.
-- `<id>-label`: the label Text. It wraps before it pushes the ring out of a narrow row.
+- `<id>`: a Row (gap 8, the `gap` token, children centered on the cross axis) holding the ring and the label.
+- `<id>-ring` (`ring`): a 16-unit square that does not shrink.
+- `<id>-dot-<n>` (`dot`): dots 0 to 7, 4-unit circles in the `accent` color placed absolutely around the ring's center at radius 6, clockwise from the top. The head is opaque; each dot behind it has 15% less `opacity`, down to 20%.
+- `<id>-label` (`label`): the label Text. It wraps before it pushes the ring out of a narrow row.
 
-Turning changes only the dots' background colors, never geometry. Style the parts by ID, for example to change the label's color.
+Turning changes only the dots' opacity, never geometry. The dots' color and shape and the gap are [widget looks](../architecture/styling.md#implemented-widget-looks) that read the theme's tokens, so `dark_theme()` and a brand `accent` recolor the dots. A sheet rule on `Busy::dot` recolors the dots of every spinner with the class `Busy` and keeps the fade, which stays the step's.
 
 ## Semantics and document vocabulary
 
@@ -37,4 +37,4 @@ Kumihimo reads no clock and adds no animation: a spinner that is not composed ag
 
 ## Check it
 
-`kumihimo_spinner_tests` checks steps and wrapping, the parts, ring geometry and clockwise order, the fading trail, turning without geometry changes, diagnostics, the role without a value, unchanged semantics between steps, Semantic JSON, inspection targets, the document round trip and a CPU frame. The Inspector's window-free smoke and its `check-collecting` snapshot scenario use it in an application.
+`kumihimo_spinner_tests` checks steps and wrapping, the parts, ring geometry and clockwise order, the fading trail, the accent look in both palettes with a part rule, turning without geometry changes, diagnostics, the role without a value, unchanged semantics between steps, Semantic JSON, inspection targets, the document round trip and a CPU frame. The Inspector's window-free smoke and its `check-collecting` snapshot scenario use it in an application.
