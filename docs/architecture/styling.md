@@ -76,7 +76,7 @@ A `WidgetDefault` is one node's widget default: its own `declarations`, which th
 | `text_secondary` | `Color` | `#52525B` | `#A1A1AA` | secondary text, StatusBar text, toast Dismiss |
 | `text_muted` | `Color` | `#646470` | `#8B8B96` | captions, hints, LinePlot axis values and selection marker |
 | `text_disabled` | `Color` | `#A1A1AA` | `#5C5C66` | Button and toast button `disabled` label, disabled Slider fill and thumb |
-| `accent` | `Color` | `#5558D9` | `#A5A6FF` | emphasis, selection, toast action, Slider and ProgressBar fill |
+| `accent` | `Color` | `#5558D9` | `#A5A6FF` | emphasis, selection, toast action, Slider and ProgressBar fill, Spinner dots |
 | `on_accent` | `Color` | `#FFFFFF` | `#18181B` | text on `accent` |
 | `focus` | `Color` | `#5558D9` | `#A5A6FF` | Button and toast button `focus` border |
 | `selection` | `Color` | `#E6E6FA` | `#2C2D4F` | a selected TreeTable row's fill |
@@ -104,7 +104,9 @@ The [LinePlot](../guides/line-plot.md#parts) looks put the area on `canvas` with
 
 The [Slider](ui-model.md#implemented-c-form-authoring) looks fill the track with `control_pressed`, the fill with `accent` and the thumb with `text`, mute the fill and thumb to `text_disabled` while disabled, and space the Slider and its caption by `gap_small`; the parts' sizes stay per-node widget defaults.
 
-The [ProgressBar](../guides/progress-bar.md) looks make the track 6 units high on `control_pressed` with 3-unit corners, fill its completed share with `accent`, or an indeterminate 40% segment with `accent` and 3-unit corners, and space the bar by `gap_small` and its header by `gap`. Widgets other than Button, StatusBar, the toasts, TreeTable rows, LinePlot, Slider and ProgressBar keep their earlier defaults until they read tokens.
+The [ProgressBar](../guides/progress-bar.md) looks make the track 6 units high on `control_pressed` with 3-unit corners, fill its completed share with `accent`, or an indeterminate 40% segment with `accent` and 3-unit corners, and space the bar by `gap_small` and its header by `gap`.
+
+The [Spinner](../guides/spinner.md) looks make its dots `accent` circles, which the step fades by opacity, and space the ring and the label by `gap`. Widgets other than Button, StatusBar, the toasts, TreeTable rows, LinePlot, Slider, ProgressBar and Spinner keep their earlier defaults until they read tokens.
 
 ## Implemented widget parts
 
@@ -123,6 +125,7 @@ A widget can name the nodes it generates as public parts, so a sheet styles a ma
 | [ToastStack](../guides/toast.md#restyle-its-parts) | `toast` (each card, which carries its [look](#implemented-widget-looks)), and in it `mark`, `body`, `message`, `action` and `dismiss`; the buttons' parts follow the classes `ToastStackProps::button` gives them |
 | [LinePlot](../guides/line-plot.md#parts) | `label`, `body`, and in it `axis`, holding `maximum` and `minimum`, and `area`; `legend`, and in it each `entry`, holding `mark` and `entry_label`; `summary` |
 | [ProgressBar](../guides/progress-bar.md) | `header`, and in it `label` and `value`; `track`, and in it `fill` |
+| [Spinner](../guides/spinner.md) | `ring`, and in it each `dot`; `label` |
 | [Slider](ui-model.md#implemented-c-form-authoring) | `caption`, and in it `label` and `value`; `track`, and in it `fill` and `thumb`, whose sizes, gaps and colors are widget defaults; pointer presses and drags read the laid-out track and thumb, so a restyled Slider takes the same values |
 
 [`kumihimo_view schema`](ui-model.md#implemented-kumihimo-views) lists each kind's parts, and a `.kumihimo` style's `part <name> { }` blocks lower to these classes; a [variant](ui-model.md#implemented-kumihimo-views)'s part blocks lower to `<style>.<variant>::<part>`, since a part takes every class of its owner.
