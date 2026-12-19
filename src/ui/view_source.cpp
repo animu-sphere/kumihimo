@@ -1267,7 +1267,8 @@ struct detail::ViewLoader {
         const auto kind = slot ? std::optional(declared.parameters[*slot].kind) : std::nullopt;
         if (!kind || (*kind != ProceduralValueKind::number && *kind != ProceduralValueKind::color)) {
             report("view_value", member.value.span,
-                   "Only a shader's number and color parameters take a token, not `" + member.name + "`.");
+                   "Only a shader's number and color parameters and a fill's `fallback` take a token, not `" +
+                       member.name + "`.");
             return false;
         }
         const auto type =
@@ -1478,7 +1479,9 @@ struct detail::ViewLoader {
             }
             const auto form = member.value.form;
             if (form == Written::Form::token) {
-                valid = shader_token(kind, member, declared, values) && valid;
+                // A fill's fallback color reads a token through its own setting; parameters take one here.
+                const bool fallback_token = styling && &kind == &fill_instance && member.name == "fallback";
+                valid = (fallback_token ? apply(member) : shader_token(kind, member, declared, values)) && valid;
                 continue;
             }
             // An imported image is written out too: the sheet resolves it once.
@@ -1561,6 +1564,13 @@ struct detail::ViewLoader {
     std::optional<ShaderFill> shader_fill(const Property& property) {
         ShaderFill made;
         const auto apply = [&](const Property& member) {
+            if (member.name == "fallback" && member.value.form == Written::Form::token) {
+                // A color token binds the background color the fill declares, as `background: token(...)` does.
+                const auto before = bindings->size();
+                if (!bind_token(member, "background", TokenDeclaration::Type::color)) return false;
+                made.fallback = std::get<Color>(*(*bindings)[before].variable.fallback);
+                return true;
+            }
             if (member.name == "fallback") {
                 const auto value = paint(member);
                 if (value) made.fallback = *value;

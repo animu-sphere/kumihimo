@@ -3540,7 +3540,8 @@ void combobox_parts() {
 
 // A style's `token(<name>)` binds a theme variable of the token's type, falling back to the token's default: a host
 // theme that gives the variable restyles the view through the ordinary change path, a theme of the wrong type is
-// rejected with the paint kept, and a shader parameter takes a token too. Tokens are checked where they are read.
+// rejected with the paint kept, and a shader parameter and a fill's fallback take a token too. Tokens are checked
+// where they are read.
 void theme_tokens() {
     PlaceholderTextShaper text;
     const ShaderParameters glow_shader{ShaderProfile::fill_v1, {{"glow", ProceduralValueKind::color}}};
@@ -3561,7 +3562,7 @@ style Card {
     corner_radius: token(radius)
 }
 style Lit {
-    background: Glow { glow: token(accent) }
+    background: Glow { glow: token(accent)  fallback: token(accent) }
 }
 
 view V {
@@ -3587,13 +3588,13 @@ view V {
     };
     const Color blue{0x44 / 255.0f, 0x66 / 255.0f, 1, 1}, red{1, 0, 0, 1};
     check(style("card").background == blue && style("card").padding == Edges{4, 8, 4, 8} &&
-              style("card").corner_radius == 6 && glow() == ProceduralValue{blue},
+              style("card").corner_radius == 6 && glow() == ProceduralValue{blue} && style("lit").background == blue,
           "A token must give its default where the host's theme has no variable of its name");
     Theme theme;
     theme.variables = {{"accent", ThemeValue{red}}, {"radius", ThemeValue{2.0f}}};
     check(take(app.update([&](Change& change) { change.theme(theme); })).replaced && style("card").background == red &&
-              style("card").corner_radius == 2 && glow() == ProceduralValue{red},
-          "A theme that gives a token's variable must restyle the view and its shader parameter");
+              style("card").corner_radius == 2 && glow() == ProceduralValue{red} && style("lit").background == red,
+          "A theme that gives a token's variable must restyle the view, its shader parameter and its fill's fallback");
     const auto frame = app.frame();
     Theme wrong;
     wrong.variables = {{"accent", ThemeValue{4.0f}}};
@@ -3642,6 +3643,26 @@ view V {
                                              "Column { } }",
                                              "main.kumihimo", files);
         check(!twice && has(twice.diagnostics, "view_import", ""), "Two files must not declare one token");
+    }
+    {
+        const auto scope = ViewScope().shaders(shaders);
+        const std::string header = "import shader \"glow.slang\" as Glow\ntoken sky: gradient = linear(0 0, 1 0, "
+                                   "#000000, #FFFFFF)\n" +
+                                   tokens;
+        const auto fill = [&](std::string members, std::string_view code, std::string_view covered,
+                              const char* message) {
+            const auto source =
+                header + "style S { background: Glow { glow: #FFFFFF  " + members + " } }\nview V { Column { } }";
+            check(reports(take(LoadedView::parse(source, "test.kumihimo")).sheet(scope), code, source, covered),
+                  message);
+        };
+        fill("fallback: token(sky)", "view_value", "token(sky)", "A fill's fallback must reject a gradient token");
+        fill("fallback: token(radius)", "view_value", "token(radius)", "A fill's fallback must reject a number token");
+        fill("time: token(radius)", "view_value", "token(radius)", "A fill's time must take no token");
+        const auto source =
+            header + "view V { Column { background: Glow { glow: #FFFFFF  fallback: token(accent) } } }";
+        check(reports(load(source, scope), "view_value", source, "token(accent)"),
+              "An element's own fill must not read a token for its fallback");
     }
     check(has(check_view(take(LoadedView::parse("style S { background: token(nope) }\nview V {\n    input t: string\n"
                                                 "    Column { Text { text: t } }\n}\n",

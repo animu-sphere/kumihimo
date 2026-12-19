@@ -140,7 +140,7 @@ style Emblem {
         grout: token(grout)
         glint: rgba(1, 0.95, 0.8, 0.6)
         time_rate: 1.7
-        fallback: #1C1E26
+        fallback: token(grout)
     }
 }
 
