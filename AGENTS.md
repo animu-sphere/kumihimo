@@ -26,6 +26,8 @@ Build Release and observe a change without a window through the Inspector's name
 - `--snapshot <scenario> <directory> --explain-layout` also records why each box has its size; `kumihimo_snapshot explain <directory> <id>` prints it.
 - `kumihimo_snapshot diff <before> <after>` compares bundles written before and after a change; `semantic-diff` compares two `g<n>/semantics.json` files; `capture` bundles a placeholder-text Replay JSON recording.
 
+- `kumihimo_ui_kit --snapshot baseline <directory>` writes every widget in the default look; compare it before and after a change to a widget's appearance ([UI Kit](docs/guides/ui-kit.md)).
+
 Write bundles outside the repository or under `build/`. Scenarios and examples are in `docs/guides/inspector-hierarchy.md#snapshot-bundles`, `#capability-manifest` and `#semantic-diff`; options and exit statuses are in each tool's `--help`.
 
 ## Git workflow

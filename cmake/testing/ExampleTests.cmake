@@ -5,3 +5,19 @@ kumihimo_add_check(renderer_diagnostics kumihimo_renderer_diagnostics smoke exam
 kumihimo_add_check(external_texture_host kumihimo_external_texture smoke examples)
 kumihimo_add_check(tool_panel kumihimo_tool_panel smoke examples)
 kumihimo_add_check(editor_prototype kumihimo_editor_prototype smoke examples)
+# The UI Kit: its inventory against the view schema, then one bundle per snapshot scenario, each verified.
+# ui_kit_snapshot_scenarios fails when this list and the UI Kit's scenario table disagree.
+kumihimo_add_check(ui_kit kumihimo_ui_kit smoke examples)
+set(KUMIHIMO_UI_KIT_SCENARIOS baseline)
+kumihimo_add_check(ui_kit_snapshot_scenarios kumihimo_ui_kit smoke examples
+    --snapshot-scenarios ${KUMIHIMO_UI_KIT_SCENARIOS})
+foreach(scenario IN LISTS KUMIHIMO_UI_KIT_SCENARIOS)
+    set(ui_kit_bundle ${CMAKE_CURRENT_BINARY_DIR}/ui-kit/${scenario})
+    kumihimo_add_check(ui_kit_snapshot.${scenario} kumihimo_ui_kit smoke examples
+        --snapshot ${scenario} ${ui_kit_bundle})
+    set_tests_properties(ui_kit_snapshot.${scenario} PROPERTIES FIXTURES_SETUP ui_kit_${scenario})
+    if(TARGET kumihimo_snapshot_cli)
+        kumihimo_add_check(ui_kit_verify.${scenario} kumihimo_snapshot_cli smoke examples verify ${ui_kit_bundle})
+        set_tests_properties(ui_kit_verify.${scenario} PROPERTIES FIXTURES_REQUIRED ui_kit_${scenario})
+    endif()
+endforeach()
