@@ -3564,6 +3564,29 @@ Element Slider(std::string label, int value, SliderRange range, std::string acti
                                                                   std::move(action), std::move(props)));
 }
 
+namespace {
+// The looks a Slider's parts share: a control_pressed track holding an accent fill and a thumb in the body text
+// color, both muted while disabled, and the small gap in the caption and between the caption and the track.
+struct SliderLooks {
+    std::shared_ptr<const WidgetLook> root, caption, track, fill, thumb;
+};
+const SliderLooks& slider_looks() {
+    const auto shared = [](WidgetLook look) { return std::make_shared<const WidgetLook>(std::move(look)); };
+    const auto muted = [](const char* property) {
+        return WidgetStateLook{{.disabled = true}, {}, {token_binding(property, WidgetToken::text_disabled)}};
+    };
+    static const SliderLooks looks{
+        .root = shared({.variables = {token_binding("gap", WidgetToken::gap_small)}}),
+        .caption = shared({.variables = {token_binding("gap", WidgetToken::gap_small)}}),
+        .track = shared({.variables = {token_binding("background", WidgetToken::control_pressed)}}),
+        .fill =
+            shared({.variables = {token_binding("background", WidgetToken::accent)}, .states = {muted("background")}}),
+        .thumb =
+            shared({.variables = {token_binding("background", WidgetToken::text)}, .states = {muted("background")}})};
+    return looks;
+}
+} // namespace
+
 Element detail::Lowerer::slider(std::string label, std::string shown, int value, SliderRange range, std::string action,
                                 SliderProps props) {
     const auto again =
@@ -3579,14 +3602,17 @@ Element detail::Lowerer::slider(std::string label, std::string shown, int value,
     const auto fraction = data->diagnostics.empty() ? (static_cast<double>(value) - range.minimum) /
                                                           (static_cast<double>(range.maximum) - range.minimum)
                                                     : 0.;
-    // A generated part: its ID, if any, its look as a widget default, which theme and sheet rules replace, and the
-    // instance style the value decides.
-    const auto generated = [&](const char* suffix, const char* name, Element element, StyleDeclarations look) {
+    // A generated part: its ID, if any, its size and its shared look as widget defaults, which theme and sheet
+    // rules replace, and the instance style the value decides.
+    const auto& looks = slider_looks();
+    const auto generated = [&](const char* suffix, const char* name, Element element, StyleDeclarations size,
+                               std::shared_ptr<const WidgetLook> look) {
         auto made = Lowerer::part(std::move(element), name);
         auto node = std::const_pointer_cast<ElementData>(made.data_);
         if (props.node.id && suffix) node->props.id = *props.node.id + suffix;
         node->props.source = props.node.source;
-        node->defaults = std::move(look);
+        node->defaults = std::move(size);
+        node->look = std::move(look);
         return made;
     };
     // The caption shows the label and the value as parts of their own, named by the two together.
@@ -3594,27 +3620,22 @@ Element detail::Lowerer::slider(std::string label, std::string shown, int value,
         generated(nullptr, "caption",
                   Row({Lowerer::part(Text(label + ":", {.source = props.node.source}), "label"),
                        Lowerer::part(Text(std::move(shown), {.source = props.node.source}), "value")}),
-                  {.gap = 4.f}));
+                  {}, looks.caption));
     // The fill and the space after the thumb share the track's room beside the thumb as the value divides it, so
     // a track or thumb of any size keeps the thumb at the value.
-    auto fill = generated("-fill", "fill", Column({}),
-                          {.height = Dimension::points(12), .background = Color{0.25f, 0.5f, 0.85f, 1}});
+    auto fill = generated("-fill", "fill", Column({}), {.height = Dimension::points(12)}, looks.fill);
     std::const_pointer_cast<ElementData>(fill.data_)->props.style.grow = static_cast<float>(fraction);
     auto rest = Column({}, {.style = {.grow = static_cast<float>(1 - fraction)}, .source = props.node.source});
-    data->children.push_back(generated("-track", "track",
-                                       Row({std::move(fill),
-                                            generated("-thumb", "thumb", Column({}),
-                                                      {.width = Dimension::points(8),
-                                                       .height = Dimension::points(12),
-                                                       .background = Color{0.1f, 0.2f, 0.4f, 1}}),
-                                            std::move(rest)}),
-                                       {.width = Dimension::points(200),
-                                        .height = Dimension::points(12),
-                                        .gap = 0.f,
-                                        .background = Color{0.75f, 0.78f, 0.82f, 1}}));
+    data->children.push_back(
+        generated("-track", "track",
+                  Row({std::move(fill),
+                       generated("-thumb", "thumb", Column({}),
+                                 {.width = Dimension::points(8), .height = Dimension::points(12)}, looks.thumb),
+                       std::move(rest)}),
+                  {.width = Dimension::points(200), .height = Dimension::points(12), .gap = 0.f}, looks.track));
     data->props = std::move(props.node);
     data->props.style.direction = FlexDirection::column;
-    if (!data->props.style.gap) data->props.style.gap = 4.f;
+    data->look = looks.root;
     data->disabled = props.disabled;
     data->action = std::move(action);
     data->slider = SliderControl{range, value};

@@ -820,8 +820,10 @@ void controlled_slider() {
     check(first.defaults.size() == first.styles.size() &&
               first.defaults[4].declarations.width == Dimension::points(200) &&
               first.defaults[6].declarations.width == Dimension::points(8) && !first.styles[4].width &&
-              !first.styles[6].width && first.defaults[0] == kumihimo::WidgetDefault{},
-          "A Slider's generated look must be widget defaults");
+              !first.styles[6].width && first.defaults[0].declarations == kumihimo::StyleDeclarations{} &&
+              first.defaults[0].look && first.defaults[4].look && first.defaults[5].look && first.defaults[6].look &&
+              !first.defaults[7].look && !first.styles[5].background && !first.styles[6].background,
+          "A Slider's generated look must be widget defaults and shared looks");
     const auto classed =
         take(ui.lower(Slider("Volume", 30, range, "toggle", {.node = {.id = "volume", .classes = {"Hud"}}}), actions));
     const auto& hud = classed.document.root;
