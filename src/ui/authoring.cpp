@@ -4089,6 +4089,54 @@ std::optional<double> toast_duration(ToastSeverity severity) {
     return std::nullopt;
 }
 
+namespace {
+// The look every toast card shares: a surface card inside a 1-unit border with the surface radius, body text and a
+// soft shadow.
+std::shared_ptr<const WidgetLook> toast_look() {
+    static const auto look = std::make_shared<const WidgetLook>(WidgetLook{
+        .declarations = {.border = Edges{1, 1, 1, 1}, .box_shadow = BoxShadow{{0, 4}, 12, {.1f, .14f, .25f, .2f}}},
+        .variables = {
+            token_binding("background", WidgetToken::surface), token_binding("border_color", WidgetToken::border),
+            token_binding("corner_radius", WidgetToken::surface_radius), token_binding("color", WidgetToken::text)}});
+    return look;
+}
+// The look a toast's action and Dismiss buttons share, with `text` as the label color: a borderless fill that the
+// pointer reveals, and a focus-colored 1-unit border that keeps the label in place, since the padding leaves room
+// for it.
+WidgetLook toast_button_look(WidgetToken text) {
+    return WidgetLook{.declarations = {.border = Edges{1, 1, 1, 1},
+                                       .padding = Edges{1, 7, 1, 7},
+                                       .background = Color{0, 0, 0, 0},
+                                       .border_color = Color{0, 0, 0, 0},
+                                       .corner_radius = 4.f},
+                      .variables = {token_binding("color", text)},
+                      .states = {{hovered(), {}, {token_binding("background", WidgetToken::control_hover)}},
+                                 {{.active = true}, {}, {token_binding("background", WidgetToken::control_pressed)}},
+                                 {{.focus = true}, {}, {token_binding("border_color", WidgetToken::focus)}},
+                                 {{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}};
+}
+std::shared_ptr<const WidgetLook> toast_action_look() {
+    static const auto look = std::make_shared<const WidgetLook>(toast_button_look(WidgetToken::accent));
+    return look;
+}
+std::shared_ptr<const WidgetLook> toast_dismiss_look() {
+    static const auto look = std::make_shared<const WidgetLook>(toast_button_look(WidgetToken::text_secondary));
+    return look;
+}
+// The look a ToastStack shares: the group gap between its toasts.
+std::shared_ptr<const WidgetLook> toast_stack_look() {
+    static const auto look =
+        std::make_shared<const WidgetLook>(WidgetLook{.variables = {token_binding("gap", WidgetToken::gap)}});
+    return look;
+}
+// The look a toast's body shares: the group gap between the message and the buttons.
+std::shared_ptr<const WidgetLook> toast_body_look() {
+    static const auto look = std::make_shared<const WidgetLook>(WidgetLook{
+        .declarations = {.padding = Edges{8, 8, 8, 12}}, .variables = {token_binding("gap", WidgetToken::gap)}});
+    return look;
+}
+} // namespace
+
 Element ToastStack(std::vector<Toast> toasts, ToastStackProps props) {
     const auto again = detail::again(props, [=](ToastStackProps p) { return ToastStack(toasts, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
@@ -4119,7 +4167,7 @@ Element ToastStack(std::vector<Toast> toasts, ToastStackProps props) {
         auto part = [&](const std::string& suffix, StyleDeclarations style = {}) {
             return Props{.id = id + suffix, .style = std::move(style), .source = source};
         };
-        auto button = [&](const std::string& suffix) {
+        auto button = [&](const std::string& suffix, std::string name, std::shared_ptr<const WidgetLook> look) {
             auto result = std::make_shared<detail::ElementData>();
             result->props = props.button;
             result->props.id = id + suffix;
@@ -4128,24 +4176,24 @@ Element ToastStack(std::vector<Toast> toasts, ToastStackProps props) {
             if (!style.direction) style.direction = FlexDirection::row;
             if (!style.justify) style.justify = Justify::center;
             if (!style.align) style.align = Align::center;
-            if (!style.padding) style.padding = Edges{2, 8, 2, 8};
-            if (!style.corner_radius) style.corner_radius = 4.f;
             if (!style.shrink) style.shrink = 0.f;
+            result->part = std::move(name);
+            result->look = std::move(look);
             return result;
         };
         std::vector<Element> body;
         // The message wraps before it pushes the buttons out of the toast.
-        body.push_back(Text(toast.message, part("-message", {.min_width = 0.f, .grow = 1.f, .shrink = 1.f})));
+        body.push_back(detail::Lowerer::part(
+            Text(toast.message, part("-message", {.min_width = 0.f, .grow = 1.f, .shrink = 1.f})), "message"));
         if (!toast.action.empty()) {
-            auto action = button("-action");
-            if (!action->props.style.color) action->props.style.color = Color{.18f, .4f, .75f, 1};
+            auto action = button("-action", "action", toast_action_look());
             action->action = std::move(toast.action);
             action->children.push_back(Text(std::move(toast.action_label), {.source = action->props.source}));
             body.push_back(Element(std::move(action)));
         }
         if (!toast.dismiss_action.empty()) {
             // The button shows a multiplication sign and is named by its hidden Dismiss Text.
-            auto dismiss = button("-dismiss");
+            auto dismiss = button("-dismiss", "dismiss", toast_dismiss_look());
             dismiss->action = std::move(toast.dismiss_action);
             dismiss->children.push_back(Text("\xc3\x97", {.source = dismiss->props.source})); // U+00D7
             dismiss->children.push_back(Text(
@@ -4155,24 +4203,23 @@ Element ToastStack(std::vector<Toast> toasts, ToastStackProps props) {
             body.push_back(Element(std::move(dismiss)));
         }
         std::vector<Element> card;
-        card.push_back(Column({}, part("-mark", {.width = Dimension::points(4),
-                                                 .shrink = 0.f,
-                                                 .background = marks[std::min(severity, marks.size() - 1)]})));
-        card.push_back(Row(std::move(body), part("-body", {.align = Align::center,
-                                                           .min_width = 0.f,
-                                                           .padding = Edges{8, 8, 8, 12},
-                                                           .gap = 8.f,
-                                                           .grow = 1.f,
-                                                           .shrink = 1.f})));
+        // The mark's severity color is its widget default, so a rule on the mark part replaces it.
+        auto mark = std::make_shared<detail::ElementData>();
+        mark->props = part("-mark", {.width = Dimension::points(4), .shrink = 0.f});
+        mark->defaults.background = marks[std::min(severity, marks.size() - 1)];
+        mark->part = "mark";
+        card.push_back(Element(std::move(mark)));
+        card.push_back(detail::Lowerer::part(
+            detail::Lowerer::looked(
+                Row(std::move(body),
+                    part("-body", {.align = Align::center, .min_width = 0.f, .grow = 1.f, .shrink = 1.f})),
+                toast_body_look()),
+            "body"));
         auto element = std::make_shared<detail::ElementData>();
-        element->props = part("", {.direction = FlexDirection::row,
-                                   .align = Align::stretch,
-                                   .overflow = Overflow::clip,
-                                   .border = Edges{1, 1, 1, 1},
-                                   .background = Color{1, 1, 1, 1},
-                                   .border_color = Color{.8f, .84f, .9f, 1},
-                                   .corner_radius = 8.f,
-                                   .box_shadow = BoxShadow{{0, 4}, 12, {.1f, .14f, .25f, .2f}}});
+        element->props =
+            part("", {.direction = FlexDirection::row, .align = Align::stretch, .overflow = Overflow::clip});
+        element->look = toast_look();
+        element->part = "toast";
         element->children = std::move(card);
         const bool alert = toast.severity == ToastSeverity::warning || toast.severity == ToastSeverity::error;
         element->properties[std::string(property_names::live_region)] = std::string(alert ? "alert" : "status");
@@ -4186,7 +4233,8 @@ Element ToastStack(std::vector<Toast> toasts, ToastStackProps props) {
     if (!style.right) style.right = std::optional<float>{props.inset};
     if (!style.bottom) style.bottom = std::optional<float>{props.inset};
     if (!style.width) style.width = Dimension::points(props.width);
-    if (!style.gap) style.gap = 8.f;
+    data->look = toast_stack_look();
+    data->owns_parts = true;
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 

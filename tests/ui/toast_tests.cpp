@@ -4,6 +4,7 @@
 #include <kumihimo/render/cpu_renderer.hpp>
 #include <kumihimo/render/paint.hpp>
 #include <kumihimo/semantics/semantic_snapshot.hpp>
+#include <kumihimo/style/widget_tokens.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <array>
@@ -45,7 +46,7 @@ struct Fixture {
     LayoutResult layout;
     Size viewport;
     explicit Fixture(std::vector<ui::Toast> toasts = sample(), ui::ToastStackProps props = {.node = {.id = "toasts"}},
-                     Size size = {480, 240})
+                     Size size = {480, 240}, const Theme* theme = nullptr, const StyleSheet& sheet = {})
         : viewport(size) {
         authored = take(session.lower(
             ui::Column(
@@ -58,10 +59,10 @@ struct Fixture {
                            .background = Color{.9f, .9f, .9f, 1}}}),
             actions));
         tree = take(UiTree::create(authored.document, actions));
-        const StyleSheet sheet;
-        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles}));
+        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles, theme, authored.defaults}));
         layout = take(compute_layout({tree.get(), styles, size, &text}));
     }
+    const ResolvedStyle& style(std::string_view id) const { return styles[tree->find(id)->index]; }
     SemanticInput semantic() const { return {tree.get(), styles, &layout}; }
     const LayoutBox& box(std::string_view id) const {
         const auto target = *tree->find(id);
@@ -153,8 +154,9 @@ void composition() {
                    {.node = {.id = "toasts", .classes = {"notices"}}, .inset = 4, .button = {.classes = {"control"}}});
     check(near(right(styled.border("toasts")), 476) && near(bottom(styled.border("toasts")), 236) &&
               find(styled.authored.document.root, "toasts").classes == std::vector<std::string>{"notices"} &&
-              find(styled.authored.document.root, "toasts-saved-action").classes == std::vector<std::string>{"control"},
-          "Author classes, the inset and button classes are kept");
+              find(styled.authored.document.root, "toasts-saved-action").classes ==
+                  std::vector<std::string>{"control", "notices::action"},
+          "Author classes, the inset and button classes before the action part's are kept");
 
     Fixture empty({});
     check(find(empty.authored.document.root, "toasts").children.empty() && empty.border("toasts").size.height == 0,
@@ -291,6 +293,78 @@ void document_vocabulary() {
 }
 
 // The CPU reference backend paints the toasts above earlier content, and hit testing agrees.
+// The toasts' widget looks read the tokens: a theme switch restyles the card and its buttons without moving them,
+// the buttons show hover, press and focus without moving their labels, and theme and sheet rules, including rules
+// for the parts, replace the looks while button styles still come last.
+void look() {
+    const auto color = [](WidgetToken token, bool dark = false) {
+        return std::get<Color>(dark ? dark_token_value(token) : default_token_value(token));
+    };
+    Fixture light;
+    const auto& card = light.style("toasts-saved");
+    check(card.background == color(WidgetToken::surface) && card.border_color == color(WidgetToken::border) &&
+              card.color == color(WidgetToken::text) && card.border == Edges{1, 1, 1, 1} &&
+              card.corner_radius == std::get<float>(default_token_value(WidgetToken::surface_radius)) &&
+              light.style("toasts-saved-message").color == color(WidgetToken::text),
+          "Without a theme a toast is a surface card with body text");
+    check(light.style("toasts-saved-action").color == color(WidgetToken::accent) &&
+              light.style("toasts-saved-dismiss").color == color(WidgetToken::text_secondary) &&
+              light.style("toasts-saved-action").background == Color{0, 0, 0, 0} &&
+              light.style("toasts-saved-action").border_color == Color{0, 0, 0, 0},
+          "The action reads the accent and Dismiss the secondary text, on no fill");
+    check(light.style("toasts").gap == std::get<float>(default_token_value(WidgetToken::gap)) &&
+              light.style("toasts-saved-body").gap == light.style("toasts").gap,
+          "The stack and the body read the group gap");
+
+    const auto dark_theme_value = dark_theme();
+    Fixture dark(sample(), {.node = {.id = "toasts"}}, {480, 240}, &dark_theme_value);
+    check(dark.style("toasts-saved").background == color(WidgetToken::surface, true) &&
+              dark.style("toasts-saved-message").color == color(WidgetToken::text, true) &&
+              dark.style("toasts-saved-action").color == color(WidgetToken::accent, true) &&
+              dark.style("toasts-saved-mark").background == light.style("toasts-saved-mark").background,
+          "The dark theme changes the token values and keeps the severity marks");
+    for (const auto* id : {"toasts", "toasts-saved", "toasts-saved-message", "toasts-saved-action",
+                           "toasts-saved-dismiss", "toasts-failed"})
+        check(dark.border(id) == light.border(id), std::string("Switching themes keeps ") + id + " in place");
+
+    // Hover, press and focus change only colors, so the action's label stays where it is.
+    const auto action = *light.tree->find("toasts-saved-action");
+    const auto stateful = [&](InteractionState state) {
+        const StyleSheet sheet;
+        return take(resolve_styles(
+            {light.tree.get(), &sheet, state, light.authored.styles, nullptr, light.authored.defaults}))[action.index];
+    };
+    const auto hover = stateful({.hovered = {action}});
+    const auto pressed = stateful({.active = {action}});
+    const auto focused = stateful({.focused = action});
+    check(hover.background == color(WidgetToken::control_hover) &&
+              pressed.background == color(WidgetToken::control_pressed) &&
+              focused.border_color == color(WidgetToken::focus) && focused.padding == hover.padding &&
+              focused.border == hover.border,
+          "The buttons fill on hover and press and show a focus border without changing their box");
+
+    StyleSheet sheet;
+    sheet.rules.push_back(
+        {.selector = StyleSelector::of_class("notices::toast"), .declarations = {.background = Color{0, 0, 1, 1}}});
+    sheet.rules.push_back(
+        {.selector = StyleSelector::of_class("notices::mark"), .declarations = {.background = Color{1, 0, 1, 1}}});
+    sheet.rules.push_back(
+        {.selector = StyleSelector::of_class("notices::dismiss"), .declarations = {.color = Color{1, 0, 0, 1}}});
+    Fixture styled(
+        sample(), {.node = {.id = "toasts", .classes = {"notices"}}, .button = {.style = {.color = Color{0, 1, 0, 1}}}},
+        {480, 240}, &dark_theme_value, sheet);
+    check(styled.style("toasts-saved").background == Color{0, 0, 1, 1} &&
+              styled.style("toasts-failed-mark").background == Color{1, 0, 1, 1} &&
+              styled.style("toasts-saved-dismiss").color == Color{0, 1, 0, 1},
+          "Sheet rules replace the card and mark looks, and button styles come last");
+    for (const auto& [id, part] : {std::pair{"toasts-saved", "toast"}, std::pair{"toasts-saved-mark", "mark"},
+                                   std::pair{"toasts-saved-body", "body"}, std::pair{"toasts-saved-message", "message"},
+                                   std::pair{"toasts-saved-dismiss", "dismiss"}})
+        check(find(styled.authored.document.root, id).classes ==
+                  std::vector<std::string>{std::string("notices::") + part},
+              std::string(id) + " is the stack's " + part + " part");
+}
+
 void cpu_frame() {
     Fixture f;
     auto list = take(build_paint_list({f.tree.get(), f.styles, &f.layout, &f.text}));
@@ -310,7 +384,8 @@ void cpu_frame() {
           "Marks paint green for success and red for errors");
     const auto body = f.border("toasts-saved-body");
     const auto inside = pixel({body.origin.x + 2, body.origin.y + 2});
-    check(inside[0] == 255 && inside[1] == 255 && inside[2] == 255, "The toast paints white over the content");
+    check(inside[0] == 255 && inside[1] == 255 && inside[2] == 255,
+          "The toast paints its white surface over the content");
 
     const auto hit = take(hit_test({f.tree.get(), f.styles, &f.layout}, f.center("toasts-saved-message")));
     check(hit.target && f.tree->get(*hit.target)->id == "toasts-saved-message",
@@ -327,9 +402,10 @@ int main() {
         diagnostics();
         semantics();
         document_vocabulary();
+        look();
         cpu_frame();
-        std::cout << "Toast durations, composition, diagnostics, semantics, document vocabulary and CPU frame checks "
-                     "passed.\n";
+        std::cout << "Toast durations, composition, look, diagnostics, semantics, document vocabulary and CPU frame "
+                     "checks passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
