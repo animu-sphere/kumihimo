@@ -60,12 +60,13 @@ SettingsAppearance appearance(bool compact, bool feedback = false) {
         {"control-padding", ThemeValue{compact ? Edges{2, 2, 2, 2} : Edges{4, 4, 4, 4}}},
         {"ink", ThemeValue{compact ? Color{0.1f, 0.15f, 0.2f, 1} : Color{0.2f, 0.2f, 0.25f, 1}}},
         {"surface", ThemeValue{compact ? Color{0.85f, 0.9f, 0.95f, 1} : Color{0.95f, 0.95f, 0.98f, 1}}}};
-    result.theme.defaults.rules = {{StyleSelector::of_id("settings"),
-                                    {},
-                                    {token("text/size", "body-size"), token("color", "ink"), token("gap", "spacing")}},
-                                   {StyleSelector::of_class("control"),
-                                    {.corner_radius = 1.f},
-                                    {token("padding", "control-padding"), token("background", "surface")}}};
+    result.theme.defaults.rules = {
+        {StyleSelector::of_id("settings"),
+         {},
+         {token("text/size", "body-size"), token("color", "ink"), token("gap", "spacing")}},
+        {StyleSelector::of_class("control"),
+         {.corner_radius = 1.f},
+         {token("padding", "control-padding"), token("background", "surface"), token("color", "ink")}}};
     result.sheet.rules = {
         {StyleSelector::of_class("control"),
          {.border = Edges{1, 1, 1, 1}, .border_color = Color{0.35f, 0.4f, 0.5f, 1}, .corner_radius = 4.f}},
@@ -791,8 +792,10 @@ void run_sections() {
     for (const auto& invalid : std::vector<SettingsSections>{
              {{}, "account"}, {{"account", "account"}, "account"}, {{"unknown"}, "unknown"}, {{"account"}, "about"}})
         replace_list(invalid, false);
-    // A disabled command and authored disabled sections refuse every route.
+    // A disabled command and authored disabled sections refuse every route. Afterwards focus and the second pointer
+    // go back to where they were, since moving them while the sections were disabled cannot reach a section.
     const auto before_rejections = std::tuple{data(), presented.names(), app.frame()};
+    const auto focused_before_rejections = app.focused();
     for (bool authored : {false, true}) {
         take(app.update([&](ui::Change& change) {
             change.set(disabled, authored);
@@ -816,7 +819,9 @@ void run_sections() {
     take(app.update([&](ui::Change& change) {
         change.set(disabled, false);
         change.set(allowed, true);
+        if (focused_before_rejections) change.focus(*focused_before_rejections);
     }));
+    send(PointerMove{{2}, {4, 4}}, CommandSource::pointer);
     check();
     require(std::tuple{data(), presented.names(), app.frame()} == before_rejections,
             "Rejected section request changed host or reactive state");
@@ -1108,8 +1113,12 @@ void run_scrolling(bool styled = false) {
         app.dispatch({++time, Scroll{{16, 16}, {0, std::numeric_limits<float>::infinity()}}}, CommandSource::pointer);
     require(!infinite && infinite.diagnostics.front().code == "invalid_number" && stable() == before_rejections,
             "Nonfinite wheel accepted");
-    // A disabled command disables Apply and Appearance on every route.
+    // A disabled command disables Apply and Appearance on every route. The pointer rests away from them before and
+    // after, since a pointer that moved while they were disabled does not hover them until it moves again.
+    const Point rest{4, 4};
+    send(PointerMove{{1}, rest}, CommandSource::pointer);
     const auto before_disabled = std::tuple{data(), presented.names(), app.frame()};
+    const auto focused_before = app.focused();
     take(app.update([&](ui::Change& change) { change.set(allowed, false); }));
     verify_view();
     for (const auto id : {"apply", "appearance"}) {
@@ -1123,7 +1132,12 @@ void run_scrolling(bool styled = false) {
                     send(PointerUp{{1}, at}, CommandSource::pointer).executions.empty(),
                 "Disabled scrolled control resolved, focused or clicked");
     }
-    take(app.update([&](ui::Change& change) { change.set(allowed, true); }));
+    // Focus recovered to a neighbour while they were disabled; giving it back restores the focused look.
+    take(app.update([&](ui::Change& change) {
+        change.set(allowed, true);
+        if (focused_before) change.focus(*focused_before);
+    }));
+    send(PointerMove{{1}, rest}, CommandSource::pointer);
     verify_view();
     require(std::tuple{data(), presented.names(), app.frame()} == before_disabled,
             "Invalid scroll or disabled request changed accepted observations");

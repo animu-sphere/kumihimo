@@ -7,7 +7,7 @@ The [UI Kit](../../examples/ui-kit/main.cpp) is a reference application that sho
 - **View widgets.** [ui-kit.kumihimo](../../examples/ui-kit/ui-kit.kumihimo) shows every widget kind that `kumihimo_view schema` lists, grouped into cards by family. Each kind's sample has the kind's name in kebab case as its ID, such as `combo-box` for ComboBox.
 - **C++-only widgets.** The cards below the view show the public widgets of the [C++ authoring API](../architecture/ui-model.md#implemented-c-form-authoring) that a view cannot write, such as ListView, DataGrid, MenuBar and StatusBar. The host composes them with the same runtime, beside the composed view, and they use the view's card styles. The `cpp_widgets` table in `main.cpp` lists them. A widget that the screen does not show yet, such as an overlay that needs an open-state scenario of its own, is marked pending with the reason.
 
-Only the gallery frame is styled: the canvas, the cards and the headings. The widgets carry no style of their own, so the screen shows the look that their widget defaults give them.
+Only the gallery frame is styled: the canvas, the cards and the headings read the [widget tokens](../architecture/styling.md#implemented-widget-looks) `canvas`, `surface`, `border`, `text`, `text_secondary` and `text_muted`. The widgets carry no style of their own, so the screen shows the look that their widget defaults give them. The one exception is the `button-primary` sample, whose `Primary` style reads `accent` and `on_accent` to show how an application builds a variant on the tokens.
 
 ## Run it
 
@@ -34,6 +34,9 @@ It fails when the screen does not show a kind that the schema lists, or a C++-on
 | Scenario | Screen |
 | --- | --- |
 | `baseline` | The launch state in the default theme |
+| `dark` | The launch state in `dark_theme()`: every color token switches and every box stays where it is |
+| `brand` | `default_theme()` with a teal `accent` and `focus` and a 12-unit `control_radius`, as a host brand would set them |
+| `states` | The `button` sample focused, `button-cancel` hovered and the toolbar's `toolbar-add` pressed, beside the disabled `button-disabled` |
 
 The screen is 1360 by 1500 logical units at scale 1. Text uses the placeholder shaper's metrics. On Windows, the glyphs come from installed fixed-pitch fonts, as in the [Inspector's bundles](inspector-hierarchy.md#snapshot-bundles); elsewhere they are synthetic marks. Equal builds write byte-identical bundles. Usage and exit statuses are in `kumihimo_ui_kit --help`.
 

@@ -253,6 +253,38 @@ private:
     std::vector<std::optional<ThemeValue>> values_;
 };
 
+// Applies a rule's or look's variables over its literal declarations, located under `path`/variables.
+void bind_variables(StyleDeclarations& declarations, const std::vector<ThemeBinding>& bindings, Variables& variables,
+                    const std::string& path, std::vector<Diagnostic>& errors) {
+    // Whole fields bind first, so a parameter token refines the request
+    // the rule declares or binds regardless of binding order.
+    for (const bool parameters : {false, true})
+        for (std::size_t j = 0; j < bindings.size(); ++j) {
+            const auto& binding = bindings[j];
+            const auto parameter = parameter_property(binding.property);
+            if (parameter.has_value() != parameters) continue;
+            const auto location = at(path + "/variables", j);
+            auto value = variables.reference(binding.variable, location + "/variable");
+            if (!value) continue;
+            if (parameter) {
+                const auto typed = parameter_value(*value);
+                if (!typed)
+                    detail::Checker(errors).error("theme_type", location + "/variable",
+                                                  "Bind a number or color to shader parameter '" +
+                                                      std::string(parameter->name) + "'.");
+                else if (!assign_parameter(declarations, *parameter, *typed))
+                    detail::Checker(errors).error(
+                        "theme_parameter_request", location + "/property",
+                        "Declare or bind a " + std::string(parameter->field) +
+                            " request with named parameters in the same rule before binding its parameters.");
+            } else if (assign(declarations, binding.property, &*value) == Assignment::wrong_type)
+                detail::Checker(errors).error("theme_type", location + "/variable",
+                                              "Use the exact declared style type for '" + binding.property +
+                                                  "'; values are not converted.");
+        }
+    append(errors, validate(declarations, path + "/declarations"));
+}
+
 std::vector<StyleDeclarations> materialize(const StyleSheet& sheet, Variables& variables, std::string_view base,
                                            std::vector<Diagnostic>& errors) {
     std::vector<StyleDeclarations> result;
@@ -260,41 +292,75 @@ std::vector<StyleDeclarations> materialize(const StyleSheet& sheet, Variables& v
     for (std::size_t i = 0; i < sheet.rules.size(); ++i) {
         const auto& rule = sheet.rules[i];
         auto declarations = rule.declarations;
-        const auto path = at(std::string(base) + "/rules", i);
-        // Whole fields bind first, so a parameter token refines the request
-        // the rule declares or binds regardless of binding order.
-        for (const bool parameters : {false, true})
-            for (std::size_t j = 0; j < rule.variables.size(); ++j) {
-                const auto& binding = rule.variables[j];
-                const auto parameter = parameter_property(binding.property);
-                if (parameter.has_value() != parameters) continue;
-                const auto location = at(path + "/variables", j);
-                auto value = variables.reference(binding.variable, location + "/variable");
-                if (!value) continue;
-                if (parameter) {
-                    const auto typed = parameter_value(*value);
-                    if (!typed)
-                        detail::Checker(errors).error("theme_type", location + "/variable",
-                                                      "Bind a number or color to shader parameter '" +
-                                                          std::string(parameter->name) + "'.");
-                    else if (!assign_parameter(declarations, *parameter, *typed))
-                        detail::Checker(errors).error(
-                            "theme_parameter_request", location + "/property",
-                            "Declare or bind a " + std::string(parameter->field) +
-                                " request with named parameters in the same rule before binding its parameters.");
-                } else if (assign(declarations, binding.property, &*value) == Assignment::wrong_type)
-                    detail::Checker(errors).error("theme_type", location + "/variable",
-                                                  "Use the exact declared style type for '" + binding.property +
-                                                      "'; values are not converted.");
-            }
-        append(errors, validate(declarations, path + "/declarations"));
+        bind_variables(declarations, rule.variables, variables, at(std::string(base) + "/rules", i), errors);
         result.push_back(std::move(declarations));
+    }
+    return result;
+}
+
+detail::PreparedLook materialize(const WidgetLook& look, Variables& variables, const std::string& path,
+                                 std::vector<Diagnostic>& errors) {
+    detail::PreparedLook result{look.declarations, {}};
+    bind_variables(result.declarations, look.variables, variables, path, errors);
+    result.states.reserve(look.states.size());
+    for (std::size_t i = 0; i < look.states.size(); ++i) {
+        auto declarations = look.states[i].declarations;
+        bind_variables(declarations, look.states[i].variables, variables, at(path + "/states", i), errors);
+        result.states.push_back(std::move(declarations));
     }
     return result;
 }
 } // namespace
 
 namespace detail {
+std::vector<Diagnostic> check_bindings(const std::vector<ThemeBinding>& bindings, const std::string& base) {
+    std::vector<Diagnostic> errors;
+    Checker check(errors);
+    std::set<std::string, std::less<>> properties;
+    for (std::size_t j = 0; j < bindings.size(); ++j) {
+        const auto path = at(base + "/variables", j);
+        const auto& binding = bindings[j];
+        StyleDeclarations d;
+        if (const auto parameter = parameter_property(binding.property)) {
+            if (!detail::shader_parameter_identifier(parameter->name))
+                check.error("invalid_identifier", path + "/property",
+                            std::string(detail::shader_parameter_identifier_hint));
+            else if (!properties.insert(binding.property).second)
+                check.error("theme_duplicate_binding", path + "/property", "Bind each property at most once per rule.");
+            name_check(binding.variable.name, path + "/variable/name", check);
+            if (binding.variable.fallback) {
+                if (!parameter_value(*binding.variable.fallback))
+                    check.error("theme_type", path + "/variable/fallback",
+                                "Use a number or color for a shader parameter fallback.");
+                else
+                    value_check(*binding.variable.fallback, path + "/variable/fallback", errors);
+            }
+            continue;
+        }
+        if (assign(d, binding.property, nullptr) == Assignment::unknown)
+            check.error("theme_property", path + "/property",
+                        "Use a ResolvedStyle field name; text fields use text/<field>.");
+        else if (!properties.insert(binding.property).second)
+            check.error("theme_duplicate_binding", path + "/property", "Bind each property at most once per rule.");
+        name_check(binding.variable.name, path + "/variable/name", check);
+        if (binding.variable.fallback) {
+            const auto assignment = assign(d, binding.property, &*binding.variable.fallback);
+            if (assignment == Assignment::wrong_type)
+                check.error("theme_type", path + "/variable/fallback",
+                            "Use the property's exact style type for its fallback.");
+            else if (assignment == Assignment::ok) {
+                // Destination checks also apply to fallbacks that are not used.
+                for (auto diagnostic : validate(d)) {
+                    diagnostic.path = path + "/variable/fallback" + diagnostic.path;
+                    errors.push_back(std::move(diagnostic));
+                }
+            } else
+                value_check(*binding.variable.fallback, path + "/variable/fallback", errors);
+        }
+    }
+    return errors;
+}
+
 std::vector<Diagnostic> validate_theme_bindings(const StyleSheet& sheet) {
     std::vector<Diagnostic> errors;
     Checker check(errors);
@@ -303,56 +369,23 @@ std::vector<Diagnostic> validate_theme_bindings(const StyleSheet& sheet) {
         check.error("theme_binding_bound", "/rules", "Use at most 4096 variable bindings across the candidate.");
         return errors;
     }
-    for (std::size_t i = 0; i < sheet.rules.size(); ++i) {
-        std::set<std::string, std::less<>> properties;
-        const auto& bindings = sheet.rules[i].variables;
-        for (std::size_t j = 0; j < bindings.size(); ++j) {
-            const auto path = at(at("/rules", i) + "/variables", j);
-            const auto& binding = bindings[j];
-            StyleDeclarations d;
-            if (const auto parameter = parameter_property(binding.property)) {
-                if (!detail::shader_parameter_identifier(parameter->name))
-                    check.error("invalid_identifier", path + "/property",
-                                std::string(detail::shader_parameter_identifier_hint));
-                else if (!properties.insert(binding.property).second)
-                    check.error("theme_duplicate_binding", path + "/property",
-                                "Bind each property at most once per rule.");
-                name_check(binding.variable.name, path + "/variable/name", check);
-                if (binding.variable.fallback) {
-                    if (!parameter_value(*binding.variable.fallback))
-                        check.error("theme_type", path + "/variable/fallback",
-                                    "Use a number or color for a shader parameter fallback.");
-                    else
-                        value_check(*binding.variable.fallback, path + "/variable/fallback", errors);
-                }
-                continue;
-            }
-            if (assign(d, binding.property, nullptr) == Assignment::unknown)
-                check.error("theme_property", path + "/property",
-                            "Use a ResolvedStyle field name; text fields use text/<field>.");
-            else if (!properties.insert(binding.property).second)
-                check.error("theme_duplicate_binding", path + "/property", "Bind each property at most once per rule.");
-            name_check(binding.variable.name, path + "/variable/name", check);
-            if (binding.variable.fallback) {
-                const auto assignment = assign(d, binding.property, &*binding.variable.fallback);
-                if (assignment == Assignment::wrong_type)
-                    check.error("theme_type", path + "/variable/fallback",
-                                "Use the property's exact style type for its fallback.");
-                else if (assignment == Assignment::ok) {
-                    // Destination checks also apply to fallbacks that are not used.
-                    for (auto diagnostic : validate(d)) {
-                        diagnostic.path = path + "/variable/fallback" + diagnostic.path;
-                        errors.push_back(std::move(diagnostic));
-                    }
-                } else
-                    value_check(*binding.variable.fallback, path + "/variable/fallback", errors);
-            }
-        }
+    for (std::size_t i = 0; i < sheet.rules.size(); ++i)
+        append(errors, check_bindings(sheet.rules[i].variables, at("/rules", i)));
+    return errors;
+}
+
+std::vector<Diagnostic> validate_look(const WidgetLook& look, const std::string& path) {
+    auto errors = validate(look.declarations, path + "/declarations");
+    append(errors, check_bindings(look.variables, path));
+    for (std::size_t i = 0; i < look.states.size(); ++i) {
+        const auto state = at(path + "/states", i);
+        append(errors, validate(look.states[i].declarations, state + "/declarations"));
+        append(errors, check_bindings(look.states[i].variables, state));
     }
     return errors;
 }
 
-Result<PreparedStyles> prepare_theme(const Theme* theme, const StyleSheet& sheet) {
+Result<PreparedStyles> prepare_theme(const Theme* theme, const StyleSheet& sheet, std::span<const LookSite> looks) {
     std::vector<Diagnostic> errors;
     Checker check(errors);
     std::size_t remaining = max_theme_bindings;
@@ -385,6 +418,8 @@ Result<PreparedStyles> prepare_theme(const Theme* theme, const StyleSheet& sheet
     PreparedStyles result;
     if (theme) result.theme = materialize(theme->defaults, variables, "/theme/defaults", errors);
     result.sheet = materialize(sheet, variables, "/sheet", errors);
+    result.looks.reserve(looks.size());
+    for (const auto& site : looks) result.looks.push_back(materialize(*site.look, variables, site.path, errors));
     if (!errors.empty()) return {std::nullopt, std::move(errors)};
     return {std::move(result), {}};
 }

@@ -1,6 +1,7 @@
 #include <kumihimo/ui/authoring.hpp>
 #include <kumihimo/ui/property_metadata.hpp>
 #include <kumihimo/semantics/semantics.hpp>
+#include <kumihimo/style/widget_tokens.hpp>
 #include "json_detail.hpp"
 #include <array>
 #include <charconv>
@@ -72,6 +73,8 @@ struct ElementData {
     std::optional<std::vector<std::string>> part_classes;
     // The look this node has unless theme or sheet rules replace it, lowered as its widget default.
     StyleDeclarations defaults;
+    // The look the widget shares among every node of this kind, such as each Button's, after `defaults`.
+    std::shared_ptr<const WidgetLook> look;
     AgainSlot again;
     // A control whose pointer capture the runtime facade keeps, recorded under the element's author ID.
     std::optional<SliderControl> slider;
@@ -130,6 +133,9 @@ private:
     bool duplicate_ = false;
 };
 
+// The look every Button shares: its widget default, which theme tokens restyle.
+std::shared_ptr<const WidgetLook> button_look();
+
 struct Lowerer {
     // Makes this generated element the named public part of the widget that owns it.
     static Element part(Element element, std::string name) {
@@ -183,7 +189,9 @@ struct Lowerer {
                              std::map<std::string, DockPanel, std::less<>>&, const DockSpaceProps&);
     static Element scrollbar(bool horizontal, std::string, float, ScrollGeometry, std::string, ScrollbarProps,
                              CommandArguments = {});
-    static Element button(Value<std::string>, std::string, CommandArguments, ButtonProps);
+    // With `look`, the Button takes button_look() as its widget default; a disclosure toggle or an inline option
+    // that lowers as a Button keeps the plain look of its own widget.
+    static Element button(Value<std::string>, std::string, CommandArguments, ButtonProps, bool look = true);
     static Element collection(std::string, ChosenKeys, std::vector<TreeItem>, CollectionProps, std::string_view);
     static Element flat_collection(std::string, ChosenKeys, std::vector<ListItem>, CollectionProps, std::string_view);
     static Element table(std::string, std::vector<TableColumn>, std::vector<DataGridRow>, TableProps, bool);
@@ -512,8 +520,8 @@ struct Lowerer {
                             : data.checked_styles ? (*data.checked_styles)[checked.value_or(false)]
                                                   : data.props.style;
         result.styles.push_back(style);
-        result.defaults.push_back(data.checked_defaults ? (*data.checked_defaults)[checked.value_or(false)]
-                                                        : data.defaults);
+        result.defaults.push_back(
+            {data.checked_defaults ? (*data.checked_defaults)[checked.value_or(false)] : data.defaults, data.look});
         auto style_errors = validate(style, path + "/style");
         for (auto& error : style_errors) {
             if (data.props.source) error.source = DiagnosticSource{*data.props.source, DiagnosticOrigin::argument};
@@ -562,7 +570,8 @@ struct Lowerer {
             }
             if (data.checked_text && checked) node.properties["text"] = (*data.checked_text)[*checked];
             if (data.checked_styles && checked) result.styles[current] = (*data.checked_styles)[*checked];
-            if (data.checked_defaults && checked) result.defaults[current] = (*data.checked_defaults)[*checked];
+            if (data.checked_defaults && checked)
+                result.defaults[current].declarations = (*data.checked_defaults)[*checked];
             if (data.disabled) {
                 property = "disabled";
                 node.properties["disabled"] = data.disabled->snapshot(runtime);
@@ -1087,12 +1096,37 @@ Element detail::Lowerer::icon_box(std::string svg, std::optional<std::string> id
     return Element(std::move(data));
 }
 
+namespace {
+// A theme binding of `property` to the token, falling back to its default value.
+ThemeBinding token_binding(std::string property, WidgetToken token) {
+    return {std::move(property), token_reference(token)};
+}
+StyleStates hovered() { return {.hover = true}; }
+} // namespace
+
+std::shared_ptr<const WidgetLook> detail::button_look() {
+    // A control fill inside a subtle 1-unit border, the body text color and the control radius and padding; hover
+    // and press change the fill, focus the border color and disabled the text color, so no state moves the label.
+    static const auto look = std::make_shared<const WidgetLook>(WidgetLook{
+        .declarations = {.border = Edges{1, 1, 1, 1}},
+        .variables = {token_binding("padding", WidgetToken::control_padding),
+                      token_binding("corner_radius", WidgetToken::control_radius),
+                      token_binding("background", WidgetToken::control),
+                      token_binding("border_color", WidgetToken::border), token_binding("color", WidgetToken::text)},
+        .states = {{hovered(), {}, {token_binding("background", WidgetToken::control_hover)}},
+                   {{.active = true}, {}, {token_binding("background", WidgetToken::control_pressed)}},
+                   {{.focus = true}, {}, {token_binding("border_color", WidgetToken::focus)}},
+                   {{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}});
+    return look;
+}
+
 Element detail::Lowerer::button(Value<std::string> label, std::string action, CommandArguments arguments,
-                                ButtonProps props) {
-    const auto again =
-        detail::again(props, [=](ButtonProps p) { return Lowerer::button(label, action, arguments, std::move(p)); });
+                                ButtonProps props, bool look) {
+    const auto again = detail::again(
+        props, [=](ButtonProps p) { return Lowerer::button(label, action, arguments, std::move(p), look); });
     auto data = std::make_shared<detail::ElementData>();
     data->props = std::move(props.node);
+    if (look) data->look = button_look();
     data->disabled = std::move(props.disabled);
     data->action = std::move(action);
     data->arguments = std::move(arguments);
@@ -1728,8 +1762,8 @@ detail::Lowerer::collection_row(const std::string& prefix, const std::optional<S
         entry->properties["expanded"] = value.expanded;
         entry->events["expand"] = value.toggle_action;
         entry->events["collapse"] = value.toggle_action;
-        auto toggle =
-            Button(value.expanded ? "-" : "+", value.toggle_action, {.node = part(prefix + "-toggle-" + value.key)});
+        auto toggle = button(value.expanded ? "-" : "+", value.toggle_action, {},
+                             {.node = part(prefix + "-toggle-" + value.key)}, false);
         auto toggle_data = std::make_shared<ElementData>(*toggle.data_);
         toggle_data->properties["focusable"] = false;
         entry->children.push_back(Element(std::move(toggle_data)));
@@ -2818,9 +2852,9 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, std::v
                 const StyleDeclarations marker{
                     .justify = Justify::center, .align = Align::center, .width = Dimension::points(16), .shrink = 0.f};
                 if (branch) {
-                    auto toggle =
-                        Button(value.expanded ? "-" : "+", value.toggle_action,
-                               {.node = {.id = prefix + "-toggle-" + value.key, .style = marker, .source = source}});
+                    auto toggle = button(
+                        value.expanded ? "-" : "+", value.toggle_action, {},
+                        {.node = {.id = prefix + "-toggle-" + value.key, .style = marker, .source = source}}, false);
                     auto toggle_data = std::make_shared<ElementData>(*toggle.data_);
                     toggle_data->properties["focusable"] = false;
                     line->children.push_back(Element(std::move(toggle_data)));
@@ -2958,9 +2992,9 @@ Element Dropdown(std::string label, std::string selected, std::vector<DropdownOp
     children.push_back(Element(std::move(trigger)));
     if (props.expanded) {
         for (auto& option : options)
-            children.push_back(
-                Button((option.key == selected ? "* " : "") + option.label, std::move(option.action),
-                       {.node = control("-option-" + option.key), .disabled = props.disabled || option.disabled}));
+            children.push_back(detail::Lowerer::button(
+                (option.key == selected ? "* " : "") + option.label, std::move(option.action), {},
+                {.node = control("-option-" + option.key), .disabled = props.disabled || option.disabled}, false));
     }
     auto data = std::make_shared<detail::ElementData>();
     props.node.style.direction = FlexDirection::column;

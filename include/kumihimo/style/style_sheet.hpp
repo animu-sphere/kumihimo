@@ -3,6 +3,7 @@
 #include <kumihimo/style/resolved_style.hpp>
 #include <kumihimo/ui/tree.hpp>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -205,6 +206,40 @@ struct InteractionState {
     bool operator==(const InteractionState&) const = default;
 };
 
+// One state look of a WidgetLook: what the node shows while every required state matches it, such as a Button's
+// pressed fill. Literal declarations apply first; each variable then replaces its field.
+struct WidgetStateLook {
+    StyleStates states;
+    StyleDeclarations declarations;
+    std::vector<ThemeBinding> variables;
+    bool operator==(const WidgetStateLook&) const = default;
+};
+// The look a widget gives every node of one kind it generates, such as each Button, shared by those nodes. Its
+// base declarations and variables apply first, then each state look whose states the node matches, in order. Its
+// variables read the theme's variables, so a theme restyles the widget, and their fallbacks give the look where the
+// theme has none of those names. The theme's and sheet's rules replace what it declares, as for any widget default.
+struct WidgetLook {
+    StyleDeclarations declarations;
+    std::vector<ThemeBinding> variables;
+    std::vector<WidgetStateLook> states;
+    bool operator==(const WidgetLook&) const = default;
+};
+// One node's widget default: the node's own declarations, such as a Slider track's width, then its widget's shared
+// look, when it has one.
+struct WidgetDefault {
+    WidgetDefault() = default;
+    WidgetDefault(StyleDeclarations declarations) : declarations(std::move(declarations)) {}
+    WidgetDefault(StyleDeclarations declarations, std::shared_ptr<const WidgetLook> look)
+        : declarations(std::move(declarations)), look(std::move(look)) {}
+    StyleDeclarations declarations;
+    std::shared_ptr<const WidgetLook> look;
+    // Equal when the declarations are equal and the looks are the same look or equal looks.
+    bool operator==(const WidgetDefault& other) const {
+        return declarations == other.declarations &&
+               (look == other.look || (look && other.look && *look == *other.look));
+    }
+};
+
 // Borrowed for one resolution pass.
 struct StyleInput {
     const UiTree* tree = nullptr;
@@ -213,14 +248,15 @@ struct StyleInput {
     std::span<const StyleDeclarations> overrides; // Empty, or one instance override per node by NodeHandle::index.
     const Theme* theme = nullptr;                 // Optional borrowed theme; no implicit global theme.
     // Empty, or one widget default per node by NodeHandle::index: the look a widget gives a part it generates, such
-    // as a Slider's track, which theme and sheet rules replace, unlike an instance override.
-    std::span<const StyleDeclarations> defaults;
+    // as a Slider's track or a Button, which theme and sheet rules replace, unlike an instance override.
+    std::span<const WidgetDefault> defaults;
 };
 
 std::vector<Diagnostic> validate(const StyleInput&);
 
 // Full-tree resolution, one style per node by NodeHandle::index: primitive defaults, inherited
-// text and color from the parent, the node's widget default, theme rules, sheet rules, then the node's override.
+// text and color from the parent, the node's widget default (its declarations, then its look's base and matching
+// state looks), theme rules, sheet rules, then the node's override.
 // Fails with validate() diagnostics, or with resolved-value conflicts under /nodes/<index>.
 Result<std::vector<ResolvedStyle>> resolve_styles(const StyleInput&);
 

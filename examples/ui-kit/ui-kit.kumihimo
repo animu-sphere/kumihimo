@@ -1,14 +1,26 @@
 // The UI Kit's gallery of every widget kind that `kumihimo_view schema` lists, in the default look. Each kind's
 // sample carries the kind's name in kebab case as its ID, such as "combo-box" for ComboBox, which main.cpp checks
 // against the schema, so a new kind fails the UI Kit until it is shown here. The widgets carry no styles of their
-// own: only the gallery's frame, its cards and headings, is styled, and main.cpp's C++-only cards use the same
-// classes.
+// own, except the Primary Button that shows an application's style: only the gallery's frame, its cards and
+// headings, is styled, and main.cpp's C++-only cards use the same classes.
 
-// The canvas behind the cards, which main.cpp gives the screen's root.
+// The widget tokens the frame reads, with the default look's values. The host's theme supplies the variables of
+// these names, the same ones the widgets read, so switching to the dark theme restyles the frame with them.
+token canvas: color = #F7F7F9
+token surface: color = #FFFFFF
+token border: color = #E0E0E6
+token text: color = #18181B
+token text_secondary: color = #52525B
+token text_muted: color = #646470
+token accent: color = #5558D9
+token on_accent: color = #FFFFFF
+
+// The canvas behind the cards, which main.cpp gives the screen's root, and the text color every element inherits.
 style Kit {
     padding: 24
     gap: 16
-    background: #F2F2F5
+    background: token(canvas)
+    color: token(text)
 }
 
 // One column of cards.
@@ -22,21 +34,30 @@ style Card {
     padding: 16
     gap: 12
     border: 1
-    border_color: #DDDDE3
+    border_color: token(border)
     corner_radius: 8
-    background: #FFFFFF
+    background: token(surface)
 }
 
 // A card's family name.
 style Heading {
     font_size: 14
-    color: #52525B
+    color: token(text_secondary)
 }
 
 // A note under a sample, such as what a state is.
 style Note {
     font_size: 12
-    color: #71717A
+    color: token(text_muted)
+}
+
+// An application's own Button style over the default look, through the public styling surface only: an accent
+// fill read from the theme, and a hover state. Its label is a part, so a part block could restyle it alone.
+style Primary {
+    background: token(accent)
+    border_color: token(accent)
+    color: token(on_accent)
+    hover { opacity: 0.85 }
 }
 
 view UiKit {
@@ -94,6 +115,8 @@ view UiKit {
                         Button { id: button  label: "Save"  on activate: ui_kit.activate }
                         Button { id: "button-cancel"  label: "Cancel"  on activate: ui_kit.activate }
                     }
+                    Button { id: "button-primary"  label: "Publish"  on activate: ui_kit.activate  style: Primary }
+                    Text { text: "Primary: an application style"  style: Note }
                 }
                 Column {
                     id: "card-toggles"

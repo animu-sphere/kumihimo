@@ -2027,13 +2027,13 @@ view Styled {
     same(cpp, view, "A focused view style must present what the focused host rules present");
     check(element(view, "apply").style.background == blue, "A host state rule must outrank a view's base rule");
 
-    // A sheet the host gives later keeps the view's styles after it.
+    // A sheet the host gives later keeps the view's styles after it; the old sheet's radius gives way to the Button look's.
     (void)take(view.update([&](Change& change) {
         change.focus("other");
         change.sheet(StyleSheet{{{StyleSelector::of_class("Primary"), {.border_color = red}, {}}}});
     }));
     check(element(view, "apply").style.background == primary && element(view, "apply").style.border_color == red &&
-              element(view, "apply").style.corner_radius == 0,
+              element(view, "apply").style.corner_radius == 6,
           "A replaced host sheet must keep the view's styles after it");
 
     // A reload applies an edited style; a rejected one keeps the accepted styles.

@@ -1504,9 +1504,9 @@ struct BoundCommand {
 struct Presentation {
     UiDocument document;
     std::vector<StyleDeclarations> styles; // Ordinary preorder instance overrides.
-    // Preorder widget defaults, one per node: the look a widget gives a part it generates, such as a Slider's track,
-    // which theme and sheet rules replace. Pass them as StyleInput::defaults beside `styles`.
-    std::vector<StyleDeclarations> defaults;
+    // Preorder widget defaults, one per node: the look a widget gives a part it generates, such as a Slider's track
+    // or a Button, which theme and sheet rules replace. Pass them as StyleInput::defaults beside `styles`.
+    std::vector<WidgetDefault> defaults;
     DocumentSourceMap sources;
     // The settled editing state of each text field (an owner with edit_role) under its author ID.
     std::map<std::string, TextEditState, std::less<>> edits;
