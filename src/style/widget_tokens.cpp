@@ -5,9 +5,10 @@
 namespace kumihimo {
 namespace {
 constexpr std::array<std::string_view, widget_token_count> names{
-    "canvas",        "surface", "control",        "control_hover",  "control_pressed", "border",
-    "border_strong", "text",    "text_secondary", "text_muted",     "text_disabled",   "accent",
-    "on_accent",     "focus",   "control_radius", "control_padding"};
+    "canvas",        "surface", "control",        "control_hover",   "control_pressed", "border",
+    "border_strong", "text",    "text_secondary", "text_muted",      "text_disabled",   "accent",
+    "on_accent",     "focus",   "control_radius", "control_padding", "control_height",  "control_gap",
+    "gap_small",     "gap",     "gap_large",      "surface_radius",  "surface_padding"};
 
 // An opaque sRGB color from 0xRRGGBB.
 constexpr Color hex(std::uint32_t rgb) {
@@ -44,6 +45,20 @@ ThemeValue value(WidgetToken token, bool dark) {
             return 6.f;
         case WidgetToken::control_padding:
             return Edges{5, 12, 5, 12};
+        case WidgetToken::control_height:
+            return 32.f;
+        case WidgetToken::control_gap:
+            return 6.f;
+        case WidgetToken::gap_small:
+            return 4.f;
+        case WidgetToken::gap:
+            return 8.f;
+        case WidgetToken::gap_large:
+            return 16.f;
+        case WidgetToken::surface_radius:
+            return 8.f;
+        case WidgetToken::surface_padding:
+            return Edges{16, 16, 16, 16};
         default: {
             const auto& pair = colors[static_cast<std::size_t>(token)];
             return hex(dark ? pair.dark : pair.light);
@@ -51,11 +66,30 @@ ThemeValue value(WidgetToken token, bool dark) {
     }
 }
 
+// The default role table's size and weight, which needs no font; a role it leaves out, the icon role, takes ui's.
+FontRoleStyle role_style(FontRole role) {
+    static const auto roles = default_font_roles({}, {});
+    return roles[role].value_or(*roles.ui);
+}
+
 Theme palette(bool dark) {
     Theme theme;
-    theme.variables.reserve(widget_token_count);
+    theme.variables.reserve(widget_token_count + 2 * all_font_roles.size());
     for (const auto token : all_widget_tokens)
         theme.variables.push_back({std::string(to_string(token)), value(token, dark)});
+    // The default roles' sizes and weights, and the rules that bind an element naming a role to them; the role's
+    // font stays the host's to set.
+    const auto roles = default_font_roles({}, {});
+    for (const auto role : all_font_roles) {
+        const auto& style = roles[role];
+        if (!style) continue;
+        const auto size = font_role_size_variable(role), weight = font_role_weight_variable(role);
+        theme.variables.push_back({size, ThemeValue{style->size}});
+        theme.variables.push_back({weight, ThemeValue{style->weight}});
+        theme.defaults.rules.push_back(
+            {.selector = StyleSelector::of_class(font_role_class(role)),
+             .variables = {{"text/size", {size, std::nullopt}}, {"text/weight", {weight, std::nullopt}}}});
+    }
     return theme;
 }
 } // namespace
@@ -72,6 +106,13 @@ ThemeValue default_token_value(WidgetToken token) { return value(token, false); 
 ThemeValue dark_token_value(WidgetToken token) { return value(token, true); }
 ThemeReference token_reference(WidgetToken token) {
     return {std::string(to_string(token)), default_token_value(token)};
+}
+
+ThemeReference font_role_size_reference(FontRole role) {
+    return {font_role_size_variable(role), ThemeValue{role_style(role).size}};
+}
+ThemeReference font_role_weight_reference(FontRole role) {
+    return {font_role_weight_variable(role), ThemeValue{role_style(role).weight}};
 }
 
 Theme default_theme() { return palette(false); }

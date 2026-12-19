@@ -1105,18 +1105,24 @@ StyleStates hovered() { return {.hover = true}; }
 } // namespace
 
 std::shared_ptr<const WidgetLook> detail::button_look() {
-    // A control fill inside a subtle 1-unit border, the body text color and the control radius and padding; hover
-    // and press change the fill, focus the border color and disabled the text color, so no state moves the label.
-    static const auto look = std::make_shared<const WidgetLook>(WidgetLook{
-        .declarations = {.border = Edges{1, 1, 1, 1}},
-        .variables = {token_binding("padding", WidgetToken::control_padding),
-                      token_binding("corner_radius", WidgetToken::control_radius),
-                      token_binding("background", WidgetToken::control),
-                      token_binding("border_color", WidgetToken::border), token_binding("color", WidgetToken::text)},
-        .states = {{hovered(), {}, {token_binding("background", WidgetToken::control_hover)}},
-                   {{.active = true}, {}, {token_binding("background", WidgetToken::control_pressed)}},
-                   {{.focus = true}, {}, {token_binding("border_color", WidgetToken::focus)}},
-                   {{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}});
+    // A control fill inside a subtle 1-unit border, at least the control height with its content centered, the body
+    // text color and the ui font role's size and weight, and the control radius, padding and gap; hover and press
+    // change the fill, focus the border color and disabled the text color, so no state moves the label.
+    static const auto look = std::make_shared<const WidgetLook>(
+        WidgetLook{.declarations = {.justify = Justify::center, .align = Align::center, .border = Edges{1, 1, 1, 1}},
+                   .variables = {token_binding("padding", WidgetToken::control_padding),
+                                 token_binding("min_height", WidgetToken::control_height),
+                                 token_binding("gap", WidgetToken::control_gap),
+                                 token_binding("corner_radius", WidgetToken::control_radius),
+                                 token_binding("background", WidgetToken::control),
+                                 token_binding("border_color", WidgetToken::border),
+                                 token_binding("color", WidgetToken::text),
+                                 {"text/size", font_role_size_reference(FontRole::ui)},
+                                 {"text/weight", font_role_weight_reference(FontRole::ui)}},
+                   .states = {{hovered(), {}, {token_binding("background", WidgetToken::control_hover)}},
+                              {{.active = true}, {}, {token_binding("background", WidgetToken::control_pressed)}},
+                              {{.focus = true}, {}, {token_binding("border_color", WidgetToken::focus)}},
+                              {{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}});
     return look;
 }
 
@@ -1140,7 +1146,9 @@ Element detail::Lowerer::button(Value<std::string> label, std::string action, Co
         auto& style = data->props.style;
         if (!style.direction) style.direction = FlexDirection::row;
         if (!style.align) style.align = Align::center;
-        if (!style.gap) style.gap = 6.f;
+        // The Button look's control gap separates the icon from the label; a plain Button lowered without it
+        // keeps a fixed one.
+        if (!look && !style.gap) style.gap = 6.f;
         auto id = data->props.id ? std::optional(*data->props.id + "-icon") : std::nullopt;
         data->children.push_back(detail::Lowerer::part(
             detail::Lowerer::icon_box(std::move(props.icon), std::move(id), data->props.source), "icon"));

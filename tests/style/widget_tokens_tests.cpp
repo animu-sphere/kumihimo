@@ -76,20 +76,61 @@ void tokens_and_palettes() {
     check(dark_token_value(WidgetToken::control_padding) == default_token_value(WidgetToken::control_padding) &&
               std::get<float>(default_token_value(WidgetToken::control_radius)) == 6,
           "Both palettes share geometry");
+    check(std::get<float>(default_token_value(WidgetToken::control_height)) == 32 &&
+              std::get<float>(default_token_value(WidgetToken::gap)) == 8 &&
+              dark_token_value(WidgetToken::surface_padding) == ThemeValue{Edges{16, 16, 16, 16}},
+          "The geometry tokens have their default values in both palettes");
+    // Five default font roles, each a size and a weight variable and a rule for its class; icon is the host's.
+    constexpr std::size_t role_variables = 10, role_rules = 5;
     for (const auto& theme : {default_theme(), dark_theme()}) {
-        check(validate(theme).empty() && theme.variables.size() == widget_token_count && theme.defaults.rules.empty(),
-              "Each palette is a valid theme of every token and no rules");
+        check(validate(theme).empty() && theme.variables.size() == widget_token_count + role_variables &&
+                  theme.defaults.rules.size() == role_rules,
+              "Each palette is a valid theme of every token and the default font roles' sizes and weights");
+        check(theme.defaults == default_theme().defaults, "Both palettes share the font role rules");
     }
+    check(font_role_size_reference(FontRole::heading) == ThemeReference{"font.heading.size", ThemeValue{18.f}} &&
+              font_role_weight_reference(FontRole::heading) ==
+                  ThemeReference{"font.heading.weight", ThemeValue{std::uint16_t{600}}} &&
+              font_role_size_reference(FontRole::icon) == ThemeReference{"font.icon.size", ThemeValue{14.f}},
+          "A role reference falls back to the default role table, and the icon role to ui");
     auto brand = default_theme();
     set_token(brand, WidgetToken::accent, green);
     set_token(brand, WidgetToken::accent, red);
-    check(brand.variables.size() == widget_token_count &&
+    check(brand.variables.size() == widget_token_count + role_variables &&
               std::get<Color>(
                   std::get<ThemeValue>(brand.variables[static_cast<std::size_t>(WidgetToken::accent)].value)) == red,
           "set_token replaces the variable of its name");
     Theme empty;
     set_token(empty, WidgetToken::focus, blue);
     check(empty.variables.size() == 1 && empty.variables[0].name == "focus", "set_token adds a missing variable");
+}
+
+// An element naming a font role takes the role's size and weight from either palette, without a registered font, and
+// set_font_roles replaces the palette's role rule with one that binds the host's font too.
+void font_roles_in_palettes() {
+    UiDocument document;
+    UiNode caption;
+    caption.kind = NodeKind::text;
+    caption.id = "caption";
+    caption.classes = {font_role_class(FontRole::caption)};
+    caption.properties["text"] = std::string("Note");
+    document.root.children = {caption};
+    const auto ui = UiTree::create(document);
+    check(bool(ui), "Font role fixture document is valid");
+    const auto index = (*ui.value)->find("caption")->index;
+    StyleSheet sheet;
+    for (const auto& theme : {default_theme(), dark_theme()}) {
+        const auto styles = take_styles(resolve_styles({ui.value->get(), &sheet, {}, {}, &theme}));
+        check(styles[index].text.size == 12 && styles[index].text.weight == 400 &&
+                  styles[index].text.font == styles[0].text.font,
+              "A palette gives a role its size and weight and leaves the font inherited");
+    }
+    auto theme = default_theme();
+    set_font_roles(theme, default_font_roles(FontId{7}, FontId{8}));
+    const auto styles = take_styles(resolve_styles({ui.value->get(), &sheet, {}, {}, &theme}));
+    check(styles[index].text.font == FontId{7} && styles[index].text.size == 12 &&
+              theme.variables.size() == widget_token_count + 15 && theme.defaults.rules.size() == 5,
+          "set_font_roles replaces a palette's role variables and rules");
 }
 
 void look_resolution() {
@@ -179,6 +220,7 @@ void look_diagnostics() {
 int main() {
     try {
         tokens_and_palettes();
+        font_roles_in_palettes();
         look_resolution();
         look_diagnostics();
         std::cout << "Widget token and look checks passed\n";

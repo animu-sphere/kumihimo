@@ -64,9 +64,12 @@ SettingsAppearance appearance(bool compact, bool feedback = false) {
         {StyleSelector::of_id("settings"),
          {},
          {token("text/size", "body-size"), token("color", "ink"), token("gap", "spacing")}},
+        // A Button's look sets its own text size and ink, as a CSS button does, so the shared control rule binds
+        // both to the application's body text.
         {StyleSelector::of_class("control"),
          {.corner_radius = 1.f},
-         {token("padding", "control-padding"), token("background", "surface"), token("color", "ink")}}};
+         {token("padding", "control-padding"), token("background", "surface"), token("color", "ink"),
+          token("text/size", "body-size")}}};
     result.sheet.rules = {
         {StyleSelector::of_class("control"),
          {.border = Edges{1, 1, 1, 1}, .border_color = Color{0.35f, 0.4f, 0.5f, 1}, .corner_radius = 4.f}},
