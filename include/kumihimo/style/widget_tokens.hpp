@@ -27,6 +27,7 @@ enum class WidgetToken : std::uint8_t {
     accent,          // The emphasis color, such as a selection or a primary action.
     on_accent,       // Text on an accent fill.
     focus,           // The focused control's indicator.
+    selection,       // A selected row's fill, under body text.
     control_radius,  // A control's corner radius, in logical units.
     control_padding, // The space inside a control around its content, in logical units.
     control_height,  // A single-line control's minimum height, such as a Button's.
@@ -37,20 +38,31 @@ enum class WidgetToken : std::uint8_t {
     surface_radius,  // A surface's corner radius, such as a card's or a panel's.
     surface_padding, // The space inside a surface around its content.
 };
-inline constexpr std::size_t widget_token_count = 23;
-inline constexpr std::array<WidgetToken, widget_token_count> all_widget_tokens{
-    WidgetToken::canvas,          WidgetToken::surface,
-    WidgetToken::control,         WidgetToken::control_hover,
-    WidgetToken::control_pressed, WidgetToken::border,
-    WidgetToken::border_strong,   WidgetToken::text,
-    WidgetToken::text_secondary,  WidgetToken::text_muted,
-    WidgetToken::text_disabled,   WidgetToken::accent,
-    WidgetToken::on_accent,       WidgetToken::focus,
-    WidgetToken::control_radius,  WidgetToken::control_padding,
-    WidgetToken::control_height,  WidgetToken::control_gap,
-    WidgetToken::gap_small,       WidgetToken::gap,
-    WidgetToken::gap_large,       WidgetToken::surface_radius,
-    WidgetToken::surface_padding};
+inline constexpr std::size_t widget_token_count = 24;
+inline constexpr std::array<WidgetToken, widget_token_count> all_widget_tokens{WidgetToken::canvas,
+                                                                               WidgetToken::surface,
+                                                                               WidgetToken::control,
+                                                                               WidgetToken::control_hover,
+                                                                               WidgetToken::control_pressed,
+                                                                               WidgetToken::border,
+                                                                               WidgetToken::border_strong,
+                                                                               WidgetToken::text,
+                                                                               WidgetToken::text_secondary,
+                                                                               WidgetToken::text_muted,
+                                                                               WidgetToken::text_disabled,
+                                                                               WidgetToken::accent,
+                                                                               WidgetToken::on_accent,
+                                                                               WidgetToken::focus,
+                                                                               WidgetToken::selection,
+                                                                               WidgetToken::control_radius,
+                                                                               WidgetToken::control_padding,
+                                                                               WidgetToken::control_height,
+                                                                               WidgetToken::control_gap,
+                                                                               WidgetToken::gap_small,
+                                                                               WidgetToken::gap,
+                                                                               WidgetToken::gap_large,
+                                                                               WidgetToken::surface_radius,
+                                                                               WidgetToken::surface_padding};
 
 // The theme variable's name, the enumerator's own, such as "control_hover".
 std::string_view to_string(WidgetToken) noexcept;

@@ -79,6 +79,7 @@ A `WidgetDefault` is one node's widget default: its own `declarations`, which th
 | `accent` | `Color` | `#5558D9` | `#A5A6FF` | emphasis, selection, toast action |
 | `on_accent` | `Color` | `#FFFFFF` | `#18181B` | text on `accent` |
 | `focus` | `Color` | `#5558D9` | `#A5A6FF` | Button and toast button `focus` border |
+| `selection` | `Color` | `#E6E6FA` | `#2C2D4F` | a selected TreeTable row's fill |
 | `control_radius` | `float` | `6` | `6` | Button corner radius |
 | `control_padding` | `Edges` | `5 12 5 12` | `5 12 5 12` | Button padding |
 | `control_height` | `float` | `32` | `32` | Button minimum height |
@@ -95,7 +96,9 @@ The Button look is a 1-unit border, centered content and these bindings, with th
 
 The [StatusBar](../guides/status-bar.md) look is a 24-unit strip with 8 units of padding at each side and 16-unit line height: a `surface` fill under a 1-unit `border` top border, `text_secondary` text in the `caption` role's size and weight, and `gap_large` between its item groups; its `leading` and `trailing` parts share a look with `gap_large` between their items. What keeps the bar one clipped row, and the leading items clipped while the trailing ones keep their width, stays instance declarations.
 
-The [toast](../guides/toast.md#restyle-its-parts) looks are a `surface` card inside a 1-unit `border` border with `surface_radius` corners, `text` text and a soft shadow; action and Dismiss buttons with no fill, a 1-unit transparent border and 1 by 7 units of padding, in `accent` and `text_secondary`, that fill with `control_hover` and `control_pressed`, turn the border to `focus` and the label to `text_disabled` when disabled; and `gap` between the toasts and in each body. A mark's severity color is its widget default. Widgets other than Button, StatusBar and the toasts keep their earlier defaults until they read tokens.
+The [toast](../guides/toast.md#restyle-its-parts) looks are a `surface` card inside a 1-unit `border` border with `surface_radius` corners, `text` text and a soft shadow; action and Dismiss buttons with no fill, a 1-unit transparent border and 1 by 7 units of padding, in `accent` and `text_secondary`, that fill with `control_hover` and `control_pressed`, turn the border to `focus` and the label to `text_disabled` when disabled; and `gap` between the toasts and in each body. A mark's severity color is its widget default.
+
+A [TreeTable](../guides/tree-table.md) row's look has only a `selected` state, which fills the row with `selection`; unselected rows have no fill. Widgets other than Button, StatusBar, the toasts and TreeTable rows keep their earlier defaults until they read tokens.
 
 ## Implemented widget parts
 

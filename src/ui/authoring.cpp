@@ -135,6 +135,8 @@ private:
 
 // The look every Button shares: its widget default, which theme tokens restyle.
 std::shared_ptr<const WidgetLook> button_look();
+// The look every TreeTable row shares: the selection fill on a selected row.
+std::shared_ptr<const WidgetLook> tree_table_row_look();
 
 struct Lowerer {
     // Makes this generated element the named public part of the widget that owns it.
@@ -1130,6 +1132,12 @@ std::shared_ptr<const WidgetLook> detail::button_look() {
                               {{.active = true}, {}, {token_binding("background", WidgetToken::control_pressed)}},
                               {{.focus = true}, {}, {token_binding("border_color", WidgetToken::focus)}},
                               {{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}});
+    return look;
+}
+
+std::shared_ptr<const WidgetLook> detail::tree_table_row_look() {
+    static const auto look = std::make_shared<const WidgetLook>(
+        WidgetLook{.states = {{{.selected = true}, {}, {token_binding("background", WidgetToken::selection)}}}});
     return look;
 }
 
@@ -2835,6 +2843,7 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, std::v
         style.display = shown ? Display::grid : Display::none;
         auto row = table_row(id, std::move(style), widths, source);
         row->part = "row";
+        row->look = tree_table_row_look();
         row->properties["collection_role"] = std::string("tree_item");
         row->properties["selected"] = selected;
         row->properties["labelled_by"] = NodeReference{prefix + "-label-" + value.key};
