@@ -290,7 +290,7 @@ struct Menu {
     static constexpr kumihimo::Size blob_radius{.75f, .75f};
     // Corner emblem drawn by mosaic.slang (fill-texture-v1) from the view's imported tiles.ppm, which the host binds
     // as `mosaic_tiles` with one sRGB texel per kumihimo; its grout-colored background is the declared fallback.
-    // The theme's `grout` variable supplies the shader's grout parameter through the view's token.
+    // The theme's `grout` variable supplies the shader's grout parameter and that fallback through the view's token.
     // A glint sweeps the tiles at `mosaic_rate` radians per host second.
     static constexpr const char* mosaic = "kumihimo.example.mosaic";
     static constexpr kumihimo::ImageHandle mosaic_tiles{atlas_pages_per_slot * frames_in_flight + 1};

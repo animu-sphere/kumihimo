@@ -380,7 +380,7 @@ A style lowers into the [shared cascade](styling.md#implemented-prototype-style-
 
 | Token type | Fields |
 | --- | --- |
-| `color` | `background`, `color`, `border_color`, and a shader fill's or shape's color parameters |
+| `color` | `background`, `color`, `border_color`, a shader fill's or shape's color parameters, and a shader fill's `fallback` |
 | `number` | `gap`, `corner_radius`, `grow`, `font_size`, and a shader fill's or shape's number parameters |
 | `edges` | `padding`, `margin`, `border` (one, two or four numbers) |
 | `size` | `width`, `height` (points, a percentage, `min_content`, `max_content` or `fit_content`) |
@@ -390,7 +390,7 @@ A style lowers into the [shared cascade](styling.md#implemented-prototype-style-
 A `background` declares the element's whole fill whether its value is written or a token, so a color token clears the gradient and the shader fill and a gradient token clears the color and the shader fill; a hover block reading a color token therefore hides a base rule's gradient token. A token names a theme variable the whole view shares: a file declares a name once and two files never declare one, reported as `view_syntax` and `view_import`. A file reads its own tokens and those of the files it imports. Diagnostics:
 
 - `view_syntax`: a type other than `color`, `number`, `edges`, `size`, `font` or `gradient`.
-- `view_value`: a default of the wrong type; a token of another type than the field takes; a property that takes no token; a fill setting or a texture or point parameter given a token; and a token read outside a style, which elements cannot do because their own properties are instance values.
+- `view_value`: a default of the wrong type; a token of another type than the field takes; a property that takes no token; a fill setting other than `fallback`, a shape setting, or a texture or point parameter given a token; and a token read outside a style, which elements cannot do because their own properties are instance values.
 - `view_name`: a token the file does not declare or import, and a font token's default the host did not register.
 
 `check_view` checks tokens without a host, leaving a font token's default unchecked as it leaves other fonts.
@@ -411,7 +411,7 @@ A parameter the view leaves out takes the declaration's editor default. Four mem
 | `time` | The shader time at host time 0 | 0 |
 | `time_rate` | Shader seconds per host second; 0 is a static fill | 0 |
 | `opacity` | A number from 0 to 1 that scales the shader's alpha | 1 |
-| `fallback` | The color or [gradient](#implemented-kumihimo-views) painted where no backend draws the shader | Transparent |
+| `fallback` | The color or [gradient](#implemented-kumihimo-views) painted where no backend draws the shader; in a style, a `color` token, which binds the background color the fill declares as `background: token(...)` does | Transparent |
 
 These members read numbers and colors as parameters do. Because every composition asks the resolver again, a host value the fill reads changes it on the next replacement. After a shader reload, the next replacement, such as the change that gives the runtime the reloaded [shader declarations](#implemented-c-runtime-facade), is checked against the new declaration; values it no longer accepts reject that replacement with the accepted presentation kept. Diagnostics:
 
