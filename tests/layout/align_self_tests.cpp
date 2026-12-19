@@ -124,8 +124,9 @@ void column_widths_measure_heights() {
     f.styles[5].height = Dimension::points(10);
     f.styles[6].height = Dimension::points(5);
     auto result = f.layout({300, 300});
-    check(result.boxes[2].border_box == rect(0, 0, 60, 10) && result.boxes[6].border_box.origin.y == 20,
-          "A started wrapping row keeps its single-line natural width");
+    check(result.boxes[2].border_box == rect(0, 0, 50, 20) && result.boxes[4].border_box == rect(0, 10, 30, 10) &&
+              result.boxes[6].border_box.origin.y == 30,
+          "A started wrapping row must narrow to the column's width and wrap there");
 
     row.align_self = AlignSelf::stretch;
     f.styles[5].align_self = AlignSelf::end;
@@ -138,8 +139,11 @@ void column_widths_measure_heights() {
 
     row.align_self = AlignSelf::center;
     result = f.layout({300, 300});
-    check(result.boxes[2].border_box == rect(0, 0, 60, 10),
-          "Centered overflow must stay at the leading edge, like the parent's align");
+    check(result.boxes[2].border_box == rect(0, 0, 50, 20), "A centered wrapping row must narrow and wrap too");
+    f.styles[3].width = Dimension::points(60);
+    result = f.layout({300, 300});
+    check(result.boxes[2].border_box == rect(0, 0, 60, 20),
+          "A child narrowed only to its min-content width must overflow at the leading edge, like the parent's align");
 }
 
 // Root column (0) holding a 100-wide wrapping row (1) that starts its children: 40x10, 40x30 and 40x10 boxes

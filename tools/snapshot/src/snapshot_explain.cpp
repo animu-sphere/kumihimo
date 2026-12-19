@@ -64,6 +64,8 @@ std::string axis(const JsonValue& a, std::string_view name) {
         why = "between its offsets in a containing box of " + available;
     else if (source == "layer")
         why = "fitted from " + requested + " to the viewport boundary or its anchor";
+    else if (source == "narrowed")
+        why = "narrowed from " + requested + " to its parent's room, not below its min-content width";
     else
         why = source;
     const auto limited = field(a, "limited");

@@ -18,9 +18,9 @@ namespace kumihimo {
 inline constexpr std::uint32_t snapshot_bundle_version = 1;
 inline constexpr std::size_t max_snapshot_generations = 256;
 // layout.json spellings of SizeSource, in enumerator order.
-inline constexpr std::array<std::string_view, 13> layout_size_sources{
+inline constexpr std::array<std::string_view, 14> layout_size_sources{
     "fixed",    "percent",   "min_content", "max_content", "fit_content", "aspect_ratio", "content",
-    "viewport", "stretched", "grown",       "shrunk",      "offsets",     "layer"};
+    "viewport", "stretched", "grown",       "shrunk",      "offsets",     "layer",        "narrowed"};
 
 // Host-declared bundle conditions. Identities are fixture names (1-256 UTF-8 bytes without ASCII controls).
 struct SnapshotOptions {

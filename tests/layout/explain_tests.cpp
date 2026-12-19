@@ -94,6 +94,15 @@ void sources() {
     check(axis(layout.explanations[1].height, SizeSource::content, 40, 40),
           "A wrapped height must be measured at the box's width");
 
+    const auto align = f.styles[0].align;
+    f.styles[0].align = Align::center;
+    f.styles[1].width = {};
+    layout = f.explained({20, 200});
+    check(axis(layout.explanations[1].width, SizeSource::narrowed, 32, 20) &&
+              axis(layout.explanations[1].height, SizeSource::content, 40, 40),
+          "A centered automatic width wider than the room must report that it was narrowed, and wrap");
+    f.styles[0].align = align;
+
     f.styles[1].width = Dimension::points(60);
     f.styles[1].aspect_ratio = 2;
     layout = f.explained();
