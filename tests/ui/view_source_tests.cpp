@@ -1849,15 +1849,17 @@ void schema() {
     check(view_widgets().size() == 26 && find_view_widget("LinePlot") == &view_widgets().back() &&
               !find_view_widget("TreeTable") && !find_view_widget("slider"),
           "The schema must list each built-in kind once, found by its exact name");
-    check(view_entry_properties().size() == 2 && view_entry_properties()[0].required &&
-              view_entry_properties()[1].required,
-          "An entry must need its key and label");
+    check(view_entry_properties().size() == 3 && view_entry_properties()[0].required &&
+              view_entry_properties()[1].required && view_entry_properties()[2].name == "disabled" &&
+              view_entry_properties()[2].fallback == "false",
+          "An entry must need its key and label, and be enabled unless `disabled` says otherwise");
     check(view_column_properties().size() == 3 && view_column_properties()[2].fallback == "1fr",
           "A TableColumn must default its width to one share");
-    check(view_section_properties().size() == 3 &&
-              std::all_of(view_section_properties().begin(), view_section_properties().end(),
-                          [](const ViewPropertyDescriptor& property) { return property.required; }),
-          "A Section must need its key, label and expanded state");
+    check(view_section_properties().size() == 4 &&
+              std::all_of(view_section_properties().begin(), view_section_properties().begin() + 3,
+                          [](const ViewPropertyDescriptor& property) { return property.required; }) &&
+              view_section_properties()[3].name == "disabled" && view_section_properties()[3].fallback == "false",
+          "A Section must need its key, label and expanded state, and be enabled unless `disabled` says otherwise");
     check(view_component_properties().size() == 4 &&
               std::all_of(view_component_properties().begin(), view_component_properties().end(),
                           [](const ViewPropertyDescriptor& property) { return property.required; }),
@@ -4130,6 +4132,91 @@ view Shadows {
         "A RadioGroup must hold only Options");
 }
 
+// `disabled` on a view's controls and entries presents what the same C++ props present: a Button disabled by a bool
+// state follows it, since the runtime composes the view again, and a control, an Option, a Tab and a Section disabled
+// by a written bool or an expression take no activation, alike in both.
+void disabled_parity() {
+    PlaceholderTextShaper text;
+    Runtime cpp({.viewport = {480, 360}, .text = &text}), view({.viewport = {480, 360}, .text = &text});
+    struct States {
+        Signal<bool> busy, notify, quality_open, advanced;
+        Signal<int> volume;
+        Signal<std::string> quality, tab;
+        CommandHandle save;
+    };
+    const auto made = [](Runtime& app) {
+        return States{app.state("busy", true),
+                      app.state("notify", false),
+                      app.state("quality_open", true),
+                      app.state("advanced_open", false),
+                      app.state("volume", 40),
+                      app.state("quality", std::string("draft")),
+                      app.state("tab", std::string("one")),
+                      take(app.command(Command("app.save", "Save")))};
+    };
+    const auto c = made(cpp), v = made(view);
+    const auto& [busy, notify, quality_open, advanced, volume, quality, tab, save] = c;
+    take(cpp.mount(
+        Column({Button("Save", save, {.node = {.id = "save"}, .disabled = Value<bool>(busy)}),
+                Checkbox("Notify", bind(notify), {.node = {.id = "notify"}, .disabled = true}),
+                Slider("Volume", bind(volume), SliderRange{}, {.node = {.id = "volume"}, .disabled = true}),
+                Dropdown("Quality", bind(quality),
+                         {{.key = "draft", .label = "Draft"}, {.key = "final", .label = "Final", .disabled = true}},
+                         bind(quality_open), {.node = {.id = "quality"}}),
+                Tabs("Pages", bind(tab),
+                     std::vector<TabPanel>{{"one", "One", {Text("First")}}, {"two", "Two", {Text("Second")}, true}},
+                     {.node = {.id = "pages"}}),
+                Accordion({{"advanced", "Advanced", bind(advanced), {Text("Hidden")}, true}},
+                          {.node = {.id = "sections"}})})
+            .id("root")));
+    take(view.mount(take(Runtime::load_view(R"view(
+view Form {
+    Column {
+        id: root
+        Button { id: save  label: "Save"  on activate: app.save  disabled: busy }
+        Checkbox { id: notify  label: "Notify"  checked: bind(notify)  disabled: true }
+        Slider { id: volume  label: "Volume"  value: bind(volume)  disabled: !(1 == 2) }
+        Dropdown {
+            id: quality
+            label: "Quality"
+            selected: bind(quality)
+            open: bind(quality_open)
+            Option { key: draft  label: "Draft" }
+            Option { key: final  label: "Final"  disabled: true }
+        }
+        Tabs {
+            id: pages
+            label: "Pages"
+            selected: bind(tab)
+            Tab { key: one  label: "One"  Text { text: "First" } }
+            Tab { key: two  label: "Two"  disabled: true  Text { text: "Second" } }
+        }
+        Accordion {
+            id: sections
+            Section { key: advanced  label: "Advanced"  expanded: bind(advanced_open)  disabled: true  Text { text: "Hidden" } }
+        }
+    }
+}
+)view",
+                                            "form.kumihimo"))));
+    same(cpp, view, "A view's disabled controls and entries must present what the C++ props present");
+    const auto enabled = [&](std::string_view id) { return take(view.semantic(std::string(id))).enabled; };
+    check(!enabled("save") && !enabled("notify") && !enabled("quality-option-final") &&
+              enabled("quality-option-draft") && !enabled("pages-tab-two") && enabled("pages-tab-one") &&
+              !enabled("sections-header-advanced"),
+          "`disabled` must disable the control or the entry it is written on, and only it");
+    (void)view.activate("pages-tab-two");
+    (void)view.activate("sections-header-advanced");
+    check(v.tab.read() == "one" && !v.advanced.read(), "A disabled Tab or Section header must not activate");
+    take(cpp.update([&](Change& change) { change.set(c.busy, false); }));
+    take(view.update([&](Change& change) { change.set(v.busy, false); }));
+    same(cpp, view, "A Button whose disabled state changes must present alike");
+    check(enabled("save"), "A view's `disabled` must follow the bool state it reads");
+    check(reports(load(R"(view V { Button { id: b label: "B" on activate: app.save disabled: "yes" } })"), "view_value",
+                  R"(view V { Button { id: b label: "B" on activate: app.save disabled: "yes" } })", R"("yes")"),
+          "A `disabled` that is not a bool must be located at its value");
+}
+
 // A NumberInput written in a view presents what the same bound C++ NumberInput presents, and keys step, edit and
 // apply its draft alike, with the decimal places the view wrote for its step.
 void number_input_parity() {
@@ -5484,6 +5571,7 @@ int main() {
         table_parity();
         checked_grid_tracks();
         radio_group_parity();
+        disabled_parity();
         accordion_parity();
         number_input_parity();
         vector_input_parity();

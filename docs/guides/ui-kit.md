@@ -36,7 +36,7 @@ It fails when the screen does not show a kind that the schema lists, or a C++-on
 | `baseline` | The launch state in the default theme |
 | `dark` | The launch state in `dark_theme()`: every color token switches and every box stays where it is |
 | `brand` | `default_theme()` with a teal `accent` and `focus` and a 12-unit `control_radius`, as a host brand would set them |
-| `states` | The `button` sample focused, `button-cancel` hovered and the toolbar's `toolbar-add` pressed, beside the disabled `button-disabled` |
+| `states` | The `button` sample focused, `button-cancel` hovered and the toolbar's `toolbar-add` pressed, beside the disabled `button-disabled`; the view's `button-off`, `checkbox-disabled`, `radio-group-option-print` and `slider-disabled` are disabled with `disabled: true` |
 
 The screen is 1360 by 1500 logical units at scale 1. Text uses the placeholder shaper's metrics. On Windows, the glyphs come from installed fixed-pitch fonts, as in the [Inspector's bundles](inspector-hierarchy.md#snapshot-bundles); elsewhere they are synthetic marks. Equal builds write byte-identical bundles. Usage and exit statuses are in `kumihimo_ui_kit --help`.
 
