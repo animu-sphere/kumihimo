@@ -1,0 +1,40 @@
+# UI Kit
+
+The [UI Kit](../../examples/ui-kit/main.cpp) is a reference application that shows every widget in the default look on one screen. Use it to see how a change to a widget's default appearance looks next to every other widget, and to compare that look before and after the change in a [snapshot diff](inspector-hierarchy.md#snapshot-bundles). Each widget's behavior is proven by its owner test and described in its own guide, not here.
+
+## What the screen shows
+
+- **View widgets.** [ui-kit.kumihimo](../../examples/ui-kit/ui-kit.kumihimo) shows every widget kind that `kumihimo_view schema` lists, grouped into cards by family. Each kind's sample has the kind's name in kebab case as its ID, such as `combo-box` for ComboBox.
+- **C++-only widgets.** The cards below the view show the public widgets of the [C++ authoring API](../architecture/ui-model.md#implemented-c-form-authoring) that a view cannot write, such as ListView, DataGrid, MenuBar and StatusBar. The host composes them with the same runtime, beside the composed view, and they use the view's card styles. The `cpp_widgets` table in `main.cpp` lists them. A widget that the screen does not show yet, such as an overlay that needs an open-state scenario of its own, is marked pending with the reason.
+
+Only the gallery frame is styled: the canvas, the cards and the headings. The widgets carry no style of their own, so the screen shows the look that their widget defaults give them.
+
+## Run it
+
+Build Release, then run it without arguments to check the inventory:
+
+```powershell
+cmake --build build --config Release --target kumihimo_ui_kit
+& .\build\Release\kumihimo_ui_kit.exe
+```
+
+It fails when the screen does not show a kind that the schema lists, or a C++-only widget that the table does not mark pending, and names the ID to add. A new view widget kind therefore fails the UI Kit until a sample of it is added to the view. It prints which C++-only widgets are shown and which are pending.
+
+## Snapshot scenarios
+
+`--snapshot <scenario> <directory>` writes a [snapshot bundle](../architecture/inspection.md#implemented-snapshot-bundle-tooling) of the scenario's screen without opening a window. Read `g0/tree.txt` first, then `g0/frame.png`:
+
+```powershell
+& .\build\Release\kumihimo_ui_kit.exe --snapshot baseline build\ui-kit\before
+# Change a widget's default look, rebuild, then:
+& .\build\Release\kumihimo_ui_kit.exe --snapshot baseline build\ui-kit\after
+& .\build\Release\kumihimo_snapshot.exe diff build\ui-kit\before build\ui-kit\after
+```
+
+| Scenario | Screen |
+| --- | --- |
+| `baseline` | The launch state in the default theme |
+
+The screen is 1360 by 1500 logical units at scale 1. Text uses the placeholder shaper's metrics. On Windows, the glyphs come from installed fixed-pitch fonts, as in the [Inspector's bundles](inspector-hierarchy.md#snapshot-bundles); elsewhere they are synthetic marks. Equal builds write byte-identical bundles. Usage and exit statuses are in `kumihimo_ui_kit --help`.
+
+To add a scenario, add it to the `scenarios` table in `main.cpp` and to `KUMIHIMO_UI_KIT_SCENARIOS` in [ExampleTests.cmake](../../cmake/testing/ExampleTests.cmake); the [testing guide](testing.md#verification-ownership) lists the checks.

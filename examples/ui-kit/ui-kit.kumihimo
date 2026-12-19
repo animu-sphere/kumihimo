@@ -1,0 +1,356 @@
+// The UI Kit's gallery of every widget kind that `kumihimo_view schema` lists, in the default look. Each kind's
+// sample carries the kind's name in kebab case as its ID, such as "combo-box" for ComboBox, which main.cpp checks
+// against the schema, so a new kind fails the UI Kit until it is shown here. The widgets carry no styles of their
+// own: only the gallery's frame, its cards and headings, is styled, and main.cpp's C++-only cards use the same
+// classes.
+
+// The canvas behind the cards, which main.cpp gives the screen's root.
+style Kit {
+    padding: 24
+    gap: 16
+    background: #F2F2F5
+}
+
+// One column of cards.
+style Lane {
+    gap: 16
+    width: 300
+}
+
+// A card holding one widget family.
+style Card {
+    padding: 16
+    gap: 12
+    border: 1
+    border_color: #DDDDE3
+    corner_radius: 8
+    background: #FFFFFF
+}
+
+// A card's family name.
+style Heading {
+    font_size: 14
+    color: #52525B
+}
+
+// A note under a sample, such as what a state is.
+style Note {
+    font_size: 12
+    color: #71717A
+}
+
+view UiKit {
+    input table_rows: list<record>
+    input frames: data
+    binding notify: bool
+    binding beta: bool
+    binding wifi: bool
+    binding sync: bool
+    binding project: text_edit
+    binding empty_name: text_edit
+    binding opacity_draft: text_edit
+    binding opacity: float
+    binding position_x_draft: text_edit
+    binding position_x: float
+    binding position_y_draft: text_edit
+    binding position_y: float
+    binding position_z_draft: text_edit
+    binding position_z: float
+    binding volume: int
+    binding roughness: float
+    binding tab: string
+    binding general_open: bool
+    binding advanced_open: bool
+    binding theme: string
+    binding theme_open: bool
+    binding density: string
+    binding density_open: bool
+    binding quality: string
+    binding tint: color
+    binding tint_open: bool
+    binding sidebar: float
+    binding upper: float
+    command ui_kit.activate
+    command ui_kit.scroll
+
+    Column {
+        id: "view-widgets"
+        gap: 16
+        Text { text: "View widgets: every kind kumihimo_view schema lists"  style: Heading }
+        Row {
+            id: lanes
+            gap: 16
+            align: start
+
+            Column {
+                id: "lane-actions"
+                style: Lane
+                Column {
+                    id: "card-buttons"
+                    style: Card
+                    Text { text: "Buttons"  style: Heading }
+                    Row {
+                        gap: 8
+                        Button { id: button  label: "Save"  on activate: ui_kit.activate }
+                        Button { id: "button-cancel"  label: "Cancel"  on activate: ui_kit.activate }
+                    }
+                }
+                Column {
+                    id: "card-toggles"
+                    style: Card
+                    Text { text: "Toggles"  style: Heading }
+                    Checkbox { id: checkbox  label: "Notifications"  checked: bind(notify) }
+                    Checkbox { id: "checkbox-off"  label: "Beta features"  checked: bind(beta) }
+                    Switch { id: switch  label: "Wi-Fi"  on: bind(wifi) }
+                    Switch { id: "switch-off"  label: "Sync"  on: bind(sync) }
+                    RadioGroup {
+                        id: "radio-group"
+                        label: "Quality"
+                        selected: bind(quality)
+                        Option { key: draft  label: "Draft" }
+                        Option { key: final  label: "Final" }
+                    }
+                }
+                Column {
+                    id: "card-sliders"
+                    style: Card
+                    Text { text: "Sliders"  style: Heading }
+                    Slider { id: slider  label: "Volume"  value: bind(volume)  min: 0  max: 100  step: 1 }
+                    Slider { id: "slider-decimal"  label: "Roughness"  value: bind(roughness)  min: 0  max: 1  step: 0.05 }
+                }
+            }
+
+            Column {
+                id: "lane-inputs"
+                style: Lane
+                Column {
+                    id: "card-text-input"
+                    style: Card
+                    Text { text: "Text input"  style: Heading }
+                    TextInput { id: "text-input"  label: "Project"  value: bind(project) }
+                    TextInput { id: "text-input-empty"  label: "Name"  value: bind(empty_name) }
+                    Text { text: "Empty"  style: Note }
+                }
+                Column {
+                    id: "card-numbers"
+                    style: Card
+                    Text { text: "Numbers"  style: Heading }
+                    NumberInput {
+                        id: "number-input"
+                        label: "Opacity"
+                        draft: bind(opacity_draft)
+                        value: bind(opacity)
+                        min: 0
+                        max: 1
+                        step: 0.1
+                    }
+                    VectorInput {
+                        id: "vector-input"
+                        label: "Position"
+                        min: -100
+                        max: 100
+                        step: 1
+                        Component { key: x  label: "X"  draft: bind(position_x_draft)  value: bind(position_x) }
+                        Component { key: y  label: "Y"  draft: bind(position_y_draft)  value: bind(position_y) }
+                        Component { key: z  label: "Z"  draft: bind(position_z_draft)  value: bind(position_z) }
+                    }
+                }
+                Column {
+                    id: "card-choices"
+                    style: Card
+                    Text { text: "Choices"  style: Heading }
+                    Dropdown {
+                        id: dropdown
+                        label: "Theme"
+                        selected: bind(theme)
+                        open: bind(theme_open)
+                        Option { key: light  label: "Light" }
+                        Option { key: dark  label: "Dark" }
+                    }
+                    ComboBox {
+                        id: "combo-box"
+                        label: "Density"
+                        selected: bind(density)
+                        open: bind(density_open)
+                        Option { key: compact  label: "Compact" }
+                        Option { key: standard  label: "Standard" }
+                        Option { key: comfortable  label: "Comfortable" }
+                    }
+                    ColorPicker { id: "color-picker"  label: "Tint"  value: bind(tint)  open: bind(tint_open) }
+                }
+            }
+
+            Column {
+                id: "lane-structure"
+                style: Lane
+                Column {
+                    id: "card-disclosure"
+                    style: Card
+                    Text { text: "Tabs and sections"  style: Heading }
+                    Tabs {
+                        id: tabs
+                        label: "Views"
+                        selected: bind(tab)
+                        Tab {
+                            key: overview
+                            label: "Overview"
+                            Text { id: "tab-overview"  text: "Overview panel" }
+                        }
+                        Tab {
+                            key: graph
+                            label: "Graph"
+                            Text { id: "tab-graph"  text: "Graph panel" }
+                        }
+                    }
+                    Accordion {
+                        id: accordion
+                        Section {
+                            key: general
+                            label: "General"
+                            expanded: bind(general_open)
+                            Text { id: "general-body"  text: "Expanded section" }
+                        }
+                        Section {
+                            key: advanced
+                            label: "Advanced"
+                            expanded: bind(advanced_open)
+                            Text { id: "advanced-body"  text: "Collapsed section" }
+                        }
+                    }
+                }
+                Column {
+                    id: "card-table"
+                    style: Card
+                    Text { text: "Table"  style: Heading }
+                    Table {
+                        id: table
+                        label: "Assets"
+                        rows: table_rows
+                        row_key: name
+                        TableColumn { key: name  label: "Name"  width: 2fr }
+                        TableColumn { key: kind  label: "Kind"  width: 1fr }
+                    }
+                }
+                Column {
+                    id: "card-plot"
+                    style: Card
+                    Text { text: "Plot and texture"  style: Heading }
+                    LinePlot {
+                        id: "line-plot"
+                        label: "Frame time"
+                        series: frames
+                        unit: "ms"
+                        area_width: 200
+                        area_height: 48
+                        range: 0 20
+                    }
+                    ExternalTextureView {
+                        id: "external-texture-view"
+                        label: "Viewport"
+                        texture: "viewport"
+                        height: 48
+                        Text { text: "Unbound texture"  style: Note  stack_horizontal: center  stack_vertical: center }
+                    }
+                }
+            }
+
+            Column {
+                id: "lane-layout"
+                style: Lane
+                Column {
+                    id: "card-panes"
+                    style: Card
+                    Text { text: "Split panes"  style: Heading }
+                    HorizontalSplitPane {
+                        id: "horizontal-split-pane"
+                        height: 64
+                        size: bind(sidebar)
+                        label: "Resize sidebar"
+                        min_first: 60
+                        min_second: 60
+                        Column { padding: 4  Text { text: "First" } }
+                        Column { padding: 4  Text { text: "Second" } }
+                    }
+                    VerticalSplitPane {
+                        id: "vertical-split-pane"
+                        height: 96
+                        size: bind(upper)
+                        label: "Resize upper pane"
+                        min_first: 32
+                        min_second: 32
+                        Column { padding: 4  Text { text: "Upper" } }
+                        Column { padding: 4  Text { text: "Lower" } }
+                    }
+                }
+                Column {
+                    id: "card-scrolling"
+                    style: Card
+                    Text { text: "Scrolling"  style: Heading }
+                    Row {
+                        id: row
+                        gap: 4
+                        ScrollView {
+                            id: "scroll-view"
+                            height: 72
+                            grow: 1
+                            gap: 4
+                            Text { text: "Line one" }
+                            Text { text: "Line two" }
+                            Text { text: "Line three" }
+                            Text { text: "Line four" }
+                            Text { text: "Line five" }
+                        }
+                        VerticalScrollbar {
+                            id: "vertical-scrollbar"
+                            label: "Scroll lines"
+                            target: "scroll-view"
+                            on activate: ui_kit.scroll
+                        }
+                    }
+                    ScrollView {
+                        id: "wide-scroll-view"
+                        height: 28
+                        Row {
+                            gap: 12
+                            Text { text: "A row wider than its scroll box, scrolled sideways" }
+                        }
+                    }
+                    HorizontalScrollbar {
+                        id: "horizontal-scrollbar"
+                        label: "Scroll sideways"
+                        target: "wide-scroll-view"
+                        on activate: ui_kit.scroll
+                    }
+                }
+                Column {
+                    id: "card-containers"
+                    style: Card
+                    Text { text: "Containers"  style: Heading }
+                    Column {
+                        id: column
+                        gap: 4
+                        Text { id: text  text: "Text in a Column" }
+                        Text { text: "Second line"  style: Note }
+                    }
+                    Stack {
+                        id: stack
+                        height: 40
+                        Text { text: "Stack, start"  stack_horizontal: start  stack_vertical: start }
+                        Text { text: "end"  stack_horizontal: end  stack_vertical: end }
+                    }
+                    Grid {
+                        id: grid
+                        columns: auto 1fr
+                        auto_rows: auto
+                        column_gap: 12
+                        row_gap: 4
+                        Text { text: "Grid" }
+                        Text { text: "two columns" }
+                        Text { text: "auto" }
+                        Text { text: "1fr" }
+                    }
+                }
+            }
+        }
+    }
+}
