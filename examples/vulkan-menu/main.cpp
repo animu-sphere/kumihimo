@@ -1902,6 +1902,7 @@ struct App {
         vkGetPhysicalDeviceProperties(physical, &properties);
         const double precision = std::ldexp(1.0, int(properties.limits.subPixelPrecisionBits));
         const auto linear = [](double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
+        const auto encode = [](double c) { return c <= 0.0031308 ? c * 12.92 : 1.055 * std::pow(c, 1 / 2.4) - 0.055; };
         const auto inside = [&](const kumihimo::Rect& rect, unsigned x, unsigned y) {
             return x + 0.5 >= double(rect.origin.x) * scale && y + 0.5 >= double(rect.origin.y) * scale &&
                    x + 0.5 < (double(rect.origin.x) + rect.size.width) * scale &&
@@ -1977,7 +1978,9 @@ struct App {
                     for (unsigned c = 0; c < 3; ++c) {
                         const double error = std::abs(linear(double(pixels[at + c]) / 255) - expected[c]);
                         maximum_error = std::max(maximum_error, error);
-                        if (error > 2.0 / 255)
+                        // Within 2/255 in linear light, or within 2 of the capture's 8-bit sRGB codes: one code of a
+                        // bright channel is wider than 2/255 in linear light, so that alone fails a rounded pixel.
+                        if (error > 2.0 / 255 && std::abs(double(pixels[at + c]) - encode(expected[c]) * 255) > 2)
                             return fail("Native glyph sampling mismatch in " + name + " at " + std::to_string(x) + ',' +
                                         std::to_string(y));
                     }
