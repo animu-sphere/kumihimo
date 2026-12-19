@@ -4760,6 +4760,32 @@ std::vector<Diagnostic> split_limits_errors(SplitPaneLimits limits) {
 }
 
 // One generated track for either axis; only the main-axis metrics and styles differ.
+namespace {
+// The look a scrollbar's thumb shares, from `rest`: a rounded border_strong thumb that darkens under the pointer and
+// while dragged, turns to the focus color when focused and fades when disabled. A host that tracks hover or focus
+// itself passes them as props, which start the thumb at text_muted or focus.
+WidgetLook scrollbar_thumb_look(WidgetToken rest) {
+    return WidgetLook{.declarations = {.corner_radius = 3.f},
+                      .variables = {token_binding("background", rest)},
+                      .states = {{hovered(), {}, {token_binding("background", WidgetToken::text_muted)}},
+                                 {{.active = true}, {}, {token_binding("background", WidgetToken::text_secondary)}},
+                                 {{.focus = true}, {}, {token_binding("background", WidgetToken::focus)}},
+                                 {{.disabled = true}, {}, {token_binding("background", WidgetToken::border)}}}};
+}
+std::shared_ptr<const WidgetLook> scrollbar_thumb(const ScrollbarProps& props) {
+    static const auto rest = std::make_shared<const WidgetLook>(scrollbar_thumb_look(WidgetToken::border_strong));
+    static const auto hover = std::make_shared<const WidgetLook>(scrollbar_thumb_look(WidgetToken::text_muted));
+    static const auto focus = std::make_shared<const WidgetLook>(scrollbar_thumb_look(WidgetToken::focus));
+    return props.focused ? focus : props.hovered ? hover : rest;
+}
+// The look a scrollbar's track shares: the control fill.
+std::shared_ptr<const WidgetLook> scrollbar_track_look() {
+    static const auto look = std::make_shared<const WidgetLook>(
+        WidgetLook{.variables = {token_binding("background", WidgetToken::control)}});
+    return look;
+}
+} // namespace
+
 Element detail::Lowerer::scrollbar(bool horizontal, std::string label, float viewport, ScrollGeometry scroll,
                                    std::string action, ScrollbarProps props, CommandArguments arguments) {
     auto data = std::make_shared<detail::ElementData>();
@@ -4798,12 +4824,10 @@ Element detail::Lowerer::scrollbar(bool horizontal, std::string label, float vie
     spacer->properties["pointer_events"] = false;
     auto thumb = std::make_shared<detail::ElementData>();
     thumb->props = {.id = id + "-thumb",
-                    .style = {.display = maximum > 0 && length > 0 ? Display::flex : Display::none,
-                              .background = props.focused   ? Color{0.15f, 0.35f, 0.8f, 1}
-                                            : props.hovered ? Color{0.3f, 0.5f, 0.75f, 1}
-                                                            : Color{0.45f, 0.5f, 0.6f, 1},
-                              .corner_radius = 3.f},
+                    .style = {.display = maximum > 0 && length > 0 ? Display::flex : Display::none},
                     .source = props.node.source};
+    thumb->look = scrollbar_thumb(props);
+    thumb->part = "thumb";
     if (horizontal) {
         thumb->props.style.width = Dimension::points(thumb_size);
         thumb->props.style.min_width = minimum;
@@ -4820,6 +4844,8 @@ Element detail::Lowerer::scrollbar(bool horizontal, std::string label, float vie
         Text(std::move(label) + ": " + std::to_string(valid ? offset : 0) + " / " + std::to_string(maximum),
              {.id = id + "-label", .style = {.display = Display::none}, .source = props.node.source}));
     data->children = {Element(std::move(spacer)), Element(std::move(thumb))};
+    data->owns_parts = true;
+    data->look = scrollbar_track_look();
     data->scrollbar = ScrollbarControl{std::move(props.target), horizontal, viewport, scroll};
     data->props = std::move(props.node);
     auto& style = data->props.style;
@@ -4839,7 +4865,6 @@ Element detail::Lowerer::scrollbar(bool horizontal, std::string label, float vie
     style.gap = 0.f;
     style.grow = 0.f;
     style.shrink = 0.f;
-    if (!style.background) style.background = Color{0.85f, 0.87f, 0.9f, 1};
     return Element(std::move(data));
 }
 
