@@ -55,7 +55,7 @@ struct Fixture {
         auto authored = take(session.lower(element, actions));
         tree = take(UiTree::create(authored.document, actions));
         const StyleSheet sheet;
-        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles}));
+        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles, nullptr, authored.defaults}));
         layout = take(compute_layout({tree.get(), styles, viewport, &text}));
         session.publish();
     }
@@ -278,7 +278,7 @@ void scrolled_parent_coordinates() {
     const auto authored = take(session.lower(element, actions));
     const auto tree = take(UiTree::create(authored.document, actions));
     const StyleSheet sheet;
-    const auto styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles}));
+    const auto styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles, nullptr, authored.defaults}));
     PlaceholderTextShaper text;
     std::vector<Point> offsets(tree->size());
     offsets[0] = {15, 25};

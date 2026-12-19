@@ -4888,6 +4888,19 @@ Result<float> split_pane_size_at(SplitPaneLimits limits, float available, float 
     return {std::clamp(requested, limits.minimum_first, maximum), {}};
 }
 
+namespace {
+// The look every SplitPane handle shares: a subtle border-colored divider that strengthens under the pointer, turns
+// to the focus color when focused and to the accent while dragged.
+std::shared_ptr<const WidgetLook> split_handle_look() {
+    static const auto look = std::make_shared<const WidgetLook>(
+        WidgetLook{.variables = {token_binding("background", WidgetToken::border)},
+                   .states = {{hovered(), {}, {token_binding("background", WidgetToken::border_strong)}},
+                              {{.focus = true}, {}, {token_binding("background", WidgetToken::focus)}},
+                              {{.active = true}, {}, {token_binding("background", WidgetToken::accent)}}}});
+    return look;
+}
+} // namespace
+
 Element detail::Lowerer::split_pane(Element first, Element second, float size, std::string action, SplitPaneProps props,
                                     FlexDirection direction) {
     auto data = std::make_shared<detail::ElementData>();
@@ -4923,12 +4936,15 @@ Element detail::Lowerer::split_pane(Element first, Element second, float size, s
             style.height = Dimension::points(leading ? size : 0);
             style.min_height = leading ? props.limits.minimum_first : props.limits.minimum_second;
         }
-        return horizontal ? Row({std::move(child)}, std::move(node)) : Column({std::move(child)}, std::move(node));
+        return part(horizontal ? Row({std::move(child)}, std::move(node)) : Column({std::move(child)}, std::move(node)),
+                    leading ? "first" : "second");
     };
     auto handle = std::make_shared<detail::ElementData>();
     handle->props.id = id + "-handle";
     handle->props.source = props.node.source;
-    handle->props.style.background = Color{0.45f, 0.5f, 0.6f, 1};
+    // The handle's main size is the limits', which the input reads, so it stays an instance declaration.
+    handle->look = split_handle_look();
+    handle->part = "handle";
     if (horizontal)
         handle->props.style.width = Dimension::points(props.limits.handle_size);
     else
@@ -4943,6 +4959,7 @@ Element detail::Lowerer::split_pane(Element first, Element second, float size, s
     data->children = {pane(std::move(first), "-first", true), Element(std::move(handle)),
                       pane(std::move(second), "-second", false)};
     data->split = true;
+    data->owns_parts = true;
     data->props = std::move(props.node);
     data->props.style.direction = direction;
     data->props.style.justify = Justify::start;
