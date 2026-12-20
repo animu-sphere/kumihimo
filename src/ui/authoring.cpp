@@ -1922,6 +1922,13 @@ Result<double> step_number(NumberRange range, double value, int steps) {
     return {next == 0 ? 0.0 : next, {}};
 }
 
+Element Box(std::vector<Element> children, Props props) {
+    const auto again = detail::again(props, [=](Props p) { return Box(children, std::move(p)); });
+    auto data = std::make_shared<detail::ElementData>();
+    data->props = std::move(props);
+    data->children = std::move(children);
+    return detail::Lowerer::attach(again, Element(std::move(data)));
+}
 Element Row(std::vector<Element> children, Props props) {
     const auto again = detail::again(props, [=](Props p) { return Row(children, std::move(p)); });
     props.style.direction = FlexDirection::row;

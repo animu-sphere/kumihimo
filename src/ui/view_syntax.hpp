@@ -28,6 +28,27 @@ inline constexpr std::array<std::pair<std::string_view, Justify>, 4> justify_wor
      {"center", Justify::center},
      {"end", Justify::end},
      {"space_between", Justify::space_between}}};
+// The bare keywords `display`, `direction`, `flex_wrap` and `align_content` take.
+inline constexpr std::array<std::pair<std::string_view, Display>, 4> display_words{
+    {{"flex", Display::flex}, {"stack", Display::stack}, {"grid", Display::grid}, {"none", Display::none}}};
+inline constexpr std::array<std::pair<std::string_view, FlexDirection>, 2> direction_words{
+    {{"column", FlexDirection::column}, {"row", FlexDirection::row}}};
+inline constexpr std::array<std::pair<std::string_view, FlexWrap>, 3> flex_wrap_words{
+    {{"no_wrap", FlexWrap::no_wrap}, {"wrap", FlexWrap::wrap}, {"wrap_reverse", FlexWrap::wrap_reverse}}};
+inline constexpr std::array<std::pair<std::string_view, AlignContent>, 5> align_content_words{
+    {{"stretch", AlignContent::stretch},
+     {"start", AlignContent::start},
+     {"center", AlignContent::center},
+     {"end", AlignContent::end},
+     {"space_between", AlignContent::space_between}}};
+// The Grid properties a view wrote before they took their C++ names, each with its name now.
+inline constexpr std::array<std::pair<std::string_view, std::string_view>, 6> renamed_grid_properties{
+    {{"columns", "grid_columns"},
+     {"rows", "grid_rows"},
+     {"auto_rows", "grid_auto_rows"},
+     {"auto_columns", "grid_auto_columns"},
+     {"fill_columns", "grid_fill_columns"},
+     {"auto_flow", "grid_auto_flow"}}};
 // The bare keywords `composition` takes.
 inline constexpr std::array<std::pair<std::string_view, Composition>, 2> composition_words{
     {{"direct", Composition::direct}, {"layer", Composition::layer}}};
