@@ -1,3 +1,4 @@
+#include <kumihimo/style/widget_tokens.hpp>
 #include <kumihimo/ui/authoring.hpp>
 #include <kumihimo/input/popup.hpp>
 #include <kumihimo/inspection/invariants.hpp>
@@ -90,7 +91,7 @@ struct Fixture {
     void reload() {
         tree = take(UiTree::create(document, actions));
         const StyleSheet sheet;
-        styles = take(resolve_styles({tree.get(), &sheet, {}, presentation.styles}));
+        styles = take(resolve_styles({tree.get(), &sheet, {}, presentation.styles, nullptr, presentation.defaults}));
         layout = take(compute_layout({tree.get(), styles, viewport, &text, {}}));
     }
     ui::Presentation presentation;
@@ -186,14 +187,17 @@ void placement_and_paint() {
     check(menu.origin.x == trigger.origin.x && menu.origin.y == trigger.origin.y + trigger.size.height + 2 &&
               menu.size.width >= trigger.size.width,
           "The open menu must sit 2 units below its trigger and be at least as wide");
-    check(f.styles[f.node("bar-edit").index].background == Color{.88f, .93f, 1, 1} &&
+    check(f.styles[f.node("bar-edit").index].background ==
+                  std::get<Color>(default_token_value(WidgetToken::control_hover)) &&
               f.styles[f.node("bar-file").index].background.a == 0,
-          "Only the open menu's trigger takes the open style");
+          "Only the open menu's trigger takes the open fill from its look");
     for (auto& style : f.styles) style.color.a = 0;
     const auto paint = take(build_paint_list({f.tree.get(), f.styles, &f.layout, &f.text}));
     CpuFrameCapture frames;
     const auto image = take(frames.capture({0, {320, 200}, 1, {320, 200}, &paint}));
-    const auto x = static_cast<int>(menu.origin.x + 2), y = static_cast<int>(menu.origin.y + menu.size.height - 2);
+    // The middle of the menu's bottom edge, clear of its rounded corners.
+    const auto x = static_cast<int>(menu.origin.x + menu.size.width / 2),
+               y = static_cast<int>(menu.origin.y + menu.size.height - 2);
     const auto at = (y * 320 + x) * 4;
     check(image.pixels[at] == 0 && image.pixels[at + 2] == 255 && image.pixels[at + 3] == 255,
           "The open menu must paint above the content below the bar");

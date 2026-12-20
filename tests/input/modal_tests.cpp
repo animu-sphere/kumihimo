@@ -4,6 +4,7 @@
 #include <kumihimo/render/cpu_renderer.hpp>
 #include <kumihimo/render/paint.hpp>
 #include <kumihimo/replay/replay_serialization.hpp>
+#include <kumihimo/style/widget_tokens.hpp>
 #include <kumihimo/ui/authoring.hpp>
 #include "../check.hpp"
 #include <algorithm>
@@ -328,13 +329,55 @@ void documents_and_replay() {
 }
 } // namespace
 
+// A Dialog's widget defaults: a panel with surface_padding, the group gap and the floating card, and a heading title,
+// which the dark palette recolors without moving a box and the panel's own props replace.
+void dialog_look() {
+    const auto token = [](WidgetToken name) { return default_token_value(name); };
+    const auto dark = dark_theme();
+    ui::Session session;
+    for (const auto* theme : {static_cast<const Theme*>(nullptr), &dark}) {
+        auto authored = take(session.lower(ui::Column({ui::Dialog("Reset settings?", {ui::Button("Reset", "confirm")},
+                                                                  {.node = {.id = "modal"}, .open = true})},
+                                                      {.id = "root"}),
+                                           actions));
+        const auto tree = take(UiTree::create(authored.document, actions));
+        const StyleSheet sheet;
+        const auto styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles, theme, authored.defaults}));
+        const auto& panel = styles[tree->find("modal-panel")->index];
+        const auto& title = styles[tree->find("modal-title")->index];
+        const auto palette = [&](WidgetToken name) {
+            return std::get<Color>(theme ? dark_token_value(name) : token(name));
+        };
+        check(panel.padding == std::get<Edges>(token(WidgetToken::surface_padding)) &&
+                  panel.gap == std::get<float>(token(WidgetToken::gap)) &&
+                  panel.corner_radius == std::get<float>(token(WidgetToken::surface_radius)) &&
+                  panel.background == palette(WidgetToken::surface) &&
+                  panel.border_color == palette(WidgetToken::border),
+              "A Dialog panel must take surface_padding, the group gap and the floating card from its look");
+        check(title.text.size == 18.f && title.text.weight == 600,
+              "A Dialog title must take the heading role's size and weight");
+    }
+    auto authored = take(session.lower(
+        ui::Column(
+            {ui::Dialog("Reset settings?", {ui::Button("Reset", "confirm")},
+                        {.node = {.id = "modal"}, .panel = {.style = {.padding = Edges{4, 4, 4, 4}}}, .open = true})},
+            {.id = "root"}),
+        actions));
+    const auto tree = take(UiTree::create(authored.document, actions));
+    const StyleSheet sheet;
+    const auto styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles, nullptr, authored.defaults}));
+    check(styles[tree->find("modal-panel")->index].padding == Edges{4, 4, 4, 4},
+          "A Dialog's panel props must replace the padding its look gives");
+}
+
 int main() {
     try {
         geometry_paint_and_semantics();
         focus_scope_and_pointer_lifetime();
         transitions_and_rejection();
         documents_and_replay();
-        std::cout << "Modal layout, scope, lifetime, semantics and replay checks passed.\n";
+        dialog_look();
+        std::cout << "Modal layout, scope, lifetime, semantics, replay and Dialog look checks passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
