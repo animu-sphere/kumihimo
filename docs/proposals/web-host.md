@@ -1,6 +1,6 @@
 # Web host and browser integration
 
-> Proposed design, not yet implemented. The API shapes below are candidates, not current APIs. Active scope is in [current work](../roadmap/current.md); the [backlog](../roadmap/backlog.md#later--webgpu-wasm-and-world-space-ui) orders the work.
+> Proposed design, not yet implemented. The API shapes below are candidates, not current APIs. Active scope is in [current work](../roadmap/current.md); the [backlog](../roadmap/backlog.md#web-wasm-and-world-space-ui) orders the work.
 
 ## Proposed shared runtime
 
@@ -117,7 +117,7 @@ Before moving work, define ordered messages, generation-tagged geometry/semantic
 
 Replay the same controlled fixtures through native and Web hosts. Compare document/state semantics, geometry, supported actions, paint output, and selective GPU images under declared tolerances. Test headless parity, fractional scale, resize, focus round trips, Japanese composition without duplicated input, semantic DOM cleanup, invalid bridge input, teardown, and device/resource failure. Check that WGSL and SPIR-V artifacts agree with their reflection, that parameter errors and pipeline validation are reported, and the supported feature range. Record fonts, toolchain, browser/version, backend/device, and threading mode in support.
 
-Measure application workloads, input-to-frame time, bridge calls per frame, memory, WASM transfer size and edit-to-snapshot latency through [inspection tooling](../architecture/inspection.md#proposed-diagnostics-and-comparisons). Large/high-frequency UI and 60/120 Hz consumers motivate budgets; visual-element counts and DOM-framework speedup ratios are not support claims or universal targets. Scheduling and parity exit criteria belong in [backlog](../roadmap/backlog.md#later--webgpu-wasm-and-world-space-ui).
+Measure application workloads, input-to-frame time, bridge calls per frame, memory, WASM transfer size and edit-to-snapshot latency through [inspection tooling](../architecture/inspection.md#proposed-diagnostics-and-comparisons). Large/high-frequency UI and 60/120 Hz consumers motivate budgets; visual-element counts and DOM-framework speedup ratios are not support claims or universal targets. Scheduling and parity exit criteria belong in [backlog](../roadmap/backlog.md#web-wasm-and-world-space-ui).
 
 
 ## Promotion criteria

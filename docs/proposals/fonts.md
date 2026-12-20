@@ -1,6 +1,6 @@
 # Fonts and default typography
 
-> Proposed design; the [installed fonts archive](../guides/development.md#bundled-font-dependencies), the [builtin font shaper](../architecture/text.md#implemented-builtin-font-shaper), the [default fonts](../architecture/text.md#implemented-default-fonts) [font roles](../architecture/text.md#implemented-font-roles) and the [Japanese pack](../architecture/text.md#implemented-japanese-font-pack) are implemented. Other type, target and option names below are candidates, not current APIs; each slice checks them against the existing ones when it starts. The [backlog](../roadmap/backlog.md#unscheduled--fonts-and-default-typography) orders the work; [text](../architecture/text.md) owns the implemented contracts this page builds on.
+> Proposed design; the [installed fonts archive](../guides/development.md#bundled-font-dependencies), the [builtin font shaper](../architecture/text.md#implemented-builtin-font-shaper), the [default fonts](../architecture/text.md#implemented-default-fonts) [font roles](../architecture/text.md#implemented-font-roles) and the [Japanese pack](../architecture/text.md#implemented-japanese-font-pack) are implemented. Other type, target and option names below are candidates, not current APIs; each slice checks them against the existing ones when it starts. The [backlog](../roadmap/backlog.md#fonts-and-typography) orders the work; [text](../architecture/text.md) owns the implemented contracts this page builds on.
 
 ## Goal
 
@@ -248,7 +248,7 @@ A snapshot manifest records font file hashes, backend and version, size and DPI,
 
 ## Slices
 
-Each slice is an independent pull request; the [backlog](../roadmap/backlog.md#unscheduled--fonts-and-default-typography) orders them. Where FreeType or HarfBuzz already provides something, a slice separates, distributes and verifies it instead of reimplementing it.
+Each slice is an independent pull request; the [backlog](../roadmap/backlog.md#fonts-and-typography) orders them. Where FreeType or HarfBuzz already provides something, a slice separates, distributes and verifies it instead of reimplementing it.
 
 | Slice | Priority | Content | Done when |
 | --- | --- | --- | --- |

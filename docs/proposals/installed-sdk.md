@@ -1,6 +1,6 @@
 # Installed SDK (CMake package)
 
-> Proposed design, partly implemented: `KUMIHIMO_INSTALL`, the [install rules](../guides/development.md#install-workflow) for the static core, its headers, export targets and licenses, the package configuration with its version file and component diagnostics, checked from a moved prefix holding Debug and Release, and the `vulkan`, `fonts` and `tools` package components, the `vulkan` one with its primitive SPIR-V, shader ABI and host shader functions, `kumihimo_add_documents` in the `tools` one, and the binary SDK archives the release workflow attaches, one of them [bundling HarfBuzz and FreeType](../guides/development.md#bundled-font-dependencies) with the `fonts` component. Everything else on this page is proposed; the remaining slices are in the [backlog](../roadmap/backlog.md#unscheduled--installed-sdk).
+> Proposed design, partly implemented: `KUMIHIMO_INSTALL`, the [install rules](../guides/development.md#install-workflow) for the static core, its headers, export targets and licenses, the package configuration with its version file and component diagnostics, checked from a moved prefix holding Debug and Release, and the `vulkan`, `fonts` and `tools` package components, the `vulkan` one with its primitive SPIR-V, shader ABI and host shader functions, `kumihimo_add_documents` in the `tools` one, and the binary SDK archives the release workflow attaches, one of them [bundling HarfBuzz and FreeType](../guides/development.md#bundled-font-dependencies) with the `fonts` component. Everything else on this page is proposed; the remaining slices are in the [backlog](../roadmap/backlog.md#installed-sdk).
 
 ## Goal
 
@@ -114,7 +114,7 @@ The [installed consumer](../guides/development.md#install-workflow) checks every
 
 ## Slices
 
-Each slice is an independent pull request. The remaining slices follow demand from the [backlog](../roadmap/backlog.md#unscheduled--installed-sdk).
+Each slice is an independent pull request. The remaining slices follow demand from the [backlog](../roadmap/backlog.md#installed-sdk).
 
 | Slice | Content | Done when |
 | --- | --- | --- |

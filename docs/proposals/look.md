@@ -42,7 +42,7 @@ These are extension points, not a requirement to redesign current `DrawRect` or 
 
 ### A. Visual basics
 
-Implemented: [linear](../architecture/rendering.md#implemented-linear-gradients), [radial](../architecture/rendering.md#implemented-radial-gradients) and [conic gradients](../architecture/rendering.md#implemented-conic-gradients), [distance-based outer and inset shadows](../architecture/rendering.md#implemented-box-shadows) and [smooth solid/dashed outlines](../architecture/rendering.md#implemented-outlines-and-dashed-strokes). Remaining candidates are in the [backlog](../roadmap/backlog.md#unscheduled--look-and-visual-rendering).
+Implemented: [linear](../architecture/rendering.md#implemented-linear-gradients), [radial](../architecture/rendering.md#implemented-radial-gradients) and [conic gradients](../architecture/rendering.md#implemented-conic-gradients), [distance-based outer and inset shadows](../architecture/rendering.md#implemented-box-shadows) and [smooth solid/dashed outlines](../architecture/rendering.md#implemented-outlines-and-dashed-strokes). Remaining candidates are in the [backlog](../roadmap/backlog.md#p0--styling-and-visual-quality).
 
 Define stop ordering/ranges, degenerate geometry, interpolation and alpha before implementation. Preserve rounded-corner clipping, existing border widths, paint order and continuous coordinates. Check transparent stops and fractional scales. A first consumer can be one card rather than a new application.
 
@@ -108,6 +108,6 @@ Follow [verification ownership](../guides/testing.md#look-and-effect-verificatio
 
 Use CPU comparisons where a corresponding implementation exists; declare tolerances and explicit fallbacks elsewhere. GPU-only effects do not require arbitrary CPU shader execution or universal pixel identity. Select visual/GPU checks under the existing CI tiers; expand coverage or introduce performance gates from measured regression risk, not an unbounded snapshot catalog.
 
-Promote a slice by its visible result, affected contract and relevant evidence. Gradient, shadow, SDF, Slang and motion may be reordered or combined when that better serves an application. [Backlog](../roadmap/backlog.md#unscheduled--look-and-visual-rendering) tracks candidates; [current work](../roadmap/current.md) changes only when work is selected.
+Promote a slice by its visible result, affected contract and relevant evidence. Gradient, shadow, SDF, Slang and motion may be reordered or combined when that better serves an application. [Backlog](../roadmap/backlog.md#p0--styling-and-visual-quality) tracks candidates; [current work](../roadmap/current.md) changes only when work is selected.
 
 Rendering details belong to [rendering](../architecture/rendering.md), time behavior to [animation](animation.md), implemented capabilities/limits to [support](../reference/support-matrix.md), and execution results to PR/CI. This proposal is not a second implementation-status inventory.

@@ -74,7 +74,7 @@ A removed owner's cleanup runs once. A rejected candidate changes no existing st
 - A compile or pipeline failure keeps the last good paint.
 - The cache key includes the Slang compiler, target, options, dependent sources and reflection.
 
-The menu's [shader hot reload](../architecture/rendering.md#implemented-shader-hot-reload) already rebuilds artifacts and replaces registrations under these rules for one host; generalizing it is in the [backlog](../roadmap/backlog.md#unscheduled--look-and-visual-rendering).
+The menu's [shader hot reload](../architecture/rendering.md#implemented-shader-hot-reload) already rebuilds artifacts and replaces registrations under these rules for one host; generalizing it is in the [backlog](../roadmap/backlog.md#slang-and-gpu-resources).
 
 ## Development connection
 
