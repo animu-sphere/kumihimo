@@ -137,6 +137,9 @@ std::shared_ptr<const WidgetLook> button_look();
 // The look every TreeTable row shares: the selection fill on a selected row.
 std::shared_ptr<const WidgetLook> selectable_row_look();
 std::shared_ptr<const WidgetLook> menu_item_look();
+// The look of a focusable element without a look of its own, such as a Dropdown trigger or a Checkbox: the focus
+// ring.
+std::shared_ptr<const WidgetLook> focus_ring_look();
 
 struct Lowerer {
     // Makes this generated element the named public part of the widget that owns it.
@@ -528,8 +531,10 @@ struct Lowerer {
                             : data.checked_styles ? (*data.checked_styles)[checked.value_or(false)]
                                                   : data.props.style;
         result.styles.push_back(style);
+        // A control the person can focus shows it: one without a look of its own takes the focus ring.
         result.defaults.push_back(
-            {data.checked_defaults ? (*data.checked_defaults)[checked.value_or(false)] : data.defaults, data.look});
+            {data.checked_defaults ? (*data.checked_defaults)[checked.value_or(false)] : data.defaults,
+             data.look || !data.action ? data.look : focus_ring_look()});
         auto style_errors = validate(style, path + "/style");
         for (auto& error : style_errors) {
             if (data.props.source) error.source = DiagnosticSource{*data.props.source, DiagnosticOrigin::argument};
@@ -1117,27 +1122,43 @@ ThemeBinding token_binding(std::string property, WidgetToken token) {
     return {std::move(property), token_reference(token)};
 }
 StyleStates hovered() { return {.hover = true}; }
+// A focus ring: a 2-unit outline in the focus color `offset` units outside the box, which takes no layout space, so
+// focus moves nothing. With `parent`, a part shows its owner's focus.
+WidgetStateLook focus_ring(float offset = 1, bool parent = false) {
+    return {{.focus = true},
+            {.outline = std::optional<Outline>{Outline{.width = 2, .offset = offset}}},
+            {token_binding("outline/color", WidgetToken::focus)},
+            parent};
+}
 } // namespace
+
+std::shared_ptr<const WidgetLook> detail::focus_ring_look() {
+    static const auto look = std::make_shared<const WidgetLook>(WidgetLook{.states = {focus_ring()}});
+    return look;
+}
 
 std::shared_ptr<const WidgetLook> detail::button_look() {
     // A control fill inside a subtle 1-unit border, at least the control height with its content centered, the body
     // text color and the ui font role's size and weight, and the control radius, padding and gap; hover and press
-    // change the fill, focus the border color and disabled the text color, so no state moves the label.
-    static const auto look = std::make_shared<const WidgetLook>(
-        WidgetLook{.declarations = {.justify = Justify::center, .align = Align::center, .border = Edges{1, 1, 1, 1}},
-                   .variables = {token_binding("padding", WidgetToken::control_padding),
-                                 token_binding("min_height", WidgetToken::control_height),
-                                 token_binding("gap", WidgetToken::control_gap),
-                                 token_binding("corner_radius", WidgetToken::control_radius),
-                                 token_binding("background", WidgetToken::control),
-                                 token_binding("border_color", WidgetToken::border),
-                                 token_binding("color", WidgetToken::text),
-                                 {"text/size", font_role_size_reference(FontRole::ui)},
-                                 {"text/weight", font_role_weight_reference(FontRole::ui)}},
-                   .states = {{hovered(), {}, {token_binding("background", WidgetToken::control_hover)}},
-                              {{.active = true}, {}, {token_binding("background", WidgetToken::control_pressed)}},
-                              {{.focus = true}, {}, {token_binding("border_color", WidgetToken::focus)}},
-                              {{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}});
+    // change the fill, focus the border color and draws the focus ring, and disabled the text color, so no state moves the label.
+    static const auto look = std::make_shared<const WidgetLook>(WidgetLook{
+        .declarations = {.justify = Justify::center, .align = Align::center, .border = Edges{1, 1, 1, 1}},
+        .variables = {token_binding("padding", WidgetToken::control_padding),
+                      token_binding("min_height", WidgetToken::control_height),
+                      token_binding("gap", WidgetToken::control_gap),
+                      token_binding("corner_radius", WidgetToken::control_radius),
+                      token_binding("background", WidgetToken::control),
+                      token_binding("border_color", WidgetToken::border),
+                      token_binding("color", WidgetToken::text),
+                      {"text/size", font_role_size_reference(FontRole::ui)},
+                      {"text/weight", font_role_weight_reference(FontRole::ui)}},
+        .states = {
+            {hovered(), {}, {token_binding("background", WidgetToken::control_hover)}},
+            {{.active = true}, {}, {token_binding("background", WidgetToken::control_pressed)}},
+            {{.focus = true},
+             {.outline = std::optional<Outline>{Outline{.width = 2, .offset = 1}}},
+             {token_binding("border_color", WidgetToken::focus), token_binding("outline/color", WidgetToken::focus)}},
+            {{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}});
     return look;
 }
 
@@ -1156,8 +1177,8 @@ std::shared_ptr<const WidgetLook> detail::menu_item_look() {
 }
 
 std::shared_ptr<const WidgetLook> detail::selectable_row_look() {
-    static const auto look = std::make_shared<const WidgetLook>(
-        WidgetLook{.states = {{{.selected = true}, {}, {token_binding("background", WidgetToken::selection)}}}});
+    static const auto look = std::make_shared<const WidgetLook>(WidgetLook{
+        .states = {{{.selected = true}, {}, {token_binding("background", WidgetToken::selection)}}, focus_ring(0)}});
     return look;
 }
 
@@ -1203,8 +1224,8 @@ namespace {
 // A Checkbox or radio marker: a 16-unit box with a 1-unit border_strong edge on the surface, whose markup (a check
 // mark or a dot) paints in its text color, transparent until its owner is selected. A checked Checkbox fills with
 // accent and paints the check in on_accent; a selected radio keeps the surface and paints an accent edge and dot. The
-// owner's hover strengthens the edge and its focus gives the focus color; disabled halves the opacity, so the checked
-// state stays visible.
+// owner's hover strengthens the edge and its focus gives the focus color and the focus ring; disabled halves the
+// opacity, so the checked state stays visible.
 WidgetLook toggle_marker_look(bool radio) {
     std::vector<ThemeBinding> selected{token_binding("border_color", WidgetToken::accent)};
     if (radio) {
@@ -1223,8 +1244,17 @@ WidgetLook toggle_marker_look(bool radio) {
                                     token_binding("border_color", WidgetToken::border_strong)},
                       .states = {{hovered(), {}, {token_binding("border_color", WidgetToken::text_muted)}, true},
                                  {{.selected = true}, {}, std::move(selected)},
-                                 {{.focus = true}, {}, {token_binding("border_color", WidgetToken::focus)}, true},
+                                 {{.focus = true},
+                                  {.outline = std::optional<Outline>{Outline{.width = 2, .offset = 1}}},
+                                  {token_binding("border_color", WidgetToken::focus),
+                                   token_binding("outline/color", WidgetToken::focus)},
+                                  true},
                                  {{.disabled = true}, {.opacity = .5f}, {}}}};
+}
+// A toggle owner or radio option, whose marker or track shows its focus: no focus ring of its own.
+std::shared_ptr<const WidgetLook> toggle_owner_look() {
+    static const auto look = std::make_shared<const WidgetLook>();
+    return look;
 }
 std::shared_ptr<const WidgetLook> checkbox_marker_look() {
     static const auto look = std::make_shared<const WidgetLook>(toggle_marker_look(false));
@@ -1234,12 +1264,13 @@ std::shared_ptr<const WidgetLook> radio_marker_look() {
     static const auto look = std::make_shared<const WidgetLook>(toggle_marker_look(true));
     return look;
 }
-// A Switch track: border_strong while off and accent while on; disabled halves the opacity. Its thumb is a surface
-// disc.
+// A Switch track: border_strong while off and accent while on, with the focus ring while its owner has focus;
+// disabled halves the opacity. Its thumb is a surface disc.
 std::shared_ptr<const WidgetLook> switch_track_look() {
     static const auto look = std::make_shared<const WidgetLook>(
         WidgetLook{.variables = {token_binding("background", WidgetToken::border_strong)},
                    .states = {{{.selected = true}, {}, {token_binding("background", WidgetToken::accent)}},
+                              focus_ring(1, true),
                               {{.disabled = true}, {.opacity = .5f}, {}}}});
     return look;
 }
@@ -1272,6 +1303,7 @@ std::shared_ptr<detail::ElementData> toggle_owner(const char* role, const char* 
     data->action = std::move(action);
     data->checked = std::move(checked);
     data->properties["toggle_role"] = std::string(role);
+    data->look = toggle_owner_look();
     data->properties["labelled_by"] = NodeReference{prefix + "-label"};
     return data;
 }
@@ -2509,6 +2541,7 @@ Element RadioGroup(std::string label, std::optional<std::string> selected, std::
         entry->action = std::move(option.action);
         entry->disabled = option.disabled;
         entry->properties["collection_role"] = std::string("radio");
+        entry->look = toggle_owner_look();
         entry->properties["selected"] = checked;
         entry->properties["labelled_by"] = NodeReference{prefix + "-label-" + option.key};
         auto marker = std::make_shared<detail::ElementData>();
@@ -2555,8 +2588,8 @@ Element RadioGroup(std::string label, Binding<std::string> selected, std::vector
 // Tabs, and with `fill` a dock stack whose panel part takes the remaining height and clips.
 namespace {
 // A tab: 4 by 10 units of padding over a transparent 2-unit underline, in text_secondary; hover brings the label to
-// text, the selected tab underlines in accent with a text label, and a disabled tab dims to text_disabled. The
-// underline's space is always reserved, so no state moves a label.
+// text, the selected tab underlines in accent with a text label, focus draws the focus ring, and a disabled tab dims
+// to text_disabled. The underline's space is always reserved, so no state moves a label.
 std::shared_ptr<const WidgetLook> tab_look() {
     static const auto look = std::make_shared<const WidgetLook>(WidgetLook{
         .declarations = {.border = Edges{0, 0, 2, 0},
@@ -2567,6 +2600,7 @@ std::shared_ptr<const WidgetLook> tab_look() {
                    {{.selected = true},
                     {},
                     {token_binding("border_color", WidgetToken::accent), token_binding("color", WidgetToken::text)}},
+                   focus_ring(0),
                    {{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}});
     return look;
 }
@@ -3823,7 +3857,8 @@ const SliderLooks& slider_looks() {
     static const SliderLooks looks{
         .root = shared({.variables = {token_binding("gap", WidgetToken::gap_small)}}),
         .caption = shared({.variables = {token_binding("gap", WidgetToken::gap_small)}}),
-        .track = shared({.variables = {token_binding("background", WidgetToken::control_pressed)}}),
+        .track = shared({.variables = {token_binding("background", WidgetToken::control_pressed)},
+                         .states = {focus_ring(2, true)}}),
         .fill =
             shared({.variables = {token_binding("background", WidgetToken::accent)}, .states = {muted("background")}}),
         .thumb =
@@ -4674,11 +4709,11 @@ Element StatusBar(std::string label, std::vector<StatusItem> items, StatusBarPro
 }
 
 namespace {
-// A link: accent text, text_disabled while disabled.
+// A link: accent text with the focus ring, text_disabled while disabled.
 std::shared_ptr<const WidgetLook> link_look() {
-    static const auto look = std::make_shared<const WidgetLook>(
-        WidgetLook{.variables = {token_binding("color", WidgetToken::accent)},
-                   .states = {{{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}});
+    static const auto look = std::make_shared<const WidgetLook>(WidgetLook{
+        .variables = {token_binding("color", WidgetToken::accent)},
+        .states = {focus_ring(), {{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}});
     return look;
 }
 // A RichText link's underline, in the link's accent or text_disabled.
@@ -4689,13 +4724,14 @@ std::shared_ptr<const WidgetLook> link_underline_look() {
     return look;
 }
 // A Breadcrumb ancestor step or its overflow button: accent text in 4-unit corners that fill with control_hover
-// under the pointer and control_pressed while pressed, and text_disabled while disabled.
+// under the pointer and control_pressed while pressed, the focus ring, and text_disabled while disabled.
 std::shared_ptr<const WidgetLook> breadcrumb_step_look() {
     static const auto look = std::make_shared<const WidgetLook>(
         WidgetLook{.declarations = {.corner_radius = 4.f},
                    .variables = {token_binding("color", WidgetToken::accent)},
                    .states = {{hovered(), {}, {token_binding("background", WidgetToken::control_hover)}},
                               {{.active = true}, {}, {token_binding("background", WidgetToken::control_pressed)}},
+                              focus_ring(),
                               {{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}});
     return look;
 }

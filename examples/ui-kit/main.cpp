@@ -4,6 +4,7 @@
 // file's C++-only table; --snapshot writes a named scenario as a snapshot bundle, without a window.
 #include <kumihimo/ui/runtime.hpp>
 #include <kumihimo/ui/view_schema.hpp>
+#include <kumihimo/semantics/semantics.hpp>
 #include <kumihimo/style/widget_tokens.hpp>
 #include <kumihimo/render/cpu_renderer.hpp>
 #include <kumihimo/inspection/offscreen_runner.hpp>
@@ -307,6 +308,39 @@ private:
     Signal<TextEditState> notes_, search_;
 };
 
+// Every control the person can focus shows it: focusing it changes the painted frame, in the default and the dark
+// theme.
+int check_focus() {
+    std::size_t count = 0;
+    for (const auto* name : {"default", "dark"}) {
+        // A fresh screen, on which nothing has focus yet.
+        Kit kit;
+        auto& app = kit.app();
+        if (std::string_view(name) == "dark") take(app.update([](ui::Change& change) { change.theme(dark_theme()); }));
+        std::vector<std::string> ids;
+        for (const auto& node : take(build_semantic_tree(app.presentation().semantic())).nodes)
+            if (node.focusable && node.id) ids.push_back(*node.id);
+        count = ids.size();
+        // A style that focus changes on the control or inside it; scrolling it into view changes no style.
+        const auto styles = [&] {
+            std::vector<ResolvedStyle> all;
+            for (const auto& element : app.inspection().elements) all.push_back(element.style);
+            return all;
+        };
+        const auto rest = styles();
+        std::vector<std::string> unseen;
+        for (const auto& id : ids) {
+            take(app.update([&](ui::Change& change) { change.focus(id); }));
+            if (styles() == rest) unseen.push_back(id);
+        }
+        std::string list;
+        for (const auto& id : unseen) list += " " + id;
+        require(unseen.empty(), std::string("Focus is not visible in the ") + name + " theme on:" + list);
+    }
+    std::cout << "UI Kit: " << count << " focusable controls show focus in both themes.\n";
+    return 0;
+}
+
 // Every schema kind and every shown C++-only widget is on the screen under its kebab-case ID.
 int check_inventory() {
     Kit kit;
@@ -335,7 +369,7 @@ int check_inventory() {
         }
     }
     std::cout << "UI Kit: " << shown << " of " << std::size(cpp_widgets) << " C++-only widgets shown.\n";
-    return 0;
+    return check_focus();
 }
 
 // A named snapshot scenario: what it does to the screen after launch, before the bundle records it.

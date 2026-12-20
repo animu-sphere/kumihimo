@@ -4096,9 +4096,11 @@ void profiling() {
     TickingClock clock;
     auto profiler = take(FrameProfiler::create({.enabled = true, .clock = &clock}));
     std::size_t prepared = 0;
-    // The Button look's focus border is held at its unfocused color, so a focus move changes no style.
+    // The Button look's focus border is held at its unfocused color and its focus ring removed, so a focus move
+    // changes no style.
     const StyleSheet unfocused{{{StyleSelector::of_id("add", {.focus = true}),
-                                 {.border_color = std::get<Color>(default_token_value(WidgetToken::border))},
+                                 {.border_color = std::get<Color>(default_token_value(WidgetToken::border)),
+                                  .outline = std::optional<Outline>{}},
                                  {}}}};
     const auto run = [&](FrameProfiler* recorder) {
         auto app = std::make_unique<Runtime>(RuntimeOptions{.viewport = viewport,

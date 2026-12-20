@@ -685,6 +685,54 @@ void toggle_look() {
               off_tree->get(*off_tree->find("mode-option-a"))->classes == std::vector<std::string>{"Fancy::option"},
           "Checkbox and radio markers and options are parts");
 }
+
+// Every control shows focus with a 2-unit focus-colored outline, which takes no layout space: a focusable element
+// without a look of its own takes it one unit outside, a Button beside its focus border, selectable rows at their
+// edge, and a Checkbox or Switch around its marker or track rather than its row. The dark theme recolors it and a
+// focus rule clears it.
+void focus_ring_look() {
+    ui::Session session;
+    const ValidationContext actions{{"go", "flip", "open"}};
+    const auto plain = [&] {
+        std::vector<ui::Element> children{
+            ui::Dropdown("Theme", "a", {{"a", "A", "go"}}, "open", {.node = {.id = "theme"}}),
+            ui::Button("Save", "go", {.node = {.id = "save"}}),
+            ui::Checkbox("Feature", true, "flip", {.node = {.id = "box"}}),
+            ui::Switch("Snap", false, "flip", {.node = {.id = "snap"}}),
+            ui::ListView("Items", std::nullopt, {{"one", "One", "go"}}, {.node = {.id = "list"}})};
+        return take(session.lower(ui::Column(std::move(children)), actions));
+    }();
+    const auto tree = take(UiTree::create(plain.document, actions));
+    const auto at = [&](std::string_view id) { return tree->find(id)->index; };
+    const auto focused = [&](std::string_view id, const Theme* theme = nullptr, const StyleSheet& sheet = {}) {
+        return take(
+            resolve_styles({tree.get(), &sheet, {.focused = *tree->find(id)}, plain.styles, theme, plain.defaults}));
+    };
+    const auto ring = [](const ResolvedStyle& style, float offset, Color color) {
+        return style.outline && style.outline->width == 2.f && style.outline->offset == offset &&
+               style.outline->color == color;
+    };
+    const StyleSheet none;
+    const auto rest = take(resolve_styles({tree.get(), &none, {}, plain.styles, nullptr, plain.defaults}));
+    for (const auto* id : {"theme-trigger", "save", "box", "box-marker", "snap-track", "list-item-one"})
+        check(!rest[at(id)].outline, std::string("Nothing has a focus ring at rest: ") + id);
+    const auto focus = light(WidgetToken::focus);
+    check(ring(focused("theme-trigger")[at("theme-trigger")], 1, focus),
+          "A focusable element without a look of its own takes the focus ring");
+    const auto save = focused("save")[at("save")];
+    check(ring(save, 1, focus) && save.border_color == focus, "A Button shows the focus border and the focus ring");
+    const auto box = focused("box");
+    check(!box[at("box")].outline && ring(box[at("box-marker")], 1, focus) &&
+              ring(focused("snap")[at("snap-track")], 1, focus) && !focused("snap")[at("snap")].outline,
+          "A Checkbox and a Switch ring their marker and track, not their row");
+    check(ring(focused("list-item-one")[at("list-item-one")], 0, focus), "A selectable row rings at its edge");
+    const auto theme = dark_theme();
+    check(ring(focused("theme-trigger", &theme)[at("theme-trigger")], 1, dark(WidgetToken::focus)),
+          "The dark theme recolors the focus ring");
+    const StyleSheet cleared{
+        {{StyleSelector::of_id("theme-trigger", {.focus = true}), {.outline = std::optional<Outline>{}}, {}}}};
+    check(!focused("theme-trigger", nullptr, cleared)[at("theme-trigger")].outline, "A focus rule clears the ring");
+}
 } // namespace
 
 int main() {
@@ -704,6 +752,7 @@ int main() {
         color_picker_look();
         popup_look();
         toggle_look();
+        focus_ring_look();
         std::cout << "Widget look checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
