@@ -206,15 +206,18 @@ struct InteractionState {
     bool operator==(const InteractionState&) const = default;
 };
 
-// One state look of a WidgetLook: what the node shows while every required state matches it, such as a Button's
-// pressed fill. Literal declarations apply first; each variable then replaces its field. With `parent` set the states
-// match the node's parent instead of the node, so a part a widget generates, such as a TextInput's field, shows the
-// focus and hover of the owner that takes them.
+// The node whose states a WidgetStateLook matches: the node itself, its parent, or the widget that owns it as a part,
+// which the node's WidgetDefault names. A part a widget generates, such as a TextInput's field, matches its owner's
+// focus and hover this way, since the owner takes them; `owner` reaches an owner above unnamed layout nodes, such as a
+// Slider's thumb below its track's thumb row.
+enum class StateSubject : std::uint8_t { self, parent, owner };
+// One state look of a WidgetLook: what the node shows while every required state matches its subject, such as a
+// Button's pressed fill. Literal declarations apply first; each variable then replaces its field.
 struct WidgetStateLook {
     StyleStates states;
     StyleDeclarations declarations;
     std::vector<ThemeBinding> variables;
-    bool parent = false;
+    StateSubject subject = StateSubject::self;
     bool operator==(const WidgetStateLook&) const = default;
 };
 // The look a widget gives every node of one kind it generates, such as each Button, shared by those nodes. Its
@@ -228,17 +231,20 @@ struct WidgetLook {
     bool operator==(const WidgetLook&) const = default;
 };
 // One node's widget default: the node's own declarations, such as a Slider track's width, then its widget's shared
-// look, when it has one.
+// look, when it has one, and the widget that owns the node as a part, by NodeHandle::index of an ancestor. A state
+// look with StateSubject::owner matches that owner's states, or the node's parent when it names none.
 struct WidgetDefault {
     WidgetDefault() = default;
     WidgetDefault(StyleDeclarations declarations) : declarations(std::move(declarations)) {}
-    WidgetDefault(StyleDeclarations declarations, std::shared_ptr<const WidgetLook> look)
-        : declarations(std::move(declarations)), look(std::move(look)) {}
+    WidgetDefault(StyleDeclarations declarations, std::shared_ptr<const WidgetLook> look,
+                  std::optional<std::uint32_t> owner = {})
+        : declarations(std::move(declarations)), look(std::move(look)), owner(owner) {}
     StyleDeclarations declarations;
     std::shared_ptr<const WidgetLook> look;
-    // Equal when the declarations are equal and the looks are the same look or equal looks.
+    std::optional<std::uint32_t> owner;
+    // Equal when the declarations and owners are equal and the looks are the same look or equal looks.
     bool operator==(const WidgetDefault& other) const {
-        return declarations == other.declarations &&
+        return declarations == other.declarations && owner == other.owner &&
                (look == other.look || (look && other.look && *look == *other.look));
     }
 };

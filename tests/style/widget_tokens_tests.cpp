@@ -178,10 +178,10 @@ void look_resolution() {
     check(styles[control].background == red, "A sheet base rule outranks a look's hover state");
     // A parent state look matches the parent's states: the label shows its control's focus, and not its own.
     auto part_defaults = widget;
-    part_defaults[control + 1] = {
-        {},
-        std::make_shared<const WidgetLook>(WidgetLook{
-            .states = {{{.focus = true}, {.border_color = green}, {}, true}, {{.hover = true}, {.color = red}, {}}}})};
+    part_defaults[control + 1] = {{},
+                                  std::make_shared<const WidgetLook>(WidgetLook{
+                                      .states = {{{.focus = true}, {.border_color = green}, {}, StateSubject::parent},
+                                                 {{.hover = true}, {.color = red}, {}}}})};
     sheet.rules.clear();
     styles = take_styles(resolve_styles({ui.get(), &sheet, {{}, {}, ui->find("control")}, {}, nullptr, part_defaults}));
     check(styles[control + 1].border_color == green, "A parent state look follows the owner's focus");
@@ -189,6 +189,24 @@ void look_resolution() {
     check(styles[control + 1].border_color == Color{}, "A parent state look ignores the node's own focus");
     styles = take_styles(resolve_styles({ui.get(), &sheet, {{label}}, {}, nullptr, part_defaults}));
     check(styles[control + 1].color == red, "A state look without parent still matches the node");
+    // An owner state look matches the owner the widget default names, above the parent, or the parent without one.
+    const auto owned = [&](std::optional<std::uint32_t> owner) {
+        auto owned_defaults = widget;
+        owned_defaults[control + 1] = {
+            {},
+            std::make_shared<const WidgetLook>(
+                WidgetLook{.states = {{{.focus = true}, {.border_color = green}, {}, StateSubject::owner}}}),
+            owner};
+        return owned_defaults;
+    };
+    const auto root = ui->root();
+    styles = take_styles(resolve_styles({ui.get(), &sheet, {{}, {}, root}, {}, nullptr, owned(root.index)}));
+    check(styles[control + 1].border_color == green, "An owner state look follows the owner above the parent");
+    styles =
+        take_styles(resolve_styles({ui.get(), &sheet, {{}, {}, ui->find("control")}, {}, nullptr, owned(root.index)}));
+    check(styles[control + 1].border_color == Color{}, "An owner state look ignores the parent's focus");
+    styles = take_styles(resolve_styles({ui.get(), &sheet, {{}, {}, ui->find("control")}, {}, nullptr, owned({})}));
+    check(styles[control + 1].border_color == green, "An owner state look without an owner follows the parent");
     // Equal looks compare equal; nodes share one look by pointer.
     check(WidgetDefault(StyleDeclarations{}, look()) == WidgetDefault(StyleDeclarations{}, shared) &&
               WidgetDefault(StyleDeclarations{}, shared) != WidgetDefault(StyleDeclarations{}),
@@ -227,6 +245,18 @@ void look_diagnostics() {
                                                     WidgetLook{.variables = {bind("background", "fill", red)}}))}),
               "theme_type", at + "/variables/0/variable"),
           "validate(StyleInput) reports what resolution rejects");
+    // A widget default names an ancestor as its owner.
+    const auto label = ui->children(*ui->find("control")).front().index;
+    for (const auto owner : {label, ui->find("disabled")->index, std::uint32_t{99}}) {
+        auto owned = defaults(*ui, nullptr);
+        owned[label].owner = owner;
+        check(has(validate(StyleInput{ui.get(), &sheet, {}, {}, nullptr, owned}), "default_owner",
+                  "/defaults/" + std::to_string(label) + "/owner"),
+              "An owner that is not an ancestor of the node is rejected");
+    }
+    auto owned = defaults(*ui, nullptr);
+    owned[label].owner = 0;
+    check(validate(StyleInput{ui.get(), &sheet, {}, {}, nullptr, owned}).empty(), "An ancestor owner is accepted");
 }
 } // namespace
 
