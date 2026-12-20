@@ -113,7 +113,7 @@ void composition_and_semantics() {
               field.events.at("activate") == "purpose.toggle" && field.children.size() == 3 &&
               find(field, "purpose-title").properties.at("text") == text("Purpose") &&
               find(field, "purpose-value").properties.at("text") == text("Render") &&
-              find(field, "purpose-arrow").properties.at("text") == text("v"),
+              find(field, "purpose-arrow").properties.contains("vector_image"),
           "The trigger must carry its role, state, value, label and toggle action");
     const auto& list = f.document.root.children.back();
     check(list.id == "purpose-list" && list.properties.at("collection_role") == text("listbox") &&
@@ -143,11 +143,13 @@ void composition_and_semantics() {
                        }),
           "Trigger Text is presentational and a closed list has no entries");
 
+    // The arrow is a chevron icon, down while closed and up while open.
+    const auto closed_arrow = find(f.document.root, "purpose-arrow").properties.at("vector_image");
     f.build({.open = true});
     const auto& anchor = f.box("purpose").border_box;
     const auto& popup = f.box("purpose-list").border_box;
     check(f.document.root.children.back().children.size() == 5 &&
-              find(f.document.root, "purpose-arrow").properties.at("text") == text("^") &&
+              find(f.document.root, "purpose-arrow").properties.at("vector_image") != closed_arrow &&
               popup.origin.x == anchor.origin.x && popup.origin.y == anchor.origin.y + anchor.size.height + 4 &&
               popup.size.width >= anchor.size.width,
           "An open list sits below the trigger and is at least as wide");
@@ -386,7 +388,7 @@ void rejection() {
     malformed = f.document;
     malformed.root.children[1].children.push_back(malformed.root.children[0]);
     check(has(validate(malformed, actions), "combobox_child", "/root/children/1/children/3"),
-          "A combobox contains only Text");
+          "A combobox contains no controls");
     malformed = f.document;
     malformed.root.children[3].children[1].events.clear();
     check(has(validate(malformed, actions), "option_action", "/root/children/3/children/1/events/activate"),

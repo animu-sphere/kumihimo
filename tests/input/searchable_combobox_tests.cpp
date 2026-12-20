@@ -134,7 +134,7 @@ void composition_and_semantics() {
               field.events.at("collapse") == "material.toggle" && field.children.size() == 3 &&
               find(field, "material-label").properties.at("text") == text("Material") &&
               find(field, "material-value").properties.at("text") == text("None") &&
-              find(field, "material-arrow").children.front().properties.at("text") == text("v"),
+              find(field, "material-arrow").children.front().properties.contains("vector_image"),
           "The field must carry its role, state, query, label and actions");
     check(!f.find_box("material-placeholder"), "The placeholder is hidden while the query is not empty");
     const auto& list = f.document.root.children.back();
@@ -167,13 +167,15 @@ void composition_and_semantics() {
     check(take(request_semantic_action(f.semantic(), combo.node, "expand")).action == "material.toggle",
           "Semantic expansion requests the toggle action");
 
+    // The arrow holds a chevron icon, down while closed and up while open.
+    const auto closed_arrow = find(f.document.root, "material-arrow").children.front().properties.at("vector_image");
     f.build({.query = "metal", .open = true, .active = "painted"});
     const auto& anchor = f.box("material").border_box;
     const auto& popup = f.box("material-list").border_box;
     check(popup.origin.x == anchor.origin.x && popup.origin.y == anchor.origin.y + anchor.size.height + 4 &&
               popup.size.width >= anchor.size.width,
           "An open list sits below the field and is at least as wide");
-    check(find(f.document.root, "material-arrow").children.front().properties.at("text") == text("^") &&
+    check(find(f.document.root, "material-arrow").children.front().properties.at("vector_image") != closed_arrow &&
               f.document.root.children.back().children.size() == 3 &&
               f.styles[f.node("material-option-painted").index].background ==
                   std::get<Color>(default_token_value(WidgetToken::selection)) &&

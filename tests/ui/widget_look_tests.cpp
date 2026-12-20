@@ -5,6 +5,7 @@
 #include <kumihimo/ui/runtime.hpp>
 #include <kumihimo/style/widget_tokens.hpp>
 #include "../check.hpp"
+#include <algorithm>
 #include <iostream>
 
 using namespace kumihimo;
@@ -36,7 +37,13 @@ struct Fixture {
         return *found;
     }
     const ResolvedStyle& style(std::string_view id) { return app.presentation().styles[node(id).index]; }
-    Rect box(std::string_view id) { return app.presentation().layout.boxes[node(id).index].border_box; }
+    // A display-none node has no box, so boxes are found by node rather than by index.
+    Rect box(std::string_view id) {
+        const auto& boxes = app.presentation().layout.boxes;
+        const auto target = node(id);
+        return std::find_if(boxes.begin(), boxes.end(), [&](const LayoutBox& box) { return box.node == target; })
+            ->border_box;
+    }
     Point center(std::string_view id) {
         const auto rect = box(id);
         return {rect.origin.x + rect.size.width / 2, rect.origin.y + rect.size.height / 2};
@@ -513,6 +520,56 @@ void selectable_row_look() {
           "A selected rule on the row part replaces the fill");
 }
 
+// Disclosure and choice marks are 16-unit vector icons in text_secondary, text_disabled while disabled: a tree
+// branch's triangle and an Accordion's chevron turn with expansion, a Dropdown's chevron with its open state, and no
+// mark is Text. A tree disclosure is named Expand or Collapse; a Dropdown trigger by its label and value alone.
+void disclosure_marks() {
+    Fixture f;
+    const auto tree = [&](bool expanded) {
+        return ui::TreeView(
+            "Scene", std::nullopt,
+            {{"scene", "Scene", "app.save", "app.save", expanded, false, {{"cube", "Cube", "app.save"}}}},
+            {.node = {.id = expanded ? "open" : "shut"}});
+    };
+    take(f.app.mount(ui::Column({tree(true), tree(false),
+                                 ui::Accordion({{"general", "General", "app.save", true, false, {ui::Text("Body")}},
+                                                {"advanced", "Advanced", "app.save", false, true, {}}},
+                                               {.node = {.id = "help"}}),
+                                 ui::Dropdown("Theme", "light", {{"light", "Light", "app.save"}}, "app.save",
+                                              {.node = {.id = "theme"}})})
+                         .id("root")));
+    const auto& tree_nodes = f.app.presentation().tree;
+    const auto icon = [&](std::string_view owner) {
+        const auto children = tree_nodes.children(f.node(owner));
+        const auto found = std::find_if(children.begin(), children.end(), [&](NodeHandle child) {
+            return tree_nodes.get(child)->properties.contains("vector_image");
+        });
+        check(found != children.end(), "The mark of " + std::string(owner) + " is a vector icon");
+        return *found;
+    };
+    const auto svg = [&](NodeHandle node) {
+        return std::get<std::string>(tree_nodes.get(node)->properties.at("vector_image"));
+    };
+    const auto& styles = f.app.presentation().styles;
+    const auto open = icon("open-toggle-scene"), shut = icon("shut-toggle-scene");
+    check(svg(open) != svg(shut) && styles[open.index].color == light(WidgetToken::text_secondary) &&
+              f.box("open-toggle-scene").size.width == 16,
+          "A tree's disclosure is a 16-unit text_secondary triangle that turns with expansion");
+    check(take(f.app.semantic("open-toggle-scene")).name == "Collapse" &&
+              take(f.app.semantic("shut-toggle-scene")).name == "Expand",
+          "A tree's disclosure is named for what it does");
+    const auto general = f.node("help-marker-general"), advanced = f.node("help-marker-advanced");
+    check(svg(general) != svg(advanced) && !tree_nodes.get(general)->properties.contains("text") &&
+              styles[general.index].color == light(WidgetToken::text_secondary) &&
+              styles[advanced.index].color == light(WidgetToken::text_disabled) &&
+              f.box("help-marker-general").size.width == 16,
+          "An Accordion marker is a chevron that turns with expansion and dims while disabled");
+    const auto trigger = take(f.app.semantic("theme-trigger"));
+    check(trigger.name == "Theme: Light" && trigger.expanded == false &&
+              styles[icon("theme-trigger").index].color == light(WidgetToken::text_secondary),
+          "A Dropdown trigger names its label and value, reports its state and shows a chevron");
+}
+
 // A Breadcrumb's ancestor steps read accent text in 4-unit corners that fill on hover and press, its separators
 // text_muted; the dark theme recolors them; host item styles still replace the look.
 void breadcrumb_look() {
@@ -796,6 +853,7 @@ int main() {
         text_field_look();
         tab_look();
         selectable_row_look();
+        disclosure_marks();
         breadcrumb_look();
         color_picker_look();
         popup_look();

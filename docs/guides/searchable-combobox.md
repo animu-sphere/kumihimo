@@ -40,7 +40,7 @@ The field is a Row with centered alignment and a 4-unit gap unless `node.style` 
 | `<id>` | The field, projected as an editable `combobox` |
 | `<id>-label` | The display-none label Text naming the field |
 | `<id>-field` | A Row that grows and clips, holding `<id>-value`, the presented query, and the muted `<id>-placeholder` while the query is empty |
-| `<id>-arrow` | A 20-unit part showing `v` while closed and `^` while open |
+| `<id>-arrow` | A 20-unit part holding a chevron icon that points down while closed and up while open |
 | `<id>-list` | The anchored [Popup](popup-tooltip.md) `listbox`, at least as wide as the field through `popup_match_width`, with a display-none `<id>-list-title` |
 | `<id>-option-<key>` | An `option` row with a `*`/blank marker and its `<id>-label-<key>` Text |
 | `<id>-empty` | The muted `empty` Text while there are no options |

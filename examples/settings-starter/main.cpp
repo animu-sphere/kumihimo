@@ -723,11 +723,10 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
                             (about_tab.read() == "help" ? "Apply saves the whole draft." : "Settings starter 1.0"),
                     "About tabs differ");
         require(name("save-result") == saved.read(), "Saved observation differs");
-        require(name("theme-trigger") == "Theme: " +
-                                             std::string(theme.read() == "system"  ? "System"
-                                                         : theme.read() == "light" ? "Light"
-                                                                                   : "Dark") +
-                                             (theme_open.read() ? " [-]" : " [+]"),
+        require(name("theme-trigger") == "Theme: " + std::string(theme.read() == "system"  ? "System"
+                                                                 : theme.read() == "light" ? "Light"
+                                                                                           : "Dark") &&
+                    take(app.semantic("theme-trigger")).expanded == theme_open.read(),
                 "Dropdown observation differs");
         require(present("theme-option-system") == theme_open.read(), "Collapsed Dropdown retained options");
         const auto& chosen = *std::find_if(densities.begin(), densities.end(),

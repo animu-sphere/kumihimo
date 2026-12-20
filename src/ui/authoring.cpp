@@ -143,6 +143,10 @@ std::shared_ptr<const WidgetLook> selectable_row_look();
 std::shared_ptr<const WidgetLook> table_header_row_look();
 std::shared_ptr<const WidgetLook> table_header_look();
 std::shared_ptr<const WidgetLook> menu_item_look();
+// The way a chevron points: right for closed content, down for content that opens below, up for open content above.
+enum class Chevron { right, down, up };
+// The look of a disclosure triangle or chevron: text_secondary, text_disabled while its owner is disabled.
+std::shared_ptr<const WidgetLook> disclosure_look();
 // The look of a focusable element without a look of its own, such as a Dropdown trigger or a Checkbox: the focus
 // ring.
 std::shared_ptr<const WidgetLook> focus_ring_look();
@@ -234,6 +238,13 @@ struct Lowerer {
     static Element virtual_collection(std::string, ChosenKeys, std::vector<TreeItem>, VirtualCollectionProps,
                                       bool tree);
     static Element icon_box(std::string svg, std::optional<std::string> id, const std::optional<SourceLocation>&);
+    // A 16-unit chevron icon in the disclosure look, pointing the way the shown content opens.
+    static Element chevron(Chevron, std::optional<std::string> id, const std::optional<SourceLocation>&);
+    // A tree branch's disclosure: a 16-unit Button that requests `action` and shows a triangle, right while
+    // collapsed and down while expanded, named Expand or Collapse by the display-none <prefix>-disclosure-<key>.
+    static std::shared_ptr<ElementData> disclosure_toggle(const std::string& prefix, const std::string& key,
+                                                          bool expanded, std::string action,
+                                                          const std::optional<SourceLocation>&);
     // A Slider at stop `value` of `range` whose caption Text, which also names it, is `caption`.
     static Element slider(std::string label, std::string shown, int value, SliderRange range, std::string action,
                           SliderProps props);
@@ -1131,6 +1142,52 @@ Element detail::Lowerer::icon_box(std::string svg, std::optional<std::string> id
 }
 
 namespace {
+// Disclosure marks in a 16-unit box, painted in the box's text color: filled triangles for tree branches and
+// stroked chevrons for sections and choice lists.
+constexpr const char* triangle_right_svg =
+    R"(<svg viewBox="0 0 16 16"><path d="M6 4.5 10.5 8 6 11.5Z" fill="currentColor"/></svg>)";
+constexpr const char* triangle_down_svg =
+    R"(<svg viewBox="0 0 16 16"><path d="M4.5 6 8 10.5 11.5 6Z" fill="currentColor"/></svg>)";
+constexpr const char* chevron_svgs[] = {
+    R"(<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" )"
+    R"(stroke-linejoin="round"><path d="M6 4 10 8 6 12"/></svg>)",
+    R"(<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" )"
+    R"(stroke-linejoin="round"><path d="M4 6 8 10 12 6"/></svg>)",
+    R"(<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" )"
+    R"(stroke-linejoin="round"><path d="M4 10 8 6 12 10"/></svg>)",
+};
+} // namespace
+
+Element detail::Lowerer::chevron(Chevron direction, std::optional<std::string> id,
+                                 const std::optional<SourceLocation>& source) {
+    auto icon = icon_box(chevron_svgs[static_cast<std::size_t>(direction)], std::move(id), source);
+    std::const_pointer_cast<ElementData>(icon.data_)->look = disclosure_look();
+    return icon;
+}
+
+std::shared_ptr<detail::ElementData> detail::Lowerer::disclosure_toggle(const std::string& prefix,
+                                                                        const std::string& key, bool expanded,
+                                                                        std::string action,
+                                                                        const std::optional<SourceLocation>& source) {
+    auto toggle = std::make_shared<ElementData>();
+    toggle->props = {
+        .id = prefix + "-toggle-" + key,
+        .style = {.justify = Justify::center, .align = Align::center, .width = Dimension::points(16), .shrink = 0.f},
+        .source = source};
+    toggle->action = std::move(action);
+    // The row takes focus and the arrow keys; the disclosure is for the pointer.
+    toggle->properties["focusable"] = false;
+    toggle->properties["labelled_by"] = NodeReference{prefix + "-disclosure-" + key};
+    auto icon = icon_box(expanded ? triangle_down_svg : triangle_right_svg, std::nullopt, source);
+    std::const_pointer_cast<ElementData>(icon.data_)->look = disclosure_look();
+    toggle->children.push_back(std::move(icon));
+    toggle->children.push_back(
+        Text(expanded ? "Collapse" : "Expand",
+             {.id = prefix + "-disclosure-" + key, .style = {.display = Display::none}, .source = source}));
+    return toggle;
+}
+
+namespace {
 // A theme binding of `property` to the token, falling back to its default value.
 ThemeBinding token_binding(std::string property, WidgetToken token) {
     return {std::move(property), token_reference(token)};
@@ -1217,6 +1274,13 @@ std::shared_ptr<const WidgetLook> detail::row_look(bool selectable, bool divided
 }
 
 std::shared_ptr<const WidgetLook> detail::selectable_row_look() { return row_look(true, false); }
+
+std::shared_ptr<const WidgetLook> detail::disclosure_look() {
+    static const auto look = std::make_shared<const WidgetLook>(
+        WidgetLook{.variables = {token_binding("color", WidgetToken::text_secondary)},
+                   .states = {{{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}});
+    return look;
+}
 
 // A table's header row: a 1-unit `border` line under the column headers.
 std::shared_ptr<const WidgetLook> detail::table_header_row_look() {
@@ -2106,14 +2170,9 @@ detail::Lowerer::collection_row(const std::string& prefix, const std::optional<S
         entry->properties["expanded"] = value.expanded;
         entry->events["expand"] = value.toggle_action;
         entry->events["collapse"] = value.toggle_action;
-        auto node = part(prefix + "-toggle-" + value.key);
-        node.style = {
-            .justify = Justify::center, .align = Align::center, .width = Dimension::points(disclosure), .shrink = 0.f};
-        auto toggle = button(value.expanded ? "-" : "+", value.toggle_action, {}, {.node = std::move(node)}, false);
-        auto toggle_data = std::make_shared<ElementData>(*toggle.data_);
-        toggle_data->properties["focusable"] = false;
-        toggle_data->part = "toggle";
-        entry->children.push_back(Element(std::move(toggle_data)));
+        auto toggle = disclosure_toggle(prefix, value.key, value.expanded, value.toggle_action, source);
+        toggle->part = "toggle";
+        entry->children.push_back(Element(std::move(toggle)));
     }
     const auto named = [](Element element, const char* name) { return Lowerer::part(std::move(element), name); };
     if (!value.icon.empty()) {
@@ -2878,8 +2937,10 @@ Element Accordion(std::vector<AccordionSection> sections, CollectionProps props)
         header->properties["expanded"] = section.expanded;
         header->properties["labelled_by"] = NodeReference{id("label")};
         header->part = "header";
-        header->children.push_back(
-            detail::Lowerer::part(Text(section.expanded ? "[-]" : "[+]", part(id("marker"))), "marker"));
+        header->children.push_back(detail::Lowerer::part(
+            detail::Lowerer::chevron(section.expanded ? detail::Chevron::down : detail::Chevron::right, id("marker"),
+                                     source),
+            "marker"));
         header->children.push_back(detail::Lowerer::part(Text(std::move(section.label), part(id("label"))), "label"));
         auto entry = std::make_shared<detail::ElementData>();
         entry->props = part(id("section"));
@@ -3148,9 +3209,9 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, std::v
         error("tree_table_indent", "Use a finite nonnegative indent per level.");
     if (!owner->diagnostics.empty()) return Element(std::move(owner));
     // Count every row, collapsed ones included, before building any. A row holds its name line, the
-    // disclosure Box and Text, and a Box and Text per cell; the limit also covers the owner, title and
-    // header, and the document limit covers the surrounding tree and any editors.
-    const std::size_t limit = (max_document_nodes - 3 - 2 * columns.size()) / (4 + 2 * columns.size());
+    // disclosure Box with its icon and display-none name, and a Box and Text per cell; the limit also covers
+    // the owner, title and header, and the document limit covers the surrounding tree and any editors.
+    const std::size_t limit = (max_document_nodes - 3 - 2 * columns.size()) / (5 + 2 * columns.size());
     std::size_t count = 0;
     bool deep = false;
     std::function<void(const std::vector<TreeTableRow>&, std::size_t)> measure = [&](const auto& level,
@@ -3238,12 +3299,8 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, std::v
                 const StyleDeclarations marker{
                     .justify = Justify::center, .align = Align::center, .width = Dimension::points(16), .shrink = 0.f};
                 if (branch) {
-                    auto toggle = button(
-                        value.expanded ? "-" : "+", value.toggle_action, {},
-                        {.node = {.id = prefix + "-toggle-" + value.key, .style = marker, .source = source}}, false);
-                    auto toggle_data = std::make_shared<ElementData>(*toggle.data_);
-                    toggle_data->properties["focusable"] = false;
-                    line->children.push_back(Element(std::move(toggle_data)));
+                    line->children.push_back(
+                        Element(disclosure_toggle(prefix, value.key, value.expanded, value.toggle_action, source)));
                 } else {
                     line->children.push_back(Element(line_part(marker)));
                 }
@@ -3359,8 +3416,8 @@ Element Dropdown(std::string label, std::string selected, std::vector<DropdownOp
         return node;
     };
     std::vector<Element> children;
-    // The trigger shows its label, the chosen option's label and the open marker as parts of their own, named
-    // by the three together.
+    // The trigger shows its label, the chosen option's label and a chevron, down while closed and up while open, as
+    // parts of their own; the label and value name it and `expanded` says whether the options show.
     auto trigger = std::make_shared<detail::ElementData>();
     trigger->props = control("-trigger");
     trigger->props.style.direction = FlexDirection::row;
@@ -3374,7 +3431,11 @@ Element Dropdown(std::string label, std::string selected, std::vector<DropdownOp
     };
     trigger->children.push_back(shown(label + ":", "label"));
     trigger->children.push_back(shown(chosen ? chosen->label : selected, "value"));
-    trigger->children.push_back(shown(props.expanded ? "[-]" : "[+]", "marker"));
+    trigger->properties["expanded"] = props.expanded;
+    trigger->children.push_back(
+        detail::Lowerer::part(detail::Lowerer::chevron(props.expanded ? detail::Chevron::up : detail::Chevron::down,
+                                                       std::nullopt, props.node.source),
+                              "marker"));
     children.push_back(Element(std::move(trigger)));
     if (props.expanded) {
         for (auto& option : options)
@@ -3504,7 +3565,9 @@ ComboBoxParts ComboBox(std::string label, std::string selected, std::vector<Comb
     auto value = part(prefix + "-value");
     value.style.grow = 1.f;
     field->children.push_back(detail::Lowerer::part(Text(shown, std::move(value)), "value"));
-    field->children.push_back(detail::Lowerer::part(Text(props.open ? "^" : "v", part(prefix + "-arrow")), "marker"));
+    field->children.push_back(detail::Lowerer::part(
+        detail::Lowerer::chevron(props.open ? detail::Chevron::up : detail::Chevron::down, prefix + "-arrow", source),
+        "marker"));
     field->owns_parts = true;
     field->props = std::move(props.node);
     field->props.style.direction = FlexDirection::row;
@@ -3647,7 +3710,7 @@ SearchableComboBoxParts SearchableComboBox(std::string label, Value<TextEditStat
                               .style = {.align = Align::center, .overflow = Overflow::clip, .grow = 1.f, .shrink = 1.f},
                               .source = source}));
     field->children.push_back(Column(
-        {Text(props.open ? "^" : "v", {.source = source})},
+        {detail::Lowerer::chevron(props.open ? detail::Chevron::up : detail::Chevron::down, std::nullopt, source)},
         {.id = prefix + "-arrow",
          .style = {.justify = Justify::center, .align = Align::center, .width = Dimension::points(20), .shrink = 0.f},
          .source = source}));
