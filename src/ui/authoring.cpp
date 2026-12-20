@@ -4538,6 +4538,40 @@ Element StatusBar(std::string label, std::vector<StatusItem> items, StatusBarPro
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 
+namespace {
+// A link: accent text, text_disabled while disabled.
+std::shared_ptr<const WidgetLook> link_look() {
+    static const auto look = std::make_shared<const WidgetLook>(
+        WidgetLook{.variables = {token_binding("color", WidgetToken::accent)},
+                   .states = {{{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}});
+    return look;
+}
+// A RichText link's underline, in the link's accent or text_disabled.
+std::shared_ptr<const WidgetLook> link_underline_look() {
+    static const auto look = std::make_shared<const WidgetLook>(
+        WidgetLook{.variables = {token_binding("background", WidgetToken::accent)},
+                   .states = {{{.disabled = true}, {}, {token_binding("background", WidgetToken::text_disabled)}}}});
+    return look;
+}
+// A Breadcrumb ancestor step or its overflow button: accent text in 4-unit corners that fill with control_hover
+// under the pointer and control_pressed while pressed, and text_disabled while disabled.
+std::shared_ptr<const WidgetLook> breadcrumb_step_look() {
+    static const auto look = std::make_shared<const WidgetLook>(
+        WidgetLook{.declarations = {.corner_radius = 4.f},
+                   .variables = {token_binding("color", WidgetToken::accent)},
+                   .states = {{hovered(), {}, {token_binding("background", WidgetToken::control_hover)}},
+                              {{.active = true}, {}, {token_binding("background", WidgetToken::control_pressed)}},
+                              {{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}});
+    return look;
+}
+// A Breadcrumb separator, in text_muted.
+std::shared_ptr<const WidgetLook> breadcrumb_separator_look() {
+    static const auto look =
+        std::make_shared<const WidgetLook>(WidgetLook{.variables = {token_binding("color", WidgetToken::text_muted)}});
+    return look;
+}
+} // namespace
+
 Element Breadcrumb(std::string label, std::vector<BreadcrumbItem> items, BreadcrumbProps props) {
     const auto again = detail::again(props, [=](BreadcrumbProps p) { return Breadcrumb(label, items, std::move(p)); });
     auto data = std::make_shared<detail::ElementData>();
@@ -4583,8 +4617,7 @@ Element Breadcrumb(std::string label, std::vector<BreadcrumbItem> items, Breadcr
         auto& style = result->props.style;
         if (!style.direction) style.direction = FlexDirection::row;
         if (!style.align) style.align = Align::center;
-        if (!style.corner_radius) style.corner_radius = 4.f;
-        if (!style.color) style.color = Color{.18f, .4f, .75f, 1};
+        result->look = breadcrumb_step_look();
         result->action = std::move(action);
         return result;
     };
@@ -4592,7 +4625,8 @@ Element Breadcrumb(std::string label, std::vector<BreadcrumbItem> items, Breadcr
     auto separator = [&]() {
         // A static separator: it divides the steps, takes no input and is named by its own text.
         auto result = std::make_shared<detail::ElementData>();
-        result->props = {.style = {.shrink = 0.f, .color = Color{.45f, .5f, .6f, 1}}, .source = source};
+        result->props = {.style = {.shrink = 0.f}, .source = source};
+        result->look = breadcrumb_separator_look();
         result->properties[std::string(property_names::separator)] = true;
         result->properties[std::string(property_names::pointer_events)] = false;
         result->children.push_back(Text(separator_text, {.source = source}));
@@ -4733,7 +4767,8 @@ Element RichText(std::vector<RichContent> content, RichTextProps props) {
     if (prefix.empty()) error("rich_text_id", "Give the RichText a stable nonempty author ID.");
     if (content.empty()) error("rich_text_content", "Give the RichText at least one span, link or element.");
     if (props.link.id) error("rich_text_link_id", "Leave the link ID unset; it is always generated.");
-    const auto link_color = props.link.style.color.value_or(Color{.18f, .4f, .75f, 1});
+    // A link color the host gives also colors the underlines; otherwise both read the link looks.
+    const auto link_color = props.link.style.color;
 
     // Split the content into hard lines of atoms, classifying each for line breaking.
     std::vector<std::vector<RichAtom>> lines(1);
@@ -4792,7 +4827,7 @@ Element RichText(std::vector<RichContent> content, RichTextProps props) {
         auto& style = result->props.style;
         if (!style.direction) style.direction = FlexDirection::row;
         if (!style.shrink) style.shrink = 0.f;
-        if (!style.color) style.color = link_color;
+        result->look = link_look();
         result->action = std::move(link.action);
         result->disabled = link.disabled;
         result->properties[std::string(property_names::collection_role)] = std::string("link");
@@ -4807,6 +4842,7 @@ Element RichText(std::vector<RichContent> content, RichTextProps props) {
                                       .right = std::optional<float>{0.f},
                                       .bottom = std::optional<float>{2.f}},
                             .source = result->props.source};
+        if (!link_color) underline->look = link_underline_look();
         underline->properties[std::string(property_names::pointer_events)] = false;
         result->children.push_back(Element(std::move(underline)));
         return Element(std::move(result));

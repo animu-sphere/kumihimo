@@ -26,7 +26,7 @@ List the steps from the root to the current location. Each `BreadcrumbItem` has:
 - `separator`: the text between steps. Empty uses `›` (U+203A); use `/` for file paths.
 - `max_items` and `overflow_action`: see [Long paths](#long-paths).
 
-The path is a Row of its steps, 2 units apart, which clips its end when it is too narrow. Steps have 2 units of padding above and below and 4 at each side, ancestors are blue buttons with rounded corners, and separators are gray; node and item styles replace any of these. Give the steps hover, press and focus styles with `item` classes or ID rules, as for any other button.
+The path is a Row of its steps, 2 units apart, which clips its end when it is too narrow. Steps have 2 units of padding above and below and 4 at each side, ancestors are buttons with 4-unit corners in the `accent` [widget token](../architecture/styling.md#implemented-widget-looks), which fill with `control_hover` on hover and `control_pressed` while pressed, and separators read `text_muted`; node and item styles, and theme and sheet rules, replace any of these. Give the steps hover, press and focus styles with `item` classes or ID rules, as for any other button.
 
 The path fails with `breadcrumb_id` without a stable nonempty ID, `breadcrumb_label` for an empty label, `breadcrumb_items` without any step, `breadcrumb_item_keys` for an empty, repeated or reserved key, `breadcrumb_item_text` for empty text, `breadcrumb_item_action` when a step before the last has no action or the last has one, `breadcrumb_item_id` when `item` has an ID, `breadcrumb_overflow` for a `max_items` of 1 or a `max_items` without `overflow_action`, and `breadcrumb_limit` past the document's node limit. Reserve the generated IDs:
 

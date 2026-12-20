@@ -57,7 +57,7 @@ struct Fixture {
                                       actions));
         tree = take(UiTree::create(authored.document, actions));
         const StyleSheet sheet;
-        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles}));
+        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles, nullptr, authored.defaults}));
         layout = take(compute_layout({tree.get(), styles, size, &text}));
     }
     SemanticInput semantic() const { return {tree.get(), styles, &layout}; }
