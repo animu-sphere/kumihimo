@@ -3494,6 +3494,27 @@ constexpr int color_picker_area_stops = 17;
 std::string percent(double fraction) { return std::to_string(std::lround(fraction * 100)) + "%"; }
 } // namespace
 
+namespace {
+// A popup panel: a surface card inside a 1-unit border with surface_radius corners, 8 units of padding, body text
+// and a soft shadow.
+std::shared_ptr<const WidgetLook> popup_surface_look() {
+    static const auto look = std::make_shared<const WidgetLook>(WidgetLook{
+        .declarations = {.border = Edges{1, 1, 1, 1},
+                         .padding = Edges{8, 8, 8, 8},
+                         .box_shadow = BoxShadow{{0, 4}, 12, {.1f, .14f, .25f, .2f}}},
+        .variables = {
+            token_binding("background", WidgetToken::surface), token_binding("border_color", WidgetToken::border),
+            token_binding("corner_radius", WidgetToken::surface_radius), token_binding("color", WidgetToken::text)}});
+    return look;
+}
+// A ColorPicker swatch's edge, which sets it apart from the field in either palette.
+std::shared_ptr<const WidgetLook> swatch_look() {
+    static const auto look = std::make_shared<const WidgetLook>(
+        WidgetLook{.variables = {token_binding("border_color", WidgetToken::border_strong)}});
+    return look;
+}
+} // namespace
+
 ColorPickerParts ColorPicker(std::string label, HsvColor value, ColorPickerActions actions, ColorPickerProps props) {
     auto field = std::make_shared<detail::ElementData>();
     const auto prefix = props.node.id.value_or("");
@@ -3553,12 +3574,14 @@ ColorPickerParts ColorPicker(std::string label, HsvColor value, ColorPickerActio
                     .border = Edges{1, 1, 1, 1},
                     .shrink = 0.f,
                     .background = color,
-                    .border_color = Color{0, 0, 0, 0.3f},
                     .corner_radius = 3.f};
-    field->children.push_back(Column({}, std::move(swatch)));
+    field->children.push_back(
+        detail::Lowerer::looked(detail::Lowerer::part(Column({}, std::move(swatch)), "swatch"), swatch_look()));
     auto value_text = part("-value");
     value_text.style.grow = 1.f;
-    field->children.push_back(Text(hex, std::move(value_text)));
+    field->children.push_back(detail::Lowerer::part(Text(hex, std::move(value_text)), "value"));
+    field->look = own_field_look();
+    field->owns_parts = true;
     field->props = std::move(props.node);
     field->props.style.direction = FlexDirection::row;
     if (!field->props.style.align) field->props.style.align = Align::center;
@@ -3635,6 +3658,7 @@ ColorPickerParts ColorPicker(std::string label, HsvColor value, ColorPickerActio
         Popup(prefix, {hidden(std::move(label), "-panel-title"), Element(std::move(area)), Element(std::move(hue))},
               {.node = std::move(panel_props), .open = props.open, .side = props.side, .gap = props.gap});
     auto data = std::make_shared<detail::ElementData>(*popup.data_);
+    data->look = popup_surface_look();
     data->disabled = props.disabled;
     data->properties["collection_role"] = std::string("group");
     data->properties["labelled_by"] = NodeReference{prefix + "-panel-title"};

@@ -505,6 +505,54 @@ void breadcrumb_look() {
     check(resolved(lowered({.item = {.style = {.color = green}}}))[step].color == green,
           "Item styles replace the step look");
 }
+
+// A ColorPicker's trigger carries the field look with a border_strong swatch edge, its open panel is a surface card,
+// the dark theme recolors both, the trigger's parts take its classes, and panel styles still replace the card.
+void color_picker_look() {
+    ui::Session session;
+    const ValidationContext actions{{"pick"}};
+    const auto lowered = [&](ui::ColorPickerProps props) {
+        props.node = {.id = "tint", .classes = {"Swatch"}};
+        props.open = true;
+        auto parts = ui::ColorPicker("Tint", HsvColor{200, .5, .8}, {"pick", "pick", "pick"}, std::move(props));
+        return take(session.lower(ui::Column({std::move(parts.field), std::move(parts.panel)}), actions));
+    };
+    const auto plain = lowered({});
+    const auto tree = take(UiTree::create(plain.document, actions));
+    const auto resolved = [&](const ui::Presentation& authored, InteractionState state = {},
+                              const Theme* theme = nullptr) {
+        const auto own = &authored == &plain ? nullptr : take(UiTree::create(authored.document, actions));
+        StyleSheet sheet;
+        return take(resolve_styles(
+            {own ? own.get() : tree.get(), &sheet, std::move(state), authored.styles, theme, authored.defaults}));
+    };
+    const auto at = [&](std::string_view id) { return tree->find(id)->index; };
+    auto styles = resolved(plain);
+    const auto& trigger = styles[at("tint")];
+    check(trigger.background == light(WidgetToken::surface) && trigger.border_color == light(WidgetToken::border) &&
+              trigger.min_height == 32.f && trigger.corner_radius == 6.f &&
+              styles[at("tint-swatch")].border_color == light(WidgetToken::border_strong),
+          "The trigger is a boxed field with a border_strong swatch edge");
+    check(resolved(plain, {.focused = *tree->find("tint")})[at("tint")].border_color == light(WidgetToken::focus),
+          "A focused trigger shows the focus border");
+    const auto& panel = styles[at("tint-panel")];
+    check(panel.background == light(WidgetToken::surface) && panel.border == Edges{1, 1, 1, 1} &&
+              panel.border_color == light(WidgetToken::border) && panel.corner_radius == 8.f &&
+              panel.padding == Edges{8, 8, 8, 8} && panel.box_shadow.has_value(),
+          "The open panel is a padded surface card with a shadow");
+    const auto theme = dark_theme();
+    const auto darker = resolved(plain, {}, &theme);
+    check(darker[at("tint")].background == dark(WidgetToken::surface) &&
+              darker[at("tint-panel")].background == dark(WidgetToken::surface) &&
+              darker[at("tint-swatch")].border_color == dark(WidgetToken::border_strong),
+          "The dark theme recolors the trigger, swatch and panel");
+    check(tree->get(*tree->find("tint-swatch"))->classes == std::vector<std::string>{"Swatch::swatch"} &&
+              tree->get(*tree->find("tint-value"))->classes == std::vector<std::string>{"Swatch::value"},
+          "The swatch and value are parts of the trigger");
+    const Color red{1, 0, 0, 1};
+    check(resolved(lowered({.panel = {.style = {.background = red}}}))[at("tint-panel")].background == red,
+          "A panel style replaces the card");
+}
 } // namespace
 
 int main() {
@@ -521,6 +569,7 @@ int main() {
         tab_look();
         selectable_row_look();
         breadcrumb_look();
+        color_picker_look();
         std::cout << "Widget look checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
