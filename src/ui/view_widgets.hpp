@@ -303,6 +303,7 @@ inline constexpr std::string_view table_parts[] = {"header_row", "header", "head
 inline constexpr std::string_view split_pane_parts[] = {"first", "handle", "second"};
 inline constexpr std::string_view scrollbar_parts[] = {"thumb"};
 inline constexpr std::string_view text_field_parts[] = {"label", "field", "value"};
+inline constexpr std::string_view tabs_parts[] = {"list", "tab", "label", "panel"};
 inline constexpr std::string_view vector_input_parts[] = {"label", "fields", "component", "field", "value"};
 inline constexpr std::string_view line_plot_parts[] = {"label",  "body",  "axis", "maximum",     "minimum", "area",
                                                        "legend", "entry", "mark", "entry_label", "summary"};
@@ -323,7 +324,7 @@ inline constexpr W widgets[] = {
     {"NumberInput", number_input_properties, none, text_field_parts},
     {"VectorInput", vector_input_properties, components, vector_input_parts},
     {"Slider", slider_properties, none, slider_parts},
-    {"Tabs", tabs_properties, tabs},
+    {"Tabs", tabs_properties, tabs, tabs_parts},
     {"Accordion", accordion_properties, sections, accordion_parts},
     {"Dropdown", choice_properties, options, dropdown_parts},
     {"ComboBox", choice_properties, options, combobox_parts},
