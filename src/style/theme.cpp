@@ -108,8 +108,24 @@ Assignment assign(StyleDeclarations& d, std::string_view property, const ThemeVa
     FIELD("text/weight", text.weight)
     FIELD("color", color)
 #undef FIELD
+    // One field of the outline: it refines the outline the same rule declares or binds, or makes a default one, so a
+    // focus look can give its ring the theme's focus color without restating its width and offset.
+#define OUTLINE_FIELD(name, field)                                                                                     \
+    if (property == name) {                                                                                            \
+        if (!value) return Assignment::ok;                                                                             \
+        const auto* typed = std::get_if<decltype(Outline::field)>(value);                                              \
+        if (!typed) return Assignment::wrong_type;                                                                     \
+        if (!d.outline || !*d.outline) d.outline = std::optional<Outline>{Outline{}};                                  \
+        (**d.outline).field = *typed;                                                                                  \
+        return Assignment::ok;                                                                                         \
+    }
+    OUTLINE_FIELD("outline/color", color)
+    OUTLINE_FIELD("outline/width", width)
+    OUTLINE_FIELD("outline/offset", offset)
+#undef OUTLINE_FIELD
     return Assignment::unknown;
 }
+bool outline_field(std::string_view property) { return property.starts_with("outline/"); }
 // Rule bindings may also name one parameter of the rule's shader request:
 // background_procedural/parameters/<name> or background_custom_shape/parameters/<name>.
 struct ParameterProperty {
@@ -256,13 +272,13 @@ private:
 // Applies a rule's or look's variables over its literal declarations, located under `path`/variables.
 void bind_variables(StyleDeclarations& declarations, const std::vector<ThemeBinding>& bindings, Variables& variables,
                     const std::string& path, std::vector<Diagnostic>& errors) {
-    // Whole fields bind first, so a parameter token refines the request
-    // the rule declares or binds regardless of binding order.
-    for (const bool parameters : {false, true})
+    // Whole fields bind first, so a parameter or outline field token refines the
+    // request or outline the rule declares or binds regardless of binding order.
+    for (const bool refinements : {false, true})
         for (std::size_t j = 0; j < bindings.size(); ++j) {
             const auto& binding = bindings[j];
             const auto parameter = parameter_property(binding.property);
-            if (parameter.has_value() != parameters) continue;
+            if ((parameter.has_value() || outline_field(binding.property)) != refinements) continue;
             const auto location = at(path + "/variables", j);
             auto value = variables.reference(binding.variable, location + "/variable");
             if (!value) continue;
@@ -338,8 +354,9 @@ std::vector<Diagnostic> check_bindings(const std::vector<ThemeBinding>& bindings
             continue;
         }
         if (assign(d, binding.property, nullptr) == Assignment::unknown)
-            check.error("theme_property", path + "/property",
-                        "Use a ResolvedStyle field name; text fields use text/<field>.");
+            check.error(
+                "theme_property", path + "/property",
+                "Use a ResolvedStyle field name; text and outline fields use text/<field> and outline/<field>.");
         else if (!properties.insert(binding.property).second)
             check.error("theme_duplicate_binding", path + "/property", "Bind each property at most once per rule.");
         name_check(binding.variable.name, path + "/variable/name", check);

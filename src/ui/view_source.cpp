@@ -1722,7 +1722,7 @@ struct detail::ViewLoader {
     // a color or a gradient, every other property one type.
     static std::vector<std::pair<std::string_view, TokenDeclaration::Type>> token_fields(std::string_view name) {
         using T = TokenDeclaration::Type;
-        static constexpr std::array<std::tuple<std::string_view, std::string_view, T>, 14> fields{{
+        static constexpr std::array<std::tuple<std::string_view, std::string_view, T>, 17> fields{{
             {"background", "background", T::color},
             {"background", "background_gradient", T::gradient},
             {"color", "color", T::color},
@@ -1737,6 +1737,9 @@ struct detail::ViewLoader {
             {"width", "width", T::size},
             {"height", "height", T::size},
             {"font", "text/font", T::font},
+            {"outline_color", "outline/color", T::color},
+            {"outline_width", "outline/width", T::number},
+            {"outline_offset", "outline/offset", T::number},
         }};
         std::vector<std::pair<std::string_view, T>> made;
         for (const auto& [property, field, type] : fields)
@@ -1816,6 +1819,12 @@ struct detail::ViewLoader {
         if (auto made = shader_shape(property))
             style.background_custom_shape = std::optional<CustomShape>{std::move(*made)};
     }
+    // The outline the element declares, made from the default 1-unit ring when it declares none yet, so
+    // `outline_color`, `outline_width` and `outline_offset` each set one field of it.
+    static Outline& outline(StyleDeclarations& style) {
+        if (!style.outline || !*style.outline) style.outline = std::optional<Outline>{Outline{}};
+        return **style.outline;
+    }
     // Applies a property every element takes; false when it is not one.
     bool common(const Property& property, Props& props) {
         auto& style = props.style;
@@ -1894,6 +1903,15 @@ struct detail::ViewLoader {
             if (const auto value = color(property)) style.color = *value;
         } else if (name == "border_color") {
             if (const auto value = color(property)) style.border_color = *value;
+        } else if (name == "outline_color") {
+            if (const auto value = color(property)) outline(style).color = *value;
+        } else if (name == "outline_width" || name == "outline_offset") {
+            if (const auto value = number(property)) {
+                if (*value < 0)
+                    report("view_value", property.value.span, "Give `" + name + "` points of at least 0.");
+                else
+                    (name == "outline_width" ? outline(style).width : outline(style).offset) = *value;
+            }
         } else if (name == "corner_radius") {
             if (const auto value = number(property)) {
                 if (*value < 0)

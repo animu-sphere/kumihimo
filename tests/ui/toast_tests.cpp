@@ -310,8 +310,9 @@ void look() {
     check(light.style("toasts-saved-action").color == color(WidgetToken::accent) &&
               light.style("toasts-saved-dismiss").color == color(WidgetToken::text_secondary) &&
               light.style("toasts-saved-action").background == Color{0, 0, 0, 0} &&
-              light.style("toasts-saved-action").border_color == Color{0, 0, 0, 0},
-          "The action reads the accent and Dismiss the secondary text, on no fill");
+              light.style("toasts-saved-action").border == Edges{} && !light.style("toasts-saved-action").outline &&
+              light.style("toasts-saved-action").padding == Edges{2, 8, 2, 8},
+          "The action reads the accent and Dismiss the secondary text, on no fill and without a border");
     check(light.style("toasts").gap == std::get<float>(default_token_value(WidgetToken::gap)) &&
               light.style("toasts-saved-body").gap == light.style("toasts").gap,
           "The stack and the body read the group gap");
@@ -327,7 +328,7 @@ void look() {
                            "toasts-saved-dismiss", "toasts-failed"})
         check(dark.border(id) == light.border(id), std::string("Switching themes keeps ") + id + " in place");
 
-    // Hover, press and focus change only colors, so the action's label stays where it is.
+    // Hover and press change only colors and focus adds an outline, so the action's label stays where it is.
     const auto action = *light.tree->find("toasts-saved-action");
     const auto stateful = [&](InteractionState state) {
         const StyleSheet sheet;
@@ -338,10 +339,10 @@ void look() {
     const auto pressed = stateful({.active = {action}});
     const auto focused = stateful({.focused = action});
     check(hover.background == color(WidgetToken::control_hover) &&
-              pressed.background == color(WidgetToken::control_pressed) &&
-              focused.border_color == color(WidgetToken::focus) && focused.padding == hover.padding &&
-              focused.border == hover.border,
-          "The buttons fill on hover and press and show a focus border without changing their box");
+              pressed.background == color(WidgetToken::control_pressed) && focused.outline &&
+              focused.outline->color == color(WidgetToken::focus) && focused.outline->width == 2.f &&
+              focused.padding == hover.padding && focused.border == hover.border,
+          "The buttons fill on hover and press and show a focus outline without changing their box");
 
     StyleSheet sheet;
     sheet.rules.push_back(
