@@ -716,6 +716,9 @@ namespace {
 std::shared_ptr<const WidgetLook> popup_surface_look();
 std::shared_ptr<const WidgetLook> tooltip_look();
 std::shared_ptr<const WidgetLook> panel_look();
+std::shared_ptr<const WidgetLook> dialog_panel_look();
+std::shared_ptr<const WidgetLook> dialog_title_look();
+std::shared_ptr<const WidgetLook> menu_trigger_look(bool open);
 std::shared_ptr<const WidgetLook> separator_look();
 std::shared_ptr<const WidgetLook> muted_look();
 constexpr std::size_t max_submenu_depth = 8; // Nested MenuBar submenu levels below a bar menu.
@@ -939,6 +942,7 @@ MenuBarParts MenuBar(std::string label, std::vector<MenuBarMenu> menus, MenuBarP
             if (!style.corner_radius) style.corner_radius = generated.corner_radius;
             generated = std::move(style);
         }
+        trigger->look = menu_trigger_look(open);
         trigger->action = menu.action;
         trigger->disabled = menu.disabled;
         trigger->properties["expanded"] = open;
@@ -991,9 +995,12 @@ Element Dialog(Value<std::string> title, std::vector<Element> children, DialogPr
     if (!style.stack_horizontal) style.stack_horizontal = Align::center;
     if (!style.stack_vertical) style.stack_vertical = Align::center;
     if (!style.overflow) style.overflow = Overflow::scroll;
-    children.insert(children.begin(), Text(std::move(title), {.id = prefix + "-title", .source = props.node.source}));
-    auto layer = Modal({detail::Lowerer::looked(Column(std::move(children), std::move(props.panel)), panel_look())},
-                       {.node = std::move(props.node), .open = props.open});
+    children.insert(children.begin(), detail::Lowerer::looked(Text(std::move(title), {.id = prefix + "-title",
+                                                                                      .source = props.node.source}),
+                                                              dialog_title_look()));
+    auto layer =
+        Modal({detail::Lowerer::looked(Column(std::move(children), std::move(props.panel)), dialog_panel_look())},
+              {.node = std::move(props.node), .open = props.open});
     auto data = std::make_shared<detail::ElementData>(*layer.data_);
     data->properties["labelled_by"] = NodeReference{prefix + "-title"};
     return detail::Lowerer::attach(again, Element(std::move(data)));
@@ -1462,10 +1469,42 @@ std::shared_ptr<const WidgetLook> tooltip_look() {
     }();
     return look;
 }
-// A Dialog's or CommandPalette's panel: the floating card without padding of its own.
+// A CommandPalette's panel: the floating card without padding of its own.
 std::shared_ptr<const WidgetLook> panel_look() {
     static const auto look = std::make_shared<const WidgetLook>(floating_card(Edges{}, WidgetToken::surface_radius));
     return look;
+}
+// A Dialog's panel: the floating card with surface_padding, and the group gap between its title and content.
+std::shared_ptr<const WidgetLook> dialog_panel_look() {
+    static const auto look = [] {
+        auto result = floating_card(Edges{}, WidgetToken::surface_radius);
+        result.variables.push_back(token_binding("padding", WidgetToken::surface_padding));
+        result.variables.push_back(token_binding("gap", WidgetToken::gap));
+        return std::make_shared<const WidgetLook>(std::move(result));
+    }();
+    return look;
+}
+// A Dialog's title: the heading role's text size and weight.
+std::shared_ptr<const WidgetLook> dialog_title_look() {
+    static const auto look = std::make_shared<const WidgetLook>(
+        WidgetLook{.variables = {{"text/size", font_role_size_reference(FontRole::heading)},
+                                 {"text/weight", font_role_weight_reference(FontRole::heading)}}});
+    return look;
+}
+// A MenuBar trigger: control_hover under the pointer and while its menu is open, control_pressed while pressed,
+// text_disabled while disabled, and the focus ring.
+std::shared_ptr<const WidgetLook> menu_trigger_look(bool open) {
+    const auto make = [](bool shown) {
+        WidgetLook result{
+            .states = {{hovered(), {}, {token_binding("background", WidgetToken::control_hover)}},
+                       {{.active = true}, {}, {token_binding("background", WidgetToken::control_pressed)}},
+                       {{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}},
+                       focus_ring()}};
+        if (shown) result.variables.push_back(token_binding("background", WidgetToken::control_hover));
+        return std::make_shared<const WidgetLook>(std::move(result));
+    };
+    static const auto closed = make(false), opened = make(true);
+    return open ? opened : closed;
 }
 // A separator line, in border.
 std::shared_ptr<const WidgetLook> separator_look() {
@@ -3587,6 +3626,7 @@ SearchableComboBoxParts SearchableComboBox(std::string label, Value<TextEditStat
         entry->properties["focusable"] = false;
         entry->properties["collection_role"] = std::string("option");
         entry->properties["selected"] = active;
+        entry->look = detail::selectable_row_look();
         entry->properties["labelled_by"] = NodeReference{prefix + "-label-" + option.key};
         entry->children.push_back(Text(chosen == option.key ? "*" : " ", {.source = source}));
         entry->children.push_back(Text(option.label, part(prefix + "-label-" + option.key)));

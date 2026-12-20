@@ -1,3 +1,4 @@
+#include <kumihimo/style/widget_tokens.hpp>
 #include <kumihimo/ui/authoring.hpp>
 #include <kumihimo/input/focus.hpp>
 #include <kumihimo/input/modal.hpp>
@@ -51,7 +52,7 @@ struct Fixture {
         authored = take(session.lower(form(), actions));
         tree = take(UiTree::create(authored.document, actions));
         const StyleSheet sheet;
-        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles}));
+        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles, nullptr, authored.defaults}));
         layout = take(compute_layout({tree.get(), styles, viewport, &text, {}}));
     }
     HitTestInput hit() const { return {tree.get(), styles, &layout}; }
@@ -97,9 +98,10 @@ void composition() {
           "Rows hold optional category and shortcut parts around the label");
     check(f.text_of("palette-detail") == "Open a document from disk." && !f.tree->find("palette-empty"),
           "The detail line follows the list; the empty message is absent with items");
-    check(f.styles[f.node("palette-list-item-file.open").index].background == Color{.88f, .93f, 1, 1} &&
+    check(f.styles[f.node("palette-list-item-file.open").index].background ==
+                  std::get<Color>(default_token_value(WidgetToken::selection)) &&
               f.styles[f.node("palette-list-item-view.zoom_in").index].background == Color{0, 0, 0, 0},
-          "Only the active row takes the active style");
+          "Only the active row takes the selection fill from its look");
     const auto& panel = f.box("palette-panel").border_box;
     const auto& search = f.box("palette-search").border_box;
     const auto& list = f.box("palette-list").border_box;

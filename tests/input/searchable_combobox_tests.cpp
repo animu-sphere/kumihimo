@@ -1,3 +1,4 @@
+#include <kumihimo/style/widget_tokens.hpp>
 #include <kumihimo/ui/authoring.hpp>
 #include <kumihimo/input/focus.hpp>
 #include <kumihimo/input/popup.hpp>
@@ -74,7 +75,7 @@ struct Fixture {
         document = authored.document;
         tree = take(UiTree::create(document, actions));
         const StyleSheet sheet;
-        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles}));
+        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles, nullptr, authored.defaults}));
         layout = take(compute_layout({tree.get(), styles, viewport, &text, {}}));
     }
     HitTestInput hit() const { return {tree.get(), styles, &layout}; }
@@ -174,8 +175,9 @@ void composition_and_semantics() {
           "An open list sits below the field and is at least as wide");
     check(find(f.document.root, "material-arrow").children.front().properties.at("text") == text("^") &&
               f.document.root.children.back().children.size() == 3 &&
-              f.styles[f.node("material-option-painted").index].background == Color{.88f, .93f, 1, 1} &&
-              f.styles[f.node("material-option-brushed").index].background != Color{.88f, .93f, 1, 1},
+              f.styles[f.node("material-option-painted").index].background ==
+                  std::get<Color>(default_token_value(WidgetToken::selection)) &&
+              f.styles[f.node("material-option-brushed").index].background.a == 0,
           "The open list holds the matches and highlights the active option");
     const auto open = take(build_semantic_tree(f.semantic(f.node("material"))));
     const auto& listbox = entry(open, "material-list");

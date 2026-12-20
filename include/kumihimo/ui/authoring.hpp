@@ -489,8 +489,9 @@ struct CommandPaletteProps {
     // <id>-detail Text below the list, such as the active command's description or disabled reason;
     // empty composes none.
     std::string detail;
-    // Instance style of the active row, after its generated layout. Pass {} to style it from a sheet.
-    StyleDeclarations active{.background = Color{.88f, .93f, 1, 1}};
+    // Instance style of the active row, after its generated layout. Empty by default, so the row's look fills it
+    // with the `selection` token.
+    StyleDeclarations active;
     // The runtime facade's commands; leave both empty when the host routes the palette itself. Setting one without
     // the other is rejected with palette_actions.
     CommandPaletteActions actions;
@@ -521,8 +522,9 @@ struct MenuBarProps {
     // Keys of the open submenu items, outermost first: the first names an item of the open menu and each
     // later one an item of the submenu before it. Empty while no submenu is open.
     std::vector<std::string> submenus;
-    // Instance style of the open menu's trigger, after its generated layout. Pass {} to style it from a sheet.
-    StyleDeclarations open_style{.background = Color{.88f, .93f, 1, 1}};
+    // Instance style of the open menu's trigger, after its generated layout. Empty by default, so the trigger's look
+    // fills it with the `control_hover` token.
+    StyleDeclarations open_style;
 };
 using RadioOption = ListItem;
 using TabOption = ListItem;
@@ -629,8 +631,9 @@ struct SearchableComboBoxProps {
     float list_height = 200;          // The list's maximum height in logical units; it scrolls beyond it.
     PopupSide side = PopupSide::bottom;
     float gap = 4;
-    // Instance style of the active option, after its generated layout. Pass {} to style it from a sheet.
-    StyleDeclarations active_style{.background = Color{.88f, .93f, 1, 1}};
+    // Instance style of the active option, after its generated layout. Empty by default, so the option's look fills
+    // it with the `selection` token.
+    StyleDeclarations active_style;
 };
 // Commands requested by a ColorPicker's trigger and panel controls. The host executes the area
 // and hue commands with the color ColorPickerDispatcher requests.
