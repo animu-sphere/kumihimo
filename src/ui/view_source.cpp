@@ -1067,7 +1067,8 @@ struct detail::ViewLoader {
         report("view_value", written.span, "Give `" + property.name + "` one of " + words + ".");
         return std::nullopt;
     }
-    // Grid tracks: `auto`, points or `<n>fr`, as a list of tracks, plain numbers or a bare `auto`.
+    // Grid tracks: `auto`, points or `<n>fr`, each also between limits as `clamp(<minimum>, <track>, <maximum>)`, as a
+    // list of tracks, plain numbers or a bare `auto`.
     std::optional<std::vector<GridTrack>> tracks(const Property& property) {
         const auto& written = property.value;
         std::vector<GridTrack> made;
@@ -1079,9 +1080,17 @@ struct detail::ViewLoader {
                            "Give a Grid track a positive `fr` share or points of at least 0.");
                     return std::nullopt;
                 }
-                made.push_back(track.kind == WrittenTrack::Kind::automatic ? GridTrack{}
-                               : track.kind == WrittenTrack::Kind::points  ? GridTrack::points(track.value)
-                                                                           : GridTrack::fraction(track.value));
+                if (!(track.minimum >= 0) || !(track.minimum <= track.maximum)) {
+                    report("view_value", track.span,
+                           "Give `clamp(` a minimum of at least 0 and a maximum of at least its minimum, or `none`.");
+                    return std::nullopt;
+                }
+                auto& added =
+                    made.emplace_back(track.kind == WrittenTrack::Kind::automatic ? GridTrack{}
+                                      : track.kind == WrittenTrack::Kind::points  ? GridTrack::points(track.value)
+                                                                                  : GridTrack::fraction(track.value));
+                added.minimum = track.minimum;
+                added.maximum = track.maximum;
             }
             return made;
         }
@@ -1140,6 +1149,12 @@ struct detail::ViewLoader {
         return n.size() == 1   ? Edges{n[0], n[0], n[0], n[0]}
                : n.size() == 2 ? Edges{n[0], n[1], n[0], n[1]}
                                : Edges{n[0], n[1], n[2], n[3]};
+    }
+    // A maximum size: points, or a bare `none`, which leaves the size unbounded.
+    std::optional<float> maximum(const Property& property) {
+        if (property.value.form == Written::Form::name && property.value.text == "none" && !local("none"))
+            return std::numeric_limits<float>::infinity();
+        return number(property);
     }
     // An offset of a positioned box: points, negative allowed, or a bare `auto` for automatic placement.
     std::optional<std::optional<float>> offset(const Property& property) {
@@ -1873,6 +1888,14 @@ struct detail::ViewLoader {
             if (const auto value = number(property)) style.aspect_ratio = *value;
         } else if (name == "grow") {
             if (const auto value = number(property)) style.grow = *value;
+        } else if (name == "shrink") {
+            if (const auto value = number(property)) style.shrink = *value;
+        } else if (name == "min_width" || name == "min_height") {
+            if (const auto value = number(property))
+                (name == "min_width" ? style.min_width : style.min_height) = *value;
+        } else if (name == "max_width" || name == "max_height") {
+            if (const auto value = maximum(property))
+                (name == "max_width" ? style.max_width : style.max_height) = *value;
         } else if (name == "display") {
             if (const auto value = keyword(property, display_words)) style.display = *value;
         } else if (name == "direction") {
@@ -1974,6 +1997,12 @@ struct detail::ViewLoader {
             if (const auto value = keyword(property, overflow_words)) style.overflow = *value;
         } else if (name == "position") {
             if (const auto value = keyword(property, position_words)) style.position = *value;
+        } else if (name == "containing") {
+            if (const auto value = keyword(property, containing_words)) style.containing = *value;
+        } else if (name == "positioned") {
+            if (const auto value = typed<bool>(property, "a bool")) style.positioned = *value;
+        } else if (name == "z_index") {
+            if (const auto value = whole(property)) style.z_index = *value;
         } else if (name == "left" || name == "top" || name == "right" || name == "bottom") {
             if (const auto value = offset(property))
                 (name == "left"    ? style.left

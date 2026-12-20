@@ -22,11 +22,12 @@ enum class ViewValueType {
     state,      // `bind(<state>)` naming a state of a type `states` holds.
     command,    // A registered command, given as `on <name>: <command>`.
     data,       // Host data of the C++ type `accepts` names, which the view names.
-    tracks,  // Grid tracks: `auto` (content-sized), points or `<n>fr` (a share of the free space), such as `auto 1fr`.
-    track,   // One Grid track, as `tracks` writes each.
-    records, // A list of records the view names, such as an `input <name>: list<record>`.
-    fill,    // A color, a gradient, or an imported shader's procedural fill: `<Alias> { <parameter>: <value> ... }`.
-    shape,   // An imported shape shader's custom shape: `<Alias> { <parameter>: <value> ... }`.
+    tracks,     // Grid tracks: `auto` (content-sized), points or `<n>fr` (a share of the free space), each also kept
+                // between limits as `clamp(<minimum>, <track>, <maximum>)`, such as `auto clamp(160, 1fr, none)`.
+    track,      // One Grid track, as `tracks` writes each.
+    records,    // A list of records the view names, such as an `input <name>: list<record>`.
+    fill,       // A color, a gradient, or an imported shader's procedural fill: `<Alias> { <parameter>: <value> ... }`.
+    shape,      // An imported shape shader's custom shape: `<Alias> { <parameter>: <value> ... }`.
 };
 
 // The state types a `bind(<state>)` property accepts.
