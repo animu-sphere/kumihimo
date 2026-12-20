@@ -137,6 +137,7 @@ private:
 std::shared_ptr<const WidgetLook> button_look();
 // The look every TreeTable row shares: the selection fill on a selected row.
 std::shared_ptr<const WidgetLook> selectable_row_look();
+std::shared_ptr<const WidgetLook> menu_item_look();
 
 struct Lowerer {
     // Makes this generated element the named public part of the widget that owns it.
@@ -709,6 +710,12 @@ Element Spacer(Props props) {
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 namespace {
+// Looks defined below with the other widget looks.
+std::shared_ptr<const WidgetLook> popup_surface_look();
+std::shared_ptr<const WidgetLook> tooltip_look();
+std::shared_ptr<const WidgetLook> panel_look();
+std::shared_ptr<const WidgetLook> separator_look();
+std::shared_ptr<const WidgetLook> muted_look();
 constexpr std::size_t max_submenu_depth = 8; // Nested MenuBar submenu levels below a bar menu.
 std::shared_ptr<detail::ElementData> separator(Props props, bool vertical) {
     auto& style = props.style;
@@ -716,9 +723,9 @@ std::shared_ptr<detail::ElementData> separator(Props props, bool vertical) {
     // Spans its Flex parent's cross axis whatever the parent's align, so a centered Toolbar still gets a full line.
     if (!style.align_self) style.align_self = AlignSelf::stretch;
     if (!style.shrink) style.shrink = 0.f;
-    if (!style.background) style.background = Color{.8f, .82f, .87f, 1};
     auto data = std::make_shared<detail::ElementData>();
     data->props = std::move(props);
+    data->look = separator_look();
     data->properties[std::string(property_names::separator)] = true;
     data->properties[std::string(property_names::pointer_events)] = false;
     return data;
@@ -748,6 +755,7 @@ Element Popup(std::string anchor, std::vector<Element> children, PopupProps prop
     data->props.style.direction = FlexDirection::column;
     if (!data->props.style.overflow) data->props.style.overflow = Overflow::clip;
     if (!props.open) data->props.style.display = Display::none;
+    data->look = popup_surface_look();
     data->properties["popup_anchor"] = std::move(anchor);
     data->properties["popup_gap"] = static_cast<double>(props.gap);
     std::string side;
@@ -774,6 +782,7 @@ Element Tooltip(std::string anchor, Value<std::string> text, PopupProps props) {
     const auto source = props.node.source;
     auto popup = Popup(std::move(anchor), {Text(std::move(text), {.source = source})}, std::move(props));
     auto data = std::make_shared<detail::ElementData>(*popup.data_);
+    data->look = tooltip_look();
     data->properties["pointer_events"] = false;
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
@@ -786,6 +795,7 @@ Element Menu(std::string label, std::string anchor, std::vector<MenuItem> items,
     if (!props.node.style.overflow) props.node.style.overflow = Overflow::scroll;
     auto popup = Popup(std::move(anchor), content.data_->children, std::move(props));
     auto data = std::make_shared<detail::ElementData>(*popup.data_);
+    data->owns_parts = true;
     data->properties.insert(content.data_->properties.begin(), content.data_->properties.end());
     data->diagnostics = content.data_->diagnostics;
     if (!actions.open.empty())
@@ -979,9 +989,8 @@ Element Dialog(Value<std::string> title, std::vector<Element> children, DialogPr
     if (!style.stack_horizontal) style.stack_horizontal = Align::center;
     if (!style.stack_vertical) style.stack_vertical = Align::center;
     if (!style.overflow) style.overflow = Overflow::scroll;
-    if (!style.background) style.background = Color{1, 1, 1, 1};
     children.insert(children.begin(), Text(std::move(title), {.id = prefix + "-title", .source = props.node.source}));
-    auto layer = Modal({Column(std::move(children), std::move(props.panel))},
+    auto layer = Modal({detail::Lowerer::looked(Column(std::move(children), std::move(props.panel)), panel_look())},
                        {.node = std::move(props.node), .open = props.open});
     auto data = std::make_shared<detail::ElementData>(*layer.data_);
     data->properties["labelled_by"] = NodeReference{prefix + "-title"};
@@ -995,7 +1004,6 @@ Element CommandPalette(Value<std::string> title, Value<TextEditState> query, std
     });
     const auto prefix = props.node.id.value_or("");
     const auto source = props.node.source;
-    constexpr Color muted{.42f, .48f, .58f, 1};
     std::vector<ListItem> rows;
     rows.reserve(std::min(items.size(), max_document_nodes + 1));
     for (const auto& item : items) {
@@ -1026,15 +1034,17 @@ Element CommandPalette(Value<std::string> title, Value<TextEditState> query, std
         auto label = row->children.back();
         row->children.clear();
         if (!item.category.empty())
-            row->children.push_back(
-                Text(item.category + ":",
-                     {.id = prefix + "-list-category-" + item.key, .style = {.color = muted}, .source = source}));
+            row->children.push_back(detail::Lowerer::looked(
+                Text(item.category + ":", {.id = prefix + "-list-category-" + item.key, .source = source}),
+                muted_look()));
         row->children.push_back(std::move(label));
         if (!item.shortcut.empty()) {
             row->children.push_back(Spacer({.source = source}));
-            row->children.push_back(Text(item.shortcut, {.id = prefix + "-list-shortcut-" + item.key,
-                                                         .style = {.text = {.size = 12.f}, .color = muted},
-                                                         .source = source}));
+            row->children.push_back(
+                detail::Lowerer::looked(Text(item.shortcut, {.id = prefix + "-list-shortcut-" + item.key,
+                                                             .style = {.text = {.size = 12.f}},
+                                                             .source = source}),
+                                        muted_look()));
         }
         auto generated = row->props.style;
         generated.align = Align::center;
@@ -1059,12 +1069,13 @@ Element CommandPalette(Value<std::string> title, Value<TextEditState> query, std
                   {.node = std::move(props.search), .placeholder = std::move(props.placeholder)}),
         Element(std::move(collection))};
     if (empty)
-        content.push_back(
-            Text(std::move(props.empty), {.id = prefix + "-empty", .style = {.color = muted}, .source = source}));
+        content.push_back(detail::Lowerer::looked(
+            Text(std::move(props.empty), {.id = prefix + "-empty", .source = source}), muted_look()));
     if (!props.detail.empty())
-        content.push_back(
+        content.push_back(detail::Lowerer::looked(
             Text(std::move(props.detail),
-                 {.id = prefix + "-detail", .style = {.text = {.size = 12.f}, .color = muted}, .source = source}));
+                 {.id = prefix + "-detail", .style = {.text = {.size = 12.f}}, .source = source}),
+            muted_look()));
     if (!props.panel.id) props.panel.id = prefix + "-panel";
     if (!props.panel.source) props.panel.source = source;
     auto& style = props.panel.style;
@@ -1075,10 +1086,8 @@ Element CommandPalette(Value<std::string> title, Value<TextEditState> query, std
     if (!style.overflow) style.overflow = Overflow::scroll;
     if (!style.padding) style.padding = Edges{8, 8, 8, 8};
     if (!style.gap) style.gap = 6.f;
-    if (!style.background) style.background = Color{1, 1, 1, 1};
-    if (!style.corner_radius) style.corner_radius = 8.f;
     if (!props.node.style.padding) props.node.style.padding = Edges{24, 6, 6, 6};
-    auto layer = Modal({Column(std::move(content), std::move(props.panel))},
+    auto layer = Modal({detail::Lowerer::looked(Column(std::move(content), std::move(props.panel)), panel_look())},
                        {.node = std::move(props.node), .open = props.open});
     auto data = std::make_shared<detail::ElementData>(*layer.data_);
     if (prefix.empty())
@@ -1137,6 +1146,18 @@ std::shared_ptr<const WidgetLook> detail::button_look() {
 
 // A selectable row of a ListView, TreeView, virtual collection or TreeTable: only the selected row fills, with
 // selection.
+// A Menu item: control_radius corners that fill with control_hover under the pointer or while focused, and
+// control_pressed while pressed; a disabled item's label is text_disabled.
+std::shared_ptr<const WidgetLook> detail::menu_item_look() {
+    static const auto look = std::make_shared<const WidgetLook>(
+        WidgetLook{.variables = {token_binding("corner_radius", WidgetToken::control_radius)},
+                   .states = {{hovered(), {}, {token_binding("background", WidgetToken::control_hover)}},
+                              {{.focus = true}, {}, {token_binding("background", WidgetToken::control_hover)}},
+                              {{.active = true}, {}, {token_binding("background", WidgetToken::control_pressed)}},
+                              {{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}});
+    return look;
+}
+
 std::shared_ptr<const WidgetLook> detail::selectable_row_look() {
     static const auto look = std::make_shared<const WidgetLook>(
         WidgetLook{.states = {{{.selected = true}, {}, {token_binding("background", WidgetToken::selection)}}}});
@@ -1331,6 +1352,49 @@ std::shared_ptr<const WidgetLook> editor_field_look() {
 std::shared_ptr<const WidgetLook> edit_column_look() {
     static const auto look =
         std::make_shared<const WidgetLook>(WidgetLook{.variables = {token_binding("gap", WidgetToken::gap_small)}});
+    return look;
+}
+// A card that floats over the content: a surface fill inside a 1-unit border with surface_radius corners, body text
+// and a soft shadow.
+WidgetLook floating_card(Edges padding, WidgetToken radius) {
+    return WidgetLook{.declarations = {.border = Edges{1, 1, 1, 1},
+                                       .padding = padding,
+                                       .box_shadow = BoxShadow{{0, 4}, 12, {.1f, .14f, .25f, .2f}}},
+                      .variables = {token_binding("background", WidgetToken::surface),
+                                    token_binding("border_color", WidgetToken::border),
+                                    token_binding("corner_radius", radius), token_binding("color", WidgetToken::text)}};
+}
+// A Popup, and so a Menu or a choice list: the floating card with 4 units of padding.
+std::shared_ptr<const WidgetLook> popup_surface_look() {
+    static const auto look =
+        std::make_shared<const WidgetLook>(floating_card(Edges{4, 4, 4, 4}, WidgetToken::surface_radius));
+    return look;
+}
+// A Tooltip: the floating card with control_radius corners, 4 by 8 units of padding and the caption role's text.
+std::shared_ptr<const WidgetLook> tooltip_look() {
+    static const auto look = [] {
+        auto result = floating_card(Edges{4, 8, 4, 8}, WidgetToken::control_radius);
+        result.variables.push_back({"text/size", font_role_size_reference(FontRole::caption)});
+        result.variables.push_back({"text/weight", font_role_weight_reference(FontRole::caption)});
+        return std::make_shared<const WidgetLook>(std::move(result));
+    }();
+    return look;
+}
+// A Dialog's or CommandPalette's panel: the floating card without padding of its own.
+std::shared_ptr<const WidgetLook> panel_look() {
+    static const auto look = std::make_shared<const WidgetLook>(floating_card(Edges{}, WidgetToken::surface_radius));
+    return look;
+}
+// A separator line, in border.
+std::shared_ptr<const WidgetLook> separator_look() {
+    static const auto look =
+        std::make_shared<const WidgetLook>(WidgetLook{.variables = {token_binding("background", WidgetToken::border)}});
+    return look;
+}
+// Supporting text, such as a palette's categories, shortcuts and empty message, in text_muted.
+std::shared_ptr<const WidgetLook> muted_look() {
+    static const auto look =
+        std::make_shared<const WidgetLook>(WidgetLook{.variables = {token_binding("color", WidgetToken::text_muted)}});
     return look;
 }
 // The muted hint a text field shows while it is empty.
@@ -1853,11 +1917,9 @@ detail::Lowerer::collection_row(const std::string& prefix, const std::optional<S
     entry->arguments = value.arguments;
     entry->disabled = disabled;
     entry->properties["collection_role"] = std::string(role);
-    if (!menu) {
-        entry->properties["selected"] = selected;
-        entry->part = "row";
-        entry->look = selectable_row_look();
-    }
+    if (!menu) entry->properties["selected"] = selected;
+    entry->part = menu ? "item" : "row";
+    entry->look = menu ? menu_item_look() : selectable_row_look();
     entry->properties["labelled_by"] = NodeReference{prefix + "-label-" + value.key};
     if (parent) entry->properties["tree_parent"] = NodeReference{*parent};
     if (!value.children.empty()) {
@@ -1868,13 +1930,10 @@ detail::Lowerer::collection_row(const std::string& prefix, const std::optional<S
                              {.node = part(prefix + "-toggle-" + value.key)}, false);
         auto toggle_data = std::make_shared<ElementData>(*toggle.data_);
         toggle_data->properties["focusable"] = false;
-        if (!menu) toggle_data->part = "toggle";
+        toggle_data->part = "toggle";
         entry->children.push_back(Element(std::move(toggle_data)));
     }
-    // Menu items take no parts here; a menu names its own.
-    const auto named = [menu](Element element, const char* name) {
-        return menu ? std::move(element) : Lowerer::part(std::move(element), name);
-    };
+    const auto named = [](Element element, const char* name) { return Lowerer::part(std::move(element), name); };
     if (!menu) entry->children.push_back(named(Text(selected ? "*" : " ", {.source = source}), "marker"));
     if (!value.icon.empty()) {
         entry->props.style.align = Align::center;
@@ -3443,9 +3502,7 @@ SearchableComboBoxParts SearchableComboBox(std::string label, Value<TextEditStat
     if (!active_found)
         error("searchable_combobox_active", "Make an enabled shown option active, or pass nullopt for none.");
     if (options.empty()) {
-        auto empty = part(prefix + "-empty");
-        empty.style.color = Color{.42f, .48f, .58f, 1};
-        rows.push_back(Text(std::move(props.empty), std::move(empty)));
+        rows.push_back(detail::Lowerer::looked(Text(std::move(props.empty), part(prefix + "-empty")), muted_look()));
     }
 
     auto list_props = std::move(props.list);
@@ -3495,16 +3552,13 @@ std::string percent(double fraction) { return std::to_string(std::lround(fractio
 } // namespace
 
 namespace {
-// A popup panel: a surface card inside a 1-unit border with surface_radius corners, 8 units of padding, body text
-// and a soft shadow.
-std::shared_ptr<const WidgetLook> popup_surface_look() {
-    static const auto look = std::make_shared<const WidgetLook>(WidgetLook{
-        .declarations = {.border = Edges{1, 1, 1, 1},
-                         .padding = Edges{8, 8, 8, 8},
-                         .box_shadow = BoxShadow{{0, 4}, 12, {.1f, .14f, .25f, .2f}}},
-        .variables = {
-            token_binding("background", WidgetToken::surface), token_binding("border_color", WidgetToken::border),
-            token_binding("corner_radius", WidgetToken::surface_radius), token_binding("color", WidgetToken::text)}});
+// The ColorPicker panel: the popup surface with 8 units of padding, which hold the thumbs.
+std::shared_ptr<const WidgetLook> color_panel_look() {
+    static const auto look = [] {
+        auto result = *popup_surface_look();
+        result.declarations.padding = Edges{8, 8, 8, 8};
+        return std::make_shared<const WidgetLook>(std::move(result));
+    }();
     return look;
 }
 // A ColorPicker swatch's edge, which sets it apart from the field in either palette.
@@ -3658,7 +3712,7 @@ ColorPickerParts ColorPicker(std::string label, HsvColor value, ColorPickerActio
         Popup(prefix, {hidden(std::move(label), "-panel-title"), Element(std::move(area)), Element(std::move(hue))},
               {.node = std::move(panel_props), .open = props.open, .side = props.side, .gap = props.gap});
     auto data = std::make_shared<detail::ElementData>(*popup.data_);
-    data->look = popup_surface_look();
+    data->look = color_panel_look();
     data->disabled = props.disabled;
     data->properties["collection_role"] = std::string("group");
     data->properties["labelled_by"] = NodeReference{prefix + "-panel-title"};
