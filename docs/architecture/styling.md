@@ -67,18 +67,18 @@ A `WidgetDefault` is one node's widget default: its own `declarations`, which th
 | --- | --- | --- | --- | --- |
 | `canvas` | `Color` | `#F7F7F9` | `#111113` | application backgrounds, the LinePlot area |
 | `surface` | `Color` | `#FFFFFF` | `#18181B` | cards, panels, StatusBar and toast fill |
-| `control` | `Color` | `#EFEFF3` | `#2A2A2F` | Button fill |
+| `control` | `Color` | `#EFEFF3` | `#2A2A2F` | Button fill, scrollbar track |
 | `control_hover` | `Color` | `#E5E5EB` | `#34343B` | Button and toast button `hover` fill |
 | `control_pressed` | `Color` | `#D9D9E1` | `#3F3F47` | Button and toast button `active` fill, Slider and ProgressBar track |
-| `border` | `Color` | `#E0E0E6` | `#303036` | Button and toast border, StatusBar top border, SplitPane handle |
-| `border_strong` | `Color` | `#858590` | `#777780` | strong separators, a hovered SplitPane handle |
+| `border` | `Color` | `#E0E0E6` | `#303036` | Button and toast border, StatusBar top border, SplitPane handle, disabled scrollbar thumb |
+| `border_strong` | `Color` | `#858590` | `#777780` | strong separators, a hovered SplitPane handle, scrollbar thumb |
 | `text` | `Color` | `#18181B` | `#F4F4F5` | Button label, toast text, Slider thumb |
-| `text_secondary` | `Color` | `#52525B` | `#A1A1AA` | secondary text, StatusBar text, toast Dismiss |
-| `text_muted` | `Color` | `#646470` | `#8B8B96` | captions, hints, LinePlot axis values and selection marker |
+| `text_secondary` | `Color` | `#52525B` | `#A1A1AA` | secondary text, StatusBar text, toast Dismiss, a dragged scrollbar thumb |
+| `text_muted` | `Color` | `#646470` | `#8B8B96` | captions, hints, LinePlot axis values and selection marker, a hovered scrollbar thumb |
 | `text_disabled` | `Color` | `#A1A1AA` | `#5C5C66` | Button and toast button `disabled` label, disabled Slider fill and thumb |
 | `accent` | `Color` | `#5558D9` | `#A5A6FF` | emphasis, selection, toast action, Slider and ProgressBar fill, Spinner dots, a dragged SplitPane handle |
 | `on_accent` | `Color` | `#FFFFFF` | `#18181B` | text on `accent` |
-| `focus` | `Color` | `#5558D9` | `#A5A6FF` | Button and toast button `focus` border, a focused SplitPane handle |
+| `focus` | `Color` | `#5558D9` | `#A5A6FF` | Button and toast button `focus` border, a focused SplitPane handle and scrollbar thumb |
 | `selection` | `Color` | `#E6E6FA` | `#2C2D4F` | a selected TreeTable row's fill |
 | `control_radius` | `float` | `6` | `6` | Button corner radius |
 | `control_padding` | `Edges` | `5 12 5 12` | `5 12 5 12` | Button padding |
@@ -108,7 +108,9 @@ The [ProgressBar](../guides/progress-bar.md) looks make the track 6 units high o
 
 The [Spinner](../guides/spinner.md) looks make its dots `accent` circles, which the step fades by opacity, and space the ring and the label by `gap`.
 
-The [SplitPane](../guides/split-pane.md) handle look fills it with `border`, `border_strong` on hover, `focus` when focused and `accent` while dragged, in that order, so a drag shows the accent over focus. Widgets other than Button, StatusBar, the toasts, TreeTable rows, LinePlot, Slider, ProgressBar, Spinner and SplitPane keep their earlier defaults until they read tokens.
+The [SplitPane](../guides/split-pane.md) handle look fills it with `border`, `border_strong` on hover, `focus` when focused and `accent` while dragged, in that order, so a drag shows the accent over focus.
+
+The [scrollbar](../guides/scrollbar.md) looks fill the track with `control` and give the thumb 3-unit corners in `border_strong`, then `text_muted` on hover, `text_secondary` while dragged, `focus` when focused and `border` when disabled; the `hovered` and `focused` props start the thumb at `text_muted` or `focus`. The track's thickness and the thumb's size stay instance declarations. Widgets other than Button, StatusBar, the toasts, TreeTable rows, LinePlot, Slider, ProgressBar, Spinner, SplitPane and the scrollbars keep their earlier defaults until they read tokens.
 
 ## Implemented widget parts
 
@@ -129,6 +131,7 @@ A widget can name the nodes it generates as public parts, so a sheet styles a ma
 | [ProgressBar](../guides/progress-bar.md) | `header`, and in it `label` and `value`; `track`, and in it `fill` |
 | [Spinner](../guides/spinner.md) | `ring`, and in it each `dot`; `label` |
 | [SplitPane](../guides/split-pane.md) | `first`, `handle` and `second`; the panes' content takes none |
+| [VerticalScrollbar and HorizontalScrollbar](../guides/scrollbar.md) | the track carries its [look](#implemented-widget-looks); `thumb` |
 | [Slider](ui-model.md#implemented-c-form-authoring) | `caption`, and in it `label` and `value`; `track`, and in it `fill` and `thumb`, whose sizes, gaps and colors are widget defaults; pointer presses and drags read the laid-out track and thumb, so a restyled Slider takes the same values |
 
 [`kumihimo_view schema`](ui-model.md#implemented-kumihimo-views) lists each kind's parts, and a `.kumihimo` style's `part <name> { }` blocks lower to these classes; a [variant](ui-model.md#implemented-kumihimo-views)'s part blocks lower to `<style>.<variant>::<part>`, since a part takes every class of its owner.

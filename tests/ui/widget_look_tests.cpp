@@ -266,6 +266,52 @@ void split_handle_look() {
               tree->get(handle)->classes == std::vector<std::string>{"Workspace::handle"},
           "The panes and the handle are parts");
 }
+// A scrollbar's track and thumb read the tokens: the thumb darkens under the pointer and while dragged, turns to the
+// focus color when focused, and starts there when the host passes hover or focus as props; a dark switch keeps its
+// box and a rule on the thumb part replaces the look.
+void scrollbar_look() {
+    ui::Session session;
+    const ValidationContext actions{{"scroll"}};
+    const auto lowered = [&](ui::ScrollbarProps props) {
+        props.node = {.id = "bar", .classes = {"Quiet"}};
+        props.target = "list";
+        return take(session.lower(
+            ui::Column({ui::VerticalScrollbar("List", 100, {.extent = {10, 400}}, "scroll", std::move(props))}),
+            actions));
+    };
+    const auto styled = [&](const ui::Presentation& authored, InteractionState state = {}, const Theme* theme = nullptr,
+                            StyleSheet sheet = {}) {
+        const auto tree = take(UiTree::create(authored.document, actions));
+        const auto thumb = *tree->find("bar-thumb");
+        for (auto& handle : state.hovered) handle = thumb;
+        for (auto& handle : state.active) handle = thumb;
+        if (state.focused) state.focused = thumb;
+        const auto styles =
+            take(resolve_styles({tree.get(), &sheet, std::move(state), authored.styles, theme, authored.defaults}));
+        return std::pair{styles[tree->find("bar")->index], styles[thumb.index]};
+    };
+    const auto plain = lowered({});
+    const auto [track, thumb] = styled(plain);
+    check(track.background == light(WidgetToken::control) && thumb.background == light(WidgetToken::border_strong) &&
+              thumb.corner_radius == 3.f,
+          "A scrollbar shows the control track and a rounded border_strong thumb");
+    const NodeHandle any{};
+    check(styled(plain, {.hovered = {any}}).second.background == light(WidgetToken::text_muted) &&
+              styled(plain, {.hovered = {any}, .active = {any}}).second.background ==
+                  light(WidgetToken::text_secondary) &&
+              styled(plain, {.focused = any}).second.background == light(WidgetToken::focus),
+          "The thumb darkens on hover and drag and shows focus");
+    check(styled(lowered({.hovered = true})).second.background == light(WidgetToken::text_muted) &&
+              styled(lowered({.focused = true})).second.background == light(WidgetToken::focus),
+          "Hover and focus props start the thumb at the hovered and focus colors");
+    const auto dark_theme_value = dark_theme();
+    check(styled(plain, {}, &dark_theme_value).first.background == dark(WidgetToken::control) &&
+              styled(plain, {}, &dark_theme_value).second.background == dark(WidgetToken::border_strong),
+          "The dark theme changes the scrollbar's tokens");
+    check(styled(plain, {}, nullptr, {{{StyleSelector::of_class("Quiet::thumb"), {.background = Color{1, 0, 0, 1}}}}})
+                  .second.background == Color{1, 0, 0, 1},
+          "A rule on the thumb part replaces its look");
+}
 } // namespace
 
 int main() {
@@ -277,6 +323,7 @@ int main() {
         narrow_label_and_plain_toggles();
         slider_look();
         split_handle_look();
+        scrollbar_look();
         std::cout << "Widget look checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

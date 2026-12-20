@@ -108,7 +108,7 @@ struct Fixture {
             const auto authored = take(session.lower(element, actions));
             tree = take(UiTree::create(authored.document, actions));
             const StyleSheet sheet;
-            styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles}));
+            styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles, nullptr, authored.defaults}));
             std::vector<Point> offsets(tree->size());
             offsets[tree->find("inspector")->index] = offset;
             layout = take(compute_layout({tree.get(), styles, viewport, &text, offsets}));
