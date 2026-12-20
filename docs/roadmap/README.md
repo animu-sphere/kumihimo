@@ -2,7 +2,7 @@
 
 [Current](current.md) owns the active milestone and remaining work. [Backlog](backlog.md) owns inactive version candidates and their dependencies. [Support matrix](../reference/support-matrix.md) owns implementation and validation status; [changelog](../../CHANGELOG.md) owns delivery history.
 
-Version labels are candidate scopes without committed dates or release promises. Candidate scope is defined once, in current or backlog.
+Version labels are candidate scopes without committed dates or release promises. Candidate scope is defined once, in current or backlog. The backlog groups candidates by area with a P0 to P2 priority that guides selection; priorities assign no version or date.
 
 ## Planning rules
 
