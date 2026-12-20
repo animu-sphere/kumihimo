@@ -304,6 +304,7 @@ inline constexpr std::string_view dropdown_parts[] = {"trigger", "label", "value
 inline constexpr std::string_view combobox_parts[] = {"value", "marker", "list", "option", "check", "label"};
 inline constexpr std::string_view slider_parts[] = {"caption", "label", "value", "track", "fill", "thumb"};
 inline constexpr std::string_view table_parts[] = {"header_row", "header", "header_label", "row", "cell"};
+inline constexpr std::string_view color_picker_parts[] = {"swatch", "value"};
 inline constexpr std::string_view split_pane_parts[] = {"first", "handle", "second"};
 inline constexpr std::string_view scrollbar_parts[] = {"thumb"};
 inline constexpr std::string_view text_field_parts[] = {"label", "field", "value"};
@@ -333,7 +334,7 @@ inline constexpr W widgets[] = {
     {"Dropdown", choice_properties, options, dropdown_parts},
     {"ComboBox", choice_properties, options, combobox_parts},
     {"RadioGroup", radio_group_properties, options, radio_group_parts},
-    {"ColorPicker", color_picker_properties, none},
+    {"ColorPicker", color_picker_properties, none, color_picker_parts},
     {"HorizontalSplitPane", split_pane_properties, two_panes, split_pane_parts},
     {"VerticalSplitPane", split_pane_properties, two_panes, split_pane_parts},
     {"VerticalScrollbar", scrollbar_properties, none, scrollbar_parts},

@@ -61,34 +61,34 @@ The resolver does not invalidate anything: after a state or sheet change the hos
 
 A `WidgetDefault` is one node's widget default: its own `declarations`, which the widget decides for that node, and an optional shared `WidgetLook`, which every node of one kind carries through the same `shared_ptr`. A look holds base `declarations` and theme `variables`, then `states`, each a `WidgetStateLook` with `StyleStates`, declarations, variables and `parent`. Resolution applies the node's declarations, the look's base, then each state look whose states all match the node, or the node's parent when `parent` is set, in list order, by the [interaction state](#implemented-prototype-style-resolution) rules; `parent` lets a generated part such as a TextInput's field show its owner's focus, which a sheet rule's `focus` state never matches on the part; theme and sheet rules follow, so any rule replaces a look, a sheet base rule replaces a look's hover too, and an instance override comes last. Each distinct look is validated and its bindings materialized once per resolve, with errors at `/defaults/<i>/look/declarations`, `/look/variables/<j>` and `/look/states/<k>/...`, where `<i>` is the first node carrying it.
 
-[widget_tokens.hpp](../../include/kumihimo/style/widget_tokens.hpp) names the semantic tokens widget looks read. Each is an ordinary theme variable whose name a `.kumihimo` `token(<name>)` can read, and each look reference falls back to the default value, so a tree without a theme shows the default look. `default_theme()` declares every token at its default value and `dark_theme()` at its dark value; `set_token` replaces one, so a host restyles every widget that reads it, and a later theme switch changes colors without changing boxes. Geometry tokens have one value in both palettes.
+[widget_tokens.hpp](../../include/kumihimo/style/widget_tokens.hpp) names the semantic tokens widget looks read; the [widget parts](#implemented-widget-parts) table lists which tokens each widget reads. Each is an ordinary theme variable whose name a `.kumihimo` `token(<name>)` can read, and each look reference falls back to the default value, so a tree without a theme shows the default look. `default_theme()` declares every token at its default value and `dark_theme()` at its dark value; `set_token` replaces one, so a host restyles every widget that reads it, and a later theme switch changes colors without changing boxes. Geometry tokens have one value in both palettes.
 
-| Token | Type | Default | Dark | Read by |
+| Token | Type | Default | Dark | Role |
 | --- | --- | --- | --- | --- |
-| `canvas` | `Color` | `#F7F7F9` | `#111113` | application backgrounds, the LinePlot area |
-| `surface` | `Color` | `#FFFFFF` | `#18181B` | cards, panels, StatusBar and toast fill, text fields, a ColorPicker trigger, popups, menus, tooltips, Dialog and CommandPalette panels, Checkbox and radio markers, a Switch thumb |
-| `control` | `Color` | `#EFEFF3` | `#2A2A2F` | Button fill, scrollbar track |
-| `control_hover` | `Color` | `#E5E5EB` | `#34343B` | Button, toast button, Breadcrumb step and menu item `hover` fill, a focused menu item |
-| `control_pressed` | `Color` | `#D9D9E1` | `#3F3F47` | Button, toast button, Breadcrumb step and menu item `active` fill, Slider and ProgressBar track |
-| `border` | `Color` | `#E0E0E6` | `#303036` | Button, toast, text field, popup and panel border, StatusBar top border, separators, SplitPane handle, disabled scrollbar thumb |
-| `border_strong` | `Color` | `#858590` | `#777780` | strong separators, a hovered SplitPane handle and text field border, scrollbar thumb, ColorPicker swatch edge, Checkbox and radio marker edges, an off Switch track |
-| `text` | `Color` | `#18181B` | `#F4F4F5` | Button label, toast text, text field value, a hovered or selected tab's label, Slider thumb |
-| `text_secondary` | `Color` | `#52525B` | `#A1A1AA` | secondary text, StatusBar text, toast Dismiss, a tab's label, a dragged scrollbar thumb |
-| `text_muted` | `Color` | `#646470` | `#8B8B96` | captions, hints and placeholders, CommandPalette categories, shortcuts and messages, Breadcrumb separators, LinePlot axis values and selection marker, a hovered scrollbar thumb, a hovered Checkbox or radio marker edge |
-| `text_disabled` | `Color` | `#A1A1AA` | `#5C5C66` | Button and toast button `disabled` label, a disabled text field's value, tab label, link, Breadcrumb step or menu item, disabled Slider fill and thumb |
-| `accent` | `Color` | `#5558D9` | `#A5A6FF` | emphasis, selection, toast action, links and their underlines, Breadcrumb steps, the selected tab's underline, Slider and ProgressBar fill, Spinner dots, a dragged SplitPane handle, a checked Checkbox marker, a selected radio marker's edge and dot, an on Switch track |
-| `on_accent` | `Color` | `#FFFFFF` | `#18181B` | text on `accent`, a checked Checkbox's check mark |
-| `focus` | `Color` | `#5558D9` | `#A5A6FF` | the focus ring, Button and text field `focus` border, a focused SplitPane handle and scrollbar thumb, a focused Checkbox or radio marker edge |
-| `selection` | `Color` | `#E6E6FA` | `#2C2D4F` | a selected ListView, TreeView, virtual collection or TreeTable row's fill |
-| `control_radius` | `float` | `6` | `6` | Button, text field, menu item and tooltip corner radius |
-| `control_padding` | `Edges` | `5 12 5 12` | `5 12 5 12` | Button and text field padding |
-| `control_height` | `float` | `32` | `32` | Button and text field minimum height |
-| `control_gap` | `float` | `6` | `6` | the gap between a Button's icon and label, and a LinePlot's axis and area |
-| `gap_small` | `float` | `4` | `4` | closely related items, such as a LinePlot's rows, a Slider's caption and a text field's label |
-| `gap` | `float` | `8` | `8` | the items of a group, such as toasts and a toast's body |
-| `gap_large` | `float` | `16` | `16` | groups, such as cards; StatusBar items |
-| `surface_radius` | `float` | `8` | `8` | card, panel, toast, popup, menu and Dialog corners |
-| `surface_padding` | `Edges` | `16 16 16 16` | `16 16 16 16` | card and panel padding |
+| `canvas` | `Color` | `#F7F7F9` | `#111113` | the application background behind surfaces, and a plot area |
+| `surface` | `Color` | `#FFFFFF` | `#18181B` | cards, panels, fields and floating cards |
+| `control` | `Color` | `#EFEFF3` | `#2A2A2F` | control fills |
+| `control_hover` | `Color` | `#E5E5EB` | `#34343B` | hovered control fills |
+| `control_pressed` | `Color` | `#D9D9E1` | `#3F3F47` | pressed control fills and empty tracks |
+| `border` | `Color` | `#E0E0E6` | `#303036` | subtle borders and separators |
+| `border_strong` | `Color` | `#858590` | `#777780` | strong edges, such as marker edges and scrollbar thumbs |
+| `text` | `Color` | `#18181B` | `#F4F4F5` | body text |
+| `text_secondary` | `Color` | `#52525B` | `#A1A1AA` | secondary text |
+| `text_muted` | `Color` | `#646470` | `#8B8B96` | captions, hints and placeholders |
+| `text_disabled` | `Color` | `#A1A1AA` | `#5C5C66` | disabled text |
+| `accent` | `Color` | `#5558D9` | `#A5A6FF` | emphasis, selection marks, links and fills |
+| `on_accent` | `Color` | `#FFFFFF` | `#18181B` | text and marks on `accent` |
+| `focus` | `Color` | `#5558D9` | `#A5A6FF` | focus rings and borders |
+| `selection` | `Color` | `#E6E6FA` | `#2C2D4F` | a selected row's fill |
+| `control_radius` | `float` | `6` | `6` | control corners |
+| `control_padding` | `Edges` | `5 12 5 12` | `5 12 5 12` | control padding |
+| `control_height` | `float` | `32` | `32` | control minimum height |
+| `control_gap` | `float` | `6` | `6` | the gap inside a control |
+| `gap_small` | `float` | `4` | `4` | closely related items |
+| `gap` | `float` | `8` | `8` | the items of a group |
+| `gap_large` | `float` | `16` | `16` | groups |
+| `surface_radius` | `float` | `8` | `8` | card and floating card corners |
+| `surface_padding` | `Edges` | `16 16 16 16` | `16 16 16 16` | card and panel padding; no widget default reads it |
 
 Widget looks read text through the [font roles](text.md#implemented-font-roles): `font_role_size_reference(role)` and `font_role_weight_reference(role)` reference a role's `font.<role>.size` and `font.<role>.weight` variables, falling back to the default role table (the icon role to ui's). Both palettes declare those variables for the default roles, `ui` 14 at 400, `heading` 18 at 600, `caption` 12 at 400 and `mono` and `numeric` 13 at 400, with a rule for each role's class that binds text size and weight to them, so an element naming a role takes its size and weight from a palette alone. The font stays the host's: those rules leave it inherited, and `set_font_roles` replaces them with rules that bind the font as well.
 
@@ -124,37 +124,59 @@ A [Checkbox](../guides/checkbox-switch.md) or [RadioGroup](../guides/radio-group
 
 Focus shows as the focus ring: a 2-unit outline in `focus`, bound through `outline/color`, which takes no layout space, so focus moves nothing. It sits 1 unit outside a Button, beside its `focus` border, a Breadcrumb step, a link and a toast button; at the edge of a tab and of a selectable row; 2 units outside a Slider's track; and 1 unit outside a Checkbox or radio marker and a Switch track, which show their owner's focus, rather than around the whole row. A focusable element that has no look of its own, such as a Dropdown or ComboBox trigger, a MenuBar menu trigger, an Accordion header or a host's Box with an action, takes a look that holds only the ring, 1 unit outside it. A sheet or theme rule for the focused element replaces it, and `outline: none` removes it.
 
-Widgets other than Button, StatusBar, the toasts, selectable rows, links, the Breadcrumb, the ColorPicker, the overlays, menu items, separators, the toggles, LinePlot, Slider, ProgressBar, Spinner, SplitPane, the scrollbars, the text fields and the tabs keep their earlier defaults until they read tokens.
 
 ## Implemented widget parts
 
 A widget can name the nodes it generates as public parts, so a sheet styles a marker or a value without reaching for generated IDs. Lowering gives a part the class `<class>::<part>` for each class of the widget that owns it, after the part's own classes, so `of_class("Fancy::value")` styles the value of every widget with the class `Fancy`. A part takes the classes of the nearest owner above it through other parts only: content a widget places, such as an Accordion panel's children, takes none, and a widget nested in that content owns its own parts. A widget without classes gives its parts none. The rules join the ordinary layers above. A widget gives its parts their look as widget defaults where it can, so rules replace it; what its behavior decides stays an instance declaration, such as a Slider fill's share of the track, and so do the layout declarations of the Checkbox, Accordion and Dropdown parts, such as a header's direction, alignment and gap.
 
-| Widget | Parts |
-| --- | --- |
-| Button | its [look](#implemented-widget-looks) is on the root; `icon` (a C++ Button's 16-unit icon Box, when it has one), then `label` (its Text); a `.kumihimo` style's `part label { width: 70 }` narrows the label so it wraps |
-| [Checkbox](../guides/checkbox-switch.md) | `marker` (the check box), `label` |
-| [Switch](../guides/checkbox-switch.md) | `track`, and in it `thumb`, then `label`; the track's size, padding, colors and thumb placement and the thumb's size and color are widget defaults, the checked look among them, so a `selected` rule gives the checked track its own look |
-| [RadioGroup](../guides/radio-group.md) | `title`; each `option`, and in it `marker` and `label` |
-| [Accordion](../guides/accordion.md#generated-parts) | `section`, `header`, `marker`, `label`, `panel` |
-| Dropdown | `trigger`, and in it `label`, `value` (the chosen option's label) and `marker` (`[+]`/`[-]`) |
-| [ComboBox](../guides/combobox.md#restyle-its-parts) | `value` and `marker` (`v`/`^`) in the field; `list`, and in it each `option`, whose padding and gap are widget defaults, holding `check` (`*`) and `label`; the list composes apart from the field and takes its parts from the ComboBox's classes |
-| [Table, DataGrid and TreeTable](../guides/table.md#restyle-its-parts) | `header_row`, and in it each `header`, whose translucent background is a widget default, holding its `header_label`, kept to one line by a `max_content` width default; each body `row`, and in it each `cell` |
-| [StatusBar](../guides/status-bar.md) | its [look](#implemented-widget-looks) is on the root; `leading` and `trailing` (the item groups), and in them each `item` (an item's Text, after the classes `StatusBarProps::item` gives it) |
-| [ToastStack](../guides/toast.md#restyle-its-parts) | `toast` (each card, which carries its [look](#implemented-widget-looks)), and in it `mark`, `body`, `message`, `action` and `dismiss`; the buttons' parts follow the classes `ToastStackProps::button` gives them |
-| [LinePlot](../guides/line-plot.md#parts) | `label`, `body`, and in it `axis`, holding `maximum` and `minimum`, and `area`; `legend`, and in it each `entry`, holding `mark` and `entry_label`; `summary` |
-| [ProgressBar](../guides/progress-bar.md) | `header`, and in it `label` and `value`; `track`, and in it `fill` |
-| [Spinner](../guides/spinner.md) | `ring`, and in it each `dot`; `label` |
-| [SplitPane](../guides/split-pane.md) | `first`, `handle` and `second`; the panes' content takes none |
-| [VerticalScrollbar and HorizontalScrollbar](../guides/scrollbar.md) | the track carries its [look](#implemented-widget-looks); `thumb` |
-| [TextInput, TextEditor and NumberInput](../guides/text-number-input.md#restyle-its-parts) | `label`, then `field`, which carries the field [look](#implemented-widget-looks), and in it `value`; a NumberInput's steppers take none |
-| [ListView, TreeView](../guides/tree-list.md) and their [virtual](../guides/virtual-list.md) forms | each `row`, which carries its [look](#implemented-widget-looks), and in it `toggle` (a branch's disclosure Button), `marker` (`*`), `icon` and `label` |
-| [ColorPicker](../guides/color-picker.md#restyle-its-parts) | the trigger carries the field [look](#implemented-widget-looks); `swatch` and `value` |
-| [Menu and ContextMenu](../guides/menu-context.md), and MenuBar menus | each `item`, which carries its [look](#implemented-widget-looks), and in it `label` and `icon` |
-| [Tabs](../guides/tabs-toolbar.md#restyle-its-parts) | `list`, and in it each `tab`, which carries its [look](#implemented-widget-looks), holding its `label`; `panel`, whose content takes none |
-| [VectorInput](../guides/vector-input.md) | `label`, then `fields`, and in it each `component`, holding its own `label`, `field` and `value`, which take `<class>::component::<part>` |
-| [SearchBox](../guides/search-box.md) | its root carries the field [look](#implemented-widget-looks); `field`, and in it `value` and `placeholder`; `clear` |
-| [Slider](ui-model.md#implemented-c-form-authoring) | `caption`, and in it `label` and `value`; `track`, and in it `fill` and `thumb`, whose sizes, gaps and colors are widget defaults; pointer presses and drags read the laid-out track and thumb, so a restyled Slider takes the same values |
+Every widget is listed below: the view kinds `kumihimo_view schema` lists and the C++-only widgets. "Tokens" are the [widget tokens](#implemented-widget-looks) and font roles its widget defaults read; "none" means its defaults read none, so its look changes only through the host's own rules. The focus ring reads `focus` on every focusable node, as the [looks](#implemented-widget-looks) describe.
+
+| Widget | Parts | Tokens |
+| --- | --- | --- |
+| Column, Row, Stack, Grid, ScrollView, Spacer | none | none |
+| Text, Label | none | none; a node naming a [font role](text.md#implemented-font-roles) takes it from a theme rule, not a widget default |
+| [RichText](../guides/rich-text.md) | none | links: `accent`, `text_disabled`, `focus` |
+| HorizontalSeparator, VerticalSeparator | none | `border` |
+| [ExternalTextureView](../guides/external-texture.md) | none | none |
+| Button | its [look](#implemented-widget-looks) is on the root; `icon` (a C++ Button's 16-unit icon Box, when it has one), then `label` (its Text); a `.kumihimo` style's `part label { width: 70 }` narrows the label so it wraps | `control`, `control_hover`, `control_pressed`, `border`, `focus`, `text`, `text_disabled`, `control_radius`, `control_padding`, `control_height`, `control_gap`; the `ui` role |
+| [Checkbox](../guides/checkbox-switch.md) | `marker` (the check box), `label` | `surface`, `border_strong`, `text_muted`, `accent`, `on_accent`, `focus` |
+| [Switch](../guides/checkbox-switch.md) | `track`, and in it `thumb`, then `label`; the track's size, padding, colors and thumb placement and the thumb's size and color are widget defaults, the checked look among them, so a `selected` rule gives the checked track its own look | `border_strong`, `accent`, `surface`, `focus` |
+| [RadioGroup](../guides/radio-group.md) | `title`; each `option`, and in it `marker` and `label` | `surface`, `border_strong`, `text_muted`, `accent`, `focus` |
+| [Slider](ui-model.md#implemented-c-form-authoring) | `caption`, and in it `label` and `value`; `track`, and in it `fill` and `thumb`, whose sizes, gaps and colors are widget defaults; pointer presses and drags read the laid-out track and thumb, so a restyled Slider takes the same values | `control_pressed`, `accent`, `text`, `text_disabled`, `focus`, `gap_small` |
+| [TextInput, TextEditor and NumberInput](../guides/text-number-input.md#restyle-its-parts) | `label`, then `field`, which carries the field [look](#implemented-widget-looks), and in it `value` | the text field tokens: `surface`, `border`, `border_strong`, `focus`, `text`, `text_disabled`, `control_radius`, `control_padding`, `control_height`; a TextInput or TextEditor also `gap_small` |
+| [VectorInput](../guides/vector-input.md) | `label`, then `fields`, and in it each `component`, holding its own `label`, `field` and `value`, which take `<class>::component::<part>` | the text field tokens |
+| [SearchBox](../guides/search-box.md) | its root carries the field [look](#implemented-widget-looks); `field`, and in it `value` and `placeholder`; `clear` | the text field tokens; `text_muted` |
+| [FilePathInput](../guides/file-path-input.md) | none | the text field tokens and `text_muted` on the path field; the Browse Button reads the Button's |
+| [ColorPicker](../guides/color-picker.md#restyle-its-parts) | the trigger carries the field [look](#implemented-widget-looks); `swatch` and `value` | the text field tokens and `border_strong` on the trigger; `surface`, `border`, `text`, `surface_radius` and `focus` in the panel |
+| Dropdown | `trigger`, and in it `label`, `value` (the chosen option's label) and `marker` (`[+]`/`[-]`) | `focus` |
+| [ComboBox](../guides/combobox.md#restyle-its-parts) | `value` and `marker` (`v`/`^`) in the field; `list`, and in it each `option`, whose padding and gap are widget defaults, holding `check` (`*`) and `label`; the list composes apart from the field and takes its parts from the ComboBox's classes | `focus`; `surface`, `border`, `text` and `surface_radius` on the list |
+| [SearchableComboBox](../guides/searchable-combobox.md) | none | `focus` and `text_muted` on the field; `surface`, `border`, `text`, `surface_radius` and `text_muted` on the list |
+| [Accordion](../guides/accordion.md#generated-parts) | `section`, `header`, `marker`, `label`, `panel` | `focus` |
+| [Tabs](../guides/tabs-toolbar.md#restyle-its-parts) | `list`, and in it each `tab`, which carries its [look](#implemented-widget-looks), holding its `label`; `panel`, whose content takes none | `text_secondary`, `text`, `accent`, `text_disabled`, `focus` |
+| [ListView, TreeView](../guides/tree-list.md) and their [virtual](../guides/virtual-list.md) forms | each `row`, which carries its [look](#implemented-widget-looks), and in it `toggle` (a branch's disclosure Button), `marker` (`*`), `icon` and `label` | `selection`, `focus` |
+| [Table and DataGrid](../guides/table.md#restyle-its-parts) | `header_row`, and in it each `header`, whose translucent background is a widget default, holding its `header_label`, kept to one line by a `max_content` width default; each body `row`, and in it each `cell` | `focus` on a cell with an action |
+| [TreeTable](../guides/tree-table.md) | as a Table | `selection`, `focus` |
+| [PropertyGrid](../guides/grid.md#compose-property-rows) | none | none; its captions and controls read their own |
+| [Toolbar](../guides/tabs-toolbar.md) | none | none; its Buttons read the Button's |
+| [MenuBar](../guides/menu-bar.md) | none; its menus' items take the Menu's | `focus` on each menu trigger; its menus read the Menu's |
+| [Menu and ContextMenu](../guides/menu-context.md) | each `item`, which carries its [look](#implemented-widget-looks), and in it `label` and `icon` | `surface`, `border`, `text`, `surface_radius`; `control_hover`, `control_pressed`, `control_radius` and `text_disabled` on items; `border` on separators |
+| [Popup](../guides/popup-tooltip.md) | none | `surface`, `border`, `text`, `surface_radius` |
+| [Tooltip](../guides/popup-tooltip.md) | none | `surface`, `border`, `text`, `control_radius`; the `caption` role |
+| [Modal](../guides/modal-dialog.md) | none | none |
+| [Dialog](../guides/modal-dialog.md) | none | `surface`, `border`, `text`, `surface_radius` on the panel |
+| [CommandPalette](../guides/command-palette.md) | none | `surface`, `border`, `text`, `surface_radius` on the panel; the SearchBox's; `selection` on the active row; `text_muted` |
+| [Breadcrumb](../guides/breadcrumb.md) | none | `accent`, `control_hover`, `control_pressed`, `text_disabled`, `text_muted`, `focus` |
+| [StatusBar](../guides/status-bar.md) | its [look](#implemented-widget-looks) is on the root; `leading` and `trailing` (the item groups), and in them each `item` (an item's Text, after the classes `StatusBarProps::item` gives it) | `surface`, `border`, `text_secondary`, `gap_large`; the `caption` role |
+| [ProgressBar](../guides/progress-bar.md) | `header`, and in it `label` and `value`; `track`, and in it `fill` | `control_pressed`, `accent`, `gap_small`, `gap` |
+| [Spinner](../guides/spinner.md) | `ring`, and in it each `dot`; `label` | `accent`, `gap` |
+| [ToastStack](../guides/toast.md#restyle-its-parts) | `toast` (each card, which carries its [look](#implemented-widget-looks)), and in it `mark`, `body`, `message`, `action` and `dismiss`; the buttons' parts follow the classes `ToastStackProps::button` gives them | `surface`, `border`, `text`, `surface_radius`, `accent`, `text_secondary`, `control_hover`, `control_pressed`, `focus`, `text_disabled`, `gap` |
+| [LinePlot](../guides/line-plot.md#parts) | `label`, `body`, and in it `axis`, holding `maximum` and `minimum`, and `area`; `legend`, and in it each `entry`, holding `mark` and `entry_label`; `summary` | `canvas`, `text_muted`, `gap_small`, `control_gap` |
+| [HorizontalSplitPane and VerticalSplitPane](../guides/split-pane.md) | `first`, `handle` and `second`; the panes' content takes none | `border`, `border_strong`, `focus`, `accent` |
+| [VerticalScrollbar and HorizontalScrollbar](../guides/scrollbar.md) | the track carries its [look](#implemented-widget-looks); `thumb` | `control`, `border_strong`, `text_muted`, `text_secondary`, `focus`, `border` |
+| [DockSpace](../guides/docking.md) | none | none of its own; its tabs read the Tabs' and its dividers the SplitPane's |
+| [DragPreview](../guides/drag-preview.md), [Portal](../guides/portal.md) | none | none |
+
+A few colors are fixed widget defaults rather than tokens, because they mean the same in any theme: a Modal's scrim, a ColorPicker's gradients and thumb edges, a toast mark's severity color, a Table header's translucent fill and a DockSpace's drop indicator.
 
 [`kumihimo_view schema`](ui-model.md#implemented-kumihimo-views) lists each kind's parts, and a `.kumihimo` style's `part <name> { }` blocks lower to these classes; a [variant](ui-model.md#implemented-kumihimo-views)'s part blocks lower to `<style>.<variant>::<part>`, since a part takes every class of its owner.
 

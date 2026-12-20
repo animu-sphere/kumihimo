@@ -1904,6 +1904,23 @@ void schema() {
                      (named + "'s written default must present what its absence presents").c_str());
             }
         }
+        // Every part the kind generates is listed, so a style's part block can name it: each class a styled element
+        // gives a generated node names the style, then listed parts only.
+        SchemaRun styled;
+        auto probe = base;
+        probe.insert(kind.size() + 3, "style: Probe ");
+        check(styled.mount("style Probe { } " + in_view(probe)).diagnostics.empty(), kind + " must take a style");
+        for (const auto& element : styled.app.inspection().elements)
+            for (const auto& name : element.classes) {
+                if (!name.starts_with("Probe::")) continue;
+                for (std::size_t at = 7; at <= name.size();) {
+                    const auto end = std::min(name.find("::", at), name.size());
+                    const auto part = std::string_view(name).substr(at, end - at);
+                    check(std::find(widget.parts.begin(), widget.parts.end(), part) != widget.parts.end(),
+                          kind + " must list its generated part `" + std::string(part) + "`");
+                    at = end + 2;
+                }
+            }
         // A property the kind does not take, which tooling would not offer either.
         SchemaRun unknown;
         auto source = base;
