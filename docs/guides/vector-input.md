@@ -21,7 +21,7 @@ The vector requires a stable nonempty ID. Lowering rejects a missing ID with `ve
 - `<id>-fields`: a growing Row with a 4-unit gap holding the components in declared order.
 - `<id>-<key>`: a component Row (gap 4, centered) of `<id>-<key>-label` and an `<id>-<key>-field` Row that grows, clips its content and holds the `<id>-<key>-value` draft Text.
 
-Components have a zero width basis and equal grow, so they share the fields row equally whatever their drafts' lengths. Give the vector an assigned or stretched width, such as a Grid column; its natural width does not include the components. There are no step parts. Style the parts by ID; for example, hide `<id>-label` when a neighboring label already names the vector, as the Inspector does. A hidden label still names the group.
+Components have a zero width basis and equal grow, so they share the fields row equally whatever their drafts' lengths. Give the vector an assigned or stretched width, such as a Grid column; its natural width does not include the components. There are no step parts. Each component's field carries the [text field look](text-number-input.md#restyle-its-parts). Style the parts by ID, or by the [part](../architecture/styling.md#implemented-widget-parts) classes `label`, `fields` and `component`, whose own `label`, `field` and `value` take `<class>::component::<part>`; for example, hide `<id>-label` when a neighboring label already names the vector, as the Inspector does. A hidden label still names the group.
 
 ## Semantics and document vocabulary
 

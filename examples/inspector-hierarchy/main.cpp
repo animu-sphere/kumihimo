@@ -1168,6 +1168,11 @@ constexpr Transition row_motion{{.opacity = true,
 constexpr Transition toggle_motion{{.background = true}, .18f, Easing::ease_in_out};
 // `dragged` is the Hierarchy drag the runtime presents, which dims its source and marks its insertion point.
 StyleSheet appearance(const State& state, const std::optional<ui::CollectionDrag>& dragged) {
+    const StyleDeclarations bare_field{.min_height = 0.f,
+                                       .border = Edges{},
+                                       .padding = Edges{},
+                                       .background = Color{0, 0, 0, 0},
+                                       .corner_radius = 0.f};
     StyleSheet sheet{
         {{StyleSelector::of_class("control"),
           {.min_height = 32.f,
@@ -1183,6 +1188,10 @@ StyleSheet appearance(const State& state, const std::optional<ui::CollectionDrag
           {.border_color = Color{.2f, .4f, .85f, 1}, .outline = Outline{1.5f, 1.f, {.2f, .4f, .85f, 1}}}},
          {StyleSelector::of_class("control", {.disabled = true}),
           {.background = Color{.94f, .95f, .97f, 1}, .color = Color{.45f, .49f, .56f, 1}}},
+         // A text, number or vector input's own control frame holds its values, so the default field frames inside
+         // it are removed.
+         {StyleSelector::of_class("control::field"), bare_field},
+         {StyleSelector::of_class("control::component::field"), bare_field},
          // Toast buttons reserve a transparent border for their focus color.
          {StyleSelector::of_class("notice-button"),
           {.min_height = 24.f,
@@ -5278,7 +5287,7 @@ void analytic_fill_smoke() {
 void shadow_card_smoke() {
     App app;
     // Leave room below the card, which now includes the Scale input, Visibility choices and Notes.
-    app.resize({960, 676 + status_bar_height});
+    app.resize({960, 692 + status_bar_height});
     const auto& box = app.view.box("item-card");
     const auto fill =
         std::find_if(app.view.paint.commands.begin(), app.view.paint.commands.end(), [&](const auto& command) {
@@ -7862,7 +7871,7 @@ void history_smoke() {
 void label_smoke() {
     App app;
     // Leave room below the card for every General row.
-    app.resize({960, 616 + status_bar_height});
+    app.resize({960, 640 + status_bar_height});
     std::chrono::microseconds time{};
     const auto focused = [&](std::string_view id) { return app.view.focused == app.view.tree->find(id); };
     const auto click = [&](std::string_view id) {

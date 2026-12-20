@@ -302,6 +302,8 @@ inline constexpr std::string_view slider_parts[] = {"caption", "label", "value",
 inline constexpr std::string_view table_parts[] = {"header_row", "header", "header_label", "row", "cell"};
 inline constexpr std::string_view split_pane_parts[] = {"first", "handle", "second"};
 inline constexpr std::string_view scrollbar_parts[] = {"thumb"};
+inline constexpr std::string_view text_field_parts[] = {"label", "field", "value"};
+inline constexpr std::string_view vector_input_parts[] = {"label", "fields", "component", "field", "value"};
 inline constexpr std::string_view line_plot_parts[] = {"label",  "body",  "axis", "maximum",     "minimum", "area",
                                                        "legend", "entry", "mark", "entry_label", "summary"};
 
@@ -317,9 +319,9 @@ inline constexpr W widgets[] = {
     {"Button", button_properties, none, button_parts},
     {"Checkbox", checkbox_properties, none, checkbox_parts},
     {"Switch", switch_properties, none, switch_parts},
-    {"TextInput", text_input_properties, none},
-    {"NumberInput", number_input_properties, none},
-    {"VectorInput", vector_input_properties, components},
+    {"TextInput", text_input_properties, none, text_field_parts},
+    {"NumberInput", number_input_properties, none, text_field_parts},
+    {"VectorInput", vector_input_properties, components, vector_input_parts},
     {"Slider", slider_properties, none, slider_parts},
     {"Tabs", tabs_properties, tabs},
     {"Accordion", accordion_properties, sections, accordion_parts},

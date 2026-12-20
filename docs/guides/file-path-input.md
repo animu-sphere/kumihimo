@@ -20,7 +20,7 @@ The input requires a stable nonempty ID; lowering without one fails with `file_p
 - `<id>`: a Column (default gap 2) holding the parts below.
 - `<id>-label`: the label Text. It is `display: none`; it names the group and the field without taking space.
 - `<id>-row`: a Row (gap 4, centered) holding the field and the button.
-- `<id>-path`: the path field, a Row that grows and clips. It holds the `<id>-path-value` Text with the presented path and, with a nonempty `placeholder`, the muted `<id>-placeholder` Text, shown while the presented path is empty.
+- `<id>-path`: the path field, a Row that grows and clips and carries the text field [look](../architecture/styling.md#implemented-widget-looks). It holds the `<id>-path-value` Text with the presented path and, with a nonempty `placeholder`, the `<id>-placeholder` Text in `text_muted`, shown while the presented path is empty.
 - `<id>-browse`: an ordinary Button holding the `browse_label` Text. It does not shrink, so a long path clips inside the field instead of pushing it out.
 - `<id>-status`: a Text holding `status`, composed below the row only while `status` is not empty. It has no style of its own; style it by ID.
 

@@ -15,12 +15,12 @@ The label is a `Value<std::string>` and the query a `Value<TextEditState>` creat
 
 The search box requires a stable nonempty ID; lowering without one fails with `search_input_id`. A multiple-line state fails at the value Text with `edit_lines`, and other malformed observations fail there with the [logical editor's](../architecture/input.md#implemented-logical-string-editing) diagnostics. Reserve the generated IDs:
 
-- `<id>`: a Row (default gap 4, centered) holding the parts below.
+- `<id>`: a Row (default gap 4, centered) holding the parts below. It carries the text field [look](../architecture/styling.md#implemented-widget-looks), whose border turns `border_strong` on hover and `focus` when focused.
 - `<id>-label`: the label Text. It is `display: none`; it names the box without taking space.
-- `<id>-field`: a Row that grows and clips. It holds the `<id>-value` Text with the presented query and, with a nonempty `placeholder`, the muted `<id>-placeholder` Text.
+- `<id>-field`: a Row that grows and clips. It holds the `<id>-value` Text with the presented query and, with a nonempty `placeholder`, the `<id>-placeholder` Text in `text_muted`.
 - `<id>-clear`: a 20-unit-wide part holding a `×` Text.
 
-While the presented query is empty, `<id>-placeholder` is shown and `<id>-clear` is `display: none`. Otherwise the placeholder is hidden and the clear part shown. An open [composition](../architecture/input.md#implemented-ime-composition-state) counts as presented text, so a preedit hides the placeholder. Both follow reactive queries as other generated parts do. Style the parts by ID; the clear part has no decoration of its own.
+While the presented query is empty, `<id>-placeholder` is shown and `<id>-clear` is `display: none`. Otherwise the placeholder is hidden and the clear part shown. An open [composition](../architecture/input.md#implemented-ime-composition-state) counts as presented text, so a preedit hides the placeholder. Both follow reactive queries as other generated parts do. Style the parts by ID, or by the [part](../architecture/styling.md#implemented-widget-parts) classes `field`, `value`, `placeholder` and `clear`; the clear part has no decoration of its own.
 
 ## Semantics and document vocabulary
 

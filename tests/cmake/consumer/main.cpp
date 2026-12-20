@@ -34,7 +34,8 @@ int main() {
     const auto input = form.lower(
         kumihimo::authoring::TextInput("Username", *editing.value, "edit", {.node = {.id = "username"}}), {{"edit"}});
     if (!input || input.value->document.root.properties.at("edit_value") != kumihimo::Property{editing.value->text} ||
-        input.value->document.root.children[1].properties.at("text") != kumihimo::Property{editing.value->text} ||
+        input.value->document.root.children[1].children[0].properties.at("text") !=
+            kumihimo::Property{editing.value->text} ||
         input.value->document.root.children[2].properties.at("text") !=
             kumihimo::Property{std::string("Selection 10:10")})
         return 44;

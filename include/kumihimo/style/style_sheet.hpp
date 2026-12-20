@@ -207,11 +207,14 @@ struct InteractionState {
 };
 
 // One state look of a WidgetLook: what the node shows while every required state matches it, such as a Button's
-// pressed fill. Literal declarations apply first; each variable then replaces its field.
+// pressed fill. Literal declarations apply first; each variable then replaces its field. With `parent` set the states
+// match the node's parent instead of the node, so a part a widget generates, such as a TextInput's field, shows the
+// focus and hover of the owner that takes them.
 struct WidgetStateLook {
     StyleStates states;
     StyleDeclarations declarations;
     std::vector<ThemeBinding> variables;
+    bool parent = false;
     bool operator==(const WidgetStateLook&) const = default;
 };
 // The look a widget gives every node of one kind it generates, such as each Button, shared by those nodes. Its

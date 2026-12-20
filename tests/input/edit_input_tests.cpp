@@ -93,13 +93,15 @@ void composition() {
     Fixture f;
     f.build();
     const auto& name = find(f.document.root, "name");
-    check(name.properties.at("edit_role") == text("text_input") && name.properties.at("edit_value") == text("Cube") &&
-              name.properties.at("labelled_by") == Property{NodeReference{"name-label"}} &&
-              name.events.at("activate") == "name.edit" && name.children.size() == 3 &&
-              name.children[0].id == "name-label" && name.children[1].id == "name-value" &&
-              name.children[1].properties.at("text") == text("Cube") &&
-              name.children[2].properties.at("text") == text("Selection 4:4"),
-          "TextInput must lower to a labelled text_input Box with label, value and selection Text");
+    check(
+        name.properties.at("edit_role") == text("text_input") && name.properties.at("edit_value") == text("Cube") &&
+            name.properties.at("labelled_by") == Property{NodeReference{"name-label"}} &&
+            name.events.at("activate") == "name.edit" && name.children.size() == 3 &&
+            name.children[0].id == "name-label" && name.children[1].id == "name-field" &&
+            name.children[1].children.size() == 1 && name.children[1].children[0].id == "name-value" &&
+            name.children[1].children[0].properties.at("text") == text("Cube") &&
+            name.children[2].properties.at("text") == text("Selection 4:4"),
+        "TextInput must lower to a labelled text_input Box with label, a field holding the value, and selection Text");
     const auto& scale = find(f.document.root, "scale");
     check(scale.properties.at("edit_role") == text("number_input") &&
               scale.properties.at("edit_value") == text("1.5") &&

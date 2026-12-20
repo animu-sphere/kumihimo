@@ -87,14 +87,16 @@ void composition() {
     Fixture f;
     f.build();
     const auto& notes = find(f.document.root, "notes");
-    check(notes.properties.at("edit_role") == text("text_editor") &&
-              notes.properties.at("edit_value") == text("First line\nSecond") &&
-              notes.properties.at("labelled_by") == Property{NodeReference{"notes-label"}} &&
-              notes.events.at("activate") == "notes.edit" && notes.children.size() == 3 &&
-              notes.children[0].id == "notes-label" && notes.children[1].id == "notes-value" &&
-              notes.children[1].properties.at("text") == text("First line\nSecond") &&
-              notes.children[2].properties.at("text") == text("Selection 17:17"),
-          "TextEditor must lower to a labelled text_editor Box with label, value and selection Text");
+    check(
+        notes.properties.at("edit_role") == text("text_editor") &&
+            notes.properties.at("edit_value") == text("First line\nSecond") &&
+            notes.properties.at("labelled_by") == Property{NodeReference{"notes-label"}} &&
+            notes.events.at("activate") == "notes.edit" && notes.children.size() == 3 &&
+            notes.children[0].id == "notes-label" && notes.children[1].id == "notes-field" &&
+            notes.children[1].children.size() == 1 && notes.children[1].children[0].id == "notes-value" &&
+            notes.children[1].children[0].properties.at("text") == text("First line\nSecond") &&
+            notes.children[2].properties.at("text") == text("Selection 17:17"),
+        "TextEditor must lower to a labelled text_editor Box with label, a field holding the value, and selection Text");
     check(validate_sources(f.authored.document, f.authored.sources).empty(), "Generated parts need valid sources");
 
     // Each LF starts a line and the 60-unit field wraps "First line" (10 cells of 10 units) into two rows.
@@ -199,17 +201,17 @@ void rejection() {
     check(has(lower(ui::TextEditor("Notes", multiple, "notes.edit")).diagnostics, "text_editor_id", "/root/children/0"),
           "TextEditor requires a stable ID");
     check(has(lower(ui::TextEditor("Notes", single, "notes.edit", {.node = {.id = "notes"}})).diagnostics, "edit_lines",
-              "/root/children/0/children/1/properties/text"),
+              "/root/children/0/children/1/children/0/properties/text"),
           "TextEditor rejects a single-line state at its value Text");
     check(has(lower(ui::TextInput("Name", multiple, "notes.edit", {.node = {.id = "name"}})).diagnostics, "edit_lines",
-              "/root/children/0/children/1/properties/text") &&
+              "/root/children/0/children/1/children/0/properties/text") &&
               has(lower(ui::NumberInput("Scale", multiple, "notes.edit", {.node = {.id = "scale"}})).diagnostics,
                   "edit_lines", "/root/children/0/children/1/children/0/properties/text"),
           "Single-line inputs reject a multiple-line state");
     auto bad = multiple;
     bad.text = "a\rb";
     check(has(lower(ui::TextEditor("Notes", bad, "notes.edit", {.node = {.id = "notes"}})).diagnostics,
-              "carriage_return", "/root/children/0/children/1/properties/text"),
+              "carriage_return", "/root/children/0/children/1/children/0/properties/text"),
           "A malformed observation addresses the generated value Text");
 
     Fixture f;
