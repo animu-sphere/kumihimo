@@ -3026,7 +3026,8 @@ void color_picker_routing() {
     take(app.mount([&] {
         auto parts = ColorPicker("Tint", color.read(), {"tint.toggle", "tint.area", "tint.hue"},
                                  {.node = {.id = "tint"}, .open = open.read()});
-        return Column({std::move(parts.field), Button("Other", "other").id("other"), std::move(parts.panel)})
+        // Other sits above the trigger, so the panel opening below never covers it.
+        return Column({Button("Other", "other").id("other"), std::move(parts.field), std::move(parts.panel)})
             .id("form")
             .gap(8);
     }));

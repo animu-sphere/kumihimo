@@ -66,12 +66,12 @@ A `WidgetDefault` is one node's widget default: its own `declarations`, which th
 | Token | Type | Default | Dark | Read by |
 | --- | --- | --- | --- | --- |
 | `canvas` | `Color` | `#F7F7F9` | `#111113` | application backgrounds, the LinePlot area |
-| `surface` | `Color` | `#FFFFFF` | `#18181B` | cards, panels, StatusBar and toast fill, text fields |
+| `surface` | `Color` | `#FFFFFF` | `#18181B` | cards, panels, StatusBar and toast fill, text fields, a ColorPicker trigger and panel |
 | `control` | `Color` | `#EFEFF3` | `#2A2A2F` | Button fill, scrollbar track |
 | `control_hover` | `Color` | `#E5E5EB` | `#34343B` | Button, toast button and Breadcrumb step `hover` fill |
 | `control_pressed` | `Color` | `#D9D9E1` | `#3F3F47` | Button, toast button and Breadcrumb step `active` fill, Slider and ProgressBar track |
 | `border` | `Color` | `#E0E0E6` | `#303036` | Button, toast and text field border, StatusBar top border, SplitPane handle, disabled scrollbar thumb |
-| `border_strong` | `Color` | `#858590` | `#777780` | strong separators, a hovered SplitPane handle and text field border, scrollbar thumb |
+| `border_strong` | `Color` | `#858590` | `#777780` | strong separators, a hovered SplitPane handle and text field border, scrollbar thumb, ColorPicker swatch edge |
 | `text` | `Color` | `#18181B` | `#F4F4F5` | Button label, toast text, text field value, a hovered or selected tab's label, Slider thumb |
 | `text_secondary` | `Color` | `#52525B` | `#A1A1AA` | secondary text, StatusBar text, toast Dismiss, a tab's label, a dragged scrollbar thumb |
 | `text_muted` | `Color` | `#646470` | `#8B8B96` | captions, hints and placeholders, Breadcrumb separators, LinePlot axis values and selection marker, a hovered scrollbar thumb |
@@ -87,7 +87,7 @@ A `WidgetDefault` is one node's widget default: its own `declarations`, which th
 | `gap_small` | `float` | `4` | `4` | closely related items, such as a LinePlot's rows, a Slider's caption and a text field's label |
 | `gap` | `float` | `8` | `8` | the items of a group, such as toasts and a toast's body |
 | `gap_large` | `float` | `16` | `16` | groups, such as cards; StatusBar items |
-| `surface_radius` | `float` | `8` | `8` | card, panel and toast corners |
+| `surface_radius` | `float` | `8` | `8` | card, panel, toast and ColorPicker panel corners |
 | `surface_padding` | `Edges` | `16 16 16 16` | `16 16 16 16` | card and panel padding |
 
 Widget looks read text through the [font roles](text.md#implemented-font-roles): `font_role_size_reference(role)` and `font_role_weight_reference(role)` reference a role's `font.<role>.size` and `font.<role>.weight` variables, falling back to the default role table (the icon role to ui's). Both palettes declare those variables for the default roles, `ui` 14 at 400, `heading` 18 at 600, `caption` 12 at 400 and `mono` and `numeric` 13 at 400, with a rule for each role's class that binds text size and weight to them, so an element naming a role takes its size and weight from a palette alone. The font stays the host's: those rules leave it inherited, and `set_font_roles` replaces them with rules that bind the font as well.
@@ -116,7 +116,9 @@ The [text field](../guides/text-number-input.md#restyle-its-parts) looks box a v
 
 The [tab](../guides/tabs-toolbar.md#restyle-its-parts) look gives each tab 4 by 10 units of padding over a transparent 2-unit bottom border and a `text_secondary` label; hover turns the label `text`, the selected tab's border `accent` and its label `text`, and a disabled tab's label `text_disabled`. The link looks color a [RichText](../guides/rich-text.md) link `accent` and its underline's fill `accent`, both `text_disabled` while the link is disabled; a color in `RichTextProps::link` colors both instead. A [Breadcrumb](../guides/breadcrumb.md)'s ancestor steps and overflow button read `accent` text in 4-unit corners that fill with `control_hover` on hover and `control_pressed` while pressed, and turn `text_disabled` while disabled; its separators read `text_muted`.
 
-Widgets other than Button, StatusBar, the toasts, selectable rows, links, the Breadcrumb, LinePlot, Slider, ProgressBar, Spinner, SplitPane, the scrollbars, the text fields and the tabs keep their earlier defaults until they read tokens.
+A [ColorPicker](../guides/color-picker.md#restyle-its-parts)'s trigger carries the text field look and its swatch edge reads `border_strong`; its panel carries the popup surface look, a `surface` card inside a 1-unit `border` border with `surface_radius` corners, 8 units of padding, `text` text and a soft shadow.
+
+Widgets other than Button, StatusBar, the toasts, selectable rows, links, the Breadcrumb, the ColorPicker, LinePlot, Slider, ProgressBar, Spinner, SplitPane, the scrollbars, the text fields and the tabs keep their earlier defaults until they read tokens.
 
 ## Implemented widget parts
 
@@ -140,6 +142,7 @@ A widget can name the nodes it generates as public parts, so a sheet styles a ma
 | [VerticalScrollbar and HorizontalScrollbar](../guides/scrollbar.md) | the track carries its [look](#implemented-widget-looks); `thumb` |
 | [TextInput, TextEditor and NumberInput](../guides/text-number-input.md#restyle-its-parts) | `label`, then `field`, which carries the field [look](#implemented-widget-looks), and in it `value`; a NumberInput's steppers take none |
 | [ListView, TreeView](../guides/tree-list.md) and their [virtual](../guides/virtual-list.md) forms | each `row`, which carries its [look](#implemented-widget-looks), and in it `toggle` (a branch's disclosure Button), `marker` (`*`), `icon` and `label` |
+| [ColorPicker](../guides/color-picker.md#restyle-its-parts) | the trigger carries the field [look](#implemented-widget-looks); `swatch` and `value` |
 | [Tabs](../guides/tabs-toolbar.md#restyle-its-parts) | `list`, and in it each `tab`, which carries its [look](#implemented-widget-looks), holding its `label`; `panel`, whose content takes none |
 | [VectorInput](../guides/vector-input.md) | `label`, then `fields`, and in it each `component`, holding its own `label`, `field` and `value`, which take `<class>::component::<part>` |
 | [SearchBox](../guides/search-box.md) | its root carries the field [look](#implemented-widget-looks); `field`, and in it `value` and `placeholder`; `clear` |
