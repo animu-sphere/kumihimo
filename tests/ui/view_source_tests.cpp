@@ -518,6 +518,8 @@ view Boxes {
              {R"(view V { Column { direction: row } })", "direction: row"},
              {R"(view V { Stack { display: grid } })", "display: grid"},
              {R"(view V { Grid { display: stack } })", "display: stack"},
+             {R"(view V { Center { justify: start } })", "justify: start"},
+             {R"(view V { Center { align: end } })", "align: end"},
          })
         check(reports(load(source), "view_property", source, covered),
               "A shorthand given the layout it chooses must be reported: " + source);
@@ -1292,7 +1294,7 @@ void record_diagnostics() {
 }
 // A card in C++: a title with named header content beside it, the default body below, and a Button requesting the
 // command it is given.
-Element Card(std::string title, std::vector<Element> header, std::vector<Element> body, const CommandHandle& go,
+Element Tile(std::string title, std::vector<Element> header, std::vector<Element> body, const CommandHandle& go,
              std::string id) {
     std::vector<Element> top{Text(std::move(title))};
     for (auto& element : header) top.push_back(std::move(element));
@@ -1310,11 +1312,11 @@ void slot_parity() {
             take(app.command(Command("app.second", "Second").run([&](Change&) { ran.push_back("second"); })))};
     };
     const auto [first, second] = commands(cpp);
-    take(cpp.mount(Column({Card("First", {Text("new").id("badge")}, {Text("Body").id("body")}, first, "go-first"),
-                           Card("Second", {}, {}, second, "go-second")})));
+    take(cpp.mount(Column({Tile("First", {Text("new").id("badge")}, {Text("Body").id("body")}, first, "go-first"),
+                           Tile("Second", {}, {}, second, "go-second")})));
     const auto [view_first, view_second] = commands(view);
     auto loaded = take(Runtime::load_view(R"view(
-component Card {
+component Tile {
     prop title: string
     prop name: string
     prop go: command
@@ -1327,14 +1329,14 @@ component Card {
 }
 view Cards {
     Column {
-        Card {
+        Tile {
             title: "First"
             name: "go-first"
             on go: app.first
             slot header { Text { id: badge  text: "new" } }
             Text { id: body  text: "Body" }
         }
-        Card { title: "Second"  name: "go-second"  on go: second }
+        Tile { title: "Second"  name: "go-second"  on go: second }
     }
 }
 )view",
@@ -1351,14 +1353,14 @@ view Cards {
     Runtime forwarded({.viewport = {320, 200}, .text = &text});
     const auto [forward_first, forward_second] = commands(forwarded);
     take(forwarded.mount(take(Runtime::load_view(R"view(
-component Card {
+component Tile {
     prop go: command
     Column { Row { Slot { name: header } } Column { Slot { } } Button { id: "go"  label: "Go"  on activate: go } }
 }
 component Panel {
     prop title: string
     prop act: command
-    Card { on go: act  slot header { Text { id: "title"  text: title } Slot { name: extra } } Slot { } }
+    Tile { on go: act  slot header { Text { id: "title"  text: title } Slot { name: extra } } Slot { } }
 }
 view Forwarded { Column { Panel { title: "Panel"  on act: app.second  slot extra { Text { id: extra  text: "+" } } Text { id: inside  text: "in" } } } }
 )view",
@@ -1376,27 +1378,27 @@ void slot_diagnostics() {
     const auto go = take(app.command(Command("app.go", "Go")));
     const auto scope = ViewScope().command(go);
     const std::string card =
-        "component Card { prop label: string = \"x\"  prop go: command  "
+        "component Tile { prop label: string = \"x\"  prop go: command  "
         "Column { Slot { name: header } Slot { } Button { id: b  label: label  on activate: go } } }\n";
     const auto expect = [&](std::string_view view, std::string_view code, std::string_view covered,
                             const char* message) {
         const auto source = card + std::string(view);
         check(reports(load(source, scope), code, source, covered), message);
     };
-    expect("view V { Column { Card { go: app.go } } }", "view_property", "go: app.go",
+    expect("view V { Column { Tile { go: app.go } } }", "view_property", "go: app.go",
            "A command prop must be given with `on`");
-    expect("view V { Column { Card { on go: app.go  on label: app.go } } }", "view_property", "on label: app.go",
+    expect("view V { Column { Tile { on go: app.go  on label: app.go } } }", "view_property", "on label: app.go",
            "A value prop must not be given with `on`");
-    expect("view V { Column { Card { } } }", "view_property", "Card { }", "A command prop must be given");
-    expect("view V { Column { Card { on go: missing } } }", "view_name", "missing",
+    expect("view V { Column { Tile { } } }", "view_property", "Tile { }", "A command prop must be given");
+    expect("view V { Column { Tile { on go: missing } } }", "view_name", "missing",
            "A command prop must name a command the view reaches");
-    expect("view V { Column { Card { on go: app.go  slot footer { Text { text: \"f\" } } } } }", "view_property",
+    expect("view V { Column { Tile { on go: app.go  slot footer { Text { text: \"f\" } } } } }", "view_property",
            "slot footer { Text { text: \"f\" } }", "A fill must name a slot the component declares");
-    expect("view V { Column { Card { on go: app.go  slot header { } slot header { } } } }", "view_property",
+    expect("view V { Column { Tile { on go: app.go  slot header { } slot header { } } } }", "view_property",
            "slot header { }", "A slot must be filled once");
     expect("view V { Column { slot header { } } }", "view_kind", "slot header { }",
            "A fill must stand inside an invocation");
-    expect("view V { Column { Card { on go: app.go  slot header { slot header { } } } } }", "view_kind",
+    expect("view V { Column { Tile { on go: app.go  slot header { slot header { } } } } }", "view_kind",
            "slot header { }", "A fill's content must not fill the same invocation");
     const auto own = [&](std::string_view source, std::string_view code, std::string_view covered,
                          const char* message) { check(reports(load(source, scope), code, source, covered), message); };
@@ -1575,7 +1577,7 @@ void scoped_ids() {
     (void)register_commands(view);
     const auto rows = view.state("rows", std::vector<ViewRecord>{row("a", "Alpha"), row("b", "Beta")});
     take(view.mount(take(Runtime::load_view(R"view(
-component Card {
+component Tile {
     prop title: string
     prop go: command
     Column {
@@ -1586,10 +1588,10 @@ component Card {
 view Cards {
     Column {
         id: root
-        Card { id: first  title: "First"  on go: app.go.first }
-        Card { id: second  title: "Second"  on go: app.go.second }
+        Tile { id: first  title: "First"  on go: app.go.first }
+        Tile { id: second  title: "Second"  on go: app.go.second }
         for row in rows {
-            Card { key: row.id  title: row.label  on go: "app.go." + row.id }
+            Tile { key: row.id  title: row.label  on go: "app.go." + row.id }
         }
     }
 }
@@ -1610,14 +1612,14 @@ view Cards {
     Runtime nested({.viewport = {320, 320}, .text = &text});
     (void)register_commands(nested);
     take(nested.mount(take(Runtime::load_view(R"view(
-component Card {
+component Tile {
     prop go: command
     Column { Button { id: press  label: "Go"  on activate: go } }
 }
 component Pair {
     Row {
-        Card { id: left  on go: app.go.first }
-        Card { id: right  on go: app.go.second }
+        Tile { id: left  on go: app.go.first }
+        Tile { id: right  on go: app.go.second }
     }
 }
 view Pairs { Column { Pair { id: top } Pair { id: bottom } } }
@@ -2101,7 +2103,7 @@ void schema() {
         return std::any_of(everywhere.begin(), everywhere.end(),
                            [&](const ViewPropertyDescriptor& property) { return property.name == name; });
     };
-    check(view_widgets().size() == 27 && find_view_widget("Box") == &view_widgets().front() &&
+    check(view_widgets().size() == 30 && find_view_widget("Box") == &view_widgets().front() &&
               find_view_widget("LinePlot") == &view_widgets().back() && !find_view_widget("TreeTable") &&
               !find_view_widget("slider"),
           "The schema must list each built-in kind once, found by its exact name");

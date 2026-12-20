@@ -1639,6 +1639,27 @@ std::shared_ptr<const WidgetLook> dialog_title_look() {
                                  {"text/weight", font_role_weight_reference(FontRole::heading)}}});
     return look;
 }
+// A Surface: a surface fill with surface_radius corners, surface_padding, the group gap and body text; a Card adds
+// a 1-unit border in border.
+WidgetLook surface(bool bordered) {
+    WidgetLook result{.variables = {token_binding("background", WidgetToken::surface),
+                                    token_binding("corner_radius", WidgetToken::surface_radius),
+                                    token_binding("padding", WidgetToken::surface_padding),
+                                    token_binding("gap", WidgetToken::gap), token_binding("color", WidgetToken::text)}};
+    if (bordered) {
+        result.declarations.border = Edges{1, 1, 1, 1};
+        result.variables.push_back(token_binding("border_color", WidgetToken::border));
+    }
+    return result;
+}
+std::shared_ptr<const WidgetLook> surface_look() {
+    static const auto look = std::make_shared<const WidgetLook>(surface(false));
+    return look;
+}
+std::shared_ptr<const WidgetLook> card_look() {
+    static const auto look = std::make_shared<const WidgetLook>(surface(true));
+    return look;
+}
 // A MenuBar trigger: control_hover under the pointer and while its menu is open, control_pressed while pressed,
 // text_disabled while disabled, and the focus ring.
 std::shared_ptr<const WidgetLook> menu_trigger_look(bool open) {
@@ -3054,6 +3075,41 @@ Element Grid(std::vector<Element> children, Props props) {
     auto data = std::make_shared<detail::ElementData>();
     data->props = std::move(props);
     data->children = std::move(children);
+    return detail::Lowerer::attach(again, Element(std::move(data)));
+}
+Element Center(std::vector<Element> children, Props props) {
+    const auto again = detail::again(props, [=](Props p) { return Center(children, std::move(p)); });
+    props.style.justify = Justify::center;
+    props.style.align = Align::center;
+    auto data = std::make_shared<detail::ElementData>();
+    data->props = std::move(props);
+    data->children = std::move(children);
+    return detail::Lowerer::attach(again, Element(std::move(data)));
+}
+Element Surface(std::vector<Element> children, Props props) {
+    const auto again = detail::again(props, [=](Props p) { return Surface(children, std::move(p)); });
+    auto data = std::make_shared<detail::ElementData>();
+    data->props = std::move(props);
+    data->children = std::move(children);
+    data->look = surface_look();
+    return detail::Lowerer::attach(again, Element(std::move(data)));
+}
+Element Card(std::vector<Element> children, CardProps props) {
+    const auto again = detail::again(props, [=](CardProps p) { return Card(children, std::move(p)); });
+    auto data = std::make_shared<detail::ElementData>();
+    // The title is the Card's part, which a style's `part title` block styles.
+    data->owns_parts = true;
+    if (props.title) {
+        auto id = props.node.id ? std::optional(*props.node.id + "-title") : std::nullopt;
+        data->children.push_back(detail::Lowerer::part(
+            detail::Lowerer::looked(Text(std::move(*props.title), {.id = std::move(id), .source = props.node.source}),
+                                    dialog_title_look()),
+            "title"));
+    }
+    data->children.insert(data->children.end(), std::make_move_iterator(children.begin()),
+                          std::make_move_iterator(children.end()));
+    data->props = std::move(props.node);
+    data->look = card_look();
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }
 

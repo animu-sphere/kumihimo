@@ -6,6 +6,7 @@
 #include <kumihimo/style/widget_tokens.hpp>
 #include "../check.hpp"
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 
 using namespace kumihimo;
@@ -792,6 +793,83 @@ void popup_look() {
           "A menu style replaces the card");
 }
 
+// A Surface is a panel on the canvas: a surface fill with surface_radius corners, surface_padding, the group gap and
+// body text, without a border; a Card adds a 1-unit border in border and its title, in the heading role, is its part.
+// A Center centers its children on both axes. The dark theme recolors the surface and border without moving a box, a
+// class rule and an instance style replace the look, and a view writes the same three kinds alike.
+void surface_and_card_look() {
+    const auto screen = [] {
+        return ui::Column({ui::Center({ui::Text("Hi").id("hi")}).id("center").height(80),
+                           ui::Surface({ui::Text("One").id("one"), ui::Text("Two").id("two")}).id("surface"),
+                           ui::Card({ui::Text("Body").id("body")},
+                                    {.node = {.id = "card", .classes = {"Recent"}}, .title = "Recent"}),
+                           ui::Card({ui::Text("Untitled")}, {.node = {.id = "plain"}})})
+            .id("root");
+    };
+    Fixture f;
+    take(f.app.mount(screen()));
+    const auto padding = std::get<Edges>(default_token_value(WidgetToken::surface_padding));
+    const auto radius = std::get<float>(default_token_value(WidgetToken::surface_radius));
+    const auto gap = std::get<float>(default_token_value(WidgetToken::gap));
+    const auto& surface = f.style("surface");
+    check(surface.background == light(WidgetToken::surface) && surface.corner_radius == radius &&
+              surface.padding == padding && surface.gap == gap && surface.color == light(WidgetToken::text) &&
+              surface.border == Edges{},
+          "A Surface is a padded surface fill with surface_radius corners and no border");
+    const auto& card = f.style("card");
+    check(card.background == light(WidgetToken::surface) && card.border == Edges{1, 1, 1, 1} &&
+              card.border_color == light(WidgetToken::border) && card.padding == padding && card.gap == gap,
+          "A Card is a Surface inside a 1-unit border");
+    check(f.style("card-title").text.size == 18 && f.style("card-title").text.weight == 600 &&
+              f.app.presentation().tree.get(f.node("card-title"))->classes == std::vector<std::string>{"Recent::title"},
+          "A Card's title takes the heading role and is the Card's title part");
+    check(f.box("body").origin.y >= f.box("card-title").origin.y + f.box("card-title").size.height + gap,
+          "A Card's title sits above its children, the gap apart");
+    check(!f.app.presentation().tree.find("plain-title"), "A Card without a title holds only its children");
+    const auto middle = [&](std::string_view id) {
+        const auto box = f.box(id);
+        return Point{box.origin.x + box.size.width / 2, box.origin.y + box.size.height / 2};
+    };
+    check(std::abs(middle("hi").x - middle("center").x) < .5f && std::abs(middle("hi").y - middle("center").y) < .5f &&
+              f.box("hi").size.width < f.box("center").size.width,
+          "A Center centers its child on both axes");
+    const auto before = f.box("card");
+    take(f.app.update([](ui::Change& change) { change.theme(dark_theme()); }));
+    check(f.style("surface").background == dark(WidgetToken::surface) &&
+              f.style("card").border_color == dark(WidgetToken::border) && f.box("card") == before,
+          "The dark theme recolors a Surface and a Card without moving them");
+
+    constexpr Color brand{.1f, .5f, .4f, 1};
+    Fixture styled({{{StyleSelector::of_class("Recent"), {.background = brand}},
+                     {StyleSelector::of_class("Recent::title"), {.color = brand}}}});
+    take(styled.app.mount(screen()));
+    check(styled.style("card").background == brand && styled.style("card").border == Edges{1, 1, 1, 1} &&
+              styled.style("card-title").color == brand,
+          "Class and part rules replace the Card's look and keep the rest");
+    Fixture own;
+    take(own.app.mount(ui::Surface({}).id("surface").padding(4).background(brand)));
+    check(own.style("surface").background == brand && own.style("surface").padding == Edges{4, 4, 4, 4},
+          "A Surface's own style replaces its look");
+
+    Fixture view;
+    take(view.app.mount(take(ui::Runtime::load_view(R"(view V {
+    Column {
+        id: root
+        Center { id: center  height: 80  Text { id: hi  text: "Hi" } }
+        Surface { id: surface  Text { id: one  text: "One" }  Text { id: two  text: "Two" } }
+        Card { id: card  classes: "Recent"  title: "Recent"  Text { id: body  text: "Body" } }
+        Card { id: plain  Text { text: "Untitled" } }
+    }
+}
+)",
+                                                    "cards.kumihimo"))));
+    Fixture cpp;
+    take(cpp.app.mount(screen()));
+    for (const auto* id : {"root", "center", "hi", "surface", "one", "two", "card", "card-title", "body", "plain"})
+        check(view.style(id) == cpp.style(id) && view.box(id) == cpp.box(id),
+              std::string("A view's ") + id + " shows what the C++ composition shows");
+}
+
 // A Checkbox marker is a surface box with a border_strong edge whose check stays transparent until checked, when it
 // fills with accent and paints the check in on_accent; a radio marker gives its edge and dot accent instead; the
 // owner's hover and focus recolor the edge; a Switch track reads border_strong off and accent on around a knob
@@ -930,6 +1008,7 @@ int main() {
         color_picker_look();
         popup_look();
         toggle_look();
+        surface_and_card_look();
         focus_ring_look();
         std::cout << "Widget look checks passed\n";
     } catch (const std::exception& e) {

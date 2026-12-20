@@ -121,6 +121,8 @@ The [tab](../guides/tabs-toolbar.md#restyle-its-parts) look gives each tab 4 by 
 
 A [ColorPicker](../guides/color-picker.md#restyle-its-parts)'s trigger carries the text field look and its swatch edge reads `border_strong`; its panel carries the popup surface look, a `surface` card inside a 1-unit `border` border with `surface_radius` corners, 8 units of padding, `text` text and a soft shadow.
 
+A [Surface](ui-model.md#implemented-c-form-authoring) is a panel on the canvas: a `surface` fill with `surface_radius` corners, `surface_padding`, `gap` between its children and `text` text, without a border or shadow. A Card adds a 1-unit `border` border, and its title takes the `heading` role's size and weight. Both stay where they are across palettes, which change only their colors.
+
 Overlays share a floating card: a `surface` fill inside a 1-unit `border` border, `text` text and a soft shadow. A [Popup](../guides/popup-tooltip.md), and so a Menu, a MenuBar menu or a choice list, gives it `surface_radius` corners and 4 units of padding; a ColorPicker panel 8; a Tooltip `control_radius` corners, 4 by 8 units of padding and the `caption` role's text; a [Dialog](../guides/modal-dialog.md) panel `surface_radius` corners, `surface_padding` and `gap` between its title, in the `heading` role's size and weight, and content; a [CommandPalette](../guides/command-palette.md) panel `surface_radius` corners and no padding of its own. A [Menu](../guides/menu-context.md) item fills with `control_hover` on hover or focus and `control_pressed` while pressed in `control_radius` corners, with a `text_disabled` label while disabled. A [MenuBar](../guides/menu-bar.md) trigger fills with `control_hover` on hover and while its menu is open and `control_pressed` while pressed, with a `text_disabled` label while disabled and the focus ring. Separators fill with `border`, and a CommandPalette's categories, shortcuts and messages and a SearchableComboBox's empty message read `text_muted`.
 
 A [Checkbox](../guides/checkbox-switch.md) or [RadioGroup](../guides/radio-group.md) marker is a 16-unit `surface` box inside a 1-unit `border_strong` border, with 4-unit corners for a Checkbox and a circle for a radio. Its check mark or dot paints in its text color, which is transparent until the control is checked. A checked Checkbox marker fills with `accent` and paints the check in `on_accent`, and a selected radio marker gives its edge and dot `accent`. The owner's hover gives the edge `text_muted` and its focus `focus`. A [Switch](../guides/checkbox-switch.md) track fills with `border_strong` while off and `accent` while on, with a `knob` thumb, light in both palettes. A disabled marker or track keeps its checked look at half opacity.
@@ -136,7 +138,9 @@ Every widget is listed below: the view kinds `kumihimo_view schema` lists and th
 
 | Widget | Parts | Tokens |
 | --- | --- | --- |
-| Column, Row, Stack, Grid, ScrollView, Spacer | none | none |
+| Box, Column, Row, Stack, Grid, Center, ScrollView, Spacer | none | none |
+| Surface | none | `surface`, `surface_radius`, `surface_padding`, `gap`, `text` |
+| Card | `title` (its title Text, when it has one) | `surface`, `border`, `surface_radius`, `surface_padding`, `gap`, `text`; the `heading` role on the title |
 | Text, Label | none | none; a node naming a [font role](text.md#implemented-font-roles) takes it from a theme rule, not a widget default |
 | [RichText](../guides/rich-text.md) | none | links: `accent`, `text_disabled`, `focus` |
 | HorizontalSeparator, VerticalSeparator | none | `border` |

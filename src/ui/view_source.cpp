@@ -2921,23 +2921,26 @@ struct detail::ViewLoader {
             return std::find_if(node.properties.begin(), node.properties.end(),
                                 [&](const Property& property) { return !property.event && property.name == name; });
         };
-        const std::string_view fixed = node.kind == "Row" || node.kind == "Column"   ? "direction"
-                                       : node.kind == "Stack" || node.kind == "Grid" ? "display"
-                                                                                     : "";
-        if (!fixed.empty())
-            if (const auto written = chosen(fixed); written != node.properties.end())
+        std::vector<std::string_view> fixed;
+        if (node.kind == "Row" || node.kind == "Column") fixed = {"direction"};
+        if (node.kind == "Stack" || node.kind == "Grid") fixed = {"display"};
+        if (node.kind == "Center") fixed = {"justify", "align"};
+        for (const auto name : fixed)
+            if (const auto written = chosen(name); written != node.properties.end())
                 report("view_property", written->span,
-                       node.kind + " sets `" + std::string(fixed) + "` itself; write a Box to choose it.");
+                       node.kind + " sets `" + std::string(name) + "` itself; write a Box to choose it.");
         if (checking && (node.kind == "Grid" || (node.kind == "Box" && props.style.display == Display::grid)))
             check_grid_tracks(node, props.style);
         std::vector<Element> composed;
         children(node.children, composed);
-        return node.kind == "Box"      ? Box(std::move(composed), std::move(props))
-               : node.kind == "Column" ? Column(std::move(composed), std::move(props))
-               : node.kind == "Row"    ? Row(std::move(composed), std::move(props))
-               : node.kind == "Stack"  ? Stack(std::move(composed), std::move(props))
-               : node.kind == "Grid"   ? Grid(std::move(composed), std::move(props))
-                                       : ScrollView(std::move(composed), std::move(props));
+        return node.kind == "Box"       ? Box(std::move(composed), std::move(props))
+               : node.kind == "Column"  ? Column(std::move(composed), std::move(props))
+               : node.kind == "Row"     ? Row(std::move(composed), std::move(props))
+               : node.kind == "Stack"   ? Stack(std::move(composed), std::move(props))
+               : node.kind == "Grid"    ? Grid(std::move(composed), std::move(props))
+               : node.kind == "Center"  ? Center(std::move(composed), std::move(props))
+               : node.kind == "Surface" ? Surface(std::move(composed), std::move(props))
+                                        : ScrollView(std::move(composed), std::move(props));
     }
     // The Grid track declarations that layout rejects whatever the host supplies, for a host-free check, at the
     // grid box's kind. A grid box with `classes` or `style` is skipped: a sheet rule or style can give its tracks.
@@ -2963,6 +2966,14 @@ struct detail::ViewLoader {
             report("grid_tracks", at,
                    "Declare at least one Grid row with `grid_rows`, or `grid_auto_rows` for rows added as children "
                    "need them.");
+    }
+    std::optional<Element> lower_card(const Node& node, Props&& props, Arguments& arguments, bool) {
+        std::vector<Element> composed;
+        children(node.children, composed);
+        if (!arguments.valid) return std::nullopt;
+        CardProps card{.node = std::move(props)};
+        if (const auto* title = arguments.get<Value<std::string>>("title")) card.title = *title;
+        return Card(std::move(composed), std::move(card));
     }
     std::optional<Element> lower_text(const Node&, Props&& props, Arguments& arguments, bool) {
         if (!arguments.valid) return std::nullopt;
@@ -3269,6 +3280,9 @@ constexpr Lowering lowerings[] = {
     {"ScrollView", &Loader::lower_container},
     {"Stack", &Loader::lower_container},
     {"Grid", &Loader::lower_container},
+    {"Center", &Loader::lower_container},
+    {"Surface", &Loader::lower_container},
+    {"Card", &Loader::lower_card},
     {"Text", &Loader::lower_text},
     {"Button", &Loader::lower_button},
     {"Checkbox", &Loader::lower_checkbox},

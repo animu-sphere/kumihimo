@@ -151,6 +151,11 @@ inline constexpr P column_properties[] = {
 inline constexpr P text_properties[] = {
     {.name = "text", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
 };
+inline constexpr P card_properties[] = {
+    {.name = "title",
+     .type = text,
+     .accepts = "a string, an expression or a text the view follows, above the children"},
+};
 inline constexpr P button_properties[] = {
     {.name = "label", .type = text, .required = true, .accepts = "a string, an expression or a text the view follows"},
     {.name = "activate", .type = command, .required = true, .event = true, .accepts = "a registered command"},
@@ -318,6 +323,7 @@ inline constexpr P line_plot_properties[] = {
 
 // The public parts of the kinds that compose them; each lowers with the class `<class>::<part>` for every class of
 // its widget.
+inline constexpr std::string_view card_parts[] = {"title"};
 inline constexpr std::string_view button_parts[] = {"icon", "label"};
 inline constexpr std::string_view checkbox_parts[] = {"marker", "label"};
 inline constexpr std::string_view switch_parts[] = {"track", "thumb", "label"};
@@ -345,6 +351,9 @@ inline constexpr W widgets[] = {
     {"ScrollView", {}, elements},
     {"Stack", {}, elements},
     {"Grid", {}, elements},
+    {"Center", {}, elements},
+    {"Surface", {}, elements},
+    {"Card", card_properties, elements, card_parts},
     {"Text", text_properties, none},
     {"Button", button_properties, none, button_parts},
     {"Checkbox", checkbox_properties, none, checkbox_parts},
