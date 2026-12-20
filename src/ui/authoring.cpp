@@ -136,7 +136,7 @@ private:
 // The look every Button shares: its widget default, which theme tokens restyle.
 std::shared_ptr<const WidgetLook> button_look();
 // The look every TreeTable row shares: the selection fill on a selected row.
-std::shared_ptr<const WidgetLook> tree_table_row_look();
+std::shared_ptr<const WidgetLook> selectable_row_look();
 
 struct Lowerer {
     // Makes this generated element the named public part of the widget that owns it.
@@ -1135,7 +1135,9 @@ std::shared_ptr<const WidgetLook> detail::button_look() {
     return look;
 }
 
-std::shared_ptr<const WidgetLook> detail::tree_table_row_look() {
+// A selectable row of a ListView, TreeView, virtual collection or TreeTable: only the selected row fills, with
+// selection.
+std::shared_ptr<const WidgetLook> detail::selectable_row_look() {
     static const auto look = std::make_shared<const WidgetLook>(
         WidgetLook{.states = {{{.selected = true}, {}, {token_binding("background", WidgetToken::selection)}}}});
     return look;
@@ -1832,6 +1834,7 @@ Element detail::Lowerer::collection(std::string label, ChosenKeys chosen, std::v
     data->properties["collection_role"] = std::string(role);
     if (chosen.multiple) data->properties["multiselectable"] = true;
     data->properties["labelled_by"] = NodeReference{prefix + "-title"};
+    data->owns_parts = !menu;
     return Element(std::move(data));
 }
 
@@ -1850,7 +1853,11 @@ detail::Lowerer::collection_row(const std::string& prefix, const std::optional<S
     entry->arguments = value.arguments;
     entry->disabled = disabled;
     entry->properties["collection_role"] = std::string(role);
-    if (!menu) entry->properties["selected"] = selected;
+    if (!menu) {
+        entry->properties["selected"] = selected;
+        entry->part = "row";
+        entry->look = selectable_row_look();
+    }
     entry->properties["labelled_by"] = NodeReference{prefix + "-label-" + value.key};
     if (parent) entry->properties["tree_parent"] = NodeReference{*parent};
     if (!value.children.empty()) {
@@ -1861,14 +1868,19 @@ detail::Lowerer::collection_row(const std::string& prefix, const std::optional<S
                              {.node = part(prefix + "-toggle-" + value.key)}, false);
         auto toggle_data = std::make_shared<ElementData>(*toggle.data_);
         toggle_data->properties["focusable"] = false;
+        if (!menu) toggle_data->part = "toggle";
         entry->children.push_back(Element(std::move(toggle_data)));
     }
-    if (!menu) entry->children.push_back(Text(selected ? "*" : " ", {.source = source}));
+    // Menu items take no parts here; a menu names its own.
+    const auto named = [menu](Element element, const char* name) {
+        return menu ? std::move(element) : Lowerer::part(std::move(element), name);
+    };
+    if (!menu) entry->children.push_back(named(Text(selected ? "*" : " ", {.source = source}), "marker"));
     if (!value.icon.empty()) {
         entry->props.style.align = Align::center;
-        entry->children.push_back(icon_box(value.icon, prefix + "-icon-" + value.key, source));
+        entry->children.push_back(named(icon_box(value.icon, prefix + "-icon-" + value.key, source), "icon"));
     }
-    entry->children.push_back(Text(value.label, part(prefix + "-label-" + value.key)));
+    entry->children.push_back(named(Text(value.label, part(prefix + "-label-" + value.key)), "label"));
     return entry;
 }
 
@@ -2067,6 +2079,7 @@ Element detail::Lowerer::virtual_collection(std::string label, ChosenKeys chosen
     data->properties["labelled_by"] = NodeReference{prefix + "-title"};
     data->properties["item_count"] = static_cast<double>(count);
     if (chosen.multiple) data->properties["multiselectable"] = true;
+    data->owns_parts = true;
     return Element(std::move(data));
 }
 
@@ -2937,7 +2950,7 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, std::v
         style.display = shown ? Display::grid : Display::none;
         auto row = table_row(id, std::move(style), widths, source);
         row->part = "row";
-        row->look = tree_table_row_look();
+        row->look = selectable_row_look();
         row->properties["collection_role"] = std::string("tree_item");
         row->properties["selected"] = selected;
         row->properties["labelled_by"] = NodeReference{prefix + "-label-" + value.key};

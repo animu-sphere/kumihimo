@@ -79,7 +79,7 @@ A `WidgetDefault` is one node's widget default: its own `declarations`, which th
 | `accent` | `Color` | `#5558D9` | `#A5A6FF` | emphasis, selection, toast action, the selected tab's underline, Slider and ProgressBar fill, Spinner dots, a dragged SplitPane handle |
 | `on_accent` | `Color` | `#FFFFFF` | `#18181B` | text on `accent` |
 | `focus` | `Color` | `#5558D9` | `#A5A6FF` | Button, toast button and text field `focus` border, a focused SplitPane handle and scrollbar thumb |
-| `selection` | `Color` | `#E6E6FA` | `#2C2D4F` | a selected TreeTable row's fill |
+| `selection` | `Color` | `#E6E6FA` | `#2C2D4F` | a selected ListView, TreeView, virtual collection or TreeTable row's fill |
 | `control_radius` | `float` | `6` | `6` | Button and text field corner radius |
 | `control_padding` | `Edges` | `5 12 5 12` | `5 12 5 12` | Button and text field padding |
 | `control_height` | `float` | `32` | `32` | Button and text field minimum height |
@@ -98,7 +98,7 @@ The [StatusBar](../guides/status-bar.md) look is a 24-unit strip with 8 units of
 
 The [toast](../guides/toast.md#restyle-its-parts) looks are a `surface` card inside a 1-unit `border` border with `surface_radius` corners, `text` text and a soft shadow; action and Dismiss buttons with no fill, a 1-unit transparent border and 1 by 7 units of padding, in `accent` and `text_secondary`, that fill with `control_hover` and `control_pressed`, turn the border to `focus` and the label to `text_disabled` when disabled; and `gap` between the toasts and in each body. A mark's severity color is its widget default.
 
-A [TreeTable](../guides/tree-table.md) row's look has only a `selected` state, which fills the row with `selection`; unselected rows have no fill.
+A selectable row's look, on the rows of a [ListView, TreeView](../guides/tree-list.md), [virtual collection](../guides/virtual-list.md) and [TreeTable](../guides/tree-table.md), has only a `selected` state, which fills the row with `selection`; unselected rows have no fill. Menu items do not take it.
 
 The [LinePlot](../guides/line-plot.md#parts) looks put the area on `canvas` with `text_muted` text, which its selection marker paints as `currentColor`, color the axis `text_muted`, and space the plot by `gap_small`, its body by `control_gap` and its legend entries by `gap_small`, with 12 units between entries.
 
@@ -114,7 +114,7 @@ The [scrollbar](../guides/scrollbar.md) looks fill the track with `control` and 
 
 The [text field](../guides/text-number-input.md#restyle-its-parts) looks box a value in a `surface` fill inside a 1-unit `border` border with `control_radius` corners, `control_padding` and at least `control_height`; the border turns `border_strong` on hover and `focus` when focused, and a disabled value turns `text_disabled`. A TextInput, TextEditor or NumberInput, and each VectorInput component, gives the look to its `field` part, whose hover and focus states match the owner and whose value inherits the owner's text color, with the TextEditor's lines from the top and a TextInput's or TextEditor's label `gap_small` above; a SearchBox and a FilePathInput's path field carry it themselves, with `text` text. Placeholders are `text_muted`.
 
-The [tab](../guides/tabs-toolbar.md#restyle-its-parts) look gives each tab 4 by 10 units of padding over a transparent 2-unit bottom border and a `text_secondary` label; hover turns the label `text`, the selected tab's border `accent` and its label `text`, and a disabled tab's label `text_disabled`. Widgets other than Button, StatusBar, the toasts, TreeTable rows, LinePlot, Slider, ProgressBar, Spinner, SplitPane, the scrollbars, the text fields and the tabs keep their earlier defaults until they read tokens.
+The [tab](../guides/tabs-toolbar.md#restyle-its-parts) look gives each tab 4 by 10 units of padding over a transparent 2-unit bottom border and a `text_secondary` label; hover turns the label `text`, the selected tab's border `accent` and its label `text`, and a disabled tab's label `text_disabled`. Widgets other than Button, StatusBar, the toasts, selectable rows, LinePlot, Slider, ProgressBar, Spinner, SplitPane, the scrollbars, the text fields and the tabs keep their earlier defaults until they read tokens.
 
 ## Implemented widget parts
 
@@ -137,6 +137,7 @@ A widget can name the nodes it generates as public parts, so a sheet styles a ma
 | [SplitPane](../guides/split-pane.md) | `first`, `handle` and `second`; the panes' content takes none |
 | [VerticalScrollbar and HorizontalScrollbar](../guides/scrollbar.md) | the track carries its [look](#implemented-widget-looks); `thumb` |
 | [TextInput, TextEditor and NumberInput](../guides/text-number-input.md#restyle-its-parts) | `label`, then `field`, which carries the field [look](#implemented-widget-looks), and in it `value`; a NumberInput's steppers take none |
+| [ListView, TreeView](../guides/tree-list.md) and their [virtual](../guides/virtual-list.md) forms | each `row`, which carries its [look](#implemented-widget-looks), and in it `toggle` (a branch's disclosure Button), `marker` (`*`), `icon` and `label` |
 | [Tabs](../guides/tabs-toolbar.md#restyle-its-parts) | `list`, and in it each `tab`, which carries its [look](#implemented-widget-looks), holding its `label`; `panel`, whose content takes none |
 | [VectorInput](../guides/vector-input.md) | `label`, then `fields`, and in it each `component`, holding its own `label`, `field` and `value`, which take `<class>::component::<part>` |
 | [SearchBox](../guides/search-box.md) | its root carries the field [look](#implemented-widget-looks); `field`, and in it `value` and `placeholder`; `clear` |

@@ -16,7 +16,7 @@ auto scene = ui::VirtualTreeView("Scene", selected_object, outline,
     {.node = {.id = "scene", .style = {.height = Dimension::points(200)}}, .window = scene_window});
 ```
 
-Every row is an `<id>-item-<key>` Row of exactly `item_extent` logical units, clipped to that height. Unrealized rows become the top margin of the next realized row and the bottom margin of the last one, so the scroll extent equals every logical row stacked and a realized row sits where it would in the full list. The collection is named by its display-none `<id>-title` and its padding and gap are zero; style rows through classes on the surrounding layout, not padding on the collection.
+Every row is an `<id>-item-<key>` Row of exactly `item_extent` logical units, clipped to that height. Unrealized rows become the top margin of the next realized row and the bottom margin of the last one, so the scroll extent equals every logical row stacked and a realized row sits where it would in the full list. The collection is named by its display-none `<id>-title` and its padding and gap are zero; style rows through classes on the surrounding layout, not padding on the collection. Rows take the same selectable row look and [parts](tree-list.md) as a ListView's or TreeView's.
 
 The window realizes, in logical order:
 
