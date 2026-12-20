@@ -294,6 +294,53 @@ void look() {
           "The selected instance style comes last");
 }
 
+// Every row draws the same border divider, selected or not, so selecting moves no row or name; hover fills an
+// unselected row with control and leaves a selected row's selection; `striped` fills every second row expansion
+// shows with canvas, skipping collapsed rows.
+void divided_rows() {
+    const auto resolve = [](const TableView& view, InteractionState state = {}) {
+        const StyleSheet sheet;
+        return take(resolve_styles(
+            {view.tree.get(), &sheet, std::move(state), view.authored.styles, nullptr, view.authored.defaults}));
+    };
+    const auto light = [](WidgetToken token) { return std::get<Color>(default_token_value(token)); };
+    TableView none(ui::TreeTable("Stage", std::nullopt, columns, stage_rows({}), props));
+    TableView chosen(ui::TreeTable("Stage", std::string("cube"), columns, stage_rows({}), props));
+    const auto styles = resolve(chosen);
+    const auto at = [&](std::string_view id) { return styles[chosen.node(id).index]; };
+    check(at("stage-item-cube").border == Edges{0, 0, 1, 0} && at("stage-item-sphere").border == Edges{0, 0, 1, 0} &&
+              at("stage-item-cube").border_color == light(WidgetToken::border) &&
+              at("stage-item-cube").background == light(WidgetToken::selection),
+          "The selected row fills with selection over the same border divider as its neighbors");
+    const auto layout = [&](TableView& view) {
+        return take(compute_layout({view.tree.get(), resolve(view), {360, 320}, &view.text}));
+    };
+    const auto before = layout(none), after = layout(chosen);
+    const auto border_box = [](const LayoutResult& result, NodeHandle node) {
+        return std::find_if(result.boxes.begin(), result.boxes.end(),
+                            [&](const LayoutBox& box) { return box.node == node; })
+            ->border_box;
+    };
+    for (const auto& id : {"stage-item-cube", "stage-label-cube", "stage-label-sphere", "stage-item-lights"})
+        check(border_box(before, none.node(id)) == border_box(after, chosen.node(id)),
+              "Selecting a row moves no row or name");
+    const auto cube = chosen.node("stage-item-cube"), sphere = chosen.node("stage-item-sphere");
+    check(resolve(chosen, {.hovered = {cube}})[cube.index].background == light(WidgetToken::selection) &&
+              resolve(chosen, {.hovered = {sphere}})[sphere.index].background == light(WidgetToken::control),
+          "Hover fills an unselected row with control and leaves a selected row's selection");
+
+    auto striped_props = props;
+    striped_props.striped = true;
+    TableView striped(ui::TreeTable("Stage", std::nullopt, columns, stage_rows({}), striped_props));
+    const auto fills = resolve(striped);
+    const auto fill = [&](std::string_view id) { return fills[striped.node(id).index].background; };
+    const auto canvas = light(WidgetToken::canvas);
+    check(fill("stage-item-world") == Color{} && fill("stage-item-geo") == canvas &&
+              fill("stage-item-cube") == Color{} && fill("stage-item-sphere") == canvas &&
+              fill("stage-item-lights") == Color{} && fill("stage-item-key") == Color{},
+          "Striping alternates over the rows expansion shows, skipping collapsed ones");
+}
+
 int main() {
     try {
         structure();
@@ -301,6 +348,7 @@ int main() {
         editing();
         invalid();
         look();
+        divided_rows();
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

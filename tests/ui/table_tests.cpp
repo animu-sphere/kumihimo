@@ -1,5 +1,6 @@
 #include <kumihimo/input/focus.hpp>
 #include <kumihimo/semantics/semantic_snapshot.hpp>
+#include <kumihimo/style/widget_tokens.hpp>
 #include <kumihimo/ui/authoring.hpp>
 #include "../check.hpp"
 #include <algorithm>
@@ -39,6 +40,12 @@ struct GridView {
         styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles, nullptr, authored.defaults}));
         layout = take(compute_layout({tree.get(), styles, {width, 160}, &text}));
     }
+    // The styles in an interaction state or theme, without the sheet.
+    std::vector<ResolvedStyle> restyled(InteractionState state, const Theme* theme = nullptr) const {
+        const StyleSheet none;
+        return take(resolve_styles({tree.get(), &none, std::move(state), authored.styles, theme, authored.defaults}));
+    }
+    const ResolvedStyle& style(std::string_view id) const { return styles[tree->find(id)->index]; }
     SemanticInput semantic(std::optional<NodeHandle> focus = {}) const { return {tree.get(), styles, &layout, focus}; }
     const LayoutBox& box(std::string_view id) const {
         const auto target = tree->find(id);
@@ -105,8 +112,6 @@ void table_parts() {
     const auto background = [](const GridView& view, NodeHandle handle) {
         return view.styles[handle.index].background;
     };
-    check(background(plain, header).a > 0 && background(plain, header).a < 1,
-          "The default header must tint what the table sits on instead of painting an opaque light bar");
     const auto box_of = [&](NodeHandle handle) {
         return *std::find_if(plain.layout.boxes.begin(), plain.layout.boxes.end(),
                              [&](const LayoutBox& box) { return box.node == handle; });
@@ -125,6 +130,60 @@ void table_parts() {
               styled.styles[styled.tree->find("items-column-session")->index].color == light &&
               styled.styles[styled.tree->find(cell)->index].color == light,
           "Sheet rules on the parts must replace the header's default look and style the cells");
+}
+
+Color light(WidgetToken token) { return std::get<Color>(default_token_value(token)); }
+Color dark(WidgetToken token) { return std::get<Color>(dark_token_value(token)); }
+
+// A table reads by thin row dividers alone: no stripes, column lines or cell borders by default, a header set apart by
+// its text and a divider rather than a fill, and a quiet fill under the pointer. Each decoration comes back on its own:
+// `striped` fills every second row and part rules draw column lines or remove the dividers.
+void table_look() {
+    const std::vector<ui::TableRow> rows{{"one", {"A", "B"}}, {"two", {"C", "D"}}, {"three", {"E", "F"}}};
+    ui::TableProps classed = props;
+    classed.node.classes = {"Ruled"};
+    GridView plain(ui::Table("Items", columns, rows, classed), 240);
+    const auto& header = plain.style("items-column-name");
+    const auto& one = plain.style("items-row-one");
+    const auto& two = plain.style("items-row-two");
+    const auto& cell = plain.style(ui::table_cell_id("items", "one", "name"));
+    check(header.background == Color{} && header.color == light(WidgetToken::text_secondary) &&
+              header.text.weight == 600 && plain.style("items-header").border == Edges{0, 0, 1, 0} &&
+              plain.style("items-header").border_color == light(WidgetToken::border),
+          "The header has no fill: secondary text at weight 600 over a border divider");
+    check(one.border == Edges{0, 0, 1, 0} && one.border_color == light(WidgetToken::border) && two.border == one.border,
+          "Every body row draws a 1-unit border divider along its bottom");
+    check(one.background == Color{} && two.background == Color{} && cell.border == Edges{} &&
+              cell.background == Color{},
+          "No row is striped and no cell draws a border or a fill by default");
+    const auto hovered = plain.restyled({.hovered = {*plain.tree->find(ui::table_cell_id("items", "two", "flag"))}});
+    check(hovered[plain.tree->find("items-row-two")->index].background == light(WidgetToken::control) &&
+              hovered[plain.tree->find("items-row-one")->index].background == Color{},
+          "A row fills with control while the pointer is over one of its cells");
+    const auto theme = dark_theme();
+    const auto darker = plain.restyled({}, &theme);
+    check(darker[plain.tree->find("items-row-one")->index].border_color == dark(WidgetToken::border) &&
+              darker[plain.tree->find("items-column-name")->index].color == dark(WidgetToken::text_secondary),
+          "The dark theme recolors the dividers and the header text");
+
+    classed.striped = true;
+    GridView striped(ui::Table("Items", columns, rows, classed), 240);
+    check(striped.style("items-row-one").background == Color{} &&
+              striped.style("items-row-two").background == light(WidgetToken::canvas) &&
+              striped.style("items-row-three").background == Color{} &&
+              striped.style("items-row-two").border == Edges{0, 0, 1, 0},
+          "A striped table fills every second body row with canvas and keeps the dividers");
+    for (const auto& id : {"items-row-one", "items-row-two", "items-column-name"})
+        check(striped.box(id).border_box == plain.box(id).border_box, "Striping moves nothing");
+
+    StyleSheet ruled;
+    ruled.rules.push_back({StyleSelector::of_class("Ruled::cell"), {.border = Edges{0, 1, 0, 0}}});
+    ruled.rules.push_back({StyleSelector::of_class("Ruled::row"), {.border = Edges{}}});
+    GridView lined(ui::Table("Items", columns, rows, classed), 240, ruled);
+    check(lined.style(ui::table_cell_id("items", "one", "name")).border == Edges{0, 1, 0, 0} &&
+              lined.style("items-row-one").border == Edges{} &&
+              lined.style("items-row-two").background == light(WidgetToken::canvas),
+          "Part rules draw column lines and remove the row dividers, each on its own");
 }
 
 void editable_grid() {
@@ -189,6 +248,7 @@ int main() {
     try {
         read_only_table();
         table_parts();
+        table_look();
         editable_grid();
         invalid_tables();
         return 0;

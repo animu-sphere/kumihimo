@@ -309,7 +309,7 @@ An element is a kind and a braced body of properties (`<name>: <value>`, optiona
 | RadioGroup | `label`, `selected: bind(<string>)`; `orientation`, a bare `vertical` (default) or `horizontal` | `Option { key label }` entries |
 | HorizontalSplitPane, VerticalSplitPane | `size: bind(<float>)`; `label` (default "Resize panes"), `min_first`, `min_second` and `handle_size` | Exactly two panes |
 | VerticalScrollbar, HorizontalScrollbar | `label`, `target` (the scroll box's ID), `on activate`; `hovered` and `focused`, bools that default to false | — |
-| Table | `label`, `rows` (a list of records the view names), `row_key` (the field whose string or number tells the rows apart) | `TableColumn { key label }` entries, each showing its `key` field of every record; `width` is points or an fr share, default `1fr` |
+| Table | `label`, `rows` (a list of records the view names), `row_key` (the field whose string or number tells the rows apart), `striped` (default `false`; fills every second row) | `TableColumn { key label }` entries, each showing its `key` field of every record; `width` is points or an fr share, default `1fr` |
 | ExternalTextureView | `label`, `texture` (the host's slot name, a string or an expression); `fit`, a bare `fill` (default), `contain` or `cover` | Elements, overlaid above the image |
 | LinePlot | `label`, `series` (host data); `unit`, `area_width` and `area_height` (default 320 and 96), `range` (two numbers, automatic when absent), `capacity` (a whole number, default 0), `keys` and `references` (host data) and `selected` (a whole number) | — |
 

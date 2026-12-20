@@ -3185,8 +3185,9 @@ struct detail::ViewLoader {
             }
             made_rows.push_back(std::move(row));
         }
+        const auto* striped = arguments.get<bool>("striped");
         return Table(*arguments.get<std::string>("label"), std::move(made_columns), std::move(made_rows),
-                     {.node = std::move(props)});
+                     {.node = std::move(props), .striped = striped && *striped});
     }
     std::optional<Element> lower_external_texture(const Node& node, Props&& props, Arguments& arguments, bool) {
         std::vector<Element> overlay;

@@ -130,11 +130,8 @@ struct View {
         check(found != semantics.nodes.end(), "Expected a semantic entry for " + std::string(id));
         return *found;
     }
-    std::string marker(std::string_view id) const {
-        const auto& row = *tree->get(*tree->find(id));
-        const auto& text = row.children[row.children.size() - 2].properties.at("text");
-        return std::get<std::string>(text);
-    }
+    // The number of nodes a row holds: its disclosure, when it has one, and its label.
+    std::size_t parts(std::string_view id) const { return tree->get(*tree->find(id))->children.size(); }
 };
 
 void multiselectable_projection() {
@@ -148,8 +145,8 @@ void multiselectable_projection() {
     check(view.entry("tree-item-a").selected == true && view.entry("tree-item-d").selected == true &&
               !selected("tree-item-b") && !selected("tree-item-disabled"),
           "Every selected key, and only those, must mark its row");
-    check(view.marker("tree-item-a") == "*" && view.marker("tree-item-d") == "*" && view.marker("tree-item-b") == " ",
-          "Selected rows show the selection marker");
+    check(view.parts("tree-item-a") == 2 && view.parts("tree-item-b") == 2 && view.parts("tree-item-d") == 1,
+          "Selection adds no marker to a row: it shows as the row's fill");
     check(selected("tree-item-c"), "A collapsed selected descendant keeps its selected state");
 
     // Navigation and activation are unchanged: arrows move focus and activation requests the item's action.

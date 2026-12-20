@@ -419,6 +419,15 @@ constexpr Scenario scenarios[] = {
          take(app.update([](ui::Change& change) { change.focus("button"); }));
          send(PointerMove{{1}, center(app, "button-cancel")});
      }},
+    {"rows",
+     "Collection rows in the default theme: the ListView's Overlay row hovered below the selected Normal row, and "
+     "the TreeView's selected Cube row focused",
+     [](Kit& kit) {
+         auto& app = kit.app();
+         take(app.update([](ui::Change& change) { change.focus("tree-view-item-cube"); }));
+         take(app.dispatch({std::chrono::microseconds(1), PointerMove{{1}, center(app, "list-view-item-overlay")}},
+                           CommandSource::pointer));
+     }},
     {"overlays",
      "Anchored and floating overlays open: the File menu, a Popup, a Tooltip, a Menu, a ContextMenu, a DragPreview "
      "and a Portal",

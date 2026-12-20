@@ -274,6 +274,10 @@ inline constexpr P table_properties[] = {
      .type = identifier,
      .required = true,
      .accepts = "the record field whose string or number tells the rows apart"},
+    {.name = "striped",
+     .type = boolean,
+     .fallback = "false",
+     .accepts = "a bool, or a name or expression that reads one; true fills every second row"},
 };
 inline constexpr P external_texture_properties[] = {
     {.name = "label", .type = string, .required = true, .accepts = "a string"},
