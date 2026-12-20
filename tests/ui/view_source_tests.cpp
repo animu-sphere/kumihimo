@@ -529,8 +529,9 @@ view Boxes {
                           }),
           "A Grid property under its old name must be reported with its C++ name");
     const std::string styled = "style S { auto_rows: auto }\nview V { Grid { style: S grid_columns: auto } }";
+    const auto styled_load = load(styled);
     check(std::any_of(
-              load(styled).diagnostics.begin(), load(styled).diagnostics.end(),
+              styled_load.diagnostics.begin(), styled_load.diagnostics.end(),
               [](const Diagnostic& error) { return error.message.find("`grid_auto_rows` now") != std::string::npos; }),
           "A style's Grid property under its old name must be reported with its C++ name");
     const auto checked = [](const std::string& source) {
