@@ -464,6 +464,47 @@ void selectable_row_look() {
                   .background == red,
           "A selected rule on the row part replaces the fill");
 }
+
+// A Breadcrumb's ancestor steps read accent text in 4-unit corners that fill on hover and press, its separators
+// text_muted; the dark theme recolors them; host item styles still replace the look.
+void breadcrumb_look() {
+    ui::Session session;
+    const ValidationContext actions{{"go"}};
+    const auto lowered = [&](ui::BreadcrumbProps props) {
+        props.node.id = "path";
+        return take(session.lower(
+            ui::Column({ui::Breadcrumb("Path", {{"scene", "Scene", "go"}, {"cube", "Cube", ""}}, std::move(props))}),
+            actions));
+    };
+    const auto plain = lowered({});
+    const auto tree = take(UiTree::create(plain.document, actions));
+    const auto resolved = [&](const ui::Presentation& authored, InteractionState state = {},
+                              const Theme* theme = nullptr) {
+        // The plain presentation resolves against `tree`, whose handles the states name; others get their own.
+        const auto own = &authored == &plain ? nullptr : take(UiTree::create(authored.document, actions));
+        StyleSheet sheet;
+        return take(resolve_styles(
+            {own ? own.get() : tree.get(), &sheet, std::move(state), authored.styles, theme, authored.defaults}));
+    };
+    const auto step = tree->find("path-scene")->index;
+    const auto separator = tree->children(*tree->find("path"))[2].index;
+    auto styles = resolved(plain);
+    check(styles[step].color == light(WidgetToken::accent) && styles[step].corner_radius == 4.f &&
+              styles[step].background == Color{} && styles[separator].color == light(WidgetToken::text_muted),
+          "Ancestor steps read accent in rounded corners and separators read text_muted");
+    check(resolved(plain, {.hovered = {*tree->find("path-scene")}})[step].background ==
+                  light(WidgetToken::control_hover) &&
+              resolved(plain, {.hovered = {*tree->find("path-scene")}, .active = {*tree->find("path-scene")}})[step]
+                      .background == light(WidgetToken::control_pressed),
+          "A step fills under the pointer and while pressed");
+    const auto theme = dark_theme();
+    check(resolved(plain, {}, &theme)[step].color == dark(WidgetToken::accent) &&
+              resolved(plain, {}, &theme)[separator].color == dark(WidgetToken::text_muted),
+          "The dark theme recolors the steps and separators");
+    const Color green{0, .5f, 0, 1};
+    check(resolved(lowered({.item = {.style = {.color = green}}}))[step].color == green,
+          "Item styles replace the step look");
+}
 } // namespace
 
 int main() {
@@ -479,6 +520,7 @@ int main() {
         text_field_look();
         tab_look();
         selectable_row_look();
+        breadcrumb_look();
         std::cout << "Widget look checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

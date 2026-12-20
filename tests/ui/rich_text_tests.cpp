@@ -5,6 +5,7 @@
 #include <kumihimo/render/cpu_renderer.hpp>
 #include <kumihimo/render/paint.hpp>
 #include <kumihimo/semantics/semantic_snapshot.hpp>
+#include <kumihimo/style/widget_tokens.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <array>
@@ -55,7 +56,7 @@ struct Fixture {
                                       actions));
         tree = take(UiTree::create(authored.document, actions));
         const StyleSheet sheet;
-        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles}));
+        styles = take(resolve_styles({tree.get(), &sheet, {}, authored.styles, nullptr, authored.defaults}));
         layout = take(compute_layout({tree.get(), styles, size, &text}));
     }
     SemanticInput semantic() const { return {tree.get(), styles, &layout}; }
@@ -127,9 +128,9 @@ void composition() {
     check(f.style(enter.children[0]).text.weight == 700 && f.style(enter.children[1]).text.weight == 400 &&
               f.style(f.line().children[0]).text.weight == 400,
           "Strong text is bold and the text around it is not");
-    check(f.style(link.children[0]).color == Color{.18f, .4f, .75f, 1} &&
-              f.style(link.children[1]).background == Color{.18f, .4f, .75f, 1},
-          "Links and their underline are blue by default");
+    const auto accent = std::get<Color>(default_token_value(WidgetToken::accent));
+    check(f.style(link.children[0]).color == accent && f.style(link.children[1]).background == accent,
+          "Links and their underline read the accent token by default");
 
     // Span classes and styles, and the link props, reach the parts.
     Fixture custom({ui::RichSpan{"Note: ", {.color = Color{1, 0, 0, 1}}, {"warn"}},
@@ -146,6 +147,12 @@ void composition() {
     check(custom.style(custom.node("p-link-more-underline")).background == Color{0, .5f, 0, 1} &&
               custom.style(custom.node("p-link-more").children[0]).color == Color{0, .5f, 0, 1},
           "The underline follows the link props' color");
+    // A disabled link and its underline dim when the link props give no color.
+    Fixture dimmed({ui::RichLink{"more", "More", "open.guide", true}}, {.node = {.id = "p"}});
+    const auto disabled = std::get<Color>(default_token_value(WidgetToken::text_disabled));
+    check(dimmed.style(dimmed.node("p-link-more-underline")).background == disabled &&
+              dimmed.style(dimmed.node("p-link-more").children[0]).color == disabled,
+          "A disabled link and its underline read text_disabled");
 }
 
 void breaking() {

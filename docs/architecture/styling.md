@@ -68,15 +68,15 @@ A `WidgetDefault` is one node's widget default: its own `declarations`, which th
 | `canvas` | `Color` | `#F7F7F9` | `#111113` | application backgrounds, the LinePlot area |
 | `surface` | `Color` | `#FFFFFF` | `#18181B` | cards, panels, StatusBar and toast fill, text fields |
 | `control` | `Color` | `#EFEFF3` | `#2A2A2F` | Button fill, scrollbar track |
-| `control_hover` | `Color` | `#E5E5EB` | `#34343B` | Button and toast button `hover` fill |
-| `control_pressed` | `Color` | `#D9D9E1` | `#3F3F47` | Button and toast button `active` fill, Slider and ProgressBar track |
+| `control_hover` | `Color` | `#E5E5EB` | `#34343B` | Button, toast button and Breadcrumb step `hover` fill |
+| `control_pressed` | `Color` | `#D9D9E1` | `#3F3F47` | Button, toast button and Breadcrumb step `active` fill, Slider and ProgressBar track |
 | `border` | `Color` | `#E0E0E6` | `#303036` | Button, toast and text field border, StatusBar top border, SplitPane handle, disabled scrollbar thumb |
 | `border_strong` | `Color` | `#858590` | `#777780` | strong separators, a hovered SplitPane handle and text field border, scrollbar thumb |
 | `text` | `Color` | `#18181B` | `#F4F4F5` | Button label, toast text, text field value, a hovered or selected tab's label, Slider thumb |
 | `text_secondary` | `Color` | `#52525B` | `#A1A1AA` | secondary text, StatusBar text, toast Dismiss, a tab's label, a dragged scrollbar thumb |
-| `text_muted` | `Color` | `#646470` | `#8B8B96` | captions, hints and placeholders, LinePlot axis values and selection marker, a hovered scrollbar thumb |
-| `text_disabled` | `Color` | `#A1A1AA` | `#5C5C66` | Button and toast button `disabled` label, a disabled text field's value or tab label, disabled Slider fill and thumb |
-| `accent` | `Color` | `#5558D9` | `#A5A6FF` | emphasis, selection, toast action, the selected tab's underline, Slider and ProgressBar fill, Spinner dots, a dragged SplitPane handle |
+| `text_muted` | `Color` | `#646470` | `#8B8B96` | captions, hints and placeholders, Breadcrumb separators, LinePlot axis values and selection marker, a hovered scrollbar thumb |
+| `text_disabled` | `Color` | `#A1A1AA` | `#5C5C66` | Button and toast button `disabled` label, a disabled text field's value, tab label, link or Breadcrumb step, disabled Slider fill and thumb |
+| `accent` | `Color` | `#5558D9` | `#A5A6FF` | emphasis, selection, toast action, links and their underlines, Breadcrumb steps, the selected tab's underline, Slider and ProgressBar fill, Spinner dots, a dragged SplitPane handle |
 | `on_accent` | `Color` | `#FFFFFF` | `#18181B` | text on `accent` |
 | `focus` | `Color` | `#5558D9` | `#A5A6FF` | Button, toast button and text field `focus` border, a focused SplitPane handle and scrollbar thumb |
 | `selection` | `Color` | `#E6E6FA` | `#2C2D4F` | a selected ListView, TreeView, virtual collection or TreeTable row's fill |
@@ -114,7 +114,9 @@ The [scrollbar](../guides/scrollbar.md) looks fill the track with `control` and 
 
 The [text field](../guides/text-number-input.md#restyle-its-parts) looks box a value in a `surface` fill inside a 1-unit `border` border with `control_radius` corners, `control_padding` and at least `control_height`; the border turns `border_strong` on hover and `focus` when focused, and a disabled value turns `text_disabled`. A TextInput, TextEditor or NumberInput, and each VectorInput component, gives the look to its `field` part, whose hover and focus states match the owner and whose value inherits the owner's text color, with the TextEditor's lines from the top and a TextInput's or TextEditor's label `gap_small` above; a SearchBox and a FilePathInput's path field carry it themselves, with `text` text. Placeholders are `text_muted`.
 
-The [tab](../guides/tabs-toolbar.md#restyle-its-parts) look gives each tab 4 by 10 units of padding over a transparent 2-unit bottom border and a `text_secondary` label; hover turns the label `text`, the selected tab's border `accent` and its label `text`, and a disabled tab's label `text_disabled`. Widgets other than Button, StatusBar, the toasts, selectable rows, LinePlot, Slider, ProgressBar, Spinner, SplitPane, the scrollbars, the text fields and the tabs keep their earlier defaults until they read tokens.
+The [tab](../guides/tabs-toolbar.md#restyle-its-parts) look gives each tab 4 by 10 units of padding over a transparent 2-unit bottom border and a `text_secondary` label; hover turns the label `text`, the selected tab's border `accent` and its label `text`, and a disabled tab's label `text_disabled`. The link looks color a [RichText](../guides/rich-text.md) link `accent` and its underline's fill `accent`, both `text_disabled` while the link is disabled; a color in `RichTextProps::link` colors both instead. A [Breadcrumb](../guides/breadcrumb.md)'s ancestor steps and overflow button read `accent` text in 4-unit corners that fill with `control_hover` on hover and `control_pressed` while pressed, and turn `text_disabled` while disabled; its separators read `text_muted`.
+
+Widgets other than Button, StatusBar, the toasts, selectable rows, links, the Breadcrumb, LinePlot, Slider, ProgressBar, Spinner, SplitPane, the scrollbars, the text fields and the tabs keep their earlier defaults until they read tokens.
 
 ## Implemented widget parts
 

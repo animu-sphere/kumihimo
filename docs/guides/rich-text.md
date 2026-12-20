@@ -22,7 +22,7 @@ The content is a list of `RichContent` pieces, in reading order:
 - `node`: the paragraph's props, with its required stable ID. Text styles set here, such as size and color, are inherited by every span and link.
 - `link`: the classes, styles and source of every link. A `color` here also colors the links' underlines.
 
-Text the paragraph does not style inherits its style as any Text does. Links are blue (`#2E66BF`), with a 1-unit underline 2 units above the bottom of their line; give them hover, press and focus styles with `link` classes, as for any other control. A RichText has no reactive values: compose it again when its text changes.
+Text the paragraph does not style inherits its style as any Text does. Links read the `accent` [widget token](../architecture/styling.md#implemented-widget-looks), `text_disabled` while disabled, with a 1-unit underline of the same color 2 units above the bottom of their line; give them hover, press and focus styles with `link` classes, as for any other control. A RichText has no reactive values: compose it again when its text changes.
 
 The paragraph fails with `rich_text_id` without a stable nonempty ID, `rich_text_content` without any content, `rich_link_keys` for an empty or repeated link key, `rich_link_text` for empty link text or text with LF, `rich_link_action` for a link without an action, `rich_text_link_id` when `link` has an ID, and `rich_text_limit` past the document's node limit. Link actions are registered in the `ValidationContext` like any other. Reserve the generated IDs:
 
