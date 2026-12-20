@@ -5,7 +5,7 @@ The [UI Kit](../../examples/ui-kit/main.cpp) is a reference application that sho
 ## What the screen shows
 
 - **View widgets.** [ui-kit.kumihimo](../../examples/ui-kit/ui-kit.kumihimo) shows every widget kind that `kumihimo_view schema` lists, grouped into cards by family. Each kind's sample has the kind's name in kebab case as its ID, such as `combo-box` for ComboBox.
-- **C++-only widgets.** The cards below the view show the public widgets of the [C++ authoring API](../architecture/ui-model.md#implemented-c-form-authoring) that a view cannot write, such as ListView, DataGrid, MenuBar and StatusBar. The host composes them with the same runtime, beside the composed view, and they use the view's card styles. The `cpp_widgets` table in `main.cpp` lists them. A widget that the screen does not show yet, such as an overlay that needs an open-state scenario of its own, is marked pending with the reason.
+- **C++-only widgets.** The cards below the view show the public widgets of the [C++ authoring API](../architecture/ui-model.md#implemented-c-form-authoring) that a view cannot write, such as ListView, DataGrid, MenuBar and StatusBar. The host composes them with the same runtime, beside the composed view, and they use the view's card styles. The `cpp_widgets` table in `main.cpp` lists them. The overlays are composed only while open, so each is shown on the screen of the [snapshot scenario](#snapshot-scenarios) that opens it, which the table names: Popup, Tooltip, Menu, ContextMenu, DragPreview and Portal in `overlays`, and Modal, Dialog and CommandPalette, of which a document holds one at a time, in `modal`, `dialog` and `palette`.
 
 Only the gallery frame is styled: the canvas, the cards and the headings read the [widget tokens](../architecture/styling.md#implemented-widget-looks) `canvas`, `surface`, `border`, `text`, `text_secondary` and `text_muted` for color and `gap`, `gap_large`, `surface_radius` and `surface_padding` for spacing, and the canvas sets the `ui` font role's 14 units as the body size every widget inherits. The widgets carry no style of their own, so the screen shows the look that their widget defaults give them. The one exception is the `button-primary` sample, whose `Primary` style reads `accent` and `on_accent` to show how an application builds a variant on the tokens.
 
@@ -20,9 +20,9 @@ cmake --build build --config Release --target kumihimo_ui_kit
 & .\build\Release\kumihimo_ui_kit.exe
 ```
 
-It fails when the screen does not show a kind that the schema lists, or a C++-only widget that the table does not mark pending, and names the ID to add. A new view widget kind therefore fails the UI Kit until a sample of it is added to the view. It prints which C++-only widgets are shown and which are pending.
+It fails when the screen does not show a kind that the schema lists, or the screen the table names does not show a C++-only widget, and names the ID to add. A new view widget kind therefore fails the UI Kit until a sample of it is added to the view. It prints where each C++-only widget is shown.
 
-It then focuses each control the screen exposes as focusable, one at a time, on a fresh screen in the default theme and again in the dark theme. It fails when focusing a control changes no resolved style, and names every control whose focus is not visible, so a widget that can take focus must show it.
+It then focuses each control the screen exposes as focusable, one at a time, on a fresh screen in the default theme and again in the dark theme, and then each control that a scenario's screen adds, such as an open menu's items. A control the scenario already focused, such as an opened menu's first item, is compared with focus on another control. It fails when focusing a control changes no resolved style, and names every control whose focus is not visible, so a widget that can take focus must show it.
 
 ## Snapshot scenarios
 
@@ -41,6 +41,10 @@ It then focuses each control the screen exposes as focusable, one at a time, on 
 | `dark` | The launch state in `dark_theme()`: every color token switches and every box stays where it is |
 | `brand` | `default_theme()` with a teal `accent` and `focus` and a 12-unit `control_radius`, as a host brand would set them |
 | `states` | The `button` sample focused, `button-cancel` hovered and the toolbar's `toolbar-add` pressed, beside the disabled `button-disabled`; the view's `button-off`, `checkbox-disabled`, `radio-group-option-print` and `slider-disabled` are disabled with `disabled: true` |
+| `overlays` | The MenuBar's File menu open with its first item focused, a `popup` below the Spinner, a `tooltip` above `toolbar-play`, a `menu` beside the ListView with a disabled item, a `context-menu` at the TreeTable's center, a `drag-preview` card at the VirtualListView's center and a `portal` card at the top right |
+| `modal` | A `modal` holding a progress card over the scrim |
+| `dialog` | A `dialog` with a title, a message and Discard and Save buttons |
+| `palette` | A `command-palette` with categories, shortcuts, a disabled row, the active row and a detail line |
 
 The screen is 1360 by 1500 logical units at scale 1. Text uses the placeholder shaper's metrics. On Windows, the glyphs come from installed fixed-pitch fonts, as in the [Inspector's bundles](inspector-hierarchy.md#snapshot-bundles); elsewhere they are synthetic marks. Equal builds write byte-identical bundles. Usage and exit statuses are in `kumihimo_ui_kit --help`.
 

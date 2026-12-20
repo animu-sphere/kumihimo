@@ -50,12 +50,12 @@ std::string kebab(std::string_view kind) {
     return id;
 }
 
-// The public widgets of the C++ authoring API that a view cannot write, from kumihimo/ui/authoring.hpp. A shown
-// widget's sample carries kebab(name) as its ID; a pending one says why it is not on the screen yet, so nothing is
-// left out silently.
+// The public widgets of the C++ authoring API that a view cannot write, from kumihimo/ui/authoring.hpp. Each
+// widget's sample carries kebab(name) as its ID, on the launch screen or, for an overlay, on the screen of the
+// snapshot scenario that opens it, so nothing is left out silently.
 struct CppWidget {
     std::string_view name;
-    std::string_view pending; // Empty when the screen shows it.
+    std::string_view scenario; // Empty when the launch screen shows it.
 };
 constexpr CppWidget cpp_widgets[] = {
     {"Label", {}},
@@ -82,15 +82,15 @@ constexpr CppWidget cpp_widgets[] = {
     {"Spinner", {}},
     {"ToastStack", {}},
     {"DockSpace", {}},
-    {"Popup", "an overlay, shown open in a scenario of its own"},
-    {"Tooltip", "an overlay, shown open in a scenario of its own"},
-    {"Menu", "an overlay, shown open in a scenario of its own"},
-    {"ContextMenu", "an overlay, shown open in a scenario of its own"},
-    {"Modal", "an overlay that covers the screen, shown in a scenario of its own"},
-    {"Dialog", "an overlay that covers the screen, shown in a scenario of its own"},
-    {"CommandPalette", "an overlay that covers the screen, shown in a scenario of its own"},
-    {"DragPreview", "follows a drag, shown in a drag scenario"},
-    {"Portal", "the layer the overlays above present in, shown with them"},
+    {"Popup", "overlays"},
+    {"Tooltip", "overlays"},
+    {"Menu", "overlays"},
+    {"ContextMenu", "overlays"},
+    {"DragPreview", "overlays"},
+    {"Portal", "overlays"},
+    {"Modal", "modal"},
+    {"Dialog", "dialog"},
+    {"CommandPalette", "palette"},
 };
 
 constexpr Size viewport{1360, 1500};
@@ -115,7 +115,8 @@ public:
           scroll_(take(app_.command(ui::Command("ui_kit.scroll", "Scroll").run([](ui::Change&) {})))),
           notes_(app_.state("notes",
                             take(app_.text_edit_state("A declarative,\nGPU-native UI runtime.", TextLines::multiple)))),
-          search_(app_.state("search", take(app_.text_edit_state("")))) {
+          search_(app_.state("search", take(app_.text_edit_state("")))), overlay_(app_.state("overlay", std::string())),
+          context_(app_.state("context_at", Point{})), drag_(app_.state("drag_at", Point{})) {
         names_.command(activate_).command(scroll_);
         names_.scroll_boxes([this](std::string_view id) { return app_.scroll(id); });
         bind_view_states();
@@ -131,6 +132,16 @@ public:
 
     ui::Runtime& app() { return app_; }
     TextShaper& text() { return text_; }
+    // Opens the named overlays: "overlays" for the anchored and floating ones, at most one of which is a menu at
+    // a position, or "modal", "dialog" or "palette" for the one Modal a document can hold. A Popup's anchor and a
+    // pointer are positions on the accepted screen, so the overlays open after it is laid out.
+    void open(std::string overlays, Point context = {}, Point drag = {}) {
+        take(app_.update([&](ui::Change& change) {
+            change.set(overlay_, std::move(overlays));
+            change.set(context_, context);
+            change.set(drag_, drag);
+        }));
+    }
 
 private:
     // A runtime state the view binds by the same name.
@@ -183,12 +194,14 @@ private:
 
     ui::Element compose() {
         const std::string act = activate_.id();
+        const auto shown = overlay_.read();
         auto view = take(view_.compose(names_));
         auto menus = ui::MenuBar("Application",
                                  {{"file", "File", act, {{"new", "New", act}, {"open", "Open", act}}},
                                   {"edit", "Edit", act, {{"undo", "Undo", act}}},
                                   {"view", "View", act, {{"tokens", "Tokens", act}}}},
-                                 {.node = {.id = "menu-bar"}});
+                                 {.node = {.id = "menu-bar"},
+                                  .open = shown == "overlays" ? std::optional<std::string>("file") : std::nullopt});
         auto searchable = ui::SearchableComboBox(
             "Font", take(app_.text_edit_state("Inter")), "inter",
             {{"inter", "Inter", act}, {"noto", "Noto Sans CJK", act}, {"mono", "JetBrains Mono", act}}, {act, act},
@@ -296,7 +309,62 @@ private:
                                       {.node = {.id = "toast-stack"}, .inset = 40}));
         for (auto& menu : menus.menus) root.push_back(std::move(menu));
         root.push_back(std::move(searchable.list));
+        for (auto& overlay : overlays(shown)) root.push_back(std::move(overlay));
         return ui::Column(std::move(root)).id("ui-kit").classes({"Kit"});
+    }
+
+    // The overlays `shown` opens, composed only while open: a document holds at most one Modal, so the Modal, the
+    // Dialog and the CommandPalette each have a screen of their own.
+    std::vector<ui::Element> overlays(const std::string& shown) {
+        const std::string act = activate_.id();
+        std::vector<ui::Element> layers;
+        if (shown == "overlays") {
+            layers.push_back(
+                ui::Popup("spinner", {ui::Text("Popup: anchored content"), ui::Button("Apply", act).id("popup-apply")},
+                          {.node = {.id = "popup"}, .open = true}));
+            layers.push_back(ui::Tooltip("toolbar-play", "Tooltip: a short hint",
+                                         {.node = {.id = "tooltip"}, .open = true, .side = ui::PopupSide::top}));
+            layers.push_back(
+                ui::Menu("Layer", "list-view",
+                         {{"rename", "Rename", act}, {"duplicate", "Duplicate", act}, {"delete", "Delete", act, true}},
+                         {.node = {.id = "menu"}, .open = true, .side = ui::PopupSide::right}));
+            layers.push_back(
+                ui::ContextMenu("Prim", "tree-table", context_.read(),
+                                {{"focus", "Focus", act}, {"hide", "Hide", act}, {"isolate", "Isolate", act}},
+                                {.node = {.id = "context-menu"}, .open = true}));
+            layers.push_back(ui::DragPreview(drag_.read(), {ui::Text("Cube")},
+                                             {.node = {.id = "drag-preview", .classes = {"Card"}}}));
+            layers.push_back(
+                ui::Portal({ui::Text("Portal: content in the overlay layer")},
+                           {.id = "portal",
+                            .classes = {"Card"},
+                            .style = {.top = std::optional<float>{48.f}, .right = std::optional<float>{24.f}}}));
+        } else if (shown == "modal") {
+            layers.push_back(ui::Modal({ui::Column({ui::Text("Exporting frames").classes({"Heading"}),
+                                                    ui::ProgressBar("Frames", .4, {.node = {.id = "modal-progress"}})})
+                                            .id("modal-card")
+                                            .classes({"Card"})
+                                            .style({.width = Dimension::points(320),
+                                                    .stack_horizontal = Align::center,
+                                                    .stack_vertical = Align::center})},
+                                       {.node = {.id = "modal"}, .open = true}));
+        } else if (shown == "dialog") {
+            layers.push_back(ui::Dialog("Save changes?",
+                                        {ui::Text("Save the changes to theme.kumihimo before closing?"),
+                                         ui::Row({ui::Spacer(), ui::Button("Discard", act).id("dialog-discard"),
+                                                  ui::Button("Save", act).id("dialog-save").classes({"Primary"})})
+                                             .classes({"Inline"})},
+                                        {.node = {.id = "dialog"}, .open = true}));
+        } else if (shown == "palette") {
+            layers.push_back(ui::CommandPalette(
+                "Commands", take(app_.text_edit_state("")), act,
+                {{"open", "Open file", "File", "Ctrl+O", act},
+                 {"save", "Save", "File", "Ctrl+S", act},
+                 {"theme", "Toggle dark theme", "View", "", act},
+                 {"tokens", "Show tokens", "View", "", act, true}},
+                std::string("save"), {.node = {.id = "command-palette"}, .open = true, .detail = "Save the project"}));
+        }
+        return layers;
     }
 
     PlaceholderTextShaper text_;
@@ -306,77 +374,15 @@ private:
     ui::ViewScope names_;
     ui::CommandHandle activate_, scroll_;
     Signal<TextEditState> notes_, search_;
+    Signal<std::string> overlay_;
+    Signal<Point> context_, drag_;
 };
-
-// Every control the person can focus shows it: focusing it changes the painted frame, in the default and the dark
-// theme.
-int check_focus() {
-    std::size_t count = 0;
-    for (const auto* name : {"default", "dark"}) {
-        // A fresh screen, on which nothing has focus yet.
-        Kit kit;
-        auto& app = kit.app();
-        if (std::string_view(name) == "dark") take(app.update([](ui::Change& change) { change.theme(dark_theme()); }));
-        std::vector<std::string> ids;
-        for (const auto& node : take(build_semantic_tree(app.presentation().semantic())).nodes)
-            if (node.focusable && node.id) ids.push_back(*node.id);
-        count = ids.size();
-        // A style that focus changes on the control or inside it; scrolling it into view changes no style.
-        const auto styles = [&] {
-            std::vector<ResolvedStyle> all;
-            for (const auto& element : app.inspection().elements) all.push_back(element.style);
-            return all;
-        };
-        const auto rest = styles();
-        std::vector<std::string> unseen;
-        for (const auto& id : ids) {
-            take(app.update([&](ui::Change& change) { change.focus(id); }));
-            if (styles() == rest) unseen.push_back(id);
-        }
-        std::string list;
-        for (const auto& id : unseen) list += " " + id;
-        require(unseen.empty(), std::string("Focus is not visible in the ") + name + " theme on:" + list);
-    }
-    std::cout << "UI Kit: " << count << " focusable controls show focus in both themes.\n";
-    return 0;
-}
-
-// Every schema kind and every shown C++-only widget is on the screen under its kebab-case ID.
-int check_inventory() {
-    Kit kit;
-    std::set<std::string> ids;
-    for (const auto& element : kit.app().inspection().elements)
-        if (element.id) ids.insert(*element.id);
-    std::size_t kinds = 0, shown = 0;
-    for (const auto& widget : ui::view_widgets()) {
-        require(ids.contains(kebab(widget.kind)), "The UI Kit view shows no " + std::string(widget.kind) +
-                                                      ": add a sample with the ID \"" + kebab(widget.kind) +
-                                                      "\" to ui-kit.kumihimo");
-        ++kinds;
-    }
-    std::cout << "UI Kit: " << kinds << " view widget kinds shown.\n";
-    std::cout << "C++-only widgets:\n";
-    for (const auto& widget : cpp_widgets) {
-        require(!ui::find_view_widget(widget.name),
-                std::string(widget.name) + " is a view widget kind; remove it from the C++-only table");
-        if (widget.pending.empty()) {
-            require(ids.contains(kebab(widget.name)),
-                    "The UI Kit shows no " + std::string(widget.name) + " under the ID \"" + kebab(widget.name) + "\"");
-            ++shown;
-            std::cout << "  shown    " << widget.name << '\n';
-        } else {
-            std::cout << "  pending  " << widget.name << ": " << widget.pending << '\n';
-        }
-    }
-    std::cout << "UI Kit: " << shown << " of " << std::size(cpp_widgets) << " C++-only widgets shown.\n";
-    return check_focus();
-}
 
 // A named snapshot scenario: what it does to the screen after launch, before the bundle records it.
 struct Scenario {
     std::string_view name;
     std::string_view summary;
-    void (*run)(ui::Runtime&);
+    void (*run)(Kit&);
 };
 // The center of the element with this author ID, where a pointer reaches it.
 Point center(ui::Runtime& app, std::string_view id) {
@@ -391,20 +397,20 @@ void theme(ui::Runtime& app, Theme theme) {
     take(app.update([&](ui::Change& change) { change.theme(std::move(theme)); }));
 }
 constexpr Scenario scenarios[] = {
-    {"baseline", "Launch state without a theme: every widget look falls back to the default values",
-     [](ui::Runtime&) {}},
+    {"baseline", "Launch state without a theme: every widget look falls back to the default values", [](Kit&) {}},
     {"dark", "The dark theme: the same widget looks and frame reading the dark token values",
-     [](ui::Runtime& app) { theme(app, dark_theme()); }},
+     [](Kit& kit) { theme(kit.app(), dark_theme()); }},
     {"brand", "A brand theme over the default one: a teal accent and focus and rounder controls",
-     [](ui::Runtime& app) {
+     [](Kit& kit) {
          auto brand = default_theme();
          set_token(brand, WidgetToken::accent, Color{.06f, .55f, .5f, 1});
          set_token(brand, WidgetToken::focus, Color{.06f, .55f, .5f, 1});
          set_token(brand, WidgetToken::control_radius, 12.f);
-         theme(app, std::move(brand));
+         theme(kit.app(), std::move(brand));
      }},
     {"states", "Button states in the default theme: Cancel hovered, Add pressed and Save focused",
-     [](ui::Runtime& app) {
+     [](Kit& kit) {
+         auto& app = kit.app();
          std::int64_t time = 0;
          const auto send = [&](auto data) {
              take(app.dispatch({std::chrono::microseconds(++time), std::move(data)}, CommandSource::pointer));
@@ -413,7 +419,105 @@ constexpr Scenario scenarios[] = {
          take(app.update([](ui::Change& change) { change.focus("button"); }));
          send(PointerMove{{1}, center(app, "button-cancel")});
      }},
+    {"overlays",
+     "Anchored and floating overlays open: the File menu, a Popup, a Tooltip, a Menu, a ContextMenu, a DragPreview "
+     "and a Portal",
+     [](Kit& kit) { kit.open("overlays", center(kit.app(), "tree-table"), center(kit.app(), "virtual-list-view")); }},
+    {"modal", "A Modal over the screen: a progress card on the scrim", [](Kit& kit) { kit.open("modal"); }},
+    {"dialog", "A Dialog over the screen: a title, a message and two buttons", [](Kit& kit) { kit.open("dialog"); }},
+    {"palette", "A CommandPalette over the screen: a search field, categories, shortcuts and an active row",
+     [](Kit& kit) { kit.open("palette"); }},
 };
+
+// The author IDs on a scenario's screen; the scenario named "" is the launch screen.
+std::set<std::string> screen_ids(std::string_view name) {
+    Kit kit;
+    for (const auto& scenario : scenarios)
+        if (scenario.name == name) scenario.run(kit);
+    std::set<std::string> ids;
+    for (const auto& element : kit.app().inspection().elements)
+        if (element.id) ids.insert(*element.id);
+    return ids;
+}
+
+// Every control the person can focus shows it: focusing it changes a resolved style, in the default and the dark
+// theme, on the launch screen and on each scenario's screen for the controls the scenario adds.
+int check_focus() {
+    std::size_t count = 0;
+    for (const auto* name : {"default", "dark"}) {
+        std::set<std::string> checked;
+        count = 0;
+        for (const auto& scenario : scenarios) {
+            // A fresh screen, on which nothing has focus yet.
+            Kit kit;
+            auto& app = kit.app();
+            scenario.run(kit);
+            if (std::string_view(name) == "dark") theme(app, dark_theme());
+            std::vector<std::string> ids;
+            for (const auto& node : take(build_semantic_tree(app.presentation().semantic())).nodes)
+                if (node.focusable && node.id && checked.insert(*node.id).second) ids.push_back(*node.id);
+            count += ids.size();
+            // A style that focus changes on the control or inside it; scrolling it into view changes no style.
+            const auto styles = [&] {
+                std::vector<ResolvedStyle> all;
+                for (const auto& element : app.inspection().elements) all.push_back(element.style);
+                return all;
+            };
+            const auto rest = styles();
+            // A control the scenario focused, such as an opened menu's first item, is checked against focus on
+            // another control instead.
+            const auto opened = app.focused();
+            std::vector<std::string> unseen;
+            const auto focus = [&](const std::string& id) {
+                take(app.update([&](ui::Change& change) { change.focus(id); }));
+            };
+            for (const auto& id : ids) {
+                focus(id);
+                if (id != opened && styles() == rest) unseen.push_back(id);
+            }
+            if (opened && std::find(ids.begin(), ids.end(), *opened) != ids.end() && ids.back() != *opened) {
+                const auto elsewhere = styles();
+                focus(*opened);
+                if (styles() == elsewhere) unseen.push_back(*opened);
+            }
+            std::string list;
+            for (const auto& id : unseen) list += " " + id;
+            require(unseen.empty(), "Focus is not visible in the " + std::string(name) + " theme on the " +
+                                        std::string(scenario.name) + " screen on:" + list);
+        }
+    }
+    std::cout << "UI Kit: " << count << " focusable controls show focus in both themes.\n";
+    return 0;
+}
+
+// Every schema kind is on the launch screen, and every C++-only widget on its screen, under its kebab-case ID.
+int check_inventory() {
+    const auto ids = screen_ids("");
+    std::size_t kinds = 0;
+    for (const auto& widget : ui::view_widgets()) {
+        require(ids.contains(kebab(widget.kind)), "The UI Kit view shows no " + std::string(widget.kind) +
+                                                      ": add a sample with the ID \"" + kebab(widget.kind) +
+                                                      "\" to ui-kit.kumihimo");
+        ++kinds;
+    }
+    std::cout << "UI Kit: " << kinds << " view widget kinds shown.\n";
+    std::cout << "C++-only widgets:\n";
+    for (const auto& widget : cpp_widgets) {
+        require(!ui::find_view_widget(widget.name),
+                std::string(widget.name) + " is a view widget kind; remove it from the C++-only table");
+        require(widget.scenario.empty() || std::any_of(std::begin(scenarios), std::end(scenarios),
+                                                       [&](const Scenario& s) { return s.name == widget.scenario; }),
+                std::string(widget.name) + " names no snapshot scenario '" + std::string(widget.scenario) + "'");
+        const auto where = widget.scenario.empty() ? std::string("the launch screen")
+                                                   : "the " + std::string(widget.scenario) + " scenario";
+        require((widget.scenario.empty() ? ids : screen_ids(widget.scenario)).contains(kebab(widget.name)),
+                "The UI Kit shows no " + std::string(widget.name) + " under the ID \"" + kebab(widget.name) + "\" on " +
+                    where);
+        std::cout << "  " << widget.name << ": " << where << '\n';
+    }
+    std::cout << "UI Kit: all " << std::size(cpp_widgets) << " C++-only widgets shown.\n";
+    return check_focus();
+}
 
 int snapshot(std::string_view name, const std::string& directory) {
     const auto scenario = std::find_if(std::begin(scenarios), std::end(scenarios),
@@ -427,7 +531,7 @@ int snapshot(std::string_view name, const std::string& directory) {
     auto& app = kit.app();
     const auto recording_errors = app.record();
     require(recording_errors.empty(), "The UI Kit could not start recording");
-    scenario->run(app);
+    scenario->run(kit);
     const auto recording = take(app.stop_recording());
 #ifdef _WIN32
     // Readable fixed-cell coverage for the placeholder glyphs from installed Windows fonts; images depend on them.
@@ -474,7 +578,8 @@ int scenarios_registered(std::span<char* const> names) {
 int usage() {
     std::cerr << "Usage: kumihimo_ui_kit [--snapshot <scenario> <directory> | --snapshot-scenarios <scenario>...]\n"
                  "Without arguments, checks that the screen shows every widget kind kumihimo_view schema lists and\n"
-                 "every C++-only widget the inventory does not mark pending.\n"
+                 "every C++-only widget, an overlay on the screen of the scenario that opens it, and that every\n"
+                 "focusable control shows focus.\n"
                  "--snapshot writes the scenario's screen as a snapshot bundle in the directory.\n"
                  "--snapshot-scenarios fails unless the names are exactly the scenarios it knows.\n"
                  "Scenarios:\n";
