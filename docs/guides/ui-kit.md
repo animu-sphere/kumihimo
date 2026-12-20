@@ -13,7 +13,7 @@ Only the gallery frame is styled: the canvas, the cards and the headings read th
 
 ## Run it
 
-Build Release, then run it without arguments to check the inventory:
+Build Release, then run it without arguments to check the inventory and focus:
 
 ```powershell
 cmake --build build --config Release --target kumihimo_ui_kit
@@ -21,6 +21,8 @@ cmake --build build --config Release --target kumihimo_ui_kit
 ```
 
 It fails when the screen does not show a kind that the schema lists, or a C++-only widget that the table does not mark pending, and names the ID to add. A new view widget kind therefore fails the UI Kit until a sample of it is added to the view. It prints which C++-only widgets are shown and which are pending.
+
+It then focuses each control the screen exposes as focusable, one at a time, on a fresh screen in the default theme and again in the dark theme. It fails when focusing a control changes no resolved style, and names every control whose focus is not visible, so a widget that can take focus must show it.
 
 ## Snapshot scenarios
 
