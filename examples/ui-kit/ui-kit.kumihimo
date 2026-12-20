@@ -278,6 +278,15 @@ view UiKit {
                         TableColumn { key: name  label: "Name"  width: 2fr }
                         TableColumn { key: kind  label: "Kind"  width: 1fr }
                     }
+                    Table {
+                        id: "table-striped"
+                        label: "Striped assets"
+                        rows: table_rows
+                        row_key: name
+                        striped: true
+                        TableColumn { key: name  label: "Name"  width: 2fr }
+                        TableColumn { key: kind  label: "Kind"  width: 1fr }
+                    }
                 }
                 Column {
                     id: "card-plot"

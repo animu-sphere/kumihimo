@@ -420,8 +420,10 @@ void tab_look() {
           "A selected rule on the tab part replaces the underline");
 }
 
-// ListView, TreeView and virtual rows fill when selected, with the selection token in either palette, name their
-// parts after the collection's classes, and a selected rule on the row part replaces the fill.
+// ListView, TreeView and virtual rows fill when selected, with the selection token in either palette, and add no
+// marker, so selecting moves no label; hover fills a row with control and leaves a selected row's selection; list rows
+// are divided and tree rows are not; rows name their parts after the collection's classes, and a selected rule on the
+// row part replaces the fill.
 void selectable_row_look() {
     ui::Session session;
     const ValidationContext actions{{"pick"}};
@@ -433,7 +435,10 @@ void selectable_row_look() {
                                           .children = {{.key = "cube", .label = "Cube", .action = "pick"}}}};
     const auto authored = take(session.lower(
         ui::Column({ui::ListView("Layers", std::string("normal"),
-                                 {{"normal", "Normal", "pick"}, {"overlay", "Overlay", "pick"}},
+                                 {{"normal", "Normal", "pick"},
+                                  {"overlay", "Overlay", "pick"},
+                                  {"starred", "\u203B Starred", "pick"},
+                                  {"off", "Off", "pick", true}},
                                  {.node = {.id = "list", .classes = {"Outline"}}}),
                     ui::TreeView("Scene", std::string("cube"), tree, {.node = {.id = "tree"}}),
                     ui::VirtualListView("Items", std::string("b"), {{"a", "A", "pick"}, {"b", "B", "pick"}},
@@ -451,6 +456,49 @@ void selectable_row_look() {
               styles[at("tree-item-scene")].background == Color{} &&
               styles[at("virtual-item-b")].background == light(WidgetToken::selection),
           "Only the selected rows fill with selection");
+    check(styles[at("list-item-normal")].border == Edges{0, 0, 1, 0} &&
+              styles[at("list-item-overlay")].border == Edges{0, 0, 1, 0} &&
+              styles[at("list-item-normal")].border_color == light(WidgetToken::border) &&
+              styles[at("tree-item-cube")].border == Edges{} && styles[at("tree-item-scene")].border == Edges{},
+          "List rows draw a border divider in every state; tree rows draw none");
+    const auto hover = [&](std::string_view id) {
+        const StyleSheet none;
+        return take(resolve_styles({tree_nodes.get(),
+                                    &none,
+                                    {.hovered = {*tree_nodes->find(id)}},
+                                    authored.styles,
+                                    nullptr,
+                                    authored.defaults}))[at(id)];
+    };
+    check(hover("list-item-overlay").background == light(WidgetToken::control) &&
+              hover("list-item-normal").background == light(WidgetToken::selection) &&
+              light(WidgetToken::control) != light(WidgetToken::selection),
+          "Hover fills an unselected row with control and a hovered selected row keeps selection");
+    check(styles[at("list-item-off")].color == light(WidgetToken::text_disabled),
+          "A disabled row's text is text_disabled");
+    const auto texts = [&](std::string_view id) {
+        std::vector<std::string> found;
+        for (const auto child : tree_nodes->children(*tree_nodes->find(id)))
+            if (const auto text = tree_nodes->get(child)->properties.find("text");
+                text != tree_nodes->get(child)->properties.end())
+                found.push_back(std::get<std::string>(text->second));
+        return found;
+    };
+    check(texts("list-item-normal") == std::vector<std::string>{"Normal"} &&
+              texts("tree-item-cube") == std::vector<std::string>{"Cube"} &&
+              texts("list-item-starred") == std::vector<std::string>{"\u203B Starred"},
+          "A selected row adds no marker, and a label's own marks show as written");
+    PlaceholderTextShaper shaper;
+    const auto layout = take(compute_layout({tree_nodes.get(), styles, {320, 640}, &shaper}));
+    const auto box = [&](std::string_view id) {
+        return std::find_if(layout.boxes.begin(), layout.boxes.end(),
+                            [&](const LayoutBox& box) { return box.node == tree_nodes->find(id); })
+            ->border_box;
+    };
+    check(box("list-label-normal").origin.x == box("list-label-overlay").origin.x &&
+              box("list-item-normal").size.height == box("list-item-overlay").size.height &&
+              box("tree-label-cube").origin.x == box("tree-toggle-scene").origin.x + 16 + 4 + 16,
+          "A selected label sits where an unselected one does, and a leaf's label lines up past the disclosure");
     const auto theme = dark_theme();
     check(resolved(&theme)[at("list-item-normal")].background == dark(WidgetToken::selection),
           "The dark theme recolors the selected row");

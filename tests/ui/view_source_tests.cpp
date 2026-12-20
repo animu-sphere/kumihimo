@@ -4720,8 +4720,8 @@ view Viewport {
           "The toolbar must take the pointer over the scene, and the scene everywhere else");
 }
 
-// A Table written in a view over records presents what the same C++ Table presents, with header columns sized by
-// their declarations, and follows its records when they change each frame.
+// A striped Table written in a view over records presents what the same striped C++ Table presents, with header
+// columns sized by their declarations, and follows its records when they change each frame.
 void table_parity() {
     PlaceholderTextShaper text;
     Runtime cpp({.viewport = {420, 200}, .text = &text}), view({.viewport = {420, 200}, .text = &text});
@@ -4746,7 +4746,7 @@ void table_parity() {
                              {{"kind", "Kind", GridTrack::fraction(2)},
                               {"frame", "Last frame", GridTrack::points(90)},
                               {"session", "Session", GridTrack::fraction(1)}},
-                             rows_of(shown.read()), {.node = {.id = "uploads"}})})
+                             rows_of(shown.read()), {.node = {.id = "uploads"}, .striped = true})})
             .id("root");
     }));
     const auto uploads = view.state("upload_rows", first);
@@ -4759,6 +4759,7 @@ view Uploads {
             label: "Uploads"
             rows: upload_rows
             row_key: kind
+            striped: true
             TableColumn { key: kind label: "Kind" width: 2fr }
             TableColumn { key: frame label: "Last frame" width: 90 }
             TableColumn { key: session label: "Session" }
@@ -4767,7 +4768,7 @@ view Uploads {
 }
 )view",
                                             "uploads.kumihimo"))));
-    same(cpp, view, "A view's Table must present what the C++ Table presents");
+    same(cpp, view, "A view's striped Table must present what the striped C++ Table presents");
     (void)take(cpp.update([&](Change& change) { change.set(shown, second); }));
     (void)take(view.update([&](Change& change) { change.set(uploads, second); }));
     same(cpp, view, "A view's Table must follow its records alike");

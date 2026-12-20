@@ -990,6 +990,8 @@ struct TableProps {
     Props node; // Stable ID required. Its width sizes all columns and its height constrains scrolling.
     StyleDeclarations header;
     StyleDeclarations cell;
+    // Fills every second body row with the canvas token, for wide tables read across; off by default.
+    bool striped = false;
 };
 // A labelled, scrollable table. Each row supplies one cell per column in column order.
 // Use point or fractional column widths so every row uses the same tracks.
@@ -1021,6 +1023,8 @@ struct TreeTableProps {
     StyleDeclarations selected;
     float indent = 16; // Leading space per level in the first column, in logical units.
     bool disabled = false;
+    // Fills every second shown row with the canvas token, counted over the rows expansion shows; off by default.
+    bool striped = false;
 };
 // A TreeView whose rows are DataGrid rows: hierarchical data such as a scene's prims with a column per
 // property. Rows are tree items, so selection, Left/Right disclosure, Home/End, focus recovery,

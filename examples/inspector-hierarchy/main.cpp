@@ -7995,6 +7995,7 @@ void transition_smoke() {
     const auto rest = style(app.view.styles, "hierarchy-item-sphere").background;
     const auto layout = *app.view.layout;
     const auto semantic = take(capture_semantics(app.view.semantic(), 1));
+    const auto target = take(hit_test(app.view.hit(), app.view.center("hierarchy-item-sphere"))).target;
     // Pixels near the row's trailing edge, away from its label.
     CpuFrameCapture frames;
     const auto row = app.view.box("hierarchy-item-sphere").border_box;
@@ -8020,8 +8021,7 @@ void transition_smoke() {
     require(halfway.a > .5f && halfway.a < 1 && halfway.b == 1,
             "Ease-out passes halfway early and fades in the hover hue, not black");
     require(*app.view.layout == layout && take(capture_semantics(app.view.semantic(), 1)) == semantic &&
-                take(hit_test(app.view.hit(), app.view.center("hierarchy-item-sphere"))).target ==
-                    app.view.tree->find("hierarchy-item-sphere"),
+                take(hit_test(app.view.hit(), app.view.center("hierarchy-item-sphere"))).target == target,
             "Easing paint leaves geometry, semantics and hit testing on the accepted view");
     const auto hovered = pixel(app.view.paint);
     const auto eased = pixel(app.present(now + .04));

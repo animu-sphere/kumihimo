@@ -134,8 +134,14 @@ private:
 
 // The look every Button shares: its widget default, which theme tokens restyle.
 std::shared_ptr<const WidgetLook> button_look();
-// The look every TreeTable row shares: the selection fill on a selected row.
+// The look of a collection or table row: a quiet fill under the pointer and, when `selectable`, the selection fill
+// and the focus ring; `divided` adds the row divider and `striped` the alternate row fill.
+std::shared_ptr<const WidgetLook> row_look(bool selectable, bool divided, bool striped = false);
+// A selectable row without a divider: a TreeView row, a CommandPalette row or a SearchableComboBox option.
 std::shared_ptr<const WidgetLook> selectable_row_look();
+// A table's header row and column headers.
+std::shared_ptr<const WidgetLook> table_header_row_look();
+std::shared_ptr<const WidgetLook> table_header_look();
 std::shared_ptr<const WidgetLook> menu_item_look();
 // The look of a focusable element without a look of its own, such as a Dropdown trigger or a Checkbox: the focus
 // ring.
@@ -1028,8 +1034,8 @@ Element CommandPalette(Value<std::string> title, Value<TextEditState> query, std
                          {.node = {.id = prefix + "-list",
                                    .style = {.max_height = props.list_height, .gap = 2.f, .shrink = 1.f},
                                    .source = source}});
-    // Rows keep their ListView roles, actions and names; they take no focus, drop the selection marker
-    // for the active style and gain the category and shortcut parts.
+    // Rows keep their ListView roles, actions and names; they take no focus, no divider between them, and gain the
+    // category and shortcut parts.
     auto collection = std::make_shared<detail::ElementData>(*list.data_);
     if (!collection->children.empty()) {
         auto heading = std::make_shared<detail::ElementData>(*collection->children.front().data_);
@@ -1040,6 +1046,7 @@ Element CommandPalette(Value<std::string> title, Value<TextEditState> query, std
         const auto& item = items[i];
         auto row = std::make_shared<detail::ElementData>(*collection->children[i + 1].data_);
         row->properties["focusable"] = false;
+        row->look = detail::selectable_row_look();
         auto label = row->children.back();
         row->children.clear();
         if (!item.category.empty())
@@ -1169,8 +1176,6 @@ std::shared_ptr<const WidgetLook> detail::button_look() {
     return look;
 }
 
-// A selectable row of a ListView, TreeView, virtual collection or TreeTable: only the selected row fills, with
-// selection.
 // A Menu item: control_radius corners that fill with control_hover under the pointer or while focused, and
 // control_pressed while pressed; a disabled item's label is text_disabled.
 std::shared_ptr<const WidgetLook> detail::menu_item_look() {
@@ -1183,9 +1188,49 @@ std::shared_ptr<const WidgetLook> detail::menu_item_look() {
     return look;
 }
 
-std::shared_ptr<const WidgetLook> detail::selectable_row_look() {
-    static const auto look = std::make_shared<const WidgetLook>(WidgetLook{
-        .states = {{{.selected = true}, {}, {token_binding("background", WidgetToken::selection)}}, focus_ring(0)}});
+// A row of a collection or table. Under the pointer it fills with `control`, quieter than a control's hover; a
+// selectable row then fills with `selection`, which a hovered selected row keeps, and shows the focus ring at its
+// edge; a disabled row's text is `text_disabled`. A divided row draws a 1-unit `border` line along its bottom, the
+// same in every state, so selection moves nothing; a striped row fills with `canvas` at rest.
+std::shared_ptr<const WidgetLook> detail::row_look(bool selectable, bool divided, bool striped) {
+    static const auto looks = [] {
+        std::array<std::shared_ptr<const WidgetLook>, 8> made;
+        for (std::size_t i = 0; i < made.size(); ++i) {
+            const bool selects = i & 1, divides = i & 2, stripes = i & 4;
+            WidgetLook look;
+            if (divides) {
+                look.declarations.border = Edges{0, 0, 1, 0};
+                look.variables.push_back(token_binding("border_color", WidgetToken::border));
+            }
+            if (stripes) look.variables.push_back(token_binding("background", WidgetToken::canvas));
+            look.states.push_back({hovered(), {}, {token_binding("background", WidgetToken::control)}});
+            if (selects) {
+                look.states.push_back({{.selected = true}, {}, {token_binding("background", WidgetToken::selection)}});
+                look.states.push_back(focus_ring(0));
+            }
+            look.states.push_back({{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}});
+            made[i] = std::make_shared<const WidgetLook>(std::move(look));
+        }
+        return made;
+    }();
+    return looks[(selectable ? 1 : 0) | (divided ? 2 : 0) | (striped ? 4 : 0)];
+}
+
+std::shared_ptr<const WidgetLook> detail::selectable_row_look() { return row_look(true, false); }
+
+// A table's header row: a 1-unit `border` line under the column headers.
+std::shared_ptr<const WidgetLook> detail::table_header_row_look() {
+    static const auto look = std::make_shared<const WidgetLook>(
+        WidgetLook{.declarations = {.border = Edges{0, 0, 1, 0}},
+                   .variables = {token_binding("border_color", WidgetToken::border)}});
+    return look;
+}
+
+// A column header: `text_secondary` text at weight 600, on no fill, so weight and color set it apart from the body.
+std::shared_ptr<const WidgetLook> detail::table_header_look() {
+    static const auto look = std::make_shared<const WidgetLook>(
+        WidgetLook{.declarations = {.text = {.weight = std::uint16_t{600}}},
+                   .variables = {token_binding("color", WidgetToken::text_secondary)}});
     return look;
 }
 
@@ -2035,34 +2080,42 @@ detail::Lowerer::collection_row(const std::string& prefix, const std::optional<S
                                 const TreeItem& value, std::size_t depth, bool disabled,
                                 const std::optional<std::string>& parent, bool selected, std::string_view role) {
     const bool menu = role == "menu_item";
+    const bool tree = role == "tree_item";
+    const bool branch = !value.children.empty();
     auto part = [&](std::string id) { return Props{.id = std::move(id), .source = source}; };
     auto entry = std::make_shared<ElementData>();
     entry->props = part(prefix + "-item-" + value.key);
     entry->props.style.direction = FlexDirection::row;
-    entry->props.style.padding = Edges{2, 4, 2, static_cast<float>(depth - 1) * 16 + 4};
-    entry->props.style.gap = 4.f;
+    // A tree leaf leaves the disclosure's 16 units and the gap empty, so the labels of one level line up.
+    constexpr float disclosure = 16, gap = 4;
+    const float gutter = tree && !branch ? disclosure + gap : 0;
+    entry->props.style.padding = Edges{2, 4, 2, static_cast<float>(depth - 1) * 16 + 4 + gutter};
+    entry->props.style.gap = gap;
     entry->action = value.action;
     entry->arguments = value.arguments;
     entry->disabled = disabled;
     entry->properties["collection_role"] = std::string(role);
     if (!menu) entry->properties["selected"] = selected;
     entry->part = menu ? "item" : "row";
-    entry->look = menu ? menu_item_look() : selectable_row_look();
+    // Selection shows as the row's fill alone: no marker is added to the row, so selecting moves nothing. List rows
+    // are divided; tree rows show the hierarchy by indentation and the disclosure alone.
+    entry->look = menu ? menu_item_look() : row_look(true, !tree);
     entry->properties["labelled_by"] = NodeReference{prefix + "-label-" + value.key};
     if (parent) entry->properties["tree_parent"] = NodeReference{*parent};
-    if (!value.children.empty()) {
+    if (branch) {
         entry->properties["expanded"] = value.expanded;
         entry->events["expand"] = value.toggle_action;
         entry->events["collapse"] = value.toggle_action;
-        auto toggle = button(value.expanded ? "-" : "+", value.toggle_action, {},
-                             {.node = part(prefix + "-toggle-" + value.key)}, false);
+        auto node = part(prefix + "-toggle-" + value.key);
+        node.style = {
+            .justify = Justify::center, .align = Align::center, .width = Dimension::points(disclosure), .shrink = 0.f};
+        auto toggle = button(value.expanded ? "-" : "+", value.toggle_action, {}, {.node = std::move(node)}, false);
         auto toggle_data = std::make_shared<ElementData>(*toggle.data_);
         toggle_data->properties["focusable"] = false;
         toggle_data->part = "toggle";
         entry->children.push_back(Element(std::move(toggle_data)));
     }
     const auto named = [](Element element, const char* name) { return Lowerer::part(std::move(element), name); };
-    if (!menu) entry->children.push_back(named(Text(selected ? "*" : " ", {.source = source}), "marker"));
     if (!value.icon.empty()) {
         entry->props.style.align = Align::center;
         entry->children.push_back(named(icon_box(value.icon, prefix + "-icon-" + value.key, source), "icon"));
@@ -2976,12 +3029,12 @@ void detail::Lowerer::table_frame(ElementData& owner, std::string label, std::st
         Text(std::move(label), {.id = prefix + "-title", .style = {.display = Display::none}, .source = source}));
     auto row = table_row(prefix + "-header", {}, widths, source);
     row->part = "header_row";
+    row->look = table_header_row_look();
     row->properties["collection_role"] = std::string("table_row");
     for (const auto& column : columns) {
         auto cell = table_cell(prefix + "-column-" + column.key, header, source);
         cell->part = "header";
-        // A translucent tint over whatever the table sits on, so a dark theme needs no override; rules replace it.
-        cell->defaults.background = Color{.5f, .5f, .5f, .16f};
+        cell->look = table_header_look();
         cell->properties["collection_role"] = std::string("column_header");
         // A label keeps to one line, clipped by its cell, instead of breaking a word in a narrow column.
         auto text = part(Text(column.label, {.source = source}), "header_label");
@@ -3037,9 +3090,11 @@ Element detail::Lowerer::table(std::string label, std::vector<TableColumn> colum
     if (!owner->diagnostics.empty()) return Element(std::move(owner));
 
     table_frame(*owner, std::move(label), editable ? "data_grid" : "table", columns, widths, std::move(props.header));
+    std::size_t index = 0;
     for (auto& record : rows) {
         auto row = table_row(prefix + "-row-" + record.key, {}, widths, source);
         row->part = "row";
+        row->look = row_look(false, true, props.striped && index++ % 2 == 1);
         row->properties["collection_role"] = std::string("table_row");
         for (std::size_t i = 0; i < columns.size(); ++i) {
             auto& value = record.cells[i];
@@ -3120,6 +3175,7 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, std::v
     if (chosen.multiple) owner->properties["multiselectable"] = true;
     SelectionCheck selection(chosen);
     std::set<std::string, std::less<>> keys;
+    std::size_t shown_rows = 0; // Striping counts the rows expansion shows.
     const auto line_part = [&](StyleDeclarations style) {
         auto part = std::make_shared<ElementData>();
         part->props = {.style = std::move(style), .source = source};
@@ -3148,7 +3204,7 @@ Element detail::Lowerer::tree_table(std::string label, ChosenKeys chosen, std::v
         style.display = shown ? Display::grid : Display::none;
         auto row = table_row(id, std::move(style), widths, source);
         row->part = "row";
-        row->look = selectable_row_look();
+        row->look = row_look(true, true, props.striped && shown && shown_rows++ % 2 == 1);
         row->properties["collection_role"] = std::string("tree_item");
         row->properties["selected"] = selected;
         row->properties["labelled_by"] = NodeReference{prefix + "-label-" + value.key};
