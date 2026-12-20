@@ -419,6 +419,51 @@ void tab_look() {
                   .border_color == red,
           "A selected rule on the tab part replaces the underline");
 }
+
+// ListView, TreeView and virtual rows fill when selected, with the selection token in either palette, name their
+// parts after the collection's classes, and a selected rule on the row part replaces the fill.
+void selectable_row_look() {
+    ui::Session session;
+    const ValidationContext actions{{"pick"}};
+    const std::vector<ui::TreeItem> tree{{.key = "scene",
+                                          .label = "Scene",
+                                          .action = "pick",
+                                          .toggle_action = "pick",
+                                          .expanded = true,
+                                          .children = {{.key = "cube", .label = "Cube", .action = "pick"}}}};
+    const auto authored = take(session.lower(
+        ui::Column({ui::ListView("Layers", std::string("normal"),
+                                 {{"normal", "Normal", "pick"}, {"overlay", "Overlay", "pick"}},
+                                 {.node = {.id = "list", .classes = {"Outline"}}}),
+                    ui::TreeView("Scene", std::string("cube"), tree, {.node = {.id = "tree"}}),
+                    ui::VirtualListView("Items", std::string("b"), {{"a", "A", "pick"}, {"b", "B", "pick"}},
+                                        {.node = {.id = "virtual"}, .window = {.item_extent = 20, .viewport = 40}})}),
+        actions));
+    const auto tree_nodes = take(UiTree::create(authored.document, actions));
+    const auto resolved = [&](const Theme* theme = nullptr, StyleSheet sheet = {}) {
+        return take(resolve_styles({tree_nodes.get(), &sheet, {}, authored.styles, theme, authored.defaults}));
+    };
+    const auto at = [&](std::string_view id) { return tree_nodes->find(id)->index; };
+    auto styles = resolved();
+    check(styles[at("list-item-normal")].background == light(WidgetToken::selection) &&
+              styles[at("list-item-overlay")].background == Color{} &&
+              styles[at("tree-item-cube")].background == light(WidgetToken::selection) &&
+              styles[at("tree-item-scene")].background == Color{} &&
+              styles[at("virtual-item-b")].background == light(WidgetToken::selection),
+          "Only the selected rows fill with selection");
+    const auto theme = dark_theme();
+    check(resolved(&theme)[at("list-item-normal")].background == dark(WidgetToken::selection),
+          "The dark theme recolors the selected row");
+    const auto classes = [&](std::string_view id) { return tree_nodes->get(*tree_nodes->find(id))->classes; };
+    check(classes("list-item-normal") == std::vector<std::string>{"Outline::row"} &&
+              classes("list-label-normal") == std::vector<std::string>{"Outline::label"},
+          "Rows and their labels are parts of the collection");
+    const Color red{1, 0, 0, 1};
+    check(resolved(nullptr, {{{StyleSelector::of_class("Outline::row", {.selected = true}),
+                               {.background = red}}}})[at("list-item-normal")]
+                  .background == red,
+          "A selected rule on the row part replaces the fill");
+}
 } // namespace
 
 int main() {
@@ -433,6 +478,7 @@ int main() {
         scrollbar_look();
         text_field_look();
         tab_look();
+        selectable_row_look();
         std::cout << "Widget look checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
