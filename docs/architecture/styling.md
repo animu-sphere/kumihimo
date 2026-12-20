@@ -72,11 +72,11 @@ A `WidgetDefault` is one node's widget default: its own `declarations`, which th
 | `control_pressed` | `Color` | `#D9D9E1` | `#3F3F47` | Button and toast button `active` fill, Slider and ProgressBar track |
 | `border` | `Color` | `#E0E0E6` | `#303036` | Button, toast and text field border, StatusBar top border, SplitPane handle, disabled scrollbar thumb |
 | `border_strong` | `Color` | `#858590` | `#777780` | strong separators, a hovered SplitPane handle and text field border, scrollbar thumb |
-| `text` | `Color` | `#18181B` | `#F4F4F5` | Button label, toast text, text field value, Slider thumb |
-| `text_secondary` | `Color` | `#52525B` | `#A1A1AA` | secondary text, StatusBar text, toast Dismiss, a dragged scrollbar thumb |
+| `text` | `Color` | `#18181B` | `#F4F4F5` | Button label, toast text, text field value, a hovered or selected tab's label, Slider thumb |
+| `text_secondary` | `Color` | `#52525B` | `#A1A1AA` | secondary text, StatusBar text, toast Dismiss, a tab's label, a dragged scrollbar thumb |
 | `text_muted` | `Color` | `#646470` | `#8B8B96` | captions, hints and placeholders, LinePlot axis values and selection marker, a hovered scrollbar thumb |
-| `text_disabled` | `Color` | `#A1A1AA` | `#5C5C66` | Button and toast button `disabled` label, a disabled text field's value, disabled Slider fill and thumb |
-| `accent` | `Color` | `#5558D9` | `#A5A6FF` | emphasis, selection, toast action, Slider and ProgressBar fill, Spinner dots, a dragged SplitPane handle |
+| `text_disabled` | `Color` | `#A1A1AA` | `#5C5C66` | Button and toast button `disabled` label, a disabled text field's value or tab label, disabled Slider fill and thumb |
+| `accent` | `Color` | `#5558D9` | `#A5A6FF` | emphasis, selection, toast action, the selected tab's underline, Slider and ProgressBar fill, Spinner dots, a dragged SplitPane handle |
 | `on_accent` | `Color` | `#FFFFFF` | `#18181B` | text on `accent` |
 | `focus` | `Color` | `#5558D9` | `#A5A6FF` | Button, toast button and text field `focus` border, a focused SplitPane handle and scrollbar thumb |
 | `selection` | `Color` | `#E6E6FA` | `#2C2D4F` | a selected TreeTable row's fill |
@@ -112,7 +112,9 @@ The [SplitPane](../guides/split-pane.md) handle look fills it with `border`, `bo
 
 The [scrollbar](../guides/scrollbar.md) looks fill the track with `control` and give the thumb 3-unit corners in `border_strong`, then `text_muted` on hover, `text_secondary` while dragged, `focus` when focused and `border` when disabled; the `hovered` and `focused` props start the thumb at `text_muted` or `focus`. The track's thickness and the thumb's size stay instance declarations.
 
-The [text field](../guides/text-number-input.md#restyle-its-parts) looks box a value in a `surface` fill inside a 1-unit `border` border with `control_radius` corners, `control_padding` and at least `control_height`; the border turns `border_strong` on hover and `focus` when focused, and a disabled value turns `text_disabled`. A TextInput, TextEditor or NumberInput, and each VectorInput component, gives the look to its `field` part, whose hover and focus states match the owner and whose value inherits the owner's text color, with the TextEditor's lines from the top and a TextInput's or TextEditor's label `gap_small` above; a SearchBox and a FilePathInput's path field carry it themselves, with `text` text. Placeholders are `text_muted`. Widgets other than Button, StatusBar, the toasts, TreeTable rows, LinePlot, Slider, ProgressBar, Spinner, SplitPane, the scrollbars and the text fields keep their earlier defaults until they read tokens.
+The [text field](../guides/text-number-input.md#restyle-its-parts) looks box a value in a `surface` fill inside a 1-unit `border` border with `control_radius` corners, `control_padding` and at least `control_height`; the border turns `border_strong` on hover and `focus` when focused, and a disabled value turns `text_disabled`. A TextInput, TextEditor or NumberInput, and each VectorInput component, gives the look to its `field` part, whose hover and focus states match the owner and whose value inherits the owner's text color, with the TextEditor's lines from the top and a TextInput's or TextEditor's label `gap_small` above; a SearchBox and a FilePathInput's path field carry it themselves, with `text` text. Placeholders are `text_muted`.
+
+The [tab](../guides/tabs-toolbar.md#restyle-its-parts) look gives each tab 4 by 10 units of padding over a transparent 2-unit bottom border and a `text_secondary` label; hover turns the label `text`, the selected tab's border `accent` and its label `text`, and a disabled tab's label `text_disabled`. Widgets other than Button, StatusBar, the toasts, TreeTable rows, LinePlot, Slider, ProgressBar, Spinner, SplitPane, the scrollbars, the text fields and the tabs keep their earlier defaults until they read tokens.
 
 ## Implemented widget parts
 
@@ -135,6 +137,7 @@ A widget can name the nodes it generates as public parts, so a sheet styles a ma
 | [SplitPane](../guides/split-pane.md) | `first`, `handle` and `second`; the panes' content takes none |
 | [VerticalScrollbar and HorizontalScrollbar](../guides/scrollbar.md) | the track carries its [look](#implemented-widget-looks); `thumb` |
 | [TextInput, TextEditor and NumberInput](../guides/text-number-input.md#restyle-its-parts) | `label`, then `field`, which carries the field [look](#implemented-widget-looks), and in it `value`; a NumberInput's steppers take none |
+| [Tabs](../guides/tabs-toolbar.md#restyle-its-parts) | `list`, and in it each `tab`, which carries its [look](#implemented-widget-looks), holding its `label`; `panel`, whose content takes none |
 | [VectorInput](../guides/vector-input.md) | `label`, then `fields`, and in it each `component`, holding its own `label`, `field` and `value`, which take `<class>::component::<part>` |
 | [SearchBox](../guides/search-box.md) | its root carries the field [look](#implemented-widget-looks); `field`, and in it `value` and `placeholder`; `clear` |
 | [Slider](ui-model.md#implemented-c-form-authoring) | `caption`, and in it `label` and `value`; `track`, and in it `fill` and `thumb`, whose sizes, gaps and colors are widget defaults; pointer presses and drags read the laid-out track and thumb, so a restyled Slider takes the same values |

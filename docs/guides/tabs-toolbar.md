@@ -16,7 +16,11 @@ auto sections = ui::Tabs("Property sections", state.section, {
 
 Tabs require a stable nonempty ID, a nonempty label and at least one tab. Keys must be nonempty and unique, and every tab needs a nonempty label. `CollectionProps::disabled` disables every tab but not the panel; `TabOption::disabled` disables one tab. Invalid input returns `tabs_*` diagnostics through `Session::lower`.
 
-The element is a Column with an 8-unit gap unless `Props::style` sets a direction or gap. Generated IDs are `<id>-list`, `<id>-title`, `<id>-tab-<key>`, `<id>-label-<key>` and `<id>-panel`. The list is a Row with a 2-unit gap; its display-none title names it. Each tab is a Box with 4/10-unit padding and a 2-unit bottom border that is blue for the selected tab and transparent otherwise; its label Text is its only child. The tab's padding, border and border color are local declarations, so stylesheet rules can add hover/active backgrounds, text color or an outline but do not replace the indicator. The panel is a Column holding the supplied elements.
+The element is a Column with an 8-unit gap unless `Props::style` sets a direction or gap. Generated IDs are `<id>-list`, `<id>-title`, `<id>-tab-<key>`, `<id>-label-<key>` and `<id>-panel`. The list is a Row with a 2-unit gap; its display-none title names it. Each tab is a Box whose label Text is its only child. The panel is a Column holding the supplied elements.
+
+### Restyle its parts
+
+Each tab carries the tab [look](../architecture/styling.md#implemented-widget-looks): 4/10-unit padding over a 2-unit bottom border that is transparent, with a `text_secondary` label. Hover brings the label to `text`; the selected tab's border is `accent` with a `text` label; a disabled tab's label is `text_disabled`. The border's space is always there, so no state moves a label. The Tabs name `list`, `tab`, `label` and `panel` as [parts](../architecture/styling.md#implemented-widget-parts), so `of_class("Sections::tab", {.selected = true})` restyles the selected tab of every Tabs with the class `Sections`, and theme and sheet rules replace the look as for any widget default. A focused tab shows no indicator of its own yet.
 
 ## Compose a toolbar
 

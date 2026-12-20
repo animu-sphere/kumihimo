@@ -369,6 +369,56 @@ void text_field_look() {
                   .background == red,
           "A rule on the field part replaces its look");
 }
+
+// Each tab reads the tab tokens: a transparent underline with a secondary label, an accent underline and text label
+// when selected, a text label on hover and a dimmed disabled label; the dark theme recolors without moving; the
+// parts take the Tabs' classes; a part rule replaces the indicator.
+void tab_look() {
+    ui::Session session;
+    const ValidationContext actions{{"pick"}};
+    const auto authored = take(session.lower(
+        ui::Column(
+            {ui::Tabs("Sections", "general",
+                      {{"general", "General", "pick"}, {"display", "Display", "pick"}, {"off", "Off", "pick", true}},
+                      {ui::Text("Panel")}, {.node = {.id = "sections", .classes = {"Pane"}}})}),
+        actions));
+    const auto tree = take(UiTree::create(authored.document, actions));
+    const auto resolved = [&](InteractionState state = {}, const Theme* theme = nullptr, StyleSheet sheet = {}) {
+        return take(resolve_styles({tree.get(), &sheet, std::move(state), authored.styles, theme, authored.defaults}));
+    };
+    const auto at = [&](std::string_view id) { return tree->find(id)->index; };
+    auto styles = resolved();
+    const auto& selected = styles[at("sections-tab-general")];
+    const auto& other = styles[at("sections-tab-display")];
+    check(selected.border == Edges{0, 0, 2, 0} && selected.padding == Edges{4, 10, 4, 10} &&
+              selected.border_color == light(WidgetToken::accent) && selected.color == light(WidgetToken::text) &&
+              styles[at("sections-label-general")].color == light(WidgetToken::text),
+          "The selected tab underlines in accent with a text label");
+    check(other.border == selected.border && other.border_color == Color{0, 0, 0, 0} &&
+              other.color == light(WidgetToken::text_secondary),
+          "Other tabs keep the underline's space, transparent, with a secondary label");
+    check(resolved({.hovered = {*tree->find("sections-label-display")}})[at("sections-tab-display")].color ==
+                  light(WidgetToken::text) &&
+              styles[at("sections-tab-off")].color == light(WidgetToken::text_disabled),
+          "Hover brings a label to text and a disabled tab dims");
+    const auto theme = dark_theme();
+    const auto darker = resolved({}, &theme);
+    check(darker[at("sections-tab-general")].border_color == dark(WidgetToken::accent) &&
+              darker[at("sections-tab-display")].color == dark(WidgetToken::text_secondary) &&
+              darker[at("sections-tab-general")].padding == selected.padding,
+          "The dark theme recolors the tabs without moving them");
+    check(tree->get(*tree->find("sections-list"))->classes == std::vector<std::string>{"Pane::list"} &&
+              tree->get(*tree->find("sections-tab-general"))->classes == std::vector<std::string>{"Pane::tab"} &&
+              tree->get(*tree->find("sections-label-general"))->classes == std::vector<std::string>{"Pane::label"} &&
+              tree->get(*tree->find("sections-panel"))->classes == std::vector<std::string>{"Pane::panel"},
+          "The list, tabs, labels and panel are parts of the Tabs");
+    const Color red{1, 0, 0, 1};
+    check(resolved({}, nullptr,
+                   {{{StyleSelector::of_class("Pane::tab", {.selected = true}),
+                      {.border_color = red}}}})[at("sections-tab-general")]
+                  .border_color == red,
+          "A selected rule on the tab part replaces the underline");
+}
 } // namespace
 
 int main() {
@@ -382,6 +432,7 @@ int main() {
         split_handle_look();
         scrollbar_look();
         text_field_look();
+        tab_look();
         std::cout << "Widget look checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

@@ -2422,6 +2422,25 @@ Element RadioGroup(std::string label, Binding<std::string> selected, std::vector
 }
 
 // Tabs, and with `fill` a dock stack whose panel part takes the remaining height and clips.
+namespace {
+// A tab: 4 by 10 units of padding over a transparent 2-unit underline, in text_secondary; hover brings the label to
+// text, the selected tab underlines in accent with a text label, and a disabled tab dims to text_disabled. The
+// underline's space is always reserved, so no state moves a label.
+std::shared_ptr<const WidgetLook> tab_look() {
+    static const auto look = std::make_shared<const WidgetLook>(WidgetLook{
+        .declarations = {.border = Edges{0, 0, 2, 0},
+                         .padding = Edges{4, 10, 4, 10},
+                         .border_color = Color{0, 0, 0, 0}},
+        .variables = {token_binding("color", WidgetToken::text_secondary)},
+        .states = {{hovered(), {}, {token_binding("color", WidgetToken::text)}},
+                   {{.selected = true},
+                    {},
+                    {token_binding("border_color", WidgetToken::accent), token_binding("color", WidgetToken::text)}},
+                   {{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}});
+    return look;
+}
+} // namespace
+
 Element detail::Lowerer::tabs(std::string label, std::string selected, std::vector<TabOption> tabs,
                               std::vector<Element> panel, CollectionProps props, bool fill) {
     auto data = std::make_shared<detail::ElementData>();
@@ -2438,6 +2457,7 @@ Element detail::Lowerer::tabs(std::string label, std::string selected, std::vect
     auto part = [&](std::string id) { return Props{.id = std::move(id), .source = source}; };
     auto list = std::make_shared<detail::ElementData>();
     list->props = part(prefix + "-list");
+    list->part = "list";
     list->props.style.direction = FlexDirection::row;
     list->props.style.gap = 2.f;
     list->disabled = props.disabled;
@@ -2456,21 +2476,22 @@ Element detail::Lowerer::tabs(std::string label, std::string selected, std::vect
         found_selection = found_selection || current;
         auto entry = std::make_shared<detail::ElementData>();
         entry->props = part(prefix + "-tab-" + tab.key);
-        entry->props.style.border = Edges{0, 0, 2, 0};
-        entry->props.style.padding = Edges{4, 10, 4, 10};
-        entry->props.style.border_color = current ? Color{0.25f, 0.5f, 0.85f, 1} : Color{0, 0, 0, 0};
+        entry->part = "tab";
+        entry->look = tab_look();
         entry->action = std::move(tab.action);
         entry->disabled = tab.disabled;
         entry->properties["collection_role"] = std::string("tab");
         entry->properties["selected"] = current;
         entry->properties["labelled_by"] = NodeReference{prefix + "-label-" + tab.key};
-        entry->children.push_back(Text(std::move(tab.label), part(prefix + "-label-" + tab.key)));
+        entry->children.push_back(
+            Lowerer::part(Text(std::move(tab.label), part(prefix + "-label-" + tab.key)), "label"));
         list->children.push_back(Element(std::move(entry)));
     }
     if (!tabs.empty() && !found_selection) error("tabs_selection", "Select an existing tab key.");
     data->children.push_back(Element(std::move(list)));
     auto content = std::make_shared<detail::ElementData>();
     content->props = part(prefix + "-panel");
+    content->part = "panel";
     content->props.style.direction = FlexDirection::column;
     if (fill) {
         content->props.style.grow = 1.f;
@@ -2481,6 +2502,7 @@ Element detail::Lowerer::tabs(std::string label, std::string selected, std::vect
     content->children = std::move(panel);
     data->children.push_back(Element(std::move(content)));
     data->props = std::move(props.node);
+    data->owns_parts = true;
     if (!data->props.style.direction) data->props.style.direction = FlexDirection::column;
     if (!data->props.style.gap) data->props.style.gap = 8.f;
     return Element(std::move(data));
