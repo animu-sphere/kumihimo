@@ -147,8 +147,8 @@ void composition_and_semantics() {
     const auto& none = find(list, "material-option-none");
     check(none.properties.at("collection_role") == text("option") &&
               none.properties.at("focusable") == Property{false} && none.properties.at("selected") == Property{false} &&
-              none.events.at("activate") == "material.none" && none.children[0].properties.at("text") == text("*") &&
-              find(list, "material-option-brick").children[0].properties.at("text") == text(" "),
+              none.events.at("activate") == "material.none" && none.children[0].properties.contains("vector_image") &&
+              !find(list, "material-option-brick").children[0].properties.contains("vector_image"),
           "Options take no focus and mark the chosen option");
     check(!f.find_box("material-list"), "A closed list must not be displayed");
     const auto closed = take(build_semantic_tree(f.semantic()));

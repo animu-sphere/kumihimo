@@ -1411,12 +1411,18 @@ std::optional<Result<RuntimeUpdate>> Runtime::slide(const InputEvent& event, Com
         if (!hit) return fail<RuntimeUpdate>(hit);
         if (!hit.value->target) return std::nullopt;
         for (const auto& [id, control] : view.sliders) {
-            // The track or what it holds: the fill, the thumb and the room after the thumb.
+            // The track or anything it holds: the rail, the fill and the thumb.
             const auto track = view.tree->find(id + "-track");
             if (!track) continue;
-            const auto held = view.tree->children(*track);
-            if (*hit.value->target != *track && std::find(held.begin(), held.end(), *hit.value->target) == held.end())
-                continue;
+            std::vector<NodeHandle> held{*track};
+            bool inside = false;
+            while (!held.empty() && !inside) {
+                const auto node = held.back();
+                held.pop_back();
+                inside = node == *hit.value->target;
+                for (const auto child : view.tree->children(node)) held.push_back(child);
+            }
+            if (!inside) continue;
             // The drag holds the Slider before it is restyled, so its press already shows it active.
             slider_ = SliderDrag{id, down->pointer};
             auto grabbed = grab(view, view.tree->find(id));

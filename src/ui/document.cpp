@@ -76,9 +76,12 @@ void check_tabs_toolbar(const UiNode& node, const std::string& path, std::string
     }
     if (role == "listbox" && (!node.id || !node.properties.contains(property_names::popup_anchor)))
         error("listbox_popup", path, "Give the listbox a stable ID and popup_anchor.");
-    if (((parent_role == "listbox" && role != "option") || parent_role == "option") &&
-        (node.kind != NodeKind::text || interactive))
-        error("listbox_child", path, "Listboxes contain options and noninteractive Text; options contain Text.");
+    // An option presents its label and check: noninteractive Text and presentational Boxes, such as the check icon.
+    if ((parent_role == "listbox" && role != "option" && (node.kind != NodeKind::text || interactive)) ||
+        (parent_role == "option" && (interactive || !role.empty())))
+        error("listbox_child", path,
+              "Listboxes contain options and noninteractive Text; options contain noninteractive Text and "
+              "presentational Boxes.");
     if (role == "option" && !node.events.contains("activate"))
         error("option_action", path + "/events/activate", "Give each option a registered selection action.");
 }
@@ -490,10 +493,13 @@ std::vector<Diagnostic> detail::validate_document_parts(std::uint32_t version, c
             error("menu_popup", path, "Give the Menu a stable ID and popup_anchor.");
         if (role == "menu_item" && parent_role == "menu" && node.properties.contains(property_names::expanded))
             submenu_items.insert(path);
-        if (((parent_role == "menu" && role != "menu_item") || parent_role == "menu_item") &&
-            (node.kind != NodeKind::text || !node.events.empty() || marked(property_names::focusable)))
+        // A menu item presents its label and its submenu arrow: noninteractive Text and presentational Boxes.
+        const bool menu_interactive = !node.events.empty() || marked(property_names::focusable);
+        if ((parent_role == "menu" && role != "menu_item" && (node.kind != NodeKind::text || menu_interactive)) ||
+            (parent_role == "menu_item" && (menu_interactive || !role.empty())))
             error("menu_child", path,
-                  "Menus contain command items and noninteractive Text, not nested controls or menus.");
+                  "Menus contain command items and noninteractive Text; items contain noninteractive Text and "
+                  "presentational Boxes, not nested controls or menus.");
         if (role == "tree_item" || detail::tree_owner_role(parent_role)) tree_entries.push_back({&node, parent, path});
         if (node.properties.contains(property_names::tree_parent) && role != "tree_item")
             error("collection_state", path + "/properties/tree_parent", "Only tree items have a logical tree parent.");

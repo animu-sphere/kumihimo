@@ -756,11 +756,12 @@ void controlled_dropdown() {
     check(expanded.document.root.children.size() == 3 && expanded.styles[0].gap == 4 &&
               expanded.styles[0].direction == FlexDirection::column &&
               expanded.document.root.children[1].id == "theme-option-system" &&
-              expanded.document.root.children[1].children[0].properties.at("text") ==
-                  Property{std::string("* System")} &&
+              expanded.document.root.children[1].children[0].properties.contains("vector_image") &&
+              expanded.document.root.children[1].children[1].properties.at("text") == Property{std::string("System")} &&
+              !expanded.document.root.children[2].children[0].properties.contains("vector_image") &&
               expanded.document.root.children[2].properties.at("disabled") == Property{true} &&
               expanded.document.root.children[2].events.at("activate") == "dark",
-          "Expanded choices must retain stable keys, selection, disabled state and ordinary actions");
+          "Expanded choices must retain stable keys, a check on the chosen one, disabled state and ordinary actions");
     // Each class of the Dropdown names its parts; the options are not parts.
     const auto& parts = expanded.document.root.children[0];
     check(parts.classes == std::vector<std::string>{"control::trigger"} &&
@@ -820,17 +821,21 @@ void controlled_slider() {
     check(root.events.at("activate") == "toggle" && root.properties.at("focusable") == Property{true} &&
               root.children[0].children[0].properties.at("text") == Property{std::string("Volume:")} &&
               root.children[0].children[1].properties.at("text") == Property{std::string("30")} &&
-              root.children[1].id == "volume-track" && root.children[1].children[0].id == "volume-fill" &&
-              root.children[1].children[1].id == "volume-thumb" && first.styles[5].grow == .5f &&
-              first.styles[7].grow == .5f,
+              root.children[1].id == "volume-track" && root.children[1].children[0].id == "volume-rail" &&
+              root.children[1].children[0].children[0].id == "volume-fill" &&
+              root.children[1].children[1].children[1].id == "volume-thumb" && first.styles[6].grow == .5f &&
+              first.styles[7].grow == .5f && first.styles[9].grow == .5f && first.styles[11].grow == .5f,
           "Slider caption, identity or thumb position differs");
-    // The track, fill and thumb look is widget defaults, which rules replace; the value decides only the shares.
+    // The track stacks the rail, which holds the fill, under the thumb's row. Their look is widget defaults, which
+    // rules replace; the value decides only the shares.
     check(first.defaults.size() == first.styles.size() &&
               first.defaults[4].declarations.width == Dimension::points(200) &&
-              first.defaults[6].declarations.width == Dimension::points(8) && !first.styles[4].width &&
-              !first.styles[6].width && first.defaults[0].declarations == kumihimo::StyleDeclarations{} &&
+              first.defaults[4].declarations.display == Display::stack &&
+              first.defaults[10].declarations.width == Dimension::points(16) && !first.styles[4].width &&
+              !first.styles[10].width && first.defaults[0].declarations == kumihimo::StyleDeclarations{} &&
               first.defaults[0].look && first.defaults[4].look && first.defaults[5].look && first.defaults[6].look &&
-              !first.defaults[7].look && !first.styles[5].background && !first.styles[6].background,
+              first.defaults[10].look && !first.defaults[7].look && !first.defaults[8].look &&
+              !first.defaults[9].look && !first.styles[6].background && !first.styles[10].background,
           "A Slider's generated look must be widget defaults and shared looks");
     const auto classed =
         take(ui.lower(Slider("Volume", 30, range, "toggle", {.node = {.id = "volume", .classes = {"Hud"}}}), actions));
@@ -839,16 +844,18 @@ void controlled_slider() {
               hud.children[0].children[0].classes == std::vector<std::string>{"Hud::label"} &&
               hud.children[0].children[1].classes == std::vector<std::string>{"Hud::value"} &&
               hud.children[1].classes == std::vector<std::string>{"Hud::track"} &&
-              hud.children[1].children[0].classes == std::vector<std::string>{"Hud::fill"} &&
-              hud.children[1].children[1].classes == std::vector<std::string>{"Hud::thumb"} &&
-              hud.children[1].children[2].classes.empty(),
-          "A Slider's caption, label, value, track, fill and thumb must be parts");
+              hud.children[1].children[0].classes == std::vector<std::string>{"Hud::rail"} &&
+              hud.children[1].children[0].children[0].classes == std::vector<std::string>{"Hud::fill"} &&
+              hud.children[1].children[0].children[1].classes.empty() && hud.children[1].children[1].classes.empty() &&
+              hud.children[1].children[1].children[1].classes == std::vector<std::string>{"Hud::thumb"} &&
+              hud.children[1].children[1].children[0].classes.empty(),
+          "A Slider's caption, label, value, track, fill, rail and thumb must be parts");
     check(validate_sources(first.document, first.sources).empty() &&
               first.sources.nodes.back().style_argument == origin,
           "Slider generated parts lost caller provenance");
     const auto disabled = take(ui.lower(Slider("Volume", 80, range, "toggle", {.disabled = true}), actions));
-    check(disabled.document.root.properties.at("disabled") == Property{true} && disabled.styles[5].grow == 1.f &&
-              disabled.styles[7].grow == 0.f && first.styles[5].grow == .5f,
+    check(disabled.document.root.properties.at("disabled") == Property{true} && disabled.styles[6].grow == 1.f &&
+              disabled.styles[7].grow == 0.f && first.styles[6].grow == .5f,
           "Slider disabled/max replacement changed earlier candidate");
     check(take(slider_value_at(range, -100)) == -20 && take(slider_value_at(range, 100)) == 80 &&
               take(slider_value_at(range, .525)) == 35 && take(slider_value_at(range, .524)) == 30,
@@ -877,8 +884,9 @@ void controlled_slider() {
               "Invalid Slider value accepted or unlocated");
     }
     check(!ui.lower(Slider("Volume", 30, range, "unknown"), actions), "Unregistered Slider action accepted");
+    // A Slider is four levels deep: its root, the track, the rail and the fill.
     auto deepest = Slider("Volume", 30, range, "toggle");
-    for (std::size_t i = 3; i < max_document_depth; ++i) deepest = Column({deepest});
+    for (std::size_t i = 4; i < max_document_depth; ++i) deepest = Column({deepest});
     check(bool(ui.lower(deepest, actions)) && !ui.lower(Column({deepest}), actions),
           "Slider generated parts bypassed depth bounds");
 }

@@ -2491,7 +2491,7 @@ style Value {
     expect("style S { part value { part label { } } }" + plain, "view_syntax", "label",
            "A part block must not hold another");
     check(find_view_widget("Dropdown")->parts.size() == 4 && find_view_widget("Checkbox")->parts.size() == 2 &&
-              find_view_widget("Accordion")->parts.size() == 5 && find_view_widget("Slider")->parts.size() == 6 &&
+              find_view_widget("Accordion")->parts.size() == 5 && find_view_widget("Slider")->parts.size() == 7 &&
               find_view_widget("Button")->parts.size() == 2 && find_view_widget("Text")->parts.empty(),
           "The schema must list each kind's parts");
 }
@@ -2667,14 +2667,9 @@ view Volume {
 style Hud {
     part caption { gap: 12 }
     part value { color: #44CCFF }
-    part track {
-        width: 320
-        height: 24
-        padding: 0 6
-        background: #102030
-        corner_radius: 12
-    }
-    part fill { height: 24  background: #44CCFF }
+    part track { width: 320  padding: 0 6 }
+    part rail { height: 24  background: #102030  corner_radius: 12 }
+    part fill { background: #44CCFF  corner_radius: 12 }
     part thumb {
         width: 24
         height: 24

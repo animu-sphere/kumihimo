@@ -340,7 +340,7 @@ void validation_errors() {
     check(has(validate(malformed, actions), "menu_action", "/root/children/2/children/1/events/activate"),
           "Menu items require a command action");
     malformed = f.document;
-    malformed.root.children.back().children[1].children.push_back(UiNode{});
+    malformed.root.children.back().children[1].children.push_back(UiNode{.events = {{"activate", "save"}}});
     check(has(validate(malformed, actions), "menu_child", "/root/children/2/children/1/children/1"),
           "Menu items cannot contain nested controls");
 }

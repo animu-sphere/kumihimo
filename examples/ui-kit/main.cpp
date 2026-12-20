@@ -133,10 +133,14 @@ public:
     ui::Runtime& app() { return app_; }
     TextShaper& text() { return text_; }
     // Opens the named overlays: "overlays" for the anchored and floating ones, at most one of which is a menu at
-    // a position, or "modal", "dialog" or "palette" for the one Modal a document can hold. A Popup's anchor and a
-    // pointer are positions on the accepted screen, so the overlays open after it is laid out.
+    // a position, "choices" for the choice lists and a submenu, or "modal", "dialog" or "palette" for the one Modal
+    // a document can hold. A Popup's anchor and a pointer are positions on the accepted screen, so the overlays open
+    // after it is laid out.
     void open(std::string overlays, Point context = {}, Point drag = {}) {
         take(app_.update([&](ui::Change& change) {
+            const bool choices = overlays == "choices";
+            change.set(theme_open_, choices);
+            change.set(density_open_, choices);
             change.set(overlay_, std::move(overlays));
             change.set(context_, context);
             change.set(drag_, drag);
@@ -174,9 +178,9 @@ private:
         state("general_open", true);
         state("advanced_open", false);
         state("theme", std::string("light"));
-        state("theme_open", false);
+        theme_open_ = state("theme_open", false);
         state("density", std::string("standard"));
-        state("density_open", false);
+        density_open_ = state("density_open", false);
         state("quality", std::string("final"));
         state("tint", HsvColor{245, .6, .85});
         state("tint_open", false);
@@ -196,16 +200,31 @@ private:
         const std::string act = activate_.id();
         const auto shown = overlay_.read();
         auto view = take(view_.compose(names_));
-        auto menus = ui::MenuBar("Application",
-                                 {{"file", "File", act, {{"new", "New", act}, {"open", "Open", act}}},
-                                  {"edit", "Edit", act, {{"undo", "Undo", act}}},
-                                  {"view", "View", act, {{"tokens", "Tokens", act}}}},
-                                 {.node = {.id = "menu-bar"},
-                                  .open = shown == "overlays" ? std::optional<std::string>("file") : std::nullopt});
+        const bool choices = shown == "choices";
+        auto menus =
+            ui::MenuBar("Application",
+                        {{"file",
+                          "File",
+                          act,
+                          {{"new", "New", act},
+                           {"open", "Open", act},
+                           {"recent",
+                            "Open Recent",
+                            act,
+                            false,
+                            {{"scene", "scene.kumihimo", act}, {"kit", "ui-kit.kumihimo", act}}}}},
+                         {"edit", "Edit", act, {{"undo", "Undo", act}}},
+                         {"view", "View", act, {{"tokens", "Tokens", act}}}},
+                        {.node = {.id = "menu-bar"},
+                         .open = shown == "overlays" || choices ? std::optional<std::string>("file") : std::nullopt,
+                         .submenus = choices ? std::vector<std::string>{"recent"} : std::vector<std::string>{}});
         auto searchable = ui::SearchableComboBox(
             "Font", take(app_.text_edit_state("Inter")), "inter",
             {{"inter", "Inter", act}, {"noto", "Noto Sans CJK", act}, {"mono", "JetBrains Mono", act}}, {act, act},
-            {.node = {.id = "searchable-combo-box"}, .placeholder = "Choose a font"});
+            {.node = {.id = "searchable-combo-box"},
+             .open = choices,
+             .active = choices ? std::optional<std::string>("inter") : std::nullopt,
+             .placeholder = "Choose a font"});
         const std::vector<ui::TreeItem> tree{
             {"scene", "Scene", act, act, true, false, {{"cube", "Cube", act}, {"light", "Light", act}}},
             {"assets", "Assets", act}};
@@ -375,6 +394,7 @@ private:
     ui::CommandHandle activate_, scroll_;
     Signal<TextEditState> notes_, search_;
     Signal<std::string> overlay_;
+    Signal<bool> theme_open_, density_open_;
     Signal<Point> context_, drag_;
 };
 
@@ -432,6 +452,10 @@ constexpr Scenario scenarios[] = {
      "Anchored and floating overlays open: the File menu, a Popup, a Tooltip, a Menu, a ContextMenu, a DragPreview "
      "and a Portal",
      [](Kit& kit) { kit.open("overlays", center(kit.app(), "tree-table"), center(kit.app(), "virtual-list-view")); }},
+    {"choices",
+     "Choice lists open: the expanded Dropdown, the ComboBox and SearchableComboBox lists with their chosen options "
+     "checked, and the File menu's Open Recent submenu",
+     [](Kit& kit) { kit.open("choices"); }},
     {"modal", "A Modal over the screen: a progress card on the scrim", [](Kit& kit) { kit.open("modal"); }},
     {"dialog", "A Dialog over the screen: a title, a message and two buttons", [](Kit& kit) { kit.open("dialog"); }},
     {"palette", "A CommandPalette over the screen: a search field, categories, shortcuts and an active row",

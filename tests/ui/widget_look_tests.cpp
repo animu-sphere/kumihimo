@@ -205,8 +205,9 @@ style Narrow { part label { width: 70 } }
     check(tree.style("tree-toggle-scene").background == Color{} && tree.style("tree-toggle-scene").padding == Edges{},
           "A tree's disclosure toggle has no Button look");
 }
-// A Slider's track, fill and thumb read the tokens: a dark switch restyles them without moving the thumb, a disabled
-// Slider mutes its fill and thumb, and a rule on a part replaces its look.
+// A Slider's rail, fill and thumb read the tokens: a 6-unit control_pressed rail holding the accent fill, under a
+// 16-unit surface thumb in an accent ring centered on it. A dark switch restyles them without moving the thumb, a
+// disabled Slider mutes its fill and the thumb's ring, focus rings the track, and a rule on a part replaces its look.
 void slider_look() {
     const auto sliders = [](StyleSheet sheet = {}) {
         auto f = std::make_unique<Fixture>(std::move(sheet));
@@ -218,20 +219,32 @@ void slider_look() {
         return f;
     };
     auto f = sliders();
-    check(f->style("volume-track").background == light(WidgetToken::control_pressed) &&
+    check(f->style("volume-rail").background == light(WidgetToken::control_pressed) &&
               f->style("volume-fill").background == light(WidgetToken::accent) &&
-              f->style("volume-thumb").background == light(WidgetToken::text) &&
+              f->style("volume-thumb").background == light(WidgetToken::surface) &&
+              f->style("volume-thumb").border_color == light(WidgetToken::accent) &&
+              f->style("volume-track").background == Color{} &&
               f->style("volume").gap == std::get<float>(default_token_value(WidgetToken::gap_small)),
-          "A Slider shows the track, accent fill and text thumb tokens and the small gap");
+          "A Slider shows the rail, accent fill and ringed surface thumb tokens and the small gap");
+    const auto rail = f->box("volume-rail"), thumb = f->box("volume-thumb"), fill = f->box("volume-fill");
+    const auto middle = [](Rect r) { return r.origin.y + r.size.height / 2; };
+    check(rail.size.height == 6 && thumb.size.width == 16 && thumb.size.height == 16 &&
+              f->box("volume-track").size.height == 16 && middle(thumb) == middle(rail) &&
+              fill.origin.x + fill.size.width == thumb.origin.x + thumb.size.width / 2,
+          "The thumb is centered on the 6-unit rail and the fill reaches its center");
     check(f->style("locked-fill").background == light(WidgetToken::text_disabled) &&
-              f->style("locked-thumb").background == light(WidgetToken::text_disabled) &&
-              f->style("locked-track").background == light(WidgetToken::control_pressed),
-          "A disabled Slider mutes its fill and thumb");
-    const auto thumb = f->box("volume-thumb");
+              f->style("locked-thumb").border_color == light(WidgetToken::text_disabled) &&
+              f->style("locked-rail").background == light(WidgetToken::control_pressed),
+          "A disabled Slider mutes its fill and the thumb's ring");
+    check(!f->style("volume-track").outline, "The track has no focus ring at rest");
+    take(f->app.update([](ui::Change& change) { change.focus("volume"); }));
+    check(f->style("volume-track").outline && f->style("volume-track").outline->color == light(WidgetToken::focus) &&
+              f->style("volume-track").corner_radius == 8 && !f->style("volume").outline,
+          "Focus rings the track");
     take(f->app.update([](ui::Change& change) { change.theme(dark_theme()); }));
     check(f->style("volume-fill").background == dark(WidgetToken::accent) &&
-              f->style("volume-track").background == dark(WidgetToken::control_pressed) &&
-              f->style("volume-thumb").background == dark(WidgetToken::text) && f->box("volume-thumb") == thumb,
+              f->style("volume-rail").background == dark(WidgetToken::control_pressed) &&
+              f->style("volume-thumb").background == dark(WidgetToken::surface) && f->box("volume-thumb") == thumb,
           "The dark theme changes the Slider's tokens and keeps its thumb in place");
     auto ruled = sliders({{{StyleSelector::of_class("Hud::fill"), {.background = Color{1, 0, 0, 1}}}}});
     check(ruled->style("volume-fill").background == Color{1, 0, 0, 1} &&
@@ -521,8 +534,10 @@ void selectable_row_look() {
 }
 
 // Disclosure and choice marks are 16-unit vector icons in text_secondary, text_disabled while disabled: a tree
-// branch's triangle and an Accordion's chevron turn with expansion, a Dropdown's chevron with its open state, and no
-// mark is Text. A tree disclosure is named Expand or Collapse; a Dropdown trigger by its label and value alone.
+// branch's triangle and an Accordion's chevron turn with expansion, a Dropdown's chevron with its open state, and a
+// submenu item ends in a right chevron. A chosen option of a Dropdown, ComboBox or SearchableComboBox shows an accent
+// check icon, the others an empty check column, and no mark is Text. A tree disclosure is named Expand or Collapse; a
+// Dropdown trigger and its options by their text alone.
 void disclosure_marks() {
     Fixture f;
     const auto tree = [&](bool expanded) {
@@ -538,6 +553,59 @@ void disclosure_marks() {
                                  ui::Dropdown("Theme", "light", {{"light", "Light", "app.save"}}, "app.save",
                                               {.node = {.id = "theme"}})})
                          .id("root")));
+    Fixture choices;
+    const auto marks = [&] {
+        auto combo = ui::ComboBox("Density", "standard",
+                                  {{"compact", "Compact", "app.save"}, {"standard", "Standard", "app.save"}},
+                                  "app.save", {.node = {.id = "density"}, .open = true});
+        auto font = ui::SearchableComboBox("Font", take(choices.app.text_edit_state("Inter")), "inter",
+                                           {{"inter", "Inter", "app.save"}, {"mono", "Mono", "app.save"}},
+                                           {"app.save", "app.save"}, {.node = {.id = "font"}, .open = true});
+        auto menus = ui::MenuBar("Application",
+                                 {{"file",
+                                   "File",
+                                   "app.save",
+                                   {{"recent", "Open Recent", "app.save", false, {{"a", "a.kumihimo", "app.save"}}}}}},
+                                 {.node = {.id = "bar"}, .open = "file"});
+        std::vector<ui::Element> children{ui::Dropdown("Mode", "dark",
+                                                       {{"light", "Light", "app.save"}, {"dark", "Dark", "app.save"}},
+                                                       "app.save", {.node = {.id = "mode"}, .expanded = true}),
+                                          std::move(combo.field),
+                                          std::move(font.field),
+                                          std::move(menus.bar),
+                                          std::move(combo.list),
+                                          std::move(font.list)};
+        for (auto& menu : menus.menus) children.push_back(std::move(menu));
+        return ui::Column(std::move(children)).id("marks");
+    };
+    take(choices.app.mount(marks()));
+    {
+        const auto& nodes = choices.app.presentation().tree;
+        const auto& resolved = choices.app.presentation().styles;
+        // The check column that starts an option, and whether it holds the check icon.
+        const auto check_of = [&](std::string_view option) { return nodes.children(choices.node(option)).front(); };
+        const auto checked = [&](std::string_view option) {
+            const auto mark = check_of(option);
+            return nodes.get(mark)->properties.contains("vector_image") &&
+                   resolved[mark.index].color == light(WidgetToken::accent) && choices.box(option).size.height >= 16;
+        };
+        const auto empty = [&](std::string_view option) {
+            const auto mark = check_of(option);
+            return !nodes.get(mark)->properties.contains("vector_image") &&
+                   !nodes.get(mark)->properties.contains("text");
+        };
+        check(checked("mode-option-dark") && empty("mode-option-light") &&
+                  take(choices.app.semantic("mode-option-dark")).name == "Dark",
+              "A Dropdown's chosen option shows an accent check icon and keeps its name");
+        check(checked("density-option-standard") && empty("density-option-compact"),
+              "A ComboBox's chosen option shows an accent check icon");
+        check(checked("font-option-inter") && empty("font-option-mono"),
+              "A SearchableComboBox's chosen option shows an accent check icon");
+        const auto arrow = choices.node("bar-file-menu-arrow-recent");
+        check(nodes.get(arrow)->properties.contains("vector_image") && !nodes.get(arrow)->properties.contains("text") &&
+                  resolved[arrow.index].color == light(WidgetToken::text_secondary),
+              "A submenu item ends in a chevron icon");
+    }
     const auto& tree_nodes = f.app.presentation().tree;
     const auto icon = [&](std::string_view owner) {
         const auto children = tree_nodes.children(f.node(owner));
