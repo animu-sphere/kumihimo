@@ -52,13 +52,13 @@ Compose it anywhere below the root, like any [Modal](modal-dialog.md), which pre
 | ID | Part |
 | --- | --- |
 | `<id>` | The Modal layer, a `dialog` named by the display-none `<id>-title` |
-| `<id>-panel` | A 480-unit Column centered 24 units below the Modal's top edge, white and rounded; `CommandPaletteProps::panel` adds classes and overrides |
+| `<id>-panel` | A 480-unit Column centered 24 units below the Modal's top edge, with 8 units of padding, carrying the panel [look](../architecture/styling.md#implemented-widget-looks), a `surface` card with a `border` border, `surface_radius` corners and a soft shadow; `CommandPaletteProps::panel` adds classes and overrides |
 | `<id>-search` | The SearchBox holding the query, named by the title, with the placeholder `Type a command`; `CommandPaletteProps::search` adds classes and styles |
 | `<id>-list` | A ListView named by the display-none `<id>-list-title` (`Commands`), scrolling beyond `list_height` (220 units) |
 | `<id>-list-item-<key>` | A row requesting its item's action; it takes no focus |
-| `<id>-list-category-<key>` | The muted `<category>:` Text before the label, when the category is not empty |
+| `<id>-list-category-<key>` | The `<category>:` Text before the label, in `text_muted`, when the category is not empty |
 | `<id>-list-label-<key>` | The label Text naming the row |
-| `<id>-list-shortcut-<key>` | The muted shortcut Text at the row's end, when not empty |
+| `<id>-list-shortcut-<key>` | The shortcut Text at the row's end, in `text_muted`, when not empty |
 | `<id>-empty` | `No matching commands.` while there are no items |
 | `<id>-detail` | The `detail` Text below the list, when not empty |
 

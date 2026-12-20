@@ -490,13 +490,14 @@ void separators() {
           "A Separator must lower to an empty input-transparent Box with the separator marker alone");
     check(validate_sources(lowered.document, lowered.sources).empty() && lowered.sources.nodes[2].invocation == origin,
           "A Separator needs its caller's source origin");
-    check(lowered.styles[2].height == Dimension::points(1) && !lowered.styles[2].width &&
-              lowered.styles[2].shrink == 0.f && lowered.styles[2].background &&
-              lowered.styles[6].width == Dimension::points(1) && !lowered.styles[6].height &&
-              lowered.styles[9].height == Dimension::points(3) && lowered.styles[9].background == Color{1, 0, 0, 1} &&
-              lowered.styles[2].align_self == AlignSelf::stretch &&
-              lowered.styles[6].align_self == AlignSelf::stretch && lowered.styles[10].align_self == AlignSelf::start,
-          "Separators must default their thickness, shrink, color and stretch unless the caller sets them");
+    check(
+        lowered.styles[2].height == Dimension::points(1) && !lowered.styles[2].width &&
+            lowered.styles[2].shrink == 0.f && !lowered.styles[2].background && lowered.defaults[2].look &&
+            lowered.styles[6].width == Dimension::points(1) && !lowered.styles[6].height &&
+            lowered.styles[9].height == Dimension::points(3) && lowered.styles[9].background == Color{1, 0, 0, 1} &&
+            lowered.styles[2].align_self == AlignSelf::stretch && lowered.styles[6].align_self == AlignSelf::stretch &&
+            lowered.styles[10].align_self == AlignSelf::start,
+        "Separators must default their thickness, shrink and stretch, take their color from a look, and keep caller overrides");
 
     const auto tree = take(UiTree::create(lowered.document, actions));
     const StyleSheet sheet;

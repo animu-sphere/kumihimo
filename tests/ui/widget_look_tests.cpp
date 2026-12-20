@@ -553,6 +553,68 @@ void color_picker_look() {
     check(resolved(lowered({.panel = {.style = {.background = red}}}))[at("tint-panel")].background == red,
           "A panel style replaces the card");
 }
+
+// Overlays read the surface tokens: a Popup and a Dialog panel are bordered surface cards with a shadow, a Tooltip is
+// a smaller caption card, menu items fill under the pointer and focus and mute when disabled, separators read the
+// border token, the dark theme recolors them, menu items are parts of the menu, and instance styles still win.
+void popup_look() {
+    ui::Session session;
+    const ValidationContext actions{{"one"}};
+    const auto lowered = [&](ui::PopupProps menu) {
+        menu.node.id = "menu";
+        menu.node.classes = {"Commands"};
+        menu.open = true;
+        return take(session.lower(
+            ui::Column({ui::Button("Open", "one", {.node = {.id = "anchor"}}),
+                        ui::Popup("anchor", {ui::Text("Body")}, {.node = {.id = "popup"}, .open = true}),
+                        ui::Tooltip("anchor", "Help", {.node = {.id = "tip"}, .open = true}),
+                        ui::Menu("Commands", "anchor", {{"one", "First", "one"}, {"off", "Unavailable", "one", true}},
+                                 std::move(menu)),
+                        ui::HorizontalSeparator({.id = "rule"}),
+                        ui::Dialog("Confirm", {ui::Text("Sure?")}, {.node = {.id = "dialog"}, .open = true})}),
+            actions));
+    };
+    const auto plain = lowered({});
+    const auto tree = take(UiTree::create(plain.document, actions));
+    const auto resolved = [&](const ui::Presentation& authored, InteractionState state = {},
+                              const Theme* theme = nullptr) {
+        const auto own = &authored == &plain ? nullptr : take(UiTree::create(authored.document, actions));
+        StyleSheet sheet;
+        return take(resolve_styles(
+            {own ? own.get() : tree.get(), &sheet, std::move(state), authored.styles, theme, authored.defaults}));
+    };
+    const auto at = [&](std::string_view id) { return tree->find(id)->index; };
+    auto styles = resolved(plain);
+    const auto card = [&](const ResolvedStyle& style, float radius, Edges padding) {
+        return style.background == light(WidgetToken::surface) && style.border == Edges{1, 1, 1, 1} &&
+               style.border_color == light(WidgetToken::border) && style.corner_radius == radius &&
+               style.padding == padding && style.box_shadow.has_value();
+    };
+    check(card(styles[at("popup")], 8.f, Edges{4, 4, 4, 4}) && card(styles[at("menu")], 8.f, Edges{4, 4, 4, 4}),
+          "Popups and menus are padded surface cards with a shadow");
+    check(card(styles[at("tip")], 6.f, Edges{4, 8, 4, 8}) && styles[at("tip")].color == light(WidgetToken::text),
+          "A Tooltip is a smaller surface card in body text");
+    check(card(styles[at("dialog-panel")], 8.f, styles[at("dialog-panel")].padding),
+          "A Dialog panel is a surface card");
+    check(styles[at("rule")].background == light(WidgetToken::border), "Separators read the border token");
+    const auto item = tree->find("menu-item-one");
+    check(styles[item->index].background == Color{} &&
+              resolved(plain, {.hovered = {*item}})[item->index].background == light(WidgetToken::control_hover) &&
+              resolved(plain, {.focused = *item})[item->index].background == light(WidgetToken::control_hover) &&
+              styles[at("menu-item-off")].color == light(WidgetToken::text_disabled),
+          "Menu items fill under the pointer and focus and mute when disabled");
+    const auto theme = dark_theme();
+    const auto darker = resolved(plain, {}, &theme);
+    check(darker[at("popup")].background == dark(WidgetToken::surface) &&
+              darker[at("tip")].background == dark(WidgetToken::surface) &&
+              darker[at("dialog-panel")].background == dark(WidgetToken::surface) &&
+              darker[at("rule")].background == dark(WidgetToken::border),
+          "The dark theme recolors the overlays and separators");
+    check(tree->get(*item)->classes == std::vector<std::string>{"Commands::item"}, "Menu items are parts of the menu");
+    const Color red{1, 0, 0, 1};
+    check(resolved(lowered({.node = {.style = {.background = red}}}))[at("menu")].background == red,
+          "A menu style replaces the card");
+}
 } // namespace
 
 int main() {
@@ -570,6 +632,7 @@ int main() {
         selectable_row_look();
         breadcrumb_look();
         color_picker_look();
+        popup_look();
         std::cout << "Widget look checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
