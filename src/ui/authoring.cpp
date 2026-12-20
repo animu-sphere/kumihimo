@@ -442,9 +442,11 @@ struct Lowerer {
         return true;
     }
 
-    // `owner` holds the classes of the nearest owner of parts, whose parts take a class from each of them.
+    // `owner` holds the classes of the nearest owner of parts, whose parts take a class from each of them, and
+    // `owner_index` that owner's node, which a part's state looks can follow.
     bool describe(const Element& element, UiNode& node, const std::string& path, std::size_t depth,
-                  std::optional<bool> checked = {}, const std::vector<std::string>* owner = nullptr) {
+                  std::optional<bool> checked = {}, const std::vector<std::string>* owner = nullptr,
+                  std::optional<std::uint32_t> owner_index = {}) {
         if (!element.data_) {
             errors.push_back({"authoring_empty_element", Severity::error, path,
                               "Supply a constructed element, not a moved-from description."});
@@ -462,7 +464,7 @@ struct Lowerer {
                 errors.push_back(std::move(error));
             }
             composed.push_back(element.data_->deferred(*presenting));
-            return describe(composed.back(), node, path, depth, checked, owner);
+            return describe(composed.back(), node, path, depth, checked, owner, owner_index);
         }
         const auto& data = *element.data_;
         for (auto error : data.diagnostics) {
@@ -470,6 +472,7 @@ struct Lowerer {
             if (data.props.source) error.source = DiagnosticSource{*data.props.source, DiagnosticOrigin::argument};
             errors.push_back(std::move(error));
         }
+        const auto index = static_cast<std::uint32_t>(elements.size());
         elements.push_back(&data);
         for (const auto& [action, command] : data.bindings) {
             const auto [bound, added] = result.bindings.emplace(action, command);
@@ -556,7 +559,8 @@ struct Lowerer {
         // A control the person can focus shows it: one without a look of its own takes the focus ring.
         result.defaults.push_back(
             {data.checked_defaults ? (*data.checked_defaults)[checked.value_or(false)] : data.defaults,
-             data.look || !data.action ? data.look : focus_ring_look()});
+             data.look || !data.action ? data.look : focus_ring_look(),
+             data.part.empty() ? std::nullopt : owner_index});
         auto style_errors = validate(style, path + "/style");
         for (auto& error : style_errors) {
             if (data.props.source) error.source = DiagnosticSource{*data.props.source, DiagnosticOrigin::argument};
@@ -567,11 +571,16 @@ struct Lowerer {
                             : data.owns_parts   ? &node.classes
                             : data.part.empty() ? nullptr
                                                 : owner;
+        // A node composed apart from its owner, such as a ComboBox list, stands in for it unless it is inside it.
+        const auto parts_owner = data.owns_parts     ? std::optional(index)
+                                 : data.part_classes ? std::optional(owner_index.value_or(index))
+                                 : parts             ? owner_index
+                                                     : std::nullopt;
         // Do not reserve from an unbounded child count before the traversal guard.
         for (std::size_t i = 0; i < data.children.size(); ++i) {
             node.children.emplace_back();
             if (!describe(data.children[i], node.children.back(), path + "/children/" + std::to_string(i), depth + 1,
-                          checked, parts))
+                          checked, parts, parts_owner))
                 return false;
         }
         return true;
@@ -1216,12 +1225,12 @@ ThemeBinding token_binding(std::string property, WidgetToken token) {
 }
 StyleStates hovered() { return {.hover = true}; }
 // A focus ring: a 2-unit outline in the focus color `offset` units outside the box, which takes no layout space, so
-// focus moves nothing. With `parent`, a part shows its owner's focus.
-WidgetStateLook focus_ring(float offset = 1, bool parent = false) {
+// focus moves nothing. A part shows its parent's or owner's focus by `subject`.
+WidgetStateLook focus_ring(float offset = 1, StateSubject subject = StateSubject::self) {
     return {{.focus = true},
             {.outline = std::optional<Outline>{Outline{.width = 2, .offset = offset}}},
             {token_binding("outline/color", WidgetToken::focus)},
-            parent};
+            subject};
 }
 } // namespace
 
@@ -1379,22 +1388,23 @@ WidgetLook toggle_marker_look(bool radio) {
         selected.push_back(token_binding("background", WidgetToken::accent));
         selected.push_back(token_binding("color", WidgetToken::on_accent));
     }
-    return WidgetLook{.declarations = {.width = Dimension::points(16),
-                                       .height = Dimension::points(16),
-                                       .border = Edges{1, 1, 1, 1},
-                                       .shrink = 0.f,
-                                       .corner_radius = radio ? 8.f : 4.f,
-                                       .color = Color{0, 0, 0, 0}},
-                      .variables = {token_binding("background", WidgetToken::surface),
-                                    token_binding("border_color", WidgetToken::border_strong)},
-                      .states = {{hovered(), {}, {token_binding("border_color", WidgetToken::text_muted)}, true},
-                                 {{.selected = true}, {}, std::move(selected)},
-                                 {{.focus = true},
-                                  {.outline = std::optional<Outline>{Outline{.width = 2, .offset = 1}}},
-                                  {token_binding("border_color", WidgetToken::focus),
-                                   token_binding("outline/color", WidgetToken::focus)},
-                                  true},
-                                 {{.disabled = true}, {.opacity = .5f}, {}}}};
+    return WidgetLook{
+        .declarations = {.width = Dimension::points(16),
+                         .height = Dimension::points(16),
+                         .border = Edges{1, 1, 1, 1},
+                         .shrink = 0.f,
+                         .corner_radius = radio ? 8.f : 4.f,
+                         .color = Color{0, 0, 0, 0}},
+        .variables = {token_binding("background", WidgetToken::surface),
+                      token_binding("border_color", WidgetToken::border_strong)},
+        .states = {
+            {hovered(), {}, {token_binding("border_color", WidgetToken::text_muted)}, StateSubject::parent},
+            {{.selected = true}, {}, std::move(selected)},
+            {{.focus = true},
+             {.outline = std::optional<Outline>{Outline{.width = 2, .offset = 1}}},
+             {token_binding("border_color", WidgetToken::focus), token_binding("outline/color", WidgetToken::focus)},
+             StateSubject::parent},
+            {{.disabled = true}, {.opacity = .5f}, {}}}};
 }
 // A toggle owner or radio option, whose marker or track shows its focus: no focus ring of its own.
 std::shared_ptr<const WidgetLook> toggle_owner_look() {
@@ -1415,7 +1425,7 @@ std::shared_ptr<const WidgetLook> switch_track_look() {
     static const auto look = std::make_shared<const WidgetLook>(
         WidgetLook{.variables = {token_binding("background", WidgetToken::border_strong)},
                    .states = {{{.selected = true}, {}, {token_binding("background", WidgetToken::accent)}},
-                              focus_ring(1, true),
+                              focus_ring(1, StateSubject::parent),
                               {{.disabled = true}, {.opacity = .5f}, {}}}});
     return look;
 }
@@ -1553,12 +1563,12 @@ WidgetLook field_look(bool owner_states, Align align) {
                                         token_binding("background", WidgetToken::surface),
                                         token_binding("border_color", WidgetToken::border)};
     if (!owner_states) variables.push_back(token_binding("color", WidgetToken::text));
-    return WidgetLook{
-        .declarations = {.align = align, .border = Edges{1, 1, 1, 1}},
-        .variables = std::move(variables),
-        .states = {{hovered(), {}, {token_binding("border_color", WidgetToken::border_strong)}, owner_states},
-                   {{.focus = true}, {}, {token_binding("border_color", WidgetToken::focus)}, owner_states},
-                   {{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}};
+    const auto subject = owner_states ? StateSubject::parent : StateSubject::self;
+    return WidgetLook{.declarations = {.align = align, .border = Edges{1, 1, 1, 1}},
+                      .variables = std::move(variables),
+                      .states = {{hovered(), {}, {token_binding("border_color", WidgetToken::border_strong)}, subject},
+                                 {{.focus = true}, {}, {token_binding("border_color", WidgetToken::focus)}, subject},
+                                 {{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}};
 }
 // A SearchBox or FilePathInput path field, which is its own focus target.
 std::shared_ptr<const WidgetLook> own_field_look() {
@@ -4054,10 +4064,9 @@ Element Slider(std::string label, int value, SliderRange range, std::string acti
 }
 
 namespace {
-// The looks a Slider's parts share: the track is the thumb's height, with 8-unit corners for the focus ring it
-// shows while the Slider has focus, and stacks a 6-unit control_pressed rail with 3-unit corners holding the accent
-// fill under a 16-unit round thumb, a surface disc inside a 2-unit accent ring; disabled mutes the fill and the
-// thumb's ring. The caption has the small gap, as has the space between the caption and the track.
+// The looks a Slider's parts share: the track is the thumb's height and stacks a 6-unit control_pressed rail with
+// 3-unit corners holding the accent fill under a 16-unit round thumb, a surface disc inside a 2-unit accent ring,
+// which shows the focus ring while the Slider has focus; disabled mutes the fill and the thumb's ring. The caption has the small gap, as has the space between the caption and the track.
 struct SliderLooks {
     std::shared_ptr<const WidgetLook> root, caption, track, fill, rail, thumb;
 };
@@ -4069,7 +4078,7 @@ const SliderLooks& slider_looks() {
     static const SliderLooks looks{
         .root = shared({.variables = {token_binding("gap", WidgetToken::gap_small)}}),
         .caption = shared({.variables = {token_binding("gap", WidgetToken::gap_small)}}),
-        .track = shared({.declarations = {.corner_radius = 8.f}, .states = {focus_ring(2, true)}}),
+        .track = shared({}),
         .fill = shared({.declarations = {.corner_radius = 3.f},
                         .variables = {token_binding("background", WidgetToken::accent)},
                         .states = {muted("background")}}),
@@ -4078,7 +4087,7 @@ const SliderLooks& slider_looks() {
         .thumb = shared({.declarations = {.border = Edges{2, 2, 2, 2}, .corner_radius = 8.f},
                          .variables = {token_binding("background", WidgetToken::surface),
                                        token_binding("border_color", WidgetToken::accent)},
-                         .states = {muted("border_color")}})};
+                         .states = {focus_ring(2, StateSubject::owner), muted("border_color")}})};
     return looks;
 }
 } // namespace

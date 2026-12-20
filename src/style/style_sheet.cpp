@@ -206,6 +206,14 @@ std::vector<Diagnostic> validate(const StyleSheet& sheet) {
 }
 
 namespace {
+// Each node's parent by NodeHandle::index; tree indices are preorder, so every parent precedes its children.
+std::vector<std::uint32_t> parent_indices(const UiTree& tree) {
+    std::vector<std::uint32_t> parents(tree.size(), 0);
+    for (std::uint32_t i = 0; i < tree.size(); ++i)
+        for (const auto child : tree.children({tree.root().tree, i})) parents[child.index] = i;
+    return parents;
+}
+
 // Each distinct widget look once, in node order, located at the first node that has it. Nodes share a look by
 // pointer, so it is checked and its variables applied once per pass, not once per node.
 std::vector<detail::LookSite> look_sites(std::span<const WidgetDefault> defaults) {
@@ -255,6 +263,18 @@ std::vector<Diagnostic> validate_input_shape(const StyleInput& input) {
         auto declared = validate(input.defaults[i].declarations, index_path("/defaults", i));
         errors.insert(errors.end(), declared.begin(), declared.end());
     }
+    if (input.tree && input.defaults.size() == input.tree->size()) {
+        const auto parents = parent_indices(*input.tree);
+        for (std::uint32_t i = 0; i < input.defaults.size(); ++i) {
+            const auto owner = input.defaults[i].owner;
+            if (!owner) continue;
+            auto at = i;
+            while (at != 0 && at > *owner) at = parents[at];
+            if (at != *owner || *owner == i)
+                check.error("default_owner", index_path("/defaults", i) + "/owner",
+                            "Name an ancestor of the node as its owner, by NodeHandle::index.");
+        }
+    }
     for (const auto& site : look_sites(input.defaults)) {
         auto looked = detail::validate_look(*site.look, site.path);
         errors.insert(errors.end(), looked.begin(), looked.end());
@@ -281,10 +301,7 @@ Result<std::vector<ResolvedStyle>> resolve_styles(const StyleInput& input) {
     std::unordered_map<const WidgetLook*, const detail::PreparedLook*> looks;
     for (std::size_t i = 0; i < sites.size(); ++i) looks.emplace(sites[i].look, &prepared.value->looks[i]);
 
-    // Tree indices are preorder, so every parent precedes its children.
-    std::vector<std::uint32_t> parents(tree.size(), 0);
-    for (std::uint32_t i = 0; i < tree.size(); ++i)
-        for (const auto child : tree.children({tree.root().tree, i})) parents[child.index] = i;
+    const auto parents = parent_indices(tree);
 
     std::vector<NodeStates> states(tree.size());
     const auto mark = [&](const std::vector<NodeHandle>& nodes, bool NodeStates::* state) {
@@ -344,9 +361,13 @@ Result<std::vector<ResolvedStyle>> resolve_styles(const StyleInput& input) {
                 const auto& look = *looks.at(widget.look.get());
                 apply(look.declarations, style);
                 const auto& states_looks = widget.look->states;
+                const auto parent = i != 0 ? parents[i] : i;
                 for (std::size_t s = 0; s < states_looks.size(); ++s) {
-                    const auto& subject = states_looks[s].parent && i != 0 ? states[parents[i]] : states[i];
-                    if (matches(states_looks[s].states, subject)) apply(look.states[s], style);
+                    const auto subject = states_looks[s].subject;
+                    const auto at = subject == StateSubject::self     ? i
+                                    : subject == StateSubject::parent ? parent
+                                                                      : widget.owner.value_or(parent);
+                    if (matches(states_looks[s].states, states[at])) apply(look.states[s], style);
                 }
             }
         }

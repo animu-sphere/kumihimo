@@ -207,7 +207,7 @@ style Narrow { part label { width: 70 } }
 }
 // A Slider's rail, fill and thumb read the tokens: a 6-unit control_pressed rail holding the accent fill, under a
 // 16-unit surface thumb in an accent ring centered on it. A dark switch restyles them without moving the thumb, a
-// disabled Slider mutes its fill and the thumb's ring, focus rings the track, and a rule on a part replaces its look.
+// disabled Slider mutes its fill and the thumb's ring, focus rings the thumb, and a rule on a part replaces its look.
 void slider_look() {
     const auto sliders = [](StyleSheet sheet = {}) {
         auto f = std::make_unique<Fixture>(std::move(sheet));
@@ -236,11 +236,12 @@ void slider_look() {
               f->style("locked-thumb").border_color == light(WidgetToken::text_disabled) &&
               f->style("locked-rail").background == light(WidgetToken::control_pressed),
           "A disabled Slider mutes its fill and the thumb's ring");
-    check(!f->style("volume-track").outline, "The track has no focus ring at rest");
+    check(!f->style("volume-thumb").outline, "The thumb has no focus ring at rest");
     take(f->app.update([](ui::Change& change) { change.focus("volume"); }));
-    check(f->style("volume-track").outline && f->style("volume-track").outline->color == light(WidgetToken::focus) &&
-              f->style("volume-track").corner_radius == 8 && !f->style("volume").outline,
-          "Focus rings the track");
+    check(f->style("volume-thumb").outline && f->style("volume-thumb").outline->color == light(WidgetToken::focus) &&
+              f->style("volume-thumb").outline->offset == 2 && !f->style("volume-track").outline &&
+              !f->style("volume").outline && f->box("volume-thumb") == thumb,
+          "Focus rings the thumb, below the track's unnamed thumb row, without moving it");
     take(f->app.update([](ui::Change& change) { change.theme(dark_theme()); }));
     check(f->style("volume-fill").background == dark(WidgetToken::accent) &&
               f->style("volume-rail").background == dark(WidgetToken::control_pressed) &&
