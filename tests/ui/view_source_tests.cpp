@@ -553,7 +553,7 @@ bool mentions(const std::vector<Diagnostic>& diagnostics, std::string_view code,
 
 // Every property layout reads has one name and meaning in both authoring paths: written on a `.kumihimo` Box or in a
 // style under its StyleDeclarations field's name, it presents what the C++ Box given that one declaration presents,
-// and it changes the resolved style. Width layouts, the one layout field left, have no `.kumihimo` form yet.
+// and it changes the resolved style. Width layouts, written as blocks, have their own parity check below.
 void layout_property_parity() {
     PlaceholderTextShaper text;
     using Tracks = std::vector<GridTrack>;
@@ -665,6 +665,106 @@ void layout_property_parity() {
           "`containing` must take parent or positioned");
     check(mentions(load("view V { Box { z_index: 1.5 } }").diagnostics, "view_value", "whole number"),
           "`z_index` must take a whole number");
+}
+
+// `width_layout` blocks, on an element and in a style, declare the width layouts C++ declares, under the same names:
+// a row that stacks as a column below 200 units and becomes a three-column grid from 400, presenting alike at each
+// width and rearranging as the window resizes. A misplaced, empty-ranged, foreign or excess block is reported.
+void width_layout_parity() {
+    PlaceholderTextShaper text;
+    const auto chip = [](std::string id) { return Column({}).id(std::move(id)).width(60).height(20); };
+    const StyleDeclarations adaptive{
+        .direction = FlexDirection::row,
+        .gap = 8.f,
+        .width_layouts =
+            std::vector<WidthLayout>{
+                WidthLayout{.below = 200, .direction = FlexDirection::column, .gap = 4.f},
+                WidthLayout{.at_least = 400,
+                            .display = Display::grid,
+                            .column_gap = 8.f,
+                            .grid_columns = std::vector<GridTrack>{GridTrack::fraction(1), GridTrack::fraction(1),
+                                                                   GridTrack::fraction(1)}}},
+        .grid_auto_rows = std::optional<GridTrack>{GridTrack{}}};
+    const StyleSheet sheet{{{StyleSelector::of_class("Adaptive"), adaptive, {}}}};
+    Runtime cpp({.viewport = {320, 200}, .text = &text}), view({.viewport = {320, 200}, .text = &text}),
+        styled_cpp({.viewport = {320, 200}, .text = &text, .sheet = &sheet}),
+        styled({.viewport = {320, 200}, .text = &text});
+    take(cpp.mount(Box({Box({chip("a"), chip("b"), chip("c")}).id("probe").style(adaptive)}).id("root")));
+    take(styled_cpp.mount(Box({Box({chip("a"), chip("b"), chip("c")}).id("probe").classes({"Adaptive"})}).id("root")));
+    const std::string body = R"(
+    direction: row
+    gap: 8
+    grid_auto_rows: auto
+    width_layout { below: 200  direction: column  gap: 4 }
+    width_layout {
+        at_least: 400
+        display: grid
+        grid_columns: 1fr 1fr 1fr
+        column_gap: 8
+    }
+)";
+    const std::string chips = R"(
+            Column { id: a  width: 60  height: 20 }
+            Column { id: b  width: 60  height: 20 }
+            Column { id: c  width: 60  height: 20 }
+)";
+    const std::string close = "        }\n    }\n}\n";
+    take(view.mount(take(Runtime::load_view(
+        "view V {\n    Box {\n        id: root\n        Box {\n            id: probe\n" + body + chips + close,
+        "test.kumihimo"))));
+    take(styled.mount(take(Runtime::load_view("style Adaptive {" + body +
+                                                  "}\nview V {\n    Box {\n        id: root\n        Box {\n"
+                                                  "            id: probe\n            style: Adaptive\n" +
+                                                  chips + close,
+                                              "test.kumihimo"))));
+    const auto rect = [](const Runtime& runtime, std::string_view id) {
+        return runtime.inspection()
+            .elements[take(resolve_target(runtime.inspection(), AuthorIdTarget{std::string(id)})).index]
+            .geometry->border_box;
+    };
+    for (const float width : {320.f, 150.f, 480.f}) {
+        for (auto* runtime : {&cpp, &view, &styled_cpp, &styled}) take(runtime->resize({width, 200}));
+        const auto at = std::to_string(int(width));
+        same(cpp, view, ("A Box's width layouts must present what C++ presents at " + at).c_str());
+        same(styled_cpp, styled, ("A style's width layouts must present what C++ presents at " + at).c_str());
+        const auto a = rect(view, "a"), b = rect(view, "b"), c = rect(view, "c");
+        if (width == 150.f)
+            check(b.origin.x == a.origin.x && b.origin.y == a.origin.y + 24, "Below 200 the row must stack by 4");
+        else if (width == 320.f)
+            check(b.origin.y == a.origin.y && b.origin.x == a.origin.x + 68, "From 200 the row must keep its gap");
+        else
+            check(b.origin.y == a.origin.y && c.origin.y == a.origin.y && b.origin.x - a.origin.x > 140,
+                  "From 400 the box must be a three-column grid");
+    }
+
+    for (const auto& [source, covered] : std::vector<std::pair<std::string, std::string>>{
+             {"view V { Box { width_layout { at_least: 200  below: 100 } } }", "width_layout"},
+             {"view V { Box { width_layout { display: none } } }", "width_layout"},
+             {"view V { Box { width_layout { at_least: -1 } } }", "width_layout"},
+         })
+        check(reports(load(source), "view_value", source, covered),
+              "A width layout with an empty range or no display must be reported: " + source);
+    for (const auto& [source, covered] : std::vector<std::pair<std::string, std::string>>{
+             {"view V { Box { width_layout { padding: 4 } } }", "padding: 4"},
+             {"view V { Box { width_layout { gap: 1  gap: 2 } } }", "gap: 2"},
+             {R"(view V { Box { width_layout { Text { text: "x" } } } })", R"(Text { text: "x" })"},
+             {"view V { Box { if true { width_layout { gap: 2 } } } }", "width_layout { gap: 2 }"},
+         })
+        check(reports(load(source), "view_property", source, covered),
+              "A misplaced or foreign width layout property must be reported: " + source);
+    std::string many = "view V { Box { ";
+    for (int i = 0; i < 17; ++i) many += "width_layout { at_least: " + std::to_string(i * 10) + " } ";
+    many += "} }";
+    check(mentions(load(many).diagnostics, "view_property", "at most 16"), "A 17th width layout must be reported");
+    check(mentions(take(Runtime::load_view("token g: number = 4\nstyle S { width_layout { gap: token(g) } }\n"
+                                           "view V { Box { style: S } }",
+                                           "test.kumihimo"))
+                       .sheet()
+                       .diagnostics,
+                   "view_value", "takes no token"),
+          "A token in a width layout must be reported");
+    check(load(R"(view V { Text { text: "a"  width_layout { below: 100 } } })").diagnostics.empty(),
+          "A kind that holds no children still takes width layouts");
 }
 
 // Justify, opacity, composition, backdrop blur and antialiasing, written in a style or on an element, present what
@@ -5834,6 +5934,7 @@ int main() {
         alignment_parity();
         box_parity();
         layout_property_parity();
+        width_layout_parity();
         composition_parity();
         percent_parity();
         intrinsic_parity();
