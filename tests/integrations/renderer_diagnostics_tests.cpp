@@ -195,13 +195,13 @@ struct Fixture {
             const auto children = view.tree->children(*view.tree->find(id + "-input"));
             require(children.size() == 3, "Numeric input observations differ");
             // The draft Text sits in the input's field part, the selection Text after it.
-            const auto field = view.tree->children(children[1]);
-            require(field.size() == 1, "Numeric input field differs");
+            const auto draft_field = view.tree->children(children[1]);
+            require(draft_field.size() == 1, "Numeric input field differs");
             for (std::size_t i = 1; i < children.size(); ++i) {
                 const auto expected = i == 1 ? value.draft.text
                                              : "Selection " + std::to_string(value.draft.anchor) + ":" +
                                                    std::to_string(value.draft.caret);
-                const auto text = i == 1 ? field[0] : children[i];
+                const auto text = i == 1 ? draft_field[0] : children[i];
                 const auto& properties = view.inspection.elements[text.index].properties;
                 const auto observed = std::find_if(properties.begin(), properties.end(),
                                                    [](const auto& property) { return property.name == "text"; });
