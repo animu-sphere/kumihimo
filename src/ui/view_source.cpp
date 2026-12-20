@@ -1095,6 +1095,20 @@ struct detail::ViewLoader {
                "Give `" + property.name + "` Grid tracks: `auto`, points or `<n>fr`, such as auto 1fr 120.");
         return std::nullopt;
     }
+    // One Grid track: `auto`, points or `<n>fr`.
+    std::optional<GridTrack> track(const Property& property) {
+        auto made = tracks(property);
+        if (!made) return std::nullopt;
+        if (made->size() == 1) return made->front();
+        report("view_value", property.value.span, "Give `" + property.name + "` one Grid track.");
+        return std::nullopt;
+    }
+    // The name a property a view wrote before it took its C++ name has now, as the end of a diagnostic.
+    static std::string renamed(std::string_view name) {
+        for (const auto& [old, now] : renamed_grid_properties)
+            if (old == name) return " It is `" + std::string(now) + "` now, the name C++ gives it.";
+        return {};
+    }
     // One of the bare words a widget property's description lists, as "a, b or c".
     std::optional<std::string> word(const Property& property, std::string_view words) {
         const auto& written = property.value;
@@ -1859,6 +1873,25 @@ struct detail::ViewLoader {
             if (const auto value = number(property)) style.aspect_ratio = *value;
         } else if (name == "grow") {
             if (const auto value = number(property)) style.grow = *value;
+        } else if (name == "display") {
+            if (const auto value = keyword(property, display_words)) style.display = *value;
+        } else if (name == "direction") {
+            if (const auto value = keyword(property, direction_words)) style.direction = *value;
+        } else if (name == "flex_wrap") {
+            if (const auto value = keyword(property, flex_wrap_words)) style.flex_wrap = *value;
+        } else if (name == "align_content") {
+            if (const auto value = keyword(property, align_content_words)) style.align_content = *value;
+        } else if (name == "grid_columns" || name == "grid_rows") {
+            if (auto value = tracks(property)) (name == "grid_columns" ? style.grid_columns : style.grid_rows) = *value;
+        } else if (name == "grid_auto_rows" || name == "grid_auto_columns" || name == "grid_fill_columns") {
+            if (const auto value = track(property))
+                (name == "grid_auto_rows"      ? style.grid_auto_rows
+                 : name == "grid_auto_columns" ? style.grid_auto_columns
+                                               : style.grid_fill_columns) = *value;
+        } else if (name == "grid_auto_flow") {
+            if (const auto value = keyword(property, flow_words)) style.grid_auto_flow = *value;
+        } else if (name == "column_gap" || name == "row_gap") {
+            if (const auto value = number(property)) (name == "column_gap" ? style.column_gap : style.row_gap) = *value;
         } else if (name == "justify") {
             if (const auto value = keyword(property, justify_words)) style.justify = *value;
         } else if (name == "align") {
@@ -2098,7 +2131,8 @@ struct detail::ViewLoader {
             } else if (name == "id" || name == "key" || name == "classes" || name == "font_role" || name == "style" ||
                        !common(property, props))
                 report("view_property", property.span,
-                       "A style declares how elements look, such as `padding` or `background`, not `" + name + "`.");
+                       "A style declares how elements look, such as `padding` or `background`, not `" + name + "`." +
+                           renamed(name));
         }
         together = outer;
         return std::move(props.style);
@@ -2853,19 +2887,35 @@ struct detail::ViewLoader {
 
     using Lower = std::optional<Element> (ViewLoader::*)(const Node&, Props&&, Arguments&, bool root);
     std::optional<Element> lower_container(const Node& node, Props&& props, Arguments&, bool) {
+        // A shorthand is a Box whose layout it chooses itself, so an element of it does not choose that layout.
+        const auto chosen = [&](std::string_view name) {
+            return std::find_if(node.properties.begin(), node.properties.end(),
+                                [&](const Property& property) { return !property.event && property.name == name; });
+        };
+        const std::string_view fixed = node.kind == "Row" || node.kind == "Column"   ? "direction"
+                                       : node.kind == "Stack" || node.kind == "Grid" ? "display"
+                                                                                     : "";
+        if (!fixed.empty())
+            if (const auto written = chosen(fixed); written != node.properties.end())
+                report("view_property", written->span,
+                       node.kind + " sets `" + std::string(fixed) + "` itself; write a Box to choose it.");
+        if (checking && (node.kind == "Grid" || (node.kind == "Box" && props.style.display == Display::grid)))
+            check_grid_tracks(node, props.style);
         std::vector<Element> composed;
         children(node.children, composed);
-        return node.kind == "Column"  ? Column(std::move(composed), std::move(props))
-               : node.kind == "Row"   ? Row(std::move(composed), std::move(props))
-               : node.kind == "Stack" ? Stack(std::move(composed), std::move(props))
-               : node.kind == "Grid"  ? Grid(std::move(composed), std::move(props))
-                                      : ScrollView(std::move(composed), std::move(props));
+        return node.kind == "Box"      ? Box(std::move(composed), std::move(props))
+               : node.kind == "Column" ? Column(std::move(composed), std::move(props))
+               : node.kind == "Row"    ? Row(std::move(composed), std::move(props))
+               : node.kind == "Stack"  ? Stack(std::move(composed), std::move(props))
+               : node.kind == "Grid"   ? Grid(std::move(composed), std::move(props))
+                                       : ScrollView(std::move(composed), std::move(props));
     }
     // The Grid track declarations that layout rejects whatever the host supplies, for a host-free check, at the
-    // Grid's kind. A Grid with `classes` is skipped: a host sheet rule on them can give its tracks.
+    // grid box's kind. A grid box with `classes` or `style` is skipped: a sheet rule or style can give its tracks.
     void check_grid_tracks(const Node& node, const StyleDeclarations& style) {
-        if (std::any_of(node.properties.begin(), node.properties.end(),
-                        [](const Property& property) { return !property.event && property.name == "classes"; }))
+        if (std::any_of(node.properties.begin(), node.properties.end(), [](const Property& property) {
+                return !property.event && (property.name == "classes" || property.name == "style");
+            }))
             return;
         const SourceSpan at{node.span.begin, node.span.begin + node.kind.size()};
         const bool columns = style.grid_columns && !style.grid_columns->empty();
@@ -2873,32 +2923,17 @@ struct detail::ViewLoader {
         const bool fill = style.grid_fill_columns.has_value();
         if (!columns && !fill && !style.grid_auto_columns)
             report("grid_tracks", at,
-                   "Declare at least one Grid column with `columns`, `auto_columns` or `fill_columns`.");
-        if (columns && fill) report("grid_tracks", at, "Declare `columns` or `fill_columns`, not both.");
+                   "Declare at least one Grid column with `grid_columns`, `grid_auto_columns` or `grid_fill_columns`.");
+        if (columns && fill) report("grid_tracks", at, "Declare `grid_columns` or `grid_fill_columns`, not both.");
         if (fill && style.grid_auto_columns)
-            report("grid_tracks", at, "Declare `auto_columns` or `fill_columns`, not both.");
+            report("grid_tracks", at, "Declare `grid_auto_columns` or `grid_fill_columns`, not both.");
         if (fill && !style.grid_auto_rows)
             report("grid_tracks", at,
-                   "Declare `auto_rows`, since `fill_columns` leaves the row count to the Grid's width.");
+                   "Declare `grid_auto_rows`, since `grid_fill_columns` leaves the row count to the Grid's width.");
         else if (!rows && !style.grid_auto_rows)
             report("grid_tracks", at,
-                   "Declare at least one Grid row with `rows`, or `auto_rows` for rows added as children need them.");
-    }
-    std::optional<Element> lower_grid(const Node& node, Props&& props, Arguments& arguments, bool root) {
-        auto& style = props.style;
-        if (const auto* columns = arguments.get<std::vector<GridTrack>>("columns")) style.grid_columns = *columns;
-        if (const auto* rows = arguments.get<std::vector<GridTrack>>("rows")) style.grid_rows = *rows;
-        if (const auto* track = arguments.get<GridTrack>("auto_rows")) style.grid_auto_rows = *track;
-        if (const auto* track = arguments.get<GridTrack>("auto_columns")) style.grid_auto_columns = *track;
-        if (const auto* track = arguments.get<GridTrack>("fill_columns")) style.grid_fill_columns = *track;
-        if (const auto* flow = arguments.get<std::string>("auto_flow"))
-            style.grid_auto_flow = *flow == "dense" ? GridAutoFlow::dense : GridAutoFlow::sparse;
-        if (const auto* gap = arguments.get<float>("column_gap")) style.column_gap = *gap;
-        if (const auto* gap = arguments.get<float>("row_gap")) style.row_gap = *gap;
-        if (checking) check_grid_tracks(node, style);
-        auto made = lower_container(node, std::move(props), arguments, root);
-        if (!arguments.valid) return std::nullopt;
-        return made;
+                   "Declare at least one Grid row with `grid_rows`, or `grid_auto_rows` for rows added as children "
+                   "need them.");
     }
     std::optional<Element> lower_text(const Node&, Props&& props, Arguments& arguments, bool) {
         if (!arguments.valid) return std::nullopt;
@@ -3198,11 +3233,12 @@ struct Lowering {
 using Loader = detail::ViewLoader;
 // One lowering per built-in kind, in the order of its descriptor.
 constexpr Lowering lowerings[] = {
+    {"Box", &Loader::lower_container},
     {"Column", &Loader::lower_container},
     {"Row", &Loader::lower_container},
     {"ScrollView", &Loader::lower_container},
     {"Stack", &Loader::lower_container},
-    {"Grid", &Loader::lower_grid},
+    {"Grid", &Loader::lower_container},
     {"Text", &Loader::lower_text},
     {"Button", &Loader::lower_button},
     {"Checkbox", &Loader::lower_checkbox},
@@ -3329,7 +3365,7 @@ std::optional<Element> detail::ViewLoader::element(const Node& node, bool root) 
     const auto lower = lowerings[static_cast<std::size_t>(widget - widget_table::widgets)].lower;
     auto made = (this->*lower)(node, std::move(props), arguments, root);
     for (const auto& [key, property] : own)
-        report("view_property", property->span, node.kind + " has no `" + key + "`.");
+        report("view_property", property->span, node.kind + " has no `" + key + "`." + renamed(key));
     return made;
 }
 

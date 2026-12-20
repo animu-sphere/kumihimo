@@ -26,7 +26,7 @@ Anchored placement and docking are under [overlay and interaction](#p0--overlay-
 
 ## P0 — Styling and visual quality
 
-[Current](current.md#widget-styling-and-the-ui-kit) selects public parts, the shared token set and the UI Kit. The candidates below follow that work. The [Look proposal](../proposals/look.md) owns the design rules for the visual rendering candidates. Each is a small slice that a consumer can see, shown on the UI Kit or another reference screen with resize, parameter editing, host time and explicit CPU and backend fallbacks, not in a demo of its own. CPU performance, Web rendering and typography stay in their own areas.
+Every widget has [public parts and a token-driven default look](../architecture/styling.md#implemented-widget-parts), shown in the [UI Kit](../guides/ui-kit.md). The candidates below build on them. The [Look proposal](../proposals/look.md) owns the design rules for the visual rendering candidates. Each is a small slice that a consumer can see, shown on the UI Kit or another reference screen with resize, parameter editing, host time and explicit CPU and backend fallbacks, not in a demo of its own. CPU performance, Web rendering and typography stay in their own areas.
 
 ### Tokens and widget looks
 
@@ -177,7 +177,7 @@ Everyday controls and containers, chosen from [Settings](../integrations/setting
 | [NumberInput](../guides/text-number-input.md) / [VectorInput](../guides/vector-input.md) | Caret painting and pointer placement, numeric range semantics, increment/decrement actions, unit/step handling, modifier-scaled or vertical scrubbing; linked vector fields | Inspector transform editing supports precise and coarse changes with one accepted history operation per gesture |
 | Mixed-value property editing | Shared Inspector properties across a selection, with distinct mixed and unset states and an explicit multi-target change policy | Mixed values display correctly; a rejected group edit keeps the earlier accepted values under the chosen transaction contract |
 | [ColorPicker](../guides/color-picker.md) | Hex or numeric channel entry, alpha, revert on Escape, numeric range semantics for its area and strip; further color spaces or HDR when rendering permits | Numeric and pointer edits agree; cancel restores the original value; color-space conversion is tested |
-| Choice and validation | Multiple selection, type-ahead and option groups for ComboBox, Autocomplete, TagInput, field validation feedback and recoverable rejection feedback for a non-text operation; asynchronous suggestions through existing resource ownership | Keyboard and semantic selection, stale-suggestion rejection and invalid values work without shadow state |
+| Choice and validation | Multiple selection, type-ahead and option groups for ComboBox, Autocomplete, TagInput, field validation feedback and recoverable rejection feedback for a non-text operation; asynchronous suggestions through existing resource ownership | Keyboard and semantic selection, stale-suggestion rejection and invalid values work without shadow state; an invalid field has a token-driven look, shown in the UI Kit |
 | Range and specialized inputs | RangeSlider, KeyBindingInput, DatePicker/TimePicker, AssetPicker and [FilePathInput](../guides/file-path-input.md) follow-ups | Range constraints, conflicts, host resources and cancellation are explicit for the selected control |
 
 ### Collections and containers

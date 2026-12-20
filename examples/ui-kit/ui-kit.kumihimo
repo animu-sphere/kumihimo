@@ -374,6 +374,15 @@ view UiKit {
                     id: "card-containers"
                     style: Card
                     Text { text: "Containers"  style: Heading }
+                    Box {
+                        id: box
+                        direction: row
+                        flex_wrap: wrap
+                        gap: 8
+                        Text { text: "A Box" }
+                        Text { text: "whose style" }
+                        Text { text: "chooses a wrapping row" }
+                    }
                     Column {
                         id: column
                         gap: 4
@@ -388,8 +397,8 @@ view UiKit {
                     }
                     Grid {
                         id: grid
-                        columns: auto 1fr
-                        auto_rows: auto
+                        grid_columns: auto 1fr
+                        grid_auto_rows: auto
                         column_gap: 12
                         row_gap: 4
                         Text { text: "Grid" }

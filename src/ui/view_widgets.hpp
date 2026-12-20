@@ -41,6 +41,12 @@ inline constexpr P element_properties[] = {
      .accepts = "points, a percentage of the parent, min_content, max_content or fit_content"},
     {.name = "grow", .type = number, .accepts = "a share of the free space"},
     {.name = "aspect_ratio", .type = number, .accepts = "width over height"},
+    {.name = "display", .type = keyword, .accepts = "flex, stack, grid or none"},
+    {.name = "direction", .type = keyword, .accepts = "column, or row to lay a flex box's children along a row"},
+    {.name = "flex_wrap", .type = keyword, .accepts = "no_wrap, wrap or wrap_reverse"},
+    {.name = "align_content",
+     .type = keyword,
+     .accepts = "stretch, start, center, end or space_between, packing a wrapping box's lines"},
     {.name = "justify", .type = keyword, .accepts = "start, center, end or space_between"},
     {.name = "align", .type = keyword, .accepts = "start, center, end, stretch or baseline"},
     {.name = "align_self", .type = keyword, .accepts = "auto, start, center, end, stretch or baseline"},
@@ -71,6 +77,14 @@ inline constexpr P element_properties[] = {
     {.name = "top", .type = number, .accepts = "points from the containing box's top edge, or auto"},
     {.name = "right", .type = number, .accepts = "points from the containing box's right edge, or auto"},
     {.name = "bottom", .type = number, .accepts = "points from the containing box's bottom edge, or auto"},
+    {.name = "grid_columns", .type = tracks, .accepts = "a grid box's explicit columns, such as auto 1fr 120"},
+    {.name = "grid_rows", .type = tracks, .accepts = "a grid box's explicit rows"},
+    {.name = "grid_auto_rows", .type = track, .accepts = "the track of each row added as children need it"},
+    {.name = "grid_auto_columns", .type = track, .accepts = "the track of each column added as children need it"},
+    {.name = "grid_fill_columns", .type = track, .accepts = "a points or fr track repeated as often as the width fits"},
+    {.name = "grid_auto_flow", .type = keyword, .accepts = "sparse, or dense to backfill earlier holes"},
+    {.name = "column_gap", .type = number, .accepts = "points between a grid box's columns"},
+    {.name = "row_gap", .type = number, .accepts = "points between a grid box's rows"},
     {.name = "grid_column", .type = whole, .accepts = "the first column of a Grid child's area, from 0 to 255"},
     {.name = "grid_row", .type = whole, .accepts = "the first row of a Grid child's area, from 0 to 255"},
     {.name = "grid_column_span", .type = whole, .accepts = "the columns a Grid child spans, from 1 to 256"},
@@ -107,17 +121,6 @@ inline constexpr P section_properties[] = {
      .type = boolean,
      .fallback = "false",
      .accepts = "a bool, or a name or expression that reads one; true disables the entry"},
-};
-
-inline constexpr P grid_properties[] = {
-    {.name = "columns", .type = tracks, .accepts = "the explicit columns, such as auto 1fr 120"},
-    {.name = "rows", .type = tracks, .accepts = "the explicit rows"},
-    {.name = "auto_rows", .type = track, .accepts = "the track of each row added as children need it"},
-    {.name = "auto_columns", .type = track, .accepts = "the track of each column added as children need it"},
-    {.name = "fill_columns", .type = track, .accepts = "a points or fr track repeated as often as the width fits"},
-    {.name = "auto_flow", .type = keyword, .fallback = "sparse", .accepts = "sparse or dense"},
-    {.name = "column_gap", .type = number, .accepts = "points between columns"},
-    {.name = "row_gap", .type = number, .accepts = "points between rows"},
 };
 
 inline constexpr P column_properties[] = {
@@ -316,11 +319,12 @@ inline constexpr std::string_view line_plot_parts[] = {"label",  "body",  "axis"
 using enum ViewChildren;
 using W = ViewWidgetDescriptor;
 inline constexpr W widgets[] = {
+    {"Box", {}, elements},
     {"Column", {}, elements},
     {"Row", {}, elements},
     {"ScrollView", {}, elements},
     {"Stack", {}, elements},
-    {"Grid", grid_properties, elements},
+    {"Grid", {}, elements},
     {"Text", text_properties, none},
     {"Button", button_properties, none, button_parts},
     {"Checkbox", checkbox_properties, none, checkbox_parts},

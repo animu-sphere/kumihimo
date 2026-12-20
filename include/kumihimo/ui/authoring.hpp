@@ -784,6 +784,7 @@ private:
     friend Element SearchBox(Value<std::string>, Value<TextEditState>, std::string, SearchBoxProps);
     friend Element FilePathInput(Value<std::string>, Value<TextEditState>, FilePathInputActions, FilePathInputProps);
     friend Element VectorInput(Value<std::string>, std::vector<VectorComponent>, VectorInputProps);
+    friend Element Box(std::vector<Element>, Props);
     friend Element Row(std::vector<Element>, Props);
     friend Element Column(std::vector<Element>, Props);
     friend Element Stack(std::vector<Element>, Props);
@@ -952,13 +953,19 @@ struct BoundVectorComponent {
 // Bound components that share `range`: each commits its draft to its value as a NumberInput bound to both does.
 Element VectorInput(Value<std::string> label, std::vector<BoundVectorComponent> components, NumberRange range,
                     VectorInputProps = {});
+// A general container, the counterpart of a Web div: its style chooses its layout, a flex column by default, or a
+// row, wrapping, Stack or Grid through `display`, `direction` and `flex_wrap`. Row, Column, Stack and Grid are
+// shorthands for a Box whose layout they choose, and lower to the same node.
+Element Box(std::vector<Element> children, Props = {});
+// A Box with direction row.
 Element Row(std::vector<Element> children, Props = {});
+// A Box with direction column.
 Element Column(std::vector<Element> children, Props = {});
-// Overlapping children in one content box, later children on top. Each child's
+// A Box with display stack: overlapping children in one content box, later children on top. Each child's
 // stack_horizontal/stack_vertical selects start/center/end/stretch independently.
 // Ordinary clipping, visibility, focus and action routing still apply; no portal.
 Element Stack(std::vector<Element> children, Props = {});
-// Row-major children, one per explicit cell; no implicit tracks or spanning.
+// A Box with display grid, placing its children in the tracks its style declares.
 Element Grid(std::vector<Element> children, Props = {});
 
 struct TableColumn {

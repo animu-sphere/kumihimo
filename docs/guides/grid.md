@@ -111,8 +111,8 @@ A [`.kumihimo` view](../architecture/ui-model.md#implemented-kumihimo-views) wri
 ```text
 Grid {
     id: stats
-    columns: auto 1fr
-    auto_rows: auto
+    grid_columns: auto 1fr
+    grid_auto_rows: auto
     column_gap: 12
     for stat in stats {
         Text { key: stat.label text: stat.label }
@@ -122,7 +122,7 @@ Grid {
 }
 ```
 
-`auto` is content-sized, a plain number is points and `1fr` is a share of the free space. `rows`, `auto_columns`, `fill_columns`, `auto_flow: dense` and `row_gap` set the other Grid declarations, and `grid_column`, `grid_row`, `grid_row_span` and `grid_vertical` set the other placement declarations. A track's `minimum` and `maximum` cannot be written in a view yet.
+`auto` is content-sized, a plain number is points and `1fr` is a share of the free space. A Grid is a Box with `display: grid`: a Box, or a style, that sets `display: grid` takes the same properties, which are named as the C++ declarations are. `grid_rows`, `grid_auto_columns`, `grid_fill_columns`, `grid_auto_flow: dense` and `row_gap` set the other Grid declarations, and `grid_column`, `grid_row`, `grid_row_span` and `grid_vertical` set the other placement declarations. A track's `minimum` and `maximum` cannot be written in a view yet.
 
 ## Application operation
 

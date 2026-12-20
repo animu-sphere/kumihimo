@@ -352,20 +352,20 @@ void checked_grid_tracks() {
         return "view V {\n    input scene: string\n    Grid { " + grid +
                "\n        Text { text: \"Scene\" } Text { text: scene }\n    }\n}";
     };
-    const auto rowless = view("id: identity columns: auto 1fr column_gap: 12 row_gap: 4");
+    const auto rowless = view("id: identity grid_columns: auto 1fr column_gap: 12 row_gap: 4");
     const auto rowless_problems = checked(rowless);
     check(rowless_problems.diagnostics.size() == 1 && reports(rowless_problems, "grid_tracks", rowless, "Grid"),
           "check_view must report a Grid without rows at the Grid");
-    const auto filled = view("id: g fill_columns: 80");
+    const auto filled = view("id: g grid_fill_columns: 80");
     check(reports(checked(filled), "grid_tracks", filled, "Grid"),
           "check_view must report fill columns without auto rows");
-    const auto columnless = view("id: g rows: auto");
+    const auto columnless = view("id: g grid_rows: auto");
     check(reports(checked(columnless), "grid_tracks", columnless, "Grid"),
           "check_view must report a Grid without columns");
-    check(checked(view("id: g columns: auto 1fr auto_rows: auto")).diagnostics.empty() &&
-              checked(view("id: g columns: auto 1fr rows: auto auto")).diagnostics.empty(),
+    check(checked(view("id: g grid_columns: auto 1fr grid_auto_rows: auto")).diagnostics.empty() &&
+              checked(view("id: g grid_columns: auto 1fr grid_rows: auto auto")).diagnostics.empty(),
           "Declared rows must pass the check");
-    check(checked(view("id: g classes: \"Form\" columns: auto 1fr")).diagnostics.empty(),
+    check(checked(view("id: g classes: \"Form\" grid_columns: auto 1fr")).diagnostics.empty(),
           "A Grid with classes must be left to mount, where a host rule can give its tracks");
 
     const auto theme =
@@ -408,6 +408,142 @@ view Aligned {
     };
     check(rect("mark").origin.y == 15 && rect("rule").size.height == 40 && rect("end").origin.y == 30,
           "Children must take the row's alignment unless they override it");
+}
+
+// A Box's style chooses its layout: a wrapping row, a Stack and a Grid, written on an element or in a style, present
+// what the same C++ Box declarations present, and Row, Stack and Grid lower to the same nodes as the Box they
+// shorten. A shorthand that is given the layout it chooses, a Grid property under its old name and a grid Box without
+// tracks are reported.
+void box_parity() {
+    PlaceholderTextShaper text;
+    const auto chip = [](std::string id) { return Column({}).id(std::move(id)).width(120).height(20); };
+    const StyleDeclarations cards{.display = Display::grid,
+                                  .grid_columns =
+                                      std::vector<GridTrack>{GridTrack::fraction(1), GridTrack::fraction(1)},
+                                  .grid_auto_rows = std::optional<GridTrack>{GridTrack{}},
+                                  .column_gap = 8.f,
+                                  .row_gap = 4.f};
+    const StyleSheet sheet{{{StyleSelector::of_class("Cards"), cards, {}}}};
+    Runtime cpp({.viewport = {320, 240}, .text = &text, .sheet = &sheet}),
+        view({.viewport = {320, 240}, .text = &text});
+    take(cpp.mount(Box({Box({chip("a"), chip("b"), chip("c")})
+                            .id("wrapped")
+                            .style({.direction = FlexDirection::row,
+                                    .flex_wrap = FlexWrap::wrap,
+                                    .align_content = AlignContent::center,
+                                    .gap = 4.f})
+                            .height(80),
+                        Box({Text("Back").id("back"), Text("Front").id("front")})
+                            .id("layered")
+                            .style({.display = Display::stack})
+                            .height(30),
+                        Box({chip("one"), chip("two"), chip("three")}).id("cards").classes({"Cards"})})
+                       .id("root")));
+    take(view.mount(take(Runtime::load_view(R"view(
+style Cards {
+    display: grid
+    grid_columns: 1fr 1fr
+    grid_auto_rows: auto
+    column_gap: 8
+    row_gap: 4
+}
+view Boxes {
+    Box {
+        id: root
+        Box {
+            id: wrapped
+            direction: row
+            flex_wrap: wrap
+            align_content: center
+            gap: 4
+            height: 80
+            Column { id: a width: 120 height: 20 }
+            Column { id: b width: 120 height: 20 }
+            Column { id: c width: 120 height: 20 }
+        }
+        Box {
+            id: layered
+            display: stack
+            height: 30
+            Text { id: back text: "Back" }
+            Text { id: front text: "Front" }
+        }
+        Box {
+            id: cards
+            style: Cards
+            Column { id: one width: 120 height: 20 }
+            Column { id: two width: 120 height: 20 }
+            Column { id: three width: 120 height: 20 }
+        }
+    }
+}
+)view",
+                                            "boxes.kumihimo"))));
+    // The view's style is its class rule, after the host's sheet; the C++ side gives the same rule in its sheet, so
+    // the class name is the only difference the two compositions may have.
+    same(cpp, view, "A view's Box layouts must present what the same C++ Box declarations present");
+    const auto rect = [&](std::string_view id) {
+        return view.inspection()
+            .elements[take(resolve_target(view.inspection(), AuthorIdTarget{std::string(id)})).index]
+            .geometry->border_box;
+    };
+    check(rect("c").origin.y > rect("a").origin.y && rect("b").origin.y == rect("a").origin.y,
+          "The wrapping row must break its third child onto a second line");
+    check(rect("back").origin == rect("front").origin, "A stack Box must overlap its children");
+    check(rect("two").origin.y == rect("one").origin.y && rect("three").origin.y > rect("one").origin.y,
+          "A grid Box must place its children in its style's two columns");
+
+    // Row, Stack and Grid lower to the node the Box they shorten lowers to.
+    Runtime shorthand({.viewport = {320, 240}, .text = &text}), boxes({.viewport = {320, 240}, .text = &text});
+    take(shorthand.mount(
+        Column({Row({chip("r")}).id("row"), Stack({chip("s")}).id("stack"),
+                Grid({chip("g")})
+                    .id("grid")
+                    .style({.grid_columns = std::vector<GridTrack>{GridTrack{}}, .grid_auto_rows = GridTrack{}})})
+            .id("root")));
+    take(boxes.mount(Box({Box({chip("r")}).id("row").style({.direction = FlexDirection::row}),
+                          Box({chip("s")}).id("stack").style({.display = Display::stack}),
+                          Box({chip("g")})
+                              .id("grid")
+                              .style({.display = Display::grid,
+                                      .grid_columns = std::vector<GridTrack>{GridTrack{}},
+                                      .grid_auto_rows = GridTrack{}})})
+                         .style({.direction = FlexDirection::column})
+                         .id("root")));
+    same(shorthand, boxes, "Row, Column, Stack and Grid must present what the Box they shorten presents");
+
+    for (const auto& [source, covered] : std::vector<std::pair<std::string, std::string>>{
+             {R"(view V { Row { direction: column } })", "direction: column"},
+             {R"(view V { Column { direction: row } })", "direction: row"},
+             {R"(view V { Stack { display: grid } })", "display: grid"},
+             {R"(view V { Grid { display: stack } })", "display: stack"},
+         })
+        check(reports(load(source), "view_property", source, covered),
+              "A shorthand given the layout it chooses must be reported: " + source);
+    const std::string old = R"(view V { Grid { columns: auto rows: auto } })";
+    const auto renamed = load(old);
+    check(reports(renamed, "view_property", old, "columns: auto") &&
+              std::any_of(renamed.diagnostics.begin(), renamed.diagnostics.end(),
+                          [](const Diagnostic& error) {
+                              return error.message.find("`grid_columns` now") != std::string::npos;
+                          }),
+          "A Grid property under its old name must be reported with its C++ name");
+    const std::string styled = "style S { auto_rows: auto }\nview V { Grid { style: S grid_columns: auto } }";
+    const auto styled_load = load(styled);
+    check(std::any_of(
+              styled_load.diagnostics.begin(), styled_load.diagnostics.end(),
+              [](const Diagnostic& error) { return error.message.find("`grid_auto_rows` now") != std::string::npos; }),
+          "A style's Grid property under its old name must be reported with its C++ name");
+    const auto checked = [](const std::string& source) {
+        return Result<bool>{std::nullopt, check_view(take(LoadedView::parse(source, "test.kumihimo")))};
+    };
+    const std::string trackless = R"(view V { input scene: string Box { display: grid Text { text: scene } } })";
+    check(reports(checked(trackless), "grid_tracks", trackless, "Box"),
+          "check_view must report a grid Box without tracks at the Box");
+    check(checked("style S { display: grid grid_columns: auto grid_auto_rows: auto }\n"
+                  "view V { input scene: string Box { style: S Text { text: scene } } }")
+              .diagnostics.empty(),
+          "A grid Box whose style gives its tracks must pass the check");
 }
 
 // Justify, opacity, composition, backdrop blur and antialiasing, written in a style or on an element, present what
@@ -1804,7 +1940,7 @@ struct SchemaRun {
 std::string smallest(std::string_view kind) {
     const std::map<std::string_view, std::string> bodies{
         {"Text", "text: \"T\""},
-        {"Grid", "id: w columns: auto rows: auto"},
+        {"Grid", "id: w grid_columns: auto grid_rows: auto"},
         {"Button", "id: w label: \"B\" on activate: app.press"},
         {"Checkbox", "id: w label: \"C\" checked: bind(on)"},
         {"Switch", "id: w label: \"S\" on: bind(on)"},
@@ -1846,8 +1982,9 @@ void schema() {
         return std::any_of(everywhere.begin(), everywhere.end(),
                            [&](const ViewPropertyDescriptor& property) { return property.name == name; });
     };
-    check(view_widgets().size() == 26 && find_view_widget("LinePlot") == &view_widgets().back() &&
-              !find_view_widget("TreeTable") && !find_view_widget("slider"),
+    check(view_widgets().size() == 27 && find_view_widget("Box") == &view_widgets().front() &&
+              find_view_widget("LinePlot") == &view_widgets().back() && !find_view_widget("TreeTable") &&
+              !find_view_widget("slider"),
           "The schema must list each built-in kind once, found by its exact name");
     check(view_entry_properties().size() == 3 && view_entry_properties()[0].required &&
               view_entry_properties()[1].required && view_entry_properties()[2].name == "disabled" &&
@@ -1945,7 +2082,7 @@ void schema() {
         const auto source = std::string(property.name == "style" ? "style x { } " : "") +
                             (variant ? "style x { variant x { } } " : "") +
                             (property.type == ViewValueType::shape ? "import shader \"s.slang\" as S\n" : "") +
-                            "view V { Column { " + (variant ? "style: x  " : "") + std::string(property.name) + ": " +
+                            "view V { Box { " + (variant ? "style: x  " : "") + std::string(property.name) + ": " +
                             sample + " } }";
         const auto shape = [](std::string_view) {
             return std::optional<ViewShader>(ViewShader{"test.shape", {ShaderProfile::sdf_v1, {}}});
@@ -4470,8 +4607,8 @@ view Telemetry {
         id: root
         Grid {
             id: stats
-            columns: auto 1fr
-            auto_rows: auto
+            grid_columns: auto 1fr
+            grid_auto_rows: auto
             column_gap: 12
             row_gap: 4
             for stat in stats {
@@ -4502,9 +4639,9 @@ view Telemetry {
 view Cells {
     Grid {
         id: g
-        columns: 40 2fr 1fr
-        rows: auto
-        auto_flow: dense
+        grid_columns: 40 2fr 1fr
+        grid_rows: auto
+        grid_auto_flow: dense
         Text { id: last text: "L" grid_column: 2 grid_row: 0 }
         Text { id: first text: "F" }
     }
@@ -4519,7 +4656,7 @@ view Cells {
     check(cell("first").origin.x == 0 && cell("first").size.width == 40 &&
               cell("last").origin.x > cell("first").origin.x,
           "Explicit cells and points tracks must place children");
-    const std::string zero = R"(view V { Grid { columns: auto 0fr } })";
+    const std::string zero = R"(view V { Grid { grid_columns: auto 0fr } })";
     check(reports(load(zero), "view_value", zero, "0fr"), "A zero fr share must be located");
     const std::string stray = R"(view V { Column { gap: 1fr } })";
     check(!load(stray), "An fr outside Grid tracks must be rejected");
@@ -5464,9 +5601,9 @@ view V {
     same(before.app, after.app, "A formatted source must follow its states as the source does");
 
     // A comment after a number or a Grid track list, before what follows, is kept once.
-    check(take(format_view("view V { Grid { gap: 12 // a\n columns: auto 1fr // b\n Text { text: \"t\" } } }",
+    check(take(format_view("view V { Grid { gap: 12 // a\n grid_columns: auto 1fr // b\n Text { text: \"t\" } } }",
                            "tracks.kumihimo")) ==
-              "view V {\n    Grid {\n        gap: 12 // a\n        columns: auto 1fr // b\n"
+              "view V {\n    Grid {\n        gap: 12 // a\n        grid_columns: auto 1fr // b\n"
               "        Text { text: \"t\" }\n    }\n}\n",
           "format_view must keep a comment after a number value once");
 
@@ -5578,6 +5715,7 @@ int main() {
         first_app_parity();
         settings_form_parity();
         alignment_parity();
+        box_parity();
         composition_parity();
         percent_parity();
         intrinsic_parity();
