@@ -295,6 +295,7 @@ inline constexpr P line_plot_properties[] = {
 inline constexpr std::string_view button_parts[] = {"icon", "label"};
 inline constexpr std::string_view checkbox_parts[] = {"marker", "label"};
 inline constexpr std::string_view switch_parts[] = {"track", "thumb", "label"};
+inline constexpr std::string_view radio_group_parts[] = {"title", "option", "marker", "label"};
 inline constexpr std::string_view accordion_parts[] = {"section", "header", "marker", "label", "panel"};
 inline constexpr std::string_view dropdown_parts[] = {"trigger", "label", "value", "marker"};
 inline constexpr std::string_view combobox_parts[] = {"value", "marker", "list", "option", "check", "label"};
@@ -328,7 +329,7 @@ inline constexpr W widgets[] = {
     {"Accordion", accordion_properties, sections, accordion_parts},
     {"Dropdown", choice_properties, options, dropdown_parts},
     {"ComboBox", choice_properties, options, combobox_parts},
-    {"RadioGroup", radio_group_properties, options},
+    {"RadioGroup", radio_group_properties, options, radio_group_parts},
     {"ColorPicker", color_picker_properties, none},
     {"HorizontalSplitPane", split_pane_properties, two_panes, split_pane_parts},
     {"VerticalSplitPane", split_pane_properties, two_panes, split_pane_parts},

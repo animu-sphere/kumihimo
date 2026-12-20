@@ -66,19 +66,19 @@ A `WidgetDefault` is one node's widget default: its own `declarations`, which th
 | Token | Type | Default | Dark | Read by |
 | --- | --- | --- | --- | --- |
 | `canvas` | `Color` | `#F7F7F9` | `#111113` | application backgrounds, the LinePlot area |
-| `surface` | `Color` | `#FFFFFF` | `#18181B` | cards, panels, StatusBar and toast fill, text fields, a ColorPicker trigger, popups, menus, tooltips, Dialog and CommandPalette panels |
+| `surface` | `Color` | `#FFFFFF` | `#18181B` | cards, panels, StatusBar and toast fill, text fields, a ColorPicker trigger, popups, menus, tooltips, Dialog and CommandPalette panels, Checkbox and radio markers, a Switch thumb |
 | `control` | `Color` | `#EFEFF3` | `#2A2A2F` | Button fill, scrollbar track |
 | `control_hover` | `Color` | `#E5E5EB` | `#34343B` | Button, toast button, Breadcrumb step and menu item `hover` fill, a focused menu item |
 | `control_pressed` | `Color` | `#D9D9E1` | `#3F3F47` | Button, toast button, Breadcrumb step and menu item `active` fill, Slider and ProgressBar track |
 | `border` | `Color` | `#E0E0E6` | `#303036` | Button, toast, text field, popup and panel border, StatusBar top border, separators, SplitPane handle, disabled scrollbar thumb |
-| `border_strong` | `Color` | `#858590` | `#777780` | strong separators, a hovered SplitPane handle and text field border, scrollbar thumb, ColorPicker swatch edge |
+| `border_strong` | `Color` | `#858590` | `#777780` | strong separators, a hovered SplitPane handle and text field border, scrollbar thumb, ColorPicker swatch edge, Checkbox and radio marker edges, an off Switch track |
 | `text` | `Color` | `#18181B` | `#F4F4F5` | Button label, toast text, text field value, a hovered or selected tab's label, Slider thumb |
 | `text_secondary` | `Color` | `#52525B` | `#A1A1AA` | secondary text, StatusBar text, toast Dismiss, a tab's label, a dragged scrollbar thumb |
-| `text_muted` | `Color` | `#646470` | `#8B8B96` | captions, hints and placeholders, CommandPalette categories, shortcuts and messages, Breadcrumb separators, LinePlot axis values and selection marker, a hovered scrollbar thumb |
+| `text_muted` | `Color` | `#646470` | `#8B8B96` | captions, hints and placeholders, CommandPalette categories, shortcuts and messages, Breadcrumb separators, LinePlot axis values and selection marker, a hovered scrollbar thumb, a hovered Checkbox or radio marker edge |
 | `text_disabled` | `Color` | `#A1A1AA` | `#5C5C66` | Button and toast button `disabled` label, a disabled text field's value, tab label, link, Breadcrumb step or menu item, disabled Slider fill and thumb |
-| `accent` | `Color` | `#5558D9` | `#A5A6FF` | emphasis, selection, toast action, links and their underlines, Breadcrumb steps, the selected tab's underline, Slider and ProgressBar fill, Spinner dots, a dragged SplitPane handle |
-| `on_accent` | `Color` | `#FFFFFF` | `#18181B` | text on `accent` |
-| `focus` | `Color` | `#5558D9` | `#A5A6FF` | Button, toast button and text field `focus` border, a focused SplitPane handle and scrollbar thumb |
+| `accent` | `Color` | `#5558D9` | `#A5A6FF` | emphasis, selection, toast action, links and their underlines, Breadcrumb steps, the selected tab's underline, Slider and ProgressBar fill, Spinner dots, a dragged SplitPane handle, a checked Checkbox marker, a selected radio marker's edge and dot, an on Switch track |
+| `on_accent` | `Color` | `#FFFFFF` | `#18181B` | text on `accent`, a checked Checkbox's check mark |
+| `focus` | `Color` | `#5558D9` | `#A5A6FF` | Button, toast button and text field `focus` border, a focused SplitPane handle and scrollbar thumb, a focused Checkbox or radio marker edge |
 | `selection` | `Color` | `#E6E6FA` | `#2C2D4F` | a selected ListView, TreeView, virtual collection or TreeTable row's fill |
 | `control_radius` | `float` | `6` | `6` | Button, text field, menu item and tooltip corner radius |
 | `control_padding` | `Edges` | `5 12 5 12` | `5 12 5 12` | Button and text field padding |
@@ -120,7 +120,9 @@ A [ColorPicker](../guides/color-picker.md#restyle-its-parts)'s trigger carries t
 
 Overlays share a floating card: a `surface` fill inside a 1-unit `border` border, `text` text and a soft shadow. A [Popup](../guides/popup-tooltip.md), and so a Menu, a MenuBar menu or a choice list, gives it `surface_radius` corners and 4 units of padding; a ColorPicker panel 8; a Tooltip `control_radius` corners, 4 by 8 units of padding and the `caption` role's text; a [Dialog](../guides/modal-dialog.md) or [CommandPalette](../guides/command-palette.md) panel `surface_radius` corners and no padding of its own. A [Menu](../guides/menu-context.md) item fills with `control_hover` on hover or focus and `control_pressed` while pressed in `control_radius` corners, with a `text_disabled` label while disabled. Separators fill with `border`, and a CommandPalette's categories, shortcuts and messages and a SearchableComboBox's empty message read `text_muted`.
 
-Widgets other than Button, StatusBar, the toasts, selectable rows, links, the Breadcrumb, the ColorPicker, the overlays, menu items, separators, LinePlot, Slider, ProgressBar, Spinner, SplitPane, the scrollbars, the text fields and the tabs keep their earlier defaults until they read tokens.
+A [Checkbox](../guides/checkbox-switch.md) or [RadioGroup](../guides/radio-group.md) marker is a 16-unit `surface` box inside a 1-unit `border_strong` border, with 4-unit corners for a Checkbox and a circle for a radio. Its check mark or dot paints in its text color, which is transparent until the control is checked. A checked Checkbox marker fills with `accent` and paints the check in `on_accent`, and a selected radio marker gives its edge and dot `accent`. The owner's hover gives the edge `text_muted` and its focus `focus`. A [Switch](../guides/checkbox-switch.md) track fills with `border_strong` while off and `accent` while on, with a `surface` thumb. A disabled marker or track keeps its checked look at half opacity.
+
+Widgets other than Button, StatusBar, the toasts, selectable rows, links, the Breadcrumb, the ColorPicker, the overlays, menu items, separators, the toggles, LinePlot, Slider, ProgressBar, Spinner, SplitPane, the scrollbars, the text fields and the tabs keep their earlier defaults until they read tokens.
 
 ## Implemented widget parts
 
@@ -129,8 +131,9 @@ A widget can name the nodes it generates as public parts, so a sheet styles a ma
 | Widget | Parts |
 | --- | --- |
 | Button | its [look](#implemented-widget-looks) is on the root; `icon` (a C++ Button's 16-unit icon Box, when it has one), then `label` (its Text); a `.kumihimo` style's `part label { width: 70 }` narrows the label so it wraps |
-| [Checkbox](../guides/checkbox-switch.md) | `marker` (the `[x]`/`[ ]` Text), `label` |
+| [Checkbox](../guides/checkbox-switch.md) | `marker` (the check box), `label` |
 | [Switch](../guides/checkbox-switch.md) | `track`, and in it `thumb`, then `label`; the track's size, padding, colors and thumb placement and the thumb's size and color are widget defaults, the checked look among them, so a `selected` rule gives the checked track its own look |
+| [RadioGroup](../guides/radio-group.md) | `title`; each `option`, and in it `marker` and `label` |
 | [Accordion](../guides/accordion.md#generated-parts) | `section`, `header`, `marker`, `label`, `panel` |
 | Dropdown | `trigger`, and in it `label`, `value` (the chosen option's label) and `marker` (`[+]`/`[-]`) |
 | [ComboBox](../guides/combobox.md#restyle-its-parts) | `value` and `marker` (`v`/`^`) in the field; `list`, and in it each `option`, whose padding and gap are widget defaults, holding `check` (`*`) and `label`; the list composes apart from the field and takes its parts from the ComboBox's classes |

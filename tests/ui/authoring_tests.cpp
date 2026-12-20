@@ -884,23 +884,24 @@ void controlled_checkbox() {
     const auto form =
         Checkbox(label, checked, "toggle", {.node = {.id = "feature", .source = origin}, .disabled = disabled});
     const auto first = take(ui.lower(form, actions));
-    check(first.document.root.children[0].properties.at("text") == Property{std::string("[ ]")},
-          "Unchecked control must expose its value through ordinary Text");
+    check(first.document.root.properties.at("selected") == Property{false},
+          "Unchecked control must expose its value as its selected state");
     ui.update([&] {
         checked.write(true);
         disabled.write(true);
         label.write("Feature");
     });
     const auto second = take(ui.lower(form, actions));
-    check(second.document.root.children[0].properties.at("text") == Property{std::string("[x]")} &&
+    check(second.document.root.properties.at("selected") == Property{true} &&
               second.document.root.children[1].properties.at("text") == Property{std::string("Feature")} &&
               second.document.root.properties.at("disabled") == Property{true},
           "Checked, label and disabled bindings must settle in one candidate");
-    check(first.document.root.children[0].properties.at("text") == Property{std::string("[ ]")},
+    check(first.document.root.properties.at("selected") == Property{false},
           "Controlled value update mutated the accepted snapshot");
     check(validate_sources(second.document, second.sources).empty() &&
-              second.sources.nodes[1].property_arguments.at("text") == origin,
-          "Generated checked marker needs its caller's source origin");
+              second.sources.nodes[0].property_arguments.at("selected") == origin &&
+              second.sources.nodes[1].invocation == origin,
+          "The checked state and the generated marker need the caller's source origin");
     Session foreign;
     const auto wrong = foreign.state("checked", true);
     auto rejected =

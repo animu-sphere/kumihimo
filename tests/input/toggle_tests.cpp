@@ -1,4 +1,5 @@
 #include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/ui/property_metadata.hpp>
 #include <kumihimo/input/focus.hpp>
 #include <kumihimo/input/pointer.hpp>
 #include <kumihimo/inspection/invariants.hpp>
@@ -107,9 +108,10 @@ void composition() {
               checkbox.properties.at("selected") == Property{false} &&
               checkbox.properties.at("labelled_by") == Property{NodeReference{"feature-label"}} &&
               checkbox.events.at("activate") == "feature.toggle" && checkbox.children.size() == 2 &&
-              checkbox.children[0].properties.at("text") == text("[ ]") &&
+              find(checkbox, "feature-marker").properties.contains(property_names::vector_image) &&
+              f.style("feature-marker").color.a == 0.f &&
               find(checkbox, "feature-label").properties.at("text") == text("Enable feature"),
-          "Checkbox must lower to a labelled checkbox Box with a marker and its label");
+          "Checkbox must lower to a labelled checkbox Box with a marker, its check hidden, and its label");
     const auto& toggle = find(f.document.root, "snap");
     check(toggle.properties.at("toggle_role") == text("switch") &&
               toggle.properties.at("selected") == Property{false} &&
@@ -130,7 +132,7 @@ void composition() {
 
     f.build({.feature = true, .snap = true});
     check(find(f.document.root, "feature").properties.at("selected") == Property{true} &&
-              find(f.document.root, "feature").children[0].properties.at("text") == text("[x]") &&
+              f.style("feature-marker").color.a > 0.f &&
               find(f.document.root, "snap").properties.at("selected") == Property{true},
           "Checked bindings must settle into the owner state and its marker in one candidate");
     const auto on_track = f.box("snap-track").border_box;
@@ -145,8 +147,7 @@ void composition() {
     const auto fixed =
         take(literal.lower(ui::Switch("Fixed", true, "snap.toggle", {.node = {.id = "fixed"}}), actions));
     check(fixed.document.root.properties.at("selected") == Property{true} &&
-              fixed.defaults[1].declarations.justify == Justify::end &&
-              fixed.defaults[1].declarations.background == f.style("snap-track").background,
+              fixed.defaults[1].declarations.justify == Justify::end && fixed.defaults[1].look != nullptr,
           "A literal on value must choose the on track style");
 }
 
@@ -165,7 +166,7 @@ void semantics() {
           "Switch must project a labelled switch with its on state");
     check(std::none_of(tree.nodes.begin(), tree.nodes.end(),
                        [](const SemanticNode& node) {
-                           return node.name == "[x]" ||
+                           return node.id == "feature-marker" ||
                                   node.name == "Enable feature" && node.role == SemanticRole::text ||
                                   node.id == "snap-track" || node.id == "snap-thumb";
                        }),

@@ -44,9 +44,8 @@ struct ElementData {
     Props props;
     std::optional<Value<std::string>> text;
     // A toggle owner's controlled checked value, projected as its `selected` property. Its
-    // generated parts choose text or styles from the same snapshot: [unchecked, checked].
+    // generated parts choose styles from the same snapshot: [unchecked, checked].
     std::optional<Value<bool>> checked;
-    std::optional<std::array<std::string, 2>> checked_text;
     std::optional<std::array<StyleDeclarations, 2>> checked_styles;
     // The widget defaults of a part whose look follows its owner's checked state, unchecked then checked.
     std::optional<std::array<StyleDeclarations, 2>> checked_defaults;
@@ -491,7 +490,6 @@ struct Lowerer {
             checked = literal && *literal;
             node.properties["selected"] = *checked;
         }
-        if (data.checked_text) node.properties["text"] = (*data.checked_text)[checked.value_or(false)];
         const TextEditState* literal_editing =
             data.editing ? std::get_if<TextEditState>(&data.editing->value_) : nullptr;
         if (data.editing && data.edit_part != ElementData::EditPart::presence) {
@@ -578,7 +576,6 @@ struct Lowerer {
                 checked = data.checked->snapshot(runtime);
                 node.properties["selected"] = *checked;
             }
-            if (data.checked_text && checked) node.properties["text"] = (*data.checked_text)[*checked];
             if (data.checked_styles && checked) result.styles[current] = (*data.checked_styles)[*checked];
             if (data.checked_defaults && checked)
                 result.defaults[current].declarations = (*data.checked_defaults)[*checked];
@@ -1203,6 +1200,60 @@ Element Button(Value<std::string> label, std::string action, ButtonProps props) 
     return detail::Lowerer::button(std::move(label), std::move(action), {}, std::move(props));
 }
 namespace {
+// A Checkbox or radio marker: a 16-unit box with a 1-unit border_strong edge on the surface, whose markup (a check
+// mark or a dot) paints in its text color, transparent until its owner is selected. A checked Checkbox fills with
+// accent and paints the check in on_accent; a selected radio keeps the surface and paints an accent edge and dot. The
+// owner's hover strengthens the edge and its focus gives the focus color; disabled halves the opacity, so the checked
+// state stays visible.
+WidgetLook toggle_marker_look(bool radio) {
+    std::vector<ThemeBinding> selected{token_binding("border_color", WidgetToken::accent)};
+    if (radio) {
+        selected.push_back(token_binding("color", WidgetToken::accent));
+    } else {
+        selected.push_back(token_binding("background", WidgetToken::accent));
+        selected.push_back(token_binding("color", WidgetToken::on_accent));
+    }
+    return WidgetLook{.declarations = {.width = Dimension::points(16),
+                                       .height = Dimension::points(16),
+                                       .border = Edges{1, 1, 1, 1},
+                                       .shrink = 0.f,
+                                       .corner_radius = radio ? 8.f : 4.f,
+                                       .color = Color{0, 0, 0, 0}},
+                      .variables = {token_binding("background", WidgetToken::surface),
+                                    token_binding("border_color", WidgetToken::border_strong)},
+                      .states = {{hovered(), {}, {token_binding("border_color", WidgetToken::text_muted)}, true},
+                                 {{.selected = true}, {}, std::move(selected)},
+                                 {{.focus = true}, {}, {token_binding("border_color", WidgetToken::focus)}, true},
+                                 {{.disabled = true}, {.opacity = .5f}, {}}}};
+}
+std::shared_ptr<const WidgetLook> checkbox_marker_look() {
+    static const auto look = std::make_shared<const WidgetLook>(toggle_marker_look(false));
+    return look;
+}
+std::shared_ptr<const WidgetLook> radio_marker_look() {
+    static const auto look = std::make_shared<const WidgetLook>(toggle_marker_look(true));
+    return look;
+}
+// A Switch track: border_strong while off and accent while on; disabled halves the opacity. Its thumb is a surface
+// disc.
+std::shared_ptr<const WidgetLook> switch_track_look() {
+    static const auto look = std::make_shared<const WidgetLook>(
+        WidgetLook{.variables = {token_binding("background", WidgetToken::border_strong)},
+                   .states = {{{.selected = true}, {}, {token_binding("background", WidgetToken::accent)}},
+                              {{.disabled = true}, {.opacity = .5f}, {}}}});
+    return look;
+}
+std::shared_ptr<const WidgetLook> switch_thumb_look() {
+    static const auto look = std::make_shared<const WidgetLook>(
+        WidgetLook{.variables = {token_binding("background", WidgetToken::surface)}});
+    return look;
+}
+// The check mark and dot, drawn in the marker's 14-unit content box.
+constexpr const char* check_mark_svg =
+    R"(<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" )"
+    R"(stroke-linejoin="round"><path d="M3.5 7.2 6 9.7 10.5 4.3"/></svg>)";
+constexpr const char* radio_dot_svg =
+    R"(<svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="3.5" fill="currentColor"/></svg>)";
 // Shared Checkbox/Switch owner: a focusable row named by its generated <id>-label Text.
 std::shared_ptr<detail::ElementData> toggle_owner(const char* role, const char* name, Value<bool> checked,
                                                   std::string action, CheckboxProps& props) {
@@ -1216,6 +1267,7 @@ std::shared_ptr<detail::ElementData> toggle_owner(const char* role, const char* 
     data->props = std::move(props.node);
     data->props.style.direction = FlexDirection::row;
     if (!data->props.style.gap) data->props.style.gap = 8.f;
+    if (!data->props.style.align) data->props.style.align = Align::center;
     data->disabled = std::move(props.disabled);
     data->action = std::move(action);
     data->checked = std::move(checked);
@@ -1230,9 +1282,9 @@ Element Checkbox(Value<std::string> label, Value<bool> checked, std::string acti
         detail::again(props, [=](CheckboxProps p) { return Checkbox(label, checked, action, std::move(p)); });
     auto data = toggle_owner("checkbox", "Checkbox", std::move(checked), std::move(action), props);
     auto marker = std::make_shared<detail::ElementData>();
-    marker->kind = NodeKind::text;
-    marker->props.source = data->props.source;
-    marker->checked_text = std::array<std::string, 2>{"[ ]", "[x]"};
+    marker->props = {.id = data->props.id.value_or("") + "-marker", .source = data->props.source};
+    marker->properties[std::string(property_names::vector_image)] = std::string(check_mark_svg);
+    marker->look = checkbox_marker_look();
     marker->part = "marker";
     data->owns_parts = true;
     data->children.push_back(Element(std::move(marker)));
@@ -1274,7 +1326,6 @@ Element Checkbox(Value<std::string> label, Binding<bool> checked, CheckboxProps 
 Element Switch(Value<std::string> label, Value<bool> on, std::string action, SwitchProps props) {
     const auto again = detail::again(props, [=](SwitchProps p) { return Switch(label, on, action, std::move(p)); });
     auto data = toggle_owner("switch", "Switch", std::move(on), std::move(action), props);
-    if (!data->props.style.align) data->props.style.align = Align::center;
     const auto prefix = data->props.id.value_or("");
     StyleDeclarations track{.direction = FlexDirection::row,
                             .justify = Justify::start,
@@ -1283,11 +1334,9 @@ Element Switch(Value<std::string> label, Value<bool> on, std::string action, Swi
                             .height = Dimension::points(18),
                             .padding = Edges{3, 3, 3, 3},
                             .shrink = 0.f,
-                            .background = Color{0.62f, 0.66f, 0.72f, 1},
                             .corner_radius = 9.f};
     auto checked_track = track;
     checked_track.justify = Justify::end;
-    checked_track.background = Color{0.25f, 0.5f, 0.85f, 1};
     // The track and thumb are parts whose look is the Switch's widget defaults, which a style's `part track` and
     // `part thumb` blocks replace, with `selected` blocks for the checked look.
     auto thumb = std::make_shared<detail::ElementData>();
@@ -1295,13 +1344,14 @@ Element Switch(Value<std::string> label, Value<bool> on, std::string action, Swi
     thumb->defaults = {.width = Dimension::points(12),
                        .height = Dimension::points(12),
                        .shrink = 0.f,
-                       .background = Color{1, 1, 1, 1},
                        .background_shape = FillShape::ellipse,
                        .background_antialias = true};
+    thumb->look = switch_thumb_look();
     thumb->part = "thumb";
     auto part = std::make_shared<detail::ElementData>();
     part->props = {.id = prefix + "-track", .source = data->props.source};
     part->checked_defaults = std::array<StyleDeclarations, 2>{std::move(track), std::move(checked_track)};
+    part->look = switch_track_look();
     part->part = "track";
     part->children.push_back(Element(std::move(thumb)));
     data->owns_parts = true;
@@ -2442,7 +2492,7 @@ Element RadioGroup(std::string label, std::optional<std::string> selected, std::
     auto part = [&](std::string id) { return Props{.id = std::move(id), .source = source}; };
     std::set<std::string> keys;
     bool found_selection = !selected;
-    data->children.push_back(Text(std::move(label), part(prefix + "-title")));
+    data->children.push_back(detail::Lowerer::part(Text(std::move(label), part(prefix + "-title")), "title"));
     for (std::size_t i = 0; i < options.size() && i < max_document_nodes; ++i) {
         auto& option = options[i];
         if (option.key.empty() || !keys.insert(option.key).second)
@@ -2453,14 +2503,22 @@ Element RadioGroup(std::string label, std::optional<std::string> selected, std::
         auto entry = std::make_shared<detail::ElementData>();
         entry->props = part(prefix + "-option-" + option.key);
         entry->props.style.direction = FlexDirection::row;
+        entry->props.style.align = Align::center;
         entry->props.style.gap = 6.f;
+        entry->part = "option";
         entry->action = std::move(option.action);
         entry->disabled = option.disabled;
         entry->properties["collection_role"] = std::string("radio");
         entry->properties["selected"] = checked;
         entry->properties["labelled_by"] = NodeReference{prefix + "-label-" + option.key};
-        entry->children.push_back(Text(checked ? "(o)" : "( )", {.source = source}));
-        entry->children.push_back(Text(std::move(option.label), part(prefix + "-label-" + option.key)));
+        auto marker = std::make_shared<detail::ElementData>();
+        marker->props = part(prefix + "-marker-" + option.key);
+        marker->properties[std::string(property_names::vector_image)] = std::string(radio_dot_svg);
+        marker->look = radio_marker_look();
+        marker->part = "marker";
+        entry->children.push_back(Element(std::move(marker)));
+        entry->children.push_back(
+            detail::Lowerer::part(Text(std::move(option.label), part(prefix + "-label-" + option.key)), "label"));
         data->children.push_back(Element(std::move(entry)));
     }
     if (!found_selection) error("radio_group_selection", "Select an existing RadioGroup option key or use nullopt.");
@@ -2469,6 +2527,7 @@ Element RadioGroup(std::string label, std::optional<std::string> selected, std::
     if (!data->props.style.gap) data->props.style.gap = 4.f;
     data->disabled = props.disabled;
     data->properties["collection_role"] = std::string("radio_group");
+    data->owns_parts = true;
     data->properties["labelled_by"] = NodeReference{prefix + "-title"};
     return detail::Lowerer::attach(again, Element(std::move(data)));
 }

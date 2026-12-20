@@ -17,7 +17,7 @@ auto visibility = ui::RadioGroup("Visibility", item.visibility, {
 
 The group requires a stable nonempty ID and label. Keys must be nonempty and unique, and every option needs a nonempty label. `CollectionProps::disabled` disables every option; `RadioOption::disabled` disables one. Invalid keys, labels, selection and document limits return `radio_group_*` diagnostics through `Session::lower`.
 
-Generated IDs are `<id>-title`, `<id>-option-<key>` and `<id>-label-<key>`. The group is a Column with a 4-unit gap unless `Props::style` sets a direction or gap. Each option is a Row Box with a `(o)`/`( )` marker Text followed by its label Text. Style the parts by ID; for example, hide the title when a neighboring label already names the group, as the Inspector does. A hidden title still names the group.
+Generated IDs are `<id>-title`, `<id>-option-<key>`, `<id>-marker-<key>` and `<id>-label-<key>`. The group is a Column with a 4-unit gap unless `Props::style` sets a direction or gap. Each option is a Row Box that centers a 16-unit circular marker Box before its label Text. The marker paints a dot in its text color, transparent until the option is selected; a selected marker gives its edge and dot the accent color. The title, options, markers and labels are the [parts](../architecture/styling.md#implemented-widget-parts) `title`, `option`, `marker` and `label`, so `<class>::marker` rules restyle every marker. Hide the title when a neighboring label already names the group, as the Inspector does; a hidden title still names the group.
 
 ## Semantics and document vocabulary
 

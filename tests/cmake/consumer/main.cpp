@@ -26,9 +26,7 @@ int main() {
     const auto checked = form.state("checked", true);
     const auto checkbox = form.lower(
         kumihimo::authoring::Checkbox("Feature", checked, "toggle", {.node = {.id = "feature"}}), {{"toggle"}});
-    if (!checkbox ||
-        checkbox.value->document.root.children[0].properties.at("text") != kumihimo::Property{std::string("[x]")})
-        return 43;
+    if (!checkbox || checkbox.value->document.root.properties.at("selected") != kumihimo::Property{true}) return 43;
     const auto editing = kumihimo::make_text_edit_state(1, "日本😀");
     if (!editing) return 40;
     const auto input = form.lower(

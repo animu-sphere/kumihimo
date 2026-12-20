@@ -5482,7 +5482,7 @@ void visibility_smoke() {
     app.action("hierarchy-item-sphere");
     require(app.state.item().visibility == "hidden", "Each item must retain an independent visibility");
 
-    // The group is a wrapping row: one line in the wide pane, a second line in the narrow control column.
+    // The group is a wrapping row: one line in the wide pane, inside the narrow control column at 492 units.
     const auto option = [&](std::string_view key) {
         return app.view.box("visibility-option-" + std::string(key)).border_box;
     };
@@ -5497,18 +5497,16 @@ void visibility_smoke() {
     app.resize({492, 360 + status_bar_height});
     const auto lines = app.view.box("visibility").content_box();
     const auto shadows = app.view.box("shadows").border_box;
-    require(option("inherited").origin.x == lines.origin.x && option("hidden").origin.x == lines.origin.x &&
-                option("hidden").origin.y >= bottom(option("inherited")) + 4 &&
-                right(option("inherited")) <= right(lines) && right(option("visible")) <= right(lines) &&
-                right(option("hidden")) <= right(lines) && bottom(option("hidden")) == bottom(lines) &&
-                shadows.origin.y >= bottom(lines) + 12,
-            "Narrow Visibility choices must wrap inside the control column and push Shadows below their lines");
-    const auto wrapped = app.view.reachable("visibility-option-hidden");
-    input(PointerDown{{1}, wrapped}, CommandSource::pointer);
-    input(PointerUp{{1}, wrapped}, CommandSource::pointer);
+    require(option("inherited").origin.x == lines.origin.x && right(option("inherited")) <= right(lines) &&
+                right(option("visible")) <= right(lines) && right(option("hidden")) <= right(lines) &&
+                bottom(option("hidden")) == bottom(lines) && shadows.origin.y >= bottom(lines) + 12,
+            "Narrow Visibility choices must stay inside the control column and push Shadows below their lines");
+    const auto choice = app.view.reachable("visibility-option-hidden");
+    input(PointerDown{{1}, choice}, CommandSource::pointer);
+    input(PointerUp{{1}, choice}, CommandSource::pointer);
     require(app.state.item().visibility == "hidden" &&
                 app.view.focused == app.view.tree->find("visibility-option-hidden"),
-            "A pointer press on a wrapped choice must focus and select it");
+            "A pointer press on a choice in the narrow column must focus and select it");
     app.focus_id("visibility-option-inherited");
     input(KeyDown{Key::down});
     require(app.state.item().visibility == "visible", "Arrow order must stay in declared order across lines");

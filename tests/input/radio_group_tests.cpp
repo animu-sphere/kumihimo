@@ -1,4 +1,5 @@
 #include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/ui/property_metadata.hpp>
 #include <kumihimo/input/focus.hpp>
 #include <kumihimo/inspection/invariants.hpp>
 #include <kumihimo/replay/replay_serialization.hpp>
@@ -99,8 +100,9 @@ void composition_and_semantics() {
     const auto& visible = find(group, "mode-option-b");
     check(visible.properties.at("collection_role") == Property{std::string("radio")} &&
               visible.properties.at("selected") == Property{true} && visible.events.at("activate") == "pick.b" &&
-              visible.children.size() == 2 && visible.children[0].properties.at("text") == text("(o)") &&
-              find(group, "mode-option-a").children[0].properties.at("text") == text("( )"),
+              visible.children.size() == 2 &&
+              find(visible, "mode-marker-b").properties.contains(property_names::vector_image) &&
+              find(group, "mode-option-a").children[0].properties.contains(property_names::vector_image),
           "Options must carry radio role, checked state, action and an explicit marker");
     check(f.box("mode-option-a").border_box.origin.y < f.box("mode-option-b").border_box.origin.y,
           "RadioGroup defaults to a Column");
@@ -123,7 +125,7 @@ void composition_and_semantics() {
               b.actions == std::vector<SemanticAction>{{"activate", "pick.b"}},
           "Options must be named radios with checked state and one ordinary action");
     check(std::none_of(semantics.nodes.begin(), semantics.nodes.end(),
-                       [](const SemanticNode& node) { return node.name == "(o)" || node.name == "( )"; }),
+                       [](const SemanticNode& node) { return node.id && node.id->starts_with("mode-marker-"); }),
           "Markers are presentational, not separate text entries");
     const auto& hidden = entry(semantics, "mode-option-c");
     check(!hidden.enabled && hidden.actions.empty() && !hidden.focusable,

@@ -615,6 +615,76 @@ void popup_look() {
     check(resolved(lowered({.node = {.style = {.background = red}}}))[at("menu")].background == red,
           "A menu style replaces the card");
 }
+
+// A Checkbox marker is a surface box with a border_strong edge whose check stays transparent until checked, when it
+// fills with accent and paints the check in on_accent; a radio marker gives its edge and dot accent instead; the
+// owner's hover and focus recolor the edge; a Switch track reads border_strong off and accent on around a surface
+// thumb; disabled keeps the checked look at half opacity; the dark theme recolors them, and the markers are parts.
+void toggle_look() {
+    ui::Session session;
+    const ValidationContext actions{{"pick", "flip"}};
+    const auto lowered = [&](bool on, bool disabled) {
+        return take(
+            session.lower(ui::Column({ui::Checkbox("Feature", on, "flip",
+                                                   {.node = {.id = "box", .classes = {"Fancy"}}, .disabled = disabled}),
+                                      ui::Switch("Snap", on, "flip", {.node = {.id = "snap"}, .disabled = disabled}),
+                                      ui::RadioGroup("Mode", "b", {{"a", "A", "pick"}, {"b", "B", "pick"}},
+                                                     {.node = {.id = "mode", .classes = {"Fancy"}}})}),
+                          actions));
+    };
+    const auto resolve = [&](const ui::Presentation& authored, const UiTree& tree, InteractionState state = {},
+                             const Theme* theme = nullptr) {
+        StyleSheet sheet;
+        return take(resolve_styles({&tree, &sheet, std::move(state), authored.styles, theme, authored.defaults}));
+    };
+    const auto off = lowered(false, false);
+    const auto off_tree = take(UiTree::create(off.document, actions));
+    const auto at = [&](const UiTree& tree, std::string_view id) { return tree.find(id)->index; };
+    auto styles = resolve(off, *off_tree);
+    const auto& box = styles[at(*off_tree, "box-marker")];
+    check(box.background == light(WidgetToken::surface) && box.border == Edges{1, 1, 1, 1} &&
+              box.border_color == light(WidgetToken::border_strong) && box.corner_radius == 4.f && box.color.a == 0.f &&
+              styles[at(*off_tree, "snap-track")].background == light(WidgetToken::border_strong) &&
+              styles[at(*off_tree, "snap-thumb")].background == light(WidgetToken::surface),
+          "An unchecked marker is an empty surface box and an off Switch track reads border_strong");
+    const auto owner = *off_tree->find("box");
+    check(resolve(off, *off_tree, {.hovered = {owner}})[at(*off_tree, "box-marker")].border_color ==
+                  light(WidgetToken::text_muted) &&
+              resolve(off, *off_tree, {.focused = owner})[at(*off_tree, "box-marker")].border_color ==
+                  light(WidgetToken::focus),
+          "The owner's hover and focus recolor the marker edge");
+    const auto& a = styles[at(*off_tree, "mode-marker-a")];
+    const auto& b = styles[at(*off_tree, "mode-marker-b")];
+    check(a.corner_radius == 8.f && a.color.a == 0.f && a.border_color == light(WidgetToken::border_strong) &&
+              b.color == light(WidgetToken::accent) && b.border_color == light(WidgetToken::accent) &&
+              b.background == light(WidgetToken::surface),
+          "A selected radio marker gives its edge and dot accent on the surface");
+
+    const auto on = lowered(true, false);
+    const auto on_tree = take(UiTree::create(on.document, actions));
+    styles = resolve(on, *on_tree);
+    check(styles[at(*on_tree, "box-marker")].background == light(WidgetToken::accent) &&
+              styles[at(*on_tree, "box-marker")].color == light(WidgetToken::on_accent) &&
+              styles[at(*on_tree, "snap-track")].background == light(WidgetToken::accent),
+          "A checked marker fills with accent around an on_accent check and an on Switch track reads accent");
+    const auto theme = dark_theme();
+    const auto darker = resolve(on, *on_tree, {}, &theme);
+    check(darker[at(*on_tree, "box-marker")].background == dark(WidgetToken::accent) &&
+              darker[at(*on_tree, "snap-track")].background == dark(WidgetToken::accent) &&
+              darker[at(*on_tree, "mode-marker-a")].background == dark(WidgetToken::surface),
+          "The dark theme recolors the markers and track");
+    const auto disabled = lowered(true, true);
+    const auto disabled_tree = take(UiTree::create(disabled.document, actions));
+    styles = resolve(disabled, *disabled_tree);
+    check(styles[at(*disabled_tree, "box-marker")].background == light(WidgetToken::accent) &&
+              styles[at(*disabled_tree, "box-marker")].opacity == .5f &&
+              styles[at(*disabled_tree, "snap-track")].opacity == .5f,
+          "A disabled marker and track keep their checked look at half opacity");
+    check(off_tree->get(*off_tree->find("box-marker"))->classes == std::vector<std::string>{"Fancy::marker"} &&
+              off_tree->get(*off_tree->find("mode-marker-a"))->classes == std::vector<std::string>{"Fancy::marker"} &&
+              off_tree->get(*off_tree->find("mode-option-a"))->classes == std::vector<std::string>{"Fancy::option"},
+          "Checkbox and radio markers and options are parts");
+}
 } // namespace
 
 int main() {
@@ -633,6 +703,7 @@ int main() {
         breadcrumb_look();
         color_picker_look();
         popup_look();
+        toggle_look();
         std::cout << "Widget look checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
