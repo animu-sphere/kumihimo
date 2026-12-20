@@ -114,6 +114,9 @@ std::vector<CapturedImage> run(const ui::LoadedView* view, std::ostream* out) {
         executed += take(app.dispatch(event, source)).executions.size();
     };
     input({1us, FocusNext{}}, CommandSource::keyboard);
+    // The focused Checkbox shows the focus color on its marker edge.
+    const auto focused = capture();
+    require(focused != initial, "Focused CPU image differs");
     input({2us, Activate{}}, CommandSource::keyboard);
     require(enabled.read() && summary_name() == "Feature enabled", "Keyboard toggle differs");
     const auto changed = capture();
@@ -123,7 +126,7 @@ std::vector<CapturedImage> run(const ui::LoadedView* view, std::ostream* out) {
     input({3us, Activate{}}, CommandSource::gamepad);
     require(!enabled.read() && executed == 2 && app.focused() == "toggle" && summary_name() == "Feature disabled",
             "Gamepad toggle or focus recovery differs");
-    require(capture() == initial, "Restored CPU image differs");
+    require(capture() == focused, "Restored CPU image differs");
     print();
     if (out)
         *out << "2 commands; " << extent.width << 'x' << extent.height

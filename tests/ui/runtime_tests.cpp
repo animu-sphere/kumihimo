@@ -890,10 +890,10 @@ void interaction_styles() {
               border("save") == focus,
           "A disabled control must show its disabled rule instead of hover, and focus must recover to a neighbour");
 
-    // Without interaction rules the frame stays as it is: a Checkbox has no hover look, unlike a Button.
+    // Without interaction rules the frame stays as it is: a Switch has no hover look, unlike a Button.
     Runtime plain({.viewport = viewport, .text = &text});
     (void)plain.command(Command("app.save", "Save").action("save"));
-    take(plain.mount(Column({Checkbox("Save", false, "save", {.node = {.id = "save"}})}).id("form")));
+    take(plain.mount(Column({Switch("Save", false, "save", {.node = {.id = "save"}})}).id("form")));
     check(!take(plain.dispatch({1us, PointerMove{{1}, center(plain, "save")}}, CommandSource::pointer)).replaced,
           "Hover without interaction rules must not replace the presentation");
 }

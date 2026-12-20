@@ -293,14 +293,13 @@ void run_checkbox() {
                     presented_text(app, take(resolve_target(app.inspection(), AuthorIdTarget{"summary"})).index) ==
                         expected,
                 "State and derived presentation disagree");
-        require(control.children.size() == 2 && presented_text(app, control.children[0]) == (on ? "[x]" : "[ ]") &&
-                    presented_text(app, control.children[1]) == "Enable feature",
+        require(control.children.size() == 2 && presented_text(app, control.children[1]) == "Enable feature",
                 "Controlled checked value or label differs from host state");
-        const auto& marker = app.inspection().elements[control.children[0]].source;
+        const auto& checked = control.source;
         const auto& summary = element(app, "summary").source;
-        require(marker && marker->property_arguments.at("text") == form_source && summary &&
+        require(checked && checked->property_arguments.at("selected") == form_source && summary &&
                     summary->property_arguments.at("text") == form_source,
-                "Checked marker or summary lost its source expression");
+                "Checked state or summary lost its source expression");
         return presented.remember();
     };
     const auto active = [&] {
@@ -955,10 +954,15 @@ void run_scrolling(bool styled = false) {
                         "Theme, shared control rule and instance precedence differ");
                 if (std::string_view(id).starts_with("section-"))
                     require(resolved.text.weight == 600, "Section style was not composed with control style");
-                for (const auto child : owner.children)
-                    require(app.inspection().elements[child].style.text == resolved.text &&
-                                app.inspection().elements[child].style.color == ink,
+                // Generated Text, not a Checkbox marker box, inherits the owner's typography and color.
+                for (const auto child : owner.children) {
+                    const auto& generated = app.inspection().elements[child];
+                    if (std::none_of(generated.properties.begin(), generated.properties.end(),
+                                     [](const auto& property) { return property.name == "text"; }))
+                        continue;
+                    require(generated.style.text == resolved.text && generated.style.color == ink,
                             "Generated control labels lost inherited typography");
+                }
             }
         }
         presented.remember();
