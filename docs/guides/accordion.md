@@ -22,7 +22,7 @@ The Accordion requires a stable nonempty ID and at least one section. Keys must 
 
 With Accordion ID `id`, each section is a `<id>-section-<key>` Column with a 4-unit gap holding:
 
-- `<id>-header-<key>`: a focusable Row with centered alignment and a 6-unit gap that requests the section's action. It holds the presentational `<id>-marker-<key>` Text, `[-]` while expanded and `[+]` while collapsed, then the `<id>-label-<key>` Text naming it.
+- `<id>-header-<key>`: a focusable Row with centered alignment and a 6-unit gap that requests the section's action. It holds the presentational `<id>-marker-<key>` chevron, a 16-unit icon Box that points down while expanded and right while collapsed, then the `<id>-label-<key>` Text naming it.
 - `<id>-panel-<key>`: a Column holding the content, present only while the section is expanded.
 
 Sections, headers, markers, labels and panels are also the [parts](../architecture/styling.md#implemented-widget-parts) `section`, `header`, `marker`, `label` and `panel`, which take the class `<class>::<part>` for each class of the Accordion. The Accordion itself is a Column with a 4-unit gap unless `Props::style` sets one. Reserve all generated IDs. Generated parts inherit the caller source. Header direction, alignment and gap are instance declarations; padding, colors, borders and the panel's gap and padding are left to stylesheet rules on the generated IDs, so hover, press and focus feedback can be added without replacing the structure.

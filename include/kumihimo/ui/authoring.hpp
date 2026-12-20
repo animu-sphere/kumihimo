@@ -1286,8 +1286,8 @@ struct AccordionSection {
 };
 // Controlled stacked disclosure sections. The host owns every section's expanded flag, so any number
 // may be open, and recomposes after executing a header's action. A Column of <id>-section-<key>
-// Columns, each holding the <id>-header-<key> Row (a presentational "[+]"/"[-]" <id>-marker-<key> Text
-// and the <id>-label-<key> Text naming it) and, only while expanded, the <id>-panel-<key> Column of the
+// Columns, each holding the <id>-header-<key> Row (the presentational <id>-marker-<key> chevron icon, right
+// while collapsed and down while expanded, and the <id>-label-<key> Text naming it) and, only while expanded, the <id>-panel-<key> Column of the
 // content. Headers are ordinary Tab stops projecting a button with `expanded`; Activate requests the
 // section's action. Requires a stable ID; CollectionProps::disabled disables every header. The section, header,
 // marker, label and panel are the parts of those names, which take the class <class>::<part> for each class of
@@ -1306,8 +1306,9 @@ struct BoundAccordionSection {
 Element Accordion(std::vector<BoundAccordionSection> sections, CollectionProps = {});
 // Controlled inline dropdown: host commands own expansion and selected key.
 // With a node ID, generated controls use <id>-trigger / <id>-option-<key>. The trigger is a Row of the Texts
-// "<label>:", the chosen option's label and "[+]"/"[-]", named by the three: the parts `trigger`, `label`,
-// `value` and `marker`, which take the class <class>::<part> for each class of the Dropdown.
+// "<label>:" and the chosen option's label, which name it, and a chevron icon, down while collapsed and up while
+// expanded; it carries `expanded`. They are the parts `trigger`, `label`, `value` and `marker`, which take the
+// class <class>::<part> for each class of the Dropdown.
 // Options are ordinary buttons in layout, reached through normal focus/scroll.
 Element Dropdown(std::string label, std::string selected, std::vector<DropdownOption> options,
                  std::string toggle_action, DropdownProps = {});
@@ -1343,7 +1344,7 @@ ComboBoxParts ComboBox(std::string label, Binding<std::string> selected, std::ve
 // `field` is the inline <id> owner, projected as a combobox named by the display-none <id>-label whose value
 // is the presented query and whose `expanded` is the open state. It holds the <id>-field Row (the <id>-value
 // query Text and, while the query is empty, the muted <id>-placeholder) and the presentational 20-unit
-// <id>-arrow part (`v` closed, `^` open). It requests actions.query for edits and actions.toggle as its
+// <id>-arrow part holding a chevron icon (down closed, up open). It requests actions.query for edits and actions.toggle as its
 // expand/collapse actions. `list` is the <id>-list listbox popup, at least as wide as the
 // field and scrolling beyond list_height, holding <id>-option-<key> options named by their <id>-label-<key>
 // Text after a `*` marker on the chosen option, or the <id>-empty Text without options. Options take no

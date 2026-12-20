@@ -54,8 +54,9 @@ void check_tabs_toolbar(const UiNode& node, const std::string& path, std::string
                                            !node.properties.contains(property_names::expanded)))
         error("menu_bar_child", path,
               "Menu bars contain menu triggers, activate Boxes with expanded state, and noninteractive Text.");
-    if (parent_role == "combobox" && (node.kind != NodeKind::text || interactive))
-        error("combobox_child", path, "A combobox contains only noninteractive Text.");
+    // A combobox presents its value and arrow: noninteractive Text and presentational Boxes, such as the arrow icon.
+    if (parent_role == "combobox" && (interactive || !role.empty()))
+        error("combobox_child", path, "A combobox contains only noninteractive Text and presentational Boxes.");
     if (role == "combobox") {
         if (!node.events.contains("activate"))
             error("combobox_action", path + "/events/activate", "Give the combobox a registered toggle action.");

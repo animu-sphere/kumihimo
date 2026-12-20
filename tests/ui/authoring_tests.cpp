@@ -618,11 +618,13 @@ void accordion() {
               header.properties.at("labelled_by") == Property{NodeReference{"help-label-tips"}} &&
               header.properties.at("focusable") == Property{true} &&
               header.properties.at("disabled") == Property{false} && header.children[0].id == "help-marker-tips" &&
-              header.children[0].properties.at("text") == Property{std::string("[-]")} &&
-              header.children[1].id == "help-label-tips" &&
+              header.children[0].properties.contains("vector_image") &&
+              !header.children[0].properties.contains("text") && header.children[1].id == "help-label-tips" &&
               keys.children[0].properties.at("expanded") == Property{false} &&
-              keys.children[0].children[0].properties.at("text") == Property{std::string("[+]")},
-          "Accordion headers must be labelled disclosure buttons carrying their expanded state");
+              keys.children[0].children[0].properties.at("vector_image") !=
+                  header.children[0].properties.at("vector_image"),
+          "Accordion headers must be labelled disclosure buttons carrying their expanded state and a chevron that "
+          "turns with it");
     const auto& panel = tips.children[1];
     check(panel.id == "help-panel-tips" && panel.children.size() == 2 &&
               panel.children[0].properties.at("text") == Property{std::string("Tip")} &&
@@ -737,12 +739,15 @@ void controlled_dropdown() {
     const auto closed = take(ui.lower(
         Dropdown("Theme", "system", options, "open", {.node = {.id = "theme", .source = origin}}), menu_actions));
     const auto& trigger = closed.document.root.children[0];
-    check(closed.document.root.children.size() == 1 && trigger.id == "theme-trigger" &&
-              trigger.events.at("activate") == "open" && trigger.children.size() == 3 &&
-              trigger.children[0].properties.at("text") == Property{std::string("Theme:")} &&
-              trigger.children[1].properties.at("text") == Property{std::string("System")} &&
-              trigger.children[2].properties.at("text") == Property{std::string("[+]")},
-          "Collapsed Dropdown must expose only its current value and trigger, as label, value and marker parts");
+    check(
+        closed.document.root.children.size() == 1 && trigger.id == "theme-trigger" &&
+            trigger.events.at("activate") == "open" && trigger.children.size() == 3 &&
+            trigger.properties.at("expanded") == Property{false} &&
+            trigger.children[0].properties.at("text") == Property{std::string("Theme:")} &&
+            trigger.children[1].properties.at("text") == Property{std::string("System")} &&
+            trigger.children[2].properties.contains("vector_image"),
+        "Collapsed Dropdown must expose only its current value and trigger, as label, value and chevron marker parts, "
+        "with its collapsed state");
     const auto expanded = take(
         ui.lower(Dropdown("Theme", "system", options, "open",
                           {.node = {.id = "theme", .classes = {"control"}, .style = {.gap = 4.f}, .source = origin},
@@ -772,7 +777,9 @@ void controlled_dropdown() {
     for (const auto& child : disabled.document.root.children)
         check(child.properties.at("disabled") == Property{true}, "Disabled Dropdown left an enabled control");
     check(disabled.document.root.children[0].children[1].properties.at("text") == Property{std::string("Dark")} &&
-              disabled.document.root.children[0].children[2].properties.at("text") == Property{std::string("[-]")} &&
+              disabled.document.root.children[0].properties.at("expanded") == Property{true} &&
+              disabled.document.root.children[0].children[2].properties.at("vector_image") !=
+                  trigger.children[2].properties.at("vector_image") &&
               closed.document.root.children.size() == 1,
           "Controlled Dropdown replacement changed an earlier candidate");
     int reads = 0;
