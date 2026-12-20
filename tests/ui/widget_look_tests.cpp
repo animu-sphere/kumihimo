@@ -206,8 +206,9 @@ style Narrow { part label { width: 70 } }
           "A tree's disclosure toggle has no Button look");
 }
 // A Slider's rail, fill and thumb read the tokens: a 6-unit control_pressed rail holding the accent fill, under a
-// 16-unit surface thumb in an accent ring centered on it. A dark switch restyles them without moving the thumb, a
-// disabled Slider mutes its fill and the thumb's ring, focus rings the thumb, and a rule on a part replaces its look.
+// 16-unit knob thumb with a border edge and a soft shadow centered on it. A dark switch restyles them without moving
+// the thumb, which stays light, a disabled Slider mutes its fill and the thumb's edge, focus rings the thumb, and a
+// rule on a part replaces its look.
 void slider_look() {
     const auto sliders = [](StyleSheet sheet = {}) {
         auto f = std::make_unique<Fixture>(std::move(sheet));
@@ -221,11 +222,12 @@ void slider_look() {
     auto f = sliders();
     check(f->style("volume-rail").background == light(WidgetToken::control_pressed) &&
               f->style("volume-fill").background == light(WidgetToken::accent) &&
-              f->style("volume-thumb").background == light(WidgetToken::surface) &&
-              f->style("volume-thumb").border_color == light(WidgetToken::accent) &&
+              f->style("volume-thumb").background == light(WidgetToken::knob) &&
+              f->style("volume-thumb").border_color == light(WidgetToken::border) &&
+              f->style("volume-thumb").border == Edges{1, 1, 1, 1} && f->style("volume-thumb").box_shadow &&
               f->style("volume-track").background == Color{} &&
               f->style("volume").gap == std::get<float>(default_token_value(WidgetToken::gap_small)),
-          "A Slider shows the rail, accent fill and ringed surface thumb tokens and the small gap");
+          "A Slider shows the rail, accent fill and edged knob thumb tokens and the small gap");
     const auto rail = f->box("volume-rail"), thumb = f->box("volume-thumb"), fill = f->box("volume-fill");
     const auto middle = [](Rect r) { return r.origin.y + r.size.height / 2; };
     check(rail.size.height == 6 && thumb.size.width == 16 && thumb.size.height == 16 &&
@@ -235,7 +237,7 @@ void slider_look() {
     check(f->style("locked-fill").background == light(WidgetToken::text_disabled) &&
               f->style("locked-thumb").border_color == light(WidgetToken::text_disabled) &&
               f->style("locked-rail").background == light(WidgetToken::control_pressed),
-          "A disabled Slider mutes its fill and the thumb's ring");
+          "A disabled Slider mutes its fill and the thumb's edge");
     check(!f->style("volume-thumb").outline, "The thumb has no focus ring at rest");
     take(f->app.update([](ui::Change& change) { change.focus("volume"); }));
     check(f->style("volume-thumb").outline && f->style("volume-thumb").outline->color == light(WidgetToken::focus) &&
@@ -245,8 +247,8 @@ void slider_look() {
     take(f->app.update([](ui::Change& change) { change.theme(dark_theme()); }));
     check(f->style("volume-fill").background == dark(WidgetToken::accent) &&
               f->style("volume-rail").background == dark(WidgetToken::control_pressed) &&
-              f->style("volume-thumb").background == dark(WidgetToken::surface) && f->box("volume-thumb") == thumb,
-          "The dark theme changes the Slider's tokens and keeps its thumb in place");
+              f->style("volume-thumb").background == dark(WidgetToken::knob) && f->box("volume-thumb") == thumb,
+          "The dark theme changes the Slider's tokens and keeps its light thumb in place");
     auto ruled = sliders({{{StyleSelector::of_class("Hud::fill"), {.background = Color{1, 0, 0, 1}}}}});
     check(ruled->style("volume-fill").background == Color{1, 0, 0, 1} &&
               ruled->style("locked-fill").background == light(WidgetToken::text_disabled),
@@ -792,7 +794,7 @@ void popup_look() {
 
 // A Checkbox marker is a surface box with a border_strong edge whose check stays transparent until checked, when it
 // fills with accent and paints the check in on_accent; a radio marker gives its edge and dot accent instead; the
-// owner's hover and focus recolor the edge; a Switch track reads border_strong off and accent on around a surface
+// owner's hover and focus recolor the edge; a Switch track reads border_strong off and accent on around a knob
 // thumb; disabled keeps the checked look at half opacity; the dark theme recolors them, and the markers are parts.
 void toggle_look() {
     ui::Session session;
@@ -819,7 +821,7 @@ void toggle_look() {
     check(box.background == light(WidgetToken::surface) && box.border == Edges{1, 1, 1, 1} &&
               box.border_color == light(WidgetToken::border_strong) && box.corner_radius == 4.f && box.color.a == 0.f &&
               styles[at(*off_tree, "snap-track")].background == light(WidgetToken::border_strong) &&
-              styles[at(*off_tree, "snap-thumb")].background == light(WidgetToken::surface),
+              styles[at(*off_tree, "snap-thumb")].background == light(WidgetToken::knob),
           "An unchecked marker is an empty surface box and an off Switch track reads border_strong");
     const auto owner = *off_tree->find("box");
     check(resolve(off, *off_tree, {.hovered = {owner}})[at(*off_tree, "box-marker")].border_color ==
@@ -845,8 +847,9 @@ void toggle_look() {
     const auto darker = resolve(on, *on_tree, {}, &theme);
     check(darker[at(*on_tree, "box-marker")].background == dark(WidgetToken::accent) &&
               darker[at(*on_tree, "snap-track")].background == dark(WidgetToken::accent) &&
-              darker[at(*on_tree, "mode-marker-a")].background == dark(WidgetToken::surface),
-          "The dark theme recolors the markers and track");
+              darker[at(*on_tree, "mode-marker-a")].background == dark(WidgetToken::surface) &&
+              darker[at(*on_tree, "snap-thumb")].background == dark(WidgetToken::knob),
+          "The dark theme recolors the markers and track and keeps the Switch thumb light");
     const auto disabled = lowered(true, true);
     const auto disabled_tree = take(UiTree::create(disabled.document, actions));
     styles = resolve(disabled, *disabled_tree);
