@@ -73,6 +73,11 @@ void tokens_and_palettes() {
     check(std::get<Color>(dark_token_value(WidgetToken::canvas)) !=
               std::get<Color>(default_token_value(WidgetToken::canvas)),
           "The dark palette changes colors");
+    const auto knob_light = std::get<Color>(default_token_value(WidgetToken::knob)),
+               knob_dark = std::get<Color>(dark_token_value(WidgetToken::knob));
+    check(knob_light.r > .9f && knob_dark.r > .9f && knob_dark.g > .9f && knob_dark.b > .9f &&
+              std::get<Color>(dark_token_value(WidgetToken::surface)).r < .5f,
+          "The knob is light in both palettes, unlike the surface");
     check(dark_token_value(WidgetToken::control_padding) == default_token_value(WidgetToken::control_padding) &&
               std::get<float>(default_token_value(WidgetToken::control_radius)) == 6,
           "Both palettes share geometry");

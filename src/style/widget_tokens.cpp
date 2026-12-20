@@ -5,10 +5,11 @@
 namespace kumihimo {
 namespace {
 constexpr std::array<std::string_view, widget_token_count> names{
-    "canvas",    "surface",        "control",         "control_hover",  "control_pressed", "border",    "border_strong",
-    "text",      "text_secondary", "text_muted",      "text_disabled",  "accent",          "on_accent", "focus",
-    "selection", "control_radius", "control_padding", "control_height", "control_gap",     "gap_small", "gap",
-    "gap_large", "surface_radius", "surface_padding"};
+    "canvas",         "surface",     "control",        "control_hover", "control_pressed", "border",
+    "border_strong",  "text",        "text_secondary", "text_muted",    "text_disabled",   "accent",
+    "on_accent",      "focus",       "selection",      "knob",          "control_radius",  "control_padding",
+    "control_height", "control_gap", "gap_small",      "gap",           "gap_large",       "surface_radius",
+    "surface_padding"};
 
 // An opaque sRGB color from 0xRRGGBB.
 constexpr Color hex(std::uint32_t rgb) {
@@ -20,8 +21,8 @@ struct Values {
     std::uint32_t light;
     std::uint32_t dark;
 };
-// The colors of both palettes, by token, up to and including selection.
-constexpr std::array<Values, 15> colors{{
+// The colors of both palettes, by token, up to and including knob.
+constexpr std::array<Values, 16> colors{{
     {0xF7F7F9, 0x111113}, // canvas
     {0xFFFFFF, 0x18181B}, // surface
     {0xEFEFF3, 0x2A2A2F}, // control
@@ -37,6 +38,7 @@ constexpr std::array<Values, 15> colors{{
     {0xFFFFFF, 0x18181B}, // on_accent
     {0x5558D9, 0xA5A6FF}, // focus
     {0xE6E6FA, 0x2C2D4F}, // selection
+    {0xFFFFFF, 0xF4F4F5}, // knob
 }};
 
 // Geometry is the same in both palettes.

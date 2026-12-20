@@ -1420,7 +1420,7 @@ std::shared_ptr<const WidgetLook> radio_marker_look() {
     return look;
 }
 // A Switch track: border_strong while off and accent while on, with the focus ring while its owner has focus;
-// disabled halves the opacity. Its thumb is a surface disc.
+// disabled halves the opacity. Its thumb is a knob disc, light in both palettes.
 std::shared_ptr<const WidgetLook> switch_track_look() {
     static const auto look = std::make_shared<const WidgetLook>(
         WidgetLook{.variables = {token_binding("background", WidgetToken::border_strong)},
@@ -1430,8 +1430,8 @@ std::shared_ptr<const WidgetLook> switch_track_look() {
     return look;
 }
 std::shared_ptr<const WidgetLook> switch_thumb_look() {
-    static const auto look = std::make_shared<const WidgetLook>(
-        WidgetLook{.variables = {token_binding("background", WidgetToken::surface)}});
+    static const auto look =
+        std::make_shared<const WidgetLook>(WidgetLook{.variables = {token_binding("background", WidgetToken::knob)}});
     return look;
 }
 // The check mark and dot, drawn in the marker's 14-unit content box.
@@ -4065,8 +4065,9 @@ Element Slider(std::string label, int value, SliderRange range, std::string acti
 
 namespace {
 // The looks a Slider's parts share: the track is the thumb's height and stacks a 6-unit control_pressed rail with
-// 3-unit corners holding the accent fill under a 16-unit round thumb, a surface disc inside a 2-unit accent ring,
-// which shows the focus ring while the Slider has focus; disabled mutes the fill and the thumb's ring. The caption has the small gap, as has the space between the caption and the track.
+// 3-unit corners holding the accent fill under a 16-unit round thumb, a knob disc inside a 1-unit border edge with a
+// soft shadow, which shows the focus ring while the Slider has focus; disabled mutes the fill and the thumb's edge.
+// The caption has the small gap, as has the space between the caption and the track.
 struct SliderLooks {
     std::shared_ptr<const WidgetLook> root, caption, track, fill, rail, thumb;
 };
@@ -4084,9 +4085,11 @@ const SliderLooks& slider_looks() {
                         .states = {muted("background")}}),
         .rail = shared({.declarations = {.corner_radius = 3.f},
                         .variables = {token_binding("background", WidgetToken::control_pressed)}}),
-        .thumb = shared({.declarations = {.border = Edges{2, 2, 2, 2}, .corner_radius = 8.f},
-                         .variables = {token_binding("background", WidgetToken::surface),
-                                       token_binding("border_color", WidgetToken::accent)},
+        .thumb = shared({.declarations = {.border = Edges{1, 1, 1, 1},
+                                          .corner_radius = 8.f,
+                                          .box_shadow = BoxShadow{{0, 1}, 3, {0, 0, 0, .3f}}},
+                         .variables = {token_binding("background", WidgetToken::knob),
+                                       token_binding("border_color", WidgetToken::border)},
                          .states = {focus_ring(2, StateSubject::owner), muted("border_color")}})};
     return looks;
 }
