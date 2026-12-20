@@ -98,6 +98,9 @@ struct SemanticNode {
     std::optional<bool> multiselectable;
     // Resolve bounds in the matching generation, including any presented transform.
     Rect bounds(const LayoutResult& layout) const { return layout.boxes[layout_box].visual_bounds(); }
+    // The part of bounds() its clipping ancestors leave visible, where it paints and takes pointer input: empty once a
+    // clip or a scroll box's viewport leaves none of it.
+    Rect visible_bounds(const LayoutResult& layout) const { return layout.boxes[layout_box].visible_bounds(); }
     bool operator==(const SemanticNode&) const = default;
 };
 

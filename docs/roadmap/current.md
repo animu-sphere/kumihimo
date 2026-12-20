@@ -10,7 +10,6 @@ Let an application lay out a whole screen, not only a left-aligned form, by comp
 
 - **One way to write layout.** Every property layout reads is writable from both authoring paths with one name and meaning. The [public Box](../architecture/ui-model.md#implemented-c-form-authoring) is in place, and every field layout reads has a [`.kumihimo` property](../architecture/ui-model.md#implemented-kumihimo-views) under its C++ name, checked by a parity test, except width layouts, which remain with adaptive screens.
 - **Thin helpers only where they read better.** [Center](../architecture/ui-model.md#implemented-c-form-authoring), a Surface and a Card are in place, each a Box and its style without a node kind of its own. AspectRatio stays the `aspect_ratio` property, which reads as well as a helper would; further helpers are added only where they are clearer than a styled Box.
-- **Overlap, clipping and scrolling together.** Absolute positioning, overlapping Stack children, stacking order, clipping and scroll containers combine within one screen, with paint, hit testing and semantic bounds in agreement.
 - **Adaptive screens.** A screen rearranges as the window resizes through width layouts and wrapping, without the host recomputing coordinates.
 - **Reference.** The UI Kit's composed desktop screen grows into an application screen with a header, sidebar, toolbar, card grid and footer, so the [examples policy](../guides/development.md#examples) needs no new example.
 
