@@ -126,9 +126,10 @@ void composition_and_semantics() {
     check(render.properties.at("collection_role") == text("option") &&
               render.properties.at("selected") == Property{true} && render.events.at("activate") == "purpose.render" &&
               find(render, "purpose-label-render").properties.at("text") == text("Render") &&
-              render.children[0].properties.at("text") == text("*") &&
+              render.children[0].properties.contains("vector_image") &&
+              !find(list, "purpose-option-default").children[0].properties.contains("vector_image") &&
               find(list, "purpose-option-default").properties.at("selected") == Property{false},
-          "Options must carry their role, selection, action, label and marker");
+          "Options must carry their role, selection, action, label and check icon");
     check(!f.find_box("purpose-list") && !f.find_box("purpose-option-render"), "A closed list must not be displayed");
     auto closed = take(build_semantic_tree(f.semantic()));
     const auto& trigger = entry(closed, "purpose");

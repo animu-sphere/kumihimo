@@ -5286,8 +5286,9 @@ void analytic_fill_smoke() {
 
 void shadow_card_smoke() {
     App app;
-    // Leave room below the card, which now includes the Scale input, Visibility choices and Notes.
-    app.resize({960, 692 + status_bar_height});
+    // Leave room below the card, which now includes the Scale input, Visibility choices, Notes and the bordered
+    // Purpose field.
+    app.resize({960, 712 + status_bar_height});
     const auto& box = app.view.box("item-card");
     const auto fill =
         std::find_if(app.view.paint.commands.begin(), app.view.paint.commands.end(), [&](const auto& command) {

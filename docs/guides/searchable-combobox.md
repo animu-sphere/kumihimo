@@ -25,7 +25,7 @@ auto form = ui::Column({
 `SearchableComboBox(label, query, chosen, options, actions, props)` returns `SearchableComboBoxParts{field, list}`. Compose `field` where the control belongs and `list` anywhere below the root, usually right after `field`, like a [ComboBox](combobox.md) list. The arguments are:
 
 - `query`: a single-line `TextEditState`, the text the field presents. The host owns it and edits it through `actions.query`, as for a [TextInput](text-number-input.md).
-- `chosen`: the accepted option's key, marked with `*` in the list. A key that the shown options leave out marks nothing.
+- `chosen`: the accepted option's key, marked with a check icon in the list. A key that the shown options leave out marks nothing.
 - `options`: the options to show, in order, with the `{key, label, action, disabled}` description of `ListItem`. Pass the matches, not every option: `search_options(options, query, chosen)` returns every option while the query is exactly the chosen option's label, as it is before anyone types, and otherwise the options whose label [`search_matches`](search-box.md#filter-items) the query. An empty list is valid.
 - `actions.query`: the field's edit command. `actions.toggle`: the command that opens or closes the list. `actions.active`: the command that makes another option active, which the [runtime facade](#on-the-runtime-facade) requests; leave it empty when the host routes the list itself.
 

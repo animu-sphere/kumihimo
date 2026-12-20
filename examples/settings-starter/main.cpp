@@ -746,6 +746,14 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
                 if (at->parent == no_inspection_parent) return false;
             }
         };
+        // The room before or after a Slider's thumb, in the unnamed row its track holds, is empty at either end of
+        // the range.
+        const auto beside_thumb = [&](const InspectionElement& element) {
+            if (element.id || element.parent == no_inspection_parent) return false;
+            const auto& row = elements[element.parent];
+            return !row.id && row.parent != no_inspection_parent && elements[row.parent].id &&
+                   elements[row.parent].id->ends_with("-track");
+        };
         for (const auto& element : elements) {
             // Hidden labels name controls without geometry of their own.
             if (element.id == "settings-panes-handle-label" || element.id == "settings-scrollbar-label" ||
@@ -753,8 +761,7 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
                 continue;
             require(element.geometry.has_value() && element.geometry->visible, "Missing visible geometry");
             const auto& box = element.geometry->border_box;
-            require((box.size.width > 0 || (element.id == "volume-fill" && volume.read() == volume_range.minimum) ||
-                     (element.id == "scale-fill" && scale.read() == scale_range.minimum)) &&
+            require((box.size.width > 0 || beside_thumb(element)) &&
                         (box.size.height > 0 || (element.id == "settings-scrollbar-before" && box.size.height == 0)),
                     "Empty element geometry");
         }
@@ -1064,7 +1071,7 @@ int run(const RunOptions& options, std::vector<UiDrawList>& accepted) {
     seek("theme-trigger");
     send(Activate{});
     focused("theme-trigger");
-    require(theme_open.read() && name("theme-option-system") == "* System", "Dropdown did not open");
+    require(theme_open.read() && name("theme-option-system") == "System", "Dropdown did not open");
     options.frame_observer("settings-dropdown", app.viewport(), app.frame());
     (void)observe();
     send(FocusNext{});

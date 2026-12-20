@@ -147,6 +147,8 @@ std::shared_ptr<const WidgetLook> menu_item_look();
 enum class Chevron { right, down, up };
 // The look of a disclosure triangle or chevron: text_secondary, text_disabled while its owner is disabled.
 std::shared_ptr<const WidgetLook> disclosure_look();
+// The look of a choice list's check mark: accent, text_disabled while its option is disabled.
+std::shared_ptr<const WidgetLook> choice_check_look();
 // The look of a focusable element without a look of its own, such as a Dropdown trigger or a Checkbox: the focus
 // ring.
 std::shared_ptr<const WidgetLook> focus_ring_look();
@@ -240,6 +242,9 @@ struct Lowerer {
     static Element icon_box(std::string svg, std::optional<std::string> id, const std::optional<SourceLocation>&);
     // A 16-unit chevron icon in the disclosure look, pointing the way the shown content opens.
     static Element chevron(Chevron, std::optional<std::string> id, const std::optional<SourceLocation>&);
+    // A choice list option's 16-unit check column: a check mark in the choice check look on the chosen option and
+    // an empty Box on the others, so every label starts at the same place.
+    static Element choice_check(bool chosen, const std::optional<SourceLocation>&);
     // A tree branch's disclosure: a 16-unit Button that requests `action` and shows a triangle, right while
     // collapsed and down while expanded, named Expand or Collapse by the display-none <prefix>-disclosure-<key>.
     static std::shared_ptr<ElementData> disclosure_toggle(const std::string& prefix, const std::string& key,
@@ -919,7 +924,8 @@ MenuBarParts MenuBar(std::string label, std::vector<MenuBarMenu> menus, MenuBarP
                     auto text = std::make_shared<detail::ElementData>(*row->children.back().data_);
                     if (!text->props.style.grow) text->props.style.grow = 1.f;
                     row->children.back() = Element(std::move(text));
-                    row->children.push_back(Text(">", {.id = id + "-arrow-" + item.key, .source = source}));
+                    row->children.push_back(
+                        detail::Lowerer::chevron(detail::Chevron::right, id + "-arrow-" + item.key, source));
                     child = Element(std::move(row));
                 }
             }
@@ -1165,6 +1171,22 @@ Element detail::Lowerer::chevron(Chevron direction, std::optional<std::string> i
     return icon;
 }
 
+namespace {
+// A choice list's check mark in a 16-unit box, painted in the box's text color.
+constexpr const char* choice_check_svg =
+    R"(<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" )"
+    R"(stroke-linejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 4.5"/></svg>)";
+} // namespace
+
+Element detail::Lowerer::choice_check(bool chosen, const std::optional<SourceLocation>& source) {
+    auto check =
+        chosen ? icon_box(choice_check_svg, std::nullopt, source)
+               : Column({}, {.style = {.width = Dimension::points(16), .height = Dimension::points(16), .shrink = 0.f},
+                             .source = source});
+    std::const_pointer_cast<ElementData>(check.data_)->look = choice_check_look();
+    return check;
+}
+
 std::shared_ptr<detail::ElementData> detail::Lowerer::disclosure_toggle(const std::string& prefix,
                                                                         const std::string& key, bool expanded,
                                                                         std::string action,
@@ -1278,6 +1300,13 @@ std::shared_ptr<const WidgetLook> detail::selectable_row_look() { return row_loo
 std::shared_ptr<const WidgetLook> detail::disclosure_look() {
     static const auto look = std::make_shared<const WidgetLook>(
         WidgetLook{.variables = {token_binding("color", WidgetToken::text_secondary)},
+                   .states = {{{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}});
+    return look;
+}
+
+std::shared_ptr<const WidgetLook> detail::choice_check_look() {
+    static const auto look = std::make_shared<const WidgetLook>(
+        WidgetLook{.variables = {token_binding("color", WidgetToken::accent)},
                    .states = {{{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}});
     return look;
 }
@@ -3437,11 +3466,21 @@ Element Dropdown(std::string label, std::string selected, std::vector<DropdownOp
                                                        std::nullopt, props.node.source),
                               "marker"));
     children.push_back(Element(std::move(trigger)));
+    // Each option starts with a check column, which marks the chosen one.
     if (props.expanded) {
-        for (auto& option : options)
-            children.push_back(detail::Lowerer::button(
-                (option.key == selected ? "* " : "") + option.label, std::move(option.action), {},
-                {.node = control("-option-" + option.key), .disabled = props.disabled || option.disabled}, false));
+        for (auto& option : options) {
+            auto node = control("-option-" + option.key);
+            node.style.direction = FlexDirection::row;
+            node.style.align = Align::center;
+            node.style.gap = 6.f;
+            auto button = detail::Lowerer::button(
+                option.label, std::move(option.action), {},
+                {.node = std::move(node), .disabled = props.disabled || option.disabled}, false);
+            auto data = std::const_pointer_cast<detail::ElementData>(button.data_);
+            data->children.insert(data->children.begin(),
+                                  detail::Lowerer::choice_check(option.key == selected, props.node.source));
+            children.push_back(std::move(button));
+        }
     }
     auto data = std::make_shared<detail::ElementData>();
     props.node.style.direction = FlexDirection::column;
@@ -3544,14 +3583,16 @@ ComboBoxParts ComboBox(std::string label, std::string selected, std::vector<Comb
         auto entry = std::make_shared<detail::ElementData>();
         entry->props = part(prefix + "-option-" + option.key);
         entry->props.style.direction = FlexDirection::row;
-        entry->defaults = {.padding = Edges{2, 4, 2, 4}, .gap = 4.f};
+        entry->defaults = {.align = Align::center, .padding = Edges{2, 4, 2, 4}, .gap = 4.f};
+        // An option fills like a menu item under the pointer, while focused and while pressed.
+        entry->look = detail::menu_item_look();
         entry->part = "option";
         entry->action = option.action;
         entry->disabled = props.disabled || option.disabled;
         entry->properties["collection_role"] = std::string("option");
         entry->properties["selected"] = checked;
         entry->properties["labelled_by"] = NodeReference{prefix + "-label-" + option.key};
-        entry->children.push_back(detail::Lowerer::part(Text(checked ? "*" : " ", {.source = source}), "check"));
+        entry->children.push_back(detail::Lowerer::part(detail::Lowerer::choice_check(checked, source), "check"));
         entry->children.push_back(
             detail::Lowerer::part(Text(option.label, part(prefix + "-label-" + option.key)), "label"));
         list->children.push_back(Element(std::move(entry)));
@@ -3570,6 +3611,8 @@ ComboBoxParts ComboBox(std::string label, std::string selected, std::vector<Comb
         "marker"));
     field->owns_parts = true;
     field->props = std::move(props.node);
+    // The field looks like a text field: a surface inside a border, which hover strengthens and focus colors.
+    field->look = own_field_look();
     field->props.style.direction = FlexDirection::row;
     if (!field->props.style.align) field->props.style.align = Align::center;
     if (!field->props.style.gap) field->props.style.gap = 8.f;
@@ -3684,6 +3727,7 @@ SearchableComboBoxParts SearchableComboBox(std::string label, Value<TextEditStat
         error("searchable_combobox_limit", "Keep SearchableComboBox options within document limits.");
     auto part = [&](std::string id) { return Props{.id = std::move(id), .source = source}; };
 
+    field->look = own_field_look();
     auto& style = field->props.style;
     style.direction = FlexDirection::row;
     if (!style.align) style.align = Align::center;
@@ -3754,7 +3798,7 @@ SearchableComboBoxParts SearchableComboBox(std::string label, Value<TextEditStat
         entry->properties["selected"] = active;
         entry->look = detail::selectable_row_look();
         entry->properties["labelled_by"] = NodeReference{prefix + "-label-" + option.key};
-        entry->children.push_back(Text(chosen == option.key ? "*" : " ", {.source = source}));
+        entry->children.push_back(detail::Lowerer::choice_check(chosen == option.key, source));
         entry->children.push_back(Text(option.label, part(prefix + "-label-" + option.key)));
         rows.push_back(Element(std::move(entry)));
     }
@@ -4010,10 +4054,12 @@ Element Slider(std::string label, int value, SliderRange range, std::string acti
 }
 
 namespace {
-// The looks a Slider's parts share: a control_pressed track holding an accent fill and a thumb in the body text
-// color, both muted while disabled, and the small gap in the caption and between the caption and the track.
+// The looks a Slider's parts share: the track is the thumb's height, with 8-unit corners for the focus ring it
+// shows while the Slider has focus, and stacks a 6-unit control_pressed rail with 3-unit corners holding the accent
+// fill under a 16-unit round thumb, a surface disc inside a 2-unit accent ring; disabled mutes the fill and the
+// thumb's ring. The caption has the small gap, as has the space between the caption and the track.
 struct SliderLooks {
-    std::shared_ptr<const WidgetLook> root, caption, track, fill, thumb;
+    std::shared_ptr<const WidgetLook> root, caption, track, fill, rail, thumb;
 };
 const SliderLooks& slider_looks() {
     const auto shared = [](WidgetLook look) { return std::make_shared<const WidgetLook>(std::move(look)); };
@@ -4023,12 +4069,16 @@ const SliderLooks& slider_looks() {
     static const SliderLooks looks{
         .root = shared({.variables = {token_binding("gap", WidgetToken::gap_small)}}),
         .caption = shared({.variables = {token_binding("gap", WidgetToken::gap_small)}}),
-        .track = shared({.variables = {token_binding("background", WidgetToken::control_pressed)},
-                         .states = {focus_ring(2, true)}}),
-        .fill =
-            shared({.variables = {token_binding("background", WidgetToken::accent)}, .states = {muted("background")}}),
-        .thumb =
-            shared({.variables = {token_binding("background", WidgetToken::text)}, .states = {muted("background")}})};
+        .track = shared({.declarations = {.corner_radius = 8.f}, .states = {focus_ring(2, true)}}),
+        .fill = shared({.declarations = {.corner_radius = 3.f},
+                        .variables = {token_binding("background", WidgetToken::accent)},
+                        .states = {muted("background")}}),
+        .rail = shared({.declarations = {.corner_radius = 3.f},
+                        .variables = {token_binding("background", WidgetToken::control_pressed)}}),
+        .thumb = shared({.declarations = {.border = Edges{2, 2, 2, 2}, .corner_radius = 8.f},
+                         .variables = {token_binding("background", WidgetToken::surface),
+                                       token_binding("border_color", WidgetToken::accent)},
+                         .states = {muted("border_color")}})};
     return looks;
 }
 } // namespace
@@ -4067,18 +4117,33 @@ Element detail::Lowerer::slider(std::string label, std::string shown, int value,
                   Row({Lowerer::part(Text(label + ":", {.source = props.node.source}), "label"),
                        Lowerer::part(Text(std::move(shown), {.source = props.node.source}), "value")}),
                   {}, looks.caption));
-    // The fill and the space after the thumb share the track's room beside the thumb as the value divides it, so
-    // a track or thumb of any size keeps the thumb at the value.
-    auto fill = generated("-fill", "fill", Column({}), {.height = Dimension::points(12)}, looks.fill);
-    std::const_pointer_cast<ElementData>(fill.data_)->props.style.grow = static_cast<float>(fraction);
-    auto rest = Column({}, {.style = {.grow = static_cast<float>(1 - fraction)}, .source = props.node.source});
-    data->children.push_back(
-        generated("-track", "track",
-                  Row({std::move(fill),
-                       generated("-thumb", "thumb", Column({}),
-                                 {.width = Dimension::points(8), .height = Dimension::points(12)}, looks.thumb),
-                       std::move(rest)}),
-                  {.width = Dimension::points(200), .height = Dimension::points(12), .gap = 0.f}, looks.track));
+    // The track stacks the rail under the thumb's row, each centered on the track, which is as tall as the taller.
+    // The fill and the space after it divide the rail as the value divides the room beside the thumb, the fill
+    // reaching the thumb's center, and the space before and after the thumb divide the thumb's row alike, so a
+    // track or thumb of any size keeps the thumb at the value.
+    const auto grown = [&](Element element, double share) {
+        std::const_pointer_cast<ElementData>(element.data_)->props.style.grow = static_cast<float>(share);
+        return element;
+    };
+    const auto space = [&](double share) { return grown(Column({}, {.source = props.node.source}), share); };
+    const StyleDeclarations rail_end{.width = Dimension::points(8), .shrink = 0.f};
+    auto rail_space = space(1 - fraction);
+    std::const_pointer_cast<ElementData>(rail_space.data_)->props.style.width = Dimension::points(8);
+    std::const_pointer_cast<ElementData>(rail_space.data_)->props.style.shrink = 0.f;
+    auto rail = generated(
+        "-rail", "rail",
+        Row({grown(generated("-fill", "fill", Column({}), rail_end, looks.fill), fraction), std::move(rail_space)}),
+        {.height = Dimension::points(6), .gap = 0.f, .stack_vertical = Align::center}, looks.rail);
+    // The thumb's row is not a part, so it hands the owner's classes to the thumb itself.
+    auto thumb_row =
+        Row({space(fraction),
+             generated("-thumb", "thumb", Column({}),
+                       {.width = Dimension::points(16), .height = Dimension::points(16), .shrink = 0.f}, looks.thumb),
+             space(1 - fraction)},
+            {.style = {.gap = 0.f, .stack_vertical = Align::center}, .source = props.node.source});
+    std::const_pointer_cast<ElementData>(thumb_row.data_)->part_classes = props.node.classes;
+    data->children.push_back(generated("-track", "track", Column({std::move(rail), std::move(thumb_row)}),
+                                       {.display = Display::stack, .width = Dimension::points(200)}, looks.track));
     data->props = std::move(props.node);
     data->props.style.direction = FlexDirection::column;
     data->look = looks.root;
