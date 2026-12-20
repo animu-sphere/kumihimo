@@ -344,8 +344,10 @@ Result<std::vector<ResolvedStyle>> resolve_styles(const StyleInput& input) {
                 const auto& look = *looks.at(widget.look.get());
                 apply(look.declarations, style);
                 const auto& states_looks = widget.look->states;
-                for (std::size_t s = 0; s < states_looks.size(); ++s)
-                    if (matches(states_looks[s].states, states[i])) apply(look.states[s], style);
+                for (std::size_t s = 0; s < states_looks.size(); ++s) {
+                    const auto& subject = states_looks[s].parent && i != 0 ? states[parents[i]] : states[i];
+                    if (matches(states_looks[s].states, subject)) apply(look.states[s], style);
+                }
             }
         }
         if (input.theme) layer(input.theme->defaults.rules, *theme_index, prepared.value->theme);

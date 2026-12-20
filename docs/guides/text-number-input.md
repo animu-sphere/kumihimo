@@ -14,10 +14,14 @@ The label is a `Value<std::string>`. The edit state and `TextInputProps::disable
 
 Both inputs require a stable nonempty ID; lowering without one fails with `text_input_id` or `number_input_id`. Reserve the generated IDs:
 
-- **TextInput.** A Column of `<id>-label` and `<id>-value` (presented text). By default an unnamed Text also shows `Selection <anchor>:<caret>` or `Composition <begin>:<end> caret <caret>`. Set `show_selection_details = false` for a compact field. The same option applies to TextEditor.
+- **TextInput.** A Column of `<id>-label` and an `<id>-field` Row that holds the `<id>-value` Text (presented text), which grows. By default an unnamed Text also shows `Selection <anchor>:<caret>` or `Composition <begin>:<end> caret <caret>`. Set `show_selection_details = false` for a compact field. The same option applies to TextEditor.
 - **NumberInput.** A Row (default gap 6, centered) of `<id>-label`, an `<id>-field` Row that grows and holds the `<id>-value` draft Text, then two 20-unit-wide presentational step parts, `<id>-decrease` (`-`) and `<id>-increase` (`+`). It shows no selection or caret; the host owns any caret presentation.
 
 Other styles, classes and source use `Props`. A malformed or foreign edit state fails at the generated value Text's `text` property, with the caller's source when supplied.
+
+## Restyle its parts
+
+Both inputs, and a [TextEditor](text-editor.md), name `label`, `field` and `value` as [parts](../architecture/styling.md#implemented-widget-parts), so `of_class("Form::field")` styles the field of every input with the class `Form`; a NumberInput's step parts take none. The `field` carries the text field [look](../architecture/styling.md#implemented-widget-looks): a `surface` fill inside a 1-unit `border` border with `control_radius` corners, `control_padding` and at least `control_height`. Its border turns `border_strong` while the input is hovered and `focus` while it is focused, matched on the input, since the input and not the field takes focus; the value keeps the input's text color, so a rule on the input still colors it, and a disabled input's value turns `text_disabled`. A TextInput's label sits `gap_small` above its field. A theme or sheet rule on the part replaces the look as for any widget default, but a rule's `focus` state never matches the part, so restyle the focused border through the `focus` token.
 
 ## Semantics and document vocabulary
 

@@ -9,6 +9,8 @@ The [UI Kit](../../examples/ui-kit/main.cpp) is a reference application that sho
 
 Only the gallery frame is styled: the canvas, the cards and the headings read the [widget tokens](../architecture/styling.md#implemented-widget-looks) `canvas`, `surface`, `border`, `text`, `text_secondary` and `text_muted` for color and `gap`, `gap_large`, `surface_radius` and `surface_padding` for spacing, and the canvas sets the `ui` font role's 14 units as the body size every widget inherits. The widgets carry no style of their own, so the screen shows the look that their widget defaults give them. The one exception is the `button-primary` sample, whose `Primary` style reads `accent` and `on_accent` to show how an application builds a variant on the tokens.
 
+[reference.png](../../examples/ui-kit/reference.png) is a reference image of the look the default theme aims for, in dark and light, with its tokens and type scale. It is a design target, not a screenshot: the screen does not reproduce it, and no check compares against it.
+
 ## Run it
 
 Build Release, then run it without arguments to check the inventory:

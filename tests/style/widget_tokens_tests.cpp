@@ -176,6 +176,19 @@ void look_resolution() {
     sheet.rules = {{StyleSelector::of_id("control"), {.background = red}}};
     styles = take_styles(resolve_styles({ui.get(), &sheet, {{label}}, {}, nullptr, widget}));
     check(styles[control].background == red, "A sheet base rule outranks a look's hover state");
+    // A parent state look matches the parent's states: the label shows its control's focus, and not its own.
+    auto part_defaults = widget;
+    part_defaults[control + 1] = {
+        {},
+        std::make_shared<const WidgetLook>(WidgetLook{
+            .states = {{{.focus = true}, {.border_color = green}, {}, true}, {{.hover = true}, {.color = red}, {}}}})};
+    sheet.rules.clear();
+    styles = take_styles(resolve_styles({ui.get(), &sheet, {{}, {}, ui->find("control")}, {}, nullptr, part_defaults}));
+    check(styles[control + 1].border_color == green, "A parent state look follows the owner's focus");
+    styles = take_styles(resolve_styles({ui.get(), &sheet, {{}, {}, label}, {}, nullptr, part_defaults}));
+    check(styles[control + 1].border_color == Color{}, "A parent state look ignores the node's own focus");
+    styles = take_styles(resolve_styles({ui.get(), &sheet, {{label}}, {}, nullptr, part_defaults}));
+    check(styles[control + 1].color == red, "A state look without parent still matches the node");
     // Equal looks compare equal; nodes share one look by pointer.
     check(WidgetDefault(StyleDeclarations{}, look()) == WidgetDefault(StyleDeclarations{}, shared) &&
               WidgetDefault(StyleDeclarations{}, shared) != WidgetDefault(StyleDeclarations{}),

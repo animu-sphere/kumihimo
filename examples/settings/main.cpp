@@ -171,11 +171,12 @@ std::string presented_text(const ui::Runtime& app, std::uint32_t index) {
         if (property.name == "text" && property.value) return std::get<std::string>(*property.value);
     throw std::runtime_error("Text element without text");
 }
-// The username TextInput's presented value and selection, its second and third generated children.
+// The username TextInput's presented value, in its field part, and its selection Text after the field.
 std::pair<std::string, std::string> field_text(const ui::Runtime& app) {
     const auto& parts = element(app, "username").children;
     if (parts.size() != 3) throw std::runtime_error("Username parts differ");
-    return {presented_text(app, parts[1]), presented_text(app, parts[2])};
+    return {presented_text(app, take(resolve_target(app.inspection(), AuthorIdTarget{"username-value"})).index),
+            presented_text(app, parts[2])};
 }
 std::string selection(const TextEditState& state) {
     return "Selection " + std::to_string(state.anchor) + ":" + std::to_string(state.caret);
@@ -417,11 +418,16 @@ void run_username() {
                     take(app.semantic("summary")).name == "User " + expected.text + "; feature disabled" &&
                     checked_name(take(app.semantic("username"))) == "Username " + expected.text,
                 "Field value, selection, label and summary disagree");
-        for (const auto child : element(app, "username").children) {
-            const auto& source = app.inspection().elements[child].source;
+        // The label, the value in the field part, and the selection Text each keep the expression's origin.
+        for (const auto id : {"username-label", "username-value"}) {
+            const auto& source =
+                app.inspection().elements[take(resolve_target(app.inspection(), AuthorIdTarget{id})).index].source;
             require(source && source->property_arguments.at("text") == form_source,
                     "Field projection lost its expression origin");
         }
+        const auto& selection_source = app.inspection().elements[element(app, "username").children[2]].source;
+        require(selection_source && selection_source->property_arguments.at("text") == form_source,
+                "Field projection lost its expression origin");
         return presented.remember();
     };
     verify_edit();

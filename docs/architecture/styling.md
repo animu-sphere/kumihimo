@@ -59,32 +59,32 @@ The resolver does not invalidate anything: after a state or sheet change the hos
 
 ## Implemented widget looks
 
-A `WidgetDefault` is one node's widget default: its own `declarations`, which the widget decides for that node, and an optional shared `WidgetLook`, which every node of one kind carries through the same `shared_ptr`. A look holds base `declarations` and theme `variables`, then `states`, each a `WidgetStateLook` with `StyleStates`, declarations and variables. Resolution applies the node's declarations, the look's base, then each state look whose states all match the node, in list order, by the [interaction state](#implemented-prototype-style-resolution) rules; theme and sheet rules follow, so any rule replaces a look, a sheet base rule replaces a look's hover too, and an instance override comes last. Each distinct look is validated and its bindings materialized once per resolve, with errors at `/defaults/<i>/look/declarations`, `/look/variables/<j>` and `/look/states/<k>/...`, where `<i>` is the first node carrying it.
+A `WidgetDefault` is one node's widget default: its own `declarations`, which the widget decides for that node, and an optional shared `WidgetLook`, which every node of one kind carries through the same `shared_ptr`. A look holds base `declarations` and theme `variables`, then `states`, each a `WidgetStateLook` with `StyleStates`, declarations, variables and `parent`. Resolution applies the node's declarations, the look's base, then each state look whose states all match the node, or the node's parent when `parent` is set, in list order, by the [interaction state](#implemented-prototype-style-resolution) rules; `parent` lets a generated part such as a TextInput's field show its owner's focus, which a sheet rule's `focus` state never matches on the part; theme and sheet rules follow, so any rule replaces a look, a sheet base rule replaces a look's hover too, and an instance override comes last. Each distinct look is validated and its bindings materialized once per resolve, with errors at `/defaults/<i>/look/declarations`, `/look/variables/<j>` and `/look/states/<k>/...`, where `<i>` is the first node carrying it.
 
 [widget_tokens.hpp](../../include/kumihimo/style/widget_tokens.hpp) names the semantic tokens widget looks read. Each is an ordinary theme variable whose name a `.kumihimo` `token(<name>)` can read, and each look reference falls back to the default value, so a tree without a theme shows the default look. `default_theme()` declares every token at its default value and `dark_theme()` at its dark value; `set_token` replaces one, so a host restyles every widget that reads it, and a later theme switch changes colors without changing boxes. Geometry tokens have one value in both palettes.
 
 | Token | Type | Default | Dark | Read by |
 | --- | --- | --- | --- | --- |
 | `canvas` | `Color` | `#F7F7F9` | `#111113` | application backgrounds, the LinePlot area |
-| `surface` | `Color` | `#FFFFFF` | `#18181B` | cards, panels, StatusBar and toast fill |
+| `surface` | `Color` | `#FFFFFF` | `#18181B` | cards, panels, StatusBar and toast fill, text fields |
 | `control` | `Color` | `#EFEFF3` | `#2A2A2F` | Button fill, scrollbar track |
 | `control_hover` | `Color` | `#E5E5EB` | `#34343B` | Button and toast button `hover` fill |
 | `control_pressed` | `Color` | `#D9D9E1` | `#3F3F47` | Button and toast button `active` fill, Slider and ProgressBar track |
-| `border` | `Color` | `#E0E0E6` | `#303036` | Button and toast border, StatusBar top border, SplitPane handle, disabled scrollbar thumb |
-| `border_strong` | `Color` | `#858590` | `#777780` | strong separators, a hovered SplitPane handle, scrollbar thumb |
-| `text` | `Color` | `#18181B` | `#F4F4F5` | Button label, toast text, Slider thumb |
+| `border` | `Color` | `#E0E0E6` | `#303036` | Button, toast and text field border, StatusBar top border, SplitPane handle, disabled scrollbar thumb |
+| `border_strong` | `Color` | `#858590` | `#777780` | strong separators, a hovered SplitPane handle and text field border, scrollbar thumb |
+| `text` | `Color` | `#18181B` | `#F4F4F5` | Button label, toast text, text field value, Slider thumb |
 | `text_secondary` | `Color` | `#52525B` | `#A1A1AA` | secondary text, StatusBar text, toast Dismiss, a dragged scrollbar thumb |
-| `text_muted` | `Color` | `#646470` | `#8B8B96` | captions, hints, LinePlot axis values and selection marker, a hovered scrollbar thumb |
-| `text_disabled` | `Color` | `#A1A1AA` | `#5C5C66` | Button and toast button `disabled` label, disabled Slider fill and thumb |
+| `text_muted` | `Color` | `#646470` | `#8B8B96` | captions, hints and placeholders, LinePlot axis values and selection marker, a hovered scrollbar thumb |
+| `text_disabled` | `Color` | `#A1A1AA` | `#5C5C66` | Button and toast button `disabled` label, a disabled text field's value, disabled Slider fill and thumb |
 | `accent` | `Color` | `#5558D9` | `#A5A6FF` | emphasis, selection, toast action, Slider and ProgressBar fill, Spinner dots, a dragged SplitPane handle |
 | `on_accent` | `Color` | `#FFFFFF` | `#18181B` | text on `accent` |
-| `focus` | `Color` | `#5558D9` | `#A5A6FF` | Button and toast button `focus` border, a focused SplitPane handle and scrollbar thumb |
+| `focus` | `Color` | `#5558D9` | `#A5A6FF` | Button, toast button and text field `focus` border, a focused SplitPane handle and scrollbar thumb |
 | `selection` | `Color` | `#E6E6FA` | `#2C2D4F` | a selected TreeTable row's fill |
-| `control_radius` | `float` | `6` | `6` | Button corner radius |
-| `control_padding` | `Edges` | `5 12 5 12` | `5 12 5 12` | Button padding |
-| `control_height` | `float` | `32` | `32` | Button minimum height |
+| `control_radius` | `float` | `6` | `6` | Button and text field corner radius |
+| `control_padding` | `Edges` | `5 12 5 12` | `5 12 5 12` | Button and text field padding |
+| `control_height` | `float` | `32` | `32` | Button and text field minimum height |
 | `control_gap` | `float` | `6` | `6` | the gap between a Button's icon and label, and a LinePlot's axis and area |
-| `gap_small` | `float` | `4` | `4` | closely related items, such as a LinePlot's rows and a Slider's caption |
+| `gap_small` | `float` | `4` | `4` | closely related items, such as a LinePlot's rows, a Slider's caption and a text field's label |
 | `gap` | `float` | `8` | `8` | the items of a group, such as toasts and a toast's body |
 | `gap_large` | `float` | `16` | `16` | groups, such as cards; StatusBar items |
 | `surface_radius` | `float` | `8` | `8` | card, panel and toast corners |
@@ -110,7 +110,9 @@ The [Spinner](../guides/spinner.md) looks make its dots `accent` circles, which 
 
 The [SplitPane](../guides/split-pane.md) handle look fills it with `border`, `border_strong` on hover, `focus` when focused and `accent` while dragged, in that order, so a drag shows the accent over focus.
 
-The [scrollbar](../guides/scrollbar.md) looks fill the track with `control` and give the thumb 3-unit corners in `border_strong`, then `text_muted` on hover, `text_secondary` while dragged, `focus` when focused and `border` when disabled; the `hovered` and `focused` props start the thumb at `text_muted` or `focus`. The track's thickness and the thumb's size stay instance declarations. Widgets other than Button, StatusBar, the toasts, TreeTable rows, LinePlot, Slider, ProgressBar, Spinner, SplitPane and the scrollbars keep their earlier defaults until they read tokens.
+The [scrollbar](../guides/scrollbar.md) looks fill the track with `control` and give the thumb 3-unit corners in `border_strong`, then `text_muted` on hover, `text_secondary` while dragged, `focus` when focused and `border` when disabled; the `hovered` and `focused` props start the thumb at `text_muted` or `focus`. The track's thickness and the thumb's size stay instance declarations.
+
+The [text field](../guides/text-number-input.md#restyle-its-parts) looks box a value in a `surface` fill inside a 1-unit `border` border with `control_radius` corners, `control_padding` and at least `control_height`; the border turns `border_strong` on hover and `focus` when focused, and a disabled value turns `text_disabled`. A TextInput, TextEditor or NumberInput, and each VectorInput component, gives the look to its `field` part, whose hover and focus states match the owner and whose value inherits the owner's text color, with the TextEditor's lines from the top and a TextInput's or TextEditor's label `gap_small` above; a SearchBox and a FilePathInput's path field carry it themselves, with `text` text. Placeholders are `text_muted`. Widgets other than Button, StatusBar, the toasts, TreeTable rows, LinePlot, Slider, ProgressBar, Spinner, SplitPane, the scrollbars and the text fields keep their earlier defaults until they read tokens.
 
 ## Implemented widget parts
 
@@ -132,6 +134,9 @@ A widget can name the nodes it generates as public parts, so a sheet styles a ma
 | [Spinner](../guides/spinner.md) | `ring`, and in it each `dot`; `label` |
 | [SplitPane](../guides/split-pane.md) | `first`, `handle` and `second`; the panes' content takes none |
 | [VerticalScrollbar and HorizontalScrollbar](../guides/scrollbar.md) | the track carries its [look](#implemented-widget-looks); `thumb` |
+| [TextInput, TextEditor and NumberInput](../guides/text-number-input.md#restyle-its-parts) | `label`, then `field`, which carries the field [look](#implemented-widget-looks), and in it `value`; a NumberInput's steppers take none |
+| [VectorInput](../guides/vector-input.md) | `label`, then `fields`, and in it each `component`, holding its own `label`, `field` and `value`, which take `<class>::component::<part>` |
+| [SearchBox](../guides/search-box.md) | its root carries the field [look](#implemented-widget-looks); `field`, and in it `value` and `placeholder`; `clear` |
 | [Slider](ui-model.md#implemented-c-form-authoring) | `caption`, and in it `label` and `value`; `track`, and in it `fill` and `thumb`, whose sizes, gaps and colors are widget defaults; pointer presses and drags read the laid-out track and thumb, so a restyled Slider takes the same values |
 
 [`kumihimo_view schema`](ui-model.md#implemented-kumihimo-views) lists each kind's parts, and a `.kumihimo` style's `part <name> { }` blocks lower to these classes; a [variant](ui-model.md#implemented-kumihimo-views)'s part blocks lower to `<style>.<variant>::<part>`, since a part takes every class of its owner.

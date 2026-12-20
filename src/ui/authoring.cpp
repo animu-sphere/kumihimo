@@ -1292,6 +1292,51 @@ Element Switch(Value<std::string> label, Value<bool> on, const CommandHandle& co
                                        command.arguments());
 }
 namespace {
+// A text field: a surface fill inside a 1-unit border with the control radius, at least the control height and the
+// control padding; hover strengthens the border and focus gives it the focus color, and disabled dims the text. No
+// state moves the value. A field that is its own focus target sets the body text color; a field part matches its
+// owner's hover and focus and inherits the owner's text color, so a rule on the owner still colors the value.
+WidgetLook field_look(bool owner_states, Align align) {
+    std::vector<ThemeBinding> variables{token_binding("padding", WidgetToken::control_padding),
+                                        token_binding("min_height", WidgetToken::control_height),
+                                        token_binding("corner_radius", WidgetToken::control_radius),
+                                        token_binding("background", WidgetToken::surface),
+                                        token_binding("border_color", WidgetToken::border)};
+    if (!owner_states) variables.push_back(token_binding("color", WidgetToken::text));
+    return WidgetLook{
+        .declarations = {.align = align, .border = Edges{1, 1, 1, 1}},
+        .variables = std::move(variables),
+        .states = {{hovered(), {}, {token_binding("border_color", WidgetToken::border_strong)}, owner_states},
+                   {{.focus = true}, {}, {token_binding("border_color", WidgetToken::focus)}, owner_states},
+                   {{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}};
+}
+// A SearchBox or FilePathInput path field, which is its own focus target.
+std::shared_ptr<const WidgetLook> own_field_look() {
+    static const auto look = std::make_shared<const WidgetLook>(field_look(false, Align::center));
+    return look;
+}
+// The <id>-field part of a TextInput or NumberInput, which shows its owner's hover and focus.
+std::shared_ptr<const WidgetLook> field_part_look() {
+    static const auto look = std::make_shared<const WidgetLook>(field_look(true, Align::center));
+    return look;
+}
+// A TextEditor's <id>-field part, its lines from the top.
+std::shared_ptr<const WidgetLook> editor_field_look() {
+    static const auto look = std::make_shared<const WidgetLook>(field_look(true, Align::start));
+    return look;
+}
+// A TextInput's or TextEditor's label above its field.
+std::shared_ptr<const WidgetLook> edit_column_look() {
+    static const auto look =
+        std::make_shared<const WidgetLook>(WidgetLook{.variables = {token_binding("gap", WidgetToken::gap_small)}});
+    return look;
+}
+// The muted hint a text field shows while it is empty.
+std::shared_ptr<const WidgetLook> placeholder_look() {
+    static const auto look =
+        std::make_shared<const WidgetLook>(WidgetLook{.variables = {token_binding("color", WidgetToken::text_muted)}});
+    return look;
+}
 // Shared TextInput/NumberInput owner: a focusable Box named by its generated <id>-label
 // Text whose semantic edit_value is the presented text.
 std::shared_ptr<detail::ElementData> edit_owner(const char* role, const char* name, const Value<TextEditState>& value,
@@ -1331,11 +1376,19 @@ void detail::Lowerer::add_edit_column_parts(ElementData& owner, Value<std::strin
                                             const Value<TextEditState>& value, TextLines lines,
                                             bool show_selection_details) {
     owner.props.style.direction = FlexDirection::column;
+    owner.owns_parts = true;
+    owner.look = edit_column_look();
     const auto prefix = owner.props.id.value_or("");
     const auto& source = owner.props.source;
-    owner.children.push_back(Text(std::move(label), {.id = prefix + "-label", .source = source}));
+    owner.children.push_back(part(Text(std::move(label), {.id = prefix + "-label", .source = source}), "label"));
+    auto text = edit_part_text(value, ElementData::EditPart::value, prefix + "-value", source, lines);
+    text->props.style.grow = 1.f;
+    text->props.style.shrink = 1.f;
+    text->part = "value";
+    // The value sits in a bordered <id>-field part that shows the owner's hover and focus.
     owner.children.push_back(
-        Element(edit_part_text(value, ElementData::EditPart::value, prefix + "-value", source, lines)));
+        looked(part(Row({Element(std::move(text))}, {.id = prefix + "-field", .source = source}), "field"),
+               lines == TextLines::multiple ? editor_field_look() : field_part_look()));
     if (show_selection_details)
         owner.children.push_back(
             Element(edit_part_text(value, ElementData::EditPart::selection, std::nullopt, source, lines)));
@@ -1345,12 +1398,17 @@ void detail::Lowerer::add_number_input_parts(ElementData& owner, Value<std::stri
                                              const Value<TextEditState>& draft, std::optional<Overflow> overflow) {
     const auto prefix = owner.props.id.value_or("");
     const auto& source = owner.props.source;
-    owner.children.push_back(Text(std::move(label), {.id = prefix + "-label", .source = source}));
-    auto value = Element(edit_part_text(draft, ElementData::EditPart::value, prefix + "-value", source));
+    owner.owns_parts = true;
+    owner.children.push_back(part(Text(std::move(label), {.id = prefix + "-label", .source = source}), "label"));
+    auto text = edit_part_text(draft, ElementData::EditPart::value, prefix + "-value", source);
+    text->part = "value";
     owner.children.push_back(
-        Row({std::move(value)}, {.id = prefix + "-field",
-                                 .style = {.align = Align::center, .overflow = overflow, .grow = 1.f, .shrink = 1.f},
-                                 .source = source}));
+        looked(part(Row({Element(std::move(text))},
+                        {.id = prefix + "-field",
+                         .style = {.align = Align::center, .overflow = overflow, .grow = 1.f, .shrink = 1.f},
+                         .source = source}),
+                    "field"),
+               field_part_look()));
 }
 
 Element Switch(Value<std::string> label, Binding<bool> on, SwitchProps props) {
@@ -1420,6 +1478,8 @@ Element SearchBox(Value<std::string> label, Value<TextEditState> query, std::str
     auto placeholder = std::move(props.placeholder);
     auto data = edit_owner("search_input", "SearchBox", query, std::move(action), std::move(props.node),
                            std::move(props.disabled));
+    data->look = own_field_look();
+    data->owns_parts = true;
     auto& style = data->props.style;
     style.direction = FlexDirection::row;
     if (!style.align) style.align = Align::center;
@@ -1429,24 +1489,30 @@ Element SearchBox(Value<std::string> label, Value<TextEditState> query, std::str
     // The label names the box without taking space; the placeholder carries the visible hint.
     data->children.push_back(
         Text(std::move(label), {.id = prefix + "-label", .style = {.display = Display::none}, .source = source}));
-    std::vector<Element> field{
-        Element(edit_part_text(query, detail::ElementData::EditPart::value, prefix + "-value", source))};
+    auto text = edit_part_text(query, detail::ElementData::EditPart::value, prefix + "-value", source);
+    text->part = "value";
+    std::vector<Element> field{Element(std::move(text))};
     if (!placeholder.empty()) {
         auto hint = std::make_shared<detail::ElementData>();
         hint->kind = NodeKind::text;
-        hint->props = {.id = prefix + "-placeholder", .style = {.color = Color{.5f, .55f, .62f, 1}}, .source = source};
+        hint->props = {.id = prefix + "-placeholder", .source = source};
+        hint->look = placeholder_look();
+        hint->part = "placeholder";
         hint->text = Value<std::string>(std::move(placeholder));
         field.push_back(detail::Lowerer::presence_part(std::move(hint), query, true));
     }
-    data->children.push_back(Row(
-        std::move(field), {.id = prefix + "-field",
-                           .style = {.align = Align::center, .overflow = Overflow::clip, .grow = 1.f, .shrink = 1.f},
-                           .source = source}));
+    data->children.push_back(detail::Lowerer::part(
+        Row(std::move(field),
+            {.id = prefix + "-field",
+             .style = {.align = Align::center, .overflow = Overflow::clip, .grow = 1.f, .shrink = 1.f},
+             .source = source}),
+        "field"));
     auto clear = std::make_shared<detail::ElementData>();
     clear->props = {
         .id = prefix + "-clear",
         .style = {.justify = Justify::center, .align = Align::center, .width = Dimension::points(20), .shrink = 0.f},
         .source = source};
+    clear->part = "clear";
     clear->children.push_back(Text("\xc3\x97", {.source = source})); // U+00D7 MULTIPLICATION SIGN
     data->children.push_back(detail::Lowerer::presence_part(std::move(clear), query, false));
     return detail::Lowerer::attach(again, Element(std::move(data)));
@@ -1500,13 +1566,15 @@ Element FilePathInput(Value<std::string> label, Value<TextEditState> path, FileP
                              .source = source},
                             false);
     field->props.classes = props.part_classes;
+    field->look = own_field_look();
     field->properties["labelled_by"] = NodeReference{prefix + "-label"};
     field->children.push_back(
         Element(edit_part_text(path, detail::ElementData::EditPart::value, prefix + "-path-value", source)));
     if (!props.placeholder.empty()) {
         auto hint = std::make_shared<detail::ElementData>();
         hint->kind = NodeKind::text;
-        hint->props = {.id = prefix + "-placeholder", .style = {.color = Color{.5f, .55f, .62f, 1}}, .source = source};
+        hint->props = {.id = prefix + "-placeholder", .source = source};
+        hint->look = placeholder_look();
         hint->text = Value<std::string>(std::move(props.placeholder));
         field->children.push_back(detail::Lowerer::presence_part(std::move(hint), path, true));
     }
@@ -1543,8 +1611,10 @@ Element VectorInput(Value<std::string> label, std::vector<VectorComponent> compo
     if (prefix.empty()) error("vector_input_id", "Give the VectorInput a stable nonempty author ID.");
     if (components.size() < 2 || components.size() > 4)
         error("vector_input_components", "Supply two to four VectorInput components.");
-    data->children.push_back(Text(std::move(label), {.id = prefix + "-label", .source = source}));
+    data->children.push_back(
+        detail::Lowerer::part(Text(std::move(label), {.id = prefix + "-label", .source = source}), "label"));
     auto fields = std::make_shared<detail::ElementData>();
+    fields->part = "fields";
     fields->props = {.id = prefix + "-fields",
                      .style = {.direction = FlexDirection::row, .gap = 4.f, .grow = 1.f, .shrink = 1.f},
                      .source = source};
@@ -1564,10 +1634,12 @@ Element VectorInput(Value<std::string> label, std::vector<VectorComponent> compo
                                            .shrink = 1.f},
                                  .source = source},
                                 false);
+        owner->part = "component";
         detail::Lowerer::add_number_input_parts(*owner, std::move(component.label), component.draft, Overflow::clip);
         fields->children.push_back(Element(std::move(owner)));
     }
     data->children.push_back(Element(std::move(fields)));
+    data->owns_parts = true;
     data->props = std::move(props.node);
     auto& style = data->props.style;
     style.direction = FlexDirection::row;
@@ -3276,7 +3348,8 @@ SearchableComboBoxParts SearchableComboBox(std::string label, Value<TextEditStat
     if (!placeholder.empty()) {
         auto hint = std::make_shared<detail::ElementData>();
         hint->kind = NodeKind::text;
-        hint->props = {.id = prefix + "-placeholder", .style = {.color = Color{.5f, .55f, .62f, 1}}, .source = source};
+        hint->props = {.id = prefix + "-placeholder", .source = source};
+        hint->look = placeholder_look();
         hint->text = Value<std::string>(std::move(placeholder));
         text.push_back(detail::Lowerer::presence_part(std::move(hint), query, true));
     }

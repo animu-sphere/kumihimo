@@ -10,7 +10,7 @@ auto notes = take(make_text_edit_state(owner, "First line\nSecond", TextLines::m
 auto editor = ui::TextEditor("Notes", notes, "item.notes", {.node = {.id = "notes"}});
 ```
 
-The editor takes the same label, `Value<TextEditState>` and `TextEditorProps::disabled` (the `TextInputProps` type) as a [TextInput](text-number-input.md), and the same stable nonempty ID requirement (`text_editor_id`). It generates the same parts: a Column of `<id>-label`, `<id>-value` (the presented text) and an unnamed `Selection <anchor>:<caret>` Text, which reads `Composition <begin>:<end> caret <caret>` during composition.
+The editor takes the same label, `Value<TextEditState>` and `TextEditorProps::disabled` (the `TextInputProps` type) as a [TextInput](text-number-input.md), and the same stable nonempty ID requirement (`text_editor_id`). It generates the same parts: a Column of `<id>-label`, an `<id>-field` Row holding `<id>-value` (the presented text), whose [look](text-number-input.md#restyle-its-parts) starts the lines at the top, and an unnamed `Selection <anchor>:<caret>` Text, which reads `Composition <begin>:<end> caret <caret>` during composition.
 
 The state must be created with `TextLines::multiple`. Lowering rejects a single-line state at the value Text's `text` property with `edit_lines`, and TextInput and NumberInput reject a multiple-line state the same way. Other malformed observations fail with the [logical editor's](../architecture/input.md#implemented-logical-string-editing) diagnostics, such as `carriage_return`.
 

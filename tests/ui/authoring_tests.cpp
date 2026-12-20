@@ -978,8 +978,10 @@ void controlled_text_input() {
               first.document.root.properties.at("edit_value") == Property{std::string("日😀")} &&
               first.document.root.properties.at("labelled_by") == Property{NodeReference{"username-label"}} &&
               first.document.root.children[0].id == "username-label" &&
-              first.document.root.children[1].id == "username-value" &&
-              first.document.root.children[1].properties.at("text") == Property{std::string("日😀")} &&
+              first.document.root.children[1].id == "username-field" &&
+              first.document.root.children[1].children.size() == 1 &&
+              first.document.root.children[1].children[0].id == "username-value" &&
+              first.document.root.children[1].children[0].properties.at("text") == Property{std::string("日😀")} &&
               first.document.root.children[2].properties.at("text") == Property{std::string("Selection 7:7")},
           "Field must compose label, value and byte selection through ordinary Text");
     auto next = take(edit_text(initial, {1, 1, TextEditMove{TextMove::left, true}}));
@@ -993,15 +995,15 @@ void controlled_text_input() {
               first.document.root.children[2].properties.at("text") == Property{std::string("Selection 7:7")},
           "Selection/disabled must settle coherently without mutating owned candidates");
     check(second.sources.nodes[0].property_arguments.at("edit_value") == origin &&
-              second.sources.nodes[2].property_arguments.at("text") == origin &&
-              second.sources.nodes[3].property_arguments.at("text") == origin,
+              second.sources.nodes[3].property_arguments.at("text") == origin &&
+              second.sources.nodes[4].property_arguments.at("text") == origin,
           "Field projections lost origins");
     auto composing = take(edit_text(next, {1, next.revision, TextCompositionStart{}}));
     composing =
         take(edit_text(composing, {1, composing.revision, TextCompositionUpdate{composing.composition->id, "ご", 3}}));
     ui.update([&] { state.write(composing); });
     const auto composed = take(ui.lower(field, actions));
-    check(composed.document.root.children[1].properties.at("text") == Property{std::string("日ご")} &&
+    check(composed.document.root.children[1].children[0].properties.at("text") == Property{std::string("日ご")} &&
               composed.document.root.properties.at("edit_value") == Property{std::string("日ご")} &&
               composed.document.root.children[2].properties.at("text") ==
                   Property{std::string("Composition 3:6 caret 6")},
@@ -1009,7 +1011,7 @@ void controlled_text_input() {
     next.caret = 4;
     ui.update([&] { state.write(next); });
     const auto invalid = ui.lower(field, actions);
-    check(!invalid && has(invalid.diagnostics, "invalid_selection", "/root/children/1/properties/text") &&
+    check(!invalid && has(invalid.diagnostics, "invalid_selection", "/root/children/1/children/0/properties/text") &&
               invalid.diagnostics[0].source && invalid.diagnostics[0].source->location == origin,
           "Malformed edit state needs a located field diagnostic");
     Session foreign;
@@ -1017,7 +1019,7 @@ void controlled_text_input() {
     const auto rejected = ui.lower(
         kumihimo::authoring::TextInput("Foreign", wrong, "toggle", {.node = {.id = "foreign", .source = origin}}),
         actions);
-    check(!rejected && rejected.diagnostics[0].path == "/root/children/1/properties/text" &&
+    check(!rejected && rejected.diagnostics[0].path == "/root/children/1/children/0/properties/text" &&
               rejected.diagnostics[0].source,
           "Foreign editing state accepted or unlocated");
     int reads = 0;
@@ -1037,7 +1039,7 @@ void controlled_text_input() {
               "text_input_id", "/root"),
           "TextInput requires a stable ID");
     auto deepest = kumihimo::authoring::TextInput("Username", initial, "toggle", {.node = {.id = "deepest"}});
-    for (std::size_t i = 2; i < max_document_depth; ++i) deepest = Column({deepest});
+    for (std::size_t i = 3; i < max_document_depth; ++i) deepest = Column({deepest});
     check(bool(ui.lower(deepest, actions)) && !ui.lower(Column({deepest}), actions),
           "TextInput generated children bypassed expanded bounds");
 }

@@ -312,6 +312,63 @@ void scrollbar_look() {
                   .second.background == Color{1, 0, 0, 1},
           "A rule on the thumb part replaces its look");
 }
+
+// A TextInput's field part reads the field tokens and shows the input's hover and focus, which the input and not the
+// field takes; its label sits gap_small above; the value inherits the input's text color; a SearchBox carries the
+// look itself with a text_muted placeholder; the dark theme recolors without moving; a part rule replaces the look.
+void text_field_look() {
+    ui::Session session;
+    const ValidationContext actions{{"edit"}};
+    const auto state = take(make_text_edit_state(1, "Cube"));
+    const auto empty = take(make_text_edit_state(2, ""));
+    const auto authored = take(session.lower(
+        ui::Column({ui::TextInput("Name", state, "edit", {.node = {.id = "name", .classes = {"Form"}}}),
+                    ui::TextInput("Off", state, "edit", {.node = {.id = "off"}, .disabled = true}),
+                    ui::SearchBox("Search", empty, "edit", {.node = {.id = "search"}, .placeholder = "Find"})}),
+        actions));
+    const auto tree = take(UiTree::create(authored.document, actions));
+    const auto resolved = [&](InteractionState state = {}, const Theme* theme = nullptr, StyleSheet sheet = {}) {
+        return take(resolve_styles({tree.get(), &sheet, std::move(state), authored.styles, theme, authored.defaults}));
+    };
+    const auto at = [&](std::string_view id) { return tree->find(id)->index; };
+    const auto name = *tree->find("name");
+    auto styles = resolved();
+    const auto& field = styles[at("name-field")];
+    check(field.background == light(WidgetToken::surface) && field.border == Edges{1, 1, 1, 1} &&
+              field.border_color == light(WidgetToken::border) && field.corner_radius == 6.f &&
+              field.min_height == 32.f && field.padding == Edges{5, 12, 5, 12} && styles[at("name")].gap == 4.f,
+          "A TextInput boxes its value in a surface field under its label");
+    check(tree->get(*tree->find("name-field"))->classes == std::vector<std::string>{"Form::field"} &&
+              tree->get(*tree->find("name-value"))->classes == std::vector<std::string>{"Form::value"} &&
+              tree->get(*tree->find("name-label"))->classes == std::vector<std::string>{"Form::label"},
+          "The label, field and value are parts of the input");
+    check(resolved({.hovered = {name}})[at("name-field")].border_color == light(WidgetToken::border_strong) &&
+              resolved({.focused = name})[at("name-field")].border_color == light(WidgetToken::focus) &&
+              resolved({.focused = *tree->find("name-field")})[at("name-field")].border_color ==
+                  light(WidgetToken::border),
+          "The field shows the input's hover and focus, not its own");
+    check(styles[at("off-field")].color == light(WidgetToken::text_disabled) &&
+              styles[at("off-value")].color == light(WidgetToken::text_disabled),
+          "A disabled input dims its value");
+    const auto& search = styles[at("search")];
+    check(search.background == light(WidgetToken::surface) && search.border_color == light(WidgetToken::border) &&
+              search.min_height == 32.f && styles[at("search-placeholder")].color == light(WidgetToken::text_muted) &&
+              resolved({.focused = *tree->find("search")})[at("search")].border_color == light(WidgetToken::focus),
+          "A SearchBox carries the field look itself, with a muted placeholder");
+    const auto theme = dark_theme();
+    const auto darker = resolved({}, &theme);
+    check(darker[at("name-field")].background == dark(WidgetToken::surface) &&
+              darker[at("name-field")].border_color == dark(WidgetToken::border) &&
+              darker[at("search-placeholder")].color == dark(WidgetToken::text_muted) &&
+              darker[at("name-field")].padding == field.padding && darker[at("name-field")].min_height == 32.f,
+          "The dark theme recolors the fields without changing their geometry");
+    const Color red{1, 0, 0, 1};
+    check(resolved({}, nullptr, {{{StyleSelector::of_class("Form"), {.color = red}}}})[at("name-value")].color == red,
+          "A rule on the input colors its value through the field");
+    check(resolved({}, nullptr, {{{StyleSelector::of_class("Form::field"), {.background = red}}}})[at("name-field")]
+                  .background == red,
+          "A rule on the field part replaces its look");
+}
 } // namespace
 
 int main() {
@@ -324,6 +381,7 @@ int main() {
         slider_look();
         split_handle_look();
         scrollbar_look();
+        text_field_look();
         std::cout << "Widget look checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
