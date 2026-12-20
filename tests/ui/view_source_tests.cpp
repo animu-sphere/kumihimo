@@ -3678,6 +3678,46 @@ view V {
 // defaults as fallbacks: a style reading them presents what the same values written out present, a theme giving
 // their variables restyles the view, and a background reading a color token hides a gradient one, as a written color
 // hides a written gradient.
+// `outline_color`, `outline_width` and `outline_offset` each set one field of the element's outline, written out or
+// as a token: a token binds outline/<field> over the outline the same rule declares, so a focus ring keeps its width
+// and takes the theme's color.
+void outline_fields() {
+    PlaceholderTextShaper text;
+    const std::string source = R"view(
+token ring: color = #00FF00
+
+style Ring {
+    outline_width: 2
+    outline_offset: 1
+    outline_color: token(ring)
+}
+
+view V {
+    Column {
+        id: root
+        Text { id: styled  text: "A"  style: Ring }
+        Text { id: written  text: "A"  outline_color: #0000FF }
+    }
+}
+)view";
+    Runtime app({.viewport = {320, 240}, .text = &text});
+    take(app.mount(take(Runtime::load_view(source, "outline.kumihimo"))));
+    const auto style = [&](std::string_view id) {
+        const auto& inspection = app.inspection();
+        return inspection.elements[take(resolve_target(inspection, AuthorIdTarget{std::string(id)})).index].style;
+    };
+    check(style("styled").outline == Outline{.width = 2, .offset = 1, .color = Color{0, 1, 0, 1}} &&
+              style("written").outline == Outline{.color = Color{0, 0, 1, 1}},
+          "Outline properties must set one field each over a default 1-unit outline");
+    Theme theme;
+    theme.variables = {{"ring", ThemeValue{Color{1, 0, 0, 1}}}};
+    check(take(app.update([&](Change& change) { change.theme(theme); })).replaced &&
+              style("styled").outline == Outline{.width = 2, .offset = 1, .color = Color{1, 0, 0, 1}},
+          "A theme's color must reach the outline the style declares, keeping its width and offset");
+    const std::string negative = "view V { Column { outline_width: -1 } }";
+    check(reports(load(negative), "view_value", negative, "-1"), "A negative outline width must be reported");
+}
+
 void token_types() {
     PlaceholderTextShaper text;
     const std::string source = R"view(
@@ -5544,6 +5584,7 @@ int main() {
         shader_animation();
         theme_tokens();
         token_types();
+        outline_fields();
         transitions();
         resource_types();
         diagnostics();

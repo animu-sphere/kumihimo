@@ -4452,19 +4452,17 @@ std::shared_ptr<const WidgetLook> toast_look() {
     return look;
 }
 // The look a toast's action and Dismiss buttons share, with `text` as the label color: a borderless fill that the
-// pointer reveals, and a focus-colored 1-unit border that keeps the label in place, since the padding leaves room
-// for it.
+// pointer reveals, and a 2-unit focus-colored outline, which takes no layout space, so focus moves nothing.
 WidgetLook toast_button_look(WidgetToken text) {
-    return WidgetLook{.declarations = {.border = Edges{1, 1, 1, 1},
-                                       .padding = Edges{1, 7, 1, 7},
-                                       .background = Color{0, 0, 0, 0},
-                                       .border_color = Color{0, 0, 0, 0},
-                                       .corner_radius = 4.f},
-                      .variables = {token_binding("color", text)},
-                      .states = {{hovered(), {}, {token_binding("background", WidgetToken::control_hover)}},
-                                 {{.active = true}, {}, {token_binding("background", WidgetToken::control_pressed)}},
-                                 {{.focus = true}, {}, {token_binding("border_color", WidgetToken::focus)}},
-                                 {{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}};
+    return WidgetLook{
+        .declarations = {.padding = Edges{2, 8, 2, 8}, .background = Color{0, 0, 0, 0}, .corner_radius = 4.f},
+        .variables = {token_binding("color", text)},
+        .states = {{hovered(), {}, {token_binding("background", WidgetToken::control_hover)}},
+                   {{.active = true}, {}, {token_binding("background", WidgetToken::control_pressed)}},
+                   {{.focus = true},
+                    {.outline = std::optional<Outline>{Outline{.width = 2}}},
+                    {token_binding("outline/color", WidgetToken::focus)}},
+                   {{.disabled = true}, {}, {token_binding("color", WidgetToken::text_disabled)}}}};
 }
 std::shared_ptr<const WidgetLook> toast_action_look() {
     static const auto look = std::make_shared<const WidgetLook>(toast_button_look(WidgetToken::accent));

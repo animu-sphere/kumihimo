@@ -288,6 +288,41 @@ void outline_tokens() {
           "Outline tokens must not coerce numeric values");
 }
 
+// One outline field binds alone: it refines the outline its rule declares or binds, whatever the binding order, or
+// makes a default 1-unit outline; it neither coerces types nor reaches another rule's outline.
+void outline_field_tokens() {
+    const auto ui = tree();
+    Theme theme{{{"focus", ThemeValue{blue}}, {"ring", ThemeValue{2.5f}}}};
+    StyleSheet sheet{{{StyleSelector::of_id("button"),
+                       {.outline = std::optional<Outline>{Outline{.width = 3, .offset = 1, .color = red}}},
+                       {binding("outline/color", "focus")}}}};
+    auto result = resolve_styles({ui.get(), &sheet, {}, {}, &theme});
+    check(result && result.value->at(1).outline == Outline{.width = 3, .offset = 1, .color = blue},
+          "An outline color token must refine the declared outline and keep its width and offset");
+    sheet.rules[0].declarations = {};
+    sheet.rules[0].variables = {binding("outline/color", "focus"), binding("outline/width", "ring")};
+    result = resolve_styles({ui.get(), &sheet, {}, {}, &theme});
+    check(result && result.value->at(1).outline == Outline{.width = 2.5f, .color = blue},
+          "Outline field tokens without a declared outline must make one from the default");
+    theme.variables.push_back({"whole", ThemeValue{std::optional<Outline>{Outline{.width = 4, .offset = 2}}}});
+    sheet.rules[0].variables = {binding("outline/color", "focus"), binding("outline", "whole")};
+    result = resolve_styles({ui.get(), &sheet, {}, {}, &theme});
+    check(result && result.value->at(1).outline == Outline{.width = 4, .offset = 2, .color = blue},
+          "An outline field token must refine a whole outline token bound after it");
+    sheet.rules = {{StyleSelector::of_id("button"), {.outline = std::optional<Outline>{Outline{.width = 3}}}, {}},
+                   {StyleSelector::of_id("button"), {}, {binding("outline/color", "focus")}}};
+    result = resolve_styles({ui.get(), &sheet, {}, {}, &theme});
+    check(result && result.value->at(1).outline == Outline{.color = blue},
+          "An outline field token must not reach another rule's outline");
+    sheet.rules = {{StyleSelector::of_id("button"), {}, {binding("outline/width", "focus")}}};
+    result = resolve_styles({ui.get(), &sheet, {}, {}, &theme});
+    check(!result && has(result.diagnostics, "theme_type", "/sheet/rules/0/variables/0/variable"),
+          "Outline field tokens must not coerce types");
+    sheet.rules = {{StyleSelector::of_id("button"), {}, {binding("outline/dash_length", "ring")}}};
+    check(has(validate(sheet), "theme_property", "/rules/0/variables/0/property"),
+          "Only the outline's color, width and offset bind alone");
+}
+
 void fill_shape_tokens() {
     const auto ui = tree();
     Theme theme{{{"shape", ThemeValue{FillShape::ellipse}}, {"smooth", ThemeValue{true}}}};
@@ -750,6 +785,7 @@ int main() {
     try {
         shadow_tokens();
         outline_tokens();
+        outline_field_tokens();
         fill_shape_tokens();
         procedural_tokens();
         custom_shape_tokens();

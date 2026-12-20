@@ -382,8 +382,8 @@ A style lowers into the [shared cascade](styling.md#implemented-prototype-style-
 
 | Token type | Fields |
 | --- | --- |
-| `color` | `background`, `color`, `border_color`, a shader fill's or shape's color parameters, and a shader fill's `fallback` |
-| `number` | `gap`, `corner_radius`, `grow`, `font_size`, and a shader fill's or shape's number parameters |
+| `color` | `background`, `color`, `border_color`, `outline_color`, a shader fill's or shape's color parameters, and a shader fill's `fallback` |
+| `number` | `gap`, `corner_radius`, `grow`, `font_size`, `outline_width`, `outline_offset`, and a shader fill's or shape's number parameters |
 | `edges` | `padding`, `margin`, `border` (one, two or four numbers) |
 | `size` | `width`, `height` (points, a percentage, `min_content`, `max_content` or `fit_content`) |
 | `font` | `font` (a name the host registered or a font the file imports) |
