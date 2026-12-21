@@ -109,6 +109,7 @@ if(KUMIHIMO_BUILD_TOOLS)
         PASS_REGULAR_EXPRESSION "width 134.3: stretched by its parent from 96")
     # Every .kumihimo source in the repository is formatted.
     kumihimo_add_check(view_format kumihimo_view contract core format --check
+        ${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/app-screen.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/first-app/first-app.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/settings-starter/settings.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/settings-starter/field.kumihimo
@@ -123,6 +124,7 @@ if(KUMIHIMO_BUILD_TOOLS)
     # Every repository view passes kumihimo_view check, a mistake is reported at its file, line and column, and
     # the widget schema prints.
     kumihimo_add_check(view_check kumihimo_view contract core check
+        ${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/app-screen.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/first-app/first-app.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/settings-starter/settings.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/vulkan-menu/menu.kumihimo

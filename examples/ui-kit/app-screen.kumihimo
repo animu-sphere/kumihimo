@@ -1,0 +1,142 @@
+// The UI Kit's application screen: a header, a sidebar, a toolbar, a grid of cards and a footer, laid out by
+// containers alone. main.cpp composes the same screen in C++ and checks that both give the same geometry at a
+// narrow, a medium and a wide window, and its app-narrow, app-medium and app-wide snapshot scenarios record them.
+// Layout is written on the elements, under the names C++ uses; the styles below only paint.
+//
+// - Below 640 units the body stacks the sidebar above the main area, and the sidebar, then full width, lays its
+//   links out in a row.
+// - The card grid repeats columns at least 220 units wide, as many as its width fits.
+// - The main area scrolls the cards it cannot show; the header and footer stay in place.
+
+token canvas: color = #F7F7F9
+token surface: color = #FFFFFF
+token border: color = #E0E0E6
+token text: color = #18181B
+token text_secondary: color = #52525B
+token text_muted: color = #646470
+token accent: color = #5558D9
+
+// The canvas and the text every element inherits.
+style Screen {
+    background: token(canvas)
+    color: token(text)
+    font_size: 14
+}
+
+// The header, sidebar and footer: surfaces on the canvas. The header and footer are edged with the border color
+// toward the body; the sidebar, beside the main area or above it, stands out by its surface alone.
+style Bar {
+    background: token(surface)
+    border_color: token(border)
+}
+
+// The application's name in the header.
+style Brand {
+    font_size: 16
+    color: token(accent)
+}
+
+// A sidebar link.
+style Link {
+    color: token(text_secondary)
+}
+
+// Secondary text, such as a card's detail and the footer.
+style Muted {
+    font_size: 12
+    color: token(text_muted)
+}
+
+view AppScreen {
+    command ui_kit.activate
+
+    Column {
+        id: app
+        style: Screen
+        width: 100%
+        height: 100%
+
+        Row {
+            id: header
+            style: Bar
+            align: center
+            gap: 8
+            padding: 12 16
+            border: 0 0 1 0
+            Text { id: brand  text: "Atlas"  style: Brand }
+            Box { id: "header-spacer"  grow: 1 }
+            Button { id: share  label: "Share"  on activate: ui_kit.activate }
+            Button { id: "new-project"  label: "New project"  on activate: ui_kit.activate }
+        }
+
+        Row {
+            id: body
+            grow: 1
+            shrink: 1
+            min_height: 0
+            overflow: clip
+            width_layout { below: 640  direction: column }
+
+            Column {
+                id: sidebar
+                style: Bar
+                min_width: 200
+                gap: 4
+                padding: 12
+                width_layout { at_least: 400  direction: row  flex_wrap: wrap  gap: 16 }
+                Text { id: "nav-projects"  text: "Projects"  style: Link }
+                Text { id: "nav-activity"  text: "Activity"  style: Link }
+                Text { id: "nav-members"  text: "Members"  style: Link }
+                Text { id: "nav-settings"  text: "Settings"  style: Link }
+            }
+
+            Column {
+                id: main
+                grow: 1
+                shrink: 1
+                min_width: 0
+                min_height: 0
+                overflow: scroll
+                gap: 16
+                padding: 16
+
+                Row {
+                    id: toolbar
+                    align: center
+                    flex_wrap: wrap
+                    gap: 8
+                    Button { id: filter  label: "Filter"  on activate: ui_kit.activate }
+                    Button { id: sort  label: "Sort"  on activate: ui_kit.activate }
+                    Box { id: "toolbar-spacer"  grow: 1 }
+                    Text { id: count  text: "6 projects"  style: Muted }
+                }
+
+                Grid {
+                    id: cards
+                    grid_fill_columns: clamp(220, 1fr, none)
+                    grid_auto_rows: auto
+                    column_gap: 16
+                    row_gap: 16
+                    Card { id: "card-1"  title: "Website"  Text { text: "Updated today"  style: Muted } }
+                    Card { id: "card-2"  title: "Mobile app"  Text { text: "Updated yesterday"  style: Muted } }
+                    Card { id: "card-3"  title: "Design system"  Text { text: "Updated this week"  style: Muted } }
+                    Card { id: "card-4"  title: "Docs"  Text { text: "Updated last week"  style: Muted } }
+                    Card { id: "card-5"  title: "Analytics"  Text { text: "Updated last month"  style: Muted } }
+                    Card { id: "card-6"  title: "Archive"  Text { text: "Read only"  style: Muted } }
+                }
+            }
+        }
+
+        Row {
+            id: footer
+            style: Bar
+            align: center
+            gap: 8
+            padding: 8 16
+            border: 1 0 0 0
+            Text { id: synced  text: "Synced just now"  style: Muted }
+            Box { id: "footer-spacer"  grow: 1 }
+            Text { id: version  text: "v0.9"  style: Muted }
+        }
+    }
+}

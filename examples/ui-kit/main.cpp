@@ -1,7 +1,9 @@
 // The UI Kit reference application: every widget in the default look on one screen. ui-kit.kumihimo shows each
 // widget kind that `kumihimo_view schema` lists; the cards below it show the C++-only widgets, composed with the
-// same runtime and the view's card styles. Without arguments it checks the inventory against the schema and this
-// file's C++-only table; --snapshot writes a named scenario as a snapshot bundle, without a window.
+// same runtime and the view's card styles. app-screen.kumihimo is an application screen, a header, a sidebar, a
+// toolbar, a card grid and a footer, which AppScreen also composes in C++. Without arguments it checks the inventory
+// against the schema and this file's C++-only table, and the application screen's two forms against each other at
+// three window sizes; --snapshot writes a named scenario as a snapshot bundle, without a window.
 #include <kumihimo/ui/runtime.hpp>
 #include <kumihimo/ui/view_schema.hpp>
 #include <kumihimo/semantics/semantics.hpp>
@@ -11,8 +13,10 @@
 #include <kumihimo/snapshot/snapshot_bundle.hpp>
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <set>
 #include <span>
 #include <sstream>
@@ -95,9 +99,9 @@ constexpr CppWidget cpp_widgets[] = {
 
 constexpr Size viewport{1360, 1500};
 
-std::string read_view() {
-    std::ifstream file(UI_KIT_VIEW, std::ios::binary);
-    require(bool(file), "Cannot read " UI_KIT_VIEW);
+std::string read_file(const char* path) {
+    std::ifstream file(path, std::ios::binary);
+    require(bool(file), "Cannot read "s + path);
     std::ostringstream source;
     source << file.rdbuf();
     return source.str();
@@ -108,7 +112,7 @@ class Kit {
 public:
     // The view's styles resolve after the runtime's sheet, so the C++ cards can use its classes too.
     Kit()
-        : view_(take(ui::Runtime::load_view(read_view(), "ui-kit.kumihimo"))), sheet_(take(view_.sheet())),
+        : view_(take(ui::Runtime::load_view(read_file(UI_KIT_VIEW), "ui-kit.kumihimo"))), sheet_(take(view_.sheet())),
           app_({.viewport = viewport, .text = &text_, .sheet = &sheet_}),
           // Every control's action: the screen shows the look, so its commands change nothing.
           activate_(take(app_.command(ui::Command("ui_kit.activate", "Activate").run([](ui::Change&) {})))),
@@ -398,6 +402,135 @@ private:
     Signal<Point> context_, drag_;
 };
 
+// The application screen in one window size, from app-screen.kumihimo or from compose_cpp(), which writes the same
+// screen in C++: the same containers with the same layout fields, and the view's styles for paint only.
+class AppScreen {
+public:
+    enum class Source { view, cpp };
+    AppScreen(Size viewport, Source source)
+        : view_(take(ui::Runtime::load_view(read_file(UI_KIT_APP_VIEW), "app-screen.kumihimo"))),
+          sheet_(take(view_.sheet())), app_({.viewport = viewport, .text = &text_, .sheet = &sheet_}),
+          activate_(take(app_.command(ui::Command("ui_kit.activate", "Activate").run([](ui::Change&) {})))) {
+        names_.command(activate_);
+        names_.scroll_boxes([this](std::string_view id) { return app_.scroll(id); });
+        take(app_.mount(
+            [this, source] { return source == Source::view ? take(view_.compose(names_)) : compose_cpp(); }));
+    }
+
+    ui::Runtime& app() { return app_; }
+    TextShaper& text() { return text_; }
+
+private:
+    ui::Element compose_cpp() const {
+        const auto spacer = [](std::string id) { return ui::Box({}, {.id = std::move(id), .style = {.grow = 1.f}}); };
+        const auto button = [this](std::string id, std::string label) {
+            return ui::Button(std::move(label), activate_, {.node = {.id = std::move(id)}});
+        };
+        const auto text = [](std::string id, std::string value, std::string style) {
+            return ui::Text(std::move(value), {.id = std::move(id), .classes = {std::move(style)}});
+        };
+        const auto muted = [](std::string value) { return ui::Text(std::move(value)).classes({"Muted"}); };
+
+        std::vector<ui::Element> nav;
+        for (const auto* link : {"Projects", "Activity", "Members", "Settings"})
+            nav.push_back(text("nav-" + kebab(link), link, "Link"));
+        std::vector<ui::Element> cards;
+        const std::pair<const char*, const char*> projects[] = {
+            {"Website", "Updated today"},  {"Mobile app", "Updated yesterday"}, {"Design system", "Updated this week"},
+            {"Docs", "Updated last week"}, {"Analytics", "Updated last month"}, {"Archive", "Read only"}};
+        for (const auto& [title, detail] : projects)
+            cards.push_back(ui::Card({muted(detail)}, {.node = {.id = "card-" + std::to_string(cards.size() + 1)},
+                                                       .title = ui::Value<std::string>(title)}));
+
+        return ui::Column(
+            {
+                ui::Row({text("brand", "Atlas", "Brand"), spacer("header-spacer"), button("share", "Share"),
+                         button("new-project", "New project")},
+                        {.id = "header",
+                         .classes = {"Bar"},
+                         .style = {.align = Align::center,
+                                   .border = Edges{0, 0, 1, 0},
+                                   .padding = Edges{12, 16, 12, 16},
+                                   .gap = 8.f}}),
+                ui::Row(
+                    {
+                        ui::Column(
+                            std::move(nav),
+                            {.id = "sidebar",
+                             .classes = {"Bar"},
+                             .style = {.min_width = 200.f,
+                                       .padding = Edges{12, 12, 12, 12},
+                                       .gap = 4.f,
+                                       .width_layouts = std::vector<WidthLayout>{{.at_least = 400,
+                                                                                  .direction = FlexDirection::row,
+                                                                                  .flex_wrap = FlexWrap::wrap,
+                                                                                  .gap = 16.f}}}}),
+                        ui::Column(
+                            {
+                                ui::Row({button("filter", "Filter"), button("sort", "Sort"), spacer("toolbar-spacer"),
+                                         text("count", "6 projects", "Muted")},
+                                        {.id = "toolbar",
+                                         .style = {.flex_wrap = FlexWrap::wrap, .align = Align::center, .gap = 8.f}}),
+                                ui::Grid(std::move(cards), {.id = "cards",
+                                                            .style = {.grid_auto_rows = GridTrack{},
+                                                                      .grid_fill_columns = GridTrack::fraction(1, 220),
+                                                                      .column_gap = 16.f,
+                                                                      .row_gap = 16.f}}),
+                            },
+                            {.id = "main",
+                             .style = {.overflow = Overflow::scroll,
+                                       .min_width = 0.f,
+                                       .min_height = 0.f,
+                                       .padding = Edges{16, 16, 16, 16},
+                                       .gap = 16.f,
+                                       .grow = 1.f,
+                                       .shrink = 1.f}}),
+                    },
+                    {.id = "body",
+                     .style = {.overflow = Overflow::clip,
+                               .min_height = 0.f,
+                               .grow = 1.f,
+                               .shrink = 1.f,
+                               .width_layouts =
+                                   std::vector<WidthLayout>{{.below = 640, .direction = FlexDirection::column}}}}),
+                ui::Row({text("synced", "Synced just now", "Muted"), spacer("footer-spacer"),
+                         text("version", "v0.9", "Muted")},
+                        {.id = "footer",
+                         .classes = {"Bar"},
+                         .style = {.align = Align::center,
+                                   .border = Edges{1, 0, 0, 0},
+                                   .padding = Edges{8, 16, 8, 16},
+                                   .gap = 8.f}}),
+            },
+            {.id = "app",
+             .classes = {"Screen"},
+             .style = {.width = Dimension::percent(100), .height = Dimension::percent(100)}});
+    }
+
+    PlaceholderTextShaper text_;
+    ui::LoadedView view_;
+    StyleSheet sheet_;
+    ui::Runtime app_;
+    ui::ViewScope names_;
+    ui::CommandHandle activate_;
+};
+
+// The window sizes the application screen is checked and recorded at, each a snapshot scenario.
+struct AppSize {
+    std::string_view name;
+    std::string_view summary;
+    Size viewport;
+    std::size_t columns; // The card grid's columns at this size.
+};
+constexpr AppSize app_sizes[] = {
+    {"app-narrow",
+     "The application screen in a narrow window: the sidebar's links in a row above one column of cards",
+     {480, 800},
+     1},
+    {"app-medium", "The application screen in a medium window: the sidebar beside two columns of cards", {800, 700}, 2},
+    {"app-wide", "The application screen in a wide window: the sidebar beside four columns of cards", {1280, 800}, 4},
+};
+
 // A named snapshot scenario: what it does to the screen after launch, before the bundle records it.
 struct Scenario {
     std::string_view name;
@@ -552,19 +685,87 @@ int check_inventory() {
     return check_focus();
 }
 
+// Each element's author ID and border box, in tree order.
+std::vector<std::pair<std::string, Rect>> boxes(ui::Runtime& app) {
+    std::vector<std::pair<std::string, Rect>> all;
+    for (const auto& element : app.inspection().elements)
+        if (element.id && element.geometry) all.emplace_back(*element.id, element.geometry->border_box);
+    return all;
+}
+Rect box(const std::vector<std::pair<std::string, Rect>>& all, std::string_view id) {
+    for (const auto& [name, rect] : all)
+        if (name == id) return rect;
+    throw std::runtime_error("The application screen shows no " + std::string(id));
+}
+
+// The application screen gives the same geometry from the view and from C++ at each window size, and keeps a usable
+// arrangement there: the sidebar beside the main area or, when narrow, above it, the cards in as many columns as the
+// size names, the header at the top, the footer at the bottom and nothing wider than the window. One view runtime is
+// resized through the sizes, so the screen rearranges without the host recomputing anything.
+int check_app_screen() {
+    AppScreen resized(app_sizes[std::size(app_sizes) - 1].viewport, AppScreen::Source::view);
+    for (auto size = std::rbegin(app_sizes); size != std::rend(app_sizes); ++size) {
+        const auto where = " at the " + std::string(size->name) + " size";
+        const auto& viewport = size->viewport;
+        take(resized.app().resize(viewport));
+        AppScreen view(viewport, AppScreen::Source::view), cpp(viewport, AppScreen::Source::cpp);
+        const auto all = boxes(view.app());
+        require(all == boxes(cpp.app()), "The application screen's view and C++ disagree in geometry" + where);
+        require(all == boxes(resized.app()), "The resized application screen differs from a fresh one" + where);
+
+        constexpr float tolerance = .5f;
+        for (const auto& [id, rect] : all)
+            require(rect.origin.x >= -tolerance && rect.origin.x + rect.size.width <= viewport.width + tolerance,
+                    id + " is wider than the window" + where);
+        const auto header = box(all, "header"), footer = box(all, "footer"), sidebar = box(all, "sidebar"),
+                   main = box(all, "main");
+        require(header.origin.y == 0, "The header is not at the top" + where);
+        require(std::abs(footer.origin.y + footer.size.height - viewport.height) <= tolerance,
+                "The footer is not at the bottom" + where);
+        if (viewport.width < 640) {
+            require(sidebar.origin.y + sidebar.size.height <= main.origin.y + tolerance,
+                    "The sidebar is not above the main area" + where);
+            require(box(all, "nav-projects").origin.y == box(all, "nav-settings").origin.y,
+                    "The sidebar's links are not in a row" + where);
+        } else {
+            require(sidebar.origin.x + sidebar.size.width <= main.origin.x + tolerance,
+                    "The sidebar is not beside the main area" + where);
+            require(sidebar.size.width == 200, "The sidebar is not 200 units wide" + where);
+        }
+        std::set<float> columns;
+        for (int card = 1; card <= 6; ++card) columns.insert(box(all, "card-" + std::to_string(card)).origin.x);
+        require(columns.size() == size->columns, "The cards are in " + std::to_string(columns.size()) +
+                                                     " columns, not " + std::to_string(size->columns) + where);
+        std::cout << "UI Kit: the application screen at " << viewport.width << "x" << viewport.height << " ("
+                  << size->name << ") matches C++ in all " << all.size() << " boxes, with " << columns.size()
+                  << " card column" << (columns.size() == 1 ? "" : "s") << ".\n";
+    }
+    return 0;
+}
+
+// Writes a scenario's screen, named in the scenario table or the application screen sizes, as a snapshot bundle.
 int snapshot(std::string_view name, const std::string& directory) {
     const auto scenario = std::find_if(std::begin(scenarios), std::end(scenarios),
                                        [&](const Scenario& candidate) { return candidate.name == name; });
-    if (scenario == std::end(scenarios)) {
+    const auto size = std::find_if(std::begin(app_sizes), std::end(app_sizes),
+                                   [&](const AppSize& candidate) { return candidate.name == name; });
+    if (scenario == std::end(scenarios) && size == std::end(app_sizes)) {
         std::cerr << "Unknown UI Kit scenario '" << name << "'. Scenarios:\n";
         for (const auto& known : scenarios) std::cerr << "  " << known.name << ": " << known.summary << '\n';
+        for (const auto& known : app_sizes) std::cerr << "  " << known.name << ": " << known.summary << '\n';
         return 2;
     }
-    Kit kit;
-    auto& app = kit.app();
+    std::optional<Kit> kit;
+    std::optional<AppScreen> screen;
+    if (size == std::end(app_sizes))
+        kit.emplace();
+    else
+        screen.emplace(size->viewport, AppScreen::Source::view);
+    auto& app = kit ? kit->app() : screen->app();
+    auto& text = kit ? kit->text() : screen->text();
     const auto recording_errors = app.record();
     require(recording_errors.empty(), "The UI Kit could not start recording");
-    scenario->run(kit);
+    if (kit) scenario->run(*kit);
     const auto recording = take(app.stop_recording());
 #ifdef _WIN32
     // Readable fixed-cell coverage for the placeholder glyphs from installed Windows fonts; images depend on them.
@@ -581,13 +782,12 @@ int snapshot(std::string_view name, const std::string& directory) {
 #endif
     GlyphCache cache(glyphs);
     CpuFrameCapture frames(&cache);
-    const auto run = take(run_offscreen({&recording, &kit.text(), frames.backend(), &frames}));
+    const auto run = take(run_offscreen({&recording, &text, frames.backend(), &frames}));
     const auto bundle = take(build_snapshot_bundle(
-        recording, run,
-        {.producer = "kumihimo_ui_kit", .scenario = std::string(scenario->name), .glyphs = glyph_identity}));
+        recording, run, {.producer = "kumihimo_ui_kit", .scenario = std::string(name), .glyphs = glyph_identity}));
     if (const auto written = write_snapshot_bundle(bundle, directory); !written.empty())
         (void)take(Result<int>{std::nullopt, written});
-    std::cout << "UI Kit snapshot '" << scenario->name << "' written to " << directory << ":\n";
+    std::cout << "UI Kit snapshot '" << name << "' written to " << directory << ":\n";
     for (const auto& file : bundle.files) std::cout << "  " << file.path << '\n';
     return 0;
 }
@@ -598,13 +798,18 @@ int scenarios_registered(std::span<char* const> names) {
     for (const std::string_view name : names) {
         require(registered.insert(name).second, "Snapshot scenario '" + std::string(name) + "' is registered twice");
         require(std::any_of(std::begin(scenarios), std::end(scenarios),
-                            [&](const Scenario& scenario) { return scenario.name == name; }),
+                            [&](const Scenario& scenario) { return scenario.name == name; }) ||
+                    std::any_of(std::begin(app_sizes), std::end(app_sizes),
+                                [&](const AppSize& size) { return size.name == name; }),
                 "Unknown snapshot scenario '" + std::string(name) + "'");
     }
     for (const auto& scenario : scenarios)
         require(registered.contains(scenario.name),
                 "Snapshot scenario '" + std::string(scenario.name) + "' is not registered");
-    std::cout << "All " << std::size(scenarios) << " UI Kit snapshot scenarios are registered.\n";
+    for (const auto& size : app_sizes)
+        require(registered.contains(size.name), "Snapshot scenario '" + std::string(size.name) + "' is not registered");
+    std::cout << "All " << std::size(scenarios) + std::size(app_sizes)
+              << " UI Kit snapshot scenarios are registered.\n";
     return 0;
 }
 
@@ -612,18 +817,24 @@ int usage() {
     std::cerr << "Usage: kumihimo_ui_kit [--snapshot <scenario> <directory> | --snapshot-scenarios <scenario>...]\n"
                  "Without arguments, checks that the screen shows every widget kind kumihimo_view schema lists and\n"
                  "every C++-only widget, an overlay on the screen of the scenario that opens it, and that every\n"
-                 "focusable control shows focus.\n"
+                 "focusable control shows focus; then that the application screen gives the same geometry from\n"
+                 "app-screen.kumihimo and from C++ at a narrow, a medium and a wide window, and keeps a usable\n"
+                 "arrangement at each.\n"
                  "--snapshot writes the scenario's screen as a snapshot bundle in the directory.\n"
                  "--snapshot-scenarios fails unless the names are exactly the scenarios it knows.\n"
                  "Scenarios:\n";
     for (const auto& scenario : scenarios) std::cerr << "  " << scenario.name << ": " << scenario.summary << '\n';
+    for (const auto& size : app_sizes) std::cerr << "  " << size.name << ": " << size.summary << '\n';
     return 2;
 }
 } // namespace
 
 int main(int argc, char** argv) {
     try {
-        if (argc == 1) return check_inventory();
+        if (argc == 1) {
+            if (const int status = check_inventory()) return status;
+            return check_app_screen();
+        }
         if (argc == 4 && std::string_view(argv[1]) == "--snapshot") return snapshot(argv[2], argv[3]);
         if (argc >= 3 && std::string_view(argv[1]) == "--snapshot-scenarios")
             return scenarios_registered({argv + 2, static_cast<std::size_t>(argc - 2)});

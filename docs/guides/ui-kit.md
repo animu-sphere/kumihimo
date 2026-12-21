@@ -1,11 +1,13 @@
 # UI Kit
 
-The [UI Kit](../../examples/ui-kit/main.cpp) is a reference application that shows every widget in the default look on one screen. Use it to see how a change to a widget's default appearance looks next to every other widget, and to compare that look before and after the change in a [snapshot diff](inspector-hierarchy.md#snapshot-bundles). Each widget's behavior is proven by its owner test and described in its own guide, not here.
+The [UI Kit](../../examples/ui-kit/main.cpp) is a reference application that shows every widget in the default look on one screen, and an application screen composed from containers. Use it to see how a change to a widget's default appearance looks next to every other widget, and to compare that look before and after the change in a [snapshot diff](inspector-hierarchy.md#snapshot-bundles). Each widget's behavior is proven by its owner test and described in its own guide, not here.
 
 ## What the screen shows
 
 - **View widgets.** [ui-kit.kumihimo](../../examples/ui-kit/ui-kit.kumihimo) shows every widget kind that `kumihimo_view schema` lists, grouped into cards by family. Each kind's sample has the kind's name in kebab case as its ID, such as `combo-box` for ComboBox.
 - **C++-only widgets.** The cards below the view show the public widgets of the [C++ authoring API](../architecture/ui-model.md#implemented-c-form-authoring) that a view cannot write, such as ListView, DataGrid, MenuBar and StatusBar. The host composes them with the same runtime, beside the composed view, and they use the view's card styles. The `cpp_widgets` table in `main.cpp` lists them. The overlays are composed only while open, so each is shown on the screen of the [snapshot scenario](#snapshot-scenarios) that opens it, which the table names: Popup, Tooltip, Menu, ContextMenu, DragPreview and Portal in `overlays`, and Modal, Dialog and CommandPalette, of which a document holds one at a time, in `modal`, `dialog` and `palette`.
+
+- **Application screen.** [app-screen.kumihimo](../../examples/ui-kit/app-screen.kumihimo) is an ordinary desktop application's screen: a header, a sidebar, a toolbar, a grid of [Cards](../architecture/ui-model.md#implemented-c-form-authoring) and a footer, laid out by containers alone, without coordinates. Below 640 units the body stacks the sidebar above the main area and the sidebar lays its links out in a row, through [`width_layout` blocks](../architecture/ui-model.md#implemented-kumihimo-views); the card grid repeats columns at least 220 units wide as its width fits; and the main area scrolls the cards it cannot show. `AppScreen` in `main.cpp` composes the same screen in C++, writing each layout field under the same name and using the view's styles, which only paint.
 
 Only the gallery frame is styled: the canvas, the cards and the headings read the [widget tokens](../architecture/styling.md#implemented-widget-looks) `canvas`, `surface`, `border`, `text`, `text_secondary` and `text_muted` for color and `gap`, `gap_large`, `surface_radius` and `surface_padding` for spacing, and the canvas sets the `ui` font role's 14 units as the body size every widget inherits. The widgets carry no style of their own, so the screen shows the look that their widget defaults give them. The one exception is the `button-primary` sample, whose `Primary` style reads `accent` and `on_accent` to show how an application builds a variant on the tokens. The `table-striped` sample beside the Table turns on the widget's own `striped: true` option, the one row decoration that is off by default.
 
@@ -23,6 +25,8 @@ cmake --build build --config Release --target kumihimo_ui_kit
 It fails when the screen does not show a kind that the schema lists, or the screen the table names does not show a C++-only widget, and names the ID to add. A new view widget kind therefore fails the UI Kit until a sample of it is added to the view. It prints where each C++-only widget is shown.
 
 It then focuses each control the screen exposes as focusable, one at a time, on a fresh screen in the default theme and again in the dark theme, and then each control that a scenario's screen adds, such as an open menu's items. A control the scenario already focused, such as an opened menu's first item, is compared with focus on another control. It fails when focusing a control changes no resolved style, and names every control whose focus is not visible, so a widget that can take focus must show it.
+
+Last, it lays out the application screen at the three window sizes of its scenarios, from the view and from C++, and fails unless both give every box the same geometry. One view runtime is also resized from the widest size to the narrowest and must match a fresh runtime at each, so the screen rearranges without the host recomputing anything. At each size the header must be at the top and the footer at the bottom, no box may be wider than the window, the sidebar must be 200 units wide beside the main area or, below 640 units, above it with its links in a row, and the cards must be in the number of columns the size names.
 
 ## Snapshot scenarios
 
@@ -47,7 +51,10 @@ It then focuses each control the screen exposes as focusable, one at a time, on 
 | `modal` | A `modal` holding a progress card over the scrim |
 | `dialog` | A `dialog` with a title, a message and Discard and Save buttons |
 | `palette` | A `command-palette` with categories, shortcuts, a disabled row, the active row and a detail line |
+| `app-narrow` | The application screen at 480 by 800: the sidebar's links in a row above one column of cards, which the main area scrolls |
+| `app-medium` | The application screen at 800 by 700: the sidebar beside two columns of cards |
+| `app-wide` | The application screen at 1280 by 800: the sidebar beside four columns of cards |
 
-The screen is 1360 by 1500 logical units at scale 1. Text uses the placeholder shaper's metrics. On Windows, the glyphs come from installed fixed-pitch fonts, as in the [Inspector's bundles](inspector-hierarchy.md#snapshot-bundles); elsewhere they are synthetic marks. Equal builds write byte-identical bundles. Usage and exit statuses are in `kumihimo_ui_kit --help`.
+The gallery is 1360 by 1500 logical units at scale 1, and the application screen is the size its scenario names. Text uses the placeholder shaper's metrics. On Windows, the glyphs come from installed fixed-pitch fonts, as in the [Inspector's bundles](inspector-hierarchy.md#snapshot-bundles); elsewhere they are synthetic marks. Equal builds write byte-identical bundles. Usage and exit statuses are in `kumihimo_ui_kit --help`.
 
-To add a scenario, add it to the `scenarios` table in `main.cpp` and to `KUMIHIMO_UI_KIT_SCENARIOS` in [ExampleTests.cmake](../../cmake/testing/ExampleTests.cmake); the [testing guide](testing.md#verification-ownership) lists the checks.
+To add a scenario, add it to the `scenarios` table in `main.cpp`, or a window size of the application screen to its `app_sizes` table, and to `KUMIHIMO_UI_KIT_SCENARIOS` in [ExampleTests.cmake](../../cmake/testing/ExampleTests.cmake); the [testing guide](testing.md#verification-ownership) lists the checks.
