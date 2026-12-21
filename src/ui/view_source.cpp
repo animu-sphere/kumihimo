@@ -106,6 +106,8 @@ struct detail::ViewLoader {
     const ViewScope& fallback;
     const ViewTree& tree;
     std::vector<Diagnostic> errors;
+    // The children of the element being lowered, whose `width_layout` blocks are its own.
+    const std::vector<Node>* element_children = nullptr;
     // ComboBox lists and ColorPicker panels, composed right after the element that made them.
     std::vector<Element> lists;
     // The first ComboBox and its file, which a root that is itself a ComboBox or ColorPicker names.
@@ -2015,6 +2017,93 @@ struct detail::ViewLoader {
         return true;
     }
 
+    // One `width_layout { ... }` block: a WidthLayout, its range and the fields it replaces named as C++ names them,
+    // such as `width_layout { below: 600  direction: column }`.
+    std::optional<WidthLayout> width_layout(const Node& block) {
+        static constexpr std::array<std::string_view, 11> fields{
+            "display", "direction",  "flex_wrap", "align_content", "justify",          "align",
+            "gap",     "column_gap", "row_gap",   "grid_columns",  "grid_fill_columns"};
+        WidthLayout made;
+        Props props;
+        bool valid = true;
+        if (!block.children.empty()) {
+            report("view_property", block.children.front().span,
+                   "A width layout rearranges its element's children and holds none of its own.");
+            valid = false;
+        }
+        std::set<std::string, std::less<>> seen;
+        const auto* outer = std::exchange(together, &block.properties);
+        for (const auto& property : block.properties) {
+            const auto& name = property.name;
+            const auto before = errors.size();
+            if (property.event || !seen.insert(name).second) {
+                report("view_property", property.span, "Set `" + name + "` once in a width layout.");
+            } else if (property.value.form == Written::Form::token) {
+                report("view_value", property.value.span, "A width layout takes no token; write `" + name + "` out.");
+            } else if (name == "at_least") {
+                if (const auto value = number(property)) made.at_least = *value;
+            } else if (name == "below") {
+                if (property.value.form == Written::Form::name && property.value.text == "none" && !local("none"))
+                    made.below = std::numeric_limits<float>::infinity();
+                else if (const auto value = number(property))
+                    made.below = *value;
+            } else if (std::find(fields.begin(), fields.end(), name) != fields.end()) {
+                common(property, props);
+            } else {
+                report("view_property", property.span,
+                       "A width layout takes `at_least`, `below` and the fields it replaces: `display`, `direction`, "
+                       "`flex_wrap`, `align_content`, `justify`, `align`, `gap`, `column_gap`, `row_gap`, "
+                       "`grid_columns` and `grid_fill_columns`; not `" +
+                           name + "`.");
+            }
+            if (errors.size() != before) valid = false;
+        }
+        together = outer;
+        const SourceSpan at{block.span.begin, block.span.begin + block.kind.size()};
+        if (valid && !(made.at_least >= 0 && std::isfinite(made.at_least))) {
+            report("view_value", at, "Give a width layout's `at_least` points of at least 0.");
+            valid = false;
+        } else if (valid && !(made.below > made.at_least)) {
+            report("view_value", at, "Give a width layout a `below` above its `at_least`, or leave it out.");
+            valid = false;
+        }
+        const auto& style = props.style;
+        if (valid && style.display == Display::none) {
+            report("view_value", at, "A width layout's `display` is flex, stack or grid, not none.");
+            valid = false;
+        }
+        if (!valid) return std::nullopt;
+        made.display = style.display;
+        made.direction = style.direction;
+        made.flex_wrap = style.flex_wrap;
+        made.align_content = style.align_content;
+        made.justify = style.justify;
+        made.align = style.align;
+        made.gap = style.gap;
+        made.column_gap = style.column_gap;
+        made.row_gap = style.row_gap;
+        made.grid_columns = style.grid_columns;
+        made.grid_fill_columns = style.grid_fill_columns;
+        return made;
+    }
+    // The width layouts the `width_layout` blocks among an element's children or a style's blocks declare, in source
+    // order; none when there are no such blocks.
+    std::optional<std::vector<WidthLayout>> width_layouts(const std::vector<Node>& nodes) {
+        std::optional<std::vector<WidthLayout>> made;
+        for (const auto& node : nodes) {
+            if (!is_width_layout(node)) continue;
+            if (!made) made.emplace();
+            if (made->size() == max_width_layouts) {
+                report("view_property", node.span, "Declare at most 16 width layouts.");
+                continue;
+            }
+            if (auto layout = width_layout(node)) made->push_back(std::move(*layout));
+        }
+        return made;
+    }
+    static bool is_width_layout(const Node& node) {
+        return node.shape == Node::Shape::element && node.kind == "width_layout";
+    }
     // The class `style: <name>` gives an element: the name of a style its file declares or imports.
     std::optional<std::string> style_class(const Property& property) {
         const auto& written = property.value;
@@ -2164,6 +2253,7 @@ struct detail::ViewLoader {
                            renamed(name));
         }
         together = outer;
+        if (auto layouts = width_layouts(node.children)) props.style.width_layouts = std::move(*layouts);
         return std::move(props.style);
     }
     // The rule a style's properties, or one of its blocks, make for this selector, with the theme variables its
@@ -2188,6 +2278,7 @@ struct detail::ViewLoader {
         std::set<std::string, std::less<>> seen;
         std::vector<const Node*> variants;
         for (const auto& block : body.children) {
+            if (is_width_layout(block)) continue; // Its rule's declarations hold it.
             if (!block.variable.empty()) {
                 const bool variant = block.kind.starts_with("variant ");
                 if (!variant && !known_part(block.variable)) {
@@ -2256,8 +2347,16 @@ struct detail::ViewLoader {
     // Composes these nodes in order: elements, the chosen arm of each `if`, each item of each `for`, and the
     // invocation's content where a Slot stands.
     void children(const std::vector<Node>& nodes, std::vector<Element>& out) {
+        const bool direct = &nodes == element_children;
         for (const auto& node : nodes) {
             if (expanded > max_document_nodes) return;
+            if (is_width_layout(node)) {
+                // The element's own blocks are its width layouts; one under `if` or `for` belongs to no element.
+                if (!direct)
+                    report("view_property", node.span,
+                           "Write `width_layout` directly in an element or a style, not under `if` or `for`.");
+                continue;
+            }
             if (node.shape == Node::Shape::branch && checking) {
                 // Every arm, each condition checked for a bool where its value is known.
                 for (std::size_t i = 0; i < node.arms.size(); ++i) {
@@ -3390,8 +3489,11 @@ std::optional<Element> detail::ViewLoader::element(const Node& node, bool root) 
         if (auto chosen = variant_class(*varied, *styled)) varied_class = std::move(*chosen);
     if (styled) props.classes.push_back(std::move(*styled));
     if (varied_class) props.classes.push_back(std::move(*varied_class));
-    if (widget->children == ViewChildren::none && !node.children.empty())
-        report("view_property", node.children.front().span, node.kind + " holds no child elements.");
+    if (auto layouts = width_layouts(node.children)) props.style.width_layouts = std::move(*layouts);
+    const auto child = std::find_if(node.children.begin(), node.children.end(),
+                                    [](const Node& child) { return !is_width_layout(child); });
+    if (widget->children == ViewChildren::none && child != node.children.end())
+        report("view_property", child->span, node.kind + " holds no child elements.");
     Arguments arguments;
     for (const auto& descriptor : widget->properties) {
         auto& argument = arguments.items.emplace_back(Argument{&descriptor});
@@ -3407,7 +3509,9 @@ std::optional<Element> detail::ViewLoader::element(const Node& node, bool root) 
     for (auto& argument : arguments.items)
         if (argument.property && !convert(argument)) arguments.valid = false;
     const auto lower = lowerings[static_cast<std::size_t>(widget - widget_table::widgets)].lower;
+    const auto* outer_children = std::exchange(element_children, &node.children);
     auto made = (this->*lower)(node, std::move(props), arguments, root);
+    element_children = outer_children;
     for (const auto& [key, property] : own)
         report("view_property", property->span, node.kind + " has no `" + key + "`." + renamed(key));
     return made;
