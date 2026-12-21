@@ -1,6 +1,6 @@
 # Current
 
-## v0.9.0 candidate: Application Experience
+## v0.10.0 candidate: Application Experience
 
 Shift from widget coverage to making an ordinary desktop application comfortable to build, operate, inspect and verify.
 
