@@ -415,6 +415,21 @@ view UiKit {
                         Text { text: "auto" }
                         Text { text: "1fr" }
                     }
+                    Center {
+                        id: center
+                        height: 40
+                        Text { text: "Center" }
+                    }
+                }
+                Card {
+                    id: card
+                    title: "Card"
+                    Text { text: "A Surface inside a border, its title a part"  style: Note }
+                }
+                Surface {
+                    id: surface
+                    Text { text: "Surface"  style: Heading }
+                    Text { text: "A panel on the canvas, without a border"  style: Note }
                 }
             }
         }

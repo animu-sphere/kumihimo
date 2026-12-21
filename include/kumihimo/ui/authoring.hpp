@@ -451,6 +451,11 @@ struct DialogProps {
     Props panel; // Defaults to centered, width-bounded, scrollable content.
     bool open = false;
 };
+struct CardProps {
+    Props node;
+    // Shown above the children as the card's `title` part, `<id>-title` when the card has an ID; none when absent.
+    std::optional<Value<std::string>> title;
+};
 struct ListItem {
     std::string key;
     std::string label;
@@ -789,6 +794,9 @@ private:
     friend Element Column(std::vector<Element>, Props);
     friend Element Stack(std::vector<Element>, Props);
     friend Element Grid(std::vector<Element>, Props);
+    friend Element Center(std::vector<Element>, Props);
+    friend Element Surface(std::vector<Element>, Props);
+    friend Element Card(std::vector<Element>, CardProps);
     friend Element PropertyGrid(std::vector<InspectorRow>, PropertyGridProps);
     friend Element Portal(std::vector<Element>, Props);
     friend Element Popup(std::string, std::vector<Element>, PopupProps);
@@ -967,6 +975,14 @@ Element Column(std::vector<Element> children, Props = {});
 Element Stack(std::vector<Element> children, Props = {});
 // A Box with display grid, placing its children in the tracks its style declares.
 Element Grid(std::vector<Element> children, Props = {});
+// A Box that centers its children on both axes: a column whose justify and align are center, replacing any in its
+// supplied style.
+Element Center(std::vector<Element> children, Props = {});
+// A Box with the surface look, a panel on the canvas: a `surface` fill with `surface_radius` corners,
+// `surface_padding` and `gap` between its children, in `text` color. Rules and the supplied style replace it.
+Element Surface(std::vector<Element> children, Props = {});
+// A Surface inside a 1-unit `border` border, holding its optional title, in the `heading` role, above its children.
+Element Card(std::vector<Element> children, CardProps = {});
 
 struct TableColumn {
     std::string key;
