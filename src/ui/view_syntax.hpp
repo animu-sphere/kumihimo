@@ -6,6 +6,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <limits>
 
 namespace kumihimo::authoring::view_syntax {
 inline constexpr std::size_t max_view_bytes = 1u << 20;
@@ -41,6 +42,9 @@ inline constexpr std::array<std::pair<std::string_view, AlignContent>, 5> align_
      {"center", AlignContent::center},
      {"end", AlignContent::end},
      {"space_between", AlignContent::space_between}}};
+// The bare keywords `containing` takes.
+inline constexpr std::array<std::pair<std::string_view, Containing>, 2> containing_words{
+    {{"parent", Containing::parent}, {"positioned", Containing::positioned}}};
 // The Grid properties a view wrote before they took their C++ names, each with its name now.
 inline constexpr std::array<std::pair<std::string_view, std::string_view>, 6> renamed_grid_properties{
     {{"columns", "grid_columns"},
@@ -114,10 +118,13 @@ struct Expr {
     SourceSpan span;
 };
 
-// One Grid track as written: `auto`, points or `<n>fr`.
+// One Grid track as written: `auto`, points or `<n>fr`, or one of them kept between limits as
+// `clamp(<minimum>, <track>, <maximum>)`, whose maximum `none` leaves unbounded.
 struct WrittenTrack {
     enum class Kind { automatic, points, fraction } kind = Kind::automatic;
     float value = 0;
+    float minimum = 0;
+    float maximum = std::numeric_limits<float>::infinity();
     SourceSpan span;
 };
 struct Property;
@@ -1015,12 +1022,13 @@ private:
             default:
                 fail(current_.span, "Write a value: a string, numbers, a color, a name or an expression.");
         }
+        // `auto` followed by another track, or `clamp(`, starts a list of Grid tracks.
         if (current_.text == "auto") {
             auto peek = lookahead();
             peek.advance();
-            if (peek.current_.token == Token::number ||
-                (peek.current_.token == Token::name && peek.current_.text == "auto"))
-                return tracks(std::move(written));
+            if (peek.current_.token == Token::number || peek.track_word()) return tracks(std::move(written));
+        } else if (track_word()) {
+            return tracks(std::move(written));
         }
         auto name = take(Token::name, "");
         if (current_.token == Token::open) return shader(std::move(written), std::move(name));
@@ -1270,28 +1278,74 @@ private:
         peek.comments_ = nullptr;
         return peek;
     }
-    // Whether a number list goes on into a list of Grid tracks: an `auto` or an `fr` follows the first number.
+    // Whether the current lexeme starts a Grid track other than a plain number: `auto`, or `clamp(` and a number,
+    // which limits one; a command named `clamp` takes named arguments instead.
+    bool track_word() {
+        if (current_.token != Token::name) return false;
+        if (current_.text == "auto") return true;
+        if (current_.text != "clamp") return false;
+        auto peek = lookahead();
+        peek.advance();
+        if (peek.current_.token != Token::left) return false;
+        peek.advance();
+        return peek.current_.token == Token::number;
+    }
+    // Whether a number list goes on into a list of Grid tracks: an `auto`, an `fr` or a `clamp(` follows the first
+    // number.
     bool track_follows() {
         auto peek = lookahead();
         while (peek.current_.token == Token::number) {
             if (peek.current_.fraction) return true;
             peek.advance();
         }
-        return peek.current_.token == Token::name && peek.current_.text == "auto";
+        return peek.track_word();
     }
-    // A list of Grid tracks: `auto`, points and `<n>fr`, such as `auto 1fr 120`.
+    // One unlimited Grid track: `auto`, points or `<n>fr`.
+    void track_size(WrittenTrack& track) {
+        if (track_word() && current_.text == "auto") {
+            advance();
+            return;
+        }
+        if (current_.token != Token::number || current_.percent || current_.seconds)
+            fail(current_.span, "Write a Grid track as `auto`, points or `<n>fr`.");
+        track.kind = current_.fraction ? WrittenTrack::Kind::fraction : WrittenTrack::Kind::points;
+        track.value = current_.number;
+        advance();
+    }
+    // A Grid track's limit: points, or for its maximum `none`, which leaves it unbounded.
+    float track_limit(bool maximum) {
+        if (maximum && current_.token == Token::name && current_.text == "none") {
+            advance();
+            return std::numeric_limits<float>::infinity();
+        }
+        if (current_.token != Token::number || current_.percent || current_.fraction || current_.seconds)
+            fail(current_.span, maximum ? "Write a Grid track's maximum as points, or `none` for no maximum."
+                                        : "Write a Grid track's minimum as points.");
+        const auto value = current_.number;
+        advance();
+        return value;
+    }
+    // A list of Grid tracks: `auto`, points and `<n>fr`, each also kept between limits as
+    // `clamp(<minimum>, <track>, <maximum>)`, such as `auto clamp(160, 1fr, 320) 120`.
     Written tracks(Written written) {
         written.form = Written::Form::tracks;
-        while (current_.token == Token::number || (current_.token == Token::name && current_.text == "auto")) {
+        while ((current_.token == Token::number && !current_.seconds) || track_word()) {
             WrittenTrack track{.span = current_.span};
-            if (current_.token == Token::number) {
-                if (current_.percent) fail(current_.span, "Write a Grid track as `auto`, points or `<n>fr`.");
-                track.kind = current_.fraction ? WrittenTrack::Kind::fraction : WrittenTrack::Kind::points;
-                track.value = current_.number;
+            if (current_.token == Token::name && current_.text == "clamp") {
+                advance();
+                take(Token::left, "");
+                track.minimum = track_limit(false);
+                take(Token::comma, "Write `clamp(<minimum>, <track>, <maximum>)`, separated by `,`.");
+                track_size(track);
+                take(Token::comma, "Write `clamp(<minimum>, <track>, <maximum>)`, separated by `,`.");
+                track.maximum = track_limit(true);
+                track.span.end = current_.span.end;
+                take(Token::right, "Close `clamp(` with `)` after its maximum.");
+            } else {
+                track_size(track);
             }
             written.tracks.push_back(track);
-            written.span.end = current_.span.end;
-            advance();
+            written.span.end = track.span.end;
         }
         if (current_.token == Token::plus || current_.token == Token::equal || current_.token == Token::not_equal)
             fail(current_.span, "Compare plain numbers, not Grid tracks.");

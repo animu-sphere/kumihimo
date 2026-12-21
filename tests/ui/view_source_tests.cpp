@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <sstream>
 #include <tuple>
@@ -544,6 +545,124 @@ view Boxes {
                   "view V { input scene: string Box { style: S Text { text: scene } } }")
               .diagnostics.empty(),
           "A grid Box whose style gives its tracks must pass the check");
+}
+
+bool mentions(const std::vector<Diagnostic>& diagnostics, std::string_view code, std::string_view text);
+
+// Every property layout reads has one name and meaning in both authoring paths: written on a `.kumihimo` Box or in a
+// style under its StyleDeclarations field's name, it presents what the C++ Box given that one declaration presents,
+// and it changes the resolved style. Width layouts, the one layout field left, have no `.kumihimo` form yet.
+void layout_property_parity() {
+    PlaceholderTextShaper text;
+    using Tracks = std::vector<GridTrack>;
+    const auto none = std::numeric_limits<float>::infinity();
+    struct Row {
+        std::string_view name;
+        std::string_view written;
+        StyleDeclarations declared;
+    };
+    const Row rows[] = {
+        {"display", "stack", {.display = Display::stack}},
+        {"direction", "row", {.direction = FlexDirection::row}},
+        {"flex_wrap", "wrap", {.flex_wrap = FlexWrap::wrap}},
+        {"align_content", "center", {.align_content = AlignContent::center}},
+        {"justify", "center", {.justify = Justify::center}},
+        {"align", "center", {.align = Align::center}},
+        {"align_self", "end", {.align_self = AlignSelf::end}},
+        {"overflow", "clip", {.overflow = Overflow::clip}},
+        {"width", "50%", {.width = Dimension::percent(50)}},
+        {"height", "40", {.height = Dimension::points(40)}},
+        {"min_width", "30", {.min_width = 30.f}},
+        {"min_height", "20", {.min_height = 20.f}},
+        {"max_width", "200", {.max_width = 200.f}},
+        {"max_height", "100", {.max_height = 100.f}},
+        {"aspect_ratio", "2", {.aspect_ratio = 2.f}},
+        {"margin", "1 2 3 4", {.margin = Edges{1, 2, 3, 4}}},
+        {"border", "1", {.border = Edges{1, 1, 1, 1}}},
+        {"padding", "4 8", {.padding = Edges{4, 8, 4, 8}}},
+        {"gap", "6", {.gap = 6.f}},
+        {"grow", "1", {.grow = 1.f}},
+        {"shrink", "1", {.shrink = 1.f}},
+        {"stack_horizontal", "center", {.stack_horizontal = Align::center}},
+        {"stack_vertical", "end", {.stack_vertical = Align::end}},
+        {"grid_columns", "clamp(40, 1fr, 120) auto", {.grid_columns = Tracks{GridTrack::fraction(1, 40, 120), {}}}},
+        {"grid_rows", "20 1fr", {.grid_rows = Tracks{GridTrack::points(20), GridTrack::fraction(1)}}},
+        {"grid_auto_rows",
+         "clamp(10, auto, none)",
+         {.grid_auto_rows = std::optional<GridTrack>{GridTrack{GridTrack::Kind::automatic, 0, 10, none}}}},
+        {"grid_auto_columns", "30", {.grid_auto_columns = std::optional<GridTrack>{GridTrack::points(30)}}},
+        {"grid_auto_flow", "dense", {.grid_auto_flow = GridAutoFlow::dense}},
+        {"grid_fill_columns",
+         "clamp(80, 1fr, 160)",
+         {.grid_fill_columns = std::optional<GridTrack>{GridTrack::fraction(1, 80, 160)}}},
+        {"column_gap", "5", {.column_gap = 5.f}},
+        {"row_gap", "3", {.row_gap = 3.f}},
+        {"grid_horizontal", "center", {.grid_horizontal = Align::center}},
+        {"grid_vertical", "end", {.grid_vertical = Align::end}},
+        {"grid_column_span", "2", {.grid_column_span = std::uint16_t{2}}},
+        {"grid_row_span", "3", {.grid_row_span = std::uint16_t{3}}},
+        {"grid_column", "1", {.grid_column = std::optional<std::uint16_t>{1}}},
+        {"grid_row", "2", {.grid_row = std::optional<std::uint16_t>{2}}},
+        {"position", "absolute", {.position = Position::absolute}},
+        {"left", "4", {.left = std::optional<float>{4.f}}},
+        {"top", "5", {.top = std::optional<float>{5.f}}},
+        {"right", "6", {.right = std::optional<float>{6.f}}},
+        {"bottom", "7", {.bottom = std::optional<float>{7.f}}},
+        {"containing", "positioned", {.containing = Containing::positioned}},
+        {"positioned", "true", {.positioned = true}},
+        {"z_index", "-2", {.z_index = -2}},
+    };
+    const auto probe = [](const Runtime& runtime) -> const ResolvedStyle& {
+        return runtime.inspection()
+            .elements[take(resolve_target(runtime.inspection(), AuthorIdTarget{"probe"})).index]
+            .style;
+    };
+    for (const auto& row : rows) {
+        const std::string name(row.name), written(row.written);
+        check(find_view_widget("Box") && std::any_of(view_element_properties().begin(), view_element_properties().end(),
+                                                     [&](const auto& property) { return property.name == name; }),
+              "Every element must list the layout property `" + name + "`");
+        const StyleSheet sheet{{{StyleSelector::of_class("S"), row.declared, {}}}};
+        Runtime plain({.viewport = {320, 240}, .text = &text}), cpp({.viewport = {320, 240}, .text = &text}),
+            styled_cpp({.viewport = {320, 240}, .text = &text, .sheet = &sheet}),
+            view({.viewport = {320, 240}, .text = &text}), styled({.viewport = {320, 240}, .text = &text});
+        take(plain.mount(Box({Box({}).id("probe")}).id("root")));
+        take(cpp.mount(Box({Box({}).id("probe").style(row.declared)}).id("root")));
+        take(styled_cpp.mount(Box({Box({}).id("probe").classes({"S"})}).id("root")));
+        take(view.mount(take(load("view V { Box { id: root  Box { id: probe  " + name + ": " + written + " } } }"))));
+        take(styled.mount(take(Runtime::load_view("style S { " + name + ": " + written +
+                                                      " }\nview V { Box { id: root  Box { id: probe  style: S } } }",
+                                                  "test.kumihimo"))));
+        same(cpp, view, ("A Box's `" + name + "` must present what the C++ declaration presents").c_str());
+        same(styled_cpp, styled, ("A style's `" + name + "` must present what the C++ rule presents").c_str());
+        check(!(probe(view) == probe(plain)), "`" + name + "` must change the resolved style");
+    }
+
+    // `none` leaves a maximum unbounded, replacing a style's.
+    Runtime unbounded({.viewport = {320, 240}, .text = &text});
+    take(unbounded.mount(
+        take(Runtime::load_view("style S { max_width: 100 max_height: 50 }\n"
+                                "view V { Box { id: root  Box { id: probe  style: S  max_width: none } } }",
+                                "test.kumihimo"))));
+    check(probe(unbounded).max_width == none && probe(unbounded).max_height == 50,
+          "`max_width: none` must leave the width unbounded over a style's maximum");
+
+    for (const auto& [source, covered] : std::vector<std::pair<std::string, std::string>>{
+             {"view V { Box { grid_columns: clamp(-1, 1fr, 10) } }", "clamp(-1, 1fr, 10)"},
+             {"view V { Box { grid_columns: auto clamp(20, 1fr, 10) } }", "clamp(20, 1fr, 10)"},
+         })
+        check(reports(load(source), "view_value", source, covered),
+              "A Grid track whose limits conflict must be reported at its clamp: " + source);
+    for (const auto& source :
+         {"view V { Box { grid_columns: clamp(10, 1fr) } }", "view V { Box { grid_columns: clamp(10%, 1fr, 20) } }",
+          "view V { Box { grid_columns: clamp(10, 1fr, auto) } }"})
+        check(mentions(load(source).diagnostics, "view_syntax", "clamp") ||
+                  mentions(load(source).diagnostics, "view_syntax", "Grid track"),
+              std::string("A malformed clamp must be a syntax error: ") + source);
+    check(mentions(load("view V { Box { containing: root } }").diagnostics, "view_value", "parent or positioned"),
+          "`containing` must take parent or positioned");
+    check(mentions(load("view V { Box { z_index: 1.5 } }").diagnostics, "view_value", "whole number"),
+          "`z_index` must take a whole number");
 }
 
 // Justify, opacity, composition, backdrop blur and antialiasing, written in a style or on an element, present what
@@ -5712,6 +5831,7 @@ int main() {
         settings_form_parity();
         alignment_parity();
         box_parity();
+        layout_property_parity();
         composition_parity();
         percent_parity();
         intrinsic_parity();

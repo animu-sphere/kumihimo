@@ -122,7 +122,7 @@ Grid {
 }
 ```
 
-`auto` is content-sized, a plain number is points and `1fr` is a share of the free space. A Grid is a Box with `display: grid`: a Box, or a style, that sets `display: grid` takes the same properties, which are named as the C++ declarations are. `grid_rows`, `grid_auto_columns`, `grid_fill_columns`, `grid_auto_flow: dense` and `row_gap` set the other Grid declarations, and `grid_column`, `grid_row`, `grid_row_span` and `grid_vertical` set the other placement declarations. A track's `minimum` and `maximum` cannot be written in a view yet.
+`auto` is content-sized, a plain number is points and `1fr` is a share of the free space. `clamp(<minimum>, <track>, <maximum>)` keeps one of them between a track's `minimum` and `maximum`, as `GridTrack::fraction(1, 160, 320)` does for `clamp(160, 1fr, 320)`; a maximum of `none` leaves it unbounded. A Grid is a Box with `display: grid`: a Box, or a style, that sets `display: grid` takes the same properties, which are named as the C++ declarations are. `grid_rows`, `grid_auto_columns`, `grid_fill_columns`, `grid_auto_flow: dense` and `row_gap` set the other Grid declarations, and `grid_column`, `grid_row`, `grid_row_span` and `grid_vertical` set the other placement declarations.
 
 ## Application operation
 
