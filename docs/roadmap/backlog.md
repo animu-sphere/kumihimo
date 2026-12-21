@@ -13,7 +13,7 @@ Unselected, unfinished candidates. [Current](current.md) owns selected work, the
 
 ## P0 — Composition and layout
 
-[Current](current.md#composition-and-layout) selects the public Box, one way to write layout, Surface and Card, and adaptive screens. These candidates extend the [layout](../architecture/layout.md) engine beyond that, chosen by concrete consumers rather than CSS compatibility. Full-tree layout stays the reference, layout stays independent of backends and windows, and identical normalized input gives identical logical geometry.
+The [public Box](../architecture/ui-model.md#implemented-c-form-authoring), one name for each layout field in both authoring paths, Center, Surface and Card, and [width layouts](../architecture/layout.md#implemented-width-layouts) written in both paths are in place, shown together by the [UI Kit](../guides/ui-kit.md)'s application screen. These candidates extend the [layout](../architecture/layout.md) engine beyond that, chosen by concrete consumers rather than CSS compatibility. Full-tree layout stays the reference, layout stays independent of backends and windows, and identical normalized input gives identical logical geometry.
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
