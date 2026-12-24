@@ -58,4 +58,8 @@ std::vector<Diagnostic> validate(const SemanticSnapshot&);
 Result<SemanticSnapshot> load_semantics(std::string_view);
 Result<std::string> save_semantics(const SemanticSnapshot&);
 
+// The JSON spelling of a role, such as "text_input"; empty for an undeclared value.
+std::string_view semantic_role_name(SemanticRole) noexcept;
+std::optional<SemanticRole> find_semantic_role(std::string_view name) noexcept;
+
 } // namespace kumihimo

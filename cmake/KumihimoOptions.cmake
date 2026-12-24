@@ -25,6 +25,8 @@ option(KUMIHIMO_BUILD_VULKAN "Build the optional Vulkan renderer and GPU fixture
 option(KUMIHIMO_BUILD_FONTS_BUILTIN "Build the stb_truetype text services (kumihimo::fonts_builtin)" ON)
 # Embeds the fonts of third_party/fonts; needs no external library either.
 option(KUMIHIMO_BUILD_DEFAULT_FONTS "Build the embedded Inter and JetBrains Mono fonts (kumihimo::default_fonts)" ON)
+# Needs no external library; a host opens a connection only by calling it.
+option(KUMIHIMO_BUILD_AGENT_RPC "Build the JSON-RPC adapter of the agent API (kumihimo::agent_rpc)" ON)
 option(KUMIHIMO_INSTALL_JAPANESE_FONTS
     "Install the optional Noto Sans JP pack under share/kumihimo/font-packs/japanese (with default fonts)" OFF)
 option(KUMIHIMO_BUILD_FONTS "Build the optional HarfBuzz/FreeType text services and font fixtures" OFF)

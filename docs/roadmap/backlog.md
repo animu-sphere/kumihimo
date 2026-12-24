@@ -18,7 +18,7 @@ The framework is built on [components and styles](../architecture/ui-model.md#im
 1. **Reactive updates and the design system**: [stage invalidation](#reactive-evaluation-and-presentation), [authored themes and tokens](#tokens-and-widget-looks) and [transactional reload](#authoring-and-tooling).
 2. **Interaction and meaning**: context under [reactive composition](#authoring-and-tooling), [overlays, focus, event routing and gestures](#p0--overlay-focus-and-interaction), and [commands and semantics](#p1--accessibility-and-os-integration) shared by people, programs and agents.
 3. **Scale and customization**: [virtual collections](#collections-and-containers), [control templates](#p1--custom-widgets-and-extensibility) and [motion](#p1--motion).
-4. **Tools and agents**: the [component catalog, observation and external access](#p2--agent-experience) beyond the [agent operation](current.md#agent-operation) that current selects ahead of this order.
+4. **Tools and agents**: the [component catalog, observation and external access](#p2--agent-experience).
 
 [Modifier rules](#authoring-and-tooling), [container queries](#p0--composition-and-layout) and further rendering optimization follow use and measurement.
 
@@ -244,7 +244,7 @@ Specialized, GPU-native and developer-tool widgets on the shared UI model. Write
 
 ## P2 — Agent experience
 
-Operation and verification by meaning, on the same state-transition contract as human input. Current selects the [agent API and JSON-RPC over stdio](current.md#agent-operation); the external access rows below build on it under the [agent API proposal](../proposals/agent-api.md), in this order: local IPC and subscriptions, MCP, verification, then verified edits. [Source maps](#kumihimo-language-candidates) and the [shared widget schema](#p1--custom-widgets-and-extensibility) stay in their own areas.
+Operation and verification by meaning, on the same state-transition contract as human input. The external access rows below build on the [agent API](../architecture/agent-api.md) and its JSON-RPC adapter under the [agent API proposal](../proposals/agent-api.md), in this order: local IPC and subscriptions, MCP, verification, then verified edits. [Source maps](#kumihimo-language-candidates) and the [shared widget schema](#p1--custom-widgets-and-extensibility) stay in their own areas.
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |

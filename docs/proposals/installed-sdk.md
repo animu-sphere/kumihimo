@@ -38,6 +38,7 @@ A component that requires core links it through its own interface, as the source
 | `kumihimo::fonts` | HarfBuzz/FreeType text services | `fonts` |
 | `kumihimo::fonts_builtin` | stb_truetype text services | `fonts_builtin` |
 | `kumihimo::default_fonts` | Embedded Inter and JetBrains Mono, with their manifest and license texts | `default_fonts` |
+| `kumihimo::agent_rpc` | JSON-RPC adapter of the agent API | `agent_rpc` |
 | `kumihimo::snapshot` | Snapshot bundle tooling library | `tools` |
 | `kumihimo::snapshot_cli`, `kumihimo::view_cli` | The `kumihimo_snapshot` and `kumihimo_view` executables as imported targets | `tools` |
 
@@ -56,6 +57,7 @@ What an installed package has to account for, read from the build files and publ
 | `kumihimo_fonts` (`kumihimo::fonts`) | Library, `KUMIHIMO_BUILD_FONTS` | `modules/fonts/include/` | core public; `harfbuzz::harfbuzz`, `Freetype::Freetype` private | Installed as the `fonts` component |
 | `kumihimo_fonts_builtin` (`kumihimo::fonts_builtin`) | Library, `KUMIHIMO_BUILD_FONTS_BUILTIN` (default ON) | `modules/fonts_builtin/include/` | core public; stb_truetype compiled in | Installed as the `fonts_builtin` component |
 | `kumihimo_default_fonts` (`kumihimo::default_fonts`) | Library, `KUMIHIMO_BUILD_DEFAULT_FONTS` (default ON) | `modules/default_fonts/include/` | None; font data compiled in | Installed as the `default_fonts` component, with `share/kumihimo/fonts/manifest.json` and the license texts under `share/kumihimo/licenses/fonts/` |
+| `kumihimo_agent_rpc` (`kumihimo::agent_rpc`) | Library, `KUMIHIMO_BUILD_AGENT_RPC` (default ON) | `modules/agent_rpc/include/` | None | Installed as the `agent_rpc` component |
 | `kumihimo_snapshot` (`kumihimo::snapshot`) | Library, `KUMIHIMO_BUILD_TOOLS` | `tools/snapshot/include/` | core | Installed as the `tools` component |
 | `kumihimo_snapshot_cli`, `kumihimo_view` | Executables, `KUMIHIMO_BUILD_TOOLS` | — | core, snapshot | Installed in `tools` as imported executables |
 | `kumihimo_shader_parameter_manifest` | Build tool, Vulkan only; built by default with `KUMIHIMO_INSTALL` | — | core | Installed in `vulkan` as the imported `kumihimo::shader_parameter_manifest`, run by the host shader functions |
