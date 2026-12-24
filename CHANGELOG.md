@@ -4,6 +4,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- [Layout](docs/architecture/layout.md) measures a box once at each width a pass assigns it instead of again for every ancestor, another step for [#509](https://github.com/animu-sphere/kumihimo/issues/509). Every host's updates gain, deeply nested ones the most; results are unchanged.
 - An update of a mounted [`.kumihimo` view](docs/architecture/ui-model.md#implemented-kumihimo-views) composes and lowers only the elements whose names changed and reuses the others from the accepted presentation, another step for [#509](https://github.com/animu-sphere/kumihimo/issues/509). Presentations are unchanged; styles and layout are still computed for the whole tree.
 - The runtime captures its inspection snapshot at the first `Runtime::inspection()` after a change instead of in every update, another step for [#509](https://github.com/animu-sphere/kumihimo/issues/509). What it returns is unchanged, and `semantic`, `focused` and `activate` do not capture it.
 - An update costs less in every host, a first step for [#509](https://github.com/animu-sphere/kumihimo/issues/509): elements are smaller to make and copy, and a replacement without hover, press or focus resolves its styles once instead of twice. Presentations are unchanged.

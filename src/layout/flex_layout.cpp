@@ -48,9 +48,9 @@ class Engine {
 public:
     explicit Engine(const LayoutInput& input)
         : tree_(*input.tree), styles_(input.styles), offsets_(input.scroll_offsets), text_(*input.text),
-          basis_(tree_.size()), reference_(tree_.size(), indefinite), measured_(tree_.size()), placed_(tree_.size()),
-          displayed_(tree_.size()), intrinsic_(tree_.size()), least_(tree_.size()), explain_(input.explain),
-          measures_(tree_.size()) {
+          basis_(tree_.size()), assigned_(tree_.size()), reference_(tree_.size(), indefinite), measured_(tree_.size()),
+          placed_(tree_.size()), displayed_(tree_.size()), intrinsic_(tree_.size()), least_(tree_.size()),
+          explain_(input.explain), measures_(tree_.size()) {
         // Width layouts rearrange a copy of the styles as boxes are measured and placed at different widths.
         if (std::any_of(styles_.begin(), styles_.end(), [](const auto& s) { return !s.width_layouts.empty(); })) {
             base_ = styles_;
@@ -262,6 +262,7 @@ private:
             const float least = min_content(index);
             const float most = basis(index).width;
             basis_[index].reset();
+            assigned_[index].clear();
             intrinsic_[index] = std::pair{least, std::max(least, most)};
         }
     }
@@ -326,11 +327,15 @@ private:
     }
 
     // Unclamped border-box size before flexing: a fixed dimension, else content plus border and padding.
-    // Unconstrained bases are cached. Assigned widths remeasure text and descendant heights.
+    // Kept for the pass, at each width assigned, because a box's parent and every ancestor ask again as they measure
+    // and place it; without it the work grows with the depth.
     Size basis(std::uint32_t index, std::optional<float> border_width = std::nullopt) {
         arrange(index,
                 border_width ? std::optional(limits(styles_[index], true).clamp(*border_width)) : fixed_width(index));
         if (!border_width && basis_[index]) return *basis_[index];
+        if (border_width)
+            for (const auto& [at, size] : assigned_[index])
+                if (at == *border_width) return size;
         const auto& style = styles_[index];
         const UiNode& node = *tree_.get(handle(index));
         // The content size this box's own declarations make definite, for its children's percentages.
@@ -422,7 +427,12 @@ private:
             size.height = height + total(style.border, false) + total(style.padding, false);
         }
         // A percentage depends on where the box is measured, so only a box without one keeps its basis.
-        if (!border_width && !percentage(style)) basis_[index] = size;
+        // A failed measurement gives no size to keep.
+        if (percentage(style) || !errors_.empty()) return size;
+        if (border_width)
+            assigned_[index].emplace_back(*border_width, size);
+        else
+            basis_[index] = size;
         return size;
     }
 
@@ -1413,6 +1423,7 @@ private:
     std::span<const Point> offsets_;
     TextShaper& text_;
     std::vector<std::optional<Size>> basis_;
+    std::vector<std::vector<std::pair<float, Size>>> assigned_; // Per box, its basis at each assigned width.
     // Per node, the parent content size a percentage resolves against; NaN on an axis while it is indefinite.
     // Whatever sizes a node's children sets theirs first.
     static constexpr float unknown = std::numeric_limits<float>::quiet_NaN();
