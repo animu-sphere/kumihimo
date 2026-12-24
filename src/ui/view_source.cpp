@@ -185,6 +185,8 @@ struct detail::ViewLoader {
     // and what those values cannot know, such as a record's fields, a command family's members and host data's
     // C++ type, is left unchecked rather than reported.
     bool checking = false;
+    // Whether to leave out what lowering drops: the content of a collapsed Section and of a Tab that is not selected.
+    bool presented_only = false;
 
     const std::string& file() const { return tree.files[modules.back()]; }
     void report(const char* code, SourceSpan span, std::string message) {
@@ -2790,7 +2792,25 @@ struct detail::ViewLoader {
         GridTrack width = GridTrack::fraction();
         bool disabled = false;
     };
-    std::optional<Entry> entry(const Node& node, std::span<const ViewPropertyDescriptor> descriptors) {
+    // Marks the Slots written in content that is not composed as placed: they take what the invocation passes them
+    // once the content shows.
+    void place_slots(const std::vector<Node>& nodes) {
+        for (const auto& node : nodes) {
+            if (node.shape == Node::Shape::element && node.kind == "Slot") {
+                std::set<std::string, std::less<>> names;
+                declared_slots(node, names);
+                if (names.empty()) slots.back().placed = true;
+                for (const auto& name : names)
+                    if (const auto found = slots.back().named->find(name); found != slots.back().named->end())
+                        found->second.placed = true;
+            }
+            place_slots(node.children);
+            for (const auto& arm : node.arms) place_slots(arm);
+        }
+    }
+    // `selected` is the key Tabs show, for a Tab.
+    std::optional<Entry> entry(const Node& node, std::span<const ViewPropertyDescriptor> descriptors,
+                               const std::string* selected) {
         std::optional<std::string> key, label;
         const ViewScope::State* toggled = nullptr;
         GridTrack made_width = GridTrack::fraction();
@@ -2844,6 +2864,9 @@ struct detail::ViewLoader {
                 report("view_property", node.children.front().span, node.kind + " holds no child elements.");
                 valid = false;
             }
+        } else if (presented_only &&
+                   ((toggled && !std::get<Signal<bool>>(*toggled).read()) || (selected && key && *key != *selected))) {
+            if (!slots.empty()) place_slots(node.children);
         } else {
             children(node.children, made.panel);
         }
@@ -2855,7 +2878,8 @@ struct detail::ViewLoader {
     // The entries of a Dropdown, ComboBox, RadioGroup, Tabs or Accordion, which holds only elements of this kind.
     std::optional<std::vector<Entry>>
     entries(const Node& node, const char* kind,
-            std::span<const ViewPropertyDescriptor> descriptors = widget_table::entry_properties) {
+            std::span<const ViewPropertyDescriptor> descriptors = widget_table::entry_properties,
+            const std::string* selected = nullptr) {
         std::vector<Entry> made;
         bool valid = true;
         for (const auto& child : node.children) {
@@ -2863,7 +2887,7 @@ struct detail::ViewLoader {
                 report("view_kind", child.span,
                        node.kind + " holds only " + kind + " elements, not '" + child.kind + "'.");
                 valid = false;
-            } else if (auto composed = entry(child, descriptors)) {
+            } else if (auto composed = entry(child, descriptors, selected)) {
                 made.push_back(std::move(*composed));
             } else {
                 valid = false;
@@ -3206,7 +3230,9 @@ struct detail::ViewLoader {
                       {.node = std::move(props), .disabled = disabled(arguments), .continuous = continuous});
     }
     std::optional<Element> lower_tabs(const Node& node, Props&& props, Arguments& arguments, bool) {
-        auto tabs = entries(node, "Tab");
+        std::optional<std::string> selected;
+        if (arguments.valid) selected = arguments.signal<std::string>("selected").read();
+        auto tabs = entries(node, "Tab", widget_table::entry_properties, selected ? &*selected : nullptr);
         if (!arguments.valid || !tabs) return std::nullopt;
         std::vector<TabPanel> panels;
         for (auto& tab : *tabs)
@@ -3781,8 +3807,15 @@ const std::vector<std::string>& LoadedView::image_files() const noexcept { retur
 const std::vector<std::string>& LoadedView::font_files() const noexcept { return tree_->font_files; }
 bool LoadedView::declares_interface() const noexcept { return !tree_->interface.empty(); }
 
-Result<Element> LoadedView::compose(const ViewScope& fallback) const {
+Result<Element> LoadedView::compose(const ViewScope& fallback) const { return compose(fallback, false); }
+
+Result<Element> detail::compose_presented(const LoadedView& view, const ViewScope& fallback) {
+    return view.compose(fallback, true);
+}
+
+Result<Element> LoadedView::compose(const ViewScope& fallback, bool presented_only) const {
     detail::ViewLoader loader{scope_, fallback, *tree_};
+    loader.presented_only = presented_only;
     // A host that does not supply what the view's interface declares is rejected before anything is composed.
     loader.check_interface();
     if (!loader.errors.empty()) return {std::nullopt, std::move(loader.errors)};

@@ -72,11 +72,12 @@ std::unique_ptr<const StyleSheet> merged(const StyleSheet& host, const StyleShee
     sheet->rules.insert(sheet->rules.end(), view->rules.begin(), view->rules.end());
     return sheet;
 }
-// Composes a loaded view against the runtime's names for every replacement; a composition that fails rejects the
-// replacement with the view's diagnostics.
+// Composes what a loaded view presents against the runtime's names for every replacement; a composition that fails
+// rejects the replacement with the view's diagnostics. Mount and reload compose the whole view first, so what a
+// collapsed Section or an unselected Tab holds is checked there and again when it shows.
 std::function<Element()> view_composition(LoadedView view, const ViewScope& names) {
     return [view = std::move(view), &names] {
-        auto element = view.compose(names);
+        auto element = detail::compose_presented(view, names);
         if (!element) return detail::rejected_element(std::move(element.diagnostics));
         return std::move(*element.value);
     };
