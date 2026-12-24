@@ -1,5 +1,9 @@
 #include <kumihimo/agent/session.hpp>
+#include <kumihimo/ui/view_schema.hpp>
+#include "../inspection/command_json.hpp"
+#include "../ui/json_detail.hpp"
 #include <algorithm>
+#include <array>
 #include <utility>
 
 namespace kumihimo::agent {
@@ -7,8 +11,6 @@ namespace {
 Diagnostic error(std::string code, std::string path, std::string message) {
     return {std::move(code), Severity::error, std::move(path), std::move(message), {}};
 }
-Outcome refused(std::vector<Diagnostic> diagnostics) { return {Status::refused, false, {}, std::move(diagnostics)}; }
-Outcome refused(Diagnostic diagnostic) { return refused(std::vector{std::move(diagnostic)}); }
 Diagnostic unmounted() { return error("runtime_unmounted", {}, "Mount the runtime first."); }
 
 // The binding of an action that requests one; focus and set_value have none.
@@ -96,14 +98,96 @@ Result<SemanticNode> resolve(const authoring::Runtime& runtime, const std::vecto
                 "The target has no semantic entry; name the control, not its label or container.");
 }
 
+constexpr std::array<ActionDescriptor, 5> descriptors{{
+    {Action::activate, "activate", "Do what pressing the control does; select an item, tab or option.", false},
+    {Action::focus, "focus", "Give the control keyboard focus and scroll it into view.", false},
+    {Action::set_value, "set_value", "Replace a text field's whole text; a number input also applies it.", true},
+    {Action::expand, "expand", "Open a collapsed branch or list.", false},
+    {Action::collapse, "collapse", "Close an expanded branch or list.", false},
+}};
+
+std::size_t bytes(const SemanticSnapshot& snapshot) {
+    auto result = sizeof(SemanticSnapshot);
+    for (const auto& record : snapshot.nodes) {
+        result += sizeof(SemanticRecord) + record.name.size() + (record.id ? record.id->size() : 0) +
+                  (record.value ? record.value->size() : 0);
+        for (const auto& action : record.actions)
+            result += sizeof(SemanticAction) + action.binding.size() + action.action.size();
+    }
+    return result;
+}
+} // namespace
+
+std::span<const ActionDescriptor> action_descriptors() noexcept { return descriptors; }
+
+std::string save_schema(const Schema& schema) {
+    using Array = JsonValue::Array;
+    using Object = JsonValue::Object;
+    const auto text = [](std::string_view value) { return JsonValue{std::string(value)}; };
+    Array actions, commands, objects;
+    for (const auto& action : descriptors)
+        actions.push_back(JsonValue{Object{{"name", text(action.name)},
+                                           {"description", text(action.description)},
+                                           {"takes_value", JsonValue{action.takes_value}}}});
+    for (const auto& command : schema.commands) commands.push_back(kumihimo::detail::write_command_json(command));
+    for (const auto& id : schema.objects) objects.push_back(text(id));
+    auto view = kumihimo::detail::parse_json(authoring::save_view_schema(), max_serialized_semantic_bytes, 300000);
+    return kumihimo::detail::write_json_value(JsonValue{Object{{"format", text("kumihimo-agent-schema")},
+                                                               {"version", JsonValue{1.}},
+                                                               {"revision", text(std::to_string(schema.revision))},
+                                                               {"actions", JsonValue{std::move(actions)}},
+                                                               {"commands", JsonValue{std::move(commands)}},
+                                                               {"objects", JsonValue{std::move(objects)}},
+                                                               {"view", std::move(view.value.value().root)}}}) +
+           '\n';
+}
+
+std::vector<Diagnostic> Session::observe() {
+    if (!runtime_->mounted()) return {unmounted()};
+    const auto presentation = runtime_->presentation();
+    auto captured = capture_semantics(presentation.semantic(), presentation.commands.generation());
+    if (!captured) return std::move(captured.diagnostics);
+    auto& snapshot = *captured.value;
+    if (!revisions_.empty() && revisions_.back().snapshot.nodes == snapshot.nodes) {
+        // The same meaning in a later generation; its identities address the present tree.
+        revisions_.back().snapshot.generation = snapshot.generation;
+        revisions_.back().snapshot.node_count = snapshot.node_count;
+        return {};
+    }
+    const auto size = bytes(snapshot);
+    revisions_.push_back({revisions_.empty() ? 1 : revisions_.back().number + 1, size, std::move(snapshot)});
+    bytes_ += size;
+    while (revisions_.size() > 1 &&
+           (revisions_.size() > options_.max_revisions || bytes_ > options_.max_revision_bytes)) {
+        bytes_ -= revisions_.front().bytes;
+        revisions_.pop_front();
+    }
+    return {};
+}
+
+Outcome Session::refused(std::vector<Diagnostic> diagnostics) const {
+    Outcome outcome;
+    outcome.revision = revisions_.empty() ? 0 : revisions_.back().number;
+    outcome.diagnostics = std::move(diagnostics);
+    return outcome;
+}
+
+std::optional<Outcome> Session::stale(std::optional<std::uint64_t> expected) const {
+    if (!expected || *expected == revisions_.back().number) return std::nullopt;
+    return refused({error("stale_revision", "/expected_revision",
+                          "The UI is at revision " + std::to_string(revisions_.back().number) +
+                              "; read it again before acting.")});
+}
+
 // Runs a request that passed every check, and compares what the UI means before and after it.
-template<class Work>
-Outcome run(const authoring::Runtime& runtime, const std::vector<SemanticNode>& before, Work&& work) {
-    const auto earlier = own_semantic_records(SemanticTree{before});
+template<class Work> Outcome Session::run(Work&& work) {
+    const auto before = revisions_.back().number;
     auto update = work();
     Outcome outcome;
-    const auto after = entries(runtime);
-    outcome.changed = !after || own_semantic_records(*after.value) != earlier;
+    // The accepted presentation was projected when it was accepted, so reading it again cannot fail.
+    (void)observe();
+    outcome.revision = revisions_.back().number;
+    outcome.changed = outcome.revision != before;
     if (!update) {
         outcome.status = Status::failed;
         outcome.diagnostics = std::move(update.diagnostics);
@@ -119,9 +203,35 @@ Outcome run(const authoring::Runtime& runtime, const std::vector<SemanticNode>& 
         }
     return outcome;
 }
-} // namespace
 
-Result<std::vector<Entry>> Session::query(const Query& query) const {
+Result<std::uint64_t> Session::revision() {
+    if (auto errors = observe(); !errors.empty()) return {std::nullopt, std::move(errors)};
+    return {revisions_.back().number, {}};
+}
+
+Result<Changes> Session::changes_since(std::uint64_t revision, const SemanticDiffOptions& options) {
+    if (auto errors = observe(); !errors.empty()) return {std::nullopt, std::move(errors)};
+    const auto& present = revisions_.back();
+    if (!revision || revision > present.number)
+        return {std::nullopt, {error("unknown_revision", "/revision", "This session has not had this revision.")}};
+    if (revision < revisions_.front().number)
+        return {std::nullopt,
+                {error("resync_required", "/revision",
+                       "This revision is no longer kept; query the UI again and continue from its revision.")}};
+    const auto& from = revisions_[static_cast<std::size_t>(revision - revisions_.front().number)];
+    auto diff = diff_semantics(from.snapshot, present.snapshot, options);
+    if (!diff) return {std::nullopt, std::move(diff.diagnostics)};
+    return {Changes{revision, present.number, std::move(*diff.value)}, {}};
+}
+
+Result<Schema> Session::schema() {
+    if (auto errors = observe(); !errors.empty()) return {std::nullopt, std::move(errors)};
+    const auto& commands = runtime_->presentation().commands;
+    return {Schema{revisions_.back().number, commands.discover(), commands.permitted_objects()}, {}};
+}
+
+Result<Entries> Session::query(const Query& query) {
+    if (auto errors = observe(); !errors.empty()) return {std::nullopt, std::move(errors)};
     const auto tree = entries(*runtime_);
     if (!tree) return {std::nullopt, tree.diagnostics};
     const auto& nodes = tree.value->nodes;
@@ -133,7 +243,7 @@ Result<std::vector<Entry>> Session::query(const Query& query) const {
         included = below(presentation.tree, nodes, *scope);
     }
     const auto generation = presentation.commands.generation();
-    std::vector<Entry> result;
+    Entries result{revisions_.back().number, {}};
     for (std::size_t i = 0; i < nodes.size(); ++i) {
         const auto& node = nodes[i];
         if (!included[i] || (query.id && node.id != query.id) || (query.role && node.role != *query.role) ||
@@ -159,44 +269,46 @@ Result<std::vector<Entry>> Session::query(const Query& query) const {
         entry.item_position = node.item_position;
         entry.multiselectable = node.multiselectable;
         entry.actions = std::move(accepted);
-        result.push_back(std::move(entry));
+        result.entries.push_back(std::move(entry));
     }
     return {std::move(result), {}};
 }
 
 Outcome Session::act(const Request& request) {
+    if (auto errors = observe(); !errors.empty()) return refused(std::move(errors));
+    if (auto outcome = stale(request.expected_revision)) return *outcome;
     const auto tree = entries(*runtime_);
     if (!tree) return refused(tree.diagnostics);
     const auto target = resolve(*runtime_, tree.value->nodes, request.target);
     if (!target) return refused(target.diagnostics);
     if (!target.value->enabled)
-        return refused(error("disabled_target", "/target",
-                             "The target or an ancestor is disabled, or blocked by an active Modal."));
+        return refused({error("disabled_target", "/target",
+                              "The target or an ancestor is disabled, or blocked by an active Modal.")});
     const auto accepted = actions(*runtime_, *target.value);
     if (std::find(accepted.begin(), accepted.end(), request.action) == accepted.end())
-        return refused(error("unsupported_action", "/action", "The target does not accept this action now."));
+        return refused({error("unsupported_action", "/action", "The target does not accept this action now.")});
     if (request.value.has_value() != (request.action == Action::set_value))
-        return refused(request.value ? error("unexpected_value", "/value", "Only set_value takes a value.")
-                                     : error("missing_value", "/value", "Give set_value the text to set."));
+        return refused({request.value ? error("unexpected_value", "/value", "Only set_value takes a value.")
+                                      : error("missing_value", "/value", "Give set_value the text to set.")});
     const auto node = target.value->node;
-    return run(*runtime_, tree.value->nodes, [&] {
+    return run([&] {
         if (request.action == Action::focus) return runtime_->focus(node, CommandSource::agent);
         if (request.action == Action::set_value) return runtime_->set_text(node, *request.value, CommandSource::agent);
         return runtime_->act(node, binding(request.action), CommandSource::agent);
     });
 }
 
-Outcome Session::invoke(std::string_view command, CommandArguments arguments) {
-    const auto tree = entries(*runtime_);
-    if (!tree) return refused(tree.diagnostics);
+Outcome Session::invoke(std::string_view command, CommandArguments arguments,
+                        std::optional<std::uint64_t> expected_revision) {
+    if (auto errors = observe(); !errors.empty()) return refused(std::move(errors));
+    if (auto outcome = stale(expected_revision)) return *outcome;
     const auto& commands = runtime_->presentation().commands;
     // The runtime resolves the request again with its own sequence; this only tells a refusal from a failure.
     if (const auto checked =
             commands.resolve({commands.generation(), std::string(command), arguments, CommandSource::agent, 1});
         !checked)
         return refused(checked.diagnostics);
-    return run(*runtime_, tree.value->nodes,
-               [&] { return runtime_->invoke(command, std::move(arguments), CommandSource::agent); });
+    return run([&] { return runtime_->invoke(command, std::move(arguments), CommandSource::agent); });
 }
 
 } // namespace kumihimo::agent

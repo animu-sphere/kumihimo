@@ -1,9 +1,12 @@
 #pragma once
 
-#include <kumihimo/semantics/semantic_snapshot.hpp>
+#include <kumihimo/inspection/semantic_diff.hpp>
 #include <kumihimo/ui/runtime.hpp>
+#include <deque>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -54,6 +57,13 @@ struct Query {
     std::optional<std::string> within;
 };
 
+// The entries of one query, all read at `revision`.
+struct Entries {
+    std::uint64_t revision = 0;
+    std::vector<Entry> entries;
+    bool operator==(const Entries&) const = default;
+};
+
 // The one entry an action addresses. A role and name must match exactly one entry.
 using Target = std::variant<AuthorIdTarget, SemanticTarget, SemanticIdentity>;
 
@@ -61,6 +71,8 @@ struct Request {
     Target target;
     Action action = Action::activate;
     std::optional<std::string> value; // Required by set_value and refused by the other actions.
+    // Refuses the request with stale_revision once the UI means something else than at this revision.
+    std::optional<std::uint64_t> expected_revision;
 };
 
 enum class Status : std::uint8_t {
@@ -71,7 +83,8 @@ enum class Status : std::uint8_t {
 
 struct Outcome {
     Status status = Status::refused;
-    // Whether the semantic entries differ from before the request. A request can succeed without changing them, such
+    std::uint64_t revision = 0; // After the request; 0 before mount.
+    // Whether the semantic entries differ from before the request, so the revision advanced. A request can succeed without changing them, such
     // as a command that only saves a file, and a failed one can change them, such as a number input's kept draft.
     bool changed = false;
     // The commands that ran, in order, with their arguments and results. Empty when the replacement was rejected.
@@ -79,21 +92,83 @@ struct Outcome {
     std::vector<Diagnostic> diagnostics; // Why the request failed or was refused; empty when it succeeded.
 };
 
-// Borrows a runtime, which must outlive it, on the runtime's thread. It keeps no UI state of its own.
+// What the UI's meaning changed between two revisions. The diff's generations are the command generations its
+// snapshots were read in, so {diff.to_generation(), change.after_node} is an entry's identity.
+struct Changes {
+    std::uint64_t from = 0, to = 0;
+    SemanticDiff diff;
+};
+
+struct ActionDescriptor {
+    Action action = Action::activate;
+    std::string_view name; // As JSON spells it, such as "set_value".
+    std::string_view description;
+    bool takes_value = false;
+};
+// Every action, in Action order.
+std::span<const ActionDescriptor> action_descriptors() noexcept;
+
+// What a caller can ask of this UI now: the actions, the commands available in the runtime's mode, among them the
+// ones the application registered and the ones bound controls generated, and the object IDs they accept.
+struct Schema {
+    std::uint64_t revision = 0;
+    std::vector<CommandInfo> commands; // Ordered by ID.
+    CommandObjectIds objects;
+};
+// Canonical kumihimo-agent-schema JSON v1, ending with a newline: the schema, the actions and the widget kinds
+// and properties a `.kumihimo` view accepts.
+std::string save_schema(const Schema&);
+
+struct SessionOptions {
+    // How many revisions changes_since can compare from, and the bytes they may take together. The present
+    // revision is kept in any case.
+    std::size_t max_revisions = 64;
+    std::size_t max_revision_bytes = std::size_t(8) << 20;
+};
+
+// Borrows a runtime, which must outlive it, on the runtime's thread. A revision numbers one meaning of the UI, its
+// semantic entries, within this session, from 1. Every call first reads the accepted presentation and advances the
+// revision when its entries differ from those last read, so paint, animation and restyles advance nothing, and
+// meanings that came and went between two calls are not numbered.
 class Session final {
 public:
-    explicit Session(authoring::Runtime& runtime) noexcept : runtime_(&runtime) {}
+    explicit Session(authoring::Runtime& runtime, SessionOptions options = {}) noexcept
+        : runtime_(&runtime), options_(options) {}
+    Session(const Session&) = delete;
+    Session& operator=(const Session&) = delete;
 
-    // The matching entries in document order; none matching is an empty result. Fails with runtime_unmounted before
-    // mount and with target_not_found at /within when no element has that author ID.
-    Result<std::vector<Entry>> query(const Query& = {}) const;
+    // The present revision. Like the other reads, it fails with runtime_unmounted before mount.
+    Result<std::uint64_t> revision();
+    // The matching entries in document order; none matching is an empty result. Fails with target_not_found at
+    // /within when no element has that author ID.
+    Result<Entries> query(const Query& = {});
+    // What changed from a revision to the present one, as diff_semantics reports it. Fails at /revision with
+    // resync_required when the revision is no longer kept, after which the caller queries the UI again, and with
+    // unknown_revision when this session never had it.
+    Result<Changes> changes_since(std::uint64_t revision, const SemanticDiffOptions& = {});
+    Result<Schema> schema();
     // Runs one action on one entry with CommandSource::agent.
     Outcome act(const Request&);
     // Runs a command by ID without a control.
-    Outcome invoke(std::string_view command, CommandArguments arguments = {});
+    Outcome invoke(std::string_view command, CommandArguments arguments = {},
+                   std::optional<std::uint64_t> expected_revision = {});
 
 private:
+    struct Revision {
+        std::uint64_t number = 0;
+        std::size_t bytes = 0;
+        SemanticSnapshot snapshot;
+    };
+    // Reads the accepted presentation into the last of revisions_.
+    std::vector<Diagnostic> observe();
+    Outcome refused(std::vector<Diagnostic>) const;
+    std::optional<Outcome> stale(std::optional<std::uint64_t> expected) const;
+    template<class Work> Outcome run(Work&&);
+
     authoring::Runtime* runtime_;
+    SessionOptions options_;
+    std::deque<Revision> revisions_; // Oldest first; the last is the present one.
+    std::size_t bytes_ = 0;
 };
 
 } // namespace kumihimo::agent

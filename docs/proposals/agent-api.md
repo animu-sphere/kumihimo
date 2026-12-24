@@ -1,10 +1,10 @@
 # Agent API and external protocols
 
-> Partly implemented: queries, actions and their outcomes in process are described under the [agent API](../architecture/agent-api.md#implemented-queries-and-actions). The rest is a proposed design. [Current work](../roadmap/current.md#agent-operation) selects its first slices, up to JSON-RPC over stdio; the [backlog](../roadmap/backlog.md#p2--agent-experience) owns the rest. Method names, fields and error codes here are illustrative until an owner test fixes them.
+> Partly implemented: queries, actions, revisions, differences and the schema in process are described under the [agent API](../architecture/agent-api.md). The rest is a proposed design. [Current work](../roadmap/current.md#agent-operation) selects its first slices, up to JSON-RPC over stdio; the [backlog](../roadmap/backlog.md#p2--agent-experience) owns the rest. Method names, fields and error codes here are illustrative until an owner test fixes them.
 
 ## Problem
 
-An agent, a test runner or an IDE can already read what a Kumihimo UI means and compare two of its states, but only from files that a tool writes after a scripted scenario. In process it can now find a control in a running UI and operate it. It cannot yet do so from another process, under permissions, or ask what changed since it last looked. The goal is one interface for that loop: discover, understand, operate, observe, verify and replay.
+An agent, a test runner or an IDE can already read what a Kumihimo UI means and compare two of its states, but only from files that a tool writes after a scripted scenario. In process it can now find a control in a running UI and operate it. It can also ask what changed since it last looked. It cannot yet do so from another process or under permissions. The goal is one interface for that loop: discover, understand, operate, observe, verify and replay.
 
 The interface is a C++ API first. JSON-RPC and MCP carry it to other processes and add no operation of their own, because a protocol defines messages, not what an operation means, who may run it or when it has finished.
 
@@ -14,8 +14,7 @@ The interface is a C++ API first. JSON-RPC and MCP carry it to other processes a
 | --- | --- | --- |
 | Read the UI | [Semantic snapshots](../architecture/semantics.md#implemented-semantic-snapshot-contract) and [inspection](../architecture/inspection.md#implemented-prototype-capture-and-target-resolution) | A read limited to what the caller may see |
 | Find and operate a control | [Queries, actions and outcomes](../architecture/agent-api.md#implemented-queries-and-actions) | Calling them from another process |
-| See what changed | [Semantic diff](../architecture/inspection.md#implemented-semantic-diff) of two snapshots | A revision to compare from, with bounded retention |
-| Know what is possible | [Capability manifest](../architecture/inspection.md#implemented-capability-manifest), command schemas and the widget kinds `kumihimo_view schema` prints | One schema response, later fed by the [shared widget schema](../roadmap/backlog.md#p1--custom-widgets-and-extensibility) |
+| See what changed and what is possible | [Revisions, changes and the schema](../architecture/agent-api.md#implemented-revisions-and-schema) | Calling them from another process; application components in the schema, from the [shared widget schema](../roadmap/backlog.md#p1--custom-widgets-and-extensibility) |
 | Verify | [Invariants](../architecture/inspection.md#implemented-in-process-ui-invariant-boundary), [snapshot bundles](../architecture/inspection.md#implemented-snapshot-bundle-tooling) and [Replay](../architecture/replay.md), all without a window | Reaching them from another process |
 
 ## Layers
@@ -42,14 +41,6 @@ The [implemented](../architecture/agent-api.md#implemented-queries-and-actions) 
 
 - `set_value` on Slider, SplitPane and ColorPicker areas, once they have [range semantics](../roadmap/backlog.md#p1--accessibility-and-os-integration).
 - Targets by coordinates, as a last resort, only for a consumer that needs them.
-
-## Revisions and differences
-
-- A **revision** numbers one settled meaning of the UI within one session. It advances when an accepted presentation changes the semantic snapshot, not on animation frames or restyles that change only paint. It is separate from the frame number and from the command generation, which keeps protecting invocations.
-- Every read names its revision, and its contents belong to that revision alone.
-- An action can name the revision it was decided on and is then refused as stale if the UI has changed since. Without one, the target is resolved when the action runs.
-- `diff` compares a retained revision with the present one through the implemented semantic diff. Retention is bounded by count and bytes; an evicted revision answers `resync_required`, and the caller reads the whole UI again.
-- Author IDs identify entries across revisions and reloads. An entry without one is identified only within the revision that returned it. Nothing identifies an entry across sessions.
 
 ## Sessions and dispatch
 
@@ -117,7 +108,7 @@ An agent's edit to UI sources is a candidate that is validated, previewed, verif
 
 ## Open decisions
 
-- Retention limits for revisions, and default queue, message and time bounds.
+- Default queue, message and time bounds.
 - How a request that needs a person's confirmation is reported while it waits.
 
 ## Promotion criteria

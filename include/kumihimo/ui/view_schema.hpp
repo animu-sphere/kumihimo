@@ -1,6 +1,7 @@
 #pragma once
 
 #include <span>
+#include <string>
 #include <string_view>
 
 namespace kumihimo::authoring {
@@ -97,5 +98,7 @@ std::span<const ViewPropertyDescriptor> view_component_properties() noexcept;
 std::span<const ViewPropertyDescriptor> view_section_properties() noexcept;
 // The properties of a Table's TableColumn entry.
 std::span<const ViewPropertyDescriptor> view_column_properties() noexcept;
+// Everything above as the JSON object `kumihimo_view schema` prints, ending with a newline.
+std::string save_view_schema();
 
 } // namespace kumihimo::authoring
