@@ -1124,12 +1124,15 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
     view->state = interaction(view->pointers, view->focused);
     hold(*view, view->state);
     if (options_.marks) options_.marks(*view->tree, view->state);
-    auto restyled = restyle(*view, view->state);
-    if (!restyled) return located<R>(*view, restyled);
-    if (*restyled.value) {
-        view->styles = std::move((*restyled.value)->styles);
-        if ((*restyled.value)->layout) view->layout = std::move(*(*restyled.value)->layout);
-        view->validate_snapshot();
+    // The candidate's styles were resolved without any interaction, so they stand while there is none.
+    if (view->state != InteractionState{}) {
+        auto restyled = restyle(*view, view->state);
+        if (!restyled) return located<R>(*view, restyled);
+        if (*restyled.value) {
+            view->styles = std::move((*restyled.value)->styles);
+            if ((*restyled.value)->layout) view->layout = std::move(*(*restyled.value)->layout);
+            view->validate_snapshot();
+        }
     }
     auto inspection = inspect_profiled(options_.profiler, view->inspection_input());
     if (!inspection) return located<R>(*view, inspection);
