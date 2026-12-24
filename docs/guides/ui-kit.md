@@ -59,7 +59,17 @@ Then it switches the running application screen from `Brand` to `BrandDark` and 
 | `app-narrow` | The application screen at 480 by 800: the sidebar's links in a row above one column of cards, which the main area scrolls |
 | `app-medium` | The application screen at 800 by 700: the sidebar beside two columns of cards |
 | `app-wide` | The application screen at 1280 by 800: the sidebar beside four columns of cards |
+| `edges` | The [edge board](#edge-board) in the default theme, at scales 1, 1.25, 1.5, 2 and 3 |
+| `edges-dark` | The edge board in the dark theme, at the same scales |
 
-The gallery is 1360 by 1500 logical units at scale 1, and the application screen is the size its scenario names. Text uses the placeholder shaper's metrics. On Windows, the glyphs come from installed fixed-pitch fonts, as in the [Inspector's bundles](inspector-hierarchy.md#snapshot-bundles); elsewhere they are synthetic marks. Equal builds write byte-identical bundles. Usage and exit statuses are in `kumihimo_ui_kit --help`.
+The gallery is 1360 by 1500 logical units at scale 1, the application screen is the size its scenario names, and the edge board is 640 by 672. Text uses the placeholder shaper's metrics. On Windows, the glyphs come from installed fixed-pitch fonts, as in the [Inspector's bundles](inspector-hierarchy.md#snapshot-bundles); elsewhere they are synthetic marks. Equal builds write byte-identical bundles. Usage and exit statuses are in `kumihimo_ui_kit --help`.
 
-To add a scenario, add it to the `scenarios` table in `main.cpp`, or a window size of the application screen to its `app_sizes` table, and to `KUMIHIMO_UI_KIT_SCENARIOS` in [ExampleTests.cmake](../../cmake/testing/ExampleTests.cmake); the [testing guide](testing.md#verification-ownership) lists the checks.
+### Edge board
+
+`EdgeBoard` in `main.cpp` shows how the shared primitives draw edges, for a change to [fills, borders, strokes, shadows or clips](../architecture/rendering.md#implemented-draw-list-contract): corner radii with and without a border, border widths down to half a unit and past the box, boxes a quarter, half and three quarters of a unit off a whole position, translucent paint, shadows, clips that share an edge, and a few widgets in their default look with one focused. The samples set no antialiasing, so they show what an application gets without asking.
+
+Its bundles hold one generation per scale, in the order above; the first line of each `g<n>/tree.txt` names the scale. Compare the images before and after a change as for any scenario, magnified without smoothing. They come from the CPU renderer; agreement with Vulkan is checked by the [rendering owners](testing.md#look-and-effect-verification).
+
+### Add a scenario
+
+Add it to the `scenarios` table in `main.cpp`, or a window size of the application screen to its `app_sizes` table, and to `KUMIHIMO_UI_KIT_SCENARIOS` in [ExampleTests.cmake](../../cmake/testing/ExampleTests.cmake); the [testing guide](testing.md#verification-ownership) lists the checks.
