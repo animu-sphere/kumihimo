@@ -1,0 +1,5 @@
+token accent: color = #4466FF
+
+style Primary {
+    background: token(acent)
+}

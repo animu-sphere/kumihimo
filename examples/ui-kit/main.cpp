@@ -403,13 +403,14 @@ private:
 };
 
 // The application screen in one window size, from app-screen.kumihimo or from compose_cpp(), which writes the same
-// screen in C++: the same containers with the same layout fields, and the view's styles for paint only.
+// screen in C++: the same containers with the same layout fields, and the style module both load for paint only.
 class AppScreen {
 public:
     enum class Source { view, cpp };
     AppScreen(Size viewport, Source source)
-        : view_(take(ui::Runtime::load_view(read_file(UI_KIT_APP_VIEW), "app-screen.kumihimo"))),
-          sheet_(take(view_.sheet())), app_({.viewport = viewport, .text = &text_, .sheet = &sheet_}),
+        : view_(take(ui::LoadedView::parse(read_file(UI_KIT_APP_VIEW), "app-screen.kumihimo", app_sources))),
+          sheet_(take(source == Source::view ? view_.sheet() : load_styles().sheet())),
+          app_({.viewport = viewport, .text = &text_, .sheet = &sheet_}),
           activate_(take(app_.command(ui::Command("ui_kit.activate", "Activate").run([](ui::Change&) {})))) {
         names_.command(activate_);
         names_.scroll_boxes([this](std::string_view id) { return app_.scroll(id); });
@@ -421,6 +422,16 @@ public:
     TextShaper& text() { return text_; }
 
 private:
+    // The view's import, and the C++ form's own load, of the one style module.
+    static std::optional<std::string> app_sources(std::string_view file) {
+        if (file != app_styles) return std::nullopt;
+        return read_file(UI_KIT_APP_STYLES);
+    }
+    static ui::LoadedStyles load_styles() {
+        return take(ui::LoadedStyles::parse(read_file(UI_KIT_APP_STYLES), app_styles));
+    }
+    static constexpr const char* app_styles = "app-screen.style.kumihimo";
+
     ui::Element compose_cpp() const {
         const auto spacer = [](std::string id) { return ui::Box({}, {.id = std::move(id), .style = {.grow = 1.f}}); };
         const auto button = [this](std::string id, std::string label) {
@@ -711,6 +722,9 @@ int check_app_screen() {
         AppScreen view(viewport, AppScreen::Source::view), cpp(viewport, AppScreen::Source::cpp);
         const auto all = boxes(view.app());
         require(all == boxes(cpp.app()), "The application screen's view and C++ disagree in geometry" + where);
+        const auto painted = view.app().presentation(), twin = cpp.app().presentation();
+        require(std::equal(painted.styles.begin(), painted.styles.end(), twin.styles.begin(), twin.styles.end()),
+                "The application screen's view and C++ disagree in styles" + where);
         require(all == boxes(resized.app()), "The resized application screen differs from a fresh one" + where);
 
         constexpr float tolerance = .5f;
@@ -737,8 +751,8 @@ int check_app_screen() {
         require(columns.size() == size->columns, "The cards are in " + std::to_string(columns.size()) +
                                                      " columns, not " + std::to_string(size->columns) + where);
         std::cout << "UI Kit: the application screen at " << viewport.width << "x" << viewport.height << " ("
-                  << size->name << ") matches C++ in all " << all.size() << " boxes, with " << columns.size()
-                  << " card column" << (columns.size() == 1 ? "" : "s") << ".\n";
+                  << size->name << ") matches C++ in the styles and geometry of all " << all.size() << " boxes, with "
+                  << columns.size() << " card column" << (columns.size() == 1 ? "" : "s") << ".\n";
     }
     return 0;
 }

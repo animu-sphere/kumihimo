@@ -40,7 +40,8 @@ add_executable(kumihimo_ui_kit examples/ui-kit/main.cpp)
 target_link_libraries(kumihimo_ui_kit PRIVATE kumihimo::core kumihimo::snapshot)
 target_compile_definitions(kumihimo_ui_kit PRIVATE
     UI_KIT_VIEW="${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/ui-kit.kumihimo"
-    UI_KIT_APP_VIEW="${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/app-screen.kumihimo")
+    UI_KIT_APP_VIEW="${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/app-screen.kumihimo"
+    UI_KIT_APP_STYLES="${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/app-screen.style.kumihimo")
 if(WIN32)
     target_link_libraries(kumihimo_ui_kit PRIVATE user32 gdi32 imm32)
 endif()

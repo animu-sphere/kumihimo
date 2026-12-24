@@ -3677,6 +3677,7 @@ struct ImportLoader {
     std::vector<std::vector<const Style*>> own_styles;              // Each loaded file's styles.
     std::vector<std::vector<const TokenDeclaration*>> own_tokens;   // Each loaded file's tokens.
     std::vector<std::vector<const RecordDeclaration*>> own_records; // Each loaded file's records.
+    bool styles_only = false; // Loading a style module, whose files declare styles and tokens alone.
 
     [[noreturn]] static void fail(const std::string& file, SourceSpan span, std::string message,
                                   const char* code = "view_import") {
@@ -3711,6 +3712,19 @@ struct ImportLoader {
     std::size_t load(std::string_view source, const std::string& file, bool imported) {
         if (source.size() > max_view_bytes) fail(file, {0, 0}, "Keep a view source within 1 MiB.", "view_size");
         auto parsed = Parser(source, file).document(imported);
+        if (styles_only)
+            for (const auto& declaration : parsed.declarations) {
+                using K = Declaration::Kind;
+                if (declaration.kind != K::view && declaration.kind != K::component && declaration.kind != K::record)
+                    continue;
+                fail(file, declaration.span,
+                     "A style module declares styles and tokens, not " +
+                         std::string(declaration.kind == K::view        ? "view"
+                                     : declaration.kind == K::component ? "component"
+                                                                        : "record") +
+                         " '" + declaration.name + "'; keep it in another file.",
+                     "view_styles");
+            }
         const auto module = tree.files.size();
         tree.files.push_back(file);
         tree.visible.emplace_back();
@@ -3951,6 +3965,40 @@ Result<StyleSheet> LoadedView::sheet(const ViewScope& fallback) const {
     auto rules = loader.styles();
     if (!loader.errors.empty()) return {std::nullopt, std::move(loader.errors)};
     return {StyleSheet{std::move(rules)}, {}};
+}
+
+Result<LoadedStyles> LoadedStyles::parse(std::string_view source, std::string file, const ViewSources& sources) {
+    auto tree = std::make_shared<detail::ViewTree>();
+    try {
+        ImportLoader{sources, *tree, {}, {}, {}, {}, {}, true}.load(source, file, true);
+    } catch (const Failure& failure) {
+        return {std::nullopt, {failure.diagnostic}};
+    }
+    return {LoadedStyles(std::move(tree)), {}};
+}
+
+const std::string& LoadedStyles::file() const noexcept { return tree_->files.front(); }
+const std::vector<std::string>& LoadedStyles::files() const noexcept { return tree_->files; }
+const std::vector<std::string>& LoadedStyles::shader_files() const noexcept { return tree_->shader_files; }
+const std::vector<std::string>& LoadedStyles::image_files() const noexcept { return tree_->image_files; }
+const std::vector<std::string>& LoadedStyles::font_files() const noexcept { return tree_->font_files; }
+
+Result<StyleSheet> LoadedStyles::sheet(const ViewScope& scope) const {
+    detail::ViewLoader loader{scope, scope, *tree_};
+    auto rules = loader.styles();
+    if (!loader.errors.empty()) return {std::nullopt, std::move(loader.errors)};
+    return {StyleSheet{std::move(rules)}, {}};
+}
+
+std::vector<Diagnostic> check_styles(const LoadedStyles& styles, const ViewShaders& shaders,
+                                     const ViewShapedFills& shaped_fills) {
+    ViewScope scope;
+    if (shaders) scope.shaders(shaders);
+    if (shaped_fills) scope.shaped_fills(shaped_fills);
+    detail::ViewLoader loader{scope, scope, *styles.tree_};
+    loader.checking = true;
+    (void)loader.styles();
+    return std::move(loader.errors);
 }
 
 namespace {

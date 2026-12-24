@@ -376,6 +376,83 @@ void checked_grid_tracks() {
           "A file of styles and tokens must say that a view imports it, not that it is broken");
 }
 
+// A style module loads without a view into the rules a view importing it takes, so C++ elements with its classes
+// present what the view's elements do; anything but styles and tokens is rejected where it stands.
+void style_modules() {
+    const std::string module = "import \"tokens.kumihimo\"\n"
+                               "style Primary {\n    background: token(accent)\n    padding: 4 8\n"
+                               "    hover { background: #000000 }\n    variant quiet { color: token(accent) }\n}\n";
+    std::map<std::string, std::string, std::less<>> files{
+        {"tokens.kumihimo", "token accent: color = #4466FF\nstyle Plain { gap: 3 }\n"},
+        {"app.style.kumihimo", module},
+        {"parts.kumihimo", "style S { gap: 1 }\nexport component Part { Text { text: \"A\" } }\n"},
+        {"cycle.kumihimo", "import \"loop.kumihimo\"\n"},
+    };
+    const ViewSources sources = [&](std::string_view file) -> std::optional<std::string> {
+        const auto found = files.find(file);
+        return found == files.end() ? std::nullopt : std::optional(found->second);
+    };
+    const auto styles = take(LoadedStyles::parse(module, "app.style.kumihimo", sources));
+    check(styles.file() == "app.style.kumihimo" &&
+              styles.files() == std::vector<std::string>{"app.style.kumihimo", "tokens.kumihimo"} &&
+              check_styles(styles).empty(),
+          "A style module must load with the files it imports and pass its check");
+    const auto view = take(LoadedView::parse("import \"app.style.kumihimo\"\nview V { Column { id: root  style: Primary"
+                                             "  variant: quiet  Text { text: \"A\" } } }",
+                                             "view.kumihimo", sources));
+    const auto sheet = take(styles.sheet());
+    PlaceholderTextShaper text;
+    Runtime from_view({.viewport = {200, 100}, .text = &text}),
+        cpp({.viewport = {200, 100}, .text = &text, .sheet = &sheet});
+    take(from_view.mount(view));
+    take(cpp.mount(Column({Text("A")}).id("root").classes({"Primary", "Primary.quiet"})));
+    const auto same = [&] {
+        const auto left = from_view.presentation(), right = cpp.presentation();
+        return std::equal(left.styles.begin(), left.styles.end(), right.styles.begin(), right.styles.end());
+    };
+    check(same() && cpp.presentation().styles.front().background == Color{0x44 / 255.f, 0x66 / 255.f, 1, 1} &&
+              cpp.presentation().styles.front().padding == Edges{4, 8, 4, 8},
+          "A C++ element with a style module's classes must take what a view's element does");
+    // A theme's variable replaces the token's default in both.
+    const Theme theme{{{"accent", Color{1, 0, 0, 1}}}, {}};
+    take(from_view.update([&](Change& change) { change.theme(theme); }));
+    take(cpp.update([&](Change& change) { change.theme(theme); }));
+    check(same() && cpp.presentation().styles.front().background == Color{1, 0, 0, 1},
+          "A theme must restyle a style module's tokens in both");
+
+    const auto rejects = [&](const std::string& source, const char* code, const std::string& at, const char* file,
+                             const char* message) {
+        const auto loaded = LoadedStyles::parse(source, "app.style.kumihimo", sources);
+        const auto& text_of = std::string_view(file) == "app.style.kumihimo" ? source : files.at(file);
+        check(!loaded && loaded.diagnostics.front().code == code && loaded.diagnostics.front().source &&
+                  loaded.diagnostics.front().source->location.file == file &&
+                  loaded.diagnostics.front().byte_offset == text_of.find(at),
+              message);
+    };
+    rejects("style S { gap: 1 }\nview V { Column { } }", "view_styles", "view V", "app.style.kumihimo",
+            "A style module must reject a view");
+    rejects("record R { a: string }", "view_styles", "record", "app.style.kumihimo",
+            "A style module must reject a record");
+    rejects("import \"parts.kumihimo\"", "view_styles", "export component", "parts.kumihimo",
+            "A style module must reject an imported component");
+    rejects("import \"missing.kumihimo\"", "view_import", "import", "app.style.kumihimo",
+            "A style module must report a missing import");
+    rejects("import \"tokens.kumihimo\"\nstyle Plain { gap: 1 }", "view_import", "Plain", "app.style.kumihimo",
+            "A style module must report a name two files declare");
+    files["loop.kumihimo"] = "import \"cycle.kumihimo\"\n";
+    rejects("import \"loop.kumihimo\"", "view_import", "import", "cycle.kumihimo",
+            "A style module must report an import cycle");
+
+    const std::string wrong = "token size: number = #FFFFFF\nstyle S { font: serif  background: token(missing) }";
+    const auto broken = take(LoadedStyles::parse(wrong, "app.style.kumihimo"));
+    const auto problems = check_styles(broken);
+    check(problems.size() == 2 && problems[0].code == "view_value" &&
+              problems[0].byte_offset == wrong.find("#FFFFFF") && problems[1].code == "view_name" &&
+              problems[1].byte_offset == wrong.find("token(missing)"),
+          "check_styles must locate a wrong token default and an unknown token, and leave a host's font unchecked");
+    check(!broken.sheet(), "A style module's sheet must report what its check does");
+}
+
 // A row's align and its children's align_self written in a view present what their C++ modifiers present.
 void alignment_parity() {
     PlaceholderTextShaper text;
@@ -6301,12 +6378,13 @@ int main() {
         line_plot_diagnostics();
         view_interface();
         checking();
+        style_modules();
         imports();
         aliases_and_exports();
         formatting();
         std::cout
             << ".kumihimo view parity, Settings widget, style, style variant, name binding, reload, composition, record, "
-               "slot, binding prop, scoped ID, command argument, structured type, schema, LinePlot, shader, theme token, interface, host-free check, diagnostic, location, import and formatting checks passed\n";
+               "slot, binding prop, scoped ID, command argument, structured type, schema, LinePlot, shader, theme token, interface, host-free check, style module, diagnostic, location, import and formatting checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

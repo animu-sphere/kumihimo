@@ -110,6 +110,7 @@ if(KUMIHIMO_BUILD_TOOLS)
     # Every .kumihimo source in the repository is formatted.
     kumihimo_add_check(view_format kumihimo_view contract core format --check
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/app-screen.kumihimo
+        ${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/app-screen.style.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/first-app/first-app.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/settings-starter/settings.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/settings-starter/field.kumihimo
@@ -125,6 +126,7 @@ if(KUMIHIMO_BUILD_TOOLS)
     # the widget schema prints.
     kumihimo_add_check(view_check kumihimo_view contract core check
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/app-screen.kumihimo
+        ${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/app-screen.style.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/first-app/first-app.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/settings-starter/settings.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/vulkan-menu/menu.kumihimo
@@ -134,6 +136,11 @@ if(KUMIHIMO_BUILD_TOOLS)
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fixtures/broken-view.kumihimo)
     set_tests_properties(view_check_location PROPERTIES
         PASS_REGULAR_EXPRESSION "broken-view.kumihimo:8:58: view_name: Declare 'of'")
+    # A style module is checked by itself.
+    kumihimo_add_check(view_check_styles kumihimo_view contract core check
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/fixtures/broken.style.kumihimo)
+    set_tests_properties(view_check_styles PROPERTIES
+        PASS_REGULAR_EXPRESSION "broken.style.kumihimo:4:17: view_name: No token named 'acent'")
     # Given its manifest, a shader instance is checked against the declaration, and a fill without a fallback is a
     # warning that alone passes the check.
     kumihimo_add_check(view_check_shader kumihimo_view contract core check

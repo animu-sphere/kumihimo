@@ -543,8 +543,11 @@ public:
             fail(*exported_, "A view's file is not imported: export components from a file without a view.",
                  "view_import");
         if (!viewed && !module) {
-            if (!parsed.components.empty() || !parsed.styles.empty() || !parsed.tokens.empty() ||
-                !parsed.records.empty())
+            if (parsed.components.empty() && parsed.records.empty() &&
+                !(parsed.styles.empty() && parsed.tokens.empty()))
+                fail(*first, "This file declares no view, only styles and tokens: import it from a view, or load it "
+                             "by itself with LoadedStyles.");
+            if (!parsed.components.empty() || !parsed.records.empty())
                 fail(*first, "This file declares no view, only components, styles, tokens or records, so a view "
                              "imports it. "
                              "Load or check the views that import it, such as those listed in "
