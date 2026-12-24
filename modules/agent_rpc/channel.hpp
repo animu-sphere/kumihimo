@@ -1,6 +1,6 @@
 #pragma once
 
-#include <kumihimo/agent_rpc/server.hpp>
+#include "protocol.hpp"
 #include <stop_token>
 
 namespace kumihimo::agent_rpc::detail {
@@ -17,6 +17,8 @@ public:
 
 // Serves one connection. A stop ends the call without waiting for the host's thread: a message it has not started is
 // taken back.
-void serve(agent::RequestQueue&, Channel&, const Limits&, const std::stop_token& stop = {});
+void serve(agent::RequestQueue&, Channel&, Protocol&, const Limits&, const std::stop_token& stop = {});
+void serve(agent::RequestQueue&, Protocol&, std::istream&, std::ostream&, const Limits&);
+void serve_stdio(agent::RequestQueue&, Protocol&, const Limits&);
 
 } // namespace kumihimo::agent_rpc::detail

@@ -17,7 +17,7 @@ One fact, one owner; many links. Each kind of information has one owning page, a
 | [Guides](guides/) | How to reach a goal: build, run, compose and operate | Exhaustive API tables, internal algorithms |
 | [Development](guides/development.md) | Common configure, build and test commands and the development environment | Per-feature test coverage |
 | [Testing](guides/testing.md) | Test selection and the owner tests behind each guarantee | Run results, complete CLI options |
-| [Reference](reference/) | [Current support and limits](reference/support-matrix.md) with validation conditions, [dependency choices](reference/dependencies.md), the [agent RPC protocol](reference/agent-rpc.md) | Tutorials, future plans |
+| [Reference](reference/) | [Current support and limits](reference/support-matrix.md) with validation conditions, [dependency choices](reference/dependencies.md), the [agent RPC protocol](reference/agent-rpc.md) and [MCP server](reference/agent-mcp.md) | Tutorials, future plans |
 | [Current](roadmap/current.md) | Selected unfinished work and its exit criteria | Completed work, full specifications |
 | [Backlog](roadmap/backlog.md) | Unselected candidates and why they would be chosen | Detailed designs, promised dates |
 | [Proposals](proposals/) | Unadopted designs, options and adoption criteria | Another version of a current contract |

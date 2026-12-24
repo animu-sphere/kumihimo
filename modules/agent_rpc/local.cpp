@@ -320,7 +320,8 @@ Result<std::unique_ptr<LocalServer>> LocalServer::listen(agent::RequestQueue& qu
         state->thread = std::jthread([&queue, &endpoint = state->endpoint, limits](std::stop_token stop) {
             const std::stop_callback stopping(stop, [&] { endpoint.stop(); });
             while (!stop.stop_requested() && endpoint.accept()) {
-                detail::serve(queue, endpoint, limits, stop);
+                detail::JsonRpc protocol;
+                detail::serve(queue, endpoint, protocol, limits, stop);
                 endpoint.disconnect();
             }
         });
