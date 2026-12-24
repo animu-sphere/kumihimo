@@ -72,6 +72,8 @@ enum class ViewChildren {
 
 // A built-in element kind of a `.kumihimo` view: its properties beside those every element takes, what it holds and
 // the public parts it composes, which a style's `part <name> { }` block styles, such as a Checkbox's "marker".
+// A part inside a part is named by its path, such as a VectorInput's "component::field", which
+// `part component { part field { } }` styles.
 struct ViewWidgetDescriptor {
     std::string_view kind;
     std::span<const ViewPropertyDescriptor> properties;
