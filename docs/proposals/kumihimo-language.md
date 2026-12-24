@@ -332,9 +332,9 @@ component SettingsRow {
 }
 ```
 
-Such a file, imported by a view or loaded and checked by itself for a C++ UI, and styles that [belong to their file](../architecture/styling.md#implemented-style-scopes) are [implemented](../architecture/ui-model.md#implemented-kumihimo-views). The order files load in never changes what a source means. Proposed: a theme file, loaded through the same imports, gives tokens values for one appearance, and switching replaces values, not rules.
+Such a file, imported by a view or loaded and checked by itself for a C++ UI, and styles that [belong to their file](../architecture/styling.md#implemented-style-scopes) are [implemented](../architecture/ui-model.md#implemented-kumihimo-views). The order files load in never changes what a source means. So are [theme files](../architecture/styling.md#implemented-authored-themes), loaded through the same imports: a theme gives tokens values for one appearance, and switching replaces values, not rules.
 
-The existing `style <Name>`, `style:` and `import` forms carry this; no CSS-like `.class { }` selectors are added. Themes are in the [backlog](../roadmap/backlog.md#tokens-and-widget-looks).
+The existing `style <Name>`, `style:` and `import` forms carry this; no CSS-like `.class { }` selectors are added.
 
 ### Slang and resources
 

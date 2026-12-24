@@ -1,6 +1,7 @@
 #include <kumihimo/ui/view_source.hpp>
 #include <kumihimo/ui/runtime.hpp>
 #include <kumihimo/replay/replay.hpp>
+#include <kumihimo/style/widget_tokens.hpp>
 #include "../check.hpp"
 #include <algorithm>
 #include <fstream>
@@ -466,6 +467,101 @@ void style_modules() {
               problems[1].byte_offset == wrong.find("token(missing)"),
           "check_styles must locate a wrong token default and an unknown token, and leave a host's font unchecked");
     check(!broken.sheet(), "A style module's sheet must report what its check does");
+}
+
+// A theme file gives tokens their values, over a palette, to a C++ UI and a view alike, and switching between its themes
+// changes both the same way. A missing, cyclic or wrongly typed token rejects the theme where it is written.
+void authored_themes() {
+    std::map<std::string, std::string, std::less<>> files{
+        {"app.style.kumihimo", "token brand: color = #4466FF\ntoken inset: edges = 4\n"
+                               "style Panel { background: token(brand)  padding: token(inset) }\n"},
+        {"themes.kumihimo",
+         "import \"app.style.kumihimo\"\n"
+         "theme Day { accent: token(brand) }\n"
+         "theme Night from dark { brand: #102030  accent: token(focus)  focus: token(brand)  inset: 8 }\n"},
+    };
+    const ViewSources sources = [&](std::string_view file) -> std::optional<std::string> {
+        const auto found = files.find(file);
+        return found == files.end() ? std::nullopt : std::optional(found->second);
+    };
+    const auto module = take(LoadedStyles::parse(files.at("themes.kumihimo"), "themes.kumihimo", sources));
+    const auto styles = take(LoadedStyles::parse(files.at("app.style.kumihimo"), "app.style.kumihimo", sources));
+    const auto view = take(LoadedView::parse("import \"app.style.kumihimo\"\nimport \"themes.kumihimo\"\n"
+                                             "view V { Column { id: root  style: Panel  Text { text: \"A\" } } }",
+                                             "view.kumihimo", sources));
+    check(module.themes() == std::vector<std::string>{"Day", "Night"} && view.themes() == module.themes() &&
+              check_styles(module).empty(),
+          "A theme file must load as a style module and list its themes, for a view that imports it too");
+    const auto night = take(module.theme("Night"));
+    check(night == take(view.theme("Night")), "A view and a style module must give the same theme");
+    const auto literal = [](const Theme& theme, std::string_view name) -> std::optional<ThemeValue> {
+        for (const auto& variable : theme.variables)
+            if (variable.name == name)
+                if (const auto* value = std::get_if<ThemeValue>(&variable.value)) return *value;
+        return std::nullopt;
+    };
+    check(literal(night, "surface") == dark_token_value(WidgetToken::surface) &&
+              literal(take(module.theme("Day")), "surface") == default_token_value(WidgetToken::surface),
+          "A theme must keep the values of its palette it does not replace");
+
+    const auto sheet = take(styles.sheet());
+    PlaceholderTextShaper text;
+    Runtime from_view({.viewport = {200, 100}, .text = &text}),
+        cpp({.viewport = {200, 100}, .text = &text, .sheet = &sheet});
+    const auto button = [] { return Text("A").classes({"probe"}); };
+    take(from_view.mount(view));
+    take(cpp.mount(Column({button()}).id("root").classes({take(styles.style_class("Panel"))})));
+    const auto root = [](Runtime& app) { return app.presentation().styles.front(); };
+    for (const auto& [name, background, padding] :
+         {std::tuple{"Night", Color{0x10 / 255.f, 0x20 / 255.f, 0x30 / 255.f, 1}, 8.f},
+          std::tuple{"Day", Color{0x44 / 255.f, 0x66 / 255.f, 1, 1}, 4.f}}) {
+        const auto theme = take(module.theme(name));
+        take(from_view.update([&](Change& change) { change.theme(theme); }));
+        take(cpp.update([&](Change& change) { change.theme(theme); }));
+        check(root(from_view) == root(cpp) && root(cpp).background == background &&
+                  root(cpp).padding == Edges{padding, padding, padding, padding},
+              "Switching authored themes must restyle a view and a C++ UI alike, a token left out keeping its default");
+    }
+    // Aliases resolve through each other: a rule reading `accent` shows the brand color.
+    const StyleSheet reads{{{StyleSelector::of_class("probe"), {}, {{"color", {"accent", std::nullopt}}}}}};
+    Runtime aliased({.viewport = {200, 100}, .text = &text, .sheet = &reads, .theme = &night});
+    take(aliased.mount(Column({button()}).id("root")));
+    check(aliased.presentation().styles[1].color == Color{0x10 / 255.f, 0x20 / 255.f, 0x30 / 255.f, 1},
+          "A theme's alias of an alias must take the value it ends at");
+
+    const auto rejects = [&](const std::string& body, const char* code, std::string_view at, const char* message) {
+        const auto source = "import \"app.style.kumihimo\"\ntoken gap: edges = 1\n" + body;
+        const auto loaded = take(LoadedStyles::parse(source, "bad.kumihimo", sources));
+        const auto theme = loaded.theme("T");
+        const auto checked = check_styles(loaded);
+        check(!theme && theme.diagnostics.size() == 1 && checked.size() == 1 &&
+                  theme.diagnostics.front().code == code && checked.front().code == code &&
+                  theme.diagnostics.front().source &&
+                  theme.diagnostics.front().source->location.file == "bad.kumihimo" &&
+                  theme.diagnostics.front().byte_offset == source.find(at),
+              message);
+    };
+    rejects("theme T { acent: #FFFFFF }", "view_name", "acent", "A theme must report a token no file declares");
+    rejects("theme T { accent: token(missing) }", "view_name", "token(missing)", "A theme must report a missing alias");
+    rejects("theme T { accent: 4 }", "view_value", "4 }", "A theme must report a value of another type");
+    rejects("theme T { accent: token(inset) }", "view_value", "token(inset)", "A theme must report an alias's type");
+    rejects("theme T { control_radius: -1 }", "view_value", "-1", "A theme must report a value no field takes");
+    rejects("theme T { gap: 4 }", "view_value", "gap: 4",
+            "A theme must report a declaration that retypes a widget token");
+    rejects("theme T { brand: #FFFFFF  brand: #000000 }", "view_property", "brand: #000000",
+            "A theme must report a token it sets twice");
+    rejects("theme T { knob: token(accent)  accent: token(focus)  focus: token(accent) }", "theme_cycle",
+            "token(focus)", "A theme must report a cycle once, at a token in it");
+    rejects("theme T { accent: token(accent) }", "theme_cycle", "token(accent)", "A theme must report a self alias");
+    check(module.theme("Noon").diagnostics.front().code == "view_name", "An unknown theme must be reported");
+    const auto syntax = [&](const std::string& source, const char* code, std::size_t at, const char* message) {
+        const auto loaded = LoadedStyles::parse(source, "bad.kumihimo", sources);
+        check(!loaded && loaded.diagnostics.front().code == code && loaded.diagnostics.front().byte_offset == at,
+              message);
+    };
+    syntax("theme T from dusk { }", "view_syntax", 13, "A theme must start from a known palette");
+    syntax("theme T { }\ntheme T { }", "view_syntax", 18, "A file must declare a theme once");
+    syntax("import \"themes.kumihimo\"\ntheme Day { }", "view_import", 31, "Two files must not declare one theme");
 }
 
 // A row's align and its children's align_self written in a view present what their C++ modifiers present.
@@ -6395,6 +6491,14 @@ view V {
               "token accent: color = #4466FF\ntoken inset: edges = 4 8\n\nstyle S {\n    padding: token(inset)\n}\n\n"
               "view V {\n    Column { style: S }\n}\n",
           "format_view must write tokens canonically");
+    const std::string themed =
+        "theme Light { }\n\n// Night.\ntheme Dusk from dark {\n    accent: token(brand) // alias\n"
+        "    surface_padding: 4 8\n}\n";
+    check(take(format_view("theme  Light{}\n// Night.\ntheme Dusk  from dark{accent:token( brand ) // alias\n"
+                           "surface_padding:4 8;}",
+                           "themes.kumihimo")) == themed &&
+              take(format_view(themed, "themes.kumihimo")) == themed,
+          "format_view must write themes canonically and keep their comments");
     // Styles keep their properties and state blocks, a block written on one line on one line.
     const std::string styled =
         "style  S{padding:8 16;hover{background:#FFFFFF}\n active {\ncolor:#000000 // pressed\n}}"
@@ -6496,6 +6600,7 @@ int main() {
         view_interface();
         checking();
         style_modules();
+        authored_themes();
         imports();
         scoped_styles();
         aliases_and_exports();

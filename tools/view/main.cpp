@@ -39,8 +39,8 @@ check loads each view with the files it imports, which resolve within the root f
   own folder), and checks it without a host. A view that declares its interface is composed against values of
   each declared type: every if arm and for body once, so unknown kinds and properties, wrong values and
   undeclared, misspelled or mistyped names are found wherever they stand. A view without an interface is checked
-  for syntax and imports only, which check says on stdout. A file that declares only styles and tokens is checked
-  as a style module, by itself. Problems are reported as
+  for syntax and imports only, which check says on stdout. A file that declares only styles, tokens and themes is
+  checked as a style module, by itself. Problems are reported as
   <file>:<line>:<column>: <code>: <message> on stderr, in the file where they stand, and warnings as
   <file>:<line>:<column>: warning: <code>: <message>; a warning alone does not fail the check. A shader fill that
   gives no fallback is a shader_fallback warning: where no backend draws the shader, such as the CPU reference,
@@ -246,7 +246,7 @@ int check(const std::vector<std::string_view>& args) {
             read_files.insert_or_assign(std::string(file), text);
             return text;
         };
-        // A file that declares nothing but styles and tokens is a style module, checked without a view.
+        // A file that declares nothing but styles, tokens and themes is a style module, checked without a view.
         const auto styles = authoring::LoadedStyles::parse(source, identity, sources);
         const bool is_view = !styles && styles.diagnostics.front().code == "view_styles" &&
                              styles.diagnostics.front().source->location.file == identity;

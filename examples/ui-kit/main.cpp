@@ -564,18 +564,19 @@ Point center(ui::Runtime& app, std::string_view id) {
 void theme(ui::Runtime& app, Theme theme) {
     take(app.update([&](ui::Change& change) { change.theme(std::move(theme)); }));
 }
+// A theme of themes.kumihimo, by name.
+Theme authored_theme(std::string_view name) {
+    static const auto themes = take(ui::LoadedStyles::parse(read_file(UI_KIT_THEMES), "themes.kumihimo"));
+    return take(themes.theme(name));
+}
 constexpr Scenario scenarios[] = {
     {"baseline", "Launch state without a theme: every widget look falls back to the default values", [](Kit&) {}},
     {"dark", "The dark theme: the same widget looks and frame reading the dark token values",
      [](Kit& kit) { theme(kit.app(), dark_theme()); }},
     {"brand", "A brand theme over the default one: a teal accent and focus and rounder controls",
-     [](Kit& kit) {
-         auto brand = default_theme();
-         set_token(brand, WidgetToken::accent, Color{.06f, .55f, .5f, 1});
-         set_token(brand, WidgetToken::focus, Color{.06f, .55f, .5f, 1});
-         set_token(brand, WidgetToken::control_radius, 12.f);
-         theme(kit.app(), std::move(brand));
-     }},
+     [](Kit& kit) { theme(kit.app(), authored_theme("Brand")); }},
+    {"brand-dark", "The brand theme in its dark appearance, over the dark palette",
+     [](Kit& kit) { theme(kit.app(), authored_theme("BrandDark")); }},
     {"states", "Button states in the default theme: Cancel hovered, Add pressed and Save focused",
      [](Kit& kit) {
          auto& app = kit.app();
@@ -761,6 +762,27 @@ int check_app_screen() {
     return 0;
 }
 
+// Switching the running application screen between the authored themes, and back, restyles the view and the C++ form
+// alike and moves no box.
+int check_themes() {
+    const auto& viewport = std::begin(app_sizes)->viewport;
+    AppScreen view(viewport, AppScreen::Source::view), cpp(viewport, AppScreen::Source::cpp);
+    const auto placed = boxes(view.app());
+    std::vector<std::vector<ResolvedStyle>> looks;
+    for (const auto* name : {"Brand", "BrandDark", "Brand"}) {
+        for (auto* screen : {&view, &cpp}) theme(screen->app(), authored_theme(name));
+        const auto painted = view.app().presentation(), twin = cpp.app().presentation();
+        require(std::equal(painted.styles.begin(), painted.styles.end(), twin.styles.begin(), twin.styles.end()),
+                "The application screen's view and C++ disagree in the " + std::string(name) + " theme");
+        require(boxes(view.app()) == placed && boxes(cpp.app()) == placed,
+                "The " + std::string(name) + " theme moves a box of the application screen");
+        looks.emplace_back(painted.styles.begin(), painted.styles.end());
+    }
+    require(looks[0] != looks[1] && looks[0] == looks[2], "The authored themes do not switch back and forth");
+    std::cout << "UI Kit: the application screen switches between the themes of themes.kumihimo alike in both forms.\n";
+    return 0;
+}
+
 // Writes a scenario's screen, named in the scenario table or the application screen sizes, as a snapshot bundle.
 int snapshot(std::string_view name, const std::string& directory) {
     const auto scenario = std::find_if(std::begin(scenarios), std::end(scenarios),
@@ -837,7 +859,7 @@ int usage() {
                  "every C++-only widget, an overlay on the screen of the scenario that opens it, and that every\n"
                  "focusable control shows focus; then that the application screen gives the same geometry from\n"
                  "app-screen.kumihimo and from C++ at a narrow, a medium and a wide window, and keeps a usable\n"
-                 "arrangement at each.\n"
+                 "arrangement at each, and that both forms switch alike between the themes of themes.kumihimo.\n"
                  "--snapshot writes the scenario's screen as a snapshot bundle in the directory.\n"
                  "--snapshot-scenarios fails unless the names are exactly the scenarios it knows.\n"
                  "Scenarios:\n";
@@ -851,7 +873,8 @@ int main(int argc, char** argv) {
     try {
         if (argc == 1) {
             if (const int status = check_inventory()) return status;
-            return check_app_screen();
+            if (const int status = check_app_screen()) return status;
+            return check_themes();
         }
         if (argc == 4 && std::string_view(argv[1]) == "--snapshot") return snapshot(argv[2], argv[3]);
         if (argc >= 3 && std::string_view(argv[1]) == "--snapshot-scenarios")

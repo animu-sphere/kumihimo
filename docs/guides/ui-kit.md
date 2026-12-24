@@ -13,6 +13,8 @@ Only the gallery frame is styled: the canvas, the cards and the headings read th
 
 [reference.png](../../examples/ui-kit/reference.png) is a reference image of the look the default theme aims for, in dark and light, with its tokens and type scale. It is a design target, not a screenshot: the screen does not reproduce it, and no check compares against it.
 
+[themes.kumihimo](../../examples/ui-kit/themes.kumihimo) declares the kit's brand in a light and a dark appearance as [authored themes](../architecture/styling.md#implemented-authored-themes). `main.cpp` loads the file and holds no color of its own.
+
 ## Run it
 
 Build Release, then run it without arguments to check the inventory and focus:
@@ -26,7 +28,9 @@ It fails when the screen does not show a kind that the schema lists, or the scre
 
 It then focuses each control the screen exposes as focusable, one at a time, on a fresh screen in the default theme and again in the dark theme, and then each control that a scenario's screen adds, such as an open menu's items. A control the scenario already focused, such as an opened menu's first item, is compared with focus on another control. It fails when focusing a control changes no resolved style, and names every control whose focus is not visible, so a widget that can take focus must show it.
 
-Last, it lays out the application screen at the three window sizes of its scenarios, from the view and from C++, and fails unless both give every box the same geometry. One view runtime is also resized from the widest size to the narrowest and must match a fresh runtime at each, so the screen rearranges without the host recomputing anything. At each size the header must be at the top and the footer at the bottom, no box may be wider than the window, the sidebar must be 200 units wide beside the main area or, below 640 units, above it with its links in a row, and the cards must be in the number of columns the size names.
+It then lays out the application screen at the three window sizes of its scenarios, from the view and from C++, and fails unless both give every box the same geometry. One view runtime is also resized from the widest size to the narrowest and must match a fresh runtime at each, so the screen rearranges without the host recomputing anything. At each size the header must be at the top and the footer at the bottom, no box may be wider than the window, the sidebar must be 200 units wide beside the main area or, below 640 units, above it with its links in a row, and the cards must be in the number of columns the size names.
+
+Then it switches the running application screen from `Brand` to `BrandDark` and back, in the view and in C++, and fails unless both forms take the same styles each time and no box moves.
 
 ## Snapshot scenarios
 
@@ -43,7 +47,8 @@ Last, it lays out the application screen at the three window sizes of its scenar
 | --- | --- |
 | `baseline` | The launch state in the default theme |
 | `dark` | The launch state in `dark_theme()`: every color token switches and every box stays where it is |
-| `brand` | `default_theme()` with a teal `accent` and `focus` and a 12-unit `control_radius`, as a host brand would set them |
+| `brand` | The `Brand` theme of `themes.kumihimo`: the default palette with a teal `accent` and `focus` and a 12-unit `control_radius` |
+| `brand-dark` | Its `BrandDark` theme: the same brand over the dark palette |
 | `states` | The `button` sample focused, `button-cancel` hovered and the toolbar's `toolbar-add` pressed, beside the disabled `button-disabled`; the view's `button-off`, `checkbox-disabled`, `radio-group-option-print` and `slider-disabled` are disabled with `disabled: true` |
 | `rows` | The ListView's unselected `list-view-item-overlay` hovered below its selected row, and the TreeView's selected `tree-view-item-cube` focused, so hover, selection and focus show side by side |
 | `overlays` | The MenuBar's File menu open with its first item focused, a `popup` below the Spinner, a `tooltip` above `toolbar-play`, a `menu` beside the ListView with a disabled item, a `context-menu` at the TreeTable's center, a `drag-preview` card at the VirtualListView's center and a `portal` card at the top right |

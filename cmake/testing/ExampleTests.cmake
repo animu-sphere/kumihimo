@@ -20,7 +20,7 @@ kumihimo_add_check(editor_prototype kumihimo_editor_prototype smoke examples)
 # The UI Kit: its inventory against the view schema, then one bundle per snapshot scenario, each verified.
 # ui_kit_snapshot_scenarios fails when this list and the UI Kit's scenario table disagree.
 kumihimo_add_check(ui_kit kumihimo_ui_kit smoke examples)
-set(KUMIHIMO_UI_KIT_SCENARIOS baseline dark brand states rows overlays choices modal dialog palette
+set(KUMIHIMO_UI_KIT_SCENARIOS baseline dark brand brand-dark states rows overlays choices modal dialog palette
     app-narrow app-medium app-wide)
 kumihimo_add_check(ui_kit_snapshot_scenarios kumihimo_ui_kit smoke examples
     --snapshot-scenarios ${KUMIHIMO_UI_KIT_SCENARIOS})

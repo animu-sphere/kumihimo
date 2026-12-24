@@ -111,6 +111,7 @@ if(KUMIHIMO_BUILD_TOOLS)
     kumihimo_add_check(view_format kumihimo_view contract core format --check
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/app-screen.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/app-screen.style.kumihimo
+        ${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/themes.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/first-app/first-app.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/settings-starter/settings.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/settings-starter/field.kumihimo
@@ -127,6 +128,7 @@ if(KUMIHIMO_BUILD_TOOLS)
     kumihimo_add_check(view_check kumihimo_view contract core check
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/app-screen.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/app-screen.style.kumihimo
+        ${CMAKE_CURRENT_SOURCE_DIR}/examples/ui-kit/themes.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/first-app/first-app.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/settings-starter/settings.kumihimo
         ${CMAKE_CURRENT_SOURCE_DIR}/examples/vulkan-menu/menu.kumihimo

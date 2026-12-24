@@ -34,12 +34,20 @@ public:
             }
             std::vector<Member> items;
             const char* keyword = "view ";
+            std::string name = declaration.name;
             if (declaration.kind == Declaration::Kind::record) {
                 keyword = "record ";
                 const auto record =
                     std::find_if(parsed.records.begin(), parsed.records.end(),
                                  [&](const RecordDeclaration& record) { return record.name == declaration.name; });
                 for (const auto& field : record->fields) items.push_back({field.span, nullptr});
+            } else if (declaration.kind == Declaration::Kind::theme) {
+                keyword = "theme ";
+                const auto theme =
+                    std::find_if(parsed.themes.begin(), parsed.themes.end(),
+                                 [&](const ThemeDeclaration& theme) { return theme.name == declaration.name; });
+                if (!theme->base.empty()) name += " from " + theme->base;
+                items = members(theme->values);
             } else if (declaration.kind == Declaration::Kind::style) {
                 keyword = declaration.exported ? "export style " : "style ";
                 const auto style = std::find_if(parsed.styles.begin(), parsed.styles.end(),
@@ -61,16 +69,16 @@ public:
             }
             const auto close = declaration.span.end - 1;
             if (items.empty() && !comment_in(declaration.span)) {
-                // An empty style or record.
+                // An empty style, theme or record.
                 flush(declaration.span.begin, 0);
                 begin_line(0, declaration.span.begin);
-                out_ += keyword + declaration.name + " { }";
+                out_ += keyword + name + " { }";
                 end_line(declaration.span.end, next);
                 continue;
             }
             flush(declaration.open, 0);
             begin_line(0, declaration.span.begin);
-            out_ += keyword + declaration.name + " {";
+            out_ += keyword + name + " {";
             open_body(declaration.open + 1, items.empty() ? close : items.front().span.begin);
             body(items, 1, close);
             close_line(0);
