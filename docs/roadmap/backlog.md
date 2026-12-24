@@ -52,11 +52,12 @@ Every widget has [public parts and a token-driven default look](../architecture/
 | Candidate | Remaining scope |
 | --- | --- |
 | Shape clipping | Clip descendant content to vector paths or a custom SDF shape's own distance, beyond the [background shape](../architecture/rendering.md#implemented-shape-clipping); shape-aware clipping of input |
-| Analytic shapes | Arcs, rings, polygons, stars, squircles, [ellipse](../architecture/rendering.md#implemented-analytic-fills) strokes and local glow as a consumer needs them |
+| Continuous corners | An opt-in corner whose curvature changes gradually (a squircle), the same for fill, border, outline, shadow and clip; existing corners keep their shape, and no exact match with another platform is promised |
+| Analytic shapes | Arcs, rings, polygons, stars, [ellipse](../architecture/rendering.md#implemented-analytic-fills) strokes and local glow as a consumer needs them |
 | Advanced strokes | Round dash caps and custom joins for [outlines](../architecture/rendering.md#implemented-outlines-and-dashed-strokes), outlines along arbitrary paths, dashed [vector paths](../architecture/rendering.md#implemented-vector-paths), variable-width strokes |
 | Shape boolean operations | Union, intersection, subtraction, XOR and smooth SDF composition with declared distance semantics |
 | Shape-aware hit testing | Opt-in CPU geometry for input; never an implicit GPU shader for hit testing |
-| Advanced antialiasing | Derivative-based distance coverage and improved thin or transformed edges, against reference coverage with declared tolerances |
+| Advanced antialiasing | Beyond [smooth edges](current.md#smooth-edges): derivative-based distance coverage where it measures faster than the sample grid, and strokes too thin for the grid, against reference coverage with declared tolerances |
 | SVG features | Gradients, `use` and clip paths beyond the implemented [SVG subset](../architecture/rendering.md#implemented-vector-paths) |
 
 ### Paint, images and color
@@ -336,7 +337,8 @@ Done when, for every performance row: a concrete consumer, a baseline, reference
 | Retained render packets | Partial buffer uploads and stable batch reuse when resolved paint permits |
 | Parameter-only updates | For [parameter animation](../architecture/rendering.md#implemented-procedural-parameter-animation) and procedural effects, without reevaluating unrelated stages |
 | Culling and caching | Subtree visibility culling, descriptor/binding reuse and bounded layer raster caching |
-| Coverage early-outs | Exact early-outs for analytic shapes and strokes that keep the 4x4 coverage; pixel-changing antialiasing is [advanced antialiasing](#shape-and-vector-graphics) |
+| Coverage early-outs | Exact early-outs that keep the 4x4 coverage for strokes and custom shapes; fills and borders are part of [smooth edges](current.md#smooth-edges), and pixel-changing antialiasing is [advanced antialiasing](#shape-and-vector-graphics) |
+| Rounded clips without a layer | [Shape clipping](../architecture/rendering.md#implemented-shape-clipping) that attenuates its content directly where the result equals the offscreen layer's, once measurements show the layer's cost |
 | GPU-driven submission | Only after CPU preparation, upload and batching measurements identify a remaining bottleneck |
 
 #### CPU execution and memory
