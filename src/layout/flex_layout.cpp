@@ -815,18 +815,27 @@ private:
                 : detail::descendant_clip(result_.boxes[parent], styles_[result_.boxes[parent].node.index].overflow);
         // Popups, modals and drag previews are viewport-space layers, including when the root transforms.
         const auto inherited = parent == no_layout_parent || detail::root_layer(*tree_.get(handle(index)))
-                                   ? BoxTransform{}
+                                   ? Affine2D{}
                                    : result_.boxes[parent].transform;
-        const auto transform = detail::compose_box_transform(inherited, style.transform, border_box.origin);
+        const auto transform = detail::compose_box_transform(inherited, style.transform, border_box);
         const auto padding_box = inset(border_box, style.border);
-        if (transform != BoxTransform{} &&
-            (!detail::safe_box_transform(transform, border_box) ||
-             !detail::safe_box_transform(transform, padding_box) ||
-             !detail::safe_box_transform(transform, inset(padding_box, style.padding)))) {
+        if (transform != Affine2D{} && (!detail::safe_box_transform(transform, border_box) ||
+                                        !detail::safe_box_transform(transform, padding_box) ||
+                                        !detail::safe_box_transform(transform, inset(padding_box, style.padding)))) {
             errors_.push_back({"transform_geometry",
                                Severity::error,
                                node_path(index) + "/transform",
                                "The composed transform and its bounds must fit finite logical coordinates.",
+                               {}});
+            return;
+        }
+        // Clips are upright rectangles, for layout, input and paint alike.
+        if (style.overflow != Overflow::visible && !transform.upright()) {
+            errors_.push_back({"transform_clip",
+                               Severity::error,
+                               node_path(index) + "/overflow",
+                               "A box that clips or scrolls cannot be rotated or skewed, by itself or an ancestor. "
+                               "Rotate a box around content that does not clip, or clip around the rotated box.",
                                {}});
             return;
         }

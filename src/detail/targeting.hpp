@@ -78,8 +78,7 @@ public:
         // Topmost first: the reverse of the z_index paint order.
         for (auto at = paint_order_.rbegin(); at != paint_order_.rend(); ++at) {
             const auto& box = input_.layout->boxes[*at];
-            if (eligible(*at) && pointer_events_[*at] && inside(box.visual_bounds(), point) &&
-                (!box.clip || inside(*box.clip, point)))
+            if (eligible(*at) && pointer_events_[*at] && box.contains(point) && (!box.clip || inside(*box.clip, point)))
                 return box.node;
         }
         return {};

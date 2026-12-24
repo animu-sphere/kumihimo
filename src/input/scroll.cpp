@@ -74,7 +74,7 @@ Result<ScrollRouteResult> route_scroll(const HitTestInput& input, const Scroll& 
         if (result.remaining.x == 0 && result.remaining.y == 0) break;
         const auto limit = box.scroll_limit();
         auto offset = box.scroll->offset;
-        const auto scale = box.transform.scale;
+        const Point scale{box.transform.a, box.transform.d};
         result.remaining.x = float(consume(offset.x, double(result.remaining.x) / scale.x, limit.x) * scale.x);
         result.remaining.y = float(consume(offset.y, double(result.remaining.y) / scale.y, limit.y) * scale.y);
         if (offset != box.scroll->offset) result.updates.push_back({box.node, offset});
@@ -104,9 +104,9 @@ Result<std::vector<ScrollUpdate>> scroll_into_view(const HitTestInput& input, No
         const auto limit = box.scroll_limit();
         auto offset = box.scroll->offset;
         reveal(offset.x, rect.origin.x, rect.size.width, viewport.origin.x, viewport.size.width, limit.x,
-               box.transform.scale.x);
+               box.transform.a);
         reveal(offset.y, rect.origin.y, rect.size.height, viewport.origin.y, viewport.size.height, limit.y,
-               box.transform.scale.y);
+               box.transform.d);
         if (offset != box.scroll->offset) updates.push_back({box.node, offset});
     }
     return {std::move(updates), {}};

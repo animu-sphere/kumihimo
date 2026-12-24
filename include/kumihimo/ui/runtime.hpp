@@ -673,8 +673,8 @@ public:
     bool takes_text(NodeHandle) const;
     // Author ID of the text field holding the open composition; absent when none is open.
     std::optional<std::string> composing() const;
-    // The logical caret rectangle in the composing text field, else the focused one, as its value Text presents
-    // it with any preedit, for the host to place the platform's composition and candidate windows; absent without
+    // The caret rectangle in root coordinates in the composing text field, else the focused one, as its value Text
+    // presents it with any preedit, for the host to place the platform's composition and candidate windows; absent without
     // such a field or when its value Text is not laid out.
     std::optional<Rect> caret() const;
     // Author ID of the Slider, SplitPane, scrollbar, reordering collection or DockSpace whose drag holds a pointer, of

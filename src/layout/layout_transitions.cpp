@@ -1,5 +1,6 @@
 #include <kumihimo/layout/layout_transitions.hpp>
 
+#include "../detail/box_transform.hpp"
 #include "../detail/modal.hpp"
 #include <algorithm>
 #include <cmath>
@@ -139,9 +140,9 @@ std::vector<ResolvedStyle> LayoutTransitions::present(std::span<const ResolvedSt
         const Point scale{stretch(shown.size.width, box.rect.size.width),
                           stretch(shown.size.height, box.rect.size.height)};
         auto& transform = result[i].transform;
-        transform = {{float(double(scale.x) * transform.translation.x + (double(shown.origin.x) - box.rect.origin.x)),
-                      float(double(scale.y) * transform.translation.y + (double(shown.origin.y) - box.rect.origin.y))},
-                     {float(double(scale.x) * transform.scale.x), float(double(scale.y) * transform.scale.y)}};
+        transform = detail::follow_box_transform(
+            transform, box.rect.size, scale,
+            {float(double(shown.origin.x) - box.rect.origin.x), float(double(shown.origin.y) - box.rect.origin.y)});
     }
     return result;
 }

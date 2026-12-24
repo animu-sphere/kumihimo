@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 
 namespace kumihimo {
 
@@ -39,15 +40,44 @@ struct Affine2D {
     float d = 1;
     float tx = 0;
     float ty = 0;
+
+    // Whether it only translates and scales by positive factors, so rectangles stay upright rectangles.
+    bool upright() const noexcept { return b == 0 && c == 0 && a > 0 && d > 0; }
+    Point map(Point p) const noexcept {
+        return {float(double(a) * p.x + double(c) * p.y + tx), float(double(b) * p.x + double(d) * p.y + ty)};
+    }
+    // The smallest upright rectangle around the mapped one; the mapped one itself when upright().
+    Rect bounds(Rect r) const noexcept {
+        if (*this == Affine2D{}) return r;
+        if (upright()) return {map(r.origin), {float(double(a) * r.size.width), float(double(d) * r.size.height)}};
+        const double w = r.size.width, h = r.size.height;
+        const double x =
+            double(a) * r.origin.x + double(c) * r.origin.y + tx + std::min(0., a * w) + std::min(0., c * h);
+        const double y =
+            double(b) * r.origin.x + double(d) * r.origin.y + ty + std::min(0., b * w) + std::min(0., d * h);
+        return {{float(x), float(y)},
+                {float(std::abs(a * w) + std::abs(c * h)), float(std::abs(b * w) + std::abs(d * h))}};
+    }
+    // The point that maps to p. The transform must be invertible.
+    Point unmap(Point p) const noexcept {
+        if (*this == Affine2D{}) return p;
+        const double x = double(p.x) - tx, y = double(p.y) - ty, area = double(a) * d - double(b) * c;
+        return {float((d * x - c * y) / area), float((a * y - b * x) / area)};
+    }
     bool operator==(const Affine2D&) const = default;
 };
 
-// Translation in logical units and positive scale on each axis. A style applies it about its
-// border-box origin; a LayoutBox stores the composed mapping from allocation to presented space.
+// How a style presents its box and descendants: scaled by a positive factor on each axis, skewed, rotated, then
+// translated in logical units. Scale, skew and rotation keep `origin` in place. LayoutBox::transform holds the mapping
+// composed from these. A draw list's layer masks take translation and scale only.
 struct BoxTransform {
     Point translation;
     Point scale{1, 1};
+    float rotation = 0; // Degrees clockwise. Any finite value, so 0 to 360 eases through a whole turn.
+    float skew = 0;     // Degrees within max_box_skew that lean vertical edges, as CSS skewX() does.
+    Point origin;       // As fractions of the border box from its top left corner; {.5f, .5f} is its center.
 
+    // Translation and scale alone, about the coordinate origin, as layer masks apply them.
     Point map(Point p) const noexcept {
         return {float(double(scale.x) * p.x + translation.x), float(double(scale.y) * p.y + translation.y)};
     }
@@ -57,6 +87,7 @@ struct BoxTransform {
     }
     bool operator==(const BoxTransform&) const = default;
 };
+inline constexpr float max_box_skew = 89;
 
 // Moves each side inward; an overconstrained axis keeps its origin offset and clamps size to zero.
 constexpr Rect inset(const Rect& rect, const Edges& edges) noexcept {

@@ -39,7 +39,11 @@ std::optional<float> mix(std::optional<float> a, std::optional<float> b, double 
 // A scale stays positive where a curve draws back past zero: it keeps a tenth of its smaller end.
 float scale(float a, float b, double t) { return std::max(mix(a, b, t), std::min(a, b) * .1f); }
 BoxTransform mix(BoxTransform a, BoxTransform b, double t) {
-    return {mix(a.translation, b.translation, t), {scale(a.scale.x, b.scale.x, t), scale(a.scale.y, b.scale.y, t)}};
+    return {mix(a.translation, b.translation, t),
+            {scale(a.scale.x, b.scale.x, t), scale(a.scale.y, b.scale.y, t)},
+            mix(a.rotation, b.rotation, t),
+            std::clamp(mix(a.skew, b.skew, t), -max_box_skew, max_box_skew),
+            mix(a.origin, b.origin, t)};
 }
 template<class T> bool interpolates(const T&, const T&) { return true; }
 bool interpolates(Dimension a, Dimension b) {

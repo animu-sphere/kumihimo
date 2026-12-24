@@ -191,7 +191,7 @@ void portal_escapes_its_declaration() {
     check(validate(f.hit()).empty(), "Portals below the root must give a coherent snapshot");
     const auto* toast = f.box("toast");
     check(toast && toast->border_box == Rect{{140, 120}, {50, 20}} && toast->parent == 0 && !toast->clip &&
-              toast->transform == BoxTransform{},
+              toast->transform == Affine2D{},
           "A Portal sits against the root boundary by its offsets, outside its declaration's clip and transform");
     check(f.box("corner")->border_box.origin == Point{0, 0}, "A Portal without offsets starts at the top-left corner");
     check(f.box("faded")->border_box.size == Size{20, 20} && f.box("after")->border_box.origin.y == 20,

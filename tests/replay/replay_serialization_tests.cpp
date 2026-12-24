@@ -770,6 +770,18 @@ void geometry_styles_round_trip() {
         check(!invalid && has(invalid.diagnostics, "invalid_transform_scale", "/styles/0/transform/scale"),
               "Replay rejects zero transform scale at its style path");
     }
+    const auto upright = save(source);
+    check(upright.find("\"rotation\"") == std::string::npos && upright.find("\"skew\"") == std::string::npos &&
+              upright.find("\"origin\"") == std::string::npos,
+          "Transforms without rotation, skew or an origin must keep their encoding");
+    source.styles.front().transform = {{8, -4}, {2, .5f}, 30, -12.5f, {.5f, 1}};
+    const auto turned = save(source);
+    check(turned.find("\"rotation\":30") != std::string::npos && load(turned) == source &&
+              save(load(turned)) == turned && play(load(turned)) == play(source),
+          "Rotation, skew and origin must round-trip");
+    const auto leaning = load_replay(changed(turned, "\"skew\":-12.5", "\"skew\":-90"));
+    check(!leaning && has(leaning.diagnostics, "out_of_range", "/styles/0/transform/skew"),
+          "Replay must reject a skew that folds the box at its style path");
     check(save(recording()).find("\"transform\"") == std::string::npos, "Identity transforms keep legacy encoding");
 }
 

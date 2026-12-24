@@ -493,8 +493,12 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
         s.clip_shape = choice<ClipShape>(field->second, path + "/clip_shape", clip_shape_names);
     if (const auto field = o.find("transform"); field != o.end()) {
         const auto at = path + "/transform";
-        const auto& t = object(field->second, at, {"translation", "scale"});
+        const auto& t = object(field->second, at, {"translation", "scale"}, {"rotation", "skew", "origin"});
         s.transform = {point(t.at("translation"), at + "/translation"), point(t.at("scale"), at + "/scale")};
+        if (const auto own = t.find("rotation"); own != t.end())
+            s.transform.rotation = real(own->second, at + "/rotation");
+        if (const auto own = t.find("skew"); own != t.end()) s.transform.skew = real(own->second, at + "/skew");
+        if (const auto own = t.find("origin"); own != t.end()) s.transform.origin = point(own->second, at + "/origin");
     }
     s.overflow = choice<Overflow>(o.at("overflow"), path + "/overflow", overflow_names);
     s.width = dimension(o.at("width"), path + "/width");
@@ -1229,9 +1233,14 @@ JsonValue style_json(const ResolvedStyle& s) {
     if (s.composition != Composition::direct) result["composition"] = name(s.composition, composition_names);
     if (s.backdrop_blur != 0) result["backdrop_blur"] = real_json(s.backdrop_blur);
     if (s.clip_shape != ClipShape::box) result["clip_shape"] = name(s.clip_shape, clip_shape_names);
-    if (s.transform != BoxTransform{})
-        result["transform"] = JsonValue{
-            Object{{"translation", point_json(s.transform.translation)}, {"scale", point_json(s.transform.scale)}}};
+    if (s.transform != BoxTransform{}) {
+        Object transform{{"translation", point_json(s.transform.translation)},
+                         {"scale", point_json(s.transform.scale)}};
+        if (s.transform.rotation != 0) transform["rotation"] = real_json(s.transform.rotation);
+        if (s.transform.skew != 0) transform["skew"] = real_json(s.transform.skew);
+        if (s.transform.origin != Point{}) transform["origin"] = point_json(s.transform.origin);
+        result["transform"] = JsonValue{std::move(transform)};
+    }
     if (s.background_gradient) {
         std::visit(
             [&](const auto& g) {

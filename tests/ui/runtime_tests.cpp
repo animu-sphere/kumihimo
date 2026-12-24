@@ -1573,6 +1573,105 @@ void eased_scroll() {
     check(shown() == 0 && !app.transitioning(), "Reduced motion must not glide");
 }
 
+// A disclosure arrow turns on the runtime's clock, takes input where it is shown and plays back to every frame. A
+// turned Slider follows the pointer along its turned track.
+void turning() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = viewport, .text = &text, .transitions = true});
+    const auto open = app.state("open", false);
+    const auto volume = app.state("volume", 0);
+    (void)app.command(Command("app.toggle", "Toggle").run([=](Change& change) { change.set(open, !open.read()); }));
+    take(app.mount([=] {
+        return Row({Button("Go", "app.toggle")
+                        .id("arrow")
+                        .width(60.f)
+                        .height(32.f)
+                        .style({.margin = Edges{30, 80, 30, 10},
+                                .transition = Transition{{.transform = true}, 1, Easing::linear},
+                                .transform = BoxTransform{.rotation = open.read() ? 90.f : 0.f, .origin = {.5f, .5f}}}),
+                    Slider("Volume", bind(volume), {0, 100, 1})
+                        .id("volume")
+                        .width(80.f)
+                        .style({.transform = BoxTransform{.rotation = 90}})})
+            .id("root")
+            .style({.align = Align::start});
+    }));
+    std::int64_t tick = 0;
+    const auto send = [&](auto data) {
+        (void)take(app.dispatch({std::chrono::microseconds{++tick}, data}, CommandSource::pointer));
+    };
+    const auto click = [&](Point point) {
+        send(PointerDown{{1}, point});
+        send(PointerUp{{1}, point});
+    };
+    check(app.record({.animation = ReplayAnimation::clock}).empty(), "A settled presentation must start a recording");
+    const auto middle = center(app, "arrow");
+    const Point right{middle.x + 25, middle.y}, below{middle.x, middle.y + 25};
+    click(right);
+    check(open.read() && app.transitioning(), "The click must start the turn");
+    std::vector<UiDrawList> frames;
+    const auto advance = [&](double time) {
+        (void)take(app.advance(time));
+        frames.push_back(app.frame());
+    };
+    advance(.5);
+    const auto half = box(app, "arrow");
+    check(std::abs(half.size.width - (60 + 32) / std::sqrt(2.f)) < .01f, "Halfway, the arrow must point diagonally");
+    click({middle.x + 28, middle.y - 28});
+    check(open.read(), "A corner of the bounds outside the arrow must take no input");
+    advance(1);
+    click(right);
+    check(open.read(), "The place the arrow left must take no input");
+    click(below);
+    check(!open.read(), "Input must find the arrow where it points");
+    advance(2);
+    const auto recording = take(app.stop_recording());
+    const auto played = take(play_replay(recording, text));
+    std::size_t reached = 0;
+    for (const auto& generation : played.generations)
+        while (reached < frames.size() && generation.paint == frames[reached]) ++reached;
+    check(reached == frames.size(), "A clocked recording must play back to every frame of a turn");
+
+    const auto track = box(app, "volume-track");
+    check(track.size.height > track.size.width, "The track must stand upright");
+    const float x = track.origin.x + track.size.width / 2;
+    send(PointerDown{{1}, {x, track.origin.y + track.size.height / 2}});
+    check(std::abs(volume.read() - 50) <= 1, "A press must set a turned Slider along its track");
+    send(PointerMove{{1}, {x, track.origin.y + track.size.height + 50}});
+    check(volume.read() == 100, "A drag must follow the turned track");
+    send(PointerUp{{1}, {x, track.origin.y + track.size.height + 50}});
+}
+
+// A scaled text field takes and reports its caret where the text is shown.
+void scaled_caret() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = viewport, .text = &text});
+    const auto name = app.state("name", take(make_text_edit_state(1, "Kumihimo")));
+    take(app.mount(Column({authoring::TextInput("Name", bind(name))
+                               .id("field")
+                               .style({.transform = BoxTransform{{10, 5}, {.5f, .5f}}})})
+                       .id("root")));
+    std::int64_t tick = 0;
+    const auto press = [&](Point point) {
+        const auto at = [&] { return std::chrono::microseconds{++tick}; };
+        (void)take(app.dispatch({at(), PointerDown{{1}, point}}, CommandSource::pointer));
+        (void)take(app.dispatch({at(), PointerUp{{1}, point}}, CommandSource::pointer));
+        return *app.caret();
+    };
+    const auto shown = box(app, "field-value");
+    const auto first = press({shown.origin.x + .1f, shown.origin.y + 2});
+    check(name.read().caret == 0 && std::abs(first.origin.x - shown.origin.x) < .01f,
+          "The caret must be reported where the scaled text starts");
+    for (const std::size_t offset : {3, 6}) {
+        const auto run = take(
+            text.shape("Kumihimo", app.presentation().styles[app.presentation().tree.find("field-value")->index].text));
+        const float x = shown.origin.x + float(offset) * run.metrics.size.width / 8 / 2;
+        const auto caret = press({x + .1f, shown.origin.y + 2});
+        check(name.read().caret == offset && std::abs(caret.origin.x - x) < .01f,
+              "A press must place the caret at the character shown there");
+    }
+}
+
 // The motion preference reaches the runtime's own easing and the styles it presents, and a rejected change keeps it.
 void motion_preferences() {
     PlaceholderTextShaper text;
@@ -4669,6 +4768,8 @@ int main() {
         eased_geometry();
         eased_scrollbar();
         eased_scroll();
+        turning();
+        scaled_caret();
         motion_preferences();
         documents();
         bindings();

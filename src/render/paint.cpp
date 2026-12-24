@@ -16,6 +16,8 @@
 
 namespace kumihimo {
 namespace {
+// A layer mask's mapping. Masked boxes are upright: layout and the backdrop check below reject others.
+BoxTransform mask_transform(const Affine2D& t) { return {{t.tx, t.ty}, {t.a, t.d}}; }
 
 bool has_error(const std::vector<Diagnostic>& diagnostics) {
     return std::any_of(diagnostics.begin(), diagnostics.end(),
@@ -253,7 +255,8 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         const auto& style = input.styles[box.node.index];
         std::optional<LayerBackdropBlur> blur;
         if (blurs_backdrop(box, style))
-            blur = LayerBackdropBlur{box.border_box, style.backdrop_blur, style.corner_radius, box.transform};
+            blur = LayerBackdropBlur{box.border_box, style.backdrop_blur, style.corner_radius,
+                                     mask_transform(box.transform)};
         if (layer.commands.empty() && !blur) return;
         auto& parent = frames.back();
         if (managed(layer.box)) {
@@ -495,6 +498,16 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
             position += subtree[index] - 1; // Zero opacity hides the whole subtree, including nested layers.
             continue;
         }
+        if (!box.transform.upright() && blurs_backdrop(box, style)) {
+            diagnostics.push_back({"transform_backdrop",
+                                   Severity::error,
+                                   "/nodes/" + std::to_string(box.node.index) + "/backdrop_blur",
+                                   "A box that blurs its backdrop cannot be rotated or skewed, by itself or an "
+                                   "ancestor.",
+                                   {}});
+            position += subtree[index] - 1;
+            continue;
+        }
         if (isolated[index] || managed(index)) {
             if (frames.size() == max_draw_layer_depth + 1) {
                 const auto field = style.composition == Composition::direct && blurs_backdrop(box, style)
@@ -514,10 +527,8 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
         auto commands = paint_box(box, style, opacities[index]);
         if (!commands.commands.empty()) {
             switch_clip(frame, box.clip);
-            const bool transformed = box.transform != BoxTransform{};
-            if (transformed)
-                frame.commands.push_back(PushTransform{{box.transform.scale.x, 0, 0, box.transform.scale.y,
-                                                        box.transform.translation.x, box.transform.translation.y}});
+            const bool transformed = box.transform != Affine2D{};
+            if (transformed) frame.commands.push_back(PushTransform{box.transform});
             for (auto& command : commands.commands) frame.commands.push_back(std::move(command));
             if (transformed) frame.commands.push_back(PopTransform{});
         }
@@ -535,7 +546,7 @@ static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* tr
             const auto& b = box.border;
             const float widest = std::max({b.top, b.right, b.bottom, b.left});
             LayerClip mask{box.padding_box(), std::max(0.f, style.corner_radius - widest), style.background_shape,
-                           box.transform};
+                           mask_transform(box.transform)};
             const auto base = detail::descendant_clip(box, style.overflow);
             frames.push_back({{}, base, base, position + subtree[index], index, std::move(mask)});
         }

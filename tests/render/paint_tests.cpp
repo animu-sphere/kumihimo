@@ -705,7 +705,11 @@ void layers() {
     const auto& frosted = f.layout.boxes[1];
     list = f.paint();
     check(std::get<PushLayer>(list.commands[2]) ==
-                  PushLayer{.5f, LayerBackdropBlur{frosted.border_box, 4, 3, frosted.transform}} &&
+                  PushLayer{.5f, LayerBackdropBlur{frosted.border_box,
+                                                   4,
+                                                   3,
+                                                   {{frosted.transform.tx, frosted.transform.ty},
+                                                    {frosted.transform.a, frosted.transform.d}}}} &&
               std::holds_alternative<PopLayer>(list.commands[3]),
           "A visible blur-only node emits one isolated layer with its transformed border box and opacity");
     f.styles[1].visibility = Visibility::hidden;
