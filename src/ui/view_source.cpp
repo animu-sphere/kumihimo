@@ -2420,7 +2420,7 @@ struct detail::ViewLoader {
     // declares none, so a state block can switch its style's motion off.
     std::optional<std::optional<Transition>> transition(const Property& property) {
         using Timing = std::optional<TransitionTiming> TransitionTimings::*;
-        static constexpr std::array<std::tuple<std::string_view, bool TransitionProperties::*, Timing>, 18> fields{{
+        static constexpr std::array<std::tuple<std::string_view, bool TransitionProperties::*, Timing>, 19> fields{{
             {"opacity", &TransitionProperties::opacity, &TransitionTimings::opacity},
             {"background", &TransitionProperties::background, &TransitionTimings::background},
             {"border_color", &TransitionProperties::border_color, &TransitionTimings::border_color},
@@ -2439,6 +2439,7 @@ struct detail::ViewLoader {
             {"bottom", &TransitionProperties::bottom, &TransitionTimings::bottom},
             {"transform", &TransitionProperties::transform, &TransitionTimings::transform},
             {"layout", &TransitionProperties::layout, &TransitionTimings::layout},
+            {"scroll", &TransitionProperties::scroll, &TransitionTimings::scroll},
         }};
         static constexpr std::array<std::string_view, 5> easings{"linear", "ease", "ease_in", "ease_out",
                                                                  "ease_in_out"};

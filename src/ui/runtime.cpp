@@ -1,5 +1,6 @@
 #include <kumihimo/ui/runtime.hpp>
 #include <kumihimo/layout/layout_transitions.hpp>
+#include <kumihimo/layout/scroll_transitions.hpp>
 #include <kumihimo/input/scroll.hpp>
 #include <kumihimo/text/text_caret.hpp>
 #include <kumihimo/ui/property_metadata.hpp>
@@ -344,12 +345,15 @@ Command& Command::run(std::function<void(Change&)> work) {
 }
 
 // What eases toward the accepted targets under RuntimeOptions::transitions: fields, boxes that move between layouts,
-// and children that enter or leave.
+// scroll offsets, and children that enter or leave.
 struct Runtime::Moving {
     StyleTransitions fields;
     LayoutTransitions boxes;
+    ScrollTransitions scrolls;
     PresenceTransitions children;
-    bool running(double time) const { return fields.running(time) || boxes.running(time) || children.running(time); }
+    bool running(double time) const {
+        return fields.running(time) || boxes.running(time) || scrolls.running(time) || children.running(time);
+    }
 };
 // The styles shown while fields or boxes ease, and their layout when it is not the targets'.
 struct Runtime::Eased {
@@ -479,6 +483,23 @@ struct Runtime::View {
         const auto node = tree->find(id);
         const auto* found = node ? box(layout, *node) : nullptr;
         return found && found->scroll ? found : nullptr;
+    }
+    // The accepted offsets of the named scroll boxes whose styles ease them.
+    std::map<std::string, Point> easing_offsets() const {
+        std::map<std::string, Point> offsets;
+        for (const auto& box : layout.boxes)
+            if (const auto& id = tree->get(box.node)->id; id && box.scroll)
+                if (const auto& transition = styles[box.node.index].transition;
+                    transition && transition->properties.scroll)
+                    offsets.emplace(*id, box.scroll->offset);
+        return offsets;
+    }
+    // Whether this scroll box is shown away from its accepted offset.
+    bool scrolling(std::string_view id) const {
+        const auto node = tree->find(id);
+        const auto* target = scroll_box(id);
+        const auto* shown = node ? box(*node) : nullptr;
+        return target && shown && shown->scroll && shown->scroll->offset != target->scroll->offset;
     }
     // Ends every SplitPane and scrollbar drag but the one that keeps it.
     void end_captures(const void* keep = nullptr) {
@@ -1174,7 +1195,8 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
 
 Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Offsets& offsets, bool reveal,
                                                         const std::optional<std::string>& focus,
-                                                        std::span<const std::string> reveals) {
+                                                        std::span<const std::string> reveals,
+                                                        const std::set<std::string>* direct) {
     using R = std::unique_ptr<View>;
     auto requested = offsets;
     // A scrollbar is composed from a scroll box that the same candidate lays out, so a replacement whose
@@ -1230,7 +1252,11 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
     if (auto observed = observe(options_.profiler, view->inspection_input()); !observed)
         return located<R>(*view, observed);
     if (accepted_) view->moving = accepted_->moving;
-    if (auto started = ease(view->moving, *view->tree, view->styles, view->layout); !started)
+    std::vector<NodeHandle> direct_boxes;
+    if (direct)
+        for (const auto& id : *direct)
+            if (const auto node = view->tree->find(id)) direct_boxes.push_back(*node);
+    if (auto started = ease(view->moving, *view->tree, view->styles, view->layout, direct_boxes); !started)
         return located<R>(*view, started);
     auto shown = present(view->moving, *view, view->styles, view->layout, time_);
     if (!shown) return located<R>(*view, shown);
@@ -1276,7 +1302,8 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
     if (change.motion_) motion_ = *change.motion_;
     auto requested = offsets_;
     for (const auto& [id, offset] : change.scrolls_) requested[id] = offset;
-    auto view = prepare(viewport, requested, reveal && change.scrolls_.empty(), change.focus_, change.reveal_);
+    auto view =
+        prepare(viewport, requested, reveal && change.scrolls_.empty(), change.focus_, change.reveal_, &change.direct_);
     for (const auto& [id, offset] : change.scrolls_)
         if (view && !(*view.value)->scroll_box(id))
             view = fail<std::unique_ptr<View>>(
@@ -1418,7 +1445,12 @@ std::optional<Result<RuntimeUpdate>> Runtime::capture(const InputEvent& event, C
         handled = &scrollbar;
         focus = result.value->focus;
         action = std::move(result.value->action);
-        if (action) change.scrolls_[view.scrollbar_controls.at(id).target] = result.value->update->offset;
+        if (action) {
+            const auto& target = view.scrollbar_controls.at(id).target;
+            change.scrolls_[target] = result.value->update->offset;
+            // The box follows a dragged thumb at once; a key's step eases.
+            if (pointer_input(event)) change.direct_.insert(target);
+        }
         break;
     }
     for (auto split = view.splits.begin(); !handled && split != view.splits.end(); ++split) {
@@ -1639,6 +1671,7 @@ Result<RuntimeUpdate> Runtime::route(const InputEvent& event, CommandSource sour
                     error("runtime_scroll_id", "Give the scroll box at node " + std::to_string(update.container.index) +
                                                    " an author ID so its offset survives replacement."));
             change.scrolls_[*id] = update.offset;
+            change.direct_.insert(*id);
         }
         return stage(change, viewport_, {}, false);
     }
@@ -2963,23 +2996,33 @@ std::optional<double> Runtime::transitions_settle() const {
     if (!options_.transitions || !accepted_) return std::nullopt;
     const auto& moving = accepted_->moving;
     std::optional<double> end;
-    for (const auto& settles : {moving.fields.settles_at(), moving.boxes.settles_at(), moving.children.settles_at()})
+    for (const auto& settles : {moving.fields.settles_at(), moving.boxes.settles_at(), moving.scrolls.settles_at(),
+                                moving.children.settles_at()})
         if (settles) end = std::max(end.value_or(*settles), *settles);
     return end;
 }
 
 // Starts transitions toward these targets at time() when the runtime eases them.
 Result<bool> Runtime::ease(Moving& moving, const UiTree& tree, std::span<const ResolvedStyle> styles,
-                           const LayoutResult& layout) const {
+                           const LayoutResult& layout, std::span<const NodeHandle> direct) const {
     if (!options_.transitions) return {true, {}};
+    const auto names = [&](bool TransitionProperties::* field) {
+        return std::ranges::any_of(styles, [&](const ResolvedStyle& style) {
+            return style.transition && style.transition->properties.*field;
+        });
+    };
     auto rejected = moving.fields.update(tree, styles, time_);
     if (rejected.empty()) {
-        if (std::ranges::any_of(styles, [](const ResolvedStyle& style) {
-                return style.transition && style.transition->properties.layout;
-            }))
+        if (names(&TransitionProperties::layout))
             rejected = moving.boxes.update(tree, styles, layout, time_);
         else
             moving.boxes.clear();
+    }
+    if (rejected.empty()) {
+        if (names(&TransitionProperties::scroll))
+            rejected = moving.scrolls.update(tree, styles, layout, time_, direct);
+        else
+            moving.scrolls.clear();
     }
     if (!rejected.empty()) return {std::nullopt, std::move(rejected)};
     return {true, {}};
@@ -2989,17 +3032,18 @@ Result<bool> Runtime::ease(Moving& moving, const UiTree& tree, std::span<const R
 Result<Runtime::Shown> Runtime::present(Moving& moving, const View& view, std::span<const ResolvedStyle> styles,
                                         const LayoutResult& layout, double time) const {
     Shown shown;
-    const bool boxes = moving.boxes.running(time);
-    if (options_.transitions && (boxes || moving.fields.running(time))) {
+    const bool boxes = moving.boxes.running(time), scrolls = moving.scrolls.running(time);
+    if (options_.transitions && (boxes || scrolls || moving.fields.running(time))) {
         shown.eased = std::make_unique<Eased>();
         auto& eased = *shown.eased;
         eased.styles = moving.fields.present(time);
         if (boxes) eased.styles = moving.boxes.present(eased.styles, time);
-        if (boxes || moving.fields.geometry_running(time)) {
+        if (boxes || scrolls || moving.fields.geometry_running(time)) {
             // The same requested offsets as the targets, so a box that grows into its content does not scroll it.
             std::vector<Point> offsets(view.tree->size());
             for (const auto& box : layout.boxes)
                 if (box.scroll) offsets[box.node.index] = box.scroll->offset;
+            if (scrolls) offsets = moving.scrolls.present(offsets, time);
             auto laid_out = lay_out_profiled(options_.profiler,
                                              {view.tree.get(), eased.styles, view.viewport, options_.text, offsets});
             if (!laid_out) return fail<Shown>(laid_out);
@@ -3100,8 +3144,15 @@ bool Runtime::replayed() const {
     // Paint differs first in most cases, and costs less than capturing the session's inspection.
     if (replay_->output().generations.empty() || replayed_arguments_ != accepted_->arguments) return false;
     // A transition's first frame shows what it starts from, so a clocked playback needs the new targets by then.
-    if (replay_->recording().environment.animation == ReplayAnimation::clock && replayed_styles_ != accepted_->styles)
-        return false;
+    if (replay_->recording().environment.animation == ReplayAnimation::clock) {
+        if (replayed_styles_ != accepted_->styles) return false;
+        // The same for a box that eases to an offset playback was not given.
+        for (const auto& [id, offset] : accepted_->easing_offsets()) {
+            if (!accepted_->scrolling(id)) continue;
+            const auto known = replayed_offsets_.find(id);
+            if (known == replayed_offsets_.end() || known->second != offset) return false;
+        }
+    }
     if (external_textures_.empty()) {
         if (replay_->output().generations.back().paint != accepted_->paint) return false;
     } else {
@@ -3129,8 +3180,31 @@ bool Runtime::replayed() const {
     return own_semantic_records(accepted_->inspection().semantics) == own_semantic_records(captured.value->semantics);
 }
 
+// These styles, without the scroll transition of each box that is at its offset while playback shows it at another.
+std::vector<ResolvedStyle> Runtime::settled_scrolls(std::vector<ResolvedStyle> styles) const {
+    if (replay_->recording().environment.animation != ReplayAnimation::clock) return styles;
+    const auto offsets = accepted_->easing_offsets();
+    if (offsets.empty()) return styles;
+    const auto played = replay_->capture();
+    if (!played) return styles;
+    for (const auto& element : played.value->elements) {
+        if (!element.id || !element.geometry || !element.geometry->scroll) continue;
+        const auto own = offsets.find(*element.id);
+        if (own == offsets.end() || own->second == element.geometry->scroll->offset || accepted_->scrolling(own->first))
+            continue;
+        auto& transition = styles[accepted_->tree->find(own->first)->index].transition;
+        transition->properties.scroll = false;
+        transition->timings.scroll.reset();
+    }
+    return styles;
+}
+
 Result<RuntimeUpdate> Runtime::recorded(Result<RuntimeUpdate> result) {
     if (!replay_ || !accepted_) return result;
+    struct Remember {
+        Runtime& runtime;
+        ~Remember() { runtime.replayed_offsets_ = runtime.accepted_->easing_offsets(); }
+    } remember{*this};
     // Focus playback did not reach is requested where it can be resolved, then the accepted view is reloaded with
     // its offsets, which keeps that focus by author ID; a second round covers focus the reload could not keep.
     const auto focus = focused();
@@ -3155,12 +3229,23 @@ Result<RuntimeUpdate> Runtime::recorded(Result<RuntimeUpdate> result) {
         ReplayReload reload{accepted_->tree->document(), accepted_->styles};
         reload.offsets.emplace(accepted_->requested.begin(), accepted_->requested.end());
         reload.arguments = accepted_->arguments;
+        // Playback eases to requested offsets. A box that is at its own, such as one whose thumb is dragged, first
+        // takes it in a view that does not ease it.
+        if (auto still = settled_scrolls(reload.styles); still != reload.styles) {
+            auto jump = reload;
+            jump.styles = std::move(still);
+            if (auto jumped = replay_->apply(std::move(jump)); !jumped) {
+                fail_recording(jumped.diagnostics.front());
+                return result;
+            }
+        }
         if (auto reloaded = replay_->apply(std::move(reload)); !reloaded) {
             fail_recording(reloaded.diagnostics.front());
             return result;
         }
         replayed_arguments_ = accepted_->arguments;
         replayed_styles_ = accepted_->styles;
+        replayed_offsets_ = accepted_->easing_offsets();
     }
     if (!replayed())
         fail_recording(

@@ -1457,6 +1457,122 @@ void eased_scrollbar() {
           "A drag must scroll a box that is easing");
 }
 
+// A scroll box that names `scroll` glides to the offsets commands, focus and scrollbar keys request, follows a wheel
+// or a dragged thumb at once, takes input where it is shown, and plays back to every frame.
+void eased_scroll() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = viewport, .text = &text, .transitions = true});
+    std::string picked;
+    (void)app.command(Command("app.scroll", "Scroll").action("scrollbar"));
+    const auto mount = [&] {
+        for (int i = 0; i < 8; ++i)
+            (void)app.command(Command("app.pick" + std::to_string(i), "Pick").run([&, i](Change& change) {
+                change.on_accept([&, i] { picked += std::to_string(i); });
+            }));
+        return app.mount([&app] {
+            std::vector<Element> items;
+            for (int i = 0; i < 8; ++i)
+                items.push_back(
+                    Button("Item", "app.pick" + std::to_string(i)).id("item-" + std::to_string(i)).height(24.f));
+            const auto list = app.scroll("list").value_or(ScrollBox{});
+            return Row({ScrollView(std::move(items))
+                            .id("list")
+                            .height(60.f)
+                            .transition({.properties = {.scroll = true}, .duration = 1, .easing = Easing::linear}),
+                        VerticalScrollbar("List scroll", list.viewport.height, list.geometry, "scrollbar",
+                                          {.node = {.id = "bar"}, .target = "list"})})
+                .id("root");
+        });
+    };
+    take(mount());
+    const auto shown = [&] {
+        const auto presentation = app.presentation();
+        const auto node = *presentation.tree.find("list");
+        for (const auto& item : presentation.layout.boxes)
+            if (item.node == node) return item.scroll->offset.y;
+        throw std::runtime_error("The list is not shown");
+    };
+    const auto target = [&] { return app.scroll("list")->geometry.offset.y; };
+    const auto near = [](float a, float b) { return std::abs(a - b) < .01f; };
+    std::int64_t tick = 0;
+    std::vector<UiDrawList> frames;
+    const auto send = [&](auto data, CommandSource source = CommandSource::pointer) {
+        auto update = take(app.dispatch({std::chrono::microseconds{++tick}, data}, source));
+        frames.push_back(app.frame());
+        return update;
+    };
+    const auto advance = [&](double time) {
+        (void)take(app.advance(time));
+        frames.push_back(app.frame());
+    };
+    const auto scroll_to = [&](float y) {
+        (void)take(app.update([&](Change& change) { change.scroll("list", {0, y}); }));
+        frames.push_back(app.frame());
+    };
+    // A recording that starts in a scrolled view begins there.
+    scroll_to(8);
+    (void)take(app.advance(1));
+    frames.clear();
+    check(shown() == 8 && !app.transitioning(), "The list must have reached its offset");
+    check(app.record({.animation = ReplayAnimation::clock}).empty(), "A scrolled view must start a recording");
+
+    // A requested offset.
+    scroll_to(48);
+    check(target() == 48 && shown() == 8 && app.transitions_settle() == 2.0, "A scroll must start where it was shown");
+    advance(1.5);
+    check(near(shown(), 28), "Halfway, the content must be between the offsets");
+    const auto list = box(app, "list").origin;
+    (void)send(PointerDown{{1}, {list.x + 4, list.y + 4}});
+    (void)send(PointerUp{{1}, {list.x + 4, list.y + 4}});
+    check(picked == "1", "Input must find the row that is shown there");
+    // A focus reveal moves on from what is shown.
+    (void)take(app.focus(*app.presentation().tree.find("item-7")));
+    frames.push_back(app.frame());
+    const float end = target();
+    check(end > 48 && near(shown(), 28), "A reveal must retarget without a jump");
+    advance(2);
+    check(near(shown(), 28 + (end - 28) / 2), "A retargeted scroll must take its duration again");
+    // The wheel moves what is shown, at once.
+    const float from = shown();
+    (void)send(Scroll{{list.x + 4, list.y + 4}, {0, -10}});
+    check(near(shown(), from - 10) && target() == shown() && !app.transitioning(), "A wheel must not ease");
+    advance(2.25);
+    // A key on the thumb eases; a drag does not.
+    (void)take(app.focus(*app.presentation().tree.find("bar-thumb")));
+    const float before = shown();
+    (void)send(Navigate{Direction::up}, CommandSource::keyboard);
+    check(target() < before && shown() == before, "A key on the thumb must ease");
+    advance(2.5);
+    check(shown() < before && shown() > target(), "The key's step must be on its way");
+    advance(3.5);
+    check(shown() == target() && !app.transitioning(), "A scroll must end at its target");
+    const auto thumb = center(app, "bar-thumb");
+    (void)send(PointerDown{{1}, thumb});
+    (void)send(PointerMove{{1}, {thumb.x, thumb.y - 1000}});
+    check(target() == 0 && shown() == 0 && !app.transitioning(), "A dragged thumb must move its box at once");
+    (void)send(PointerUp{{1}, {thumb.x, thumb.y - 1000}});
+    // The same offset as an earlier scroll, from another place.
+    scroll_to(48);
+    advance(4);
+    check(near(shown(), 24), "A repeated scroll must ease again");
+    advance(5);
+
+    const auto recording = take(app.stop_recording());
+    const auto played = take(play_replay(recording, text));
+    std::size_t reached = 0;
+    for (const auto& generation : played.generations)
+        while (reached < frames.size() && generation.paint == frames[reached]) ++reached;
+    check(reached == frames.size() && played.generations.back().paint == app.frame(),
+          "A clocked recording must play back to every frame of a scroll");
+
+    // Without motion the offset is shown at once.
+    (void)take(app.update([&](Change& change) {
+        change.motion(Motion::reduced);
+        change.scroll("list", {0, 0});
+    }));
+    check(shown() == 0 && !app.transitioning(), "Reduced motion must not glide");
+}
+
 // The motion preference reaches the runtime's own easing and the styles it presents, and a rejected change keeps it.
 void motion_preferences() {
     PlaceholderTextShaper text;
@@ -4552,6 +4668,7 @@ int main() {
         eased_fills();
         eased_geometry();
         eased_scrollbar();
+        eased_scroll();
         motion_preferences();
         documents();
         bindings();

@@ -180,6 +180,7 @@ private:
     std::vector<Write> writes_;
     std::vector<std::function<void()>> accepted_;
     std::map<std::string, Point> scrolls_;
+    std::set<std::string> direct_; // Scroll boxes a wheel or a dragged thumb moves, which do not ease.
     std::optional<std::string> focus_;
     std::vector<std::string> reveal_;
     std::string control_;
@@ -266,6 +267,8 @@ struct RuntimeOptions {
     std::function<std::vector<Diagnostic>(const UiDrawList&)> prepare;
     // Eases what styles declare on the clock advance() supplies: the fields a `transition` names, geometry and
     // transform among them, boxes whose transition names `layout`, and the enter and exit fades of `child_presence`.
+    // Scroll boxes whose transition names `scroll` ease to the offsets a Change, a focus reveal or a scrollbar key
+    // requests, and follow a wheel or a dragged thumb at once.
     // A presentation whose target changes starts from what was shown at the last advanced time. Frame, input,
     // inspection and presentation() follow what is shown; scroll() and focus reveal use the targets. A child that
     // left takes no input while it fades. Off by default, for hosts that ease the presented styles themselves.
@@ -720,11 +723,13 @@ private:
     Result<bool> grab(View&, std::optional<NodeHandle> control) const;
     Result<std::unique_ptr<View>> prepare(Size viewport, const Offsets&, bool reveal,
                                           const std::optional<std::string>& focus = {},
-                                          std::span<const std::string> reveals = {});
+                                          std::span<const std::string> reveals = {},
+                                          const std::set<std::string>* direct = nullptr);
     Result<std::unique_ptr<View>> lay_out(Size viewport, const Offsets&, bool reveal,
                                           const std::optional<std::string>& focus,
                                           std::span<const std::string> reveals);
-    Result<bool> ease(Moving&, const UiTree&, std::span<const ResolvedStyle> styles, const LayoutResult&) const;
+    Result<bool> ease(Moving&, const UiTree&, std::span<const ResolvedStyle> styles, const LayoutResult&,
+                      std::span<const NodeHandle> direct = {}) const;
     Result<Shown> present(Moving&, const View&, std::span<const ResolvedStyle> styles, const LayoutResult&,
                           double time) const;
     // The paint of these styles at `time`, with children fading when the runtime eases transitions.
@@ -803,6 +808,7 @@ private:
     // Applies a step that mirrors input the runtime took; playback that rejects it leaves the session as it was.
     void mirror(ReplayStep);
     void mirror_clock();
+    std::vector<ResolvedStyle> settled_scrolls(std::vector<ResolvedStyle>) const;
     bool replayed() const;                             // Whether the session presents what the runtime accepted.
     std::optional<std::string> replayed_focus() const; // Author ID of the session's focus.
     void fail_recording(Diagnostic);
@@ -943,6 +949,7 @@ private:
     ReplayArguments replayed_arguments_; // The control arguments the recording's current view declares.
     // The target styles playback was last given, which can differ from the accepted ones while both show the same.
     std::vector<ResolvedStyle> replayed_styles_;
+    std::map<std::string, Point> replayed_offsets_; // Of the scroll boxes that ease, as last recorded.
     CommandExecutor executor_;
     std::uint64_t generation_ = 0, sequence_ = 0;
 };

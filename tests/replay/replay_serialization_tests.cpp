@@ -721,6 +721,10 @@ void transition_styles_round_trip() {
     check(moving.find("\"properties\":[\"background\",\"box_shadow\",\"outline\",\"layout\"]") != std::string::npos &&
               load(moving) == source,
           "A layout transition encodes and loads as the last property");
+    source.styles[0].transition->properties.scroll = true;
+    const auto scrolling = save(source);
+    check(scrolling.find("\"layout\",\"scroll\"]") != std::string::npos && load(scrolling) == source,
+          "A scroll transition must encode after the layout and load");
     source.styles[0].transition->timings.outline = kumihimo::TransitionTiming{.25f, kumihimo::Easing::linear};
     const auto timed = save(source);
     check(timed.find("\"timings\":{\"outline\":{\"duration\":0.25,\"easing\":\"linear\"}}") != std::string::npos &&

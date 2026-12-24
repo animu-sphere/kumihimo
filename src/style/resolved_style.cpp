@@ -169,11 +169,12 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
             {&TransitionTimings::bottom, &TransitionProperties::bottom},
             {&TransitionTimings::transform, &TransitionProperties::transform},
             {&TransitionTimings::layout, &TransitionProperties::layout},
+            {&TransitionTimings::scroll, &TransitionProperties::scroll},
         };
         static constexpr const char* names[] = {
-            "/opacity", "/background", "/border_color", "/color",  "/corner_radius", "/box_shadow",
-            "/outline", "/width",      "/height",       "/margin", "/padding",       "/gap",
-            "/left",    "/top",        "/right",        "/bottom", "/transform",     "/layout"};
+            "/opacity", "/background", "/border_color", "/color",   "/corner_radius", "/box_shadow", "/outline",
+            "/width",   "/height",     "/margin",       "/padding", "/gap",           "/left",       "/top",
+            "/right",   "/bottom",     "/transform",    "/layout",  "/scroll"};
         const auto timings = path + "/transition/timings";
         for (std::size_t i = 0; i < std::size(fields); ++i) {
             const auto& own = transition.timings.*fields[i].first;
