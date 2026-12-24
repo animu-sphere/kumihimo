@@ -1,3 +1,4 @@
+#include <kumihimo/render/cpu_renderer.hpp>
 #include "mcp_client.hpp"
 #include <iostream>
 
@@ -171,6 +172,40 @@ void permissions() {
     expect(size(at(client.ask(modern(3, "tools/list")), {"result", "tools"})) == 6, "The host's change must show", {});
 }
 
+struct Blocks final : GlyphRasterizer {
+    std::uint64_t face_revision(FontId) const override { return 1; }
+    Result<GlyphBitmap> rasterize(const GlyphRasterRequest&) override {
+        return {GlyphBitmap{5, 7, 0, 7, std::vector<std::uint8_t>(35, 255)}, {}};
+    }
+};
+void pictures() {
+    Blocks blocks;
+    GlyphCache cache(blocks);
+    CpuFrameCapture frames(&cache);
+    Host host(Access::read, &frames);
+    Client client(host);
+    const auto list = client.ask(modern(1, "tools/list"));
+    expect(at(list, {"result", "tools", "4", "name"}) == text("ui_capture") &&
+               at(list, {"result", "tools", "4", "annotations", "readOnlyHint"}) == JsonValue{true},
+           "A session that takes pictures must list ui_capture", list);
+    const auto taken = client.ask(tool(2, "ui_capture", "{}"));
+    const auto content = at(taken, {"result", "structuredContent"});
+    expect(at(taken, {"result", "isError"}) == JsonValue{false} && size(at(taken, {"result", "content"})) == 2 &&
+               at(taken, {"result", "content", "1", "type"}) == text("image") &&
+               at(taken, {"result", "content", "1", "mimeType"}) == text("image/png") &&
+               std::get<std::string>(at(taken, {"result", "content", "1", "data"}).value).starts_with("iVBOR"),
+           "A picture must be an image item", taken);
+    expect(at(content, {"image", "width"}) == number(320) && at(content, {"image", "data"}) == JsonValue{} &&
+               json(std::get<std::string>(at(taken, {"result", "content", "0", "text"}).value)) == content,
+           "The structured content must describe the picture without its bytes", content);
+    expect(told(client.ask(tool(3, "ui_capture", R"({"scale":2})")), "invalid_params"), "An unknown argument", {});
+
+    Host plain;
+    Client other(plain);
+    expect(told(other.ask(tool(1, "ui_capture", "{}")), "capture_unavailable"),
+           "A host without pictures must refuse one", {});
+}
+
 void waits() {
     Host host;
     Client client(host);
@@ -201,6 +236,7 @@ int main() {
         messages();
         initialize();
         permissions();
+        pictures();
         waits();
         std::cout << "MCP tests passed\n";
         return 0;

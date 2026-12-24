@@ -1,9 +1,11 @@
 #include <kumihimo/agent/session.hpp>
+#include <kumihimo/inspection/offscreen_runner.hpp>
 #include <kumihimo/ui/view_schema.hpp>
 #include "../inspection/command_json.hpp"
 #include "../ui/json_detail.hpp"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <utility>
 
 namespace kumihimo::agent {
@@ -365,6 +367,47 @@ Result<Verification> Session::verify(std::span<const UiInvariant> invariants) {
     return {Verification{revisions_.back().number, runtime_->presentation().commands.generation(),
                          std::move(*report.value)},
             {}};
+}
+
+Result<Picture> Session::capture() {
+    const auto fail = [](std::vector<Diagnostic> diagnostics) {
+        return Result<Picture>{std::nullopt, std::move(diagnostics)};
+    };
+    if (!options_.frames)
+        return fail({error("capture_unavailable", {}, "The host lets this session take no pictures.")});
+    if (auto errors = observe(); !errors.empty()) return fail(std::move(errors));
+    const auto seen = see(*runtime_, options_.exposure);
+    if (!seen) return fail(seen.diagnostics);
+    const auto presentation = runtime_->presentation();
+    std::vector<NodeHandle> withheld;
+    for (std::uint32_t i = 0; i < presentation.tree.size(); ++i)
+        if (seen.value->access[i] == Access::none || seen.value->sensitive[i])
+            withheld.push_back({presentation.tree.root().tree, i});
+    std::optional<UiDrawList> partial;
+    if (!withheld.empty()) {
+        auto painted = runtime_->frame_without(withheld);
+        if (!painted) return fail(std::move(painted.diagnostics));
+        partial = std::move(*painted.value);
+    }
+    const auto generation = presentation.commands.generation();
+    const auto viewport = runtime_->viewport();
+    const auto extent = capture_extent(viewport, 1);
+    if (!extent) return fail(extent.diagnostics);
+    if (std::uint64_t(extent.value->width) * extent.value->height > max_capture_bytes / 4)
+        return fail({error("out_of_range", "/viewport", "The frame has more pixels than one capture may hold.")});
+    const auto time = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::duration<double>(std::max(0., runtime_->time())));
+    auto image = options_.frames->capture({static_cast<std::size_t>(generation), viewport, 1, *extent.value,
+                                           partial ? &*partial : &runtime_->frame(), time});
+    if (!image) {
+        if (image.diagnostics.empty())
+            image.diagnostics.push_back(error("capture_failed", {}, "The host's renderer gave no frame."));
+        return fail(std::move(image.diagnostics));
+    }
+    if (image.value->extent != *extent.value || image.value->format != CaptureFormat::rgba8_srgb ||
+        image.value->pixels.size() != std::size_t(extent.value->width) * extent.value->height * 4)
+        return fail({error("capture_mismatch", {}, "The host's renderer gave a frame of another size or format.")});
+    return {Picture{revisions_.back().number, generation, viewport, std::move(*image.value)}, {}};
 }
 
 // Whether the host lets this session make the entry do this; the runtime decides whether it can now.

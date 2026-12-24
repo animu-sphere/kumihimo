@@ -1,4 +1,5 @@
 #include "protocol.hpp"
+#include "../../src/detail/png_encoder.hpp"
 #include "../../src/inspection/command_json.hpp"
 #include "../../src/ui/json_detail.hpp"
 #include <algorithm>
@@ -370,6 +371,10 @@ UiInvariant invariant(const JsonValue& value, const std::string& path) {
     read.done();
     return result;
 }
+JsonValue size_json(Size size) {
+    return JsonValue{Object{{"width", JsonValue{static_cast<double>(size.width)}},
+                            {"height", JsonValue{static_cast<double>(size.height)}}}};
+}
 JsonValue rect_json(const Rect& rect) {
     const auto amount = [](float value) { return JsonValue{static_cast<double>(value)}; };
     return JsonValue{Object{{"x", amount(rect.origin.x)},
@@ -413,9 +418,37 @@ Object verify(agent::Session& session, const Object& params, const Limits&) {
     for (const auto& result : report.results) results.push_back(result_json(result, generation));
     return {{"revision", revision_text(revision)},
             {"passed", JsonValue{report.passed()}},
-            {"viewport", JsonValue{Object{{"width", JsonValue{static_cast<double>(report.viewport->width)}},
-                                          {"height", JsonValue{static_cast<double>(report.viewport->height)}}}}},
+            {"viewport", size_json(*report.viewport)},
             {"results", JsonValue{std::move(results)}}};
+}
+
+std::string base64(std::string_view bytes) {
+    constexpr std::string_view digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve((bytes.size() + 2) / 3 * 4);
+    for (std::size_t i = 0; i < bytes.size(); i += 3) {
+        const auto left = std::min<std::size_t>(3, bytes.size() - i);
+        std::uint32_t group = 0;
+        for (std::size_t k = 0; k < 3; ++k)
+            group = group << 8 | (k < left ? static_cast<unsigned char>(bytes[i + k]) : 0u);
+        for (std::size_t k = 0; k < 4; ++k) out += k <= left ? digits[group >> (18 - 6 * k) & 63] : '=';
+    }
+    return out;
+}
+
+Object capture(agent::Session& session, const Object& params, const Limits&) {
+    Reader(params, "").done();
+    const auto taken = session.capture();
+    if (!taken) throw from_diagnostics(taken.diagnostics);
+    const auto& picture = *taken.value;
+    const auto png = kumihimo::detail::encode_png(picture.image);
+    if (!png) throw from_diagnostics(png.diagnostics);
+    return {{"revision", revision_text(picture.revision)},
+            {"viewport", size_json(picture.viewport)},
+            {"image", JsonValue{Object{{"mime_type", text("image/png")},
+                                       {"width", number(picture.image.extent.width)},
+                                       {"height", number(picture.image.extent.height)},
+                                       {"data", text(base64(*png.value))}}}}};
 }
 
 // What one ui.wait waits for, read from its params.
@@ -517,6 +550,7 @@ constexpr Method methods[]{
     {"ui.act", act},
     {"ui.diff", diff},
     {"ui.verify", verify},
+    {"ui.capture", capture},
     {"ui.wait", wait},
     {"ui.cancel", cancel},
 };
@@ -537,6 +571,7 @@ Object capabilities(agent::Session& session, const Object& params, const Limits&
             // Whether the host lets this session act on anything; entries list what each accepts.
             {"operate", JsonValue{exposure.access == agent::Access::operate || operates(exposure.elements) ||
                                   operates(exposure.commands)}},
+            {"capture", JsonValue{session.captures()}}, // Whether the host lets this session take pictures.
             {"limits", JsonValue{Object{{"message_bytes", number(limits.max_message_bytes)},
                                         {"response_bytes", number(limits.max_response_bytes)},
                                         {"batch", number(limits.max_batch)},

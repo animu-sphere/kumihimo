@@ -52,8 +52,9 @@ inline void expect(bool condition, const std::string& message, const JsonValue& 
 constexpr std::string_view secret = "hunter2-secret";
 
 struct Host {
-    explicit Host(Access access = Access::operate)
-        : session(app, {.exposure = {.access = access, .elements = {}, .commands = {}, .sensitive = {"password"}}}) {
+    explicit Host(Access access = Access::operate, FrameCapture* frames = nullptr)
+        : session(app, {.exposure = {.access = access, .elements = {}, .commands = {}, .sensitive = {"password"}},
+                        .frames = frames}) {
         using authoring::Change;
         using authoring::Command;
         (void)app.command(Command("form.fail", "Fail").run([](Change& change) {

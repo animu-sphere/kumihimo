@@ -127,7 +127,20 @@ for item in before + after:
 sys.exit(bool(before or after))
 ```
 
-To check a change to the program instead, run the same declarations against the build before it and the build after it. The [protocol](../reference/agent-rpc.md#methods) lists the checks. They read the layout and the meaning, not the pixels; for those, compare [snapshot bundles](inspector-hierarchy.md#snapshot-bundles).
+To check a change to the program instead, run the same declarations against the build before it and the build after it. The [protocol](../reference/agent-rpc.md#methods) lists the checks. They read the layout and the meaning, not the pixels; for those, [take a picture](#take-a-picture) or compare [snapshot bundles](inspector-hierarchy.md#snapshot-bundles).
+
+## Take a picture
+
+`ui.capture` renders the UI as it is, with or without a window. With the `call` of the [first example](#drive-the-settings-starter):
+
+```python
+import base64
+
+picture = call("ui.capture")["image"]
+pathlib.Path("form.png").write_bytes(base64.b64decode(picture["data"]))
+```
+
+Two pictures of one state are the same bytes, so comparing them shows whether a change is visible. Without a window the Settings starter draws placeholder marks for letters; with `--native` it draws the window's own. Read text with `ui.query`, not from a picture.
 
 ## Give the tools to a model
 
@@ -217,6 +230,7 @@ queue.drain(session);
 - `serve_stdio` blocks, so it has a thread. Requests run in `drain`, on the thread that owns the runtime.
 - Standard output belongs to the protocol from then on. Write logs to standard error.
 - A session reads only, unless its host says more. Acting on a control needs `operate` on both the element and the command it requests. List fields such as passwords as `sensitive`.
+- A session takes no pictures until `SessionOptions::frames` lends it a renderer, such as a [`CpuFrameCapture`](../../include/kumihimo/render/cpu_renderer.hpp) with the glyph cache of your frames. Hidden and sensitive elements are left out of them.
 - Close the queue when the application ends first. The reader returns once its blocked read ends, when the parent closes the input.
 
 [`serve_agent`](../../examples/settings-starter/main.cpp) in the Settings starter is the whole loop for a host without a window. To accept connections by name instead, listen once the UI thread can be woken:

@@ -2,6 +2,7 @@
 
 #include <kumihimo/inspection/invariants.hpp>
 #include <kumihimo/inspection/semantic_diff.hpp>
+#include <kumihimo/render/capture.hpp>
 #include <kumihimo/ui/runtime.hpp>
 #include <deque>
 #include <map>
@@ -121,6 +122,14 @@ struct Verification {
     InvariantReport report;
 };
 
+// The accepted frame as pixels, at one pixel per logical unit.
+struct Picture {
+    std::uint64_t revision = 0;
+    std::uint64_t generation = 0; // The command generation, as in SemanticIdentity.
+    Size viewport;
+    CapturedImage image;
+};
+
 struct ActionDescriptor {
     Action action = Action::activate;
     std::string_view name; // As JSON spells it, such as "set_value".
@@ -157,7 +166,8 @@ struct Exposure {
     // By command ID, for running the command by ID and for acting on a control that requests it.
     std::map<std::string, Access, std::less<>> commands;
     // Author IDs of elements whose values are left out, with everything below them, such as a password field. Names
-    // read from their content are left out too; names from a label stay. Their values can still be set.
+    // read from their content are left out too; names from a label stay. Their values can still be set. A picture
+    // leaves out all they paint.
     std::set<std::string, std::less<>> sensitive;
 };
 
@@ -167,6 +177,9 @@ struct SessionOptions {
     // revision is kept in any case.
     std::size_t max_revisions = 64;
     std::size_t max_revision_bytes = std::size_t(8) << 20;
+    // Renders Session::capture, on the session's thread; without it the session takes no pictures. It is borrowed and
+    // must outlive the session. Give it the glyphs and images the host's own frames use.
+    FrameCapture* frames = nullptr;
 };
 
 // Borrows a runtime, which must outlive it, on the runtime's thread. A revision numbers one meaning of the UI, its
@@ -181,6 +194,7 @@ public:
     Session& operator=(const Session&) = delete;
 
     const Exposure& exposure() const noexcept { return options_.exposure; }
+    bool captures() const noexcept { return options_.frames != nullptr; }
     // Replaces what the caller may see and do, from the next request on. Earlier revisions could hold what is hidden
     // now, so they are dropped and changes_since asks for a new read.
     void expose(Exposure);
@@ -199,6 +213,10 @@ public:
     // viewport. Targets are author IDs or roles and names, without a scope. A report that did not pass is a success
     // of this call; look at report.passed(). Layout is not meaning, so a report can change within one revision.
     Result<Verification> verify(std::span<const UiInvariant>);
+    // Renders the accepted frame without what hidden and sensitive elements paint; exposed elements inside a hidden one
+    // stay. Space such an element takes stays empty. Paint is not meaning, so pictures can differ within one revision.
+    // Fails with capture_unavailable when the host gave no SessionOptions::frames.
+    Result<Picture> capture();
     // Runs one action on one entry with CommandSource::agent.
     Outcome act(const Request&);
     // Runs a command by ID without a control.
