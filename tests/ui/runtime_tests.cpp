@@ -4175,6 +4175,51 @@ public:
 };
 } // namespace
 
+// The inspection is captured when it is read, and says what a capture of the accepted presentation says.
+void lazy_inspection() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = viewport, .text = &text});
+    const auto count = app.state("count", 0);
+    (void)app.command(Command("app.add", "Add").run([count](Change& change) { change.set(count, count.read() + 1); }));
+    take(app.mount([count] {
+        return Column({Text("Count " + std::to_string(count.read())).id("count"), Button("Add", "app.add").id("add"),
+                       Button("More", "app.add").id("more")});
+    }));
+    const auto matches = [&] {
+        const auto shown = app.presentation();
+        const auto expected = take(capture_inspection({&shown.tree, shown.styles, &shown.layout, {}, shown.focused}));
+        const auto& actual = app.inspection();
+        if (actual.generation != expected.generation || actual.semantics != expected.semantics ||
+            actual.elements.size() != expected.elements.size())
+            return false;
+        for (std::size_t i = 0; i < expected.elements.size(); ++i) {
+            auto element = actual.elements[i];
+            element.source.reset();
+            if (element != expected.elements[i]) return false;
+        }
+        return true;
+    };
+    const auto entry = [&](std::string_view id) {
+        const auto& all = app.inspection();
+        const auto node = take(resolve_target(all, AuthorIdTarget{std::string(id)}));
+        return all.semantics.nodes[*all.elements[node.index].semantic];
+    };
+    check(matches(), "A mounted presentation is captured when it is read");
+    take(app.invoke("app.add"));
+    take(app.invoke("app.add"));
+    check(take(app.semantic("count")).name == "Count 2" && matches(), "The capture follows the last replacement");
+    const auto& held = app.inspection();
+    for (const auto* id : {"add", "more"}) {
+        take(app.dispatch({1us, FocusNext{}}, CommandSource::keyboard));
+        const auto read = take(app.semantic(id));
+        check(app.focused() == id && read.focused && read == entry(id) && matches(),
+              "A focus move is in the semantic entry and in the capture");
+    }
+    check(held.generation == app.inspection().generation, "A reference stays valid across focus moves");
+    check(!app.semantic("absent") && app.semantic("absent").diagnostics.front().code == "target_not_found",
+          "An unknown author ID keeps its diagnostic");
+}
+
 // A host-owned profiler records each call as a frame with its stages, outcome and counters, and changes nothing the
 // runtime presents.
 void profiling() {
@@ -4351,6 +4396,7 @@ int main() {
         ime_routing();
         replay_recording();
         host_integration();
+        lazy_inspection();
         profiling();
         std::cout
             << "Runtime facade command, input, rejection, resize, scrolling, text editing, clipboard, caret placement, capture, focus, "
