@@ -575,6 +575,16 @@ public:
     Result<RuntimeUpdate> ime(ImeStep, CommandSource = CommandSource::keyboard);
     // Activates the control with this author ID through its semantic entry, as assistive technology would.
     Result<RuntimeUpdate> activate(std::string_view author_id, CommandSource = CommandSource::accessibility);
+    // The same for a control of the accepted presentation, with or without an author ID, and for the other actions its
+    // semantic entry exposes, `expand` and `collapse`. A node of an earlier presentation is a stale_target.
+    Result<RuntimeUpdate> act(NodeHandle, std::string_view binding, CommandSource = CommandSource::accessibility);
+    // Moves focus to this control and scrolls it into view, as Tab does; fails when it cannot take focus.
+    Result<RuntimeUpdate> focus(NodeHandle, CommandSource = CommandSource::accessibility);
+    // Replaces the whole text of this text field through its command with Change::edited(), as typing over a full
+    // selection does, whether or not it has focus. A NumberInput or VectorInput component then applies the text as
+    // Enter does; text that is not a number fails that command and stays as the draft. Fails with
+    // runtime_text_target for a node that is no text field; an open composition in the field fails the edit.
+    Result<RuntimeUpdate> set_text(NodeHandle, std::string text, CommandSource = CommandSource::accessibility);
     // Requests a command by ID without a control, such as from a menu shortcut or an agent.
     Result<RuntimeUpdate> invoke(std::string_view command, CommandArguments = {}, CommandSource = CommandSource::agent);
     Result<RuntimeUpdate> invoke(const CommandHandle& command, CommandArguments arguments = {},
@@ -626,6 +636,7 @@ public:
     // record() starts a new one. recording() then fails with runtime_replay_inactive.
     Result<ReplayRecording> stop_recording();
 
+    bool mounted() const noexcept { return accepted_ != nullptr; }
     // The accepted presentation. Valid after a successful mount, until the next accepted replacement.
     const UiDrawList& frame() const;
     // Captured by the first call after the presentation changes, so a host that does not inspect does not pay for it;
@@ -637,6 +648,8 @@ public:
     std::optional<std::string> focused() const; // Author ID of the focused control, when it has one.
     // Whether the focused control is a text field that takes input, so a host attaches its IME to it.
     bool editing() const;
+    // Whether this node of the accepted presentation is a text field, which set_text() edits while it takes input.
+    bool takes_text(NodeHandle) const;
     // Author ID of the text field holding the open composition; absent when none is open.
     std::optional<std::string> composing() const;
     // The logical caret rectangle in the composing text field, else the focused one, as its value Text presents
@@ -774,6 +787,8 @@ private:
     // take input or absent; keeps the composition when its command cannot run, to try again later.
     Result<RuntimeUpdate> settle(Result<RuntimeUpdate>, CommandSource);
     Result<RuntimeUpdate> reveal(RuntimeUpdate);
+    Result<RuntimeUpdate> perform(NodeHandle, std::string_view binding, CommandSource);
+    Result<RuntimeUpdate> replace_text(NodeHandle, std::string, CommandSource);
     void accept(std::unique_ptr<View>);
     Result<RuntimeUpdate> unmounted() const;
     // What a full composition of the view reports, with the local states it would add left out again.

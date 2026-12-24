@@ -1,4 +1,5 @@
 add_library(kumihimo_core
+    src/agent/session.cpp
     src/ui/document.cpp
     src/ui/tree.cpp
     src/ui/serialization.cpp

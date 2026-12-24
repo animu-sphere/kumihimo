@@ -2749,21 +2749,81 @@ Result<RuntimeUpdate> Runtime::settle(Result<RuntimeUpdate> result, CommandSourc
     return cancelled;
 }
 
+Result<RuntimeUpdate> Runtime::perform(NodeHandle node, std::string_view binding, CommandSource source) {
+    const auto current = accepted_->semantic();
+    auto action = request_semantic_action(current, node, binding);
+    if (!action) return fail<RuntimeUpdate>(action);
+    // A copy: the request replaces the tree that holds the ID.
+    const auto id = accepted_->tree->get(node)->id;
+    auto invocation = accepted_->commands.resolve_action(current, *action.value, accepted_->commands.generation(),
+                                                         accepted_->arguments_for(*action.value), source, ++sequence_);
+    auto result = settle(execute(std::move(invocation), {}), source);
+    if (replay_ && result && id) mirror(ReplaySemanticAction{AuthorIdTarget{*id}, std::string(binding)});
+    return recorded(std::move(result));
+}
+
 Result<RuntimeUpdate> Runtime::activate(std::string_view author_id, CommandSource source) {
     return profiled([&]() -> Result<RuntimeUpdate> {
         if (!accepted_) return unmounted();
         auto target = resolve(author_id);
         if (!target) return fail<RuntimeUpdate>(target);
-        const auto current = accepted_->semantic();
-        auto action = request_semantic_action(current, *target.value, "activate");
-        if (!action) return fail<RuntimeUpdate>(action);
-        auto invocation =
-            accepted_->commands.resolve_action(current, *action.value, accepted_->commands.generation(),
-                                               accepted_->arguments_for(*action.value), source, ++sequence_);
-        auto result = settle(execute(std::move(invocation), {}), source);
-        if (replay_ && result) mirror(ReplaySemanticAction{AuthorIdTarget{std::string(author_id)}});
-        return recorded(std::move(result));
+        return perform(*target.value, "activate", source);
     });
+}
+
+Result<RuntimeUpdate> Runtime::act(NodeHandle node, std::string_view binding, CommandSource source) {
+    return profiled([&]() -> Result<RuntimeUpdate> {
+        if (!accepted_) return unmounted();
+        return perform(node, binding, source);
+    });
+}
+
+Result<RuntimeUpdate> Runtime::focus(NodeHandle node, CommandSource source) {
+    return profiled([&]() -> Result<RuntimeUpdate> {
+        if (!accepted_) return unmounted();
+        auto focus = accepted_->focus;
+        auto moved = focus.focus(accepted_->hit(), node);
+        if (!moved) return fail<RuntimeUpdate>(moved);
+        auto shown = show(*accepted_, std::move(focus), moved.value->focused, accepted_->pointer, accepted_->pointers);
+        if (!shown) return fail<RuntimeUpdate>(shown);
+        RuntimeUpdate update;
+        update.replaced = *shown.value;
+        return recorded(settle(reveal(std::move(update)), source));
+    });
+}
+
+Result<RuntimeUpdate> Runtime::set_text(NodeHandle field, std::string text, CommandSource source) {
+    return profiled([&]() -> Result<RuntimeUpdate> {
+        if (!accepted_) return unmounted();
+        return recorded(settle(replace_text(field, std::move(text), source), source));
+    });
+}
+
+Result<RuntimeUpdate> Runtime::replace_text(NodeHandle field, std::string text, CommandSource source) {
+    if (!takes_text(field))
+        return fail<RuntimeUpdate>(
+            error("runtime_text_target", "Name a text field of the accepted presentation to set its text."));
+    // Copies: the request replaces the view that holds them.
+    const auto id = *accepted_->tree->get(field)->id;
+    auto state = accepted_->edits.find(id)->second;
+    const bool number = number_input(*accepted_->tree->get(field));
+    // Offsets stay unless the field has focus, which an edit reveals as typing does.
+    const bool reveal = accepted_->focused == field;
+    state.anchor = 0;
+    state.caret = state.text.size();
+    auto result = edit(field, state, TextEditInsert{std::move(text)}, {}, source, reveal);
+    if (!number || !result || result.value->executions.back().outcome.status != CommandOutcomeStatus::success)
+        return result;
+    const auto edited = accepted_->tree->find(id);
+    if (!edited || !takes_text(*edited)) return result;
+    Change change;
+    change.adjust_ = NumberAdjust{NumberAdjust::Kind::apply};
+    return request(*edited, std::move(*result.value), std::move(change), source, reveal);
+}
+
+bool Runtime::takes_text(NodeHandle node) const {
+    const auto* found = accepted_ ? accepted_->tree->get(node) : nullptr;
+    return found && found->id && accepted_->edits.contains(*found->id);
 }
 
 Result<RuntimeUpdate> Runtime::invoke(std::string_view command, CommandArguments arguments, CommandSource source) {
