@@ -491,6 +491,62 @@ view V {
           "format_view must keep slot declarations and the props a fill takes");
 }
 
+// A component whose root is a widget of several parts names them by its invocation's ID, also through another
+// component, and keeps whether its list is open as state of its own.
+void composite_roots() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = {400, 600}, .text = &text});
+    const auto value = app.state("value", std::string("a"));
+    app.state("shared", false);
+    for (const auto* name : {"second", "third"}) app.state(name, std::string("a"));
+    take(app.mount(take(Runtime::load_view(R"view(
+component Choice {
+    prop value: binding<string>
+    state open: bool = false
+    ComboBox {
+        label: "Choice"
+        selected: bind(value)
+        open: bind(open)
+        Option { key: a  label: "A" }
+        Option { key: b  label: "B" }
+    }
+}
+component Bare {
+    ComboBox {
+        label: "Bare"
+        selected: bind(third)
+        open: bind(shared)
+        Option { key: a  label: "A" }
+        Option { key: b  label: "B" }
+    }
+}
+component Through { Bare { } }
+component Named { Column { id: "own" } }
+component Renamed { Named { } }
+view V {
+    Column {
+        Choice { id: one  value: bind(value) }
+        Choice { id: two  value: bind(second) }
+        Through { id: through }
+        Named { id: named }
+        Renamed { id: renamed }
+    }
+}
+)view",
+                                           "v.kumihimo"))));
+    take(app.activate("one"));
+    check(take(app.semantic("one")).expanded == true && take(app.semantic("two")).expanded != true,
+          "A ComboBox at a component's root must take the invocation's ID and open alone");
+    take(app.activate("one-option-b"));
+    check(value.read() == "b" && take(app.semantic("one")).expanded != true,
+          "A ComboBox at a component's root must choose and close");
+    const auto there = [&](const char* id) {
+        return resolve_target(app.inspection(), AuthorIdTarget{id}).value.has_value();
+    };
+    check(there("through") && there("through-option-a") && there("named/own") && there("renamed"),
+          "A root must take the invocation's ID through another component unless it writes its own");
+}
+
 void view_diagnostics() {
     PlaceholderTextShaper text;
     const auto problem = [&](const std::string& source, std::string_view code, std::string_view covered,
@@ -589,6 +645,7 @@ int main() {
         misuse();
         view_states();
         slot_props();
+        composite_roots();
         view_diagnostics();
         churn();
     } catch (const std::exception& error) {

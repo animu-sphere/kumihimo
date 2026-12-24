@@ -34,6 +34,40 @@ component Level {
     Slider { label: label  value: bind(value)  min: min  max: max  step: step  classes: "control" }
 }
 
+// The categories, scrolled and marked with "* " where selected. What a category looks like is its caller's: each one's
+// `row` slot passes the section and the label to show. The Slot's `key` keeps a row's IDs with its section.
+component Categories {
+    prop selected: string
+    slot row(section: string, label: string)
+    ScrollView {
+        height: 64
+        gap: 12
+        // Each section is a record of its `id` and `label`.
+        for section in sections {
+            if selected == section.id {
+                Slot { name: row  key: section.id  section: section.id  label: "* " + section.label }
+            } else {
+                Slot { name: row  key: section.id  section: section.id  label: section.label }
+            }
+        }
+    }
+}
+
+// The Density ComboBox. Whether its list is open is state of its own, which neither the view nor the host supplies.
+component DensityChoice {
+    prop value: binding<string>
+    state open: bool = false
+    ComboBox {
+        label: "Density"
+        selected: bind(value)
+        open: bind(open)
+        classes: "control"
+        Option { key: compact  label: "Compact" }
+        Option { key: comfortable  label: "Comfortable" }
+        Option { key: spacious  label: "Spacious" }
+    }
+}
+
 view Settings {
     // The view's interface: what it reads, binds and requests. Mounting rejects a host that supplies less.
     input sections: list<record>
@@ -51,7 +85,6 @@ view Settings {
     binding volume: int
     binding scale: float
     binding density: string
-    binding density_open: bool
     command settings.apply
     command settings.cancel
     command settings.scroll
@@ -69,28 +102,15 @@ view Settings {
             min_first: 96
             min_second: 240
             handle_size: 8
-            ScrollView {
+            Categories {
                 id: categories
-                height: 64
-                gap: 12
-                // Each section is a record of its `id` and `label`; the selected one's Button is marked with "* ".
-                for section in sections {
-                    if selected == section.id {
-                        Button {
-                            key: section.id
-                            id: "section-" + section.id
-                            label: "* " + section.label
-                            on activate: settings.select(id: section.id)
-                            classes: "control"
-                        }
-                    } else {
-                        Button {
-                            key: section.id
-                            id: "section-" + section.id
-                            label: section.label
-                            on activate: settings.select(id: section.id)
-                            classes: "control"
-                        }
+                selected: selected
+                slot row(section, label) {
+                    Button {
+                        id: "select"
+                        label: label
+                        on activate: settings.select(id: section)
+                        classes: "control"
                     }
                 }
             }
@@ -151,16 +171,7 @@ view Settings {
                         Level { id: scale  label: "Scale"  value: bind(scale)  min: 0.75  max: 2  step: 0.25 }
                     }
                     // The ComboBox's list is composed under the view's root after ordinary content.
-                    ComboBox {
-                        id: density
-                        label: "Density"
-                        selected: bind(density)
-                        open: bind(density_open)
-                        classes: "control"
-                        Option { key: compact  label: "Compact" }
-                        Option { key: comfortable  label: "Comfortable" }
-                        Option { key: spacious  label: "Spacious" }
-                    }
+                    DensityChoice { id: density  value: bind(density) }
                 }
                 VerticalScrollbar {
                     id: "settings-scrollbar"
