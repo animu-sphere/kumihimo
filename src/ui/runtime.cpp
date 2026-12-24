@@ -81,8 +81,8 @@ std::unique_ptr<const StyleSheet> merged(const StyleSheet& host, const StyleShee
 // rejects the replacement with the view's diagnostics. Mount and reload compose the whole view first, so what a
 // collapsed Section or an unselected Tab holds is checked there and again when it shows.
 std::function<Element()> view_composition(LoadedView view, const ViewScope& names) {
-    return [view = std::move(view), &names] {
-        auto element = detail::compose_presented(view, names);
+    return [view = std::move(view), &names, memo = detail::view_memo()] {
+        auto element = detail::compose_presented(view, names, *memo);
         if (!element) return detail::rejected_element(std::move(element.diagnostics));
         return std::move(*element.value);
     };
@@ -370,8 +370,9 @@ struct Runtime::View {
     std::optional<CommandRegistry> registry;
     ValidationContext actions;
     std::unique_ptr<UiTree> tree;
-    std::vector<StyleDeclarations> instance; // The composition's instance styles, to resolve again.
-    std::vector<WidgetDefault> defaults;     // Its widget defaults, likewise.
+    // The composition's lowering: its instance styles and widget defaults, to resolve again, its source map, and what
+    // the next lowering reuses.
+    authoring::detail::Lowered lowered;
     std::vector<ResolvedStyle> styles;
     Size viewport;
     LayoutResult layout;
@@ -382,7 +383,6 @@ struct Runtime::View {
     InteractionState state; // What `styles` were resolved for.
     // The offsets requested of its scroll boxes by author ID, before layout clamped them.
     std::map<std::string, Point, std::less<>> requested;
-    DocumentSourceMap sources;
     std::map<std::string, TextEditState, std::less<>> edits; // Text fields' presented states by author ID.
     std::map<std::string, SliderControl, std::less<>> sliders;
     std::map<std::string, ScrollbarControl, std::less<>> scrollbar_controls;
@@ -437,7 +437,7 @@ struct Runtime::View {
     void validate_snapshot() { validated.hold(tree.get(), styles, &layout); }
     HitTestInput hit() const { return {tree.get(), styles, &layout}; }
     SemanticInput semantic() const { return {tree.get(), styles, &layout, focused}; }
-    InspectionInput inspection_input() const { return {tree.get(), styles, &layout, &sources, focused}; }
+    InspectionInput inspection_input() const { return {tree.get(), styles, &layout, &lowered.sources, focused}; }
     const InspectionSnapshot& inspection() const {
         if (!inspected) {
             captured = std::move(capture_inspection(inspection_input()).value).value();
@@ -490,7 +490,7 @@ struct Runtime::View {
 
 // A stage of this view failed; its diagnostics are located through the view's source map.
 template<class T, class U> Result<T> Runtime::located(const View& view, Result<U>& result) {
-    return {std::nullopt, locate(view.tree->document(), view.sources, std::move(result.diagnostics))};
+    return {std::nullopt, locate(view.tree->document(), view.lowered.sources, std::move(result.diagnostics))};
 }
 
 Result<std::vector<ResolvedStyle>> Runtime::checked(Result<std::vector<ResolvedStyle>> styles) const {
@@ -513,7 +513,8 @@ Result<std::optional<Runtime::Restyled>> Runtime::restyle(const View& view, cons
     using R = std::optional<Restyled>;
     auto styles = [&] {
         auto scope = profile_stage(options_.profiler, CpuStage::style);
-        return checked(resolve_styles({view.tree.get(), sheet_, state, view.instance, theme_, view.defaults}));
+        return checked(
+            resolve_styles({view.tree.get(), sheet_, state, view.lowered.styles, theme_, view.lowered.defaults}));
     }();
     if (!styles) return fail<R>(styles);
     if (*styles.value == view.styles) return {R{}, {}};
@@ -558,7 +559,8 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
     // The inspection observes focus, so it is captured again when focus moves.
     const bool observed = restyled || focused != view.focused;
     if (observed)
-        if (auto checked = observe(options_.profiler, {view.tree.get(), styles, &layout, &view.sources, focused});
+        if (auto checked =
+                observe(options_.profiler, {view.tree.get(), styles, &layout, &view.lowered.sources, focused});
             !checked)
             return located<bool>(view, checked);
     std::optional<UiDrawList> paint;
@@ -830,7 +832,8 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
                                                         std::span<const std::string> reveals) {
     using R = std::unique_ptr<View>;
     auto document = profile_stage(options_.profiler, CpuStage::document_update);
-    auto authored = session_.lower(compose_(), actions_);
+    authoring::detail::Lowered lowered;
+    auto authored = session_.lower(compose_(), actions_, accepted_ ? &accepted_->lowered : nullptr, &lowered);
     if (!authored) return fail<R>(authored);
     // Bound controls shown for the first time bring their generated commands, registered on acceptance.
     std::vector<Command> bound, rebound;
@@ -889,10 +892,11 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
                                             .registry = std::move(grown),
                                             .actions = added ? std::move(actions) : ValidationContext{},
                                             .tree = std::move(tree),
-                                            .instance = std::move(authored.value->styles),
-                                            .defaults = std::move(authored.value->defaults),
+                                            .lowered = std::move(lowered),
                                             .styles = std::move(*styles.value),
                                             .viewport = viewport});
+    view->lowered.styles = std::move(authored.value->styles);
+    view->lowered.defaults = std::move(authored.value->defaults);
     std::vector<Point> requested(view->tree->size());
     for (const auto& [id, offset] : offsets)
         if (const auto node = view->tree->find(id)) {
@@ -1061,7 +1065,8 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
         view->layout = std::move(*layout.value);
         view->validate_snapshot();
     }
-    view->sources = std::move(authored.value->sources);
+    view->lowered.document = std::move(authored.value->document);
+    view->lowered.sources = std::move(authored.value->sources);
     view->edits = std::move(authored.value->edits);
     view->sliders = std::move(authored.value->sliders);
     view->scrollbar_controls = std::move(authored.value->scrollbars);
