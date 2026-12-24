@@ -105,55 +105,7 @@ std::string json(std::string_view text) {
 }
 
 int schema() {
-    using authoring::ViewValueType;
-    const char* const types[] = {"text", "string",  "identifier", "number",  "whole", "boolean", "color",
-                                 "size", "keyword", "numbers",    "strings", "range", "state",   "command",
-                                 "data", "tracks",  "track",      "records", "fill",  "shape"};
-    const char* const children[] = {"none", "elements",   "two_panes", "options",
-                                    "tabs", "components", "sections",  "columns"};
-    const std::pair<authoring::ViewStateTypes, const char*> states[] = {
-        {authoring::ViewStateTypes::boolean, "bool"},  {authoring::ViewStateTypes::text_edit, "text_edit"},
-        {authoring::ViewStateTypes::integer, "int"},   {authoring::ViewStateTypes::decimal, "float"},
-        {authoring::ViewStateTypes::string, "string"}, {authoring::ViewStateTypes::color, "color"}};
-    const auto properties = [&](std::span<const authoring::ViewPropertyDescriptor> list, const char* indent) {
-        std::string out = "[";
-        for (std::size_t i = 0; i < list.size(); ++i) {
-            const auto& property = list[i];
-            out += std::string(i == 0 ? "\n" : ",\n") + indent + "{\"name\": " + json(property.name) +
-                   ", \"type\": " + json(types[static_cast<int>(property.type)]) +
-                   ", \"required\": " + (property.required ? "true" : "false") +
-                   ", \"event\": " + (property.event ? "true" : "false");
-            if (!property.fallback.empty()) out += ", \"default\": " + json(property.fallback);
-            if (property.states != authoring::ViewStateTypes::none) {
-                out += ", \"states\": [";
-                bool first = true;
-                for (const auto& [state, word] : states)
-                    if (authoring::includes(property.states, state)) {
-                        out += std::string(first ? "" : ", ") + json(word);
-                        first = false;
-                    }
-                out += "]";
-            }
-            out += ", \"accepts\": " + json(property.accepts) + "}";
-        }
-        return out + (list.empty() ? "]" : std::string("\n") + std::string(std::string_view(indent).substr(4)) + "]");
-    };
-    std::cout << "{\n  \"widgets\": [";
-    const auto widgets = authoring::view_widgets();
-    for (std::size_t i = 0; i < widgets.size(); ++i)
-        std::cout << (i == 0 ? "\n" : ",\n") << "    {\"kind\": " << json(widgets[i].kind)
-                  << ", \"children\": " << json(children[static_cast<int>(widgets[i].children)])
-                  << ", \"properties\": " << properties(widgets[i].properties, "        ") <<
-            [&] {
-                std::string parts;
-                for (const auto part : widgets[i].parts) parts += (parts.empty() ? "" : ", ") + json(part);
-                return widgets[i].parts.empty() ? std::string() : ", \"parts\": [" + parts + "]";
-            }() << "}";
-    std::cout << "\n  ],\n  \"element_properties\": " << properties(authoring::view_element_properties(), "    ")
-              << ",\n  \"entry_properties\": " << properties(authoring::view_entry_properties(), "    ")
-              << ",\n  \"component_properties\": " << properties(authoring::view_component_properties(), "    ")
-              << ",\n  \"section_properties\": " << properties(authoring::view_section_properties(), "    ")
-              << ",\n  \"column_properties\": " << properties(authoring::view_column_properties(), "    ") << "\n}\n";
+    std::cout << authoring::save_view_schema();
     return 0;
 }
 

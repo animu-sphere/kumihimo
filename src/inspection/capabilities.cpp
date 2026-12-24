@@ -1,4 +1,5 @@
 #include <kumihimo/inspection/capabilities.hpp>
+#include "command_json.hpp"
 #include "../ui/json_detail.hpp"
 #include <algorithm>
 #include <array>
@@ -158,17 +159,7 @@ JsonValue write(const CapabilityManifest& manifest) {
         operations.push_back(JsonValue{std::move(o)});
     }
     Array commands;
-    for (const auto& [descriptor, state] : manifest.commands())
-        commands.push_back(JsonValue{Object{{"id", text(descriptor.id)},
-                                            {"label", text(descriptor.label)},
-                                            {"description", text(descriptor.description)},
-                                            {"category", text(descriptor.category)},
-                                            {"availability", name(descriptor.availability, availability_names)},
-                                            {"enabled", JsonValue{state.enabled}},
-                                            {"checked", JsonValue{state.checked}},
-                                            {"disabled_reason", text(state.disabled_reason)},
-                                            {"parameters", parameters(descriptor.parameters)},
-                                            {"results", parameters(descriptor.results)}}});
+    for (const auto& command : manifest.commands()) commands.push_back(detail::write_command_json(command));
     Array objects;
     for (const auto& id : manifest.objects()) objects.push_back(text(id));
     Array targets;
@@ -196,6 +187,21 @@ JsonValue write(const CapabilityManifest& manifest) {
                             {"targets", JsonValue{std::move(targets)}}}};
 }
 } // namespace
+
+JsonValue detail::write_command_json(const CommandInfo& command) {
+    const auto& [descriptor, state] = command;
+    return JsonValue{Object{{"id", text(descriptor.id)},
+                            {"label", text(descriptor.label)},
+                            {"description", text(descriptor.description)},
+                            {"category", text(descriptor.category)},
+                            {"availability", name(descriptor.availability, availability_names)},
+                            {"enabled", JsonValue{state.enabled}},
+                            {"checked", JsonValue{state.checked}},
+                            {"disabled_reason", text(state.disabled_reason)},
+                            {"parameters", parameters(descriptor.parameters)},
+                            {"results", parameters(descriptor.results)}}};
+}
+JsonValue detail::write_command_value_json(const CommandValue& value) { return command_value(value); }
 
 Result<CapabilityManifest> capture_capabilities(const CapabilityInput& input) {
     auto errors = validate(input);

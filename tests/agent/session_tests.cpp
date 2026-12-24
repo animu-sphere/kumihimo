@@ -78,7 +78,7 @@ struct Form {
                 .id("form");
         }));
     }
-    std::vector<Entry> query(const agent::Query& query = {}) { return take(session.query(query)); }
+    std::vector<Entry> query(const agent::Query& query = {}) { return take(session.query(query)).entries; }
     Entry only(const agent::Query& filter, std::source_location at = std::source_location::current()) {
         auto found = query(filter);
         check(found.size() == 1, "The query at line " + std::to_string(at.line()) + " must match one entry, not " +
@@ -239,6 +239,78 @@ void refusals() {
           "Controls behind a Modal must be refused while it is open");
 }
 
+void revisions() {
+    Form form;
+    check(!form.session.revision() && form.session.act({id("save")}).revision == 0, "Nothing is numbered before mount");
+    form.mount();
+    auto& session = form.session;
+    check(take(session.revision()) == 1 && take(session.query()).revision == 1, "Revisions must start at one");
+    // A command that changes no meaning replaces the presentation without a new revision.
+    check(session.act({id("save")}).revision == 1 && take(session.revision()) == 1 &&
+              take(session.changes_since(1)).diff.empty(),
+          "A revision must not advance without a change");
+    const auto edited = session.act({id("name"), Action::set_value, "Grace", 1});
+    check(edited.revision == 2 && edited.changed, "An edit must advance the revision once");
+    const auto changes = take(session.changes_since(1));
+    const auto* value = changes.diff.find("name", SemanticChangeKind::value_changed);
+    check(changes.from == 1 && changes.to == 2 && changes.diff.changes().size() == 1 && value &&
+              std::get<std::string>(value->before) == "Ada" && std::get<std::string>(value->after) == "Grace" &&
+              session.act({SemanticIdentity{changes.diff.to_generation(), *value->after_node}, Action::focus}).status ==
+                  Status::succeeded,
+          "The change since a revision must name what changed and address it");
+    check(take(session.changes_since(1, {.kinds = {SemanticChangeKind::focus_changed}})).diff.changes().size() == 1 &&
+              take(session.changes_since(1, {.scope = "items"})).diff.empty(),
+          "Scope and kind filters must apply");
+
+    // A person's change makes an earlier decision stale, in actions and commands alike.
+    take(form.app.update([&](Change& change) { change.set(form.enabled, true); }));
+    const auto saves = form.saves;
+    const auto stale = session.act({.target = id("save"), .expected_revision = 3});
+    check(stale.status == Status::refused && stale.revision == 4 && form.saves == saves &&
+              has(stale.diagnostics, "stale_revision", "/expected_revision") &&
+              has(session.invoke("form.save", {}, 3).diagnostics, "stale_revision", "/expected_revision") &&
+              session.invoke("form.save", {}, 4).status == Status::succeeded,
+          "A request decided on an earlier revision must be refused");
+    check(has(session.changes_since(5).diagnostics, "unknown_revision", "/revision") &&
+              has(session.changes_since(0).diagnostics, "unknown_revision", "/revision"),
+          "A revision the session never had must be reported");
+
+    // Retention by count and by bytes always keeps the present revision.
+    for (const auto options :
+         {agent::SessionOptions{.max_revisions = 2}, agent::SessionOptions{.max_revision_bytes = 1}}) {
+        agent::Session bounded(form.app, options);
+        const auto first = take(bounded.revision());
+        (void)bounded.act({id("name"), Action::set_value, "one"});
+        const bool kept = bool(bounded.changes_since(first));
+        (void)bounded.act({id("name"), Action::set_value, "two"});
+        check(kept == (options.max_revisions == 2) &&
+                  has(bounded.changes_since(first).diagnostics, "resync_required", "/revision") &&
+                  take(bounded.changes_since(first + 2)).diff.empty(),
+              "An evicted revision must ask for a new read");
+    }
+}
+
+void schemas() {
+    Form form;
+    check(!form.session.schema(), "A schema needs a mounted runtime");
+    form.mount();
+    const auto schema = take(form.session.schema());
+    const auto listed = [&](std::string_view command) {
+        return std::any_of(schema.commands.begin(), schema.commands.end(),
+                           [&](const CommandInfo& info) { return info.descriptor.id == command; });
+    };
+    check(schema.revision == 1 && listed("tree.pick") && listed("state.enabled"),
+          "Registered and generated commands must be listed");
+    const auto names = agent::action_descriptors();
+    for (std::size_t i = 0; i < names.size(); ++i)
+        check(names[i].action == static_cast<Action>(i), "Descriptors must follow Action order");
+    const auto json = agent::save_schema(schema);
+    for (const auto* part : {R"("format":"kumihimo-agent-schema")", R"("version":1)", R"("revision":"1")",
+                             R"("name":"set_value")", R"("id":"tree.pick")", R"("name":"key")", R"("kind":"Checkbox")"})
+        check(json.find(part) != std::string::npos, part);
+    check(json.back() == '\n' && json.find('\n') == json.size() - 1, "The schema must be one line");
+}
+
 // The same edits by keyboard and by the agent leave the same presentation, and both recordings play back.
 void parity() {
     Form person, program;
@@ -306,6 +378,8 @@ void parity() {
 
 int main() {
     try {
+        revisions();
+        schemas();
         queries();
         actions();
         refusals();
