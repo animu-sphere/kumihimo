@@ -1,5 +1,6 @@
 #pragma once
 
+#include <kumihimo/agent_rpc/mcp.hpp>
 #include <kumihimo/agent_rpc/server.hpp>
 #include <kumihimo/ui/document.hpp>
 #include <functional>
@@ -26,7 +27,8 @@ public:
     virtual std::string result(const Call&, JsonValue::Object) const = 0;
     virtual std::string error(const Call&, const Error&) const = 0;
 };
-using Run = JsonValue::Object (*)(agent::Session&, const JsonValue::Object& params, const Limits&);
+// Turns a method's result into the one another protocol gives.
+using Shape = JsonValue::Object (*)(JsonValue::Object);
 
 // One request of a message, or why it is not one.
 struct Call {
@@ -34,8 +36,8 @@ struct Call {
     bool notification = false; // Valid, but without an ID, so it is never answered.
     std::string method;
     JsonValue::Object params;
-    std::optional<Error> error;           // Already refused.
-    Run run = nullptr;                    // Answers the call instead of the method of that name.
+    std::optional<Error> error; // Already refused.
+    Shape shape = nullptr;
     std::shared_ptr<const Format> format; // Plain JSON-RPC when empty.
 };
 struct Message {
@@ -43,6 +45,7 @@ struct Message {
     bool batch = false;
     std::optional<std::string> ready; // The answer, when it needs no session; empty for none.
     std::optional<JsonValue> cancels; // The ID of an earlier request that nobody waits for any more.
+    std::optional<JsonValue> ends;    // The ID of a wait that ends now, as if its time had run out.
 };
 
 // Reads the lines of one connection, in order and on one thread.
@@ -53,6 +56,7 @@ public:
     // A line that could not be kept.
     virtual Message refused(Error) = 0;
 };
+std::unique_ptr<Protocol> mcp_protocol(const mcp::Identity&);
 class JsonRpc final : public Protocol {
 public:
     Message read(std::string_view line, const Limits&) override;

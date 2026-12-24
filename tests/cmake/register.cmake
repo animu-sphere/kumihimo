@@ -79,7 +79,7 @@ if(KUMIHIMO_INSTALL)
         -P "${CMAKE_CURRENT_LIST_DIR}/check-install.cmake")
     # The check installs every built library; its suite target builds them.
     add_dependencies(kumihimo_suite_core kumihimo_core)
-    foreach(module IN ITEMS kumihimo_vulkan kumihimo_shader_parameter_manifest kumihimo_fonts kumihimo_fonts_builtin kumihimo_default_fonts kumihimo_agent_rpc kumihimo_snapshot kumihimo_snapshot_cli kumihimo_view)
+    foreach(module IN ITEMS kumihimo_vulkan kumihimo_shader_parameter_manifest kumihimo_fonts kumihimo_fonts_builtin kumihimo_default_fonts kumihimo_agent_rpc kumihimo_mcp kumihimo_snapshot kumihimo_snapshot_cli kumihimo_view)
         if(TARGET ${module})
             add_dependencies(kumihimo_suite_core ${module})
         endif()

@@ -28,8 +28,7 @@ JsonValue text(std::string_view value) { return JsonValue{std::string(value)}; }
 std::string meta_key(std::string_view name) { return std::string(meta_prefix) + std::string(name); }
 
 // The schema without the widget kinds and properties, which describe how to write a view and not how to operate one.
-Object schema(agent::Session& session, const Object& params, const Limits& limits) {
-    auto result = run_method("ui.schema", session, params, limits);
+Object schema(Object result) {
     result.erase("view");
     return result;
 }
@@ -37,7 +36,7 @@ Object schema(agent::Session& session, const Object& params, const Limits& limit
 struct Tool {
     std::string_view name;
     std::string_view method;
-    Run run;       // Instead of the method.
+    Shape shape;
     bool operates; // Listed only for a session that may act on something.
     std::string_view title;
     std::string_view description;
@@ -113,9 +112,9 @@ JsonValue input_schema(const Tool& tool) {
     return std::move(kumihimo::detail::parse_json(source, source.size(), source.size()).value.value().root);
 }
 
-// tools/list, on the session's thread because its host decides what it may do.
-Object list(agent::Session& session, const Object&, const Limits& limits) {
-    const bool operate = run_method("agent.capabilities", session, {}, limits).at("operate") == JsonValue{true};
+// tools/list, from agent.capabilities, because the host decides what a session may do.
+Object list(Object capabilities) {
+    const bool operate = capabilities.at("operate") == JsonValue{true};
     Array listed;
     for (const auto& tool : tools) {
         if (tool.operates && !operate) continue;
@@ -285,7 +284,9 @@ public:
             if (call.params.contains("cursor"))
                 refuse_call(invalid_params, "invalid_params", "The list has one page and gives no cursor");
             answers->cacheable = true;
-            call.run = list;
+            call.method = "agent.capabilities";
+            call.params.clear();
+            call.shape = list;
         } else if (call.method == "tools/call")
             begin_tool(call, *answers);
         else
@@ -317,7 +318,7 @@ private:
             arguments = std::move(*object);
         }
         call.method = tool->method;
-        call.run = tool->run;
+        call.shape = tool->shape;
         call.params = std::move(arguments);
         answers.tool = true;
     }
@@ -329,7 +330,14 @@ private:
     bool initialized_ = false; // The client opened with initialize, so its requests name no version.
 };
 } // namespace
+} // namespace kumihimo::agent_rpc::mcp
 
+std::unique_ptr<kumihimo::agent_rpc::detail::Protocol>
+kumihimo::agent_rpc::detail::mcp_protocol(const mcp::Identity& identity) {
+    return std::make_unique<mcp::Mcp>(identity);
+}
+
+namespace kumihimo::agent_rpc::mcp {
 void serve(agent::RequestQueue& queue, std::istream& in, std::ostream& out, const Identity& identity,
            const Limits& limits) {
     Mcp protocol(identity);

@@ -1,6 +1,6 @@
 # Agent API and external protocols
 
-> Partly implemented: the [agent API](../architecture/agent-api.md), its [JSON-RPC adapter](../architecture/agent-api.md#implemented-json-rpc-adapter) over stdio and local connections, and its [MCP adapter](../architecture/agent-api.md#implemented-mcp-adapter) over stdio. The rest is a proposed design, which the [backlog](../roadmap/backlog.md#p2--agent-experience) owns. Method names, fields and error codes here are illustrative until an owner test fixes them.
+> Partly implemented: the [agent API](../architecture/agent-api.md), its [JSON-RPC adapter](../architecture/agent-api.md#implemented-json-rpc-adapter) over stdio and local connections, and its [MCP adapter](../architecture/agent-api.md#implemented-mcp-adapter). The rest is a proposed design, which the [backlog](../roadmap/backlog.md#p2--agent-experience) owns. Method names, fields and error codes here are illustrative until an owner test fixes them.
 
 ## Problem
 
@@ -80,9 +80,8 @@ A client [waits](../architecture/agent-api.md#implemented-json-rpc-adapter) for 
 
 ## MCP adapter
 
-The [MCP server](../architecture/agent-api.md#implemented-mcp-adapter) is implemented over stdio, where the client starts the application. Still proposed:
+The [MCP server](../architecture/agent-api.md#implemented-mcp-adapter) is implemented, for an application the client starts and for one that already runs. Still proposed:
 
-- A small program that a client starts and that connects it to an application already running, over the [local connection](../architecture/agent-api.md#implemented-json-rpc-adapter), so a person and a model share a window.
 - `ui_verify` and captures as images, once the session has them.
 
 ## Verified edits

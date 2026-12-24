@@ -24,7 +24,7 @@ constexpr double max_exact = 9007199254740991.;
 
 struct Method {
     std::string_view name;
-    Run run;
+    Object (*run)(agent::Session&, const Object& params, const Limits&);
 };
 
 JsonValue text(std::string_view value) { return JsonValue{std::string(value)}; }
@@ -393,6 +393,26 @@ Object wait(agent::Session&, const Object& params, const Limits& limits) {
                 {}};
 }
 
+// The wait a ui.cancel ends, by the ID of its request.
+JsonValue cancelled(const Object& params) {
+    Reader read(params, "");
+    const auto* request = read.find("request");
+    read.done();
+    if (!request ||
+        !(std::holds_alternative<std::string>(request->value) || std::holds_alternative<double>(request->value)))
+        bad_params("/request", "Give the id of the ui.wait to end.");
+    return *request;
+}
+Object cancel(agent::Session&, const Object& params, const Limits&) {
+    (void)cancelled(params);
+    throw Error{refused,
+                "wait_unavailable",
+                "A wait is ended by a message of its own, over the connection that waits",
+                false,
+                {},
+                {}};
+}
+
 constexpr Method methods[]{
     {"agent.capabilities", capabilities},
     {"ui.query", query},
@@ -400,6 +420,7 @@ constexpr Method methods[]{
     {"ui.act", act},
     {"ui.diff", diff},
     {"ui.wait", wait},
+    {"ui.cancel", cancel},
 };
 
 Object capabilities(agent::Session& session, const Object& params, const Limits& limits) {
@@ -550,7 +571,19 @@ Object run_method(std::string_view name, agent::Session& session, const Object& 
     return method->run(session, params, limits);
 }
 
-Message JsonRpc::read(std::string_view line, const Limits& limits) { return parse(line, limits); }
+Message JsonRpc::read(std::string_view line, const Limits& limits) {
+    auto message = parse(line, limits);
+    if (message.batch) return message;
+    auto& call = message.calls.front();
+    if (call.error || call.notification || call.method != "ui.cancel") return message;
+    try {
+        message.ends = cancelled(call.params);
+        message.ready = response(call, Object{});
+    } catch (const Error& error) {
+        call.error = error;
+    }
+    return message;
+}
 Message JsonRpc::refused(Error error) {
     Message message;
     message.calls.emplace_back().error = std::move(error);
@@ -612,8 +645,8 @@ Reply answer(agent::Session& session, const Message& message, const Limits& limi
         Object result;
         try {
             if (call.error) throw *call.error;
-            result = call.run ? call.run(session, call.params, limits)
-                              : run_method(call.method, session, call.params, limits);
+            result = run_method(call.method, session, call.params, limits);
+            if (call.shape) result = call.shape(std::move(result));
             text_of_response = response(call, result);
         } catch (const Error& error) {
             text_of_response = response(call, error);

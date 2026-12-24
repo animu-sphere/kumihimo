@@ -136,6 +136,13 @@ private:
 class Client final {
 public:
     explicit Client(const std::string& path, const std::string& option = "--agent-stdio") : process(path, option) {}
+    // Calls an MCP tool, or lists them all when no name is given.
+    JsonValue::Object tool(const std::string& name, const std::string& arguments = "{}") {
+        const std::string meta = R"({"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",)"
+                                 R"("io.modelcontextprotocol/clientCapabilities":{}})";
+        if (name.empty()) return call("tools/list", meta + "}");
+        return call("tools/call", meta + ",\"name\":\"" + name + "\",\"arguments\":" + arguments + "}");
+    }
     // Sends one request and returns its result.
     JsonValue::Object call(std::string_view method, std::string_view params = "{}") {
         const auto id = std::to_string(++last_);
@@ -215,17 +222,13 @@ void operate(const std::string& path) {
 }
 
 // The same work through MCP, as a client that hosts a model does it.
-void operate_as_tools(const std::string& path) {
-    Client client(path, "--agent-mcp");
-    const std::string meta = R"("_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",)"
-                             R"("io.modelcontextprotocol/clientCapabilities":{}})";
+void operate_as_tools(Client& client) {
     const auto tool = [&](const std::string& name, const std::string& arguments) {
-        const auto result =
-            client.call("tools/call", "{" + meta + ",\"name\":\"" + name + "\",\"arguments\":" + arguments + "}");
+        const auto result = client.tool(name, arguments);
         check(result.at("isError") == JsonValue{false}, name + " failed: " + detail::write_json_value({result}));
         return std::get<JsonValue::Object>(result.at("structuredContent").value);
     };
-    const auto listed = detail::write_json_value({client.call("tools/list", "{" + meta + "}")});
+    const auto listed = detail::write_json_value({client.tool("")});
     check(listed.find("\"ui_act\"") != std::string::npos, "The tools differ: " + listed);
     const auto before = text(tool("ui_query", R"({"id":"username"})"), "revision");
     (void)tool("ui_act", R"({"target":{"id":"username"},"action":"set_value","value":"Grace","expected_revision":")" +
@@ -234,8 +237,35 @@ void operate_as_tools(const std::string& path) {
     const auto changes = detail::write_json_value({tool("ui_diff", "{\"revision\":\"" + before + "\"}")});
     check(changes.find("Grace") != std::string::npos && changes.find("\"save-result\"") != std::string::npos,
           "The changes made through tools differ: " + changes);
+}
+void serve_tools(const std::string& path) {
+    Client client(path, "--agent-mcp");
+    operate_as_tools(client);
     client.process.close_input();
     check(client.process.wait() == 0, "The host must end when its client closes the connection");
+}
+std::string unique_name() {
+    return "stdio-client-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+}
+std::string first_line(Process& process) {
+    std::string line;
+    for (char byte = 0; process.read(&byte, 1) == 1 && byte != '\n';)
+        if (byte != '\r') line += byte;
+    return line;
+}
+// A client starts the relay, and the application is started by neither, after it.
+void relay_tools(const std::string& path, const std::string& relay) {
+    const auto name = unique_name();
+    Client client(relay, name);
+    const auto absent = detail::write_json_value({client.tool("ui_query")});
+    check(absent.find("not_running") != std::string::npos, "A call without the application differs: " + absent);
+    Process host(path, "--agent-local", name);
+    (void)first_line(host);
+    operate_as_tools(client);
+    host.close_input();
+    check(host.wait() == 0, "The host must end while a relay is connected");
+    client.process.close_input();
+    check(client.process.wait() == 0, "The relay must end when its client closes the connection");
 }
 
 // A client that disappears within a message, or without reading its answer, ends the host and nothing else.
@@ -255,11 +285,8 @@ void disconnect(const std::string& path) {
 
 // Two programs in turn connect to a host that was started by neither.
 void connect_by_name(const std::string& path) {
-    const auto name = "stdio-client-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
-    Process host(path, "--agent-local", name);
-    std::string address;
-    for (char byte = 0; host.read(&byte, 1) == 1 && byte != '\n';)
-        if (byte != '\r') address += byte;
+    Process host(path, "--agent-local", unique_name());
+    const auto address = first_line(host);
     std::string revision;
     {
         test::LocalClient client(address);
@@ -296,12 +323,13 @@ void connect_by_name(const std::string& path) {
 
 int main(int argc, char** argv) {
     try {
-        check(argc == 2, "Usage: agent_stdio_client <settings starter>");
+        check(argc == 2 || argc == 3, "Usage: agent_stdio_client <settings starter> [<kumihimo_mcp>]");
 #ifndef _WIN32
         std::signal(SIGPIPE, SIG_IGN);
 #endif
         operate(argv[1]);
-        operate_as_tools(argv[1]);
+        serve_tools(argv[1]);
+        if (argc == 3) relay_tools(argv[1], argv[2]);
         disconnect(argv[1]);
         connect_by_name(argv[1]);
         std::cout << "A client in another process operated the Settings form\n";

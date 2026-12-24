@@ -1,0 +1,145 @@
+#include <kumihimo/agent_rpc/local.hpp>
+#include "local_client.hpp"
+#include "mcp_client.hpp"
+#include <iostream>
+#include <sstream>
+
+using namespace kumihimo;
+using namespace kumihimo::test;
+using agent_rpc::LocalServer;
+using Clock = std::chrono::steady_clock;
+
+namespace {
+// A name no other run of this test has.
+std::string name(std::string_view suffix) {
+    static const auto run = std::to_string(Clock::now().time_since_epoch().count());
+    return "relay-" + run + "." + std::string(suffix);
+}
+Client::Serve relay(const std::string& name) {
+    return [name](agent::RequestQueue&, std::istream& in, std::ostream& out) {
+        check(agent_rpc::mcp::relay(name, in, out, {"kumihimo", "1.2.3", ""}).empty(), "The relay failed");
+    };
+}
+constexpr std::string_view wait_forever = R"({"query":{"id":"absent"}})";
+
+void operates() {
+    Host host;
+    Client client(host, relay(name("form")));
+    // The application need not run for a client to begin.
+    expect(at(client.ask(modern(1, "server/discover")), {"result", "supportedVersions", "0"}) == text("2026-07-28"),
+           "Discovery without the application", {});
+    expect(size(at(client.ask(modern(2, "tools/list")), {"result", "tools"})) == 5, "Tools without the application",
+           {});
+    const auto absent = client.ask(tool(3, "ui_query", "{}"));
+    expect(told(absent, "not_running") && at(absent, {"result", "structuredContent", "retryable"}) == JsonValue{true},
+           "A call without the application", absent);
+
+    auto server = take(LocalServer::listen(client.queue, name("form")));
+    const auto query = client.ask(tool(4, "ui_query", R"({"id":"enabled"})"));
+    expect(at(query, {"id"}) == number(4) && at(query, {"result", "isError"}) == JsonValue{false} &&
+               size(at(query, {"result", "structuredContent", "nodes"})) == 1,
+           "A query differs", query);
+    const auto revision = std::get<std::string>(at(query, {"result", "structuredContent", "revision"}).value);
+    const auto acted = client.ask(tool(
+        5, "ui_act", R"({"target":{"id":"enabled"},"action":"activate","expected_revision":")" + revision + "\"}"));
+    expect(at(acted, {"result", "structuredContent", "status"}) == text("succeeded") && host.enabled.read(),
+           "Acting differs", acted);
+    const auto stale = client.ask(tool(
+        6, "ui_act", R"({"target":{"id":"enabled"},"action":"activate","expected_revision":")" + revision + "\"}"));
+    expect(told(stale, "stale_revision") &&
+               at(stale, {"result", "structuredContent", "retryable"}) == JsonValue{true} &&
+               at(stale, {"result", "structuredContent", "revision"}) != JsonValue{} &&
+               at(stale, {"result", "structuredContent", "diagnostics", "0", "path"}) == text("/expected_revision"),
+           "A refusal must arrive whole", stale);
+    const auto schema = client.ask(tool(7, "ui_schema", "{}"));
+    expect(size(at(schema, {"result", "structuredContent", "commands"})) > 0 &&
+               at(schema, {"result", "structuredContent", "view"}) == JsonValue{},
+           "The schema differs", schema);
+    expect(refused(client.ask(tool(8, "ui_delete", "{}")), -32602, "unknown_tool"), "An unknown tool", {});
+    expect(refused(client.ask("broken"), -32700, "parse_error"), "A broken line", {});
+
+    // The host's permissions show in the list and hold.
+    host.session.expose({.access = Access::read, .elements = {}, .commands = {}, .sensitive = {"password"}});
+    expect(size(at(client.ask(modern(9, "tools/list")), {"result", "tools"})) == 4, "The list differs", {});
+    expect(told(client.ask(tool(10, "ui_act", R"({"command":"form.fail"})")), "not_permitted"), "Permission", {});
+
+    // The application ends and another one takes its name.
+    server.reset();
+    expect(told(client.ask(tool(11, "ui_query", "{}")), "not_running"), "A call after the end", {});
+    server = take(LocalServer::listen(client.queue, name("form")));
+    expect(at(client.ask(tool(12, "ui_query", "{}")), {"result", "isError"}) == JsonValue{false},
+           "A call after the application came back", {});
+}
+
+void waits() {
+    Host host;
+    Client client(host, relay(name("waits")));
+    auto server = take(LocalServer::listen(client.queue, name("waits")));
+    client.send(tool(1, "ui_wait", R"({"query":{"id":"enabled","selected":true}})"));
+    client.send(tool(2, "ui_wait", wait_forever));
+    client.waiting(2);
+    // Cancelling reaches the application, and nobody answers.
+    client.send(R"({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}})");
+    client.waiting(1);
+    expect(at(client.ask(tool(3, "ui_query", "{}")), {"id"}) == number(3), "A call beside a wait", {});
+    take(host.app.update([&](auto& change) { change.set(host.enabled, true); }));
+    const auto met = client.next();
+    expect(at(met, {"id"}) == number(1) && at(met, {"result", "structuredContent", "met"}) == JsonValue{true},
+           "The wait differs", met);
+
+    // The application ends while a wait is open.
+    client.send(tool(4, "ui_wait", wait_forever));
+    client.waiting(1);
+    server.reset();
+    const auto lost = client.next();
+    expect(at(lost, {"id"}) == number(4) && told(lost, "connection_lost") &&
+               at(lost, {"result", "structuredContent", "retryable"}) == JsonValue{false},
+           "A lost wait differs", lost);
+    // A client that leaves takes its wait with it.
+    server = take(LocalServer::listen(client.queue, name("waits")));
+    client.send(tool(5, "ui_wait", wait_forever));
+    client.waiting(1);
+    client.hang_up();
+    client.waiting(0);
+}
+
+// The application serves one client at a time, so a relay does not keep it.
+void shares() {
+    Host host;
+    Client client(host, relay(name("shared")));
+    const auto server = take(LocalServer::listen(client.queue, name("shared")));
+    expect(at(client.ask(tool(1, "ui_query", "{}")), {"result", "isError"}) == JsonValue{false}, "The first", {});
+    Client other(host, relay(name("shared")));
+    other.send(tool(2, "ui_query", "{}"));
+    expect(at(client.drain_until([&] { return other.line(); }), {"id"}) == number(2),
+           "Another client must be served once the first is idle", {});
+}
+
+// Calls sent ahead of the end are answered, and a name is checked.
+void ends() {
+    Host host;
+    Client client(host, relay(name("ends")));
+    const auto server = take(LocalServer::listen(client.queue, name("ends")));
+    for (int i = 0; i < 20; ++i) client.send(tool(i, "ui_query", "{}"));
+    client.hang_up();
+    for (int i = 0; i < 20; ++i)
+        expect(at(client.next(), {"id"}) == number(i), "Calls sent before the end must be answered in order", {});
+    std::istringstream in;
+    std::ostringstream out;
+    check(has(agent_rpc::mcp::relay("a/b", in, out), "invalid_name", ""), "A bad name must be refused");
+}
+} // namespace
+
+int main() {
+    try {
+        operates();
+        waits();
+        shares();
+        ends();
+        std::cout << "MCP relay tests passed\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}
