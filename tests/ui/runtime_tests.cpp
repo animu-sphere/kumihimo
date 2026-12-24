@@ -1322,6 +1322,51 @@ void eased_fills() {
           "Without RuntimeOptions::transitions the paint must take the target at once");
 }
 
+// The motion preference reaches the runtime's own easing and the styles it presents, and a rejected change keeps it.
+void motion_preferences() {
+    PlaceholderTextShaper text;
+    const Color navy{.1f, .1f, .3f, 1}, cyan{0, .8f, .9f, 1};
+    const Transition fade{.properties = {.background = true, .width = true}, .duration = 1, .easing = Easing::linear};
+    Runtime app({.viewport = viewport, .text = &text, .transitions = true, .motion = Motion::reduced});
+    const auto lit = app.state("lit", false);
+    take(app.mount([=] {
+        return Column({Stack({})
+                           .id("card")
+                           .width(lit.read() ? 100.f : 80.f)
+                           .height(40.f)
+                           .fill(Solid(lit.read() ? cyan : navy))
+                           .transition(fade)})
+            .id("root");
+    }));
+    const auto set = [&](bool value, std::optional<Motion> motion = {}) {
+        return app.update([&](Change& change) {
+            change.set(lit, value);
+            if (motion) change.motion(*motion);
+        });
+    };
+    const auto declared = [&] {
+        return app.presentation().styles[app.presentation().tree.find("card")->index].transition;
+    };
+    (void)take(set(true));
+    const Transition reduced{
+        .properties = {.background = true}, .duration = reduced_motion_duration, .easing = Easing::linear};
+    check(app.motion() == Motion::reduced && declared() == std::optional{reduced} &&
+              app.transitions_settle() == double(reduced_motion_duration),
+          "Reduced motion must shorten the runtime's fade and the presented declaration");
+    const auto rejected = app.update([&](Change& change) {
+        change.motion(Motion::none);
+        change.focus("missing");
+    });
+    check(!rejected && app.motion() == Motion::reduced && app.transitioning(),
+          "A rejected change must keep the motion preference");
+    (void)take(set(false, Motion::none));
+    check(app.motion() == Motion::none && !declared() && !app.transitioning(),
+          "Switching motion off must present the targets at once");
+    (void)take(set(true, Motion::full));
+    check(declared() == std::optional{fade} && app.transitioning() && app.transitions_settle() == 1.0,
+          "Switching motion on must restore the declared timing");
+}
+
 void shader_checks() {
     PlaceholderTextShaper text;
     const ShaderParameters aurora{ShaderProfile::fill_v1,
@@ -4370,6 +4415,7 @@ int main() {
         shader_fills();
         shader_checks();
         eased_fills();
+        motion_preferences();
         documents();
         bindings();
         value_bindings();

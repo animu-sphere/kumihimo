@@ -108,6 +108,16 @@ struct Transition {
     bool operator==(const Transition&) const = default;
 };
 
+// How much motion the person using the application wants, as the host reads it from the platform. Style resolution
+// applies it to the timing a style declares, so only the way to a state changes, never the state.
+// full:    every declared transition and fade.
+// reduced: nothing moves or resizes: geometry, transform and layout present their targets at once. Paint fields and
+//          enter and exit fades keep their easing and take at most reduced_motion_duration.
+// none:    every target is presented at once.
+enum class Motion : std::uint8_t { full, reduced, none };
+// The longest transition or fade of a paint field under Motion::reduced, in seconds.
+inline constexpr float reduced_motion_duration = .1f;
+
 // Eased progress for linear progress `t`, clamped to [0, 1]; returns exactly 0 at 0 and 1 at 1.
 // Deterministic: a fixed-iteration solve with no platform math beyond IEEE arithmetic.
 double ease(Easing, double t) noexcept;
