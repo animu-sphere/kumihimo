@@ -1562,17 +1562,48 @@ Result<std::string> detail::state_action(const std::string& path) {
     const auto fail = [](std::string code, std::string message) -> Result<std::string> {
         return {std::nullopt, {{std::move(code), Severity::error, {}, std::move(message)}}};
     };
-    if (!path.starts_with(root))
-        return fail("binding_state", "Bind state that Runtime::state created, not a value of another owner.");
-    const auto name = std::string_view(path).substr(root.size());
-    const bool named = !name.empty() && name.size() <= 122 && name.front() >= 'a' && name.front() <= 'z' &&
+    // A state of a component instance: its Scope's owner, named by a serial and the instance's path.
+    constexpr std::string_view scope = "/reactive/root/owners/scope:";
+    std::string local;
+    std::string_view name;
+    if (path.starts_with(scope)) {
+        const auto values = path.rfind("/values/");
+        const auto start = path.find(':', scope.size()) + 1;
+        name = std::string_view(path).substr(values + 8);
+        // One command ID segment for the instance: every byte but a lower-case letter or digit is written as `_xx`.
+        constexpr std::string_view digits = "0123456789abcdef";
+        std::uint64_t hash = 14695981039346656037ull;
+        local = "i";
+        for (auto i = start; i < values; ++i) {
+            const auto c = path[i];
+            hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+                local += c;
+            else
+                (((local += '_') += digits[static_cast<unsigned char>(c) >> 4]) +=
+                 digits[static_cast<unsigned char>(c) & 15]);
+        }
+        // A command ID holds at most 128 bytes.
+        if (local.size() + name.size() > 96) {
+            local = "h";
+            for (int shift = 60; shift >= 0; shift -= 4) local += digits[(hash >> shift) & 15];
+        }
+    } else if (path.starts_with(root)) {
+        name = std::string_view(path).substr(root.size());
+    } else {
+        return fail("binding_state",
+                    "Bind state that Runtime::state or Scope::state created, not a value of another owner.");
+    }
+    const std::size_t limit = local.empty() ? 122 : 100;
+    const bool named = !name.empty() && name.size() <= limit && name.front() >= 'a' && name.front() <= 'z' &&
                        std::all_of(name.begin(), name.end(),
                                    [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
     if (!named)
         return fail("binding_name", "Name bound state '" + std::string(name) +
                                         "' with a lower-case letter followed by lower-case letters, digits or "
-                                        "underscores, at most 122 bytes.");
-    return {"state." + std::string(name), {}};
+                                        "underscores, at most " +
+                                        std::to_string(limit) + " bytes.");
+    return {(local.empty() ? "state." : "local." + local + ".") + std::string(name), {}};
 }
 
 Element Checkbox(Value<std::string> label, Value<bool> checked, const CommandHandle& command, CheckboxProps props) {

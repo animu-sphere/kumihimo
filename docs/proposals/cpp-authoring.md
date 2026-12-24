@@ -83,26 +83,20 @@ Accepted when mouse, keyboard and semantic actions produce the same value update
 
 A small public mental model such as `state()`, `computed()` and `bind()` wraps ordinary [sources, calculations and settled reads](../architecture/reactive-runtime.md). State ownership, equality, batch/publication timing and stale-owner rejection follow that contract. Application data, external execution and edit history remain host-owned.
 
+Component scopes, `ForEach` and instance state are [implemented](../architecture/ui-model.md#implemented-component-scopes-and-instance-state). Proposed:
+
 ```cpp
 When(advanced, [&] { return AdvancedSettings(model); });
-
-ForEach(objects,
-    [](const auto& object) { return object.id; },
-    [](const auto& object) { return ObjectRow(object); });
 ```
 
-`When` and `ForEach` (and `Match` if needed) do not replace ordinary C++ `if` and `for`; they help recomposition manage identity. Where an existing composition function suffices, as with the runtime facade's `mount(compose)` choosing a branch, no new API is added.
+`When` (and `Match` if needed) does not replace ordinary C++ `if`; it helps recomposition manage identity. Where an existing composition function suffices, as with the runtime facade's `mount(compose)` choosing a branch, no new API is added.
 
-- Each component instance keeps its state, element and command names from colliding with other instances. The ID namespaces stay semantically distinct.
-- Changing a key or an element's kind resets the state under it; nothing else does implicitly.
-- Keys are stable domain identifiers, not list indices. Duplicate keys are diagnosed.
-- Reordering keeps focus, editing state, animation and semantic identity wherever possible.
-- Whether state survives an element that a condition removes is an explicit rule.
+- Whether state can outlive an element that a condition removes, beyond the implemented rule that it does not, is an explicit choice.
 - Deferred composition never outlives its reference captures; use value captures or owning handles where needed. Conveniences keep weak lifetime checks and once-only cleanup rather than concealing unsafe captures.
 
-Conditional removal, keyed reorder and incompatible replacement use the [UI model's identity rules](../architecture/ui-model.md#state-and-reconciliation). Component context, slots and local state arrive with the use that needs them and never own host state implicitly. Graph node classes, owner registration, binding objects, mounting records, cleanup wiring, effect tables and async detachment plumbing stay behind the normal authoring path. The facade does not grant arbitrary callback execution during traversal or bypass host-controlled publication.
+Conditional removal, keyed reorder and incompatible replacement use the [UI model's identity rules](../architecture/ui-model.md#state-and-reconciliation). Component context and slots arrive with the use that needs them and never own host state implicitly. Graph node classes, owner registration, binding objects, mounting records, cleanup wiring, effect tables and async detachment plumbing stay behind the normal authoring path. The facade does not grant arbitrary callback execution during traversal or bypass host-controlled publication.
 
-Accepted when addition, removal, reordering, several instances of one component and conditions toggled back and forth are tested.
+Accepted when conditions toggled back and forth are tested.
 
 ## Proposed shape, Slang and animation facade
 
@@ -190,7 +184,7 @@ These guide selection; they are not a fixed roadmap, and version or tag plans ar
 | First | Props and modifier rules, typed binding | They shape how every widget is written |
 | First | State and ID identity, interaction styles, IME | Correctness and operability of practical UI |
 | High | Shape, Slang and animation facade | Makes Kumihimo's distinctive rendering directly usable |
-| High | `When` / `ForEach`, overlay and modal | Simplifies writing complex applications |
+| High | `When`, overlay and modal | Simplifies writing complex applications |
 | When needed | Slots, IDE extensions | Designed after real use shows what is missing |
 
 Agree on the props and identity rules first, since every other area depends on them. The rendering and input facades can proceed in parallel when they can be verified independently. An already implemented item is checked and improved for consistency rather than built again. Sharing widget descriptions, types and identity with `.kumihimo` follows the [language priorities](kumihimo-language.md#priorities).

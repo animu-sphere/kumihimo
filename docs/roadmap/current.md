@@ -6,14 +6,14 @@ Shift from widget coverage to making an ordinary desktop application comfortable
 
 ### Component and style foundation
 
-Let an application split its UI into components and style files that stay independent of each other, before the [later steps](backlog.md#order-across-areas) build on them. Components with typed props, command and binding props, slots, imports and qualified IDs, and [styles scoped to their file](../architecture/styling.md#implemented-style-scopes) in both authoring paths, are [in place](../architecture/ui-model.md#implemented-kumihimo-views); what is missing is state that belongs to one component instance. The design belongs to the [language](../proposals/kumihimo-language.md#components-props-and-slots) and [C++ authoring](../proposals/cpp-authoring.md#proposed-state-identity-scopes-and-structural-composition) proposals and the contract to the [UI model](../architecture/ui-model.md#state-and-reconciliation); this section names only outcomes. Each slice is its own pull request.
+Let an application split its UI into components and style files that stay independent of each other, before the [later steps](backlog.md#order-across-areas) build on them. Components with typed props, command and binding props, slots, imports and qualified IDs, and [styles scoped to their file](../architecture/styling.md#implemented-style-scopes) in both authoring paths, are [in place](../architecture/ui-model.md#implemented-kumihimo-views); [instance state](../architecture/ui-model.md#implemented-component-scopes-and-instance-state) belongs to one component instance in both too; what is missing is a component handing a value back to the content its caller writes. The design belongs to the [language](../proposals/kumihimo-language.md#components-props-and-slots) and [C++ authoring](../proposals/cpp-authoring.md#proposed-state-identity-scopes-and-structural-composition) proposals and the contract to the [UI model](../architecture/ui-model.md#state-and-reconciliation); this section names only outcomes. Each slice is its own pull request.
 
-- **Component identity and state.** Instances of one component keep their IDs, commands and local UI state apart in both authoring paths, through C++ identity scopes and keyed `ForEach`, `.kumihimo` component-local state, and slot props that pass a value back to the caller.
+- **Slot props.** A `.kumihimo` component passes a value, such as its own state or the item it repeats, to the slot content its caller writes, with its type and direction stated.
 - **Reference.** The [Settings starter](../guides/settings-starter.md), whose components already span several files, and the [UI Kit](../guides/ui-kit.md)'s application screen, which exists in both authoring paths. No new example is needed.
 
 Exit criteria:
 
-- Reordering keyed instances keeps focus, an uncommitted edit and local state with their item; removing and adding one again, changing its key or changing its kind starts fresh; repeated keys are diagnosed. Owner tests cover both authoring paths.
+- Slot content reads what the component passes it in every instance, reordered ones included; a missing, unknown or wrongly typed slot prop is reported where it is written.
 - Existing views and examples keep their presentation, or the changelog gives the migration.
 
 ### Next operation

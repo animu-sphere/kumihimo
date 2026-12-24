@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/ui/scope.hpp>
 #include <kumihimo/ui/view_schema.hpp>
 #include <functional>
 #include <map>
@@ -24,7 +25,8 @@ struct ViewTree;
 // hold what they held when `memo` kept it is returned again instead of composed. Use one memo per view and fallback.
 struct ViewMemo;
 std::shared_ptr<ViewMemo> view_memo();
-Result<Element> compose_presented(const LoadedView& view, const ViewScope& fallback, ViewMemo& memo);
+Result<Element> compose_presented(const LoadedView& view, const ViewScope& fallback, ViewMemo& memo,
+                                  const Scope& instances);
 } // namespace detail
 
 // A field of a record a view repeats over: a string, a number or a bool, read as a property or expression reads one.
@@ -326,6 +328,10 @@ public:
     // fallback's entry of that name, checked with its type. Reports view_kind, view_property, view_value and
     // view_name.
     Result<Element> compose(const ViewScope& fallback = {}) const;
+    // Composes the view as part of a C++ composition, inside this instance of it: the scope's path qualifies the
+    // view's author IDs, and the scope holds the states its components declare, which a composition without one
+    // reports as view_state.
+    Result<Element> compose(const ViewScope& fallback, const Scope& instance) const;
     // The scoped rules of the `style <Name> { ... }` declarations of the view's files: for each style, a rule for the
     // class its file and name make, which style_class gives, and one for each of its `hover`, `active`, `focus` and
     // `disabled` blocks, in the order the files were loaded, an imported file's before the file importing it, and each
@@ -341,8 +347,9 @@ public:
 private:
     explicit LoadedView(std::shared_ptr<const detail::ViewTree> tree) : tree_(std::move(tree)) {}
     friend std::vector<Diagnostic> check_view(const LoadedView&, const ViewShaders&, const ViewShapedFills&);
-    friend Result<Element> detail::compose_presented(const LoadedView&, const ViewScope&, detail::ViewMemo&);
-    Result<Element> compose(const ViewScope& fallback, detail::ViewMemo* memo) const;
+    friend Result<Element> detail::compose_presented(const LoadedView&, const ViewScope&, detail::ViewMemo&,
+                                                     const Scope&);
+    Result<Element> compose(const ViewScope& fallback, detail::ViewMemo* memo, const Scope* instance) const;
     std::shared_ptr<const detail::ViewTree> tree_;
     ViewScope scope_;
 };

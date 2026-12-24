@@ -114,8 +114,9 @@ private:
     template<BindableState U> friend Binding<U> bind(Signal<U>);
     friend struct detail::Lowerer;
 };
-// Binds a control to state that the runtime created with Runtime::state and a name of a lower-case letter
-// followed by lower-case letters, digits or underscores, at most 122 bytes. Other state, including expired
+// Binds a control to state that the runtime created with Runtime::state or Scope::state and a name of a lower-case
+// letter followed by lower-case letters, digits or underscores, at most 122 bytes, or 100 in a Scope. The command of
+// a Scope's state is local.<instance>.<name>. Other state, including expired
 // handles, is reported when the control is lowered.
 template<BindableState T> Binding<T> bind(Signal<T> state) { return Binding<T>(std::move(state)); }
 
