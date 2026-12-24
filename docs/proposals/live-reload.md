@@ -79,7 +79,7 @@ The menu's [shader hot reload](../architecture/rendering.md#implemented-shader-h
 
 ## Development connection
 
-Path-finder and agents send revisioned patches to a running host, which reloads them and returns acceptance or rejection with diagnostics; inspection and snapshots then observe the accepted generation. The connection is enabled explicitly, for development only: initially local, authenticated and permission-limited, restricted to allowed asset roots and bounded in size. It allows no arbitrary code execution or file access, and sensitive values such as passwords never reach inspection, replay or snapshots. A conflicting edit is rejected against its base revision or resolved explicitly. Transport and protocol versioning stay open under the [Path-finder bridge](../integrations/path-finder.md#proposed-editor-bridge).
+Path-finder and agents send revisioned patches to a running host, which reloads them and returns acceptance or rejection with diagnostics; inspection and snapshots then observe the accepted generation. The connection is enabled explicitly, for development only: initially local, authenticated and permission-limited, restricted to allowed asset roots and bounded in size. It allows no arbitrary code execution or file access, and sensitive values such as passwords never reach inspection, replay or snapshots. A conflicting edit is rejected against its base revision or resolved explicitly. An agent reaches it through the [agent API](agent-api.md#verified-edits) and its permissions and transports; the rest of transport and protocol versioning stays open under the [Path-finder bridge](../integrations/path-finder.md#proposed-editor-bridge).
 
 ## Replay
 
