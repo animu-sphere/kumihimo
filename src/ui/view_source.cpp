@@ -135,9 +135,18 @@ struct detail::ViewMemo {
         std::uint64_t checked = 0,
                       changed = 0; // The compositions that last compared the revisions and saw them differ.
     };
+    // A component instance with local state the composition used: its path, what may hide it and its states' names and
+    // serials.
+    struct Instance {
+        std::string path;
+        std::vector<std::string> within;
+        std::vector<std::pair<std::string, std::uint64_t>> states;
+    };
     struct Kept {
         Element element;
         std::vector<Name*> names;
+        std::vector<Instance> instances;
+        std::vector<std::string> hidden; // The content it left out as hidden.
         std::uint64_t composition;
         std::size_t expanded; // Elements composed, itself included.
     };
@@ -146,6 +155,9 @@ struct detail::ViewMemo {
     std::uint64_t composition = 0;
     std::pair<std::uint64_t, std::uint64_t> scopes; // The entries the scopes held.
     std::vector<Name*> read;                        // The names this composition read, in order.
+    std::vector<Instance> instances;                // The instances with local state it composed, in order.
+    std::vector<std::string> hidden;                // The content it left out as hidden, in order.
+    ViewScope own;                                  // The local states, by the names ViewLoader::own_name gives.
     // Stands for what a host function answers, such as the shaders it registered, which can change unseen.
     static constexpr std::string_view host = "";
 
@@ -156,8 +168,18 @@ struct detail::ViewMemo {
             names.clear();
             scopes = now;
         }
+        // Keyed instances come and go without end; start over once most of the states kept belong to ones that left.
+        std::size_t live = 0;
+        for (const auto& instance : instances) live += instance.states.size();
+        if (own.states_.size() > 2 * live + 64) {
+            kept.clear();
+            names.clear();
+            own = {};
+        }
         ++composition;
         read.clear();
+        instances.clear();
+        hidden.clear();
     }
     void refresh(Name& name, const ViewScope& bound, const ViewScope& fallback) {
         if (name.checked == composition) return;
@@ -165,7 +187,7 @@ struct detail::ViewMemo {
         std::vector<std::uint64_t> now;
         bool known = name.text != host;
         try {
-            (bound.contains(name.text) ? bound : fallback).revisions(name.text, now);
+            (own.contains(name.text) ? own : bound.contains(name.text) ? bound : fallback).revisions(name.text, now);
         } catch (const ReactiveError&) {
             known = false;
         }
@@ -203,6 +225,21 @@ struct detail::ViewLoader {
     const ViewScope& fallback;
     const ViewTree& tree;
     ViewMemo* memo = nullptr; // Keeps the elements of a mounted view between compositions.
+    // The instance the view composes in, whose store holds the states its components declare; null where there is none.
+    const Scope* instances = nullptr;
+    // The local states of the instances composed, by own_name; a mounted view's are its memo's.
+    ViewScope own_states;
+    ViewScope& own() { return memo ? memo->own : own_states; }
+    const ViewScope& own() const { return memo ? memo->own : own_states; }
+    // The name an instance's state has among them. `@` starts no name a view writes.
+    static std::string own_name(const std::string& path, const std::string& name) { return "@" + path + "#" + name; }
+    static bool is_own(std::string_view name) { return name.starts_with('@'); }
+    // A name as its declaration writes it.
+    static std::string declared_name(std::string_view name) {
+        return std::string(is_own(name) ? name.substr(name.rfind('#') + 1) : name);
+    }
+    // The hidden-able content being composed, outermost first: a collapsible Section's or a Tab's.
+    std::vector<std::string> hiding;
     std::vector<Diagnostic> errors;
     // The children of the element being lowered, whose `width_layout` blocks are its own.
     const std::vector<Node>* element_children = nullptr;
@@ -294,7 +331,7 @@ struct detail::ViewLoader {
     // The scope that holds this name; what is read of it, or that nothing is, belongs to the element being composed.
     const ViewScope& scope(std::string_view name) const {
         if (memo) memo->note(name, bound, fallback);
-        return bound.contains(name) ? bound : fallback;
+        return is_own(name) ? own() : bound.contains(name) ? bound : fallback;
     }
     // Call before asking a function the host supplied.
     void ask_host() const {
@@ -329,7 +366,7 @@ struct detail::ViewLoader {
     // Whether the view may reach this name in this way: always when it declares no interface, otherwise when its
     // interface declares the name for it. Reports a use the interface does not declare.
     bool reaches(std::string_view name, SourceSpan span, Reach reach) {
-        if (tree.interface.empty()) return true;
+        if (tree.interface.empty() || is_own(name)) return true;
         using K = Requirement::Kind;
         using T = Requirement::Type;
         const Requirement* found = nullptr;
@@ -687,8 +724,8 @@ struct detail::ViewLoader {
                 if (value) return value;
                 report("view_name", span,
                        std::holds_alternative<Signal<HsvColor>>(found->second)
-                           ? "'" + name + "' is a color state, which only a ColorPicker binds."
-                           : "'" + name + "' is a text edit state, which only a TextInput binds.");
+                           ? "'" + declared_name(name) + "' is a color state, which only a ColorPicker binds."
+                           : "'" + declared_name(name) + "' is a text edit state, which only a TextInput binds.");
                 return std::nullopt;
             }
         } catch (const ReactiveError& error) {
@@ -816,11 +853,11 @@ struct detail::ViewLoader {
             if (resolved) *resolved = *name;
             return &found->second;
         }
-        const std::string passed = *name == written.text ? "" : " (passed as '" + written.text + "')";
+        const std::string passed = declared_name(*name) == written.text ? "" : " (passed as '" + written.text + "')";
         report("view_name", written.span,
                found != names.states_.end() || names.contains(*name)
-                   ? "'" + *name + "'" + passed + " is not " + std::string(type) + "; `" + property.name +
-                         "` binds one."
+                   ? "'" + declared_name(*name) + "'" + passed + " is not " + std::string(type) + "; `" +
+                         property.name + "` binds one."
                    : "No state the view reaches is named '" + *name + "'.");
         return nullptr;
     }
@@ -860,7 +897,9 @@ struct detail::ViewLoader {
         else if (call)
             name = written.text;
         else if (given && given->binding)
-            report("view_value", written.span, "'" + written.text + "' is a binding prop, not a command.");
+            report("view_value", written.span,
+                   "'" + written.text + "' is a " +
+                       (is_own(std::get<std::string>(*given->value)) ? "state" : "binding prop") + ", not a command.");
         else if (written.form == Written::Form::name && !local(written.text))
             name = written.text;
         else if (written.form == Written::Form::name || written.form == Written::Form::expression)
@@ -2744,6 +2783,93 @@ struct detail::ViewLoader {
             accepted_key = format_number(std::get<double>(*key));
     }
 
+    // Makes the states the component declares, or finds this instance's, as local names bound like binding props.
+    bool local_states(const Node& node, const Component& component, const std::optional<std::string>& owner) {
+        if (component.states.empty()) return true;
+        if (!owner) {
+            report("view_state", node.span,
+                   component.name + " keeps state of its own; give each instance an `id`, or a `key` where a `for` "
+                                    "repeats it.");
+            return false;
+        }
+        if (!instances) {
+            report("view_state", node.span,
+                   component.name + " keeps state of its own, which a runtime holds: mount the view, or compose it "
+                                    "with the Scope of a C++ composition.");
+            return false;
+        }
+        const auto path = qualified(*owner);
+        auto& store = *instances->states_;
+        // Every arm composes when checking, so two may write one instance.
+        if (!store.claim(path) && !checking) {
+            report("view_state", node.span,
+                   "Two instances with states are '" + path + "'; give each its own `id` or `key`.");
+            return false;
+        }
+        const auto kind = file() + "#" + component.name;
+        ViewMemo::Instance used{path, hiding, {}};
+        bool valid = true;
+        for (const auto& declared : component.states) {
+            using T = LocalState::Type;
+            const char* const types[] = {"a bool", "an int", "a float", "a string", "a string"};
+            const auto value = scalar(Property{declared.name, false, declared.initial, declared.span});
+            if (!value) {
+                valid = false;
+                continue;
+            }
+            const auto* number = std::get_if<double>(&*value);
+            const bool fits = declared.type == T::boolean ? std::holds_alternative<bool>(*value)
+                              : declared.type == T::integer
+                                  ? number && *number == std::trunc(*number) && std::abs(*number) <= 2147483647.0
+                              : declared.type == T::decimal ? number != nullptr
+                                                            : std::holds_alternative<std::string>(*value);
+            if (!fits) {
+                report("view_value", declared.initial.span,
+                       "Give state `" + declared.name + "` " + types[static_cast<int>(declared.type)] + ".");
+                valid = false;
+                continue;
+            }
+            const auto name = own_name(path, declared.name);
+            const auto keep = [&]<class S>(std::type_identity<S>, auto initial) {
+                own().state(name, store.state<S>(path, kind, declared.name, std::function<S()>(initial), hiding));
+            };
+            const auto failed = store.errors_.size();
+            try {
+                switch (declared.type) {
+                    case T::boolean:
+                        keep(std::type_identity<bool>{}, [&] { return std::get<bool>(*value); });
+                        break;
+                    case T::integer:
+                        keep(std::type_identity<int>{}, [&] { return static_cast<int>(*number); });
+                        break;
+                    case T::decimal:
+                        keep(std::type_identity<float>{}, [&] { return static_cast<float>(*number); });
+                        break;
+                    case T::string:
+                        keep(std::type_identity<std::string>{}, [&] { return std::get<std::string>(*value); });
+                        break;
+                    case T::text_edit:
+                        keep(std::type_identity<TextEditState>{}, [&] {
+                            auto made = store.text_(std::get<std::string>(*value), TextLines::single);
+                            if (made) return std::move(*made.value);
+                            report("view_value", declared.initial.span, made.diagnostics.front().message);
+                            return *store.text_("", TextLines::single).value;
+                        });
+                        break;
+                }
+            } catch (const ReactiveError& error) {
+                report("view_state", declared.span, error.diagnostic().message);
+                valid = false;
+                continue;
+            }
+            valid = valid && store.errors_.size() == failed;
+            used.states.emplace_back(declared.name, store.serial(path, declared.name));
+            locals.push_back({declared.name, Scalar(name), false, true});
+        }
+        if (memo) memo->instances.push_back(std::move(used));
+        return valid;
+    }
+
     // A component invocation: its props evaluated where it stands, its children composed there for its Slot, and
     // its element composed with only its props as local names.
     std::optional<Element> invoke(const Node& node, const Component& component) {
@@ -2867,9 +2993,10 @@ struct detail::ViewLoader {
         slots.push_back({&content, &filled.fills});
         active.push_back(&component);
         modules.push_back(component.module);
+        const bool stated = local_states(node, component, owner);
         const auto root_id = named ? qualified(*owner) : std::string();
         if (owner) owners.push_back(*owner);
-        auto made = element(component.root);
+        auto made = stated ? element(component.root) : std::nullopt;
         if (owner) owners.pop_back();
         const bool root_named =
             std::any_of(component.root.properties.begin(), component.root.properties.end(),
@@ -2880,6 +3007,7 @@ struct detail::ViewLoader {
         const bool placed = slots.back().placed;
         slots.pop_back();
         locals = std::move(outer);
+        if (!stated) return std::nullopt;
         if (!content.empty() && !placed) {
             const auto first = std::find_if(node.children.begin(), node.children.end(),
                                             [](const Node& child) { return child.shape != Node::Shape::fill; });
@@ -2916,9 +3044,23 @@ struct detail::ViewLoader {
             for (const auto& arm : node.arms) place_slots(arm);
         }
     }
-    // `selected` is the key Tabs show, for a Tab.
+    void hold(const std::string& content) {
+        if (instances) instances->states_->hold(content);
+        if (memo) memo->hidden.push_back(content);
+    }
+    // What names the Tabs or Accordion across compositions and reloads: its qualified ID.
+    std::string container_of(const Node& node) {
+        const auto id = std::find_if(node.properties.begin(), node.properties.end(),
+                                     [](const Property& property) { return !property.event && property.name == "id"; });
+        if (id == node.properties.end()) return qualified(node.kind);
+        const auto reported = errors.size();
+        auto name = identifier(*id);
+        errors.resize(reported); // The element's own `id` reports it.
+        return qualified(name.value_or(node.kind));
+    }
+    // `selected` is the key Tabs show, for a Tab, and `container` the element that holds it.
     std::optional<Entry> entry(const Node& node, std::span<const ViewPropertyDescriptor> descriptors,
-                               const std::string* selected) {
+                               const std::string* selected, const std::string& container) {
         std::optional<std::string> key, label;
         const ViewScope::State* toggled = nullptr;
         GridTrack made_width = GridTrack::fraction();
@@ -2972,11 +3114,18 @@ struct detail::ViewLoader {
                 report("view_property", node.children.front().span, node.kind + " holds no child elements.");
                 valid = false;
             }
-        } else if (presented_only &&
-                   ((toggled && !std::get<Signal<bool>>(*toggled).read()) || (selected && key && *key != *selected))) {
-            if (!slots.empty()) place_slots(node.children);
         } else {
-            children(node.children, made.panel);
+            // Hidden content is left out of a presentation, not removed, so the states of its components stay.
+            const auto content = container + "/" + key.value_or("");
+            if (presented_only &&
+                ((toggled && !std::get<Signal<bool>>(*toggled).read()) || (selected && key && *key != *selected))) {
+                if (!slots.empty()) place_slots(node.children);
+                hold(content);
+            } else {
+                hiding.push_back(content);
+                children(node.children, made.panel);
+                hiding.pop_back();
+            }
         }
         if (!valid || !key || !label) return std::nullopt;
         made.key = std::move(*key);
@@ -2990,12 +3139,13 @@ struct detail::ViewLoader {
             const std::string* selected = nullptr) {
         std::vector<Entry> made;
         bool valid = true;
+        const auto container = container_of(node);
         for (const auto& child : node.children) {
             if (child.shape != Node::Shape::element || child.kind != kind) {
                 report("view_kind", child.span,
                        node.kind + " holds only " + kind + " elements, not '" + child.kind + "'.");
                 valid = false;
-            } else if (auto composed = entry(child, descriptors, selected)) {
+            } else if (auto composed = entry(child, descriptors, selected, container)) {
                 made.push_back(std::move(*composed));
             } else {
                 valid = false;
@@ -3566,17 +3716,35 @@ std::optional<Element> detail::ViewLoader::element(const Node& node, bool root) 
     if (const auto found = memo->kept.find(&node); found != memo->kept.end()) {
         const auto& kept = found->second;
         for (auto* name : kept.names) memo->refresh(*name, bound, fallback);
-        if (expanded + kept.expanded <= max_document_nodes &&
+        // An instance that left meanwhile starts afresh, and one composed elsewhere already is a repeat to report.
+        const auto live = [&](const ViewMemo::Instance& instance) {
+            const auto& store = *instances->states_;
+            return !store.claimed(instance.path) &&
+                   std::all_of(instance.states.begin(), instance.states.end(), [&](const auto& state) {
+                       return store.serial(instance.path, state.first) == state.second;
+                   });
+        };
+        if (std::all_of(kept.instances.begin(), kept.instances.end(), live) &&
+            expanded + kept.expanded <= max_document_nodes &&
             std::all_of(kept.names.begin(), kept.names.end(),
                         [&](const auto* name) { return name->changed <= kept.composition; })) {
             expanded += kept.expanded;
             memo->read.insert(memo->read.end(), kept.names.begin(), kept.names.end());
+            for (const auto& instance : kept.instances) {
+                (void)instances->states_->claim(instance.path);
+                for (const auto& [name, serial] : instance.states)
+                    (void)instances->states_->reuse({instance.path, name}, serial, instance.within);
+            }
+            memo->instances.insert(memo->instances.end(), kept.instances.begin(), kept.instances.end());
+            for (const auto& content : kept.hidden) hold(content);
             return kept.element;
         }
         memo->kept.erase(found);
     }
     const auto first = static_cast<std::ptrdiff_t>(memo->read.size());
     const auto before = expanded;
+    const auto first_instance = static_cast<std::ptrdiff_t>(memo->instances.size());
+    const auto first_hidden = static_cast<std::ptrdiff_t>(memo->hidden.size());
     const auto reported = errors.size(), layers = lists.size();
     auto made = compose(node, root);
     // A ComboBox's list or a ColorPicker's panel stands beside its field, so its container is kept instead.
@@ -3585,7 +3753,12 @@ std::optional<Element> detail::ViewLoader::element(const Node& node, bool root) 
     std::sort(names.begin(), names.end());
     names.erase(std::unique(names.begin(), names.end()), names.end());
     made = reusable_element(std::move(*made));
-    memo->kept.insert_or_assign(&node, ViewMemo::Kept{*made, std::move(names), memo->composition, expanded - before});
+    memo->kept.insert_or_assign(&node, ViewMemo::Kept{*made,
+                                                      std::move(names),
+                                                      {memo->instances.begin() + first_instance, memo->instances.end()},
+                                                      {memo->hidden.begin() + first_hidden, memo->hidden.end()},
+                                                      memo->composition,
+                                                      expanded - before});
     return made;
 }
 
@@ -4016,14 +4189,20 @@ const std::vector<std::string>& LoadedView::image_files() const noexcept { retur
 const std::vector<std::string>& LoadedView::font_files() const noexcept { return tree_->font_files; }
 bool LoadedView::declares_interface() const noexcept { return !tree_->interface.empty(); }
 
-Result<Element> LoadedView::compose(const ViewScope& fallback) const { return compose(fallback, nullptr); }
-
-Result<Element> detail::compose_presented(const LoadedView& view, const ViewScope& fallback, ViewMemo& memo) {
-    return view.compose(fallback, &memo);
+Result<Element> LoadedView::compose(const ViewScope& fallback) const { return compose(fallback, nullptr, nullptr); }
+Result<Element> LoadedView::compose(const ViewScope& fallback, const Scope& instance) const {
+    return compose(fallback, nullptr, &instance);
 }
 
-Result<Element> LoadedView::compose(const ViewScope& fallback, detail::ViewMemo* memo) const {
+Result<Element> detail::compose_presented(const LoadedView& view, const ViewScope& fallback, ViewMemo& memo,
+                                          const Scope& instances) {
+    return view.compose(fallback, &memo, &instances);
+}
+
+Result<Element> LoadedView::compose(const ViewScope& fallback, detail::ViewMemo* memo, const Scope* instance) const {
     detail::ViewLoader loader{scope_, fallback, *tree_};
+    loader.instances = instance;
+    if (instance && !instance->path().empty()) loader.owners.push_back(instance->path());
     loader.presented_only = memo != nullptr;
     loader.memo = memo;
     if (memo) memo->begin(scope_, fallback);
@@ -4207,6 +4386,11 @@ std::vector<Diagnostic> check_view(const LoadedView& view, const ViewShaders& sh
     if (!errors.empty()) return errors;
     detail::ViewLoader loader{scope, scope, tree};
     loader.checking = true;
+    ReactiveRuntime reactive;
+    detail::LocalStates states(
+        reactive, [](std::string text, TextLines lines) { return make_text_edit_state(1, std::move(text), lines); });
+    const auto instances = states.root();
+    loader.instances = &instances;
     loader.check_interface();
     (void)loader.element(tree.root, true);
     (void)loader.styles();

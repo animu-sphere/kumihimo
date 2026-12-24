@@ -53,6 +53,7 @@ public:
                     keyword = declaration.exported ? "export component " : "component ";
                     const auto& component = parsed.components.find(declaration.name)->second;
                     for (const auto& prop : component.props) items.push_back({prop.span, nullptr});
+                    for (const auto& state : component.states) items.push_back({state.span, nullptr});
                     root = &component.root;
                 }
                 items.push_back({root->span, root});

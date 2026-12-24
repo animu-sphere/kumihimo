@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kumihimo/ui/authoring.hpp>
+#include <kumihimo/ui/scope.hpp>
 #include <kumihimo/ui/view_source.hpp>
 #include <kumihimo/commands/execution.hpp>
 #include <kumihimo/input/collection_drag.hpp>
@@ -430,6 +431,8 @@ public:
     // Validates the commands and accepts the first presentation; mounting twice reports runtime_mounted.
     Result<RuntimeUpdate> mount(Element);
     Result<RuntimeUpdate> mount(std::function<Element()> compose);
+    // Composes with the root Scope, whose children keep component instances' IDs and local state apart; see Scope.
+    Result<RuntimeUpdate> mount(std::function<Element(const Scope&)> compose);
     // Mounts a loaded view, composed again for every replacement so its `if` and `for` follow the states they read.
     // A name the view does not bind itself resolves to this runtime's state, string computed value or list of that
     // name, or to its registered command with that ID, checked with its type; a scrollbar reads its target's
@@ -773,6 +776,10 @@ private:
     Result<RuntimeUpdate> reveal(RuntimeUpdate);
     void accept(std::unique_ptr<View>);
     Result<RuntimeUpdate> unmounted() const;
+    // What a full composition of the view reports, with the local states it would add left out again.
+    std::vector<Diagnostic> try_view(const LoadedView&);
+    // The function that composes a mounted view for each candidate.
+    std::function<Element()> view_composition(LoadedView);
     // Registers a TextEditState state's live-observation check for changes, and for mount and reload.
     void watch_text_edit(const std::string& name, const Signal<TextEditState>&);
     // The text_edit_state diagnostics of named TextEditState states without an owner or revision.
@@ -810,6 +817,9 @@ private:
     std::vector<std::pair<std::string, Signal<TextEditState>>> text_edits_;
     std::uint64_t next_text_owner_ = std::uint64_t{1} << 63;
     Session session_;
+    detail::LocalStates locals_{session_.runtime_, [this](std::string text, TextLines lines) {
+                                    return text_edit_state(std::move(text), lines);
+                                }};
     std::vector<Command> commands_;
     Value<CommandObjectIds> objects_ = CommandObjectIds{};
     // What a loaded view reaches by name: the bindable states, string computed values and registered commands.

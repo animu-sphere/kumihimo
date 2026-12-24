@@ -199,9 +199,17 @@ struct Prop {
     std::optional<Written> fallback;
     SourceSpan span;
 };
+// `state <name>: <type> = <value>` in a component: transient UI state each instance has of its own.
+struct LocalState {
+    enum class Type { boolean, integer, decimal, string, text_edit } type = Type::boolean;
+    std::string name;
+    Written initial; // Evaluated with the component's props when an instance first shows.
+    SourceSpan span;
+};
 struct Component {
     std::string name;
     std::vector<Prop> props;
+    std::vector<LocalState> states;
     Node root;
     SourceSpan span;        // Its name.
     std::size_t module = 0; // The file that defines it, among those a view loads.
@@ -449,7 +457,7 @@ public:
                 const auto name = take(Token::name, "Name the component after `component`.");
                 if (parsed.components.contains(name.text))
                     fail(name.span, "Define component '" + name.text + "' once.");
-                Component component{name.text, {}, {}, name.span};
+                Component component{name.text, {}, {}, {}, name.span};
                 component.exported = exported;
                 const auto open = take(Token::open, "Open the component with `{`.").span.begin;
                 while (current_.token == Token::name && current_.text == "prop") {
@@ -459,7 +467,18 @@ public:
                             fail(declared.span, "Declare prop `" + declared.name + "` once.");
                     component.props.push_back(std::move(declared));
                 }
-                component.root = element(take(Token::name, "Write the component's element after its props."), 1);
+                while (current_.token == Token::name && current_.text == "state") {
+                    auto declared = local_state();
+                    const auto same = [&](const auto& earlier) { return earlier.name == declared.name; };
+                    if (std::any_of(component.props.begin(), component.props.end(), same) ||
+                        std::any_of(component.states.begin(), component.states.end(), same))
+                        fail(declared.span, "Declare `" + declared.name + "` once, as a prop or a state.");
+                    component.states.push_back(std::move(declared));
+                }
+                if (current_.token == Token::name && current_.text == "prop")
+                    fail(current_.span, "Declare the component's props before its states.");
+                component.root =
+                    element(take(Token::name, "Write the component's element after its props and states."), 1);
                 const auto close = take(Token::close, "Close the component with `}` after its one element.").span.end;
                 parsed.declarations.push_back(
                     {Declaration::Kind::component, name.text, {keyword.span.begin, close}, open, exported});
@@ -697,6 +716,38 @@ private:
         return made;
     }
 
+    LocalState local_state() {
+        const auto keyword = take(Token::name, "");
+        LocalState made;
+        const auto named = take(Token::name, "Name the state after `state`.");
+        made.name = named.text;
+        // The name is part of the command that changes the state.
+        if (made.name.size() > 100 || made.name.front() < 'a' || made.name.front() > 'z' ||
+            !std::all_of(made.name.begin(), made.name.end(),
+                         [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; }))
+            fail(named.span, "Name a state with a lower-case letter followed by lower-case letters, digits or "
+                             "underscores, at most 100 bytes.");
+        take(Token::colon, "Write `:` and the state's type after its name.");
+        constexpr const char* which = "Give the state a type: bool, int, float, string or text_edit.";
+        const auto type = take(Token::name, which);
+        using T = LocalState::Type;
+        if (type.text == "bool")
+            made.type = T::boolean;
+        else if (type.text == "int")
+            made.type = T::integer;
+        else if (type.text == "float")
+            made.type = T::decimal;
+        else if (type.text == "string")
+            made.type = T::string;
+        else if (type.text == "text_edit")
+            made.type = T::text_edit;
+        else
+            fail(type.span, which);
+        take(Token::assign, "Give the state its first value: `= <value>`.");
+        made.initial = value();
+        made.span = {keyword.span.begin, made.initial.span.end};
+        return made;
+    }
     Prop prop() {
         const auto keyword = take(Token::name, "");
         Prop made;

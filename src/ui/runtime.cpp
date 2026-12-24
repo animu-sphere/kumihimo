@@ -80,14 +80,6 @@ std::unique_ptr<const StyleSheet> merged(const StyleSheet& host, const StyleShee
 // Composes what a loaded view presents against the runtime's names for every replacement; a composition that fails
 // rejects the replacement with the view's diagnostics. Mount and reload compose the whole view first, so what a
 // collapsed Section or an unselected Tab holds is checked there and again when it shows.
-std::function<Element()> view_composition(LoadedView view, const ViewScope& names) {
-    return [view = std::move(view), &names, memo = detail::view_memo()] {
-        auto element = detail::compose_presented(view, names, *memo);
-        if (!element) return detail::rejected_element(std::move(element.diagnostics));
-        return std::move(*element.value);
-    };
-}
-
 using TextEditOperation = decltype(TextEditRequest::operation);
 // What a key or committed text does in a focused text field: whether the field takes it, and the edit it
 // requests. Character keys without Control, Alt or Super are taken without an edit, because their characters
@@ -238,8 +230,10 @@ std::string shortest_text(float value) {
 // nothing. A Slider sets the stop a drag or key requested, or steps up one stop without one; a SplitPane sets the
 // size its handle requested. A ColorPicker's area and hue strip set the color they requested. A Dropdown option
 // selects its key, closes the choices and focuses the trigger.
-Command binding_command(const std::string& action, const BoundCommand& bound) {
-    const auto name = action.substr(action.find('.') + 1);
+Command bound_work(const std::string& action, const BoundCommand& bound) {
+    // `state.<name>`, or `local.<instance>.<name>` for a component instance's.
+    const auto first = action.find('.') + 1;
+    const auto name = action.substr(action.starts_with("local.") ? action.find('.', first) + 1 : first);
     if (const auto* checked = std::get_if<Signal<bool>>(&bound.state))
         return Command(action, "Toggle " + name).run([state = *checked, focus = bound.focus](Change& change) {
             const bool on = !state.read();
@@ -318,6 +312,18 @@ Command binding_command(const std::string& action, const BoundCommand& bound) {
             if (!bound.focus.empty()) change.focus(bound.focus);
         });
 }
+// The generated command of a bound control, which fails when a state it sets left with its component instance, as a
+// Dropdown's open state may leave before the state its options select.
+std::function<void(Change&)> while_live(std::function<void(Change&)> run) {
+    return [run = std::move(run)](Change& change) {
+        try {
+            run(change);
+        } catch (const ReactiveError& error) {
+            change.fail("binding_expired",
+                        "The control this command belongs to is gone: " + error.diagnostic().message);
+        }
+    };
+}
 } // namespace
 
 Command::Command(std::string id, std::string label) : actions_{id} {
@@ -367,6 +373,8 @@ struct Runtime::View {
     // of controls an earlier presentation showed, composed again from this one, such as a Slider whose range
     // changed; they replace the registered work on acceptance.
     std::vector<Command> bound, rebound;
+    // The generated commands of the component instances' states this candidate drops, which the registry leaves out.
+    std::set<std::string, std::less<>> retired;
     std::optional<CommandRegistry> registry;
     ValidationContext actions;
     std::unique_ptr<UiTree> tree;
@@ -703,16 +711,37 @@ Result<RuntimeUpdate> Runtime::mount(Element element) {
     return mount([element = std::move(element)] { return element; });
 }
 
+Result<RuntimeUpdate> Runtime::mount(std::function<Element(const Scope&)> compose) {
+    return mount([this, compose = std::move(compose)] { return compose(locals_.root()); });
+}
+
+std::vector<Diagnostic> Runtime::try_view(const LoadedView& view) {
+    locals_.begin();
+    auto element = view.compose(names_, locals_.root());
+    auto errors = locals_.take_errors();
+    locals_.reject();
+    errors.insert(errors.begin(), element.diagnostics.begin(), element.diagnostics.end());
+    return errors;
+}
+
+std::function<Element()> Runtime::view_composition(LoadedView view) {
+    return [this, view = std::move(view), memo = detail::view_memo()] {
+        auto element = detail::compose_presented(view, names_, *memo, locals_.root());
+        if (!element) return detail::rejected_element(std::move(element.diagnostics));
+        return std::move(*element.value);
+    };
+}
+
 Result<RuntimeUpdate> Runtime::mount(const LoadedView& view) {
     return profiled([&]() -> Result<RuntimeUpdate> {
         if (registry_) return fail<RuntimeUpdate>(error("runtime_mounted", "Mount the runtime once."));
-        if (auto element = view.compose(names_); !element) return fail<RuntimeUpdate>(element);
+        if (auto errors = try_view(view); !errors.empty()) return {std::nullopt, std::move(errors)};
         auto styles = view.sheet(names_);
         if (!styles) return fail<RuntimeUpdate>(styles);
         view_sheet_ = std::make_shared<const StyleSheet>(std::move(*styles.value));
         merged_sheet_ = merged(*host_sheet_, view_sheet_.get());
         sheet_ = merged_sheet_ ? merged_sheet_.get() : host_sheet_;
-        auto mounted = mount(view_composition(view, names_));
+        auto mounted = mount(view_composition(view));
         if (!mounted) {
             view_sheet_.reset();
             merged_sheet_.reset();
@@ -726,7 +755,7 @@ Result<RuntimeUpdate> Runtime::reload(const LoadedView& view) {
     return profiled([&]() -> Result<RuntimeUpdate> {
         if (!accepted_) return unmounted();
         if (auto unseeded = unseeded_text_edits(); !unseeded.empty()) return {std::nullopt, std::move(unseeded)};
-        if (auto element = view.compose(names_); !element) return fail<RuntimeUpdate>(element);
+        if (auto errors = try_view(view); !errors.empty()) return {std::nullopt, std::move(errors)};
         auto styles = view.sheet(names_);
         if (!styles) return fail<RuntimeUpdate>(styles);
         // Focus in view stays in view, as after a resize; focus the user scrolled away from stays where it is.
@@ -741,7 +770,7 @@ Result<RuntimeUpdate> Runtime::reload(const LoadedView& view) {
             ~Composing() {
                 if (!kept) compose = std::move(accepted);
             }
-        } composing{compose_, std::exchange(compose_, view_composition(view, names_))};
+        } composing{compose_, std::exchange(compose_, view_composition(view))};
         // The candidate resolves the reloaded view's styles; the accepted ones return unless it is accepted.
         struct Styling {
             Runtime& runtime;
@@ -783,16 +812,24 @@ Result<RuntimeUpdate> Runtime::mount(std::function<Element()> compose) {
         if (!view) {
             registry_.reset();
             actions_ = {};
+            locals_.reject();
             return fail<RuntimeUpdate>(view);
         }
         session_.publish();
         accept(std::move(*view.value));
+        locals_.collect();
         return {RuntimeUpdate{{}, true}, {}};
     });
 }
 
 void Runtime::accept(std::unique_ptr<View> view) {
     accepted_ = std::move(view);
+    locals_.accept();
+    // The generated commands of states that left with their component instances.
+    std::erase_if(commands_,
+                  [&](const Command& command) { return accepted_->retired.contains(command.descriptor_.id); });
+    for (const auto& id : accepted_->retired) bound_.erase(id);
+    accepted_->retired.clear();
     // Commands of bound controls this presentation shows first stay registered from now on.
     if (accepted_->registry) {
         for (auto& command : accepted_->bound) {
@@ -833,25 +870,38 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     using R = std::unique_ptr<View>;
     auto document = profile_stage(options_.profiler, CpuStage::document_update);
     authoring::detail::Lowered lowered;
-    auto authored = session_.lower(compose_(), actions_, accepted_ ? &accepted_->lowered : nullptr, &lowered);
+    locals_.begin();
+    auto composed = compose_();
+    if (auto errors = locals_.take_errors(); !errors.empty()) return {std::nullopt, std::move(errors)};
+    auto authored = session_.lower(composed, actions_, accepted_ ? &accepted_->lowered : nullptr, &lowered);
     if (!authored) return fail<R>(authored);
+    std::set<std::string, std::less<>> retired;
+    for (const auto& action : locals_.retired())
+        for (const auto& id : bound_)
+            if (id == action || id.starts_with(action + ".")) retired.insert(id);
     // Bound controls shown for the first time bring their generated commands, registered on acceptance.
+    const auto command_of = [](const std::string& action, const BoundCommand& state) {
+        auto command = bound_work(action, state);
+        command.run_ = while_live(std::move(command.run_));
+        return command;
+    };
     std::vector<Command> bound, rebound;
     for (const auto& [action, state] : authored.value->bindings) {
         if (bound_.contains(action)) {
-            rebound.push_back(binding_command(action, state));
+            rebound.push_back(command_of(action, state));
             continue;
         }
         if (actions_.actions.contains(action))
             return fail<R>(error("runtime_binding", "Action '" + action +
                                                         "' of a bound control already requests a registered "
                                                         "command; rename the state or the command."));
-        bound.push_back(binding_command(action, state));
+        bound.push_back(command_of(action, state));
     }
     std::optional<CommandRegistry> grown;
-    auto actions = actions_;
-    if (!bound.empty()) {
+    auto actions = retired.empty() ? actions_ : ValidationContext{};
+    if (!bound.empty() || !retired.empty()) {
         auto commands = commands_;
+        std::erase_if(commands, [&](const Command& command) { return retired.contains(command.descriptor_.id); });
         commands.insert(commands.end(), bound.begin(), bound.end());
         auto registry = Runtime::registry(commands, actions);
         if (!registry) return fail<R>(registry);
@@ -861,6 +911,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
     CommandStates states;
     for (const auto* list : {&commands_, &bound})
         for (const auto& command : *list) {
+            if (retired.contains(command.descriptor_.id)) continue;
             auto& state = states[command.descriptor_.id];
             state = {.enabled = command.enabled_.snapshot(session_.runtime_),
                      .checked = command.checked_.snapshot(session_.runtime_)};
@@ -895,6 +946,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::lay_out(Size viewport, const Off
                                             .lowered = std::move(lowered),
                                             .styles = std::move(*styles.value),
                                             .viewport = viewport});
+    view->retired = std::move(retired);
     view->lowered.styles = std::move(authored.value->styles);
     view->lowered.defaults = std::move(authored.value->defaults);
     std::vector<Point> requested(view->tree->size());
@@ -1178,6 +1230,7 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
 }
 
 Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdate update, bool reveal) {
+    locals_.reject(); // What a candidate that threw left.
     session_.update([&] {
         for (const auto& write : change.writes_) write.apply();
     });
@@ -1217,6 +1270,7 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
         session_.update([&] {
             for (auto write = change.writes_.rbegin(); write != change.writes_.rend(); ++write) write->restore();
         });
+        locals_.reject();
         return fail<RuntimeUpdate>(view);
     }
     session_.publish();
@@ -1234,6 +1288,7 @@ Result<RuntimeUpdate> Runtime::stage(Change& change, Size viewport, RuntimeUpdat
     for (const auto& path : change.staged_)
         if (const auto rules = rules_.find(path); rules != rules_.end())
             for (const auto& work : rules->second.accepted) work();
+    locals_.collect();
     update.replaced = true;
     return {std::move(update), {}};
 }
