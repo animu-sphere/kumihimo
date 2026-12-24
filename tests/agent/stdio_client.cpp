@@ -1,11 +1,12 @@
 // Starts a host that serves the agent API over its standard input and output, and operates the Settings starter's form
-// as an agent would: discover, query, act and compare. It shares nothing with the host but the two pipes.
+// as an agent would: discover, query, act and compare. It shares nothing with the host but the two pipes, or the name
+// a host already running listens at.
 #include "../../src/ui/json_detail.hpp"
 #include "../check.hpp"
+#include "local_client.hpp"
 #include <iostream>
 #include <utility>
 #ifdef _WIN32
-#define NOMINMAX
 #include <windows.h>
 #else
 #include <csignal>
@@ -20,7 +21,8 @@ namespace {
 #ifdef _WIN32
 class Process final {
 public:
-    explicit Process(const std::string& path) {
+    explicit Process(const std::string& path, const std::string& option = "--agent-stdio",
+                     const std::string& value = {}) {
         SECURITY_ATTRIBUTES inherited{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
         HANDLE child_in = nullptr, child_out = nullptr;
         check(CreatePipe(&child_in, &in_, &inherited, 0) && CreatePipe(&out_, &child_out, &inherited, 0), "No pipe");
@@ -33,7 +35,7 @@ public:
         startup.hStdOutput = child_out;
         startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
         PROCESS_INFORMATION process{};
-        auto command = "\"" + path + "\" --agent-stdio";
+        auto command = "\"" + path + "\" " + option + (value.empty() ? "" : " " + value);
         const bool started = CreateProcessA(path.c_str(), command.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr,
                                             &startup, &process);
         CloseHandle(child_in);
@@ -77,7 +79,8 @@ private:
 #else
 class Process final {
 public:
-    explicit Process(const std::string& path) {
+    explicit Process(const std::string& path, const std::string& option = "--agent-stdio",
+                     const std::string& value = {}) {
         int to[2], from[2];
         check(pipe(to) == 0 && pipe(from) == 0, "No pipe");
         process_ = fork();
@@ -86,7 +89,7 @@ public:
             dup2(to[0], 0);
             dup2(from[1], 1);
             for (const int file : {to[0], to[1], from[0], from[1]}) ::close(file);
-            execl(path.c_str(), path.c_str(), "--agent-stdio", nullptr);
+            execl(path.c_str(), path.c_str(), option.c_str(), value.empty() ? nullptr : value.c_str(), nullptr);
             _exit(127);
         }
         ::close(to[0]);
@@ -225,6 +228,31 @@ void disconnect(const std::string& path) {
     client.process.write("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ui.schema\"}\n");
     check(client.process.wait() == 0, "A client that stopped reading must end the host normally");
 }
+
+// Two programs in turn connect to a host that was started by neither.
+void connect_by_name(const std::string& path) {
+    const auto name = "stdio-client-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    Process host(path, "--agent-local", name);
+    std::string address;
+    for (char byte = 0; host.read(&byte, 1) == 1 && byte != '\n';)
+        if (byte != '\r') address += byte;
+    std::string revision;
+    {
+        test::LocalClient client(address);
+        const auto read = client.ask(R"({"jsonrpc":"2.0","id":1,"method":"ui.query","params":{"id":"username"}})");
+        check(read.find("\"value\":\"Ada\"") != std::string::npos, "The first program reads something else: " + read);
+        const auto set = client.ask(
+            R"({"jsonrpc":"2.0","id":2,"method":"ui.act","params":{"target":{"id":"username"},"action":"set_value","value":"Grace"}})");
+        check(set.find("\"status\":\"succeeded\"") != std::string::npos, "The first program cannot act: " + set);
+    }
+    {
+        test::LocalClient client(address);
+        const auto diff = client.ask(R"({"jsonrpc":"2.0","id":1,"method":"ui.diff","params":{"revision":"1"}})");
+        check(diff.find("Grace") != std::string::npos, "The second program does not see the change: " + diff);
+    }
+    host.close_input();
+    check(host.wait() == 0, "The host must end normally");
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -235,6 +263,7 @@ int main(int argc, char** argv) {
 #endif
         operate(argv[1]);
         disconnect(argv[1]);
+        connect_by_name(argv[1]);
         std::cout << "A client in another process operated the Settings form\n";
         return 0;
     } catch (const std::exception& error) {

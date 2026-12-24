@@ -180,6 +180,8 @@ public:
         UpdateWindow(handle);
         if (failure) std::rethrow_exception(failure);
     }
+    // From any thread while the window is open: calls `poll` soon instead of at its next interval.
+    void wake() const { PostMessageW(handle, WM_TIMER, poll_timer, 0); }
     bool composing() const { return ime_session; }
     bool ime_attached() const { return ime_associated; }
     // Strict UTF-16 to UTF-8; malformed surrogates fail.
