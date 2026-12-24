@@ -214,7 +214,7 @@ Resolution order:
 5. Component-local style: the [scoped rules](#implemented-style-scopes) of a file, base before states.
 6. Instance overrides.
 
-Use explicit layers and stable source order for ties within a layer. The prototype's composition of classes and base/state rules, its class-list meaning, and its `text`/`color` inheritance whitelist are the candidates to confirm before freezing an authored syntax. IDs identify matches without silently outranking instance overrides. An authored theme syntax requires a separate format contract. Layout/spacing values should not inherit by accident. Unsupported selectors or properties require useful diagnostics rather than implied browser behavior.
+Use explicit layers and stable source order for ties within a layer. The prototype's composition of classes and base/state rules, its class-list meaning, and its `text`/`color` inheritance whitelist are the candidates to confirm before freezing an authored syntax. IDs identify matches without silently outranking instance overrides. Layout/spacing values should not inherit by accident. Unsupported selectors or properties require useful diagnostics rather than implied browser behavior.
 
 ## Interaction states
 
@@ -224,7 +224,7 @@ The effects of display/visibility on geometry are defined by [layout](layout.md#
 
 ## Implemented theme variable boundary
 
-[style_sheet.hpp](../../include/kumihimo/style/style_sheet.hpp) defines host-built `Theme`, `ThemeValue`, `ThemeReference`, and `ThemeBinding`; [theme.cpp](../../src/style/theme.cpp) materializes variable declarations before ordinary full-tree resolution. `StyleInput::theme` borrows one optional theme for the call. Names share one table across the tree and both rule layers; there is no global mutable theme, subtree provider, reactive subscription, expression language, or serialized theme syntax. Instance and component style arguments remain concrete `StyleDeclarations`.
+[style_sheet.hpp](../../include/kumihimo/style/style_sheet.hpp) defines host-built `Theme`, `ThemeValue`, `ThemeReference`, and `ThemeBinding`; [theme.cpp](../../src/style/theme.cpp) materializes variable declarations before ordinary full-tree resolution. `StyleInput::theme` borrows one optional theme for the call. Names share one table across the tree and both rule layers; there is no global mutable theme, subtree provider, reactive subscription or expression language. A `.kumihimo` file can [declare a theme](#implemented-authored-themes). Instance and component style arguments remain concrete `StyleDeclarations`.
 
 - **Values and aliases.** An ordered `Theme::variables` array declares unique, case-sensitive UTF-8 names and either a literal `ThemeValue` or a `ThemeReference` alias. Values have the exact C++ types used by resolved fields: `float`, `Color`, `Dimension`, `Edges`, `FontId`, `optional<float>` for line height or an absolute offset (empty selects the default or automatic placement), `uint16_t` for weight or a Grid span, `Position` for `position`, `FlexWrap` for `flex_wrap`, `AlignSelf` for `align_self`, `int32_t` for `z_index`, the layout/visibility enumerations, `vector<GridTrack>` for either Grid axis, `optional<Gradient>` for `background_gradient` (empty clears either fill kind), `optional<BoxShadow>` for `box_shadow`, `vector<BoxShadow>` for `extra_shadows`, `optional<Outline>` for `outline` (empty clears the decoration), `FillShape` for `background_shape`, `bool` for `background_antialias`, `optional<CustomShape>` for `background_custom_shape` (empty clears the request), `optional<ProceduralFill>` for `background_procedural` (empty clears the request; the field's `background`/`background_gradient` fallback is bound separately), and `optional<Transition>` for `transition` (empty clears it, so one token can switch a theme's motion off). A procedural token carries the whole request (shader identity, typed parameters, phase, opacity and rate); a shader parameter binding, below, can instead supply one named value of a request. No coercion occurs. Declaration order does not affect alias lookup. Every variable validates even when unused. Float tokens permit nonnegative values and +infinity, and `optional<float>` tokens any finite value; a consuming field applies its stricter finite/range rules. Other literals validate by their ordinary style type, including unused literal fallbacks.
 - **References and fallback.** A reference names one variable and may supply a literal fallback, used only if that name is absent. An alias may therefore supply its own fallback. An existing variable's invalid dependency, a cycle, or a destination type mismatch rejects the candidate; the consumer's fallback cannot conceal it. Alias evaluation caches within this call and detects cycles before traversing the UI tree.
@@ -238,9 +238,19 @@ The host accepts owned resolved styles only after successful resolution, then re
 
 [Font roles](text.md#implemented-font-roles) are ordinary variables and default rules of a theme, which `set_font_roles` writes: `font.<role>`, `font.<role>.size` and `font.<role>.weight`, bound for the class `font-<role>`.
 
+## Implemented authored themes
+
+A [`theme` declaration](ui-model.md#implemented-kumihimo-views) of a `.kumihimo` file makes an ordinary `Theme` for the resolver above. It adds no rule layer and no lookup of its own.
+
+- **Values.** A theme starts from `default_theme()`, or from `dark_theme()` after `from dark`, and replaces or adds the variables it names. A token it leaves out keeps the palette's value, or, outside the palette, the default its declaration gives.
+- **Names.** It sets the tokens its file declares or imports, and every [widget token](#implemented-widget-looks), which needs no declaration. A widget token's type is the one the looks read; a declaration of that name with another type is `view_value`.
+- **Aliases.** `token(<name>)` takes the value of another token of the same type in the theme that results, so `focus: token(accent)` follows the accent the same theme gives.
+- **Rejection.** `LoadedView::theme` and `LoadedStyles::theme` return no theme and report each problem in the file, where it is written: `view_name` for a token or font that does not exist, `view_property` for a token set twice, `view_value` for a value or alias of another type or one no field takes, and `theme_cycle` once for each cycle of aliases. `check_view`, `check_styles` and `kumihimo_view check` report the same for every theme, leaving host fonts unchecked. Composing a view does not check its themes.
+- **Switching.** The host gives the result to `Change::theme`, an ordinary change: the values are replaced, the rules are not. A host adds what a file cannot name, such as the fonts of its [font roles](text.md#implemented-font-roles), to the returned `Theme`.
+
 ## Proposed theme scopes
 
-Subtree providers and reactive theme bindings follow [context ownership](ui-model.md#proposed-context) and [presentation integration](../proposals/incremental-evaluation.md#proposed-presentation-integration). Define nested scope lookup, reload identity and replay inputs before adopting an authored theme syntax. These extensions must preserve exact types, missing-value fallback, cycle rejection, and the ordinary cascade.
+Subtree providers and reactive theme bindings follow [context ownership](ui-model.md#proposed-context) and [presentation integration](../proposals/incremental-evaluation.md#proposed-presentation-integration). Define nested scope lookup, reload identity and replay inputs before adopting them. These extensions must preserve exact types, missing-value fallback, cycle rejection, and the ordinary cascade.
 
 ## Implemented style scopes
 

@@ -1,6 +1,7 @@
 #include "view_syntax.hpp"
 #include "view_widgets.hpp"
 #include <kumihimo/ui/view_source.hpp>
+#include <kumihimo/style/widget_tokens.hpp>
 #include <kumihimo/text/text.hpp>
 #include <kumihimo/ui/runtime.hpp>
 #include <algorithm>
@@ -116,6 +117,8 @@ struct detail::ViewTree {
     std::deque<TokenDeclaration> tokens;   // Each file's tokens in source order, as styles are.
     // For each file, by name: its own tokens and those of the files it imports.
     std::vector<std::map<std::string, const TokenDeclaration*, std::less<>>> visible_tokens;
+    std::deque<ThemeDeclaration> themes;   // Each file's themes, as tokens are.
+    std::vector<std::string> theme_names;  // Their names, in the same order.
     std::deque<RecordDeclaration> records; // Each file's records, as tokens are.
     // For each file, by name: its own records and those of the files it imports.
     std::vector<std::map<std::string, const RecordDeclaration*, std::less<>>> visible_records;
@@ -1839,48 +1842,149 @@ struct detail::ViewLoader {
         static const char* const names[] = {"a color", "a number", "edges", "a size", "a font", "a gradient"};
         return names[static_cast<int>(type)];
     }
+    // A token's value of its type, written as its default or by a theme; reports one of another type.
+    std::optional<ThemeValue> token_value(TokenDeclaration::Type type, const Property& property) {
+        const auto& written = property.value;
+        switch (type) {
+            case TokenDeclaration::Type::color:
+                if (const auto made = color(property)) return ThemeValue{*made};
+                break;
+            case TokenDeclaration::Type::number:
+                if (written.form == Written::Form::numbers && written.numbers.size() == 1 && !written.percent)
+                    return ThemeValue{written.numbers.front()};
+                report("view_value", written.span, "Give the number token `" + property.name + "` one number.");
+                break;
+            case TokenDeclaration::Type::edges:
+                if (const auto made = edges(property)) return ThemeValue{*made};
+                break;
+            case TokenDeclaration::Type::size:
+                if (const auto made = size(property)) return ThemeValue{*made};
+                break;
+            case TokenDeclaration::Type::font:
+                // A font the host registered or the file imports; check_view, without a host, leaves it unread.
+                if (const auto name = identifier(property))
+                    if (const auto made = font(*name, written.span)) return ThemeValue{*made};
+                break;
+            case TokenDeclaration::Type::gradient:
+                if (written.form == Written::Form::gradient)
+                    return ThemeValue{std::optional<Gradient>{*written.gradient}};
+                report("view_value", written.span,
+                       "Give the gradient token `" + property.name +
+                           "` a gradient: linear(...), radial(...) or conic(...).");
+                break;
+        }
+        return std::nullopt;
+    }
     // Checks each token's default against its type, in the token's own file.
     void tokens() {
         const auto outer = modules;
         for (const auto& token : tree.tokens) {
             modules = {token.module};
-            const Property property{token.name, false, token.value, token.span};
-            std::optional<ThemeValue> value;
-            switch (token.type) {
-                case TokenDeclaration::Type::color:
-                    if (const auto made = color(property)) value = *made;
-                    break;
-                case TokenDeclaration::Type::number:
-                    if (token.value.form == Written::Form::numbers && token.value.numbers.size() == 1 &&
-                        !token.value.percent)
-                        value = token.value.numbers.front();
-                    else
-                        report("view_value", token.value.span,
-                               "Give the number token `" + token.name + "` one number.");
-                    break;
-                case TokenDeclaration::Type::edges:
-                    if (const auto made = edges(property)) value = *made;
-                    break;
-                case TokenDeclaration::Type::size:
-                    if (const auto made = size(property)) value = *made;
-                    break;
-                case TokenDeclaration::Type::font:
-                    // A font the host registered or the file imports; check_view, without a host, leaves it unread.
-                    if (const auto name = identifier(property))
-                        if (const auto made = font(*name, token.value.span)) value = *made;
-                    break;
-                case TokenDeclaration::Type::gradient:
-                    if (token.value.form == Written::Form::gradient)
-                        value = std::optional<Gradient>{*token.value.gradient};
-                    else
-                        report("view_value", token.value.span,
-                               "Give the gradient token `" + token.name +
-                                   "` a gradient: linear(...), radial(...) or conic(...).");
-                    break;
-            }
-            token_values[&token] = value;
+            token_values[&token] = token_value(token.type, {token.name, false, token.value, token.span});
         }
         modules = outer;
+    }
+    // The type of a token a theme names: one the theme's file declares or imports, or one the widget looks read, which
+    // needs no declaration. Reports a name of neither, and a declaration that gives a widget token another type.
+    std::optional<TokenDeclaration::Type> theme_token(const std::string& name, SourceSpan span) {
+        using T = TokenDeclaration::Type;
+        const auto& visible = tree.visible_tokens[modules.back()];
+        const auto found = visible.find(name);
+        const auto widget = find_widget_token(name);
+        if (!widget) {
+            if (found != visible.end()) return found->second->type;
+            report("view_name", span,
+                   "No token named '" + name +
+                       "' is declared in this file or a file it imports, and no widget look reads one.");
+            return std::nullopt;
+        }
+        const auto value = default_token_value(*widget);
+        const auto type = std::holds_alternative<Color>(value)   ? T::color
+                          : std::holds_alternative<Edges>(value) ? T::edges
+                                                                 : T::number;
+        if (found == visible.end() || found->second->type == type) return type;
+        report("view_value", span,
+               "'" + name + "' is declared as " + token_type(found->second->type) +
+                   " token, but widget looks read it as " + token_type(type) + "; declare it under another name.");
+        return std::nullopt;
+    }
+    // The theme a declaration makes: the palette it starts from, then its values. Needs tokens().
+    Theme theme(const ThemeDeclaration& declared) {
+        const auto outer = std::exchange(modules, {declared.module});
+        auto made = declared.base == "dark" ? dark_theme() : default_theme();
+        const auto set = [&](const std::string& name, std::variant<ThemeValue, ThemeReference> value) {
+            const auto found = std::find_if(made.variables.begin(), made.variables.end(),
+                                            [&](const ThemeVariable& variable) { return variable.name == name; });
+            if (found != made.variables.end())
+                found->value = std::move(value);
+            else
+                made.variables.push_back({name, std::move(value)});
+        };
+        const auto before = errors.size();
+        std::set<std::string, std::less<>> seen;
+        std::map<std::string_view, const Property*> aliases;
+        for (const auto& property : declared.values) {
+            const auto type = theme_token(property.name, property.span);
+            if (!type) continue;
+            if (!seen.insert(property.name).second) {
+                report("view_property", property.span, "Set `" + property.name + "` once.");
+                continue;
+            }
+            const auto& written = property.value;
+            if (written.form == Written::Form::token) {
+                const auto target = theme_token(written.text, written.span);
+                if (!target) continue;
+                if (*target != *type) {
+                    report("view_value", written.span,
+                           "'" + written.text + "' is " + token_type(*target) + " token; `" + property.name + "` is " +
+                               token_type(*type) + " token.");
+                    continue;
+                }
+                aliases.emplace(property.name, &property);
+                // A token the theme leaves out keeps its declared default.
+                ThemeReference reference{written.text, std::nullopt};
+                const auto& visible = tree.visible_tokens[modules.back()];
+                if (const auto found = visible.find(written.text); found != visible.end())
+                    if (const auto value = token_values.find(found->second); value != token_values.end())
+                        reference.fallback = value->second;
+                set(property.name, std::move(reference));
+                continue;
+            }
+            const auto value = token_value(*type, property);
+            if (!value) continue;
+            // What the resolver would reject, such as a negative radius, is reported here, where it is written.
+            const auto problems = validate(Theme{{{property.name, *value}}, {}});
+            for (const auto& problem : problems) report("view_value", written.span, problem.message);
+            if (problems.empty()) set(property.name, *value);
+        }
+        // Each cycle of aliases is reported once, at the first of its tokens the theme sets.
+        std::set<std::string_view> cyclic;
+        for (const auto& property : declared.values) {
+            std::vector<std::string_view> path;
+            auto at = aliases.find(property.name);
+            while (at != aliases.end() && path.size() < aliases.size()) {
+                path.push_back(at->first);
+                at = aliases.find(at->second->value.text);
+                if (at != aliases.end() && at->first == property.name) {
+                    if (!cyclic.contains(property.name))
+                        report("theme_cycle", property.value.span,
+                               "'" + property.name +
+                                   "' takes its value from itself; give one token of the cycle a "
+                                   "value.");
+                    cyclic.insert(path.begin(), path.end());
+                    break;
+                }
+            }
+        }
+        // Bounds the whole theme must keep, such as how many variables it holds.
+        if (errors.size() == before && !checking)
+            for (const auto& problem : validate(made)) report("view_value", declared.name_span, problem.message);
+        modules = outer;
+        return made;
+    }
+    // Checks every theme the view's files declare. Needs tokens().
+    void themes() {
+        for (const auto& declared : tree.themes) (void)theme(declared);
     }
     // Binds the field to the token `token(<name>)` names, of the type the field takes, with the token's default as
     // the fallback where the host's theme has no variable of the name; false when it cannot.
@@ -3967,7 +4071,7 @@ struct ImportLoader {
     std::vector<std::vector<const Style*>> own_styles;              // Each loaded file's styles.
     std::vector<std::vector<const TokenDeclaration*>> own_tokens;   // Each loaded file's tokens.
     std::vector<std::vector<const RecordDeclaration*>> own_records; // Each loaded file's records.
-    bool styles_only = false; // Loading a style module, whose files declare styles and tokens alone.
+    bool styles_only = false; // Loading a style module, whose files declare styles, tokens and themes alone.
 
     [[noreturn]] static void fail(const std::string& file, SourceSpan span, std::string message,
                                   const char* code = "view_import") {
@@ -4015,7 +4119,7 @@ struct ImportLoader {
                 if (declaration.kind != K::view && declaration.kind != K::component && declaration.kind != K::record)
                     continue;
                 fail(file, declaration.span,
-                     "A style module declares styles and tokens, not " +
+                     "A style module declares styles, tokens and themes, not " +
                          std::string(declaration.kind == K::view        ? "view"
                                      : declaration.kind == K::component ? "component"
                                                                         : "record") +
@@ -4217,6 +4321,17 @@ struct ImportLoader {
             own_tokens[module].push_back(&stored);
             tree.visible_tokens[module].emplace(stored.name, &stored);
         }
+        // A host chooses a theme by its name among all the files.
+        for (auto& theme : parsed.themes) {
+            for (const auto& earlier : tree.themes)
+                if (earlier.name == theme.name)
+                    fail(file, theme.name_span,
+                         "Theme '" + theme.name + "' is declared in both " + tree.files[earlier.module] + " and " +
+                             file + "; a host chooses a theme by its name.");
+            theme.module = module;
+            tree.theme_names.push_back(theme.name);
+            tree.themes.push_back(std::move(theme));
+        }
         // A record names a type the whole view shares.
         for (auto& record : parsed.records) {
             for (const auto& earlier : tree.records)
@@ -4319,6 +4434,36 @@ Result<StyleSheet> LoadedView::sheet(const ViewScope& fallback) const {
     return {StyleSheet{std::move(rules)}, {}};
 }
 
+namespace {
+// The theme of this name among the loaded files.
+Result<Theme> make_theme(const detail::ViewTree& tree, std::string_view name, const ViewScope& own,
+                         const ViewScope& fallback) {
+    const auto found = std::find_if(tree.themes.begin(), tree.themes.end(),
+                                    [&](const ThemeDeclaration& theme) { return theme.name == name; });
+    if (found == tree.themes.end())
+        return {std::nullopt,
+                {{"view_name",
+                  Severity::error,
+                  {},
+                  "No theme named '" + std::string(name) + "' is declared in " + tree.files.front() +
+                      " or a file it imports."}}};
+    detail::ViewLoader loader{own, fallback, tree};
+    loader.tokens();
+    auto made = loader.theme(*found);
+    if (!loader.errors.empty()) return {std::nullopt, std::move(loader.errors)};
+    return {std::move(made), {}};
+}
+} // namespace
+
+const std::vector<std::string>& LoadedView::themes() const noexcept { return tree_->theme_names; }
+Result<Theme> LoadedView::theme(std::string_view name, const ViewScope& fallback) const {
+    return make_theme(*tree_, name, scope_, fallback);
+}
+const std::vector<std::string>& LoadedStyles::themes() const noexcept { return tree_->theme_names; }
+Result<Theme> LoadedStyles::theme(std::string_view name, const ViewScope& scope) const {
+    return make_theme(*tree_, name, scope, scope);
+}
+
 Result<LoadedStyles> LoadedStyles::parse(std::string_view source, std::string file, const ViewSources& sources) {
     auto tree = std::make_shared<detail::ViewTree>();
     try {
@@ -4357,6 +4502,7 @@ std::vector<Diagnostic> check_styles(const LoadedStyles& styles, const ViewShade
     detail::ViewLoader loader{scope, scope, *styles.tree_};
     loader.checking = true;
     (void)loader.styles();
+    loader.themes();
     return std::move(loader.errors);
 }
 
@@ -4485,6 +4631,7 @@ std::vector<Diagnostic> check_view(const LoadedView& view, const ViewShaders& sh
     loader.check_interface();
     (void)loader.element(tree.root, true);
     (void)loader.styles();
+    loader.themes();
     if (!loader.lists.empty()) {
         loader.modules = {loader.list_owner->first};
         loader.report("view_property", loader.list_owner->second,

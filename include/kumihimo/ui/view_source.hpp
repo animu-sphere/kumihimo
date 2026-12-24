@@ -225,6 +225,8 @@ std::optional<std::string> import_path(std::string_view path, std::string_view f
 // its file; load_view composes the element only.
 // `token <name>: <color | number | edges> = <value>` declares a theme token, which a style reads with `token(<name>)`
 // as a theme binding whose fallback is the token's default.
+// `theme <Name> [from light | dark] { <token>: <value | token(<name>)> ... }` declares a theme, which
+// LoadedView::theme and LoadedStyles::theme give a host: the values one appearance gives tokens.
 // `import shader "<file>.slang" as <Alias>` lines name a shader the host resolves through ViewScope::shaders, and
 // `background: <Alias> { <parameter>: <value> ... }` gives an element that shader's procedural fill. Each value is
 // checked against the declared parameter of its name and read when the view is composed: a number, a name or
@@ -343,6 +345,14 @@ public:
     // element, or one of its variants, which an element takes after the style's own. Reports view_name for a style
     // or a variant an element of the file could not name.
     Result<std::string> style_class(std::string_view style, std::string_view variant = {}) const;
+    // The names of the `theme <Name> { ... }` declarations of the view's files, in the order the files were loaded.
+    const std::vector<std::string>& themes() const noexcept;
+    // The theme of this name, for a host to give RuntimeOptions or Change::theme: default_theme(), or dark_theme()
+    // after `from dark`, with the values the declaration gives tokens. A token it leaves out keeps the palette's value
+    // or its declared default. Fonts resolve as compose() resolves them. Reports view_name for a theme, token or font
+    // that does not exist, view_property for a token set twice, view_value for a value of another type and theme_cycle
+    // for tokens that take their value from each other, each where it stands.
+    Result<Theme> theme(std::string_view name, const ViewScope& fallback = {}) const;
 
 private:
     explicit LoadedView(std::shared_ptr<const detail::ViewTree> tree) : tree_(std::move(tree)) {}
@@ -354,7 +364,7 @@ private:
     ViewScope scope_;
 };
 
-// A parsed style module: a `.kumihimo` file of `style` and `token` declarations and imports, loaded without a view,
+// A parsed style module: a `.kumihimo` file of `style`, `token` and `theme` declarations and imports, loaded without a view,
 // so a C++ UI and the views that import the file share its styles. Copies share the parsed source.
 class LoadedStyles final {
 public:
@@ -376,6 +386,9 @@ public:
     // and images the styles name. A host adds the rules to its runtime's sheet; they apply after its own,
     // wherever it puts them.
     Result<StyleSheet> sheet(const ViewScope& scope = {}) const;
+    // The themes the module's files declare, as LoadedView gives them; `scope` supplies the fonts they name.
+    const std::vector<std::string>& themes() const noexcept;
+    Result<Theme> theme(std::string_view name, const ViewScope& scope = {}) const;
 
 private:
     explicit LoadedStyles(std::shared_ptr<const detail::ViewTree> tree) : tree_(std::move(tree)) {}
@@ -383,8 +396,8 @@ private:
     std::shared_ptr<const detail::ViewTree> tree_;
 };
 
-// Checks a style module without a host, as check_view checks the styles of a view: every style and token of its
-// files, with a font the module does not import left unchecked and shaders checked as check_view checks them.
+// Checks a style module without a host, as check_view checks the styles of a view: every style, token and theme of
+// its files, with a font the module does not import left unchecked and shaders checked as check_view checks them.
 std::vector<Diagnostic> check_styles(const LoadedStyles& styles, const ViewShaders& shaders = {},
                                      const ViewShapedFills& shaped_fills = {});
 

@@ -322,6 +322,15 @@ struct TokenDeclaration {
     SourceSpan name_span;   // The name.
     std::size_t module = 0; // The file that declares it, among those a view loads.
 };
+// `theme <Name> [from light | dark] { <token>: <value | token(<name>)> ... }`: the values one appearance gives tokens,
+// over the light or dark palette of the widget tokens.
+struct ThemeDeclaration {
+    std::string name;
+    std::string base;             // `light` or `dark` as written after `from`, or empty: light.
+    std::vector<Property> values; // Each named by its token, in source order.
+    SourceSpan name_span;
+    std::size_t module = 0; // The file that declares it, among those a view loads.
+};
 // A component an import list names, `<Name>` or `<Name> as <Alias>`.
 struct ImportedName {
     std::string name;
@@ -340,7 +349,7 @@ struct Import {
 };
 // An import, a view, a component definition or a style, as it stands in the source.
 struct Declaration {
-    enum class Kind { import, view, component, style, token, record } kind = Kind::view;
+    enum class Kind { import, view, component, style, token, record, theme } kind = Kind::view;
     std::string name;      // The view's, component's or style's name, or the imported path.
     SourceSpan span;       // From its keyword, or `export`, to its `}` or path.
     std::size_t open = 0;  // Its `{`.
@@ -354,6 +363,7 @@ struct SourceTree {
     std::vector<Style> styles;              // In source order.
     std::vector<TokenDeclaration> tokens;   // In source order.
     std::vector<RecordDeclaration> records; // In source order.
+    std::vector<ThemeDeclaration> themes;   // In source order.
     std::vector<Import> imports;
     std::vector<Declaration> declarations; // In source order.
 };
@@ -589,6 +599,25 @@ public:
                 declared.span = {keyword.span.begin, take(Token::close, "").span.end};
                 parsed.declarations.push_back({Declaration::Kind::record, name.text, declared.span, open});
                 parsed.records.push_back(std::move(declared));
+            } else if (keyword.text == "theme") {
+                const auto name = take(Token::name, "Name the theme after `theme`.");
+                for (const auto& earlier : parsed.themes)
+                    if (earlier.name == name.text) fail(name.span, "Declare theme '" + name.text + "' once.");
+                ThemeDeclaration declared{.name = name.text, .name_span = name.span};
+                if (current_.token == Token::name && current_.text == "from") {
+                    advance();
+                    constexpr auto palettes = "Start a theme from `light` or `dark`: `theme <Name> from dark {`.";
+                    const auto base = take(Token::name, palettes);
+                    if (base.text != "light" && base.text != "dark") fail(base.span, palettes);
+                    declared.base = base.text;
+                }
+                const auto open = take(Token::open, "Open the theme's values with `{`.").span.begin;
+                while (current_.token != Token::close)
+                    declared.values.push_back(
+                        property(take(Token::name, "Give a token its value: `<token>: <value>`."), false));
+                const SourceSpan span{keyword.span.begin, take(Token::close, "").span.end};
+                parsed.declarations.push_back({Declaration::Kind::theme, name.text, span, open});
+                parsed.themes.push_back(std::move(declared));
             } else if (styled) {
                 const auto name = take(Token::name, "Name the style after `style`.");
                 for (const auto& earlier : parsed.styles)
@@ -599,8 +628,8 @@ public:
                 parsed.styles.push_back({name.text, std::move(body), 0, exported});
             } else {
                 fail(keyword.span,
-                     "Start with `view <Name> {`, `component <Name> {`, `style <Name> {`, `record <Name> {` or "
-                     "`token <name>`.");
+                     "Start with `view <Name> {`, `component <Name> {`, `style <Name> {`, `record <Name> {`, "
+                     "`theme <Name> {` or `token <name>`.");
             }
         } while (current_.token != Token::end);
         // A view's own file is never imported, so it exports nothing.
@@ -609,14 +638,15 @@ public:
                  "view_import");
         if (!viewed && !module) {
             if (parsed.components.empty() && parsed.records.empty() &&
-                !(parsed.styles.empty() && parsed.tokens.empty()))
-                fail(*first, "This file declares no view, only styles and tokens: import it from a view, or load it "
-                             "by itself with LoadedStyles.");
+                !(parsed.styles.empty() && parsed.tokens.empty() && parsed.themes.empty()))
+                fail(*first, "This file declares no view, only styles, tokens and themes: import it from a view, or "
+                             "load it by itself with LoadedStyles.");
             if (!parsed.components.empty() || !parsed.records.empty())
-                fail(*first, "This file declares no view, only components, styles, tokens or records, so a view "
-                             "imports it. "
-                             "Load or check the views that import it, such as those listed in "
-                             "kumihimo_add_documents FILES: their imports are checked with them.");
+                fail(*first,
+                     "This file declares no view, only components, styles, tokens, themes or records, so a view "
+                     "imports it. "
+                     "Load or check the views that import it, such as those listed in "
+                     "kumihimo_add_documents FILES: their imports are checked with them.");
             fail(*first, "Write a view: `view <Name> { <element> }`.");
         }
         return parsed;

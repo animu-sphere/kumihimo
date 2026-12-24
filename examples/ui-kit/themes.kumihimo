@@ -1,0 +1,15 @@
+// The UI Kit's brand in a light and a dark appearance, which main.cpp loads and gives its runtimes: the token values
+// that differ from the default look's palettes. Switching between them changes colors and no box.
+
+theme Brand {
+    accent: rgb(0.06, 0.55, 0.5)
+    focus: token(accent)
+    control_radius: 12
+}
+
+theme BrandDark from dark {
+    accent: #5FD0C0
+    focus: token(accent)
+    selection: #17403B
+    control_radius: 12
+}
