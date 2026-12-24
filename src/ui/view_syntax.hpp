@@ -276,6 +276,7 @@ struct Style {
     std::string name;
     Node body;              // Its properties and state blocks; its span runs from the name to `}`.
     std::size_t module = 0; // The file that declares it, among those a view loads.
+    bool exported = false;  // `export style`.
 };
 // `token <name>: <color | number | edges> = <value>`: a typed theme token, which a style reads with `token(<name>)`
 // and a host Theme variable of its name replaces.
@@ -301,7 +302,7 @@ struct Import {
     SourceSpan span; // From `import` to the path, or to the alias.
     std::string alias;
     bool selective = false;          // An import list: only the components it names.
-    std::vector<ImportedName> names; // An import list's components, in source order.
+    std::vector<ImportedName> names; // An import list's components and styles, in source order.
 };
 // An import, a view, a component definition or a style, as it stands in the source.
 struct Declaration {
@@ -309,7 +310,7 @@ struct Declaration {
     std::string name;      // The view's, component's or style's name, or the imported path.
     SourceSpan span;       // From its keyword, or `export`, to its `}` or path.
     std::size_t open = 0;  // Its `{`.
-    bool exported = false; // `export component`.
+    bool exported = false; // `export component` or `export style`.
 };
 struct SourceTree {
     std::string name;
@@ -385,7 +386,8 @@ public:
                 if (selective) {
                     advance();
                     do {
-                        const auto name = take(Token::name, "Name a component to import, such as `{ Field }`.");
+                        const auto name =
+                            take(Token::name, "Name a component or a style to import, such as `{ Field }`.");
                         ImportedName imported{name.text, name.text, name.span};
                         if (current_.token == Token::name && current_.text == "as") {
                             advance();
@@ -432,14 +434,18 @@ public:
                 continue;
             }
             defined = true;
-            // `export component` makes a component usable by the files that import its file.
+            // `export component` or `export style` makes it usable by the files that import its file.
             const bool exported = keyword.text == "export";
+            bool styled = keyword.text == "style";
             if (exported) {
                 if (!exported_) exported_ = keyword.span;
-                const auto next = take(Token::name, "Export a component: `export component <Name> {`.");
-                if (next.text != "component") fail(next.span, "Export a component: `export component <Name> {`.");
+                constexpr auto usage =
+                    "Export a component or a style: `export component <Name> {` or `export style <Name> {`.";
+                const auto next = take(Token::name, usage);
+                if (next.text != "component" && next.text != "style") fail(next.span, usage);
+                styled = next.text == "style";
             }
-            if (exported || keyword.text == "component") {
+            if (!styled && (exported || keyword.text == "component")) {
                 const auto name = take(Token::name, "Name the component after `component`.");
                 if (parsed.components.contains(name.text))
                     fail(name.span, "Define component '" + name.text + "' once.");
@@ -524,14 +530,14 @@ public:
                 declared.span = {keyword.span.begin, take(Token::close, "").span.end};
                 parsed.declarations.push_back({Declaration::Kind::record, name.text, declared.span, open});
                 parsed.records.push_back(std::move(declared));
-            } else if (keyword.text == "style") {
+            } else if (styled) {
                 const auto name = take(Token::name, "Name the style after `style`.");
                 for (const auto& earlier : parsed.styles)
                     if (earlier.name == name.text) fail(name.span, "Declare style '" + name.text + "' once.");
                 auto body = style(name);
                 parsed.declarations.push_back(
-                    {Declaration::Kind::style, name.text, {keyword.span.begin, body.span.end}, body.open});
-                parsed.styles.push_back({name.text, std::move(body)});
+                    {Declaration::Kind::style, name.text, {keyword.span.begin, body.span.end}, body.open, exported});
+                parsed.styles.push_back({name.text, std::move(body), 0, exported});
             } else {
                 fail(keyword.span,
                      "Start with `view <Name> {`, `component <Name> {`, `style <Name> {`, `record <Name> {` or "
@@ -540,7 +546,7 @@ public:
         } while (current_.token != Token::end);
         // A view's own file is never imported, so it exports nothing.
         if (viewed && exported_)
-            fail(*exported_, "A view's file is not imported: export components from a file without a view.",
+            fail(*exported_, "A view's file is not imported: export components and styles from a file without a view.",
                  "view_import");
         if (!viewed && !module) {
             if (parsed.components.empty() && parsed.records.empty() &&

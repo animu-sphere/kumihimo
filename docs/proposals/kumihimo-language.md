@@ -256,7 +256,7 @@ import "./components/settings_row.kumihimo"
 import shader "./shaders/aurora.slang" as Aurora
 ```
 
-Importing a file's components by a path relative to the importing file, resolved within one root through a host's sources, with cycles, colliding names, paths outside the root and missing files rejected, and import lists with aliases and `export component`, which the Settings starter uses for its two `Field` components, are [implemented](../architecture/ui-model.md#implemented-kumihimo-views). Proposed: namespaced imports, such as `Kit.Field`, if a consumer needs them, and [explicit sharing of styles](#style-modules-and-scopes); a style and a token name what the whole view shares today. Shader and resource imports are [below](#slang-and-resources).
+Importing a file's components by a path relative to the importing file, resolved within one root through a host's sources, with cycles, colliding names, paths outside the root and missing files rejected, and import lists with aliases, `export component` and `export style`, which the Settings starter uses for its two `Field` components, are [implemented](../architecture/ui-model.md#implemented-kumihimo-views). Proposed: namespaced imports, such as `Kit.Field`, if a consumer needs them. A token names what the whole view shares. Shader and resource imports are [below](#slang-and-resources).
 
 ### Conditionals, repetition and identity
 
@@ -332,13 +332,9 @@ component SettingsRow {
 }
 ```
 
-Such a file, imported by a view or loaded and checked by itself for a C++ UI, is [implemented](../architecture/ui-model.md#implemented-kumihimo-views), but its names are shared by the whole view. Proposed:
+Such a file, imported by a view or loaded and checked by itself for a C++ UI, and styles that [belong to their file](../architecture/styling.md#implemented-style-scopes) are [implemented](../architecture/ui-model.md#implemented-kumihimo-views). The order files load in never changes what a source means. Proposed: a theme file, loaded through the same imports, gives tokens values for one appearance, and switching replaces values, not rules.
 
-- **Load order.** The order files load in never changes what a source means.
-- **Scopes.** A style belongs to its file and is shared only explicitly, under the [style scope contract](../architecture/styling.md#proposed-style-scopes). How a file marks a style as shared follows `export component` and is open, as is whether a style kept beside its component is shared by default with the file importing it, as above.
-- **Themes.** A theme file, loaded through the same imports, gives tokens values for one appearance, and switching replaces values, not rules.
-
-The existing `style <Name>`, `style:` and `import` forms carry this; no CSS-like `.class { }` selectors are added. Selected slices and their exit criteria are in [current](../roadmap/current.md#component-and-style-foundation), themes in the [backlog](../roadmap/backlog.md#tokens-and-widget-looks).
+The existing `style <Name>`, `style:` and `import` forms carry this; no CSS-like `.class { }` selectors are added. Themes are in the [backlog](../roadmap/backlog.md#tokens-and-widget-looks).
 
 ### Slang and resources
 

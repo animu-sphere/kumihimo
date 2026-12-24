@@ -343,16 +343,17 @@ Result<std::vector<ResolvedStyle>> resolve_styles(const StyleInput& input) {
             style.text = styles[parents[i]].text;
             style.color = styles[parents[i]].color;
         }
-        // Stateless rules apply before stateful ones, each in rule order.
+        // Scoped rules follow the others; in each group stateless rules apply before stateful ones, in rule order.
         const auto layer = [&](const auto& layer_rules, const RuleIndex& index, const auto& declarations) {
             index.candidates(node, candidates);
-            for (const bool stateful : {false, true}) {
-                for (const auto r : candidates) {
-                    const auto& rule = layer_rules[r];
-                    if (rule.selector.states.any() == stateful && matches(rule.selector, node, states[i]))
-                        apply(declarations[r], style);
-                }
-            }
+            for (const bool scoped : {false, true})
+                for (const bool stateful : {false, true})
+                    for (const auto r : candidates) {
+                        const auto& rule = layer_rules[r];
+                        if (rule.scoped == scoped && rule.selector.states.any() == stateful &&
+                            matches(rule.selector, node, states[i]))
+                            apply(declarations[r], style);
+                    }
         };
         if (!input.defaults.empty()) {
             const auto& widget = input.defaults[i];

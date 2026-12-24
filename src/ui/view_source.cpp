@@ -72,8 +72,36 @@ struct detail::ViewTree {
     std::vector<std::map<std::string, std::string, std::less<>>> hidden;
     // Each file's styles in source order, those of an imported file before those of the file importing it.
     std::deque<Style> styles;
-    // For each file, by name: its own styles and those of the files it imports.
+    // For each file, by the name it uses: its own styles and those the files it imports share.
     std::vector<std::map<std::string, const Style*, std::less<>>> visible_styles;
+    // For each file, by name: why a style a file it imports declares is not usable there.
+    std::vector<std::map<std::string, std::string, std::less<>>> hidden_styles;
+    // The class of a style: its name, qualified by its file, so no other file's style and no host class shares it.
+    std::string class_of(const Style& style) const { return files[style.module] + "#" + style.name; }
+    // Why a file can use no style of this name.
+    std::string missing_style(std::size_t module, const std::string& named) const {
+        const auto why = hidden_styles[module].find(named);
+        return why != hidden_styles[module].end()
+                   ? why->second
+                   : "No style named '" + named + "' is declared in this file or a file it imports.";
+    }
+    static bool has_variant(const Style& style, std::string_view named) {
+        return std::any_of(style.body.children.begin(), style.body.children.end(), [&](const Node& block) {
+            return block.kind.starts_with("variant ") && block.variable == named;
+        });
+    }
+    // The class C++ gives an element for a style the first file reaches, or for one of its variants.
+    Result<std::string> style_class(std::string_view named, std::string_view variant) const {
+        const auto fail = [](std::string message) {
+            return Result<std::string>{std::nullopt, {{"view_name", Severity::error, {}, std::move(message)}}};
+        };
+        const auto found = visible_styles.front().find(named);
+        if (found == visible_styles.front().end()) return fail(missing_style(0, std::string(named)));
+        if (variant.empty()) return {class_of(*found->second), {}};
+        if (!has_variant(*found->second, variant))
+            return fail("The style " + std::string(named) + " declares no variant '" + std::string(variant) + "'.");
+        return {class_of(*found->second) + "." + std::string(variant), {}};
+    }
     // A file's `import shader "<file>" as <Alias>` or `import image "<file>" as <Alias>`: the resource's identity
     // and the import's span in that file.
     struct ShaderImport {
@@ -2188,37 +2216,35 @@ struct detail::ViewLoader {
     static bool is_width_layout(const Node& node) {
         return node.shape == Node::Shape::element && node.kind == "width_layout";
     }
-    // The class `style: <name>` gives an element: the name of a style its file declares or imports.
-    std::optional<std::string> style_class(const Property& property) {
+    // The style `style: <name>` names, which its file declares or imports, or null where there is none or check_view
+    // cannot know it.
+    const Style* named_style(const Property& property) {
         const auto& written = property.value;
         const bool literal =
             written.form == Written::Form::string || (written.form == Written::Form::name && !local(written.text));
         auto name = identifier(property);
-        if (!name || (checking && !literal)) return name;
-        if (tree.visible_styles[modules.back()].contains(*name)) return name;
-        report("view_name", written.span,
-               "No style named '" + *name + "' is declared in this file or a file it imports.");
-        return std::nullopt;
+        if (!name || (checking && !literal)) return nullptr;
+        const auto& visible = tree.visible_styles[modules.back()];
+        if (const auto found = visible.find(*name); found != visible.end()) return found->second;
+        report("view_name", written.span, tree.missing_style(modules.back(), *name));
+        return nullptr;
     }
-    // The class `variant: <name>` gives an element whose `style:` names `style`: `<style>.<name>`, for a variant
-    // block the style declares. An empty string chooses none.
-    std::optional<std::string> variant_class(const Property& property, const std::string& style) {
+    // The class `variant: <name>` gives an element of this style: `<style's class>.<name>`, for a variant block the
+    // style declares. An empty string chooses none.
+    std::optional<std::string> variant_class(const Property& property, const Style& style) {
         const auto& written = property.value;
         const bool literal =
             written.form == Written::Form::string || (written.form == Written::Form::name && !local(written.text));
         auto name = identifier(property);
         if (!name || name->empty() || (checking && !literal)) return std::nullopt;
-        const auto& visible = tree.visible_styles[modules.back()];
-        const auto found = visible.find(style);
-        if (found == visible.end()) return std::nullopt; // A style `check_view` made up.
+        if (detail::ViewTree::has_variant(style, *name)) return tree.class_of(style) + "." + *name;
         std::string names;
-        for (const auto& block : found->second->body.children) {
+        for (const auto& block : style.body.children) {
             if (!block.kind.starts_with("variant ")) continue;
-            if (block.variable == *name) return style + "." + *name;
             names += (names.empty() ? "`" : ", `") + block.variable + "`";
         }
         report("view_name", written.span,
-               "The style " + style + " declares no variant '" + *name + "'" +
+               "The style " + style.name + " declares no variant '" + *name + "'" +
                    (names.empty() ? "; declare one with `variant " + *name + " { }` in it."
                                   : "; its variants are " + names + "."));
         return std::nullopt;
@@ -2343,7 +2369,7 @@ struct detail::ViewLoader {
     // The rule a style's properties, or one of its blocks, make for this selector, with the theme variables its
     // tokens bind.
     StyleRule rule(StyleSelector selector, const Node& node) {
-        StyleRule made{std::move(selector), {}, {}};
+        StyleRule made{std::move(selector), {}, {}, true};
         made.declarations = declarations(node, made.variables);
         return made;
     }
@@ -2430,7 +2456,7 @@ struct detail::ViewLoader {
         std::vector<StyleRule> rules;
         for (const auto& style : tree.styles) {
             modules = {style.module};
-            style_rules(style.body, style.name, StyleBlock::style, rules);
+            style_rules(style.body, tree.class_of(style), StyleBlock::style, rules);
         }
         modules = outer;
         return rules;
@@ -3608,7 +3634,7 @@ std::optional<Element> detail::ViewLoader::compose(const Node& node, bool root) 
     props.source = SourceLocation{file(), node.span};
     std::map<std::string, const Property*, std::less<>> own; // Kind-specific properties and events.
     std::set<std::string, std::less<>> seen;
-    std::optional<std::string> styled;       // The class of the style `style:` names, after `classes`.
+    const Style* styled = nullptr;           // The style `style:` names, whose class follows `classes`.
     const Property* varied = nullptr;        // `variant:`, read once the style is known.
     std::optional<std::string> varied_class; // The class of the variant it chooses, after the style's.
     const auto* outer = std::exchange(together, &node.properties);
@@ -3620,7 +3646,7 @@ std::optional<Element> detail::ViewLoader::compose(const Node& node, bool root) 
         }
         if (key == "key") continue; // keyed() checked it.
         if (key == "style") {
-            styled = style_class(property);
+            styled = named_style(property);
             continue;
         }
         if (key == "variant") {
@@ -3636,7 +3662,7 @@ std::optional<Element> detail::ViewLoader::compose(const Node& node, bool root) 
                "`variant` chooses a variant of the style `style:` names; give the element `style:` too.");
     else if (varied && styled)
         if (auto chosen = variant_class(*varied, *styled)) varied_class = std::move(*chosen);
-    if (styled) props.classes.push_back(std::move(*styled));
+    if (styled) props.classes.push_back(tree.class_of(*styled));
     if (varied_class) props.classes.push_back(std::move(*varied_class));
     if (auto layouts = width_layouts(node.children)) props.style.width_layouts = std::move(*layouts);
     const auto child = std::find_if(node.children.begin(), node.children.end(),
@@ -3708,6 +3734,13 @@ struct ImportLoader {
     static bool exported(const std::vector<const Component*>& exports, const Component* component) {
         return std::find(exports.begin(), exports.end(), component) != exports.end();
     }
+    // The styles a loaded file shares: those it marks `export`, or all of them when it marks none.
+    std::vector<const Style*> shared_styles(std::size_t found) const {
+        std::vector<const Style*> made;
+        for (const auto* style : own_styles[found])
+            if (style->exported) made.push_back(style);
+        return made.empty() ? own_styles[found] : made;
+    }
     // Parses a file, loads what it imports and returns its index among the view's files.
     std::size_t load(std::string_view source, const std::string& file, bool imported) {
         if (source.size() > max_view_bytes) fail(file, {0, 0}, "Keep a view source within 1 MiB.", "view_size");
@@ -3730,6 +3763,7 @@ struct ImportLoader {
         tree.visible.emplace_back();
         tree.hidden.emplace_back();
         tree.visible_styles.emplace_back();
+        tree.hidden_styles.emplace_back();
         tree.shaders.emplace_back();
         tree.images.emplace_back();
         tree.fonts.emplace_back();
@@ -3744,6 +3778,9 @@ struct ImportLoader {
                 if (declaration.kind == Declaration::Kind::view)
                     fail(file, declaration.span, "An imported file defines components, not a view.");
         loading.push_back(file);
+        // The styles import lists name, and those imported files share, by the name this file uses. Its own come
+        // first, then the listed ones; a name two files share is reported where an element uses it.
+        std::map<std::string, const Style*, std::less<>> listed_styles, shared;
         for (const auto& import : parsed.imports) {
             if (import.kind == Import::Kind::image) {
                 const auto path = resource_path(import.path, file, "");
@@ -3802,6 +3839,7 @@ struct ImportLoader {
                 found = load(*text, *path, true);
             }
             const auto exported_here = exports(found);
+            const auto shared_here = shared_styles(found);
             const auto hide = [&](const Component* component, std::string reason) {
                 if (!tree.visible[module].contains(component->name))
                     tree.hidden[module].emplace(component->name, std::move(reason));
@@ -3817,8 +3855,24 @@ struct ImportLoader {
                 for (const auto& name : import.names) {
                     const auto component = std::find_if(own[found].begin(), own[found].end(),
                                                         [&](const Component* c) { return c->name == name.name; });
-                    if (component == own[found].end())
-                        fail(file, name.span, *path + " defines no component '" + name.name + "'.");
+                    const auto style = std::find_if(own_styles[found].begin(), own_styles[found].end(),
+                                                    [&](const Style* s) { return s->name == name.name; });
+                    if (component == own[found].end() && style == own_styles[found].end())
+                        fail(file, name.span, *path + " defines no component or style '" + name.name + "'.");
+                    // A name of both a component and a style imports each that the file exports.
+                    const bool styled = style != own_styles[found].end() &&
+                                        std::find(shared_here.begin(), shared_here.end(), *style) != shared_here.end();
+                    if (styled) {
+                        const auto [earlier, added] = listed_styles.emplace(name.alias, *style);
+                        if (!added && earlier->second != *style)
+                            fail(file, name.span,
+                                 "'" + name.alias + "' names styles of both " + tree.files[earlier->second->module] +
+                                     " and " + *path + "; import one under another name with `as`.");
+                        if (component == own[found].end() || !exported(exported_here, *component)) continue;
+                    } else if (component == own[found].end()) {
+                        fail(file, name.span,
+                             *path + " does not export style '" + name.name + "'; import one it marks `export style`.");
+                    }
                     if (!exported(exported_here, *component))
                         fail(file, name.span,
                              *path + " does not export component '" + name.name +
@@ -3836,7 +3890,32 @@ struct ImportLoader {
                                               component->name + " } from \"" + import.path + "\"`.");
                 }
             }
-            for (const auto* style : own_styles[found]) tree.visible_styles[module].emplace(style->name, style);
+            for (const auto* style : own_styles[found]) {
+                if (std::find(shared_here.begin(), shared_here.end(), style) == shared_here.end()) {
+                    tree.hidden_styles[module].emplace(style->name,
+                                                       *path + " does not export style '" + style->name + "'.");
+                    continue;
+                }
+                // A style a list imports under another name goes by that name.
+                const auto renamed = std::find_if(import.names.begin(), import.names.end(), [&](const ImportedName& n) {
+                    return n.name == style->name && n.alias != style->name;
+                });
+                if (renamed != import.names.end()) {
+                    tree.hidden_styles[module].emplace(style->name, "Style '" + style->name + "' of " + *path +
+                                                                        " is imported as '" + renamed->alias +
+                                                                        "' here.");
+                    continue;
+                }
+                const auto [earlier, added] = shared.emplace(style->name, style);
+                if (!added && earlier->second && earlier->second != style) {
+                    tree.hidden_styles[module].insert_or_assign(style->name,
+                                                                "Both " + tree.files[earlier->second->module] +
+                                                                    " and " + *path + " share a style '" + style->name +
+                                                                    "'; import one under another name: `import { " +
+                                                                    style->name + " as <Name> } from \"...\"`.");
+                    earlier->second = nullptr;
+                }
+            }
             for (const auto* token : own_tokens[found]) tree.visible_tokens[module].emplace(token->name, token);
             for (const auto* record : own_records[found]) tree.visible_records[module].emplace(record->name, record);
         }
@@ -3847,18 +3926,21 @@ struct ImportLoader {
             own[module].push_back(&stored);
             add(module, stored.name, stored, file, span);
         }
-        // A style is the rules of the class of its name, which every file of the view shares.
+        // A style belongs to its file: another file's of the same name is another style.
         for (auto& style : parsed.styles) {
-            for (const auto& earlier : tree.styles)
-                if (earlier.name == style.name)
-                    fail(file, {style.body.span.begin, style.body.span.begin + style.name.size()},
-                         "Style '" + style.name + "' is declared in both " + tree.files[earlier.module] + " and " +
-                             file + "; a style names a class the whole view shares.");
+            if (listed_styles.contains(style.name))
+                fail(file, {style.body.span.begin, style.body.span.begin + style.name.size()},
+                     "Style '" + style.name +
+                         "' is declared here and imported under the same name; import one under "
+                         "another name with `as`.");
             style.module = module;
             const auto& stored = tree.styles.emplace_back(std::move(style));
             own_styles[module].push_back(&stored);
             tree.visible_styles[module].emplace(stored.name, &stored);
         }
+        tree.visible_styles[module].insert(listed_styles.begin(), listed_styles.end());
+        for (const auto& [name, style] : shared)
+            if (style) tree.visible_styles[module].emplace(name, style);
         // A token names a theme variable the whole view shares.
         for (auto& token : parsed.tokens) {
             for (const auto& earlier : tree.tokens)
@@ -3975,6 +4057,13 @@ Result<LoadedStyles> LoadedStyles::parse(std::string_view source, std::string fi
         return {std::nullopt, {failure.diagnostic}};
     }
     return {LoadedStyles(std::move(tree)), {}};
+}
+
+Result<std::string> LoadedView::style_class(std::string_view style, std::string_view variant) const {
+    return tree_->style_class(style, variant);
+}
+Result<std::string> LoadedStyles::style_class(std::string_view style, std::string_view variant) const {
+    return tree_->style_class(style, variant);
 }
 
 const std::string& LoadedStyles::file() const noexcept { return tree_->files.front(); }

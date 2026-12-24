@@ -433,6 +433,25 @@ void test_drop_states() {
           "Stale drop state handles were accepted");
 }
 
+void test_scoped_rules() {
+    const auto tree = menu();
+    using S = kumihimo::StyleSelector;
+    const auto scoped = [](S selector, kumihimo::Color color) {
+        return kumihimo::StyleRule{std::move(selector), background(color), {}, true};
+    };
+    // Wherever the sheet puts it, a scoped base rule follows the other rules' states and precedes a scoped state.
+    const kumihimo::StyleSheet base{{scoped(S::of_id("a"), red),
+                                     {S::of_id("a"), background(white)},
+                                     {S::of_id("a", {.hover = true}), background(blue)}}};
+    check(resolve(*tree, base, {{*tree->find("a")}})["a"].background == red,
+          "A scoped base rule did not follow an ordinary state rule");
+    auto state = base;
+    state.rules.insert(state.rules.begin(), scoped(S::of_id("a", {.hover = true}), green));
+    check(resolve(*tree, state, {{*tree->find("a")}})["a"].background == green &&
+              resolve(*tree, state)["a"].background == red,
+          "A scoped state rule did not follow a scoped base rule");
+}
+
 void test_overrides() {
     const auto tree = menu();
     using S = kumihimo::StyleSelector;
@@ -658,6 +677,7 @@ int main() {
         test_inheritance();
         test_states();
         test_drop_states();
+        test_scoped_rules();
         test_overrides();
         test_widget_defaults();
         test_selected_state();

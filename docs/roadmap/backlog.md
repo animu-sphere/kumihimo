@@ -273,7 +273,7 @@ Join the [C++ authoring API](../proposals/cpp-authoring.md), [`.kumihimo` source
 
 #### `.kumihimo` language candidates
 
-The [language proposal](../proposals/kumihimo-language.md) holds the design and priority of each candidate. Each builds on the shared contracts above, the [API facade follow-ups](#api-facade-follow-ups) and the [custom widget area](#p1--custom-widgets-and-extensibility) (which owns the shared widget schema), and adds no second runtime. Motion declarations are under [motion](#p1--motion). Scoped styles, component-local state and slot props are selected in [current](current.md#component-and-style-foundation).
+The [language proposal](../proposals/kumihimo-language.md) holds the design and priority of each candidate. Each builds on the shared contracts above, the [API facade follow-ups](#api-facade-follow-ups) and the [custom widget area](#p1--custom-widgets-and-extensibility) (which owns the shared widget schema), and adds no second runtime. Motion declarations are under [motion](#p1--motion). Component-local state and slot props are selected in [current](current.md#component-and-style-foundation).
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |

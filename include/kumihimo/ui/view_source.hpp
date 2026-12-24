@@ -219,7 +219,8 @@ std::optional<std::string> import_path(std::string_view path, std::string_view f
 // `import "<file>"` lines, before any definition, make the components of another file usable by name; `sources`
 // supplies each imported file, at most max_view_files in all, and import problems are reported as view_import.
 // `style <Name> { <property>: <value> ... hover { ... } }` declares a style, whose rules LoadedView::sheet returns
-// and which `style: <Name>` gives an element as the class of its name; load_view composes the element only.
+// and which `style: <Name>` gives an element of a file that declares it or imports
+// its file; load_view composes the element only.
 // `token <name>: <color | number | edges> = <value>` declares a theme token, which a style reads with `token(<name>)`
 // as a theme binding whose fallback is the token's default.
 // `import shader "<file>.slang" as <Alias>` lines name a shader the host resolves through ViewScope::shaders, and
@@ -325,13 +326,17 @@ public:
     // fallback's entry of that name, checked with its type. Reports view_kind, view_property, view_value and
     // view_name.
     Result<Element> compose(const ViewScope& fallback = {}) const;
-    // The rules of the `style <Name> { ... }` declarations of the view's files: for each style, a rule for the class
-    // of its name and one for each of its `hover`, `active`, `focus` and `disabled` blocks, in the order the files
-    // were loaded, an imported file's before the file importing it, and each file's source order. A font name
-    // resolves as compose() resolves it. Runtime::mount and Runtime::reload resolve the view with these rules after
-    // the host's sheet. Reports view_property and view_value for what a style cannot declare and view_name for an
-    // unregistered font, as compose() does.
+    // The scoped rules of the `style <Name> { ... }` declarations of the view's files: for each style, a rule for the
+    // class its file and name make, which style_class gives, and one for each of its `hover`, `active`, `focus` and
+    // `disabled` blocks, in the order the files were loaded, an imported file's before the file importing it, and each
+    // file's source order. A font name resolves as compose() resolves it. Runtime::mount and Runtime::reload resolve
+    // the view with these rules after the host's sheet. Reports view_property and view_value for what a style cannot
+    // declare and view_name for an unregistered font, as compose() does.
     Result<StyleSheet> sheet(const ViewScope& fallback = {}) const;
+    // The class that gives a C++ element a style the view's file declares or imports, as `style:` gives a view's
+    // element, or one of its variants, which an element takes after the style's own. Reports view_name for a style
+    // or a variant an element of the file could not name.
+    Result<std::string> style_class(std::string_view style, std::string_view variant = {}) const;
 
 private:
     explicit LoadedView(std::shared_ptr<const detail::ViewTree> tree) : tree_(std::move(tree)) {}
@@ -357,9 +362,12 @@ public:
     const std::vector<std::string>& shader_files() const noexcept;
     const std::vector<std::string>& image_files() const noexcept;
     const std::vector<std::string>& font_files() const noexcept;
+    // The class that gives an element a style of this module, or of one it imports, as LoadedView::style_class does.
+    Result<std::string> style_class(std::string_view style, std::string_view variant = {}) const;
     // The rules LoadedView::sheet gives the same declarations, in the same order: an element takes a style through
-    // the class of its name, and a token no theme declares reads its default. `scope` supplies the fonts, shaders
-    // and images the styles name. A host gives the sheet to its runtime, after the rules of its own that it follows.
+    // its style_class, and a token no theme declares reads its default. `scope` supplies the fonts, shaders
+    // and images the styles name. A host adds the rules to its runtime's sheet; they apply after its own,
+    // wherever it puts them.
     Result<StyleSheet> sheet(const ViewScope& scope = {}) const;
 
 private:
