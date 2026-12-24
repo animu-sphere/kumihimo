@@ -7,6 +7,7 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <set>
 
 namespace kumihimo::authoring::view_syntax {
 inline constexpr std::size_t max_view_bytes = 1u << 20;
@@ -186,6 +187,8 @@ struct Node {
     std::vector<std::vector<Node>> arms;
     std::string variable, collection; // for <variable> in <collection>, or slot <variable>
     SourceSpan collection_span;
+    // `slot <variable>(<name>, ...)`: the slot props what fills the slot reads, each with where it is written.
+    std::vector<std::pair<std::string, SourceSpan>> taken;
     std::size_t open = 0;           // An element's `{`.
     std::vector<SourceSpan> blocks; // From `{` to `}` of each arm, or of a loop's body.
 };
@@ -206,15 +209,38 @@ struct LocalState {
     Written initial; // Evaluated with the component's props when an instance first shows.
     SourceSpan span;
 };
+// `slot <name>(<prop>: <type>, ...)` in a component: what its `Slot { name: <name> }` passes to the content that fills
+// it, each a prop with no default.
+struct SlotDeclaration {
+    std::string name;
+    std::vector<Prop> props;
+    SourceSpan span;
+};
 struct Component {
     std::string name;
     std::vector<Prop> props;
     std::vector<LocalState> states;
+    std::vector<SlotDeclaration> slots; // Those that pass props.
     Node root;
     SourceSpan span;        // Its name.
     std::size_t module = 0; // The file that defines it, among those a view loads.
     bool exported = false;  // `export component`.
+    const SlotDeclaration* slot(std::string_view slot) const {
+        const auto found = std::find_if(slots.begin(), slots.end(),
+                                        [&](const SlotDeclaration& declared) { return declared.name == slot; });
+        return found == slots.end() ? nullptr : &*found;
+    }
 };
+// The slot names `Slot { name: <name> }` places anywhere in a component's body.
+inline void placed_slots(const Node& node, std::set<std::string, std::less<>>& names) {
+    if (node.shape == Node::Shape::element && node.kind == "Slot")
+        for (const auto& property : node.properties)
+            if (!property.event && property.name == "name" && property.value.form == Written::Form::name)
+                names.insert(property.value.text);
+    for (const auto& child : node.children) placed_slots(child, names);
+    for (const auto& arm : node.arms)
+        for (const auto& child : arm) placed_slots(child, names);
+}
 // A line of a view's interface: `input <name>: <type>`, `binding <name>: <type>`, `command <id>` or
 // `command <prefix>.*`, which names every command whose ID starts with `<prefix>.`.
 // A written type: `string`, `bool`, `number`, a record's name, `list<T>` or `optional<T>`.
@@ -457,7 +483,7 @@ public:
                 const auto name = take(Token::name, "Name the component after `component`.");
                 if (parsed.components.contains(name.text))
                     fail(name.span, "Define component '" + name.text + "' once.");
-                Component component{name.text, {}, {}, {}, name.span};
+                Component component{name.text, {}, {}, {}, {}, name.span};
                 component.exported = exported;
                 const auto open = take(Token::open, "Open the component with `{`.").span.begin;
                 while (current_.token == Token::name && current_.text == "prop") {
@@ -477,8 +503,22 @@ public:
                 }
                 if (current_.token == Token::name && current_.text == "prop")
                     fail(current_.span, "Declare the component's props before its states.");
+                while (current_.token == Token::name && current_.text == "slot") {
+                    auto declared = slot_declaration();
+                    if (component.slot(declared.name))
+                        fail(declared.span, "Declare slot `" + declared.name + "` once.");
+                    component.slots.push_back(std::move(declared));
+                }
+                if (current_.token == Token::name && (current_.text == "prop" || current_.text == "state"))
+                    fail(current_.span, "Declare the component's props and states before its slots.");
                 component.root =
-                    element(take(Token::name, "Write the component's element after its props and states."), 1);
+                    element(take(Token::name, "Write the component's element after its props, states and slots."), 1);
+                std::set<std::string, std::less<>> placed;
+                placed_slots(component.root, placed);
+                for (const auto& declared : component.slots)
+                    if (!placed.contains(declared.name))
+                        fail(declared.span, "Place slot `" + declared.name +
+                                                "` in the component with `Slot { name: " + declared.name + " }`.");
                 const auto close = take(Token::close, "Close the component with `}` after its one element.").span.end;
                 parsed.declarations.push_back(
                     {Declaration::Kind::component, name.text, {keyword.span.begin, close}, open, exported});
@@ -748,16 +788,41 @@ private:
         made.span = {keyword.span.begin, made.initial.span.end};
         return made;
     }
-    Prop prop() {
+    // `slot <name>(<prop>: <type>, ...)` before a component's element.
+    SlotDeclaration slot_declaration() {
         const auto keyword = take(Token::name, "");
+        SlotDeclaration made;
+        made.name = take(Token::name, "Name the slot after `slot`.").text;
+        take(Token::left, "Declare what the slot passes: `slot <name>(<prop>: <type>)`. A slot that passes nothing "
+                          "needs no declaration.");
+        do {
+            if (!made.props.empty()) take(Token::comma, "Separate a slot's props with `,`.");
+            const auto begin = current_.span.begin;
+            auto declared = prop(begin);
+            if (declared.name == "name")
+                fail(declared.span, "`name` names the slot itself; give the slot prop another name.");
+            if (declared.fallback)
+                fail(declared.fallback->span, "Give a slot prop no default; the Slot that places it passes it.");
+            for (const auto& earlier : made.props)
+                if (earlier.name == declared.name)
+                    fail(declared.span, "Declare slot prop `" + declared.name + "` once.");
+            made.props.push_back(std::move(declared));
+        } while (current_.token != Token::right);
+        made.span = {keyword.span.begin, current_.span.end};
+        advance();
+        return made;
+    }
+    Prop prop() { return prop(take(Token::name, "").span.begin); }
+    // A prop from its name on, whose declaration begins at `begin`.
+    Prop prop(std::size_t begin) {
         Prop made;
-        const auto named = take(Token::name, "Name the prop after `prop`.");
+        const auto named = take(Token::name, "Name the prop: `<name>: <type>`.");
         made.name = named.text;
         if (made.name == "id" || made.name == "key")
             fail(named.span, "`" + made.name + "` is the invocation's own; give the prop another name.");
         take(Token::colon, "Write `:` and the prop's type after its name.");
         const auto type = take(Token::name, "Give the prop a type: string, bool, number, command or binding<type>.");
-        made.span = {keyword.span.begin, type.span.end};
+        made.span = {begin, type.span.end};
         if (type.text == "string")
             made.type = Prop::Type::string;
         else if (type.text == "bool")
@@ -929,6 +994,18 @@ private:
         if (keyword.text == "slot") {
             node.shape = Node::Shape::fill;
             node.variable = take(Token::name, "Name the slot after `slot`: `slot <name> {`.").text;
+            if (current_.token == Token::left) {
+                advance();
+                do {
+                    if (!node.taken.empty()) take(Token::comma, "Separate the slot props with `,`.");
+                    const auto named =
+                        take(Token::name, "Name the slot props the content reads: `slot <name>(<prop>)`.");
+                    for (const auto& [earlier, span] : node.taken)
+                        if (earlier == named.text) fail(named.span, "Name slot prop `" + named.text + "` once.");
+                    node.taken.emplace_back(named.text, named.span);
+                } while (current_.token != Token::right);
+                advance();
+            }
             node.children = block(depth, node);
             return node;
         }

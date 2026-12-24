@@ -54,6 +54,7 @@ public:
                     const auto& component = parsed.components.find(declaration.name)->second;
                     for (const auto& prop : component.props) items.push_back({prop.span, nullptr});
                     for (const auto& state : component.states) items.push_back({state.span, nullptr});
+                    for (const auto& slot : component.slots) items.push_back({slot.span, nullptr});
                     root = &component.root;
                 }
                 items.push_back({root->span, root});
@@ -199,7 +200,11 @@ private:
 
     // What precedes the block of a `for` or a `slot`.
     static std::string header(const Node& node) {
-        if (node.shape == Node::Shape::fill) return "slot " + node.variable + ' ';
+        if (node.shape == Node::Shape::fill) {
+            std::string taken;
+            for (const auto& [name, span] : node.taken) taken += (taken.empty() ? "(" : ", ") + name;
+            return "slot " + node.variable + taken + (taken.empty() ? " " : ") ");
+        }
         return "for " + node.variable + " in " + node.collection + ' ';
     }
     // A body on one line: `{ }`, or its members two spaces apart.
