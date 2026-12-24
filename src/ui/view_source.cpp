@@ -285,6 +285,9 @@ struct detail::ViewLoader {
         std::vector<Element> content;
         SourceSpan span;
         bool placed = false;
+        // For a slot that passes props, which composes its content where it is placed: what was written, with the
+        // local names it reaches there. Only a check, which composes every arm, holds more than one.
+        std::vector<std::pair<const Node*, std::vector<Local>>> passed = {};
     };
     // The content each component invocation passes to its default Slot and its named slots, innermost last, and
     // whether a Slot placed it.
@@ -303,6 +306,7 @@ struct detail::ViewLoader {
         std::map<std::string, Fill, std::less<>> fills;
     };
     Filling* filling = nullptr;
+    std::size_t placing = 0;              // Slots that pass props whose content is being composed.
     std::vector<const Component*> active; // Components being composed, to reject one that uses itself.
     // The ID or key of each component invocation being composed that gives one, outermost first: the owner path
     // that qualifies the IDs its body writes, as `<owner>/<id>`.
@@ -2571,10 +2575,16 @@ struct detail::ViewLoader {
                     report("view_kind", node.span, "Write a Slot inside a component.");
                     continue;
                 }
+                if (const auto* declared = passing(node)) {
+                    place(node, *declared, out);
+                    continue;
+                }
                 std::optional<std::string> name;
                 for (const auto& property : node.properties)
                     if (property.event || property.name != "name" || name)
-                        report("view_property", property.span, "A Slot takes only one `name`.");
+                        report("view_property", property.span,
+                               "A Slot takes only one `name`, and the props its component declares with "
+                               "`slot <name>(<prop>: <type>)`.");
                     else if (property.value.form != Written::Form::name || local(property.value.text))
                         report("view_value", property.value.span, "Name the slot with a bare name: `name: header`.");
                     else
@@ -2621,20 +2631,94 @@ struct detail::ViewLoader {
             return;
         }
         found->second.span = node.span;
+        const auto* declared = invocation.component->slot(node.variable);
+        for (const auto& [name, span] : node.taken)
+            if (!declared || std::none_of(declared->props.begin(), declared->props.end(),
+                                          [&](const Prop& prop) { return prop.name == name; }))
+                report("view_property", span,
+                       invocation.component->name + " passes no `" + name + "` to slot `" + node.variable + "`.");
+        if (declared) {
+            found->second.passed.emplace_back(&node, locals);
+            return;
+        }
         // What fills a slot is the caller's content; a `slot` inside it fills nothing of this invocation.
         const auto outer = std::exchange(filling, nullptr);
         children(node.children, found->second.content);
         filling = outer;
     }
-    // The slot names `Slot { name: <name> }` declares anywhere in a component's body.
-    static void declared_slots(const Node& node, std::set<std::string, std::less<>>& names) {
-        if (node.shape == Node::Shape::element && node.kind == "Slot")
-            for (const auto& property : node.properties)
-                if (!property.event && property.name == "name" && property.value.form == Written::Form::name)
-                    names.insert(property.value.text);
-        for (const auto& child : node.children) declared_slots(child, names);
-        for (const auto& arm : node.arms)
-            for (const auto& child : arm) declared_slots(child, names);
+    // The declaration of the props a Slot passes, or null where it passes none.
+    const SlotDeclaration* passing(const Node& node) const {
+        for (const auto& property : node.properties)
+            if (!property.event && property.name == "name" && property.value.form == Written::Form::name)
+                return active.back()->slot(property.value.text);
+        return nullptr;
+    }
+    // Composes what fills a slot that passes props where its Slot stands, once for each time it is composed. The
+    // content reads its caller's names and the props it takes; its IDs belong to the component's instance and the
+    // Slot's `key`, so repeated content keeps its instances apart.
+    void place(const Node& node, const SlotDeclaration& declared, std::vector<Element>& out) {
+        keyed(node);
+        const auto key = std::exchange(accepted_key, std::nullopt);
+        std::vector<Local> given;
+        bool valid = true;
+        std::set<std::string, std::less<>> seen;
+        for (const auto& property : node.properties) {
+            const auto name = (property.event ? "on " : "") + property.name;
+            if (!seen.insert(name).second) {
+                report("view_property", property.span, "Set `" + name + "` once.");
+                valid = false;
+                continue;
+            }
+            if (name == "name" || name == "key") continue;
+            const auto prop = std::find_if(declared.props.begin(), declared.props.end(),
+                                           [&](const Prop& prop) { return prop.name == property.name; });
+            if (prop == declared.props.end()) {
+                report("view_property", property.span,
+                       "Slot `" + declared.name + "` declares no prop `" + property.name + "`.");
+                valid = false;
+            } else if (auto local = passed(property, *prop))
+                given.push_back(std::move(*local));
+            else
+                valid = false;
+        }
+        for (const auto& prop : declared.props)
+            if (const auto name = (prop.type == Prop::Type::command ? "on " : "") + prop.name; !seen.contains(name)) {
+                report("view_property", node.span, "Slot `" + declared.name + "` needs `" + name + "`.");
+                valid = false;
+            }
+        if (!node.children.empty())
+            report("view_property", node.children.front().span, "A Slot holds no child elements.");
+        const auto found = slots.back().named->find(declared.name);
+        if (!valid || found == slots.back().named->end()) return;
+        // The caller's context is the component's without the component's own entries.
+        const auto slotted = std::move(slots.back());
+        const auto* component = active.back();
+        const auto module = modules.back();
+        slots.pop_back();
+        active.pop_back();
+        modules.pop_back();
+        const auto outer_repetitions = std::exchange(repetitions, {});
+        auto* const outer_filling = std::exchange(filling, nullptr);
+        if (key) owners.push_back(*key);
+        ++placing;
+        for (const auto& [content, names] : found->second.passed) {
+            auto reached = names;
+            for (const auto& [name, span] : content->taken) {
+                const auto local =
+                    std::find_if(given.begin(), given.end(), [&](const Local& local) { return local.name == name; });
+                if (local != given.end()) reached.push_back(*local);
+            }
+            auto outer = std::exchange(locals, std::move(reached));
+            children(content->children, out);
+            locals = std::move(outer);
+        }
+        --placing;
+        if (key) owners.pop_back();
+        filling = outer_filling;
+        repetitions = outer_repetitions;
+        modules.push_back(module);
+        active.push_back(component);
+        slots.push_back(slotted);
     }
 
     // The record a list the interface declares as `list<Record>` holds, for a name that reads no prop or item.
@@ -2870,6 +2954,47 @@ struct detail::ViewLoader {
         return valid;
     }
 
+    static bool matches(const Scalar& value, Prop::Type type) {
+        return value.index() == (type == Prop::Type::string ? 0u : type == Prop::Type::number ? 1u : 2u);
+    }
+    static const char* type_name(Prop::Type type) {
+        return type == Prop::Type::string ? "a string" : type == Prop::Type::number ? "a number" : "a bool";
+    }
+    // What a property gives a component's prop or a slot prop, as the local name that reads it, or nothing where it
+    // does not fit and is reported.
+    std::optional<Local> passed(const Property& property, const Prop& declared) {
+        const bool commanded = declared.type == Prop::Type::command;
+        if (property.event != commanded) {
+            report("view_property", property.span,
+                   commanded
+                       ? "Give command prop `" + property.name + "` as `on " + property.name + ": <command>`."
+                       : "`" + property.name + "` is not a command prop; give it as `" + property.name + ": <value>`.");
+            return std::nullopt;
+        }
+        if (commanded) {
+            std::string name;
+            const auto handle = command(property, &name);
+            if (!handle) return std::nullopt;
+            return Local{property.name, Scalar(std::move(name)), true, false, handle->arguments()};
+        }
+        if (declared.type == Prop::Type::binding) {
+            // The prop holds the state's name in the scope, so what receives it binds the state itself.
+            const bool vowel = std::string_view("aeiou").find(declared.state.front()) != std::string_view::npos;
+            std::string name;
+            if (!state(property, declared.states, (vowel ? "an " : "a ") + declared.state + " state", &name))
+                return std::nullopt;
+            return Local{property.name, Scalar(std::move(name)), false, true};
+        }
+        auto value = scalar(property);
+        if (!value) return std::nullopt;
+        if (!matches(*value, declared.type)) {
+            report("view_value", property.value.span,
+                   "Give `" + property.name + "` " + type_name(declared.type) + ", not " + type_of(*value) + ".");
+            return std::nullopt;
+        }
+        return Local{property.name, std::move(*value)};
+    }
+
     // A component invocation: its props evaluated where it stands, its children composed there for its Slot, and
     // its element composed with only its props as local names.
     std::optional<Element> invoke(const Node& node, const Component& component) {
@@ -2877,16 +3002,6 @@ struct detail::ViewLoader {
             report("view_kind", node.span, "Component '" + component.name + "' uses itself.");
             return std::nullopt;
         }
-        const auto matches = [](const Scalar& value, Prop::Type type) {
-            return value.index() == (type == Prop::Type::string ? 0u : type == Prop::Type::number ? 1u : 2u);
-        };
-        const auto type_name = [](Prop::Type type) {
-            return type == Prop::Type::string ? "a string" : type == Prop::Type::number ? "a number" : "a bool";
-        };
-        const auto article = [](const std::string& word) {
-            return std::string(std::string_view("aeiou").find(word.front()) == std::string_view::npos ? "a " : "an ") +
-                   word;
-        };
         std::vector<Local> props;
         bool valid = true;
         // The invocation's ID, or else the key its `for` accepted.
@@ -2919,43 +3034,10 @@ struct detail::ViewLoader {
                 valid = false;
                 continue;
             }
-            const bool commanded = declared->type == Prop::Type::command;
-            if (property.event != commanded) {
-                report("view_property", property.span,
-                       commanded ? "Give command prop `" + property.name + "` as `on " + property.name + ": <command>`."
-                                 : "`" + property.name + "` is not a command prop; give it as `" + property.name +
-                                       ": <value>`.");
+            if (auto given = passed(property, *declared))
+                props.push_back(std::move(*given));
+            else
                 valid = false;
-                continue;
-            }
-            if (commanded) {
-                std::string name;
-                if (const auto handle = command(property, &name))
-                    props.push_back({property.name, Scalar(std::move(name)), true, false, handle->arguments()});
-                else
-                    valid = false;
-                continue;
-            }
-            if (declared->type == Prop::Type::binding) {
-                // The prop holds the state's name in the scope, so the component binds the caller's state itself.
-                std::string name;
-                if (state(property, declared->states, article(declared->state) + " state", &name))
-                    props.push_back({property.name, Scalar(std::move(name)), false, true});
-                else
-                    valid = false;
-                continue;
-            }
-            auto value = scalar(property);
-            if (value && !matches(*value, declared->type)) {
-                report("view_value", property.value.span,
-                       "Give `" + property.name + "` " + type_name(declared->type) + ", not " + type_of(*value) + ".");
-                value.reset();
-            }
-            if (!value) {
-                valid = false;
-                continue;
-            }
-            props.push_back({property.name, std::move(*value)});
         }
         for (const auto& prop : component.props) {
             const auto key = (prop.type == Prop::Type::command ? "on " : "") + prop.name;
@@ -2984,7 +3066,7 @@ struct detail::ViewLoader {
         }
         std::vector<Element> content;
         Filling filled{&component, depth, {}, {}};
-        declared_slots(component.root, filled.declared);
+        placed_slots(component.root, filled.declared);
         const auto caller = std::exchange(filling, &filled);
         children(node.children, content);
         filling = caller;
@@ -3034,7 +3116,7 @@ struct detail::ViewLoader {
         for (const auto& node : nodes) {
             if (node.shape == Node::Shape::element && node.kind == "Slot") {
                 std::set<std::string, std::less<>> names;
-                declared_slots(node, names);
+                placed_slots(node, names);
                 if (names.empty()) slots.back().placed = true;
                 for (const auto& name : names)
                     if (const auto found = slots.back().named->find(name); found != slots.back().named->end())
@@ -3711,7 +3793,7 @@ static_assert(lowerings_match(), "Every built-in kind needs one lowering, in its
 } // namespace
 
 std::optional<Element> detail::ViewLoader::element(const Node& node, bool root) {
-    if (!memo || !locals.empty() || !active.empty() || !slots.empty() || !repetitions.empty())
+    if (!memo || !locals.empty() || !active.empty() || !slots.empty() || !repetitions.empty() || placing > 0)
         return compose(node, root);
     if (const auto found = memo->kept.find(&node); found != memo->kept.end()) {
         const auto& kept = found->second;

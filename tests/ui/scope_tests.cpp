@@ -383,11 +383,120 @@ view V { Column { if present { Picker { id: picker } } } }
           "One view composed in two scopes must keep two states");
 }
 
+// Slot props: a component passes its own state, the item it repeats and a command to the content its caller writes.
+void slot_props() {
+    PlaceholderTextShaper text;
+    const std::string source = R"view(
+component Listing {
+    prop heading: string
+    prop go: command
+    state chosen: string = "none"
+    state open: bool = false
+    slot row(label: string, open: binding<bool>, on_row: command)
+    slot foot(chosen: string)
+    Column {
+        Checkbox { id: all  label: heading  checked: bind(open) }
+        for item in items {
+            Slot { name: row  key: item.id  label: item.label  open: bind(open)  on on_row: go }
+        }
+        Slot { name: foot  chosen: chosen }
+    }
+}
+component Entry {
+    prop label: string
+    state count: int = 0
+    Column { Slider { id: "count"  label: label  value: bind(count)  min: 0  max: 9  step: 1 } }
+}
+component Framed {
+    prop heading: string
+    slot body(label: string)
+    Column {
+        Listing {
+            id: inner
+            heading: heading
+            on go: app.go
+            slot row(label) { Slot { name: body  label: heading + label } }
+        }
+    }
+}
+view V {
+    Column {
+        for owner in owners {
+            Listing {
+                key: owner
+                heading: owner
+                on go: app.go
+                slot row(label, open, on_row) {
+                    Entry { id: entry  label: owner + label }
+                    Checkbox { id: "open"  label: "Open"  checked: bind(open) }
+                    Button { id: "go"  label: title  on activate: on_row }
+                    if open { Text { id: note  text: "Shown" } }
+                }
+                slot foot(chosen) { Text { id: foot  text: owner + chosen } }
+            }
+        }
+        Framed { id: framed  heading: ">"  slot body(label) { Text { id: line  text: title + label } } }
+    }
+}
+)view";
+    Runtime app({.viewport = {600, 2000}, .text = &text});
+    int went = 0;
+    const auto record = [](const char* id, const char* label) {
+        return ViewRecord{{"id", std::string(id)}, {"label", std::string(label)}};
+    };
+    const auto items = app.state("items", std::vector<ViewRecord>{record("a", "A"), record("b", "B")});
+    app.state("owners", std::vector<std::string>{"x", "y"});
+    const auto title = app.state("title", std::string("T"));
+    take(app.command(Command("app.go", "Go").run([&](Change&) { ++went; })));
+    const auto shown = [&](std::string_view id) { return take(app.semantic(id)).name; };
+    take(app.mount(take(Runtime::load_view(source, "v.kumihimo"))));
+    check(shown("x/a/entry/count") == "xA: 0" && shown("y/b/entry/count") == "yB: 0" && shown("x/foot") == "xnone",
+          "Slot content must read its caller's names and what its component passes");
+    check(shown("framed/inner/b/line") == "T>B", "A component must pass a slot prop on through its own slot");
+    take(app.activate("x/a/entry/count"));
+    take(app.activate("x/a/entry/count"));
+    take(app.activate("x/b/entry/count"));
+    take(app.activate("x/b/open"));
+    check(take(app.semantic("x/all")).selected == true && take(app.semantic("x/a/open")).selected == true &&
+              take(app.semantic("y/all")).selected != true && app.semantic("x/a/note") && !app.semantic("y/a/note"),
+          "A binding slot prop must change its own component's state");
+    take(app.activate("y/a/go"));
+    check(went == 1, "A command slot prop must request its caller's command");
+    take(app.update([&](Change& change) {
+        change.set(items, std::vector<ViewRecord>{record("c", "C"), record("b", "B2"), record("a", "A2")});
+    }));
+    check(shown("x/a/entry/count") == "xA2: 2" && shown("x/b/entry/count") == "xB2: 1" &&
+              shown("x/c/entry/count") == "xC: 0" && shown("y/a/entry/count") == "yA2: 0" &&
+              shown("framed/inner/a/line") == "T>A2",
+          "Reordered slot content must keep its item's state and read its item's values");
+    take(app.update([&](Change& change) { change.set(title, std::string("U")); }));
+    check(shown("x/c/go") == "U" && shown("framed/inner/c/line") == "U>C",
+          "Slot content must follow its caller's names");
+    take(app.update([&](Change& change) { change.set(items, std::vector<ViewRecord>{}); }));
+    check(!app.semantic("x/a/entry/count") && shown("x/foot") == "xnone",
+          "A slot placed for no item must leave its content out without a report");
+
+    // Content that takes no prop is still composed once for each Slot.
+    Runtime plain({.viewport = {300, 300}, .text = &text});
+    take(plain.mount(take(Runtime::load_view(
+        "component C { slot s(a: string) Column { Column { Slot { name: s a: \"1\" } } if true { Slot { name: s a: "
+        "\"2\" } } } } view V { C { slot s { Text { text: \"Same\" } } } }",
+        "v.kumihimo"))));
+    const std::string form = "component C {\n    slot s(a: string, b: binding<bool>)\n    Column { Slot { name: s  a: "
+                             "\"1\" } }\n}\n\nview V {\n    C { slot s(a, b) { Text { text: a } } }\n}\n";
+    check(take(format_view("component C { slot  s ( a:string,b : binding<bool> ) Column { Slot { name: s  a: \"1\" } "
+                           "} } view V { \n C { slot s( a,b ){ Text { text: a } } } }",
+                           "v.kumihimo")) == form &&
+              take(format_view(form, "v.kumihimo")) == form,
+          "format_view must keep slot declarations and the props a fill takes");
+}
+
 void view_diagnostics() {
     PlaceholderTextShaper text;
     const auto problem = [&](const std::string& source, std::string_view code, std::string_view covered,
                              const char* message) {
         Runtime app({.viewport = {300, 300}, .text = &text});
+        app.state("flag", false);
         auto loaded = Runtime::load_view(source, "v.kumihimo");
         const auto errors = loaded ? app.mount(*loaded.value).diagnostics : loaded.diagnostics;
         check(std::any_of(errors.begin(), errors.end(),
@@ -412,12 +521,47 @@ void view_diagnostics() {
             "A state must not share a prop's name");
     problem("component C { state on: bool = true prop a: bool" + body, "view_syntax", "prop",
             "Props must come before states");
+    // What a Slot passes, reported where it is written.
+    const auto slot = [&](std::string_view place, std::string_view fill, std::string_view code,
+                          std::string_view covered, const char* message) {
+        problem("component C { slot s(a: string, on: binding<bool>) Column { " + std::string(place) +
+                    " } } view V { Column { C { " + std::string(fill) + " } } }",
+                code, covered, message);
+    };
+    const std::string_view placed = "Slot { name: s a: \"A\" on: bind(flag) }";
+    slot("Slot { name: s a: \"A\" }", "", "view_property", "Slot { name: s a: \"A\" }",
+         "A missing slot prop must be reported");
+    slot("Slot { name: s a: 4 on: bind(flag) }", "", "view_value", "4", "A slot prop of another type must be reported");
+    slot("Slot { name: s a: \"A\" on: true }", "", "view_value", "true", "A binding slot prop must bind a state");
+    slot("Slot { name: s a: \"A\" on: bind(flag) b: 1 }", "", "view_property", "b: 1",
+         "An unknown slot prop must be reported where the Slot passes it");
+    slot(placed, "slot s(b) { }", "view_property", "b", "An unknown slot prop must be reported where a fill takes it");
+    slot(placed, "slot s { Text { text: a } }", "view_name", "a", "A fill must name the slot props it reads");
+    slot("Slot { }", "", "view_syntax", "slot s(a: string, on: binding<bool>)", "A declared slot must be placed");
+    problem("component C { slot s() Column { Slot { name: s } } }", "view_syntax", ")",
+            "A slot declaration must pass a prop");
+    problem("component C { slot s(a: string = \"b\") Column { Slot { name: s } } }", "view_syntax", "\"b\"",
+            "A slot prop must take no default");
+    problem("component C { Column { Slot { name: s } } } view V { C { slot s(a) { } } }", "view_property", "a",
+            "A slot that passes nothing must give no props");
     const std::string view = "component C { state on: bool = true Column { Checkbox { id: c label: \"C\" checked: "
                              "bind(on) } } } view V { input a: string Column { C { id: c } } }";
     const auto loaded = take(Runtime::load_view(view, "v.kumihimo"));
     check(check_view(loaded).empty(), "check_view must accept a component's own state in a view with an interface");
     check(has(loaded.compose(ViewScope().value("a", Value<std::string>(std::string()))).diagnostics, "view_state"),
           "Composing a component's state without a Scope must be reported");
+    // Slot content belongs to the file that writes it, wherever the component that places it is defined.
+    const std::string calling = "import \"c.kumihimo\" view V { input names: list<string> binding flag: bool Column { "
+                                "C { slot s(a) { Text { text: a } Text { text: wrong } } } } }";
+    const auto across = take(LoadedView::parse(calling, "v.kumihimo", [](std::string_view) {
+        return std::optional<std::string>("component C { slot s(a: string, on: binding<bool>) Column { for n in "
+                                          "names { Slot { name: s a: n on: bind(flag) } } } }");
+    }));
+    const auto found = check_view(across);
+    check(found.size() == 1 && found.front().code == "view_name" && found.front().source &&
+              found.front().source->location.file == "v.kumihimo" &&
+              found.front().source->location.span.begin == calling.find("wrong"),
+          "check_view must check slot content once, where its caller writes it");
     const auto formatted = take(format_view("component C{prop a:string state  on:bool=true Column{}}", "v.kumihimo"));
     check(formatted.find("    state on: bool = true\n") != std::string::npos &&
               take(format_view(formatted, "v.kumihimo")) == formatted,
@@ -444,6 +588,7 @@ int main() {
         nested_and_rejected();
         misuse();
         view_states();
+        slot_props();
         view_diagnostics();
         churn();
     } catch (const std::exception& error) {
