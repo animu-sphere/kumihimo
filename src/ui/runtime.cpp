@@ -5,6 +5,7 @@
 #include <kumihimo/ui/tree.hpp>
 #include "../detail/layout_inputs.hpp"
 #include "../detail/layout_snapshot.hpp"
+#include "../detail/semantic_projection.hpp"
 #include "../detail/trusted_document.hpp"
 #include "slider_stops.hpp"
 #include <algorithm>
@@ -26,11 +27,15 @@ Result<LayoutResult> lay_out_profiled(FrameProfiler* profiler, const LayoutInput
     if (profiler) profiler->count(WorkCounter::layout_passes);
     return compute_layout(input);
 }
-Result<InspectionSnapshot> inspect_profiled(FrameProfiler* profiler, const InspectionInput& input) {
+// Checks everything capture_inspection checks and projects the semantic entries, so a snapshot captured later from the
+// same input cannot fail. `input` is held by a ValidatedLayout, which shares the entries with the later readers.
+Result<bool> observe(FrameProfiler* profiler, const InspectionInput& input) {
     auto scope = profile_stage(profiler, CpuStage::semantics);
-    auto captured = capture_inspection(input);
-    if (profiler && captured) profiler->count(WorkCounter::semantic_nodes, captured.value->semantics.nodes.size());
-    return captured;
+    if (auto errors = validate(input); !errors.empty()) return {std::nullopt, std::move(errors)};
+    auto semantics = kumihimo::detail::shared_semantic_tree({input.tree, input.styles, input.layout, input.focused});
+    if (!semantics) return {std::nullopt, std::move(semantics.diagnostics)};
+    if (profiler) profiler->count(WorkCounter::semantic_nodes, (*semantics.value)->nodes.size());
+    return {true, {}};
 }
 // Starts the paint fields' transitions toward `styles` at `now` when the runtime eases them. Geometry, transform
 // and layout tracks are left out, since their targets are presented at once.
@@ -422,7 +427,9 @@ struct Runtime::View {
     std::map<std::string, DockControl, std::less<>> docks;
     // The typed drags of each DragDropRoute, by its command, with the scope this presentation read.
     std::map<std::string, authoring::detail::DropRouting, std::less<>> drops;
-    InspectionSnapshot inspection;
+    // Captured by the first inspection() after the presentation or its focus changed; see observe.
+    mutable InspectionSnapshot captured;
+    mutable bool inspected = false;
     UiDrawList paint;
     // Holds the tree, styles and layout once they pass validation, so the dispatchers, hit testing, inspection and
     // paint that read them do not check them again. Every replacement of the styles or layout holds them again.
@@ -431,6 +438,22 @@ struct Runtime::View {
     HitTestInput hit() const { return {tree.get(), styles, &layout}; }
     SemanticInput semantic() const { return {tree.get(), styles, &layout, focused}; }
     InspectionInput inspection_input() const { return {tree.get(), styles, &layout, &sources, focused}; }
+    const InspectionSnapshot& inspection() const {
+        if (!inspected) {
+            captured = std::move(capture_inspection(inspection_input()).value).value();
+            inspected = true;
+        }
+        return captured;
+    }
+    // The semantic entry of this node, if it has one. It is shared and does not say whether the node is focused.
+    std::optional<SemanticNode> entry(NodeHandle node) const {
+        const auto semantics = kumihimo::detail::shared_semantic_tree(semantic());
+        if (!semantics) return std::nullopt;
+        const auto& nodes = (*semantics.value)->nodes;
+        const auto found =
+            std::find_if(nodes.begin(), nodes.end(), [&](const SemanticNode& item) { return item.node == node; });
+        return found == nodes.end() ? std::nullopt : std::optional(*found);
+    }
     const LayoutBox* box(NodeHandle node) const {
         const auto found = std::find_if(layout.boxes.begin(), layout.boxes.end(),
                                         [&](const LayoutBox& box) { return box.node == node; });
@@ -450,8 +473,8 @@ struct Runtime::View {
     }
     // Whether the semantic entry of this node takes input.
     bool enabled(NodeHandle node) const {
-        const auto& element = inspection.elements[node.index];
-        return element.semantic && inspection.semantics.nodes[*element.semantic].enabled;
+        const auto found = entry(node);
+        return found && found->enabled;
     }
     // Offsets that reveal focus in the scroll boxes that keep theirs, those with an author ID.
     Result<std::map<std::string, Point>> reveal() const {
@@ -532,13 +555,12 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
     const auto& layout = restyled && restyled->layout ? *restyled->layout : view.layout;
     kumihimo::detail::ValidatedLayout shown;
     if (restyled) shown.hold(view.tree.get(), styles, &layout);
-    std::optional<InspectionSnapshot> inspection;
-    if (restyled || focused != view.focused) {
-        // The inspection observes focus, so it is captured again when focus moves.
-        auto captured = inspect_profiled(options_.profiler, {view.tree.get(), styles, &layout, &view.sources, focused});
-        if (!captured) return located<bool>(view, captured);
-        inspection = std::move(*captured.value);
-    }
+    // The inspection observes focus, so it is captured again when focus moves.
+    const bool observed = restyled || focused != view.focused;
+    if (observed)
+        if (auto checked = observe(options_.profiler, {view.tree.get(), styles, &layout, &view.sources, focused});
+            !checked)
+            return located<bool>(view, checked);
     std::optional<UiDrawList> paint;
     std::optional<StyleTransitions> transitions;
     if (restyled) {
@@ -555,8 +577,12 @@ Result<bool> Runtime::show(View& view, FocusDispatcher focus, std::optional<Node
     view.pointer = std::move(pointer);
     view.pointers = std::move(pointers);
     view.state = std::move(state);
-    if (inspection) view.inspection = std::move(*inspection);
-    if (!restyled) return {false, {}};
+    const bool inspected = std::exchange(view.inspected, view.inspected && !observed);
+    if (!restyled) {
+        // A focus move replaces no presentation, so a reference the host holds follows it.
+        if (observed && inspected) (void)view.inspection();
+        return {false, {}};
+    }
     view.transitions = std::move(*transitions);
     view.styles = std::move(restyled->styles);
     if (restyled->layout) view.layout = std::move(*restyled->layout);
@@ -618,7 +644,7 @@ template<class Work> Result<RuntimeUpdate> Runtime::profiled(Work&& work) {
         profiler->end(FrameOutcome::unchanged);
     } else {
         profiler->set(WorkCounter::nodes, accepted_->tree->size());
-        profiler->end(FrameOutcome::accepted, accepted_->inspection.generation);
+        profiler->end(FrameOutcome::accepted, accepted_->tree->root().tree);
     }
     return result;
 }
@@ -1134,9 +1160,8 @@ Result<std::unique_ptr<Runtime::View>> Runtime::prepare(Size viewport, const Off
             view->validate_snapshot();
         }
     }
-    auto inspection = inspect_profiled(options_.profiler, view->inspection_input());
-    if (!inspection) return located<R>(*view, inspection);
-    view->inspection = std::move(*inspection.value);
+    if (auto observed = observe(options_.profiler, view->inspection_input()); !observed)
+        return located<R>(*view, observed);
     if (accepted_) view->transitions = accepted_->transitions;
     if (auto eased = ease(options_.transitions, view->transitions, *view->tree, view->styles, time_); !eased)
         return located<R>(*view, eased);
@@ -2667,7 +2692,7 @@ Result<RuntimeUpdate> Runtime::settle(Result<RuntimeUpdate> result, CommandSourc
 Result<RuntimeUpdate> Runtime::activate(std::string_view author_id, CommandSource source) {
     return profiled([&]() -> Result<RuntimeUpdate> {
         if (!accepted_) return unmounted();
-        auto target = resolve_target(accepted_->inspection, AuthorIdTarget{std::string(author_id)});
+        auto target = resolve(author_id);
         if (!target) return fail<RuntimeUpdate>(target);
         const auto current = accepted_->semantic();
         auto action = request_semantic_action(current, *target.value, "activate");
@@ -2898,7 +2923,7 @@ bool Runtime::replayed() const {
     }
     auto captured = replay_->capture();
     if (!captured) return false;
-    const auto& mine = accepted_->inspection.elements;
+    const auto& mine = accepted_->inspection().elements;
     const auto& theirs = captured.value->elements;
     if (mine.size() != theirs.size()) return false;
     for (std::size_t i = 0; i < mine.size(); ++i) {
@@ -2907,7 +2932,7 @@ bool Runtime::replayed() const {
         b.source.reset();
         if (a != b) return false;
     }
-    return own_semantic_records(accepted_->inspection.semantics) == own_semantic_records(captured.value->semantics);
+    return own_semantic_records(accepted_->inspection().semantics) == own_semantic_records(captured.value->semantics);
 }
 
 Result<RuntimeUpdate> Runtime::recorded(Result<RuntimeUpdate> result) {
@@ -2947,19 +2972,26 @@ Result<RuntimeUpdate> Runtime::recorded(Result<RuntimeUpdate> result) {
 }
 
 const UiDrawList& Runtime::frame() const { return accepted_->paint; }
-const InspectionSnapshot& Runtime::inspection() const { return accepted_->inspection; }
+const InspectionSnapshot& Runtime::inspection() const { return accepted_->inspection(); }
 RuntimePresentation Runtime::presentation() const {
     return {*accepted_->tree, accepted_->styles, accepted_->layout, accepted_->commands, accepted_->focused};
 }
 
+// Author IDs are unique in a tree, so only a missing one needs the inspection, for its diagnostic.
+Result<NodeHandle> Runtime::resolve(std::string_view author_id) const {
+    if (const auto node = accepted_->tree->find(author_id)) return {*node, {}};
+    return resolve_target(accepted_->inspection(), AuthorIdTarget{std::string(author_id)});
+}
+
 Result<SemanticNode> Runtime::semantic(std::string_view author_id) const {
     if (!accepted_) return fail<SemanticNode>(error("runtime_unmounted", "Mount the runtime first."));
-    auto target = resolve_target(accepted_->inspection, AuthorIdTarget{std::string(author_id)});
+    auto target = resolve(author_id);
     if (!target) return fail<SemanticNode>(target);
-    const auto& element = accepted_->inspection.elements[target.value->index];
-    if (!element.semantic)
+    auto entry = accepted_->entry(*target.value);
+    if (!entry)
         return fail<SemanticNode>(error("runtime_semantic", "'" + std::string(author_id) + "' has no semantic entry."));
-    return {accepted_->inspection.semantics.nodes[*element.semantic], {}};
+    entry->focused = entry->focusable && accepted_->focused == entry->node;
+    return {std::move(*entry), {}};
 }
 
 std::optional<ScrollBox> Runtime::scroll(std::string_view author_id) const {
@@ -2982,7 +3014,7 @@ std::optional<float> Runtime::split(std::string_view author_id) const {
 
 std::optional<std::string> Runtime::focused() const {
     if (!accepted_ || !accepted_->focused) return std::nullopt;
-    return accepted_->inspection.elements[accepted_->focused->index].id;
+    return accepted_->tree->get(*accepted_->focused)->id;
 }
 
 bool Runtime::editing() const {

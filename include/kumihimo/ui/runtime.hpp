@@ -313,7 +313,7 @@ struct ImeStep {
 
 // Joins one session, its commands and the full-tree presentation stages for an ordinary application on its
 // creating UI thread. Each replacement lowers the composition, applies command eligibility, resolves
-// styles, computes layout, captures inspection and builds paint, then accepts all of them together or
+// styles, computes layout, projects semantics and builds paint, then accepts all of them together or
 // keeps the accepted presentation and observations. Styles follow the interaction state: the sheet's and
 // theme's hover, active and focus rules match the hovered and pressed controls and the focused one, and
 // disabled rules match controls that do not take input. A change can replace the sheet and theme. The host
@@ -625,6 +625,8 @@ public:
 
     // The accepted presentation. Valid after a successful mount, until the next accepted replacement.
     const UiDrawList& frame() const;
+    // Captured by the first call after the presentation changes, so a host that does not inspect does not pay for it;
+    // semantic() and focused() do not capture it for an author ID the presentation has.
     const InspectionSnapshot& inspection() const;
     RuntimePresentation presentation() const;
     // The accepted semantic entry of the element with this author ID; fails if it has none.
@@ -668,6 +670,7 @@ private:
     struct NodeDrag;
     using Offsets = std::map<std::string, Point, std::less<>>;
     template<class T, class U> static Result<T> located(const View&, Result<U>&);
+    Result<NodeHandle> resolve(std::string_view author_id) const;
     // Runs one public call as a profiled frame when RuntimeOptions::profiler is set.
     template<class Work> Result<RuntimeUpdate> profiled(Work&&);
     Result<std::optional<Restyled>> restyle(const View&, const InteractionState&) const;
