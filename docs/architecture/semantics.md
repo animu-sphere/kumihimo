@@ -120,7 +120,7 @@ Platform adapters translate this projection to native services such as Windows U
 
 An external automation adapter may find a role/name, inspect state, and invoke a declared semantic action. Invocation passes through the same eligibility, host action, and [command](commands.md) path as normal interaction, and a node bound to a disabled command reports itself disabled; adapters do not call component callbacks or host functions directly. A semantic schema does not imply native screen-reader integration, a bundled AI runtime, or supported automation transport.
 
-Path-finder and external tools consume this projection through [shared inspection](inspection.md), alongside [reflection](../proposals/property-reflection.md#proposed-property-reflection), without defining a second semantic schema. Inspection owns target resolution and source/geometry joins; it does not redefine accessible names or actions. Adapter transport, authorization policy, and platform-specific lifetime mapping are integration decisions.
+Path-finder and external tools consume this projection through [shared inspection](inspection.md), alongside [reflection](../proposals/property-reflection.md#proposed-property-reflection), without defining a second semantic schema. Inspection owns target resolution and source/geometry joins; it does not redefine accessible names or actions. Adapter transport, authorization policy, and platform-specific lifetime mapping are integration decisions. What the operating system's accessibility service receives and what an external agent receives are separate decisions over the same tree, so serving a screen reader does not by itself expose values to an agent.
 
 ## Verification
 

@@ -126,6 +126,7 @@ A command descriptor carries:
 | Argument schema | Typed parameters validated before invocation; no coercion |
 | Result/error contract | Typed result or structured error returned to the requester |
 | Availability | Whether the command exists in development builds, production builds, or both |
+| Undo | Whether the application can undo the operation; the history stays the application's |
 
 The application owns the registry contents and every implementation. Kumihimo stores descriptors and evaluates eligibility; it holds no callbacks inside core traversal, consistent with [action lifetime](input.md#action-registration-and-lifetime). The registry reaches a subtree through explicit [context](ui-model.md#proposed-context) rather than a global locator.
 
@@ -150,7 +151,7 @@ pointer / keyboard / gamepad / accessibility / agent / replay
 
 A document binding keeps naming an action. A host may declare that action name as a command ID, so bound widgets, shortcuts, and external requests converge on one descriptor without new document fields. Command enabled state composes with node eligibility: a disabled node cannot request a command, and a disabled command makes its bound nodes report the disabled state through [semantics](semantics.md) in the same generation. Each invocation records its source (pointer, keyboard, gamepad, accessibility, agent, or replay) for diagnostics, transactions, and [replay](replay.md).
 
-Commands evaluated or invoked from outside the UI tree, such as a palette or an agent, use the same eligibility query and argument validation. No source receives a private path or bypasses a disabled state. External discovery is exposed through the [agent capability manifest](../proposals/agent-capability-manifest.md#proposed-agent-capability-manifest), whose [implemented part](inspection.md#implemented-capability-manifest) lists one generation's commands and targets.
+Commands evaluated or invoked from outside the UI tree, such as a palette or an agent, use the same eligibility query and argument validation. No source receives a private path or bypasses a disabled state. Enabled is not authorization: for a request from outside the process, the host also decides whether the caller may see and run the command and whether a person must confirm it, before the ordinary validation. External discovery is exposed through the [agent capability manifest](../proposals/agent-capability-manifest.md#proposed-agent-capability-manifest), whose [implemented part](inspection.md#implemented-capability-manifest) lists one generation's commands and targets.
 
 ## Proposed command palette
 

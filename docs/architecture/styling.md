@@ -242,6 +242,27 @@ The host accepts owned resolved styles only after successful resolution, then re
 
 Subtree providers and reactive theme bindings follow [context ownership](ui-model.md#proposed-context) and [presentation integration](../proposals/incremental-evaluation.md#proposed-presentation-integration). Define nested scope lookup, reload identity and replay inputs before adopting an authored theme syntax. These extensions must preserve exact types, missing-value fallback, cycle rejection, and the ordinary cascade.
 
+## Proposed style scopes
+
+Today a `.kumihimo` [style](ui-model.md#implemented-kumihimo-views) lowers to a class the whole view shares: two files cannot declare one name, and a host class of that name takes the style too. Proposed: a style belongs to the file that declares it.
+
+- An element reaches the styles of its own file and those a file it imports shares explicitly. Equal names in two files are two styles, and neither matches a host class.
+- Scoped rules are the component-local step of the [resolution order](#selectors-and-cascade). They add no specificity, combinators or second resolver.
+- Slot content keeps the scope of the caller that wrote it. A component's root and generated parts are styled from outside only through its public [parts](#implemented-widget-parts), tokens and variants.
+- Rules meant for the whole application stay in the theme or the host's sheet, chosen explicitly, never by load order.
+
+The [language proposal](../proposals/kumihimo-language.md#style-modules-and-scopes) owns the source form and [current](../roadmap/current.md#component-and-style-foundation) the selected slices.
+
+## Proposed control templates
+
+Appearance is customized in steps, and an author takes the first that suffices: a token, a style, a part's style, a control template, then a custom widget. The first three are implemented. A template would replace the structure a widget generates while the widget keeps its behavior.
+
+- Part names are public API: renaming or removing one is a breaking change with a migration note.
+- Each widget that accepts a template declares its required parts, such as a Slider's track and thumb, and what each must allow. A template that lacks one is rejected before publication.
+- Input, focus, commands and semantics come from the widget and its required parts, so replacing a template changes none of them.
+
+Widgets gain templates one at a time as a consumer needs them; templates for every widget are not a goal.
+
 ## Property effects
 
 [Property descriptors](ui-model.md#implemented-property-metadata) identify a set of affected stages: style resolution, layout, paint, input targeting, and semantics, or none. Input targeting covers pointer eligibility derived from a snapshot, such as inherited `disabled`. Interaction state can affect more than one stage through pseudo states. Text/font changes affect measurement and paint; semantic label/state changes affect semantic projection. A dependency table must account for inherited values and ancestor/sibling geometry before incremental updates use it. Full-tree recomputation remains the correctness reference.

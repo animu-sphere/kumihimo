@@ -94,6 +94,7 @@ ForEach(objects,
 `When` and `ForEach` (and `Match` if needed) do not replace ordinary C++ `if` and `for`; they help recomposition manage identity. Where an existing composition function suffices, as with the runtime facade's `mount(compose)` choosing a branch, no new API is added.
 
 - Each component instance keeps its state, element and command names from colliding with other instances. The ID namespaces stay semantically distinct.
+- Changing a key or an element's kind resets the state under it; nothing else does implicitly.
 - Keys are stable domain identifiers, not list indices. Duplicate keys are diagnosed.
 - Reordering keeps focus, editing state, animation and semantic identity wherever possible.
 - Whether state survives an element that a condition removes is an explicit rule.

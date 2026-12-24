@@ -43,9 +43,12 @@ MyApplication/
   ui/main.kumihimo
   ui/settings.kumihimo
   ui/components/settings_row.kumihimo
+  ui/components/settings_row.style.kumihimo
   shaders/aurora.slang
   CMakeLists.txt
 ```
+
+A component starts as one file. Splitting its styles into a file beside it, or its logic into C++, is the author's choice as it grows, never a requirement. `.style.kumihimo` is a naming convention for a file of styles and tokens, not another language or a different resolver.
 
 ## Shared pipeline
 
@@ -112,7 +115,7 @@ Each unit is one or more independent pull requests, chosen by the reference appl
 | KUI-02 | S+ | [Typed view interface](#typed-view-interface) | Existing states and commands, types |
 | KUI-03 | S+ | [Writable props and scoped identity](#components-props-and-slots) | KUI-02, shared identity |
 | KUI-04 | S | [Typed command arguments and structured types](#types-and-typed-commands) | KUI-02 |
-| KUI-05 | S | [Named styles, theme tokens and parts](#styles-themes-and-parts) | Shared cascade, widget presentation |
+| KUI-05 | S | [Named styles, theme tokens and parts](#styles-themes-and-parts), then [style modules and scopes](#style-modules-and-scopes) | Shared cascade, widget presentation |
 | KUI-06 | S | [Resource and Slang imports](#slang-and-resources) | Host resolver, shader reflection |
 | KUI-07 | S | [Declarative transitions and animation](#motion) | Shared motion and clock contract |
 | KUI-08 | S | [CLI and language server](#cli) | KUI-01, compiler diagnostics |
@@ -253,7 +256,7 @@ import "./components/settings_row.kumihimo"
 import shader "./shaders/aurora.slang" as Aurora
 ```
 
-Importing a file's components by a path relative to the importing file, resolved within one root through a host's sources, with cycles, colliding names, paths outside the root and missing files rejected, and import lists with aliases and `export component`, which the Settings starter uses for its two `Field` components, are [implemented](../architecture/ui-model.md#implemented-kumihimo-views). Proposed: namespaced imports, such as `Kit.Field`, and exports of styles and tokens, if a consumer needs them; a style and a token name what the whole view shares today. Shader and resource imports are [below](#slang-and-resources).
+Importing a file's components by a path relative to the importing file, resolved within one root through a host's sources, with cycles, colliding names, paths outside the root and missing files rejected, and import lists with aliases and `export component`, which the Settings starter uses for its two `Field` components, are [implemented](../architecture/ui-model.md#implemented-kumihimo-views). Proposed: namespaced imports, such as `Kit.Field`, if a consumer needs them, and [explicit sharing of styles](#style-modules-and-scopes); a style and a token name what the whole view shares today. Shader and resource imports are [below](#slang-and-resources).
 
 ### Conditionals, repetition and identity
 
@@ -301,6 +304,42 @@ view Toolbar {
 ```
 
 Named styles with `hover`, `active`, `focus`, `disabled` and `selected` blocks, `style:` on an element, and `part` blocks for the parts of Checkbox, Switch, Accordion, Dropdown, ComboBox and Slider are [implemented](../architecture/ui-model.md#implemented-kumihimo-views): each lowers into class rules after the host's sheet. Typed theme tokens (`token accent: color = #4466FF`, read as `token(accent)`) of colors, numbers, edges, sizes, fonts and gradients are implemented too, as theme bindings with the token's default as their fallback. Widget variants are implemented too: `variant danger { }` blocks in a style, chosen with `variant: danger` on an element, lower to rules for the class `<style>.<variant>` after the style's own. The parts of other widgets with their states lower into the existing [style cascade](../architecture/styling.md#selectors-and-cascade) the same way; the language adds no cascade of its own and no CSS compatibility. The precedence of inline declarations, classes, named styles and pseudo-states, token types, reference cycles, theme switching and conflicting states are defined in the shared contract. Parts are designed with the C++ [behavior and presentation split](../roadmap/backlog.md#p1--custom-widgets-and-extensibility) and expose no internal node names or private structure. Done when Settings and a HUD use the same Slider behavior with different presentation and equal input results, semantic actions and rejections; a theme change passes the ordinary change path; and undefined tokens and type errors are diagnosed. An element's text font is already a [host-registered name](../architecture/ui-model.md#implemented-kumihimo-views) (`font: mono`), which [font roles](fonts.md#font-roles-and-themes) can later supply.
+
+### Style modules and scopes
+
+```text
+// settings_row.style.kumihimo
+token row_gap: number = 12
+
+style RowSpacing {
+    gap: token(row_gap)
+    padding: 8 16
+}
+```
+
+```text
+// settings_row.kumihimo
+import "settings_row.style.kumihimo"
+
+component SettingsRow {
+    prop label: string
+
+    Row {
+        style: RowSpacing
+        Text { text: label }
+        Slot {}
+    }
+}
+```
+
+A view can already import such a file, but the file cannot be loaded or checked by itself, and its names are shared by the whole view. Proposed:
+
+- **One resolver.** Views, components, styles and themes load through the same imports, with the same relative paths, root limit, cycle and repeated-name checks and located diagnostics. The order files load in never changes what a source means.
+- **Without a view.** A style module loads by itself into rules and token defaults, so a C++ UI gives its elements the same styles as a `.kumihimo` view, and `kumihimo_view check` checks it.
+- **Scopes.** A style belongs to its file and is shared only explicitly, under the [style scope contract](../architecture/styling.md#proposed-style-scopes). How a file marks a style as shared follows `export component` and is open, as is whether a style kept beside its component is shared by default with the file importing it, as above.
+- **Themes.** A theme file gives tokens values for one appearance, and switching replaces values, not rules.
+
+The existing `style <Name>`, `style:` and `import` forms carry this; no CSS-like `.class { }` selectors are added. Selected slices and their exit criteria are in [current](../roadmap/current.md#component-and-style-foundation), themes in the [backlog](../roadmap/backlog.md#tokens-and-widget-looks).
 
 ### Slang and resources
 
@@ -358,7 +397,7 @@ UTF-8 source → lexer → parser / CST → AST
 
 ### CLI
 
-`kumihimo_view format`, `check` and `schema`, with CI exit statuses, JSON diagnostics, a root option and shader instances checked against the build's parameter manifests, are [implemented](../architecture/ui-model.md#implemented-kumihimo-views). Proposed: `inspect` and `compile` commands, checking record fields and host data types once [structured types](#types-and-typed-commands) declare them, and a single `kumihimo` command name if more tools join. Preview, snapshots, comparison and code generation connect to the existing host, [inspection](../architecture/inspection.md) and [Replay](../architecture/replay.md) tools rather than reimplementing them.
+`kumihimo_view format`, `check` and `schema`, with CI exit statuses, JSON diagnostics, a root option and shader instances checked against the build's parameter manifests, are [implemented](../architecture/ui-model.md#implemented-kumihimo-views). Proposed: a schema of a project's own components (props, slots, commands, parts, description and dependencies) beside the built-in kinds, `inspect` and `compile` commands, checking record fields and host data types once [structured types](#types-and-typed-commands) declare them, and a single `kumihimo` command name if more tools join. Preview, snapshots, comparison and code generation connect to the existing host, [inspection](../architecture/inspection.md) and [Replay](../architecture/replay.md) tools rather than reimplementing them.
 
 ### Language server
 
