@@ -7,6 +7,7 @@ using namespace kumihimo;
 using namespace kumihimo::authoring;
 using kumihimo::agent::Action;
 using kumihimo::agent::Entry;
+using kumihimo::agent::Outcome;
 
 using kumihimo::agent::Status;
 using kumihimo::test::check;
@@ -31,7 +32,7 @@ struct Form {
     Signal<bool> dialog = app.state("dialog", false);
     Signal<std::string> picked = app.state("picked", std::string("root"));
     int saves = 0;
-    agent::Session session{app};
+    agent::Session session{app, {.exposure = {.access = agent::Access::operate}}};
 
     Form() {
         (void)app.command(Command("form.save", "Save").run([this](Change&) { ++saves; }));
@@ -134,15 +135,15 @@ void actions() {
 
     auto outcome = session.act({SemanticTarget{SemanticRole::checkbox, "Enabled"}});
     check(outcome.status == Status::succeeded && outcome.changed && form.enabled.read() &&
-              outcome.executions.size() == 1 && outcome.executions[0].invocation.command == "state.enabled" &&
-              outcome.executions[0].invocation.source == CommandSource::agent && outcome.diagnostics.empty(),
+              outcome.commands.size() == 1 && outcome.commands[0].command == "state.enabled" &&
+              outcome.diagnostics.empty(),
           "Activation by role and name differs");
     outcome = session.act({id("save")});
     check(outcome.status == Status::succeeded && !outcome.changed && form.saves == 1,
           "A command that changes no meaning must succeed unchanged");
 
     outcome = session.act({id("name"), Action::focus});
-    check(outcome.status == Status::succeeded && outcome.changed && outcome.executions.empty() &&
+    check(outcome.status == Status::succeeded && outcome.changed && outcome.commands.empty() &&
               form.app.focused() == "name" && form.only({.focused = true}).id == "name",
           "Focus differs");
     check(!session.act({id("name"), Action::focus}).changed, "Focusing the focused control must change nothing");
@@ -150,7 +151,7 @@ void actions() {
     // Setting a value leaves focus where it is.
     outcome = session.act({id("bias"), Action::set_value, "0.25"});
     check(outcome.status == Status::succeeded && outcome.changed && form.bias.read() == 0.25f &&
-              form.bias_draft.read().text == "0.25" && outcome.executions.size() == 2 && form.app.focused() == "name",
+              form.bias_draft.read().text == "0.25" && outcome.commands.size() == 2 && form.app.focused() == "name",
           "A number input must apply the value it is given");
     outcome = session.act({id("bias"), Action::set_value, "wide"});
     check(outcome.status == Status::failed && outcome.changed && !outcome.diagnostics.empty() &&
@@ -194,7 +195,7 @@ void refusals() {
     const auto before = form.app.inspection();
     const auto refused = [&](const agent::Request& request, std::string_view code, std::string_view path) {
         const auto outcome = session.act(request);
-        return outcome.status == Status::refused && !outcome.changed && outcome.executions.empty() &&
+        return outcome.status == Status::refused && !outcome.changed && outcome.commands.empty() &&
                has(outcome.diagnostics, code, path);
     };
     check(refused({id("missing")}, "target_not_found", "/target") &&
@@ -221,11 +222,11 @@ void refusals() {
 
     // A request that ran is a failure, not a refusal.
     const auto failed = invoked("form.fail");
-    check(failed.status == Status::failed && !failed.changed && failed.executions.size() == 1 &&
+    check(failed.status == Status::failed && !failed.changed && failed.commands.size() == 1 &&
               failed.diagnostics.front().code == "form_failed",
           "A command that fails must report its diagnostic");
     const auto rejected = invoked("form.break");
-    check(rejected.status == Status::failed && !rejected.changed && rejected.executions.empty() &&
+    check(rejected.status == Status::failed && !rejected.changed && rejected.commands.empty() &&
               has(rejected.diagnostics, "runtime_focus_target", ""),
           "A rejected replacement must be reported as a failure");
     check(invoked("tree.pick", {{"key", std::string("leaf")}}).status == Status::succeeded &&
@@ -277,7 +278,8 @@ void revisions() {
 
     // Retention by count and by bytes always keeps the present revision.
     for (const auto options :
-         {agent::SessionOptions{.max_revisions = 2}, agent::SessionOptions{.max_revision_bytes = 1}}) {
+         {agent::SessionOptions{.exposure = {.access = agent::Access::operate}, .max_revisions = 2},
+          agent::SessionOptions{.exposure = {.access = agent::Access::operate}, .max_revision_bytes = 1}}) {
         agent::Session bounded(form.app, options);
         const auto first = take(bounded.revision());
         (void)bounded.act({id("name"), Action::set_value, "one"});
@@ -311,24 +313,130 @@ void schemas() {
     check(json.back() == '\n' && json.find('\n') == json.size() - 1, "The schema must be one line");
 }
 
+bool lists(const agent::Schema& schema, std::string_view command) {
+    return std::any_of(schema.commands.begin(), schema.commands.end(),
+                       [&](const CommandInfo& info) { return info.descriptor.id == command; });
+}
+
+void exposure() {
+    using agent::Access;
+    Form form;
+    form.mount();
+    const auto refused = [](const Outcome& outcome, std::string_view code, std::string_view path) {
+        return outcome.status == Status::refused && !outcome.changed && has(outcome.diagnostics, code, path);
+    };
+    // A host that says nothing lets a session read only.
+    agent::Session reader(form.app);
+    check(!take(reader.query()).entries.empty() && take(reader.query({.action = Action::activate})).entries.empty() &&
+              refused(reader.act({id("save")}), "not_permitted", "/target") &&
+              refused(reader.act({id("name"), Action::focus}), "not_permitted", "/target") &&
+              refused(reader.invoke("form.save"), "not_permitted", "/command") &&
+              lists(take(reader.schema()), "form.save") && form.saves == 0 && !form.app.focused(),
+          "A session must read only unless its host says more");
+
+    // The nearest named element decides, and a hidden one is answered as a missing one.
+    agent::Session some(
+        form.app,
+        {.exposure = {.access = Access::none,
+                      .elements = {{"fields", Access::operate}, {"bias", Access::read}, {"save", Access::read}},
+                      .commands = {{"state.enabled", Access::operate}, {"tree.pick", Access::read}}}});
+    const auto entries = take(some.query()).entries;
+    std::vector<std::string> ids;
+    for (const auto& entry : entries) ids.push_back(entry.id.value_or(""));
+    check(std::find(ids.begin(), ids.end(), "enabled") != ids.end() &&
+              std::find(ids.begin(), ids.end(), "save") != ids.end() &&
+              std::find(ids.begin(), ids.end(), "locked") == ids.end() &&
+              std::find(ids.begin(), ids.end(), "items-item-root") == ids.end() && !entries.front().parent,
+          "Only exposed entries must be listed, under exposed parents");
+    const auto hidden = some.act({id("locked")}), missing = some.act({id("nothing")});
+    check(hidden.status == Status::refused && hidden.diagnostics == missing.diagnostics &&
+              has(some.query({.within = "buttons"}).diagnostics, "target_not_found", "/within") &&
+              refused(some.act({SemanticTarget{SemanticRole::button, "Locked"}}), "target_not_found", "/target") &&
+              some.invoke("form.locked").diagnostics == some.invoke("form.nothing").diagnostics,
+          "A hidden element or command must read as an unknown one");
+    for (std::uint32_t i = 0; i < form.app.presentation().tree.size(); ++i) {
+        const auto generation = form.app.presentation().commands.generation();
+        const bool listed =
+            std::any_of(entries.begin(), entries.end(), [&](const Entry& entry) { return entry.identity.node == i; });
+        const auto probe = some.act({.target = SemanticIdentity{generation, i}, .action = Action::expand});
+        check(listed || probe.diagnostics.front().code == "target_not_found" ||
+                  probe.diagnostics.front().code == "unsupported_target",
+              "An identity must not reach a hidden entry");
+    }
+    check(take(some.query({.action = Action::activate})).entries.size() == 1 &&
+              some.act({id("enabled")}).status == Status::succeeded && form.enabled.read() &&
+              refused(some.act({id("name"), Action::set_value, "x"}), "not_permitted", "/action") &&
+              refused(some.act({id("bias"), Action::focus}), "not_permitted", "/target") &&
+              some.act({id("name"), Action::focus}).status == Status::succeeded,
+          "An action must need both its element and its command");
+    const auto schema = take(some.schema());
+    check(schema.commands.size() == 2 && lists(schema, "tree.pick") && lists(schema, "state.enabled") &&
+              refused(some.invoke("tree.pick", {{"key", true}}), "not_permitted", "/command"),
+          "The schema must list only exposed commands");
+
+    // A hidden change is no change, and new rules apply at once without leaking earlier revisions.
+    const auto before = take(some.revision());
+    take(form.app.update([&](Change& change) { change.set(form.picked, std::string("leaf")); }));
+    check(take(some.revision()) == before, "A hidden change must not advance the revision");
+    some.expose({});
+    check(take(some.query()).revision == before + 1 &&
+              has(some.changes_since(before).diagnostics, "resync_required", "/revision") &&
+              refused(some.act({id("enabled")}), "not_permitted", "/target"),
+          "Replaced rules must apply to the next request");
+}
+
+// A sensitive text appears in nothing a session returns.
+void sensitive_values() {
+    using agent::Access;
+    const std::string secret = "hunter2";
+    Form form;
+    form.mount();
+    agent::Session session(form.app, {.exposure = {.access = Access::operate, .sensitive = {"fields", "items"}}});
+    const auto leaks = [&](const std::string& text) { return text.find(secret) != std::string::npos; };
+    const auto clean = [&](const Outcome& outcome) {
+        for (const auto& diagnostic : outcome.diagnostics)
+            if (leaks(diagnostic.message) || leaks(diagnostic.path) || leaks(diagnostic.code)) return false;
+        for (const auto& command : outcome.commands)
+            if (leaks(command.command) || !command.results.empty()) return false;
+        return true;
+    };
+    const auto first = take(session.revision());
+    auto outcome = session.act({id("name"), Action::set_value, secret});
+    check(outcome.status == Status::succeeded && !outcome.changed && clean(outcome) && form.name.read().text == secret,
+          "A sensitive field must take a value without reporting it");
+    outcome = session.act({id("bias"), Action::set_value, secret});
+    check(outcome.status == Status::failed && clean(outcome) && !outcome.diagnostics.empty() &&
+              !outcome.diagnostics.front().code.empty(),
+          "A failed sensitive edit must keep its code and not its message");
+    take(form.app.update([&](Change& change) { change.set(form.enabled, true); }));
+    const auto entries = take(session.query()).entries;
+    for (const auto& entry : entries)
+        check(!leaks(entry.name) && !(entry.value && leaks(*entry.value)), "An entry leaks a sensitive value");
+    const auto name = take(session.query({.id = "name"})).entries.front();
+    check(name.withheld && !name.value && name.name == "Name", "A sensitive field must keep its label only");
+    const auto changes = save_semantic_diff(take(session.changes_since(first)).diff);
+    check(changes && !leaks(*changes.value) && take(session.query({.name = secret})).entries.empty() &&
+              !leaks(agent::save_schema(take(session.schema()))),
+          "Changes and the schema must not hold a sensitive value");
+}
+
 // The same edits by keyboard and by the agent leave the same presentation, and both recordings play back.
 void parity() {
     Form person, program;
     person.mount();
     program.mount();
     check(person.app.record().empty() && program.app.record().empty(), "Recording must start");
-    std::vector<std::pair<std::string, CommandArguments>> typed, requested;
+    std::vector<std::string> typed, requested;
     std::int64_t tick = 0;
     const auto send = [&](auto data) {
         for (const auto& execution :
              take(person.app.dispatch({std::chrono::microseconds{++tick}, data}, CommandSource::keyboard)).executions)
-            typed.emplace_back(execution.invocation.command, execution.invocation.arguments);
+            typed.push_back(execution.invocation.command);
     };
     const auto act = [&](const agent::Request& request) {
         const auto outcome = program.session.act(request);
         check(outcome.status == Status::succeeded, "A request a person can make must succeed");
-        for (const auto& execution : outcome.executions)
-            requested.emplace_back(execution.invocation.command, execution.invocation.arguments);
+        for (const auto& command : outcome.commands) requested.push_back(command.command);
     };
     const auto same = [&](std::string_view step) {
         check(own_semantic_records(person.app.inspection().semantics) ==
@@ -380,6 +488,8 @@ int main() {
     try {
         revisions();
         schemas();
+        exposure();
+        sensitive_values();
         queries();
         actions();
         refusals();

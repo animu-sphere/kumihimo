@@ -3,7 +3,9 @@
 #include <kumihimo/inspection/semantic_diff.hpp>
 #include <kumihimo/ui/runtime.hpp>
 #include <deque>
+#include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -35,6 +37,8 @@ struct Entry {
     std::optional<bool> selected;
     std::optional<bool> expanded;
     std::optional<std::string> value;
+    bool withheld =
+        false; // Exposure::sensitive covers this entry, so `value`, or a name read from content, is left out.
     std::optional<std::uint64_t> item_count;
     std::optional<std::uint64_t> item_position;
     std::optional<bool> multiselectable;
@@ -81,15 +85,24 @@ enum class Status : std::uint8_t {
     refused,   // It did not run: the target, action, value or command cannot be used now.
 };
 
+struct CommandRun {
+    std::string command;
+    CommandOutcomeStatus status = CommandOutcomeStatus::success;
+    CommandArguments results; // The command's declared result.
+    bool operator==(const CommandRun&) const = default;
+};
+
 struct Outcome {
     Status status = Status::refused;
     std::uint64_t revision = 0; // After the request; 0 before mount.
     // Whether the semantic entries differ from before the request, so the revision advanced. A request can succeed without changing them, such
     // as a command that only saves a file, and a failed one can change them, such as a number input's kept draft.
     bool changed = false;
-    // The commands that ran, in order, with their arguments and results. Empty when the replacement was rejected.
-    std::vector<CommandExecution> executions;
-    std::vector<Diagnostic> diagnostics; // Why the request failed or was refused; empty when it succeeded.
+    // The commands that ran, in order, without those the session may not see. Empty when the replacement was rejected.
+    std::vector<CommandRun> commands;
+    // Why the request failed or was refused; empty when it succeeded. For a target Exposure::sensitive covers, a
+    // failure keeps its codes but not its messages, which can quote the value.
+    std::vector<Diagnostic> diagnostics;
 };
 
 // What the UI's meaning changed between two revisions. The diff's generations are the command generations its
@@ -119,7 +132,28 @@ struct Schema {
 // and properties a `.kumihimo` view accepts.
 std::string save_schema(const Schema&);
 
+enum class Access : std::uint8_t {
+    none,    // As if it did not exist: requests that name it are answered as for an unknown name.
+    read,    // Listed and described, but requests to act on it are refused with not_permitted.
+    operate, // Also acted on.
+};
+
+// What a session's caller may see and do, which its host decides. Being enabled does not grant it. It is applied when a
+// request runs, before eligibility and arguments, and covers every result of the session alike.
+struct Exposure {
+    // For the elements and commands not named below.
+    Access access = Access::read;
+    // By author ID, for that element and everything below it in the document; the nearest named one applies.
+    std::map<std::string, Access, std::less<>> elements;
+    // By command ID, for running the command by ID and for acting on a control that requests it.
+    std::map<std::string, Access, std::less<>> commands;
+    // Author IDs of elements whose values are left out, with everything below them, such as a password field. Names
+    // read from their content are left out too; names from a label stay. Their values can still be set.
+    std::set<std::string, std::less<>> sensitive;
+};
+
 struct SessionOptions {
+    Exposure exposure;
     // How many revisions changes_since can compare from, and the bytes they may take together. The present
     // revision is kept in any case.
     std::size_t max_revisions = 64;
@@ -132,10 +166,15 @@ struct SessionOptions {
 // meanings that came and went between two calls are not numbered.
 class Session final {
 public:
-    explicit Session(authoring::Runtime& runtime, SessionOptions options = {}) noexcept
-        : runtime_(&runtime), options_(options) {}
+    explicit Session(authoring::Runtime& runtime, SessionOptions options = {})
+        : runtime_(&runtime), options_(std::move(options)) {}
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
+
+    const Exposure& exposure() const noexcept { return options_.exposure; }
+    // Replaces what the caller may see and do, from the next request on. Earlier revisions could hold what is hidden
+    // now, so they are dropped and changes_since asks for a new read.
+    void expose(Exposure);
 
     // The present revision. Like the other reads, it fails with runtime_unmounted before mount.
     Result<std::uint64_t> revision();
@@ -163,12 +202,15 @@ private:
     std::vector<Diagnostic> observe();
     Outcome refused(std::vector<Diagnostic>) const;
     std::optional<Outcome> stale(std::optional<std::uint64_t> expected) const;
-    template<class Work> Outcome run(Work&&);
+    template<class Work> Outcome run(bool sensitive, Work&&);
+    Access access(std::string_view command) const;
+    bool permits(Access element, const SemanticNode&, Action) const;
 
     authoring::Runtime* runtime_;
     SessionOptions options_;
     std::deque<Revision> revisions_; // Oldest first; the last is the present one.
     std::size_t bytes_ = 0;
+    std::uint64_t last_ = 0; // The last revision given, which survives expose().
 };
 
 } // namespace kumihimo::agent
