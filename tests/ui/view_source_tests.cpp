@@ -4521,6 +4521,14 @@ view V {
               every[1].declarations.transition == std::optional<std::optional<Transition>>{std::optional<Transition>{}},
           "`all` must name every field with the transition's timing, and an empty block must declare none");
 
+    const auto glide = lowered("style S { transition { scroll: 300ms ease_out } }");
+    Transition scroll{.properties = {.scroll = true}};
+    scroll.timings.scroll = TransitionTiming{.3f, Easing::ease_out};
+    check(glide[0].declarations.transition && *glide[0].declarations.transition &&
+              (*glide[0].declarations.transition)->properties == scroll.properties &&
+              (*glide[0].declarations.transition)->timings == scroll.timings,
+          "`scroll` must name the scroll offset");
+
     // A field's delay and custom curve follow its time.
     const auto late = lowered("style S { transition { all: 1s delay 50ms  color: 200ms cubic_bezier(0.2, 0, 0, 1.5) "
                               "delay 100ms  opacity: 1s linear } }");

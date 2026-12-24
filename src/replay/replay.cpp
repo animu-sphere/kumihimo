@@ -2,6 +2,7 @@
 #include <kumihimo/input/scroll.hpp>
 #include <kumihimo/render/paint.hpp>
 #include <kumihimo/layout/layout_transitions.hpp>
+#include <kumihimo/layout/scroll_transitions.hpp>
 #include <kumihimo/style/style_transitions.hpp>
 #include "replay_detail.hpp"
 #include "../detail/checks.hpp"
@@ -248,7 +249,10 @@ private:
         std::vector<ResolvedStyle> styles;
         LayoutResult layout;
         ReplayArguments arguments;
+        std::optional<LayoutResult> target; // The targets' layout, where a transition can show another.
         HitTestInput input() const { return {tree.get(), styles, &layout}; }
+        // Focus is revealed where the targets put it, not where a transition shows it on the way.
+        HitTestInput accepted() const { return target ? HitTestInput{tree.get(), targets, &*target} : input(); }
     };
 
     bool open(const std::string& at) {
@@ -292,7 +296,7 @@ private:
                 ++index;
             }
         }
-        Snapshot next{std::move(tree), styles, {}, {}, arguments};
+        Snapshot next{std::move(tree), styles, {}, {}, arguments, {}};
         auto paint = layout_and_paint(next, offsets, at);
         if (!paint) return false;
         state_.offsets = std::move(offsets);
@@ -307,7 +311,7 @@ private:
     bool resize_to(Size viewport, std::size_t step, const std::string& at) {
         bool keep = false;
         if (recording_.policy.reveal_focus && focused_) {
-            auto revealed = scroll_into_view(current_.input(), *focused_);
+            auto revealed = scroll_into_view(current_.accepted(), *focused_);
             if (!revealed) {
                 relocate(errors_, std::move(revealed.diagnostics), at);
                 return false;
@@ -318,12 +322,15 @@ private:
         return settle(step, at, keep);
     }
 
-    bool settle(std::optional<std::size_t> step, const std::string& at, bool reveal = false) {
-        auto paint = layout_and_paint(current_, state_.offsets, at);
+    // `direct` names the scroll boxes a wheel moved, which do not ease to their offsets.
+    bool settle(std::optional<std::size_t> step, const std::string& at, bool reveal = false,
+                std::span<const NodeHandle> direct = {}) {
+        auto paint = layout_and_paint(current_, state_.offsets, at, direct);
         return paint && finish_update(std::move(*paint), step, at, reveal);
     }
 
-    std::optional<UiDrawList> layout_and_paint(Snapshot& view, std::span<const Point> offsets, const std::string& at) {
+    std::optional<UiDrawList> layout_and_paint(Snapshot& view, std::span<const Point> offsets, const std::string& at,
+                                               std::span<const NodeHandle> direct = {}) {
         const bool clock = recording_.environment.animation == ReplayAnimation::clock;
         const double now = clock ? std::chrono::duration<double>(state_.animation_time).count() : 0;
         auto styles = view.targets;
@@ -335,31 +342,38 @@ private:
             }
             styles = state_.transitions.present(now);
         }
-        // Validate replacement targets before accepting a generation that initially shows the old geometry.
-        if (view.styles.empty() && clock && state_.transitions.geometry_running(now)) {
+        // The targets' layout validates a replacement that initially shows the old geometry, is what boxes and
+        // scroll offsets that transition move toward, and is where focus is revealed meanwhile.
+        const auto names = [&](bool TransitionProperties::* field) {
+            return clock && std::ranges::any_of(view.targets, [&](const ResolvedStyle& style) {
+                       return style.transition && style.transition->properties.*field;
+                   });
+        };
+        const bool moves = names(&TransitionProperties::layout), scrolls = names(&TransitionProperties::scroll);
+        std::optional<LayoutResult> accepted;
+        if (moves || scrolls || (clock && state_.transitions.geometry_running(now))) {
             auto target = compute_layout({view.tree.get(), view.targets, state_.viewport, &text_, offsets});
             if (!target) {
                 relocate(errors_, std::move(target.diagnostics), at);
                 return std::nullopt;
             }
+            accepted = std::move(*target.value);
         }
-        // Boxes that transition their layout move from where they were shown toward the targets' layout.
-        if (clock && std::ranges::any_of(view.targets, [](const ResolvedStyle& style) {
-                return style.transition && style.transition->properties.layout;
-            })) {
-            auto target = compute_layout({view.tree.get(), view.targets, state_.viewport, &text_, offsets});
-            if (!target) {
-                relocate(errors_, std::move(target.diagnostics), at);
-                return std::nullopt;
-            }
-            auto rejected = state_.moves.update(*view.tree, view.targets, *target.value, now);
-            if (!rejected.empty()) {
-                relocate(errors_, std::move(rejected), at);
-                return std::nullopt;
-            }
-            styles = state_.moves.present(styles, now);
-        } else if (clock) {
-            state_.moves.clear();
+        if (!moves) state_.moves.clear();
+        if (!scrolls) state_.scrolls.clear();
+        std::vector<Diagnostic> rejected;
+        if (moves) rejected = state_.moves.update(*view.tree, view.targets, *accepted, now);
+        if (scrolls && rejected.empty())
+            rejected = state_.scrolls.update(*view.tree, view.targets, *accepted, now, direct);
+        if (!rejected.empty()) {
+            relocate(errors_, std::move(rejected), at);
+            return std::nullopt;
+        }
+        if (moves) styles = state_.moves.present(styles, now);
+        std::vector<Point> shown;
+        if (scrolls) {
+            shown = state_.scrolls.present(offsets, now);
+            offsets = shown;
         }
         auto layout =
             compute_layout({view.tree.get(), styles, state_.viewport, &text_, offsets, options_.explain_layout});
@@ -374,6 +388,7 @@ private:
             return std::nullopt;
         }
         view.layout = std::move(*layout.value);
+        view.target = std::move(accepted);
         view.styles = std::move(styles);
         return std::move(paint.value);
     }
@@ -467,8 +482,12 @@ private:
             return false;
         }
         state_.input_time = event.timestamp;
-        for (const auto& update : routed.value->updates) state_.offsets[update.container.index] = update.offset;
-        return settle(step, at);
+        std::vector<NodeHandle> direct;
+        for (const auto& update : routed.value->updates) {
+            state_.offsets[update.container.index] = update.offset;
+            direct.push_back(update.container);
+        }
+        return settle(step, at, false, direct);
     }
 
     bool dispatch(const InputEvent& event, std::size_t step, const std::string& at) {
@@ -573,7 +592,7 @@ private:
     // Returns whether focus required a scroll offset change, or nullopt on rejection.
     std::optional<bool> scroll_to_focus(const std::string& at) {
         if (!focused_) return false;
-        auto revealed = scroll_into_view(current_.input(), *focused_);
+        auto revealed = scroll_into_view(current_.accepted(), *focused_);
         if (!revealed) {
             relocate(errors_, std::move(revealed.diagnostics), at);
             return std::nullopt;
@@ -607,6 +626,7 @@ private:
         std::optional<std::chrono::microseconds> input_time;
         StyleTransitions transitions; // Used only under ReplayAnimation::clock.
         LayoutTransitions moves;      // Used only under ReplayAnimation::clock.
+        ScrollTransitions scrolls;    // Used only under ReplayAnimation::clock.
         PresenceTransitions presence;
     } state_;
     Snapshot current_;

@@ -27,15 +27,18 @@ struct TransitionProperties {
     // The box's allocation: a LayoutTransitions host moves and resizes it between accepted layouts as a
     // presentation transform. StyleTransitions does not track it.
     bool layout = false;
+    // The scroll offset: a ScrollTransitions host moves the box's content between accepted offsets. StyleTransitions
+    // does not track it.
+    bool scroll = false;
     constexpr bool geometry() const noexcept {
         return width || height || margin || padding || gap || left || top || right || bottom || transform;
     }
     bool any() const noexcept {
         return opacity || background || border_color || color || corner_radius || box_shadow || outline || geometry() ||
-               layout;
+               layout || scroll;
     }
     static constexpr TransitionProperties all() noexcept {
-        return {true, true, true, true, true, true, true, true, true,
+        return {true, true, true, true, true, true, true, true, true, true,
                 true, true, true, true, true, true, true, true, true};
     }
     bool operator==(const TransitionProperties&) const = default;
@@ -99,9 +102,10 @@ struct TransitionTimings {
     std::optional<TransitionTiming> bottom;
     std::optional<TransitionTiming> transform;
     std::optional<TransitionTiming> layout;
+    std::optional<TransitionTiming> scroll;
     bool any() const noexcept {
         return opacity || background || border_color || color || corner_radius || box_shadow || outline || width ||
-               height || margin || padding || gap || left || top || right || bottom || transform || layout;
+               height || margin || padding || gap || left || top || right || bottom || transform || layout || scroll;
     }
     bool operator==(const TransitionTimings&) const = default;
 };
@@ -127,7 +131,7 @@ struct Transition {
 // How much motion the person using the application wants, as the host reads it from the platform. Style resolution
 // applies it to the timing a style declares, so only the way to a state changes, never the state.
 // full:    every declared transition and fade.
-// reduced: nothing moves or resizes: geometry, transform and layout present their targets at once. Paint fields and
+// reduced: nothing moves or resizes: geometry, transform, layout and scroll present their targets at once. Paint fields and
 //          enter and exit fades keep their easing, start without a delay and take at most reduced_motion_duration.
 // none:    every target is presented at once.
 enum class Motion : std::uint8_t { full, reduced, none };

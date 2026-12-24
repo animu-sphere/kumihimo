@@ -251,6 +251,16 @@ Invalid declarations are not layout diagnostics: [validation](#implemented-found
 
 The [layout transition checks](../../tests/layout/layout_transition_tests.cpp) cover moves, resizes, hits at the presented place, retargeting, continuation, settling, the snapping cases, frames, a box's own transform, scrolling, sticky boxes and rejection.
 
+## Implemented scroll transitions
+
+[scroll_transitions.hpp](../../include/kumihimo/layout/scroll_transitions.hpp) defines `ScrollTransitions`, host-owned presentation state that moves scroll boxes between accepted offsets on the same clock. A scroll box takes part when it has an author ID and its target style's [transition](styling.md#implemented-property-transitions) names `scroll`.
+
+- **Update.** `update(tree, targets, layout, now, direct)` accepts the layout computed from the target styles, with the offsets it clamped. A box whose offset changed starts a track at `now` from the offset presented then, so an interrupted scroll retargets without a jump and restarts its duration; an unchanged offset continues its track. `direct` names boxes a person moves by hand, such as with a wheel, which present their offset at once and end their track. So do entering boxes and boxes without an ID or a declaration. Invalid updates reject as a layout transition's do, with no state change.
+- **Presentation.** `present(offsets, now)` returns the offsets to lay the presented styles out at, and layout clamps a curve's overshoot. `running(now)`, `settles_at()`, `settle()` and `clear()` work as for layout transitions.
+- **Consumers.** Give that layout to paint, hit testing, focus, semantics and inspection, so a click finds the row that is shown. Route a wheel against it, so it scrolls on from there; reveal focus and compose scrollbars against the accepted layout. A [virtual collection](../guides/virtual-list.md) realizes the rows around its accepted offset, so a glide longer than its overscan passes rows it has not realized: leave `scroll` out there.
+
+The [scroll transition checks](../../tests/layout/scroll_transition_tests.cpp) cover easing, retargeting, clamping, direct movement, delays, the snapping cases and rejection.
+
 ## Boundary
 
 ```text

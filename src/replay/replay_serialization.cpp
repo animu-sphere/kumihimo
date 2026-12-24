@@ -109,16 +109,18 @@ constexpr std::array<std::string_view, 2> clip_shape_names{"box", "background"};
 constexpr std::array<std::string_view, 4> inset_names{"left", "top", "right", "bottom"};
 constexpr std::array<std::string_view, 5> easing_names{"linear", "ease", "ease_in", "ease_out", "ease_in_out"};
 // TransitionProperties fields in declaration order.
-constexpr std::array<std::string_view, 18> transition_property_names{
-    "opacity", "background", "border_color", "color", "corner_radius", "box_shadow", "outline", "width",     "height",
-    "margin",  "padding",    "gap",          "left",  "top",           "right",      "bottom",  "transform", "layout"};
+constexpr std::array<std::string_view, 19> transition_property_names{
+    "opacity", "background", "border_color", "color",   "corner_radius", "box_shadow", "outline",
+    "width",   "height",     "margin",       "padding", "gap",           "left",       "top",
+    "right",   "bottom",     "transform",    "layout",  "scroll"};
 constexpr std::array<bool TransitionProperties::*, transition_property_names.size()> transition_property_fields{
     &TransitionProperties::opacity, &TransitionProperties::background,    &TransitionProperties::border_color,
     &TransitionProperties::color,   &TransitionProperties::corner_radius, &TransitionProperties::box_shadow,
     &TransitionProperties::outline, &TransitionProperties::width,         &TransitionProperties::height,
     &TransitionProperties::margin,  &TransitionProperties::padding,       &TransitionProperties::gap,
     &TransitionProperties::left,    &TransitionProperties::top,           &TransitionProperties::right,
-    &TransitionProperties::bottom,  &TransitionProperties::transform,     &TransitionProperties::layout};
+    &TransitionProperties::bottom,  &TransitionProperties::transform,     &TransitionProperties::layout,
+    &TransitionProperties::scroll};
 constexpr std::array<std::optional<TransitionTiming> TransitionTimings::*, transition_property_names.size()>
     transition_timing_fields{
         &TransitionTimings::opacity, &TransitionTimings::background,    &TransitionTimings::border_color,
@@ -126,7 +128,8 @@ constexpr std::array<std::optional<TransitionTiming> TransitionTimings::*, trans
         &TransitionTimings::outline, &TransitionTimings::width,         &TransitionTimings::height,
         &TransitionTimings::margin,  &TransitionTimings::padding,       &TransitionTimings::gap,
         &TransitionTimings::left,    &TransitionTimings::top,           &TransitionTimings::right,
-        &TransitionTimings::bottom,  &TransitionTimings::transform,     &TransitionTimings::layout};
+        &TransitionTimings::bottom,  &TransitionTimings::transform,     &TransitionTimings::layout,
+        &TransitionTimings::scroll};
 constexpr std::array<std::string_view, 2> visibility_names{"visible", "hidden"};
 constexpr std::array<std::string_view, 3> button_names{"primary", "secondary", "middle"};
 constexpr std::array<std::string_view, 4> direction_key_names{"up", "down", "left", "right"};

@@ -38,6 +38,7 @@ add_library(kumihimo_core
     src/layout/layout_snapshot.cpp
     src/layout/flex_layout.cpp
     src/layout/layout_transitions.cpp
+    src/layout/scroll_transitions.cpp
     src/text/placeholder_text.cpp
     src/text/text_caret.cpp
     src/text/glyph_cache.cpp
