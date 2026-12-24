@@ -114,7 +114,7 @@ void discover_query_act_diff() {
     Host host;
     const auto capabilities = host.call("agent.capabilities");
     check(at(capabilities, {"result", "api_version"}) == number(1) &&
-              size(at(capabilities, {"result", "methods"})) == 6 &&
+              size(at(capabilities, {"result", "methods"})) == 7 &&
               at(capabilities, {"result", "operate"}) == JsonValue{true} &&
               at(capabilities, {"result", "limits", "batch"}) == number(32),
           "Capabilities differ");
@@ -559,6 +559,22 @@ void wait_limits() {
         check(at(answer, {"id"}) == number(2) && at(answer, {"result", "met"}) == JsonValue{false},
               "The shorter wait must end first");
         check(at(talk.next(), {"id"}) == number(1) && talk.queue.watching() == 0, "Both waits must end");
+        // A client can end its wait, which is then answered like one whose time ran out.
+        talk.send(wait(5, R"({"query":{"id":"absent"}})"));
+        talk.send(R"({"jsonrpc":"2.0","id":6,"method":"ui.cancel","params":{"request":4}})");
+        check(at(talk.next(), {"id"}) == number(6) && talk.quiet(1), "Another wait must go on");
+        talk.send(R"({"jsonrpc":"2.0","id":7,"method":"ui.cancel","params":{"request":5}})");
+        const auto one = talk.next(), other = talk.next();
+        const auto& ended = at(one, {"id"}) == number(5) ? one : other;
+        check(at(ended, {"id"}) == number(5) && at(ended, {"result", "met"}) == JsonValue{false} &&
+                  talk.queue.watching() == 0,
+              "A cancelled wait must end");
+        for (const auto params : {R"({})", R"({"request":[]})", R"({"request":1,"more":1})"}) {
+            talk.send(std::string(R"({"jsonrpc":"2.0","id":8,"method":"ui.cancel","params":)") + params + "}");
+            expect_error(talk.next(), -32602, "invalid_params");
+        }
+        talk.send(R"([{"jsonrpc":"2.0","id":8,"method":"ui.cancel","params":{"request":1}}])");
+        expect_error(at(talk.next(), {"0"}), -32003, "wait_unavailable");
         talk.send(wait(3, R"({"query":{"id":"absent"}})"));
         check(talk.quiet(1), "The wait must begin");
         // Closing the queue answers what still waits.

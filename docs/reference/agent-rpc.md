@@ -24,6 +24,7 @@ Every member of `params` is optional unless marked **required**.
 | `ui.act` | Either `target` and `action`, with `value` for `set_value`, or `command`, with `arguments`; also `expected_revision` | `status` (`succeeded` or `failed`), `revision`, `changed`, `commands` that ran with their `results`, and `diagnostics` |
 | `ui.diff` | `revision` (**required**), `within` | `from`, `to` and `diff`, a [`kumihimo-semantic-diff`](../architecture/inspection.md#implemented-semantic-diff) object |
 | `ui.wait` | Either `query`, an object of `ui.query` filters, with `matches` (`"some"` by default, or `"none"`), or `revision`, with `within`; also `timeout_ms` (30000) | `met`; when `true`, the `ui.query` result for a query, or the `ui.diff` result for a revision |
+| `ui.cancel` | `request` (**required**), the `id` of a `ui.wait` of this connection | An empty object. The wait ends at once and gives `met: false`; an `id` that is not waiting changes nothing |
 
 - **Entry.** `key`, `role`, `name`, `enabled`, `focused` and `actions` are always present. `id`, `parent`, `selected`, `expanded`, `value`, `item_count`, `item_position` and `multiselectable` appear when the entry has them, and `withheld: true` when the host keeps the value back.
 - **Target.** Exactly one of `{"id": ...}`, `{"role": ..., "name": ...}` or `{"key": ...}`. A `key` is an object with `generation` and `node`, sent back as it was read, and lasts until the next replacement.
@@ -47,7 +48,7 @@ Every member of `params` is optional unless marked **required**.
 | `-32001` | `stale_revision` | The UI means something else than at `expected_revision` |
 | `-32002` | `resync_required` | The revision to compare from is no longer kept |
 | `-32003` | The first diagnostic's code, such as `target_not_found`, `ambiguous_target`, `stale_target`, `not_permitted`, `disabled_target`, `unsupported_action`, `unknown_command` or `unknown_revision` | The agent API refused the request |
-| `-32003` | `wait_unavailable` | A `ui.wait` in a batch, or over a transport that cannot answer later |
+| `-32003` | `wait_unavailable` | A `ui.wait` or `ui.cancel` in a batch, or over a transport that cannot answer later |
 | `-32004` | `timed_out`, `busy`, `closed` | The host did not take the request; it did not run. `busy` also tells of too many waits, and `closed` ends a wait |
 | `-32005` | `message_too_large` | The line is over `message_bytes`; answered with a `null` ID |
 | `-32006` | `response_too_large` | The answer is over `response_bytes`; ask for less |

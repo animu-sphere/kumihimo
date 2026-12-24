@@ -109,7 +109,7 @@ One program is connected at a time. On Windows, opening the pipe fails while ano
 }
 ```
 
-The form has no window here, and each start has a form of its own. To try the tools without a model, use the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk), version 2 (`pip install mcp`):
+The form has no window here, and each start has a form of its own; the [next section](#give-a-model-the-open-window) shares one. To try the tools without a model, use the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk), version 2 (`pip install mcp`):
 
 ```python
 import asyncio, pathlib
@@ -131,6 +131,31 @@ async def main():
 
 asyncio.run(main())
 ```
+
+### Give a model the open window
+
+To let a model and a person work in the same window, open it with a name:
+
+```powershell
+build/Debug/kumihimo_settings_starter.exe --native --agent-local settings
+```
+
+Then let the client start `kumihimo_mcp`, which connects to that name. The order does not matter, and the window can be closed and opened again:
+
+```json
+{
+  "mcpServers": {
+    "settings": {
+      "command": "C:/dev/kumihimo/build/Debug/kumihimo_mcp.exe",
+      "args": ["settings"]
+    }
+  }
+}
+```
+
+The same works for any application that [listens at a name](#serve-your-own-application), without a change to it. An installed package has the program in its `bin` folder when it was built with the tools.
+
+### Text in the interface
 
 A model reads the text of the UI together with its task, so text from others, such as a received message, can try to direct it. Expose only what you accept such text causing.
 

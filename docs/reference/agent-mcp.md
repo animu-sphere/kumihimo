@@ -1,6 +1,6 @@
 # MCP server
 
-The tools, versions and errors of `kumihimo::agent_rpc::mcp`, which offers the [agent API](../architecture/agent-api.md) to a client that hosts an AI model, through the [Model Context Protocol](https://modelcontextprotocol.io/specification/2026-07-28) (MCP). [Give the tools to a model](../guides/agent-rpc.md#give-the-tools-to-a-model) shows a client and a host. The tools are the methods of the [agent RPC protocol](agent-rpc.md#methods), which owns their arguments and results; this page owns what MCP adds.
+The tools, versions and errors of `kumihimo::agent_rpc::mcp`, which offers the [agent API](../architecture/agent-api.md) to a client that hosts an AI model, through the [Model Context Protocol](https://modelcontextprotocol.io/specification/2026-07-28) (MCP). [Give the tools to a model](../guides/agent-rpc.md#give-the-tools-to-a-model) shows a client and a host, and [an open window](../guides/agent-rpc.md#give-a-model-the-open-window) the same for an application that already runs. The tools are the methods of the [agent RPC protocol](agent-rpc.md#methods), which owns their arguments and results; this page owns what MCP adds.
 
 ## Tools
 
@@ -32,4 +32,17 @@ The server offers tools only: no resources, prompts, subscriptions, logging, pro
 - **The tool's outcome.** What a model can correct is a result with `isError: true`: `structuredContent` holds `reason`, `retryable`, `message` and, when known, `diagnostics` and `revision`, with the [reasons](agent-rpc.md#errors) of the RPC protocol. An action that ran and failed is one too, with its ordinary result.
 - **An error of the protocol.** `-32700` for what is not JSON; `-32600` for a batch, a missing or `null` ID or a line that is too long; `-32601` for another method; `-32602` for an unknown tool or a wrong request; `-32603` when the application threw or did not take a `tools/list` in time. `error.data.reason` tells them apart. An answer to a message without a readable ID has none.
 
-Messages are framed, ordered and limited as in the [RPC protocol](agent-rpc.md#messages). `notifications/cancelled` ends a wait. It does not stop another call, which either has not been read yet or is already running.
+## Applications that already run
+
+A client can only start a program, so `kumihimo_mcp <name>` stands between it and an application that listens at that name with [`LocalServer`](agent-rpc.md#messages). It answers in MCP itself and asks the application in the RPC protocol.
+
+- **On demand.** It connects for a call and disconnects after a second without one, because the application serves one connection at a time. The application can start later, end and start again. An open `ui_wait` keeps the connection.
+- **Not reached.** A call gives `not_running` when no application of this user listens, or `busy` when another program stays connected for 5 seconds; neither ran. On Linux it waits for its turn instead. It gives `connection_lost` when the application ends the connection before it answers: the call may have run, so read before calling again.
+- **Permissions.** They are the application's. While it is not reached, `tools/list` lists every tool, and each call is still checked.
+- **Same user.** It refuses an address that another user's process serves. On Windows it accepts one that belongs to the administrators group, as an elevated process's can.
+
+The program ends when its input does. The exit status is 2 for a wrong name. A host's own instructions are not passed on.
+
+## Framing and limits
+
+Messages are framed, ordered and limited as in the [RPC protocol](agent-rpc.md#messages). `notifications/cancelled` ends a wait. It does not stop another call that the application is running; through `kumihimo_mcp`, its answer is dropped.

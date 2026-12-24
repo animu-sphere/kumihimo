@@ -20,68 +20,6 @@
 
 namespace kumihimo::agent_rpc {
 namespace {
-struct Input {
-    std::string text;
-    bool too_large = false; // The line had more bytes than the limit, and none were kept.
-};
-
-// Splits a connection's bytes into lines.
-class Lines final {
-public:
-    explicit Lines(detail::Channel& channel) : channel_(channel) {}
-    // The next line without its end, or nothing at the end of the input, where an unfinished line is dropped.
-    std::optional<Input> next(std::size_t limit) {
-        Input line;
-        for (;;) {
-            if (at_ == size_) {
-                at_ = 0;
-                size_ = channel_.read(buffer_, sizeof(buffer_));
-                if (!size_) return std::nullopt;
-            }
-            const auto byte = buffer_[at_++];
-            if (byte == '\n') {
-                if (!line.text.empty() && line.text.back() == '\r') line.text.pop_back();
-                if (line.text.size() > limit) line.too_large = true;
-                return line;
-            }
-            // One byte over the limit is kept until the end shows whether it was a carriage return.
-            if (line.text.size() > limit) {
-                line.too_large = true;
-                line.text.clear();
-            }
-            if (!line.too_large) line.text += byte;
-        }
-    }
-
-private:
-    detail::Channel& channel_;
-    char buffer_[4096];
-    std::size_t at_ = 0, size_ = 0;
-};
-
-class Streams final : public detail::Channel {
-public:
-    Streams(std::istream& in, std::ostream& out) : in_(in), out_(out) {}
-    std::size_t read(char* data, std::size_t size) override {
-        // Waits for one byte and takes only what is there with it, since a client waits for its answer.
-        using Traits = std::istream::traits_type;
-        auto* buffer = in_.rdbuf();
-        const auto first = buffer->sbumpc();
-        if (Traits::eq_int_type(first, Traits::eof())) return 0;
-        data[0] = Traits::to_char_type(first);
-        const auto more = std::min(buffer->in_avail(), static_cast<std::streamsize>(size - 1));
-        return more > 0 ? 1 + static_cast<std::size_t>(buffer->sgetn(data + 1, more)) : 1;
-    }
-    bool write(std::string_view text) override {
-        out_ << text << std::flush;
-        return static_cast<bool>(out_);
-    }
-
-private:
-    std::istream& in_;
-    std::ostream& out_;
-};
-
 // One connection's answers, between the reader, the thread that writes them and the host's thread. Shared, because the
 // queue can keep a function of a request until just after the request ended.
 class Connection final {
@@ -241,6 +179,14 @@ void detail::serve(agent::RequestQueue& queue, Channel& channel, Protocol& proto
         for (const auto id : left) queue.cancel(id);
     };
 
+    // Ends the wait a client no longer needs, with the answer of one whose time ran out.
+    const auto end = [&](const JsonValue& request) {
+        connection->change([&] {
+            for (auto& [key, wait] : connection->waits)
+                if (wait.request == request) wait.deadline = Connection::Clock::now();
+        });
+    };
+
     // Runs a message on the host's thread and answers it before the next one is read.
     const auto run = [&](const std::shared_ptr<const Message>& message) {
         struct Ending {
@@ -290,6 +236,7 @@ void detail::serve(agent::RequestQueue& queue, Channel& channel, Protocol& proto
         } else if (!line->text.empty()) {
             const auto message = std::make_shared<const Message>(protocol.read(line->text, limits));
             if (message->cancels) forget([&](const auto& wait) { return wait.request == *message->cancels; });
+            if (message->ends) end(*message->ends);
             if (message->ready)
                 open = answer(*message->ready);
             else if (auto wait = read_wait(*message, limits))
@@ -310,7 +257,7 @@ void detail::serve(agent::RequestQueue& queue, Protocol& protocol, std::istream&
     serve(queue, streams, protocol, limits);
 }
 
-void detail::serve_stdio(agent::RequestQueue& queue, Protocol& protocol, const Limits& limits) {
+void detail::prepare_stdio() {
 #ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
@@ -318,6 +265,9 @@ void detail::serve_stdio(agent::RequestQueue& queue, Protocol& protocol, const L
     struct sigaction current{};
     if (sigaction(SIGPIPE, nullptr, &current) == 0 && current.sa_handler == SIG_DFL) std::signal(SIGPIPE, SIG_IGN);
 #endif
+}
+void detail::serve_stdio(agent::RequestQueue& queue, Protocol& protocol, const Limits& limits) {
+    prepare_stdio();
     serve(queue, protocol, std::cin, std::cout, limits);
 }
 
