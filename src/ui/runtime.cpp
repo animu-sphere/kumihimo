@@ -447,6 +447,8 @@ struct Runtime::View {
     std::span<const ResolvedStyle> shown_styles() const { return eased ? eased->styles : styles; }
     const LayoutResult& shown_layout() const { return eased && eased->layout ? *eased->layout : layout; }
     HitTestInput hit() const { return {tree.get(), shown_styles(), &shown_layout()}; }
+    // Scrollbars are composed for the scroll boxes the targets lay out, which a moving box does not match yet.
+    HitTestInput targets() const { return {tree.get(), styles, &layout}; }
     SemanticInput semantic() const { return {tree.get(), shown_styles(), &shown_layout(), focused}; }
     InspectionInput inspection_input() const {
         return {tree.get(), shown_styles(), &shown_layout(), &lowered.sources, focused};
@@ -494,7 +496,7 @@ struct Runtime::View {
     Result<std::map<std::string, Point>> reveal() const {
         std::map<std::string, Point> offsets;
         if (!focused) return {std::move(offsets), {}};
-        auto updates = scroll_into_view({tree.get(), styles, &layout}, *focused);
+        auto updates = scroll_into_view(targets(), *focused);
         if (!updates) return {std::nullopt, std::move(updates.diagnostics)};
         for (const auto& update : *updates.value)
             if (const auto& id = tree->get(update.container)->id) offsets[*id] = update.offset;
@@ -1410,7 +1412,7 @@ std::optional<Result<RuntimeUpdate>> Runtime::capture(const InputEvent& event, C
     Change change;
     const void* handled = nullptr;
     for (auto& [id, scrollbar] : view.scrollbars) {
-        auto result = scrollbar.dispatch(view.hit(), event, view.focused);
+        auto result = scrollbar.dispatch(view.targets(), event, view.focused);
         if (!result) return fail<RuntimeUpdate>(result);
         if (!result.value->handled) continue;
         handled = &scrollbar;

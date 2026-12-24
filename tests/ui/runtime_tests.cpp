@@ -1418,6 +1418,45 @@ void eased_geometry() {
           "A clocked recording must play back to every eased frame");
 }
 
+// A scrollbar is composed for its target's accepted geometry, so input is routed while the target still eases to it.
+void eased_scrollbar() {
+    PlaceholderTextShaper text;
+    Runtime app({.viewport = viewport, .text = &text, .transitions = true});
+    const auto tall = app.state("tall", false);
+    (void)app.command(Command("app.scroll", "Scroll").action("scrollbar"));
+    (void)app.command(Command("app.pick", "Pick").action("pick"));
+    take(app.mount([&app, tall] {
+        std::vector<Element> items;
+        for (int i = 0; i < 8; ++i)
+            items.push_back(Button("Item " + std::to_string(i), "pick").id("item-" + std::to_string(i)));
+        const auto list = app.scroll("list").value_or(ScrollBox{});
+        return Row({ScrollView(std::move(items))
+                        .id("list")
+                        .height(tall.read() ? 100.f : 60.f)
+                        .gap(8)
+                        .transition({.properties = {.height = true}, .duration = 1, .easing = Easing::linear}),
+                    VerticalScrollbar("List scroll", list.viewport.height, list.geometry, "scrollbar",
+                                      {.node = {.id = "bar"}, .target = "list"})})
+            .id("root");
+    }));
+    std::int64_t tick = 0;
+    const auto send = [&](auto data) {
+        return take(app.dispatch({std::chrono::microseconds{++tick}, data}, CommandSource::pointer));
+    };
+    (void)take(app.update([&](Change& change) { change.set(tall, true); }));
+    (void)take(app.advance(.5));
+    check(app.transitioning() && box(app, "list").size.height == 80, "The scroll box must be easing");
+    (void)send(PointerMove{{1}, {1, 1}});
+    (void)send(Scroll{{10, 10}, {0, 24}});
+    check(app.scroll("list")->geometry.offset.y == 24, "A wheel must scroll a box that is easing");
+    const auto thumb = center(app, "bar-thumb");
+    check(send(PointerDown{{1}, thumb}).consumed && app.captured() == "bar", "A press must take the thumb");
+    (void)send(PointerMove{{1}, {thumb.x, thumb.y + 1000}});
+    const auto list = *app.scroll("list");
+    check(list.geometry.offset.y == list.geometry.extent.height - list.viewport.height,
+          "A drag must scroll a box that is easing");
+}
+
 // The motion preference reaches the runtime's own easing and the styles it presents, and a rejected change keeps it.
 void motion_preferences() {
     PlaceholderTextShaper text;
@@ -4512,6 +4551,7 @@ int main() {
         shader_checks();
         eased_fills();
         eased_geometry();
+        eased_scrollbar();
         motion_preferences();
         documents();
         bindings();
