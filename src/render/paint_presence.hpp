@@ -13,10 +13,8 @@ struct PresenceFade {
     double start = 0;
     FadeTiming timing;
 
-    bool running(double now) const {
-        const double end = start + timing.delay + timing.duration;
-        return from != to && std::isfinite(now) && now < end && end > start;
-    }
+    double end() const { return start + timing.delay + timing.duration; }
+    bool running(double now) const { return from != to && std::isfinite(now) && now < end() && end() > start; }
     float sample(double now) const {
         if (!running(now)) return to;
         const double linear = (now - start - timing.delay) / timing.duration;

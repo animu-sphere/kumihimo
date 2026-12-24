@@ -164,6 +164,15 @@ bool PresenceTransitions::running(double now) const {
                                  [&](const auto& item) { return item.commands && item.fade.running(now); });
 }
 
+std::optional<double> PresenceTransitions::settles_at() const {
+    std::optional<double> end;
+    if (frame_)
+        for (const auto& item : frame_->items)
+            if (item.commands && item.fade.from != item.fade.to)
+                end = std::max(end.value_or(item.fade.end()), item.fade.end());
+    return end;
+}
+
 static Result<UiDrawList> build(const PaintInput& input, PresenceTransitions* transitions) {
     auto diagnostics = validate(input);
     if (!detail::PaintPresence::time_valid(transitions, input.host_time))

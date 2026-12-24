@@ -42,7 +42,7 @@ Every request carries `CommandSource::agent` and is [recorded](ui-model.md#imple
 `capture()` renders the accepted frame through the host's [`FrameCapture`](rendering.md#implemented-capture-boundary) and returns its pixels with the revision, the command generation and the viewport, at one pixel per logical unit.
 
 - **The host's choice.** `SessionOptions::frames` lends the renderer, with the glyphs and images of the host's own frames. Without it a picture is `capture_unavailable`, so an exposure alone shows no pixels.
-- **Exposure.** What a hidden or sensitive element and everything below it paint is left out, and an exposed element inside a hidden one still shows. Nothing moves: the space stays empty, so a picture can tell where something was left out, though not what. With nothing left out, the picture is exactly the accepted frame.
+- **Exposure.** What a hidden or sensitive element and everything below it paint is left out, and an exposed element inside a hidden one still shows. Nothing moves: the space stays empty, so a picture can tell where something was left out, though not what. A session that hides anything also leaves out elements that left the UI and still fade, since nothing says any more whether they were hidden. With nothing left out, the picture is exactly the accepted frame.
 - **Paint is not meaning.** A hover, an animation or a restyle can give another picture within one revision.
 - **Failures.** The renderer's diagnostics are returned; a renderer without a frame is `capture_failed` and a frame of another size or format `capture_mismatch`. A frame over [`max_capture_bytes`](../../include/kumihimo/inspection/offscreen_runner.hpp) is `out_of_range`.
 
