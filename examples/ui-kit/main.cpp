@@ -3,7 +3,8 @@
 // same runtime and the view's card styles. app-screen.kumihimo is an application screen, a header, a sidebar, a
 // toolbar, a card grid and a footer, which AppScreen also composes in C++. Without arguments it checks the inventory
 // against the schema and this file's C++-only table, and the application screen's two forms against each other at
-// three window sizes; --snapshot writes a named scenario as a snapshot bundle, without a window.
+// three window sizes. EdgeBoard shows the shared primitives' rounded, thin and translucent edges beside a few widgets,
+// recorded at several device scales. --snapshot writes a named scenario as a snapshot bundle, without a window.
 #include <kumihimo/ui/runtime.hpp>
 #include <kumihimo/ui/view_schema.hpp>
 #include <kumihimo/semantics/semantics.hpp>
@@ -17,6 +18,7 @@
 #include <fstream>
 #include <iostream>
 #include <optional>
+#include <numeric>
 #include <set>
 #include <span>
 #include <sstream>
@@ -530,6 +532,182 @@ private:
     ui::CommandHandle activate_;
 };
 
+// The edges every widget is drawn with, one row per question a change to them raises: corner radii without and with a
+// border, border widths, fractional positions, translucent and overlapping paint, shadows without softness, nested
+// rounded clips, and ordinary widgets in their default look. The samples read the widget tokens' values and declare
+// nothing about antialiasing, so they show what an application gets without asking.
+class EdgeBoard {
+public:
+    static constexpr Size viewport{640, 672};
+    // Device pixels per logical unit, in the order the bundle holds them.
+    static constexpr float scales[] = {1, 1.25f, 1.5f, 2, 3};
+    explicit EdgeBoard(bool dark)
+        : dark_(dark), theme_(dark ? dark_theme() : default_theme()),
+          app_({.viewport = viewport, .text = &text_, .sheet = &sheet_, .theme = &theme_}),
+          activate_(take(app_.command(ui::Command("ui_kit.activate", "Activate").run([](ui::Change&) {})))) {
+        take(app_.mount([this] { return compose(); }));
+    }
+
+    ui::Runtime& app() { return app_; }
+    TextShaper& text() { return text_; }
+
+private:
+    Color color(WidgetToken token) const {
+        return std::get<Color>(dark_ ? dark_token_value(token) : default_token_value(token));
+    }
+    static Color faded(Color color, float alpha) {
+        color.a *= alpha;
+        return color;
+    }
+    // A 48 by 40 box, `offset` units right of and below a whole position of its cell.
+    static ui::Element sample(std::string id, StyleDeclarations style, float offset = 0) {
+        style.width = Dimension::points(48);
+        style.height = Dimension::points(40);
+        style.shrink = 0.f;
+        style.margin = Edges{offset, 0, 0, offset};
+        return ui::Box({ui::Box({}, {.id = std::move(id), .style = std::move(style)})},
+                       {.style = {.width = Dimension::points(64), .height = Dimension::points(48), .shrink = 0.f}});
+    }
+    static ui::Element row(std::string heading, std::vector<ui::Element> samples) {
+        return ui::Column({ui::Text(std::move(heading)), ui::Row(std::move(samples), {.style = {.gap = 8.f}})},
+                          {.style = {.gap = 4.f}});
+    }
+
+    ui::Element compose() {
+        const auto accent = color(WidgetToken::accent), control = color(WidgetToken::control),
+                   edge = color(WidgetToken::border_strong), surface = color(WidgetToken::surface),
+                   text = color(WidgetToken::text);
+        const auto all = [](float width) { return Edges{width, width, width, width}; };
+
+        std::vector<ui::Element> fills, bordered;
+        for (const int radius : {0, 2, 4, 8, 16, 20}) { // 20 is half the height: a pill.
+            fills.push_back(sample("fill-radius-" + std::to_string(radius),
+                                   {.background = accent, .corner_radius = float(radius)}));
+            bordered.push_back(sample(
+                "border-radius-" + std::to_string(radius),
+                {.border = all(1), .background = control, .border_color = edge, .corner_radius = float(radius)}));
+        }
+        fills.push_back(sample("fill-ellipse", {.background = accent, .background_shape = FillShape::ellipse}));
+
+        // The last two leave no inner corner and no inner box.
+        const std::tuple<const char*, Edges, float> widths[] = {{"border-half", all(.5f), 8.f},
+                                                                {"border-1", all(1), 8.f},
+                                                                {"border-2", all(2), 8.f},
+                                                                {"border-4", all(4), 8.f},
+                                                                {"border-unequal", {1, 4, 2, 8}, 8.f},
+                                                                {"border-past-radius", all(10), 4.f},
+                                                                {"border-past-box", all(20), 8.f}};
+        std::vector<ui::Element> borders;
+        for (const auto& [id, width, radius] : widths)
+            borders.push_back(
+                sample(id, {.border = width, .background = control, .border_color = accent, .corner_radius = radius}));
+
+        std::vector<ui::Element> positions;
+        for (const float radius : {0.f, 8.f})
+            for (const int quarters : {1, 2, 3})
+                positions.push_back(
+                    sample((radius == 0 ? "square-at-" : "rounded-at-") + std::to_string(25 * quarters),
+                           {.border = all(1), .background = control, .border_color = text, .corner_radius = radius},
+                           quarters * .25f));
+
+        std::vector<ui::Element> paint;
+        paint.push_back(sample(
+            "translucent-border",
+            {.border = all(4), .background = control, .border_color = faded(accent, .5f), .corner_radius = 12.f}));
+        paint.push_back(sample("translucent-both", {.border = all(4),
+                                                    .background = faded(accent, .4f),
+                                                    .border_color = faded(accent, .5f),
+                                                    .corner_radius = 12.f}));
+        paint.push_back(sample("border-only", {.border = all(1), .border_color = text, .corner_radius = 12.f}));
+        // A light border around a dark fill, or the reverse, shows a fringe of the fill outside the border.
+        paint.push_back(sample("contrast-border",
+                               {.border = all(2), .background = text, .border_color = surface, .corner_radius = 12.f}));
+        paint.push_back(sample("hard-shadow",
+                               {.background = control,
+                                .corner_radius = 12.f,
+                                .box_shadow = std::optional<BoxShadow>{BoxShadow{.offset = {4, 4}, .color = edge}}}));
+        paint.push_back(sample("inset-shadow", {.background = control,
+                                                .corner_radius = 12.f,
+                                                .box_shadow = std::optional<BoxShadow>{BoxShadow{
+                                                    .offset = {4, 4}, .softness = 4, .color = edge, .inset = true}}}));
+        paint.push_back(sample("ring", {.border = all(1),
+                                        .background = control,
+                                        .border_color = accent,
+                                        .corner_radius = 8.f,
+                                        .outline = std::optional<Outline>{
+                                            Outline{.width = 2, .offset = 1, .color = color(WidgetToken::focus)}}}));
+
+        // Boxes that share an edge: a clip filled by its child, a clip inside a clip of the same shape, and siblings.
+        const StyleDeclarations clip{.overflow = Overflow::clip,
+                                     .width = Dimension::points(96),
+                                     .height = Dimension::points(48),
+                                     .shrink = 0.f,
+                                     .background = control,
+                                     .corner_radius = 16.f,
+                                     .clip_shape = ClipShape::background};
+        const auto filled = [&](std::string id) {
+            return ui::Box({}, {.id = std::move(id), .style = {.height = Dimension::points(48), .background = accent}});
+        };
+        auto bordered_clip = clip;
+        bordered_clip.border = all(2);
+        bordered_clip.border_color = text;
+        std::vector<ui::Element> shared;
+        shared.push_back(ui::Box({filled("clip-fill")}, {.id = "clip", .style = clip}));
+        shared.push_back(ui::Box({ui::Box({filled("clip-nested-fill")}, {.id = "clip-inner", .style = clip})},
+                                 {.id = "clip-outer", .style = clip}));
+        shared.push_back(ui::Box({filled("clip-bordered-fill")}, {.id = "clip-bordered", .style = bordered_clip}));
+        const auto overlapped = [&](std::string id, float left) {
+            return ui::Box({}, {.id = std::move(id),
+                                .style = {.width = Dimension::points(56),
+                                          .height = Dimension::points(40),
+                                          .margin = Edges{0, 0, 0, left},
+                                          .shrink = 0.f,
+                                          .background = faded(accent, .5f),
+                                          .corner_radius = 12.f}});
+        };
+        shared.push_back(ui::Stack({overlapped("overlap-below", 0), overlapped("overlap-above", 28)},
+                                   {.style = {.width = Dimension::points(96), .shrink = 0.f}}));
+
+        const std::string act = activate_.id();
+        auto controls =
+            ui::Row({ui::Column({ui::Button("Focused", act).id("edge-button-focused"),
+                                 ui::Button("Button", act).id("edge-button")},
+                                {.style = {.width = Dimension::points(100), .gap = 8.f}}),
+                     ui::Column({ui::TextInput("Name", take(app_.text_edit_state("Kumihimo")), act,
+                                               {.node = {.id = "edge-text-input"}}),
+                                 ui::Slider("Volume", 40, {0, 100, 1}, act, {.node = {.id = "edge-slider"}})},
+                                {.style = {.width = Dimension::points(200), .gap = 8.f}}),
+                     ui::Column({ui::Checkbox("Checked", true, act, {.node = {.id = "edge-checkbox"}}),
+                                 ui::Switch("On", true, act, {.node = {.id = "edge-switch"}}),
+                                 ui::Switch("Off", false, act, {.node = {.id = "edge-switch-off"}})},
+                                {.style = {.gap = 8.f}}),
+                     ui::RadioGroup("Quality", std::string("final"), {{"draft", "Draft", act}, {"final", "Final", act}},
+                                    {.node = {.id = "edge-radio-group"}}),
+                     ui::Card({ui::Text("Card")}, {.node = {.id = "edge-card"}})},
+                    {.style = {.align = Align::start, .gap = 16.f}});
+
+        return ui::Column({row("Fill radii", std::move(fills)), row("Border radii", std::move(bordered)),
+                           row("Border widths", std::move(borders)),
+                           row("Quarter, half and three-quarter unit positions", std::move(positions)),
+                           row("Translucent paint, shadows and a ring", std::move(paint)),
+                           row("Clips and overlaps", std::move(shared)), std::move(controls)},
+                          {.id = "edge-board",
+                           .style = {.width = Dimension::percent(100),
+                                     .height = Dimension::percent(100),
+                                     .padding = Edges{16, 16, 16, 16},
+                                     .gap = 12.f,
+                                     .background = color(WidgetToken::canvas),
+                                     .color = text}});
+    }
+
+    bool dark_;
+    PlaceholderTextShaper text_;
+    StyleSheet sheet_;
+    Theme theme_;
+    ui::Runtime app_;
+    ui::CommandHandle activate_;
+};
+
 // The window sizes the application screen is checked and recorded at, each a snapshot scenario.
 struct AppSize {
     std::string_view name;
@@ -544,6 +722,17 @@ constexpr AppSize app_sizes[] = {
      1},
     {"app-medium", "The application screen in a medium window: the sidebar beside two columns of cards", {800, 700}, 2},
     {"app-wide", "The application screen in a wide window: the sidebar beside four columns of cards", {1280, 800}, 4},
+};
+
+// The edge board's scenarios, each a bundle with one generation per scale.
+struct EdgeScenario {
+    std::string_view name;
+    std::string_view summary;
+    bool dark;
+};
+constexpr EdgeScenario edge_scenarios[] = {
+    {"edges", "Rounded, thin and translucent edges at scales 1, 1.25, 1.5, 2 and 3 in the default theme", false},
+    {"edges-dark", "The same edges and scales in the dark theme", true},
 };
 
 // A named snapshot scenario: what it does to the screen after launch, before the bundle records it.
@@ -783,30 +972,50 @@ int check_themes() {
     return 0;
 }
 
-// Writes a scenario's screen, named in the scenario table or the application screen sizes, as a snapshot bundle.
+// Every snapshot scenario's name and summary: the gallery's, the application screen's sizes, then the edge board's.
+std::vector<std::pair<std::string_view, std::string_view>> snapshot_scenarios() {
+    std::vector<std::pair<std::string_view, std::string_view>> all;
+    for (const auto& known : scenarios) all.emplace_back(known.name, known.summary);
+    for (const auto& known : app_sizes) all.emplace_back(known.name, known.summary);
+    for (const auto& known : edge_scenarios) all.emplace_back(known.name, known.summary);
+    return all;
+}
+void list_scenarios() {
+    for (const auto& [name, summary] : snapshot_scenarios()) std::cerr << "  " << name << ": " << summary << '\n';
+}
+
+// Writes a scenario's screen, named in snapshot_scenarios(), as a snapshot bundle.
 int snapshot(std::string_view name, const std::string& directory) {
     const auto scenario = std::find_if(std::begin(scenarios), std::end(scenarios),
                                        [&](const Scenario& candidate) { return candidate.name == name; });
     const auto size = std::find_if(std::begin(app_sizes), std::end(app_sizes),
                                    [&](const AppSize& candidate) { return candidate.name == name; });
-    if (scenario == std::end(scenarios) && size == std::end(app_sizes)) {
+    const auto edges = std::find_if(std::begin(edge_scenarios), std::end(edge_scenarios),
+                                    [&](const EdgeScenario& candidate) { return candidate.name == name; });
+    if (scenario == std::end(scenarios) && size == std::end(app_sizes) && edges == std::end(edge_scenarios)) {
         std::cerr << "Unknown UI Kit scenario '" << name << "'. Scenarios:\n";
-        for (const auto& known : scenarios) std::cerr << "  " << known.name << ": " << known.summary << '\n';
-        for (const auto& known : app_sizes) std::cerr << "  " << known.name << ": " << known.summary << '\n';
+        list_scenarios();
         return 2;
     }
     std::optional<Kit> kit;
     std::optional<AppScreen> screen;
-    if (size == std::end(app_sizes))
+    std::optional<EdgeBoard> board;
+    if (scenario != std::end(scenarios))
         kit.emplace();
-    else
+    else if (size != std::end(app_sizes))
         screen.emplace(size->viewport, AppScreen::Source::view);
-    auto& app = kit ? kit->app() : screen->app();
-    auto& text = kit ? kit->text() : screen->text();
+    else
+        board.emplace(edges->dark);
+    auto& app = kit ? kit->app() : screen ? screen->app() : board->app();
+    auto& text = kit ? kit->text() : screen ? screen->text() : board->text();
     const auto recording_errors = app.record();
     require(recording_errors.empty(), "The UI Kit could not start recording");
     if (kit) scenario->run(*kit);
-    const auto recording = take(app.stop_recording());
+    if (board) take(app.update([](ui::Change& change) { change.focus("edge-button-focused"); }));
+    auto recording = take(app.stop_recording());
+    // The board was recorded at the first scale; each step presents the same screen at the next.
+    if (board)
+        for (const float scale : std::span(EdgeBoard::scales).subspan(1)) recording.steps.push_back(ReplayScale{scale});
 #ifdef _WIN32
     // Readable fixed-cell coverage for the placeholder glyphs from installed Windows fonts; images depend on them.
     settings_native::Glyphs glyphs;
@@ -823,8 +1032,17 @@ int snapshot(std::string_view name, const std::string& directory) {
     GlyphCache cache(glyphs);
     CpuFrameCapture frames(&cache);
     const auto run = take(run_offscreen({&recording, &text, frames.backend(), &frames}));
-    const auto bundle = take(build_snapshot_bundle(
-        recording, run, {.producer = "kumihimo_ui_kit", .scenario = std::string(name), .glyphs = glyph_identity}));
+    SnapshotOptions options{.producer = "kumihimo_ui_kit", .scenario = std::string(name), .glyphs = glyph_identity};
+    if (board) { // One generation per scale: the last ones.
+        const auto count = std::size(EdgeBoard::scales);
+        require(run.output.generations.size() >= count, "The edge board did not present every scale");
+        options.generations.resize(count);
+        std::iota(options.generations.begin(), options.generations.end(), run.output.generations.size() - count);
+        for (std::size_t i = 0; i < count; ++i)
+            require(run.output.generations[options.generations[i]].device_scale == EdgeBoard::scales[i],
+                    "The edge board's generations are not in the order of its scales");
+    }
+    const auto bundle = take(build_snapshot_bundle(recording, run, options));
     if (const auto written = write_snapshot_bundle(bundle, directory); !written.empty())
         (void)take(Result<int>{std::nullopt, written});
     std::cout << "UI Kit snapshot '" << name << "' written to " << directory << ":\n";
@@ -834,22 +1052,16 @@ int snapshot(std::string_view name, const std::string& directory) {
 
 // Fails unless the registered names are exactly the scenario table, so no scenario drops out of CTest.
 int scenarios_registered(std::span<char* const> names) {
+    const auto known = snapshot_scenarios();
     std::set<std::string_view> registered;
     for (const std::string_view name : names) {
         require(registered.insert(name).second, "Snapshot scenario '" + std::string(name) + "' is registered twice");
-        require(std::any_of(std::begin(scenarios), std::end(scenarios),
-                            [&](const Scenario& scenario) { return scenario.name == name; }) ||
-                    std::any_of(std::begin(app_sizes), std::end(app_sizes),
-                                [&](const AppSize& size) { return size.name == name; }),
+        require(std::any_of(known.begin(), known.end(), [&](const auto& scenario) { return scenario.first == name; }),
                 "Unknown snapshot scenario '" + std::string(name) + "'");
     }
-    for (const auto& scenario : scenarios)
-        require(registered.contains(scenario.name),
-                "Snapshot scenario '" + std::string(scenario.name) + "' is not registered");
-    for (const auto& size : app_sizes)
-        require(registered.contains(size.name), "Snapshot scenario '" + std::string(size.name) + "' is not registered");
-    std::cout << "All " << std::size(scenarios) + std::size(app_sizes)
-              << " UI Kit snapshot scenarios are registered.\n";
+    for (const auto& [name, summary] : known)
+        require(registered.contains(name), "Snapshot scenario '" + std::string(name) + "' is not registered");
+    std::cout << "All " << known.size() << " UI Kit snapshot scenarios are registered.\n";
     return 0;
 }
 
@@ -863,8 +1075,7 @@ int usage() {
                  "--snapshot writes the scenario's screen as a snapshot bundle in the directory.\n"
                  "--snapshot-scenarios fails unless the names are exactly the scenarios it knows.\n"
                  "Scenarios:\n";
-    for (const auto& scenario : scenarios) std::cerr << "  " << scenario.name << ": " << scenario.summary << '\n';
-    for (const auto& size : app_sizes) std::cerr << "  " << size.name << ": " << size.summary << '\n';
+    list_scenarios();
     return 2;
 }
 } // namespace

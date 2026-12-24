@@ -64,17 +64,16 @@ The stair steps in a Button's corners therefore come from missing coverage, not 
 ### Open questions
 
 - **How smooth becomes the default.** Either the resolved default of `background_antialias` changes, or the widget looks set it. The first also smooths application boxes, but recordings omit the flag when it is false, so an older recording would play back with different pixels unless the encoding tells the two apart. Borders need the same answer, and preferably the same switch.
-- **Straight edges at fractional positions.** With coverage, a 1-unit border at scale 1.25 or on a half pixel spreads over two lighter pixels; with the pixel-center rule it stays crisp but its width varies. Compare coverage, the current rule and paint-time snapping in the edge scenarios before choosing. A snap needs a contract that says how painted edges relate to hit geometry and how neighboring boxes keep meeting.
+- **Straight edges at fractional positions.** With coverage, a 1-unit border at scale 1.25 or on a half pixel spreads over two lighter pixels; with the pixel-center rule it stays crisp but its width varies. Compare coverage, the current rule and paint-time snapping on the [edge board](../guides/ui-kit.md#edge-board) before choosing. A snap needs a contract that says how painted edges relate to hit geometry and how neighboring boxes keep meeting.
 
 ### Slices
 
 | Slice | Result |
 | --- | --- |
-| 1. Edge scenarios and baseline | [UI Kit](../guides/ui-kit.md) snapshot scenarios of rounded boxes and ordinary widgets at scales 1, 1.25, 1.5, 2 and 3, on light and dark, with before images and before timings from the [benchmark suite](../guides/development.md#performance-benchmark-suite) |
-| 2. Smooth fills | Rounded and elliptical fills are smooth by default, with the edge-only sampling that keeps their cost bounded |
-| 3. Smooth borders | Borders, their shared edge with the fill, inset shadows and shadows without softness; the rule for straight edges at fractional positions |
+| 1. Smooth fills | Rounded and elliptical fills are smooth by default, with the edge-only sampling that keeps their cost bounded |
+| 2. Smooth borders | Borders, their shared edge with the fill, inset shadows and shadows without softness; the rule for straight edges at fractional positions |
 
-The edge scenarios cover radii 0, 2, 4, 8, 16, a pill and a circle; borders of 0.5, 1, 2 and 4 units, unequal widths, and a border wider than the radius or the box; integer and fractional positions; translucent fills and borders; a focus ring; overlapping boxes; and nested rounded clips whose edges coincide.
+Each slice is judged on the UI Kit's [edge board](../guides/ui-kit.md#edge-board), on light and dark and at every scale it records, and by timings of the [benchmark suite](../guides/development.md#performance-benchmark-suite) before and after.
 
 Continuous corners, gradient borders and other shapes are separate design choices in the [backlog](../roadmap/backlog.md#p0--styling-and-visual-quality) and do not wait for, or hold up, these slices.
 
