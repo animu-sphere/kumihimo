@@ -825,8 +825,7 @@ void clip_shapes() {
     check(f.paint() == rectangular, "The default clip shape stays the rectangular padding box");
     f.styles[0].clip_shape = ClipShape::background;
     f.styles[1].background = f.styles[2].background = Color{};
-    check(f.paint() == UiDrawList{{rectangular.commands[0]}},
-          "Descendants that paint nothing open no layer");
+    check(f.paint() == UiDrawList{{rectangular.commands[0]}}, "Descendants that paint nothing open no layer");
     f.styles[0].overflow = Overflow::visible;
     f.styles[1].background = f.styles[2].background = white;
     f.compute();
