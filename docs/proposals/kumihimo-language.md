@@ -332,12 +332,11 @@ component SettingsRow {
 }
 ```
 
-A view can already import such a file, but the file cannot be loaded or checked by itself, and its names are shared by the whole view. Proposed:
+Such a file, imported by a view or loaded and checked by itself for a C++ UI, is [implemented](../architecture/ui-model.md#implemented-kumihimo-views), but its names are shared by the whole view. Proposed:
 
-- **One resolver.** Views, components, styles and themes load through the same imports, with the same relative paths, root limit, cycle and repeated-name checks and located diagnostics. The order files load in never changes what a source means.
-- **Without a view.** A style module loads by itself into rules and token defaults, so a C++ UI gives its elements the same styles as a `.kumihimo` view, and `kumihimo_view check` checks it.
+- **Load order.** The order files load in never changes what a source means.
 - **Scopes.** A style belongs to its file and is shared only explicitly, under the [style scope contract](../architecture/styling.md#proposed-style-scopes). How a file marks a style as shared follows `export component` and is open, as is whether a style kept beside its component is shared by default with the file importing it, as above.
-- **Themes.** A theme file gives tokens values for one appearance, and switching replaces values, not rules.
+- **Themes.** A theme file, loaded through the same imports, gives tokens values for one appearance, and switching replaces values, not rules.
 
 The existing `style <Name>`, `style:` and `import` forms carry this; no CSS-like `.class { }` selectors are added. Selected slices and their exit criteria are in [current](../roadmap/current.md#component-and-style-foundation), themes in the [backlog](../roadmap/backlog.md#tokens-and-widget-looks).
 

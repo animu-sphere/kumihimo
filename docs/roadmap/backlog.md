@@ -44,7 +44,7 @@ Every widget has [public parts and a token-driven default look](../architecture/
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |
-| Authored themes | Theme files that give tokens their light, dark or brand values in `.kumihimo`, beside the token defaults a [style module](current.md#component-and-style-foundation) declares, loaded by both authoring paths | An application switches between two authored themes at runtime without C++ token tables; a missing, cyclic or wrongly typed token rejects the theme at its location |
+| Authored themes | Theme files that give tokens their light, dark or brand values in `.kumihimo`, beside the token defaults a [style module](../architecture/ui-model.md#implemented-kumihimo-views) declares, loaded by both authoring paths | An application switches between two authored themes at runtime without C++ token tables; a missing, cyclic or wrongly typed token rejects the theme at its location |
 | Elevation and motion tokens | Typed tokens for elevation (shadow depth) and motion (duration, easing) beside the [widget tokens](../architecture/styling.md#implemented-widget-looks), read by widget defaults and `.kumihimo` transitions | A dark or brand theme changes shadows and timings through tokens alone; token-timed transitions reproduce in Replay |
 | State combinations and transitions | Combined states such as focused and hovered, and clocked transitions between interaction states in widget defaults | An Inspector control and a custom HUD control share behavior while their presentation differs; clocked transitions reproduce |
 | Gradient borders | Gradient paint on borders and outlines, beside the existing [inset shadows](../architecture/rendering.md#implemented-box-shadows) and focus rings | A card or focus ring draws a gradient border identically on the CPU reference and Vulkan |
@@ -273,7 +273,7 @@ Join the [C++ authoring API](../proposals/cpp-authoring.md), [`.kumihimo` source
 
 #### `.kumihimo` language candidates
 
-The [language proposal](../proposals/kumihimo-language.md) holds the design and priority of each candidate. Each builds on the shared contracts above, the [API facade follow-ups](#api-facade-follow-ups) and the [custom widget area](#p1--custom-widgets-and-extensibility) (which owns the shared widget schema), and adds no second runtime. Motion declarations are under [motion](#p1--motion). Style modules, scoped styles, component-local state and slot props are selected in [current](current.md#component-and-style-foundation).
+The [language proposal](../proposals/kumihimo-language.md) holds the design and priority of each candidate. Each builds on the shared contracts above, the [API facade follow-ups](#api-facade-follow-ups) and the [custom widget area](#p1--custom-widgets-and-extensibility) (which owns the shared widget schema), and adds no second runtime. Motion declarations are under [motion](#p1--motion). Scoped styles, component-local state and slot props are selected in [current](current.md#component-and-style-foundation).
 
 | Candidate | Remaining scope | Done when |
 | --- | --- | --- |

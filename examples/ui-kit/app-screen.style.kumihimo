@@ -1,0 +1,41 @@
+// The application screen's paint: tokens and styles that app-screen.kumihimo imports and main.cpp's C++ form of the
+// screen loads by itself, giving its elements these styles by class.
+
+token canvas: color = #F7F7F9
+token surface: color = #FFFFFF
+token border: color = #E0E0E6
+token text: color = #18181B
+token text_secondary: color = #52525B
+token text_muted: color = #646470
+token accent: color = #5558D9
+
+// The canvas and the text every element inherits.
+style Screen {
+    background: token(canvas)
+    color: token(text)
+    font_size: 14
+}
+
+// The header, sidebar and footer: surfaces on the canvas. The header and footer are edged with the border color
+// toward the body; the sidebar, beside the main area or above it, stands out by its surface alone.
+style Bar {
+    background: token(surface)
+    border_color: token(border)
+}
+
+// The application's name in the header.
+style Brand {
+    font_size: 16
+    color: token(accent)
+}
+
+// A sidebar link.
+style Link {
+    color: token(text_secondary)
+}
+
+// Secondary text, such as a card's detail and the footer.
+style Muted {
+    font_size: 12
+    color: token(text_muted)
+}

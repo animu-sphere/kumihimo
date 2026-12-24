@@ -39,7 +39,8 @@ check loads each view with the files it imports, which resolve within the root f
   own folder), and checks it without a host. A view that declares its interface is composed against values of
   each declared type: every if arm and for body once, so unknown kinds and properties, wrong values and
   undeclared, misspelled or mistyped names are found wherever they stand. A view without an interface is checked
-  for syntax and imports only, which check says on stdout. Problems are reported as
+  for syntax and imports only, which check says on stdout. A file that declares only styles and tokens is checked
+  as a style module, by itself. Problems are reported as
   <file>:<line>:<column>: <code>: <message> on stderr, in the file where they stand, and warnings as
   <file>:<line>:<column>: warning: <code>: <message>; a warning alone does not fail the check. A shader fill that
   gives no fallback is a shader_fallback warning: where no backend draws the shader, such as the CPU reference,
@@ -53,7 +54,7 @@ check loads each view with the files it imports, which resolve within the root f
   shaders/blob.slang+shaders/aurora.slang=shaped.blob-aurora.shape.parameters.json,shaped.blob-aurora.fill.parameters.json.
   An element or style block giving that shape and fill together, both named by --shader, is checked against the
   pair's manifests instead of the standalone shaders'.
-  --json prints one JSON object on stdout instead: {"views": [{"file", "interface", "files"}],
+  --json prints one JSON object on stdout instead: {"views": [{"file", "interface", "styles", "files"}],
   "diagnostics": [{"file", "line", "column", "severity", "code", "message"}]}, lines and columns from 1.
   --output, which needs --root, writes each view and every file it imports into the folder at its path within the
   root, when no view has problems; a build copies checked documents this way.
@@ -293,7 +294,12 @@ int check(const std::vector<std::string_view>& args) {
             read_files.insert_or_assign(std::string(file), text);
             return text;
         };
-        auto loaded = authoring::LoadedView::parse(source, identity, sources);
+        // A file that declares nothing but styles and tokens is a style module, checked without a view.
+        const auto styles = authoring::LoadedStyles::parse(source, identity, sources);
+        const bool is_view = !styles && styles.diagnostics.front().code == "view_styles" &&
+                             styles.diagnostics.front().source->location.file == identity;
+        const auto loaded = is_view ? authoring::LoadedView::parse(source, identity, sources)
+                                    : Result<authoring::LoadedView>{std::nullopt, styles.diagnostics};
         authoring::ViewShaders shaders;
         if (!manifests.empty())
             shaders = [&](std::string_view file) -> std::optional<authoring::ViewShader> {
@@ -308,15 +314,17 @@ int check(const std::vector<std::string_view>& args) {
                 if (found == pairs.end()) return std::nullopt;
                 return found->second;
             };
-        std::vector<Diagnostic> diagnostics =
-            loaded ? authoring::check_view(*loaded.value, shaders, shaped_fills) : loaded.diagnostics;
+        std::vector<Diagnostic> diagnostics = styles   ? authoring::check_styles(*styles.value, shaders, shaped_fills)
+                                              : loaded ? authoring::check_view(*loaded.value, shaders, shaped_fills)
+                                                       : loaded.diagnostics;
         const bool interface = loaded && loaded.value->declares_interface();
         std::string listed;
-        if (loaded)
-            for (const auto& file : loaded.value->files())
+        if (styles || loaded)
+            for (const auto& file : styles ? styles.value->files() : loaded.value->files())
                 listed += (listed.empty() ? "" : ", ") + json((folder / file).generic_string());
         views += std::string(views.empty() ? "" : ",\n") + "    {\"file\": " + json(path.generic_string()) +
-                 ", \"interface\": " + (interface ? "true" : "false") + ", \"files\": [" + listed + "]}";
+                 ", \"interface\": " + (interface ? "true" : "false") + ", \"styles\": " + (styles ? "true" : "false") +
+                 ", \"files\": [" + listed + "]}";
         if (loaded && !interface && !as_json)
             std::cout << path.string() << ": declares no interface; checked syntax and imports only\n";
         for (const auto& diagnostic : diagnostics) {

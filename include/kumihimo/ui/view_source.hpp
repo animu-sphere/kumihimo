@@ -342,6 +342,37 @@ private:
     ViewScope scope_;
 };
 
+// A parsed style module: a `.kumihimo` file of `style` and `token` declarations and imports, loaded without a view,
+// so a C++ UI and the views that import the file share its styles. Copies share the parsed source.
+class LoadedStyles final {
+public:
+    // Parses the source and the files it imports as LoadedView::parse does, with the same diagnostics. A view, a
+    // component or a record, in this file or one it imports, is reported as view_styles at its declaration.
+    static Result<LoadedStyles> parse(std::string_view source, std::string file, const ViewSources& sources = {});
+
+    const std::string& file() const noexcept;
+    // The module's file, then each file it imports, directly or through another, in the order they were loaded.
+    const std::vector<std::string>& files() const noexcept;
+    // The identities of the shader, image and font files the module's files import, as LoadedView gives them.
+    const std::vector<std::string>& shader_files() const noexcept;
+    const std::vector<std::string>& image_files() const noexcept;
+    const std::vector<std::string>& font_files() const noexcept;
+    // The rules LoadedView::sheet gives the same declarations, in the same order: an element takes a style through
+    // the class of its name, and a token no theme declares reads its default. `scope` supplies the fonts, shaders
+    // and images the styles name. A host gives the sheet to its runtime, after the rules of its own that it follows.
+    Result<StyleSheet> sheet(const ViewScope& scope = {}) const;
+
+private:
+    explicit LoadedStyles(std::shared_ptr<const detail::ViewTree> tree) : tree_(std::move(tree)) {}
+    friend std::vector<Diagnostic> check_styles(const LoadedStyles&, const ViewShaders&, const ViewShapedFills&);
+    std::shared_ptr<const detail::ViewTree> tree_;
+};
+
+// Checks a style module without a host, as check_view checks the styles of a view: every style and token of its
+// files, with a font the module does not import left unchecked and shaders checked as check_view checks them.
+std::vector<Diagnostic> check_styles(const LoadedStyles& styles, const ViewShaders& shaders = {},
+                                     const ViewShapedFills& shaped_fills = {});
+
 // Checks a view without a host, as `kumihimo_view check` does. A view that declares its interface is composed
 // against values of each declaration's type, made up for the check: every `if` arm and every `for` body once, its
 // components and imports included, so a misspelled, undeclared or mistyped name, an unknown kind or property, a
