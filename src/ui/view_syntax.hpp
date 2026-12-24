@@ -177,8 +177,9 @@ struct Property {
     Written value;
     SourceSpan span;
     // An animation's keyframe, `<time>: <value>`, whose name is the time as written, or a transition's field, whose
-    // value's text is its easing, empty where none is written.
+    // value's text is its easing, empty where none is written, with a cubic_bezier's four numbers in its numbers.
     std::optional<float> seconds;
+    std::optional<float> delay = std::nullopt; // A transition's field's `delay <time>`, in seconds.
 };
 // An element, an `if` with its arms, a `for` with its body or a `slot <name>` with what fills that named slot.
 struct Node {
@@ -1433,9 +1434,10 @@ private:
         return made;
     }
 
-    // A style's transition, whose `transition` has been read: `{`, each field with its time and an optional easing,
-    // `<field>: <time> [<easing>]` such as `background: 150ms ease_out`, then `}`. A name after a time is its easing
-    // unless `:` follows it, which makes it the next field.
+    // A style's transition, whose `transition` has been read: `{`, each field with its time, an optional easing and an
+    // optional delay, `<field>: <time> [<easing>] [delay <time>]` such as `background: 150ms ease_out delay 50ms`, then
+    // `}`. An easing is a name or `cubic_bezier(<x1>, <y1>, <x2>, <y2>)`. A name after a time belongs to it unless `:`
+    // follows it, which makes it the next field.
     Property transition(const Lexeme& keyword) {
         Property made{keyword.text, false, {}, keyword.span};
         made.value.form = Written::Form::transition;
@@ -1452,15 +1454,34 @@ private:
             Property entry{field.text, false, {}, {field.span.begin, current_.span.end}, current_.number};
             entry.value.span = current_.span;
             advance();
-            if (current_.token == Token::name) {
+            const auto continues = [&] {
+                if (current_.token != Token::name) return false;
                 auto peek = lookahead();
                 peek.advance();
-                if (peek.current_.token != Token::colon) {
-                    entry.value.text = current_.text;
-                    entry.value.span = current_.span;
-                    entry.span.end = current_.span.end;
-                    advance();
+                return peek.current_.token != Token::colon;
+            };
+            if (continues() && current_.text != "delay") {
+                entry.value.text = current_.text;
+                entry.value.span = current_.span;
+                advance();
+                if (entry.value.text == "cubic_bezier") {
+                    const char* const form = "Give the curve four numbers: `cubic_bezier(<x1>, <y1>, <x2>, <y2>)`.";
+                    take(Token::left, form);
+                    for (int i = 0; i < 4; ++i) {
+                        if (i > 0) take(Token::comma, form);
+                        entry.value.numbers.push_back(plain(form).number);
+                    }
+                    entry.value.span.end = take(Token::right, form).span.end;
                 }
+                entry.span.end = entry.value.span.end;
+            }
+            if (continues() && current_.text == "delay") {
+                advance();
+                if (current_.token != Token::number || !current_.seconds)
+                    fail(current_.span, "Give the delay a time with `s` or `ms`, such as `delay 50ms`.");
+                entry.delay = current_.number;
+                entry.span.end = current_.span.end;
+                advance();
             }
             if (current_.token == Token::semicolon) advance();
             members.push_back(std::move(entry));

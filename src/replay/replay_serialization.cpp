@@ -279,6 +279,17 @@ void read_shader_parameters(Request& request, const JsonValue& value, const std:
     }
 }
 
+// The optional delay and curve of a transition or a fade.
+void read_timing(const Object& encoded, const std::string& path, auto& timing) {
+    if (const auto delay = encoded.find("delay"); delay != encoded.end())
+        timing.delay = real(delay->second, path + "/delay");
+    if (const auto given = encoded.find("curve"); given != encoded.end()) {
+        const auto at = path + "/curve";
+        const auto& curve = object(given->second, at, {"x1", "y1", "x2", "y2"});
+        timing.curve = CubicBezier{real(curve.at("x1"), at + "/x1"), real(curve.at("y1"), at + "/y1"),
+                                   real(curve.at("x2"), at + "/x2"), real(curve.at("y2"), at + "/y2")};
+    }
+}
 ShaderParameterAnimation read_parameter_animation(const JsonValue& value, const std::string& path) {
     const auto& tracks = as<Object>(value, path, "an object keyed by parameter name");
     if (tracks.size() > max_procedural_parameters)
@@ -364,7 +375,8 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
     ResolvedStyle s;
     if (const auto field = o.find("transition"); field != o.end()) {
         const auto at = path + "/transition";
-        const auto& encoded = object(field->second, at, {"properties", "duration", "easing"}, {"timings"});
+        const auto& encoded =
+            object(field->second, at, {"properties", "duration", "easing"}, {"timings", "delay", "curve"});
         Transition transition;
         const auto& names = array(encoded.at("properties"), at + "/properties");
         for (std::size_t i = 0; i < names.size(); ++i) {
@@ -377,16 +389,19 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
         }
         transition.duration = real(encoded.at("duration"), at + "/duration");
         transition.easing = choice<Easing>(encoded.at("easing"), at + "/easing", easing_names);
+        read_timing(encoded, at, transition);
         if (const auto timings = encoded.find("timings"); timings != encoded.end())
             for (const auto& [name, given] : as<Object>(timings->second, at + "/timings", "an object")) {
                 const auto location = at + "/timings/" + detail::pointer_token(name);
                 const auto found = std::find(transition_property_names.begin(), transition_property_names.end(), name);
                 if (found == transition_property_names.end())
                     fail("unknown_value", location, "Name a transition property.");
-                const auto& timing = object(given, location, {"duration", "easing"});
-                transition.timings.*transition_timing_fields[std::size_t(found - transition_property_names.begin())] =
-                    TransitionTiming{real(timing.at("duration"), location + "/duration"),
+                const auto& timing = object(given, location, {"duration", "easing"}, {"delay", "curve"});
+                TransitionTiming own{real(timing.at("duration"), location + "/duration"),
                                      choice<Easing>(timing.at("easing"), location + "/easing", easing_names)};
+                read_timing(timing, location, own);
+                transition.timings.*transition_timing_fields[std::size_t(found - transition_property_names.begin())] =
+                    own;
             }
         s.transition = transition;
     }
@@ -395,9 +410,11 @@ ResolvedStyle style(const JsonValue& value, const std::string& path) {
         const auto& encoded = object(field->second, at, {"enter", "exit"});
         const auto fade = [&](const char* phase) {
             const auto location = at + '/' + phase;
-            const auto& timing = object(encoded.at(phase), location, {"duration", "easing"});
-            return FadeTiming{real(timing.at("duration"), location + "/duration"),
-                              choice<Easing>(timing.at("easing"), location + "/easing", easing_names)};
+            const auto& timing = object(encoded.at(phase), location, {"duration", "easing"}, {"delay", "curve"});
+            FadeTiming made{real(timing.at("duration"), location + "/duration"),
+                            choice<Easing>(timing.at("easing"), location + "/easing", easing_names)};
+            read_timing(timing, location, made);
+            return made;
         };
         s.child_presence = ChildPresence{fade("enter"), fade("exit")};
     }
@@ -1105,6 +1122,15 @@ JsonValue shader_value_json(const ProceduralValue& value) {
         value);
 }
 
+// A transition's or a fade's delay and curve, written only where given so other recordings keep their bytes.
+void write_timing(const auto& timing, Object& encoded) {
+    if (timing.delay != 0) encoded["delay"] = real_json(timing.delay);
+    if (const auto& curve = timing.curve)
+        encoded["curve"] = JsonValue{Object{{"x1", real_json(curve->x1)},
+                                            {"y1", real_json(curve->y1)},
+                                            {"x2", real_json(curve->x2)},
+                                            {"y2", real_json(curve->y2)}}};
+}
 JsonValue parameter_animation_json(const ShaderParameterAnimation& animation) {
     Object tracks;
     for (const auto& [name, track] : animation) {
@@ -1302,22 +1328,27 @@ JsonValue style_json(const ResolvedStyle& s) {
         Object transition{{"properties", JsonValue{std::move(properties)}},
                           {"duration", real_json(s.transition->duration)},
                           {"easing", text(easing_names[std::size_t(s.transition->easing)])}};
+        write_timing(*s.transition, transition);
         // Each field's own timing, written only where one is given so other recordings keep their bytes.
         if (s.transition->timings.any()) {
             Object timings;
             for (std::size_t i = 0; i < transition_property_names.size(); ++i)
-                if (const auto& own = s.transition->timings.*transition_timing_fields[i])
-                    timings[std::string(transition_property_names[i])] =
-                        JsonValue{Object{{"duration", real_json(own->duration)},
-                                         {"easing", text(easing_names[std::size_t(own->easing)])}}};
+                if (const auto& own = s.transition->timings.*transition_timing_fields[i]) {
+                    Object timing{{"duration", real_json(own->duration)},
+                                  {"easing", text(easing_names[std::size_t(own->easing)])}};
+                    write_timing(*own, timing);
+                    timings[std::string(transition_property_names[i])] = JsonValue{std::move(timing)};
+                }
             transition["timings"] = JsonValue{std::move(timings)};
         }
         result["transition"] = JsonValue{std::move(transition)};
     }
     if (s.child_presence) {
         const auto fade = [](FadeTiming timing) {
-            return JsonValue{Object{{"duration", real_json(timing.duration)},
-                                    {"easing", text(easing_names[std::size_t(timing.easing)])}}};
+            Object made{{"duration", real_json(timing.duration)},
+                        {"easing", text(easing_names[std::size_t(timing.easing)])}};
+            write_timing(timing, made);
+            return JsonValue{std::move(made)};
         };
         result["child_presence"] =
             JsonValue{Object{{"enter", fade(s.child_presence->enter)}, {"exit", fade(s.child_presence->exit)}}};

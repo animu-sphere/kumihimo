@@ -49,10 +49,11 @@ public:
 
 private:
     struct Track {
-        Rect from; // Presented rectangle in the frame when the transition started.
-        double start = 0;
+        Rect from;        // Presented rectangle in the frame when the transition started.
+        double start = 0; // After the delay.
         double duration = 0;
         Easing easing = Easing::linear;
+        std::optional<CubicBezier> curve;
     };
     struct Box {
         Rect rect;         // Allocation in the frame.

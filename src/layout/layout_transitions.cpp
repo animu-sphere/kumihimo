@@ -9,14 +9,21 @@ namespace {
 
 bool moves(const ResolvedStyle& style) {
     return style.transition && style.transition->properties.layout &&
-           style.transition->timing(&TransitionTimings::layout).duration > 0;
+           style.transition->timing(&TransitionTimings::layout).delay +
+                   style.transition->timing(&TransitionTimings::layout).duration >
+               0;
 }
 
 float mix(float from, float to, double progress) { return float(from + (double(to) - from) * progress); }
 
+// An extent keeps a tenth of its smaller end where a curve draws back past it, so the box never turns over.
+float extent(float from, float to, double progress) {
+    return std::max(std::min(from, to) * .1f, mix(from, to, progress));
+}
+
 Rect mix(const Rect& from, const Rect& to, double progress) {
     return {{mix(from.origin.x, to.origin.x, progress), mix(from.origin.y, to.origin.y, progress)},
-            {mix(from.size.width, to.size.width, progress), mix(from.size.height, to.size.height, progress)}};
+            {extent(from.size.width, to.size.width, progress), extent(from.size.height, to.size.height, progress)}};
 }
 
 // Scale from the allocation to the presented extent; an empty extent on either side only translates.
@@ -95,8 +102,9 @@ std::vector<Diagnostic> LayoutTransitions::update(const UiTree& tree, std::span<
             const auto timing = style.transition->timing(&TransitionTimings::layout);
             if (old.rect != next.rect) {
                 const auto from = presented(old, now);
-                if (from != next.rect && now + timing.duration > now)
-                    next.track = Track{from, now, timing.duration, timing.easing};
+                const double start = now + timing.delay;
+                if (from != next.rect && start + timing.duration > now)
+                    next.track = Track{from, start, timing.duration, timing.easing, timing.curve};
             } else if (old.track && now < old.track->start + old.track->duration) {
                 // Unchanged allocation: the running move continues toward it.
                 next.track = old.track;
@@ -113,10 +121,10 @@ std::vector<Diagnostic> LayoutTransitions::update(const UiTree& tree, std::span<
 Rect LayoutTransitions::presented(const Box& box, double now) const {
     if (!box.track || !std::isfinite(now)) return box.rect;
     const auto& track = *box.track;
+    if (now >= track.start + track.duration) return box.rect;
     if (now <= track.start) return track.from;
     const double progress = (now - track.start) / track.duration;
-    if (progress >= 1) return box.rect;
-    return mix(track.from, box.rect, ease(track.easing, progress));
+    return mix(track.from, box.rect, track.curve ? ease(*track.curve, progress) : ease(track.easing, progress));
 }
 
 std::vector<ResolvedStyle> LayoutTransitions::present(std::span<const ResolvedStyle> styles, double now) const {

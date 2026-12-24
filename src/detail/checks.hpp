@@ -90,6 +90,20 @@ public:
         if (finite(value, path) && (value < minimum || value > maximum))
             error("out_of_range", path, "Expected " + std::string(expected) + ".");
     }
+    // The delay and curve of a transition or a fade.
+    void timing(float delay, const std::optional<CubicBezier>& curve, const Path& path) {
+        non_negative(delay, path + "/delay");
+        if (!curve) return;
+        const auto at = path + "/curve";
+        const auto unit = [&](float value, const Path& where) {
+            if (finite(value, where) && (value < 0 || value > 1))
+                error("out_of_range", where, "Keep a curve's x1 and x2 within 0 to 1.");
+        };
+        unit(curve->x1, at + "/x1");
+        finite(curve->y1, at + "/y1");
+        unit(curve->x2, at + "/x2");
+        finite(curve->y2, at + "/y2");
+    }
     void non_negative(float value, const Path& path) {
         if (finite(value, path) && value < 0) error("out_of_range", path, "Expected a value >= 0.");
     }

@@ -4521,6 +4521,16 @@ view V {
               every[1].declarations.transition == std::optional<std::optional<Transition>>{std::optional<Transition>{}},
           "`all` must name every field with the transition's timing, and an empty block must declare none");
 
+    // A field's delay and custom curve follow its time.
+    const auto late = lowered("style S { transition { all: 1s delay 50ms  color: 200ms cubic_bezier(0.2, 0, 0, 1.5) "
+                              "delay 100ms  opacity: 1s linear } }");
+    Transition delayed{TransitionProperties::all(), 1, Easing::ease};
+    delayed.delay = .05f;
+    delayed.timings.color = TransitionTiming{.2f, Easing::ease, .1f, CubicBezier{.2f, 0, 0, 1.5f}};
+    delayed.timings.opacity = TransitionTiming{1, Easing::linear};
+    check(late[0].declarations.transition == std::optional<Transition>{delayed},
+          "Delays and curves must lower to the timing they are written for");
+
     // Diagnostics.
     const auto expect = [&](const std::string& written, std::string_view code, std::string_view covered,
                             const char* message) {
@@ -4534,6 +4544,14 @@ view V {
     expect("style S { transition { color: 1s  color: 2s } }", "view_property", "color: 2s",
            "A field timed twice must be reported");
     expect("style S { transition { color: 1s bounce } }", "view_value", "bounce", "An unknown easing must be reported");
+    expect("style S { transition { color: 1s cubic_bezier(2, 0, 0, 1) } }", "view_value", "cubic_bezier(2, 0, 0, 1)",
+           "A curve whose x leaves 0 to 1 must be reported");
+    expect("style S { transition { color: 1s cubic_bezier(0, 0, 1) } }", "view_syntax", ")",
+           "A curve without four numbers must be reported");
+    expect("style S { transition { color: 1s delay 2 } }", "view_syntax", "2",
+           "A delay without its unit must be reported");
+    expect("style S { transition { color: 1s delay -1s } }", "view_value", "color: 1s delay -1s",
+           "A negative delay must be reported");
     expect("style S { transition { color: 1 } }", "view_syntax", "1", "A time without its unit must be reported");
     expect("style S { transition { color: -1s } }", "view_value", "-1s", "A negative time must be reported");
     check(lowered("style S { part value { hover { transition { color: 100ms } } } }")

@@ -14,13 +14,18 @@ struct PresenceFade {
     FadeTiming timing;
 
     bool running(double now) const {
-        return from != to && std::isfinite(now) && now < start + timing.duration && start + timing.duration > start;
+        const double end = start + timing.delay + timing.duration;
+        return from != to && std::isfinite(now) && now < end && end > start;
     }
     float sample(double now) const {
         if (!running(now)) return to;
-        return float(std::lerp(double(from), double(to), ease(timing.easing, (now - start) / timing.duration)));
+        const double linear = (now - start - timing.delay) / timing.duration;
+        const double progress = timing.curve ? ease(*timing.curve, linear) : ease(timing.easing, linear);
+        return float(std::clamp(std::lerp(double(from), double(to), progress), 0.0, 1.0));
     }
 };
+
+inline bool takes(const FadeTiming& timing) { return timing.delay + timing.duration > 0; }
 
 struct PresenceItem {
     std::string parent, id;
@@ -90,7 +95,7 @@ public:
                 }
             }
             const auto& timing = input.styles[box.node.index].child_presence;
-            if (!inside[index] && node->id && timing && (timing->enter.duration > 0 || timing->exit.duration > 0))
+            if (!inside[index] && node->id && timing && (takes(timing->enter) || takes(timing->exit)))
                 parents.emplace(*node->id, index);
         }
 

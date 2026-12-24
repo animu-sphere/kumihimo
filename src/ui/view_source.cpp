@@ -2415,7 +2415,7 @@ struct detail::ViewLoader {
                                   : "; its variants are " + names + "."));
         return std::nullopt;
     }
-    // A style's `transition { <field>: <time> [<easing>] ... }`: each field it names with that field's own timing, or
+    // A style's `transition { <field>: <time> [<easing>] [delay <time>] ... }`: each field it names with that field's own timing, or
     // with `all` every field with the transition's timing, which the fields it also names replace. An empty block
     // declares none, so a state block can switch its style's motion off.
     std::optional<std::optional<Transition>> transition(const Property& property) {
@@ -2458,11 +2458,23 @@ struct detail::ViewLoader {
                 report("view_value", entry.value.span, "Give `" + entry.name + "` a time of at least 0s.");
                 valid = false;
             }
-            if (!entry.value.text.empty()) {
+            timing.delay = entry.delay.value_or(0);
+            if (!(timing.delay >= 0)) {
+                report("view_value", entry.span, "Give `" + entry.name + "` a delay of at least 0s.");
+                valid = false;
+            }
+            if (const auto& points = entry.value.numbers; points.size() == 4) {
+                timing.curve = CubicBezier{points[0], points[1], points[2], points[3]};
+                if (!(points[0] >= 0 && points[0] <= 1 && points[2] >= 0 && points[2] <= 1)) {
+                    report("view_value", entry.value.span, "Keep the curve's x1 and x2 within 0 to 1.");
+                    valid = false;
+                }
+            } else if (!entry.value.text.empty()) {
                 const auto easing = std::find(easings.begin(), easings.end(), entry.value.text);
                 if (easing == easings.end()) {
                     report("view_value", entry.value.span,
-                           "Ease `" + entry.name + "` with linear, ease, ease_in, ease_out or ease_in_out, not `" +
+                           "Ease `" + entry.name +
+                               "` with linear, ease, ease_in, ease_out, ease_in_out or cubic_bezier(...), not `" +
                                entry.value.text + "`.");
                     valid = false;
                 } else {
@@ -2473,6 +2485,8 @@ struct detail::ViewLoader {
                 made.properties = TransitionProperties::all();
                 made.duration = timing.duration;
                 made.easing = timing.easing;
+                made.delay = timing.delay;
+                made.curve = timing.curve;
                 continue;
             }
             const auto field = std::find_if(fields.begin(), fields.end(),

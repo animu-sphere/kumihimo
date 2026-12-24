@@ -732,6 +732,18 @@ void transition_styles_round_trip() {
     rejected = kumihimo::load_replay(changed(timed, "\"timings\":{\"outline\"", "\"timings\":{\"display\""));
     check(!rejected && has(rejected.diagnostics, "unknown_value", "/styles/0/transition/timings/display"),
           "A timing for an unknown field must reject");
+    check(timed.find("\"delay\"") == std::string::npos && timed.find("\"curve\"") == std::string::npos,
+          "Transitions without a delay or a curve must keep their encoding");
+    source.styles[0].transition->delay = .5f;
+    source.styles[0].transition->timings.outline->curve = kumihimo::CubicBezier{.25f, -1, .75f, 2};
+    source.styles[0].child_presence = kumihimo::ChildPresence{{.25f, kumihimo::Easing::linear, .125f}, {}};
+    const auto late = save(source);
+    check(late.find("\"curve\":{\"x1\":0.25,\"x2\":0.75,\"y1\":-1,\"y2\":2}") != std::string::npos &&
+              late.find("\"delay\":0.125") != std::string::npos && load(late) == source && save(load(late)) == late,
+          "Delays and curves of transitions, fields and fades must round-trip");
+    rejected = kumihimo::load_replay(changed(late, "\"x1\":0.25", "\"x1\":2"));
+    check(!rejected && has(rejected.diagnostics, "out_of_range", "/styles/0/transition/timings/outline/curve/x1"),
+          "A curve out of range must reject");
 }
 
 void geometry_styles_round_trip() {

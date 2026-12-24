@@ -148,6 +148,7 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
         const auto& transition = *style.transition;
         check.non_negative(transition.duration, path + "/transition/duration");
         check.enumeration(transition.easing, Easing::ease_in_out, path + "/transition/easing");
+        check.timing(transition.delay, transition.curve, path + "/transition");
         // Each field's own timing, for a field the transition names.
         const std::pair<std::optional<TransitionTiming> TransitionTimings::*, bool TransitionProperties::*> fields[] = {
             {&TransitionTimings::opacity, &TransitionProperties::opacity},
@@ -182,12 +183,14 @@ void check_resolved_style(const ResolvedStyle& style, const Path& path, std::vec
                 check.error("transition_timing", at, "Name the field in the transition's properties to time it.");
             check.non_negative(own->duration, at + "/duration");
             check.enumeration(own->easing, Easing::ease_in_out, at + "/easing");
+            check.timing(own->delay, own->curve, at);
         }
     }
     if (style.child_presence) {
         const auto timing = [&](FadeTiming fade, const detail::Path& field) {
             check.non_negative(fade.duration, field + "/duration");
             check.enumeration(fade.easing, Easing::ease_in_out, field + "/easing");
+            check.timing(fade.delay, fade.curve, field);
         };
         timing(style.child_presence->enter, path + "/child_presence/enter");
         timing(style.child_presence->exit, path + "/child_presence/exit");

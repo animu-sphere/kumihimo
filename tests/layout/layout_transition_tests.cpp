@@ -103,6 +103,25 @@ void retargets() {
     check(f.at(3, 2) == Rect{{0, 20}, {40, 20}} && !f.transitions.running(2), "Settling presents the allocations");
 }
 
+void delays() {
+    Fixture f;
+    f.styles[3].transition->delay = .5f;
+    f.accept(0);
+    f.styles[2].height = Dimension::points(40);
+    f.accept(1);
+    check(f.at(3, 1.5) == Rect{{0, 20}, {40, 20}} && f.at(3, 2) == Rect{{0, 30}, {40, 20}} &&
+              f.at(3, 2.5) == Rect{{0, 40}, {40, 20}} && f.transitions.settles_at() == 2.5,
+          "A delayed move must stay at its start through the delay, then take its duration");
+    // A curve that draws back past an empty box keeps some of its extent.
+    f.styles[2].transition->curve = CubicBezier{.5f, -4, .5f, 1};
+    f.accept(3);
+    f.styles[2].height = Dimension::points(80);
+    f.accept(4);
+    const auto drawn = f.at(2, 4.3).size.height;
+    check(drawn > 0 && drawn < 40 && f.at(2, 5).size.height == 80,
+          "A curve may draw a box back but never turn it over");
+}
+
 void snaps() {
     // Without an ID, a declaration or a duration, or on entering, a box presents its allocation.
     for (int variant = 0; variant < 3; ++variant) {
@@ -209,6 +228,7 @@ int main() {
     try {
         moves();
         retargets();
+        delays();
         snaps();
         frames();
         scrolling();
