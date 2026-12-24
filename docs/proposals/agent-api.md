@@ -1,10 +1,10 @@
 # Agent API and external protocols
 
-> Partly implemented: queries, actions, revisions, differences and the schema in process are described under the [agent API](../architecture/agent-api.md). The rest is a proposed design. [Current work](../roadmap/current.md#agent-operation) selects its first slices, up to JSON-RPC over stdio; the [backlog](../roadmap/backlog.md#p2--agent-experience) owns the rest. Method names, fields and error codes here are illustrative until an owner test fixes them.
+> Partly implemented: queries, actions, revisions, the schema, exposure and the request queue are described under the [agent API](../architecture/agent-api.md). The rest is a proposed design. [Current work](../roadmap/current.md#agent-operation) selects its first slices, up to JSON-RPC over stdio; the [backlog](../roadmap/backlog.md#p2--agent-experience) owns the rest. Method names, fields and error codes here are illustrative until an owner test fixes them.
 
 ## Problem
 
-An agent, a test runner or an IDE can already read what a Kumihimo UI means and compare two of its states, but only from files that a tool writes after a scripted scenario. In process it can now find a control in a running UI and operate it. It can also ask what changed since it last looked. It cannot yet do so from another process or under permissions. The goal is one interface for that loop: discover, understand, operate, observe, verify and replay.
+An agent, a test runner or an IDE can already read what a Kumihimo UI means and compare two of its states, but only from files that a tool writes after a scripted scenario. In process it can now find a control in a running UI and operate it. It can also ask what changed since it last looked, under permissions its host decides. It cannot yet do so from another process. The goal is one interface for that loop: discover, understand, operate, observe, verify and replay.
 
 The interface is a C++ API first. JSON-RPC and MCP carry it to other processes and add no operation of their own, because a protocol defines messages, not what an operation means, who may run it or when it has finished.
 
@@ -12,7 +12,7 @@ The interface is a C++ API first. JSON-RPC and MCP carry it to other processes a
 
 | Need | Reuse | Missing |
 | --- | --- | --- |
-| Read the UI | [Semantic snapshots](../architecture/semantics.md#implemented-semantic-snapshot-contract) and [inspection](../architecture/inspection.md#implemented-prototype-capture-and-target-resolution) | A read limited to what the caller may see |
+| Read the UI | [Semantic snapshots](../architecture/semantics.md#implemented-semantic-snapshot-contract) and [inspection](../architecture/inspection.md#implemented-prototype-capture-and-target-resolution) | Reading layout and properties through a session |
 | Find and operate a control | [Queries, actions and outcomes](../architecture/agent-api.md#implemented-queries-and-actions) | Calling them from another process |
 | See what changed and what is possible | [Revisions, changes and the schema](../architecture/agent-api.md#implemented-revisions-and-schema) | Calling them from another process; application components in the schema, from the [shared widget schema](../roadmap/backlog.md#p1--custom-widgets-and-extensibility) |
 | Verify | [Invariants](../architecture/inspection.md#implemented-in-process-ui-invariant-boundary), [snapshot bundles](../architecture/inspection.md#implemented-snapshot-bundle-tooling) and [Replay](../architecture/replay.md), all without a window | Reaching them from another process |
@@ -44,21 +44,20 @@ The [implemented](../architecture/agent-api.md#implemented-queries-and-actions) 
 
 ## Sessions and dispatch
 
-- The runtime belongs to its UI thread. A transport thread only queues requests; the host drains the queue at an update point and never blocks on a transport.
-- Queue length, message size, response size and waiting time are bounded.
-- A request that has not started can be cancelled or can time out without effect. Once it has started, a timeout or a lost connection undoes nothing: the caller reads the state again. A client does not resend an action whose response was lost without reading first.
-- Closing a session drops its queued requests and subscriptions.
+[Exposure and the request queue](../architecture/agent-api.md#implemented-exposure) are implemented. For a transport, message and response sizes are bounded as well. A client does not resend an action whose response was lost without reading first, since neither a timeout nor a lost connection undoes anything. Closing a session drops its queued requests and subscriptions.
 
 ## Exposure and permission
 
-- A command being enabled, or a semantic action being available, does not authorize a caller. The host declares for each session which commands, entries and values are exposed and which requests need a person's confirmation, and checks each request against that when it runs, before the ordinary eligibility and argument validation.
-- The host can start from a profile: **read only** (read, query, schema and diff), **interactive** (the actions it permits) or **authoring** (source edits and reload within permitted roots). Operations with outside effects, such as deleting a file, are permitted one by one, not by a profile.
-- Sensitive values, such as password fields and private application state, are left out unless the host exposes them. The rule covers every output alike: reads, differences, notifications, diagnostics, captures and logs.
+Beyond the [implemented exposure](../architecture/agent-api.md#implemented-exposure):
+
+- Requests that need a person's confirmation. Until then a host gives such a command `read` access.
+- Profiles for a transport to start from: **read only**, **interactive** (the actions the host permits) or **authoring** (source edits and reload within permitted roots). Operations with outside effects, such as deleting a file, are permitted one by one, not by a profile.
+- Captures and notifications leave sensitive values out as reads and changes do.
 - Text shown in the UI is data. Nothing it says changes a session's permissions, and an adapter marks it as content rather than instructions where its protocol allows.
 - Source edits stay within permitted roots after resolving `..` and links.
 - An audit record holds the session, operation, target and outcome, without sensitive values.
 - The exposure for agents is separate from the one for [operating system accessibility](../architecture/semantics.md#accessibility-and-automation-boundary).
-- Every external schema carries its own version, and a refused request is reported apart from a disabled one.
+- Every external schema carries its own version.
 
 ## JSON-RPC adapter
 
@@ -108,7 +107,7 @@ An agent's edit to UI sources is a candidate that is validated, previewed, verif
 
 ## Open decisions
 
-- Default queue, message and time bounds.
+- Default message and time bounds.
 - How a request that needs a person's confirmation is reported while it waits.
 
 ## Promotion criteria

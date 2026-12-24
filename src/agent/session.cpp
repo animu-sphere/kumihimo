@@ -29,22 +29,70 @@ std::string_view binding(Action action) {
     return {};
 }
 
-std::vector<Action> actions(const authoring::Runtime& runtime, const SemanticNode& node) {
-    std::vector<Action> result;
-    for (const auto action : {Action::activate, Action::focus, Action::set_value, Action::expand, Action::collapse}) {
-        const bool accepted = action == Action::focus ? node.focusable
-                              : action == Action::set_value
-                                  ? node.enabled && runtime.takes_text(node.node)
-                                  : std::any_of(node.actions.begin(), node.actions.end(),
-                                                [&](const auto& item) { return item.binding == binding(action); });
-        if (accepted) result.push_back(action);
+// The accepted presentation as one session may see it.
+struct Seen {
+    SemanticTree tree;           // Without hidden entries and withheld texts; children of a hidden entry move up.
+    std::vector<Access> access;  // By document preorder index.
+    std::vector<bool> sensitive; // Likewise.
+    bool visible(NodeHandle node) const { return access[node.index] != Access::none; }
+};
+
+Result<Seen> see(const authoring::Runtime& runtime, const Exposure& exposure) {
+    if (!runtime.mounted()) return {std::nullopt, {unmounted()}};
+    const auto presentation = runtime.presentation();
+    auto projected = build_semantic_tree(presentation.semantic());
+    if (!projected) return {std::nullopt, std::move(projected.diagnostics)};
+    const auto& tree = presentation.tree;
+    Seen seen;
+    seen.access.assign(tree.size(), exposure.access);
+    seen.sensitive.assign(tree.size(), false);
+    for (std::uint32_t i = 0; i < tree.size(); ++i) {
+        const NodeHandle node{tree.root().tree, i};
+        if (const auto& id = tree.get(node)->id) {
+            if (const auto named = exposure.elements.find(*id); named != exposure.elements.end())
+                seen.access[i] = named->second;
+            if (exposure.sensitive.contains(*id)) seen.sensitive[i] = true;
+        }
+        for (const auto child : tree.children(node)) {
+            seen.access[child.index] = seen.access[i];
+            seen.sensitive[child.index] = seen.sensitive[i];
+        }
     }
-    return result;
+    auto& nodes = projected.value->nodes;
+    // Where each entry, or the nearest visible one above a hidden entry, went.
+    std::vector<std::uint32_t> kept(nodes.size(), no_semantic_parent);
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        auto& node = nodes[i];
+        const auto parent = node.parent == no_semantic_parent ? no_semantic_parent : kept[node.parent];
+        kept[i] = parent;
+        if (!seen.visible(node.node)) continue;
+        kept[i] = static_cast<std::uint32_t>(seen.tree.nodes.size());
+        node.parent = parent;
+        if (seen.sensitive[node.node.index]) {
+            // Text roles must carry a value in a semantic snapshot, so it is emptied rather than removed.
+            if (node.value) node.value->clear();
+            if (node.name_source == NameSource::content) {
+                node.name.clear();
+                node.name_source = NameSource::none;
+            }
+        }
+        seen.tree.nodes.push_back(std::move(node));
+    }
+    return {std::move(seen), {}};
 }
 
-Result<SemanticTree> entries(const authoring::Runtime& runtime) {
-    if (!runtime.mounted()) return {std::nullopt, {unmounted()}};
-    return build_semantic_tree(runtime.presentation().semantic());
+// The host action that an action of this entry requests, if any.
+const SemanticAction* requested(const SemanticNode& node, Action action) {
+    const auto wanted = action == Action::set_value ? binding(Action::activate) : binding(action);
+    const auto found = std::find_if(node.actions.begin(), node.actions.end(),
+                                    [&](const auto& item) { return item.binding == wanted; });
+    return found == node.actions.end() ? nullptr : &*found;
+}
+
+bool offers(const authoring::Runtime& runtime, const SemanticNode& node, Action action) {
+    if (action == Action::focus) return node.focusable;
+    if (action == Action::set_value && !(node.enabled && runtime.takes_text(node.node))) return false;
+    return requested(node, action) != nullptr;
 }
 
 // The entries below the element, following document parents and, for rows a tree nests only logically, semantic ones.
@@ -63,8 +111,8 @@ std::vector<bool> below(const UiTree& tree, const std::vector<SemanticNode>& nod
     return result;
 }
 
-Result<SemanticNode> resolve(const authoring::Runtime& runtime, const std::vector<SemanticNode>& nodes,
-                             const Target& target) {
+Result<SemanticNode> resolve(const authoring::Runtime& runtime, const Seen& seen, const Target& target) {
+    const auto& nodes = seen.tree.nodes;
     const auto fail = [](std::string code, std::string message) {
         return Result<SemanticNode>{std::nullopt, {error(std::move(code), "/target", std::move(message))}};
     };
@@ -72,7 +120,7 @@ Result<SemanticNode> resolve(const authoring::Runtime& runtime, const std::vecto
     std::optional<NodeHandle> node;
     if (const auto* id = std::get_if<AuthorIdTarget>(&target)) {
         node = presentation.tree.find(id->id);
-        if (!node) return fail("target_not_found", "No element has this author ID.");
+        if (!node || !seen.visible(*node)) return fail("target_not_found", "No element has this author ID.");
     } else if (const auto* semantic = std::get_if<SemanticTarget>(&target)) {
         std::size_t matches = 0;
         for (const auto& item : nodes)
@@ -86,6 +134,7 @@ Result<SemanticNode> resolve(const authoring::Runtime& runtime, const std::vecto
         if (identity.generation != presentation.commands.generation() || identity.node >= presentation.tree.size())
             return fail("stale_target", "The entry was read before a replacement; query it again.");
         node = NodeHandle{presentation.tree.root().tree, identity.node};
+        if (!seen.visible(*node)) return fail("target_not_found", "No entry has this identity.");
     }
     const auto entry =
         std::find_if(nodes.begin(), nodes.end(), [&](const SemanticNode& item) { return item.node == *node; });
@@ -105,6 +154,12 @@ constexpr std::array<ActionDescriptor, 5> descriptors{{
     {Action::expand, "expand", "Open a collapsed branch or list.", false},
     {Action::collapse, "collapse", "Close an expanded branch or list.", false},
 }};
+
+bool takes_object(const std::vector<CommandParameter>& parameters) {
+    return std::any_of(parameters.begin(), parameters.end(), [](const CommandParameter& parameter) {
+        return parameter.type == CommandParameterType::object_id || takes_object(parameter.fields);
+    });
+}
 
 std::size_t bytes(const SemanticSnapshot& snapshot) {
     auto result = sizeof(SemanticSnapshot);
@@ -142,12 +197,20 @@ std::string save_schema(const Schema& schema) {
            '\n';
 }
 
+void Session::expose(Exposure exposure) {
+    options_.exposure = std::move(exposure);
+    revisions_.clear();
+    bytes_ = 0;
+}
+
 std::vector<Diagnostic> Session::observe() {
-    if (!runtime_->mounted()) return {unmounted()};
+    auto seen = see(*runtime_, options_.exposure);
+    if (!seen) return std::move(seen.diagnostics);
     const auto presentation = runtime_->presentation();
-    auto captured = capture_semantics(presentation.semantic(), presentation.commands.generation());
-    if (!captured) return std::move(captured.diagnostics);
-    auto& snapshot = *captured.value;
+    SemanticSnapshot snapshot;
+    snapshot.generation = presentation.commands.generation();
+    snapshot.node_count = static_cast<std::uint32_t>(presentation.tree.size());
+    snapshot.nodes = own_semantic_records(seen.value->tree);
     if (!revisions_.empty() && revisions_.back().snapshot.nodes == snapshot.nodes) {
         // The same meaning in a later generation; its identities address the present tree.
         revisions_.back().snapshot.generation = snapshot.generation;
@@ -155,7 +218,7 @@ std::vector<Diagnostic> Session::observe() {
         return {};
     }
     const auto size = bytes(snapshot);
-    revisions_.push_back({revisions_.empty() ? 1 : revisions_.back().number + 1, size, std::move(snapshot)});
+    revisions_.push_back({++last_, size, std::move(snapshot)});
     bytes_ += size;
     while (revisions_.size() > 1 &&
            (revisions_.size() > options_.max_revisions || bytes_ > options_.max_revision_bytes)) {
@@ -163,6 +226,11 @@ std::vector<Diagnostic> Session::observe() {
         revisions_.pop_front();
     }
     return {};
+}
+
+Access Session::access(std::string_view command) const {
+    const auto found = options_.exposure.commands.find(command);
+    return found == options_.exposure.commands.end() ? options_.exposure.access : found->second;
 }
 
 Outcome Session::refused(std::vector<Diagnostic> diagnostics) const {
@@ -180,7 +248,7 @@ std::optional<Outcome> Session::stale(std::optional<std::uint64_t> expected) con
 }
 
 // Runs a request that passed every check, and compares what the UI means before and after it.
-template<class Work> Outcome Session::run(Work&& work) {
+template<class Work> Outcome Session::run(bool sensitive, Work&& work) {
     const auto before = revisions_.back().number;
     auto update = work();
     Outcome outcome;
@@ -191,16 +259,23 @@ template<class Work> Outcome Session::run(Work&& work) {
     if (!update) {
         outcome.status = Status::failed;
         outcome.diagnostics = std::move(update.diagnostics);
-        return outcome;
-    }
-    outcome.status = Status::succeeded;
-    outcome.executions = std::move(update.value->executions);
-    for (const auto& execution : outcome.executions)
-        if (execution.outcome.status != CommandOutcomeStatus::success) {
-            outcome.status = Status::failed;
-            outcome.diagnostics.insert(outcome.diagnostics.end(), execution.outcome.diagnostics.begin(),
-                                       execution.outcome.diagnostics.end());
+    } else {
+        outcome.status = Status::succeeded;
+        for (auto& execution : update.value->executions) {
+            auto& result = execution.outcome;
+            if (result.status != CommandOutcomeStatus::success) {
+                outcome.status = Status::failed;
+                outcome.diagnostics.insert(outcome.diagnostics.end(), result.diagnostics.begin(),
+                                           result.diagnostics.end());
+            }
+            if (access(execution.invocation.command) != Access::none)
+                outcome.commands.push_back(
+                    {std::move(execution.invocation.command), result.status, std::move(result.values)});
         }
+    }
+    if (sensitive)
+        for (auto& diagnostic : outcome.diagnostics)
+            diagnostic.message = "The message is withheld because the target is sensitive.";
     return outcome;
 }
 
@@ -227,19 +302,38 @@ Result<Changes> Session::changes_since(std::uint64_t revision, const SemanticDif
 Result<Schema> Session::schema() {
     if (auto errors = observe(); !errors.empty()) return {std::nullopt, std::move(errors)};
     const auto& commands = runtime_->presentation().commands;
-    return {Schema{revisions_.back().number, commands.discover(), commands.permitted_objects()}, {}};
+    Schema schema{revisions_.back().number, commands.discover(), {}};
+    std::erase_if(schema.commands,
+                  [&](const CommandInfo& command) { return access(command.descriptor.id) == Access::none; });
+    // Object IDs name application data, so they are listed only for a command that takes one.
+    if (std::any_of(schema.commands.begin(), schema.commands.end(), [&](const CommandInfo& command) {
+            return access(command.descriptor.id) == Access::operate && takes_object(command.descriptor.parameters);
+        }))
+        schema.objects = commands.permitted_objects();
+    return {std::move(schema), {}};
+}
+
+// Whether the host lets this session make the entry do this; the runtime decides whether it can now.
+bool Session::permits(Access element, const SemanticNode& node, Action action) const {
+    if (element != Access::operate) return false;
+    if (action == Action::focus) return true;
+    const auto* request = requested(node, action);
+    if (!request) return true;
+    const auto command = runtime_->presentation().commands.lookup_action(request->action);
+    return !command || access(command.value->descriptor.id) == Access::operate;
 }
 
 Result<Entries> Session::query(const Query& query) {
     if (auto errors = observe(); !errors.empty()) return {std::nullopt, std::move(errors)};
-    const auto tree = entries(*runtime_);
-    if (!tree) return {std::nullopt, tree.diagnostics};
-    const auto& nodes = tree.value->nodes;
+    const auto seen = see(*runtime_, options_.exposure);
+    if (!seen) return {std::nullopt, seen.diagnostics};
+    const auto& nodes = seen.value->tree.nodes;
     const auto presentation = runtime_->presentation();
     std::vector<bool> included(nodes.size(), true);
     if (query.within) {
         const auto scope = presentation.tree.find(*query.within);
-        if (!scope) return {std::nullopt, {error("target_not_found", "/within", "No element has this author ID.")}};
+        if (!scope || !seen.value->visible(*scope))
+            return {std::nullopt, {error("target_not_found", "/within", "No element has this author ID.")}};
         included = below(presentation.tree, nodes, *scope);
     }
     const auto generation = presentation.commands.generation();
@@ -251,7 +345,10 @@ Result<Entries> Session::query(const Query& query) {
             (query.focused && node.focused != *query.focused) || (query.selected && node.selected != query.selected) ||
             (query.expanded && node.expanded != query.expanded))
             continue;
-        auto accepted = actions(*runtime_, node);
+        std::vector<Action> accepted;
+        for (const auto& [action, name, description, takes_value] : descriptors)
+            if (offers(*runtime_, node, action) && permits(seen.value->access[node.node.index], node, action))
+                accepted.push_back(action);
         if (query.action && std::find(accepted.begin(), accepted.end(), *query.action) == accepted.end()) continue;
         Entry entry;
         entry.identity = {generation, node.node.index};
@@ -264,7 +361,8 @@ Result<Entries> Session::query(const Query& query) {
         entry.focused = node.focused;
         entry.selected = node.selected;
         entry.expanded = node.expanded;
-        entry.value = node.value;
+        entry.withheld = seen.value->sensitive[node.node.index];
+        if (!entry.withheld) entry.value = node.value;
         entry.item_count = node.item_count;
         entry.item_position = node.item_position;
         entry.multiselectable = node.multiselectable;
@@ -277,24 +375,30 @@ Result<Entries> Session::query(const Query& query) {
 Outcome Session::act(const Request& request) {
     if (auto errors = observe(); !errors.empty()) return refused(std::move(errors));
     if (auto outcome = stale(request.expected_revision)) return *outcome;
-    const auto tree = entries(*runtime_);
-    if (!tree) return refused(tree.diagnostics);
-    const auto target = resolve(*runtime_, tree.value->nodes, request.target);
+    const auto seen = see(*runtime_, options_.exposure);
+    if (!seen) return refused(seen.diagnostics);
+    const auto target = resolve(*runtime_, *seen.value, request.target);
     if (!target) return refused(target.diagnostics);
-    if (!target.value->enabled)
+    const auto& entry = *target.value;
+    const auto access = seen.value->access[entry.node.index];
+    if (access != Access::operate)
+        return refused({error("not_permitted", "/target", "The host lets this session read the target only.")});
+    if (!entry.enabled)
         return refused({error("disabled_target", "/target",
                               "The target or an ancestor is disabled, or blocked by an active Modal.")});
-    const auto accepted = actions(*runtime_, *target.value);
-    if (std::find(accepted.begin(), accepted.end(), request.action) == accepted.end())
+    if (!offers(*runtime_, entry, request.action))
         return refused({error("unsupported_action", "/action", "The target does not accept this action now.")});
+    if (!permits(access, entry, request.action))
+        return refused({error("not_permitted", "/action",
+                              "The host does not let this session run the command this action requests.")});
     if (request.value.has_value() != (request.action == Action::set_value))
         return refused({request.value ? error("unexpected_value", "/value", "Only set_value takes a value.")
                                       : error("missing_value", "/value", "Give set_value the text to set.")});
-    const auto node = target.value->node;
-    return run([&] {
-        if (request.action == Action::focus) return runtime_->focus(node, CommandSource::agent);
-        if (request.action == Action::set_value) return runtime_->set_text(node, *request.value, CommandSource::agent);
-        return runtime_->act(node, binding(request.action), CommandSource::agent);
+    return run(seen.value->sensitive[entry.node.index], [&] {
+        if (request.action == Action::focus) return runtime_->focus(entry.node, CommandSource::agent);
+        if (request.action == Action::set_value)
+            return runtime_->set_text(entry.node, *request.value, CommandSource::agent);
+        return runtime_->act(entry.node, binding(request.action), CommandSource::agent);
     });
 }
 
@@ -303,12 +407,18 @@ Outcome Session::invoke(std::string_view command, CommandArguments arguments,
     if (auto errors = observe(); !errors.empty()) return refused(std::move(errors));
     if (auto outcome = stale(expected_revision)) return *outcome;
     const auto& commands = runtime_->presentation().commands;
+    // A hidden command is answered as an unknown one, and before its state or arguments are looked at.
+    const auto known = commands.lookup(command);
+    if (!known || access(command) == Access::none)
+        return refused({error("unknown_command", "/command", "Use a command ID the schema lists.")});
+    if (access(command) != Access::operate)
+        return refused({error("not_permitted", "/command", "The host does not let this session run this command.")});
     // The runtime resolves the request again with its own sequence; this only tells a refusal from a failure.
     if (const auto checked =
             commands.resolve({commands.generation(), std::string(command), arguments, CommandSource::agent, 1});
         !checked)
         return refused(checked.diagnostics);
-    return run([&] { return runtime_->invoke(command, std::move(arguments), CommandSource::agent); });
+    return run(false, [&] { return runtime_->invoke(command, std::move(arguments), CommandSource::agent); });
 }
 
 } // namespace kumihimo::agent
