@@ -22,15 +22,24 @@ double cubic(double t, double x1, double y1, double x2, double y2) {
     return bezier((low + high) / 2, y1, y2);
 }
 
-float mix(float a, float b, double t) { return static_cast<float>(std::lerp(double(a), double(b), t)); }
+// A curve can pass its target; a result past the largest float stays finite.
+float mix(float a, float b, double t) {
+    constexpr double most = std::numeric_limits<float>::max();
+    return static_cast<float>(std::clamp(std::lerp(double(a), double(b), t), -most, most));
+}
+// A length, which stays at least zero where the curve draws back past it.
+float length(float a, float b, double t) { return std::max(0.f, mix(a, b, t)); }
 Point mix(Point a, Point b, double t) { return {mix(a.x, b.x, t), mix(a.y, b.y, t)}; }
 Edges mix(Edges a, Edges b, double t) {
-    return {mix(a.top, b.top, t), mix(a.right, b.right, t), mix(a.bottom, b.bottom, t), mix(a.left, b.left, t)};
+    return {length(a.top, b.top, t), length(a.right, b.right, t), length(a.bottom, b.bottom, t),
+            length(a.left, b.left, t)};
 }
-Dimension mix(Dimension a, Dimension b, double t) { return Dimension::points(mix(a.value, b.value, t)); }
+Dimension mix(Dimension a, Dimension b, double t) { return Dimension::points(length(a.value, b.value, t)); }
 std::optional<float> mix(std::optional<float> a, std::optional<float> b, double t) { return mix(*a, *b, t); }
+// A scale stays positive where a curve draws back past zero: it keeps a tenth of its smaller end.
+float scale(float a, float b, double t) { return std::max(mix(a, b, t), std::min(a, b) * .1f); }
 BoxTransform mix(BoxTransform a, BoxTransform b, double t) {
-    return {mix(a.translation, b.translation, t), mix(a.scale, b.scale, t)};
+    return {mix(a.translation, b.translation, t), {scale(a.scale.x, b.scale.x, t), scale(a.scale.y, b.scale.y, t)}};
 }
 template<class T> bool interpolates(const T&, const T&) { return true; }
 bool interpolates(Dimension a, Dimension b) {
@@ -141,6 +150,12 @@ double ease(Easing easing, double t) noexcept {
     return t;
 }
 
+double ease(const CubicBezier& curve, double t) noexcept {
+    if (!(t > 0)) return 0;
+    if (t >= 1) return 1;
+    return cubic(t, curve.x1, curve.y1, curve.x2, curve.y2);
+}
+
 std::vector<Diagnostic> StyleTransitions::update(const UiTree& tree, std::span<const ResolvedStyle> targets,
                                                  double now) {
     std::vector<Diagnostic> errors;
@@ -181,15 +196,16 @@ std::vector<Diagnostic> StyleTransitions::update(const UiTree& tree, std::span<c
                       [&](std::size_t p, bool named, auto field) {
                           if (!named) return;
                           const auto timing = transition->timing(timing_fields[p]);
-                          if (timing.duration <= 0) return;
+                          const double wait = timing.delay, takes = wait + timing.duration;
+                          if (takes <= 0) return;
                           if (!(old_target.*field == target.*field)) {
-                              if (now + timing.duration <= now || old_shown.*field == target.*field ||
+                              if (now + takes <= now || old_shown.*field == target.*field ||
                                   !interpolates(old_shown.*field, target.*field))
                                   return;
                               next.from.*field = old_shown.*field;
                               // A group keeps fading as a group while opacity eases away from its layer.
                               if (p == 0) next.from.composition = old_shown.composition;
-                              next.tracks[p] = Track{now, timing.duration, timing.easing};
+                              next.tracks[p] = Track{now + wait, timing.duration, timing.easing, timing.curve};
                               tracked = true;
                           } else if (old_node && old_node->tracks[p] &&
                                      now < old_node->tracks[p]->start + old_node->tracks[p]->duration) {
@@ -220,7 +236,12 @@ std::vector<ResolvedStyle> StyleTransitions::present(double now) const {
             const auto& track = node.tracks[p];
             if (!track || now >= track->start + track->duration) return;
             const double linear = (now - track->start) / track->duration;
-            shown.*field = mix(node.from.*field, targets_[i].*field, ease(track->easing, linear));
+            const double progress = track->curve ? ease(*track->curve, linear) : ease(track->easing, linear);
+            shown.*field = mix(node.from.*field, targets_[i].*field, progress);
+            if (p == 0) shown.opacity = std::clamp(shown.opacity, 0.f, 1.f);
+            // Lengths without a type of their own; offsets such as `left` can be negative.
+            if (p == 4) shown.corner_radius = std::max(0.f, shown.corner_radius);
+            if (p == 12) shown.gap = std::max(0.f, shown.gap);
             if (p == 0 && node.from.composition == Composition::layer) shown.composition = Composition::layer;
         });
     }

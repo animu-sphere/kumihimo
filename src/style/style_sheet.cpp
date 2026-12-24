@@ -233,7 +233,10 @@ void limit_motion(ResolvedStyle& style, Motion motion) {
         style.child_presence.reset();
         return;
     }
-    const auto shorten = [](float& duration) { duration = std::min(duration, reduced_motion_duration); };
+    const auto shorten = [](auto& timing) {
+        timing.duration = std::min(timing.duration, reduced_motion_duration);
+        timing.delay = 0;
+    };
     if (style.transition) {
         const auto& named = style.transition->properties;
         const auto& own = style.transition->timings;
@@ -252,21 +255,22 @@ void limit_motion(ResolvedStyle& style, Motion motion) {
                                     .color = own.color,
                                     .corner_radius = own.corner_radius,
                                     .box_shadow = own.box_shadow,
-                                    .outline = own.outline}};
-        shorten(kept.duration);
+                                    .outline = own.outline},
+                        .curve = style.transition->curve};
+        shorten(kept);
         for (auto field :
              {&TransitionTimings::opacity, &TransitionTimings::background, &TransitionTimings::border_color,
               &TransitionTimings::color, &TransitionTimings::corner_radius, &TransitionTimings::box_shadow,
               &TransitionTimings::outline})
-            if (auto& timing = kept.timings.*field) shorten(timing->duration);
+            if (auto& timing = kept.timings.*field) shorten(*timing);
         if (kept.properties.any())
             style.transition = kept;
         else
             style.transition.reset();
     }
     if (style.child_presence) {
-        shorten(style.child_presence->enter.duration);
-        shorten(style.child_presence->exit.duration);
+        shorten(style.child_presence->enter);
+        shorten(style.child_presence->exit);
     }
 }
 

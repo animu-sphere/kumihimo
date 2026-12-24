@@ -53,9 +53,10 @@ private:
     static constexpr std::size_t paint_property_count = 8;
     static constexpr std::size_t property_count = 18;
     struct Track {
-        double start = 0;
+        double start = 0; // After the delay.
         double duration = 0;
         Easing easing = Easing::linear;
+        std::optional<CubicBezier> curve;
     };
     struct Node {
         ResolvedStyle from; // Start values of the tracked fields.

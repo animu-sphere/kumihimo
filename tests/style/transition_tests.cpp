@@ -457,10 +457,76 @@ void diagnostics_and_resolution() {
     check(!resolved && has(resolved.diagnostics, "theme_type", "/sheet/rules/0/variables/0/variable"),
           "Transition bindings require the exact token type");
 }
+// A delay presents the start before a field moves; a custom curve replaces the easing and may pass its target.
+void delays_and_curves() {
+    check(near(ease(CubicBezier{.25f, .1f, .25f, 1}, .5), ease(Easing::ease, .5), 1e-6) &&
+              ease(CubicBezier{0, 3, 1, 3}, 0) == 0 && ease(CubicBezier{0, 3, 1, 3}, 1) == 1 &&
+              ease(CubicBezier{0, 3, 1, 3}, .5) > 1,
+          "A curve must match the preset with its points, keep exact ends and pass 1 where its points do");
+
+    const auto ui = tree();
+    Transition late{{.background = true, .corner_radius = true}, 1, Easing::linear};
+    late.delay = .5f;
+    late.timings.corner_radius = TransitionTiming{0, Easing::linear, .25f};
+    auto first = styles_for(*ui, white, late), second = styles_for(*ui, blue, late);
+    second[1].corner_radius = 8;
+    StyleTransitions transitions;
+    check(transitions.update(*ui, first, 0).empty() && transitions.update(*ui, second, 0).empty() &&
+              transitions.settles_at() == 1.5 && transitions.running(.4),
+          "A delay must count toward when a transition settles");
+    check(near(transitions.present(.2)[1].background, white) && transitions.present(.2)[1].corner_radius == 0 &&
+              transitions.present(.25)[1].corner_radius == 8 && near(transitions.present(.5)[1].background, white) &&
+              near(transitions.present(1)[1].background, {.6f, .7f, .9f, 1}) &&
+              transitions.present(1.5)[1] == second[1],
+          "A field must present its start through its delay; a zero duration switches after it");
+    check(transitions.update(*ui, first, .1).empty() && !transitions.settles_at(),
+          "A target that returns during the delay has nothing to move");
+
+    // Every value a curve overshoots stays a valid style.
+    Transition far{TransitionProperties::all(), 1, Easing::linear};
+    far.curve = CubicBezier{.5f, -3, .5f, 4};
+    auto small = std::vector<ResolvedStyle>(ui->size()), large = small;
+    small[1].transition = large[1].transition = far;
+    small[1].opacity = 0;
+    small[1].width = Dimension::points(1);
+    large[1].width = Dimension::points(100);
+    large[1].gap = 10.f;
+    large[1].corner_radius = 10;
+    large[1].padding = {4, 4, 4, 4};
+    large[1].left = -20.f;
+    small[1].left = 20.f;
+    small[1].transform.scale = {.1f, 1};
+    large[1].transform.scale = {4, 1};
+    large[1].background = blue;
+    large[1].box_shadow = BoxShadow{{0, 4}, 6, {0, 0, 0, .4f}};
+    large[1].outline = Outline{2, 1, blue, 4, 2, 0};
+    StyleTransitions wild;
+    check(wild.update(*ui, small, 0).empty() && wild.update(*ui, large, 0).empty(),
+          "An overshooting curve is accepted");
+    bool under = false, over = false;
+    for (int i = 1; i < 20; ++i) {
+        const auto shown = wild.present(i / 20.0)[1];
+        check(validate(shown).empty(), "Every overshooting style must be valid");
+        under |= *shown.left > 20;
+        over |= shown.width.value > 100;
+    }
+    check(under && over && wild.present(1)[1] == large[1], "The curve must pass both ends and end at the target");
+
+    auto invalid = styles_for(*ui, blue, Transition{{.background = true}, 1});
+    invalid[1].transition->delay = -1;
+    invalid[1].transition->curve = CubicBezier{1.5f, 0, 0, std::numeric_limits<float>::infinity()};
+    const auto errors = validate(invalid[1], "/style");
+    check(has(errors, "out_of_range", "/style/transition/delay") &&
+              has(errors, "out_of_range", "/style/transition/curve/x1") &&
+              has(errors, "invalid_number", "/style/transition/curve/y2"),
+          "Negative delays and curves out of range must be rejected");
+}
 // The motion preference limits how styles get to their targets and leaves every target as it is.
 void motion_preference() {
     const auto ui = tree();
     Transition fade{TransitionProperties::all(), .4f, Easing::ease_in};
+    fade.delay = 1;
+    fade.curve = CubicBezier{.2f, 0, 0, 1};
     fade.timings.opacity = TransitionTiming{.05f, Easing::linear};
     fade.timings.color = TransitionTiming{2, Easing::linear};
     fade.timings.width = TransitionTiming{.05f, Easing::linear};
@@ -486,6 +552,7 @@ void motion_preference() {
                      .outline = true},
                     reduced_motion_duration,
                     Easing::ease_in};
+    kept.curve = fade.curve;
     kept.timings.opacity = TransitionTiming{.05f, Easing::linear};
     kept.timings.color = TransitionTiming{reduced_motion_duration, Easing::linear};
     check(reduced[1].transition == std::optional{kept} && !reduced[0].transition &&
@@ -524,6 +591,7 @@ int main() {
         effects_and_paint_fields();
         diagnostics_and_resolution();
         per_field_timing();
+        delays_and_curves();
         std::cout << "Style transition checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

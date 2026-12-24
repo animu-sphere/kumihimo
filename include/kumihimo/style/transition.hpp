@@ -45,9 +45,21 @@ struct TransitionProperties {
 // ease_in (.42, 0, 1, 1), ease_out (0, 0, .58, 1) and ease_in_out (.42, 0, .58, 1).
 enum class Easing : std::uint8_t { linear, ease, ease_in, ease_out, ease_in_out };
 
+// The control points of a cubic timing curve from (0, 0) to (1, 1), as CSS cubic-bezier() takes them. x1 and x2 are
+// within [0, 1]; y1 and y2 are finite, and values outside [0, 1] pass the target or draw back before it.
+struct CubicBezier {
+    float x1 = 0;
+    float y1 = 0;
+    float x2 = 1;
+    float y2 = 1;
+    bool operator==(const CubicBezier&) const = default;
+};
+
 struct FadeTiming {
     float duration = 0; // Finite seconds >= 0; zero snaps.
     Easing easing = Easing::ease;
+    float delay = 0;                       // Finite seconds >= 0 the start is presented before the fade begins.
+    std::optional<CubicBezier> curve = {}; // Replaces `easing`.
     bool operator==(const FadeTiming&) const = default;
 };
 
@@ -60,12 +72,14 @@ struct ChildPresence {
 
 // The timing of one field: seconds of host time along an easing.
 struct TransitionTiming {
-    float duration = 0; // Finite seconds >= 0; zero presents the target immediately.
+    float duration = 0; // Finite seconds >= 0; zero presents the target immediately, or once the delay has passed.
     Easing easing = Easing::ease;
+    float delay = 0;                       // Finite seconds >= 0 the start is presented before the field moves.
+    std::optional<CubicBezier> curve = {}; // Replaces `easing`.
     bool operator==(const TransitionTiming&) const = default;
 };
 // Timing for individual fields, one entry per field of TransitionProperties; an entry replaces the transition's own
-// duration and easing for its field, which `properties` must name.
+// duration, easing, delay and curve for its field, which `properties` must name.
 struct TransitionTimings {
     std::optional<TransitionTiming> opacity;
     std::optional<TransitionTiming> background;
@@ -99,11 +113,13 @@ struct Transition {
     TransitionProperties properties;
     float duration = 0; // Finite seconds >= 0; zero presents the target immediately.
     Easing easing = Easing::ease;
-    TransitionTimings timings; // Per-field timing that replaces `duration` and `easing` for the fields it gives.
-    // The timing of one field: its own entry, or the transition's duration and easing.
+    TransitionTimings timings; // Per-field timing that replaces the transition's own for the fields it gives.
+    float delay = 0;           // Finite seconds >= 0 each field presents its start before it moves.
+    std::optional<CubicBezier> curve = {}; // Replaces `easing`.
+    // The timing of one field: its own entry, or the transition's.
     TransitionTiming timing(std::optional<TransitionTiming> TransitionTimings::* field) const noexcept {
         const auto& own = timings.*field;
-        return own ? *own : TransitionTiming{duration, easing};
+        return own ? *own : TransitionTiming{duration, easing, delay, curve};
     }
     bool operator==(const Transition&) const = default;
 };
@@ -112,7 +128,7 @@ struct Transition {
 // applies it to the timing a style declares, so only the way to a state changes, never the state.
 // full:    every declared transition and fade.
 // reduced: nothing moves or resizes: geometry, transform and layout present their targets at once. Paint fields and
-//          enter and exit fades keep their easing and take at most reduced_motion_duration.
+//          enter and exit fades keep their easing, start without a delay and take at most reduced_motion_duration.
 // none:    every target is presented at once.
 enum class Motion : std::uint8_t { full, reduced, none };
 // The longest transition or fade of a paint field under Motion::reduced, in seconds.
@@ -121,5 +137,7 @@ inline constexpr float reduced_motion_duration = .1f;
 // Eased progress for linear progress `t`, clamped to [0, 1]; returns exactly 0 at 0 and 1 at 1.
 // Deterministic: a fixed-iteration solve with no platform math beyond IEEE arithmetic.
 double ease(Easing, double t) noexcept;
+// The same along a custom curve; progress between the ends can leave [0, 1] when y1 or y2 does.
+double ease(const CubicBezier&, double t) noexcept;
 
 } // namespace kumihimo

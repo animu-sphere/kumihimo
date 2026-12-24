@@ -1032,6 +1032,20 @@ void child_presence() {
           "A new child enters from zero opacity");
     motion.clear();
     check(paint(populated, 0) == populated.paint(), "Clearing resets history and the clock origin");
+
+    // A delay holds the start; a curve that passes its target stays within full opacity.
+    for (auto* fixture : {&populated, &empty})
+        fixture->styles[1].child_presence =
+            ChildPresence{{1, Easing::linear, 1}, {1, Easing::linear, 1, CubicBezier{.5f, 3, .5f, 3}}};
+    motion.clear();
+    paint(populated, 0);
+    check(alpha(paint(empty, 1)) == 1 && alpha(paint(empty, 1.9)) == 1 && motion.running(2.9) &&
+              alpha(paint(empty, 2.5)) == 0 && paint(empty, 3) == empty.paint() && !motion.running(3),
+          "A delayed exit must hold, stay within its opacity range and end after its delay and duration");
+    paint(populated, 4);
+    check(alpha(paint(populated, 5)) == 0 && alpha(paint(populated, 5.5)) == .5f &&
+              paint(populated, 6) == populated.paint(),
+          "A delayed entry must stay invisible through its delay");
 }
 
 int main() {
