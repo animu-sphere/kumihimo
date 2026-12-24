@@ -5,6 +5,7 @@ The methods, errors and limits of `kumihimo::agent_rpc`, which carries the [agen
 ## Messages
 
 - **Framing.** UTF-8 without a byte order mark, one JSON value per line, ending with `\n` or `\r\n`. Empty lines are skipped. A last line without its end does not run.
+- **Local address.** `\\.\pipe\kumihimo.<name>` on Windows; elsewhere `kumihimo.<name>.sock` in `$XDG_RUNTIME_DIR`, or in `/tmp/kumihimo-<user ID>` without one. A byte stream in both cases, framed as above. While another client is connected, opening the pipe fails with `ERROR_PIPE_BUSY`, and a socket connection waits.
 - **Order.** Messages are answered one at a time, in order. A client may send ahead, and must keep reading while it does.
 - **Request.** `jsonrpc` is `"2.0"`. `id` is a string, `null` or a whole number of at most 53 bits, and comes back as sent. `params` is an object; positional params are refused. An unknown member of `params` is refused rather than ignored.
 - **Notification.** A request without `id` gets no answer, as the specification says, and does nothing.

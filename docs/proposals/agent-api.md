@@ -1,10 +1,10 @@
 # Agent API and external protocols
 
-> Partly implemented: the [agent API](../architecture/agent-api.md) and its [JSON-RPC adapter](../architecture/agent-api.md#implemented-json-rpc-adapter) over stdio. The rest is a proposed design, which the [backlog](../roadmap/backlog.md#p2--agent-experience) owns. Method names, fields and error codes here are illustrative until an owner test fixes them.
+> Partly implemented: the [agent API](../architecture/agent-api.md) and its [JSON-RPC adapter](../architecture/agent-api.md#implemented-json-rpc-adapter) over stdio and local connections. The rest is a proposed design, which the [backlog](../roadmap/backlog.md#p2--agent-experience) owns. Method names, fields and error codes here are illustrative until an owner test fixes them.
 
 ## Problem
 
-An agent, a test runner or an IDE can already read what a Kumihimo UI means and compare two of its states, but only from files that a tool writes after a scripted scenario. In process it can now find a control in a running UI and operate it. It can also ask what changed since it last looked, under permissions its host decides, and do all of this from a process that started the application. It cannot yet connect to one already running, wait for a change or verify what it did. The goal is one interface for that loop: discover, understand, operate, observe, verify and replay.
+An agent, a test runner or an IDE can already read what a Kumihimo UI means and compare two of its states, but only from files that a tool writes after a scripted scenario. In process it can now find a control in a running UI and operate it. It can also ask what changed since it last looked, under permissions its host decides, and do all of this from another process. It cannot yet wait for a change or verify what it did. The goal is one interface for that loop: discover, understand, operate, observe, verify and replay.
 
 The interface is a C++ API first. JSON-RPC and MCP carry it to other processes and add no operation of their own, because a protocol defines messages, not what an operation means, who may run it or when it has finished.
 
@@ -13,7 +13,7 @@ The interface is a C++ API first. JSON-RPC and MCP carry it to other processes a
 | Need | Reuse | Missing |
 | --- | --- | --- |
 | Read the UI | [Semantic snapshots](../architecture/semantics.md#implemented-semantic-snapshot-contract) and [inspection](../architecture/inspection.md#implemented-prototype-capture-and-target-resolution) | Reading layout and properties through a session |
-| Find and operate a control | [Queries, actions and outcomes](../architecture/agent-api.md#implemented-queries-and-actions) | Connecting to an application already running |
+| Find and operate a control | [Queries, actions and outcomes](../architecture/agent-api.md#implemented-queries-and-actions) | None |
 | See what changed and what is possible | [Revisions, changes and the schema](../architecture/agent-api.md#implemented-revisions-and-schema) | Being told of changes; application components in the schema, from the [shared widget schema](../roadmap/backlog.md#p1--custom-widgets-and-extensibility) |
 | Verify | [Invariants](../architecture/inspection.md#implemented-in-process-ui-invariant-boundary), [snapshot bundles](../architecture/inspection.md#implemented-snapshot-bundle-tooling) and [Replay](../architecture/replay.md), all without a window | Reaching them from another process |
 
@@ -22,7 +22,7 @@ The interface is a C++ API first. JSON-RPC and MCP carry it to other processes a
 ```text
 MCP client          IDE / CLI / test runner
      |                        |
-MCP adapter           JSON-RPC adapter -- stdio, later local IPC
+MCP adapter           JSON-RPC adapter -- stdio, local IPC
      |                        |
      +------- agent API ------+
                   |
@@ -73,8 +73,7 @@ No method calls an arbitrary function or runs code.
 
 ## Transports
 
-- **Local IPC** comes next, beside the implemented stdio, for connecting to a GUI already running: a named pipe on Windows and a Unix domain socket elsewhere, open to the same user only, with the message boundary, ownership and shutdown written down.
-- **TCP, HTTP and WebSocket** stay out until a consumer needs them and authentication, encryption and auditing are designed.
+[stdio and local connections](../architecture/agent-api.md#implemented-json-rpc-adapter) are implemented. TCP, HTTP and WebSocket stay out until a consumer needs them and authentication, encryption and auditing are designed.
 
 ## Subscriptions and waiting
 

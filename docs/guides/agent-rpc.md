@@ -1,6 +1,6 @@
 # Operate an application from another process
 
-An agent, a test or a script can find, operate and compare a running Kumihimo UI over standard input and output, without a window or a screenshot. This guide drives the [Settings starter](settings-starter.md), then adds the same connection to a host of your own. The [protocol reference](../reference/agent-rpc.md) lists every method, member and error.
+An agent, a test or a script can find, operate and compare a running Kumihimo UI over standard input and output or a local connection, without a screenshot. This guide drives the [Settings starter](settings-starter.md), then adds the same connection to a host of your own. The [protocol reference](../reference/agent-rpc.md) lists every method, member and error.
 
 ## Drive the Settings starter
 
@@ -50,6 +50,29 @@ Work in that order: read, act on the revision that was read, and compare from it
 
 The [test client](../../tests/agent/stdio_client.cpp) does the same in C++ and runs as the `settings_starter_agent` check.
 
+## Connect to a running window
+
+`--agent-local` lets programs of the same user connect by a name, here to an open window. A person and the program operate the same form.
+
+```powershell
+build/Debug/kumihimo_settings_starter.exe --native --agent-local settings
+```
+
+The host prints its address. On Windows that is a pipe, which opens like a file; elsewhere it is a Unix domain socket.
+
+```python
+import json
+
+with open(r"\\.\pipe\kumihimo.settings", "r+b", buffering=0) as pipe:
+    pipe.write(b'{"jsonrpc":"2.0","id":1,"method":"ui.query","params":{"focused":true}}\n')
+    answer = b""
+    while not answer.endswith(b"\n"):
+        answer += pipe.read(65536)
+    print(json.loads(answer)["result"])
+```
+
+One program is connected at a time. After losing a connection, connect again and send `ui.diff` with the last revision you had; the session kept it. Without `--native` the host has no window and runs until its standard input closes, which suits a test.
+
 ## Serve your own application
 
 Link `kumihimo::agent_rpc` beside the core; with an installed package, request the `agent_rpc` [component](development.md#install-workflow). The host creates the session, decides its [exposure](../architecture/agent-api.md#implemented-exposure) and starts the reader itself; nothing is served until it does.
@@ -75,4 +98,15 @@ queue.drain(session);
 - A session reads only, unless its host says more. Acting on a control needs `operate` on both the element and the command it requests. List fields such as passwords as `sensitive`.
 - Close the queue when the application ends first. The reader returns once its blocked read ends, when the parent closes the input.
 
-[`serve_agent`](../../examples/settings-starter/main.cpp) in the Settings starter is the whole loop for a host without a window. For another transport, pass streams to `agent_rpc::serve`, or messages to `agent_rpc::handle`.
+[`serve_agent`](../../examples/settings-starter/main.cpp) in the Settings starter is the whole loop for a host without a window. To accept connections by name instead, listen once the UI thread can be woken:
+
+```cpp
+#include <kumihimo/agent_rpc/local.hpp>
+
+auto server = agent_rpc::LocalServer::listen(queue, "my-application"); // Until destroyed.
+if (!server) report(server.diagnostics); // Such as address_in_use, when another instance has the name.
+```
+
+Destroy the server before the queue. Any program of the same user can then connect, so expose what such a program may do and no more. Add something of the instance, such as its process ID, to the name when several can run.
+
+For another transport, pass streams to `agent_rpc::serve`, or messages to `agent_rpc::handle`.
