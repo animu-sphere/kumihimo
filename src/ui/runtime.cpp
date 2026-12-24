@@ -6,6 +6,7 @@
 #include "../detail/layout_inputs.hpp"
 #include "../detail/layout_snapshot.hpp"
 #include "../detail/trusted_document.hpp"
+#include "slider_stops.hpp"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -288,10 +289,9 @@ Command binding_command(const std::string& action, const BoundCommand& bound) {
         return Command(action, "Set " + name)
             .run([state = *decimal, range = *bound.decimal, stops = bound.range->maximum](Change& change) {
                 auto stop = change.value();
-                if (!stop) {
-                    const auto current = std::llround((static_cast<double>(state.read()) - range.minimum) / range.step);
-                    stop = static_cast<int>(std::clamp<long long>(current + 1, 0, stops));
-                }
+                if (!stop)
+                    stop = authoring::detail::stop_above(authoring::detail::stop_position(range, stops, state.read()),
+                                                         stops);
                 auto value = step_number(range, range.minimum, *stop);
                 if (!value) return change.fail(value.diagnostics.front().code, value.diagnostics.front().message);
                 change.set(state, static_cast<float>(*value.value));
@@ -1356,7 +1356,8 @@ std::optional<Result<RuntimeUpdate>> Runtime::slide(const InputEvent& event, Com
     taken.consumed = true;
     const auto request_value = [&](const std::string& id, Result<int> value, bool pointer) -> Result<RuntimeUpdate> {
         if (!value) return fail<RuntimeUpdate>(value);
-        if (*value.value == view.sliders.at(id).value) return {std::move(taken), {}};
+        const auto& control = view.sliders.at(id);
+        if (*value.value == control.value && !control.between) return {std::move(taken), {}};
         Change change;
         change.value_ = *value.value;
         return request(*view.tree->find(id), std::move(taken), std::move(change), source, !pointer);
@@ -1375,8 +1376,13 @@ std::optional<Result<RuntimeUpdate>> Runtime::slide(const InputEvent& event, Com
         const auto width = double(box->border_box.size.width);
         const double logical = double(position.x - bounds.origin.x) * width / bounds.size.width -
                                (content.origin.x - box->border_box.origin.x);
-        return slider_value_at(view.sliders.at(id).range,
-                               (logical - knob_width / 2) / (content.size.width - knob_width));
+        const auto along = (logical - knob_width / 2) / (content.size.width - knob_width);
+        const auto& control = view.sliders.at(id);
+        if (control.length && std::isfinite(along))
+            return {authoring::detail::nearest_stop(std::clamp(along, 0., 1.) * *control.length, *control.length,
+                                                    control.range.maximum),
+                    {}};
+        return slider_value_at(control.range, along);
     };
     // Ending the drag restyles the Slider without its active feedback.
     const auto release = [&]() -> Result<bool> {
@@ -1450,6 +1456,10 @@ std::optional<Result<RuntimeUpdate>> Runtime::slide(const InputEvent& event, Com
     if (control == view.sliders.end()) return std::nullopt;
     const auto& [minimum, maximum, step] = control->second.range;
     std::int64_t value = control->second.value;
+    // Between stops, a key moves to the next stop on its side.
+    if (const auto between = control->second.between)
+        value = static_cast<std::int64_t>(*key == Key::left || *key == Key::down ? std::ceil(*between)
+                                                                                 : std::floor(*between));
     switch (*key) {
         case Key::left:
         case Key::down:

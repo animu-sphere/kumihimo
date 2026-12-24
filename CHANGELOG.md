@@ -4,6 +4,7 @@ Dated delivery history and release records. Each release is a `## vX.Y.Z — YYY
 
 ## Unreleased
 
+- A decimal [Slider](docs/architecture/ui-model.md#implemented-c-form-authoring) with `SliderProps::continuous`, or `continuous: true` in a `.kumihimo` view, presents a value between its stops, such as a playing time, with the thumb and fill at the exact fraction ([#508](https://github.com/animu-sphere/kumihimo/issues/508)). Input still requests stops. Its range may end between steps and hold up to 1000000 stops. The default keeps the strict check.
 - `Navigate{left}` and `Navigate{right}` step the focused Slider in the [runtime facade](docs/architecture/ui-model.md#implemented-c-runtime-facade), as they adjust a SplitPane handle or scrollbar thumb, so a host that delivers arrow keys as logical commands steps every Slider ([#506](https://github.com/animu-sphere/kumihimo/issues/506)). Up and down navigation still moves focus.
 
 ## v0.9.0 — 2026-12-22

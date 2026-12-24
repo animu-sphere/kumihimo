@@ -267,6 +267,10 @@ struct SliderRange {
 struct SliderProps {
     Props node;
     bool disabled = false;
+    // A decimal Slider presents a value between its stops where it is, while input still requests stops. Its range
+    // may end between steps, the maximum then being the last stop, and may hold up to 1000000 stops. An integer
+    // Slider rejects it with slider_continuous.
+    bool continuous = false;
 };
 struct ProgressBarProps {
     Props node;             // Required stable ID; generated parts use it as a prefix.
@@ -1420,7 +1424,8 @@ Element Slider(std::string label, Binding<int> value, SliderRange, SliderProps =
 // 10000 of them, so the step divides the range, and its caption shows the stop with format_number. A value off
 // those stops is rejected with slider_value when the Slider is lowered; other ranges report slider_range. Drags,
 // keys and Activate move between stops as the integer Slider does, and the generated command sets the state to
-// the stop step_number gives, so 0.1 + 0.2 sets 0.3.
+// the stop step_number gives, so 0.1 + 0.2 sets 0.3. SliderProps::continuous accepts a value between stops, such as
+// a playing time: its caption shows the state's shortest decimal, and keys and Activate move to the next stop.
 Element Slider(std::string label, Binding<float> value, NumberRange, SliderProps = {});
 // Controlled indicator of host-run work: `progress` is the completed fraction in [0, 1], or nullopt while
 // the amount is unknown. A Column <id> projected as a progress_bar named by its <id>-label Text, whose value
@@ -1501,7 +1506,11 @@ Element DockSpace(std::string label, const DockLayout& layout, std::vector<DockP
 // A Slider as lowering presented it, for the runtime facade's capture.
 struct SliderControl {
     SliderRange range;
-    int value = 0;
+    int value = 0; // The stop it is at, or nearest to.
+    // For a continuous Slider, whose stops are the indices 0..n: the track's length in steps, at most n, and the
+    // value's distance from the minimum in steps while it lies between stops.
+    std::optional<double> length;
+    std::optional<double> between;
 };
 // A Scrollbar as lowering presented it: the scroll box it moves, its axis and the geometry it was composed from.
 struct ScrollbarControl {

@@ -3173,6 +3173,8 @@ struct detail::ViewLoader {
     std::optional<Element> lower_slider(const Node&, Props&& props, Arguments& arguments, bool) {
         const auto* found = arguments.get<const ViewScope::State*>("value");
         if (!found) return std::nullopt;
+        const auto* flag = arguments.get<bool>("continuous");
+        const bool continuous = flag && *flag;
         if (const auto* stops = std::get_if<Signal<int>>(*found)) {
             SliderRange range;
             for (auto [name, field] :
@@ -3185,7 +3187,7 @@ struct detail::ViewLoader {
                 }
             if (!arguments.valid) return std::nullopt;
             return Slider(*arguments.get<std::string>("label"), bind(*stops), range,
-                          {.node = std::move(props), .disabled = disabled(arguments)});
+                          {.node = std::move(props), .disabled = disabled(arguments), .continuous = continuous});
         }
         NumberRange range;
         for (auto [name, field] :
@@ -3193,7 +3195,7 @@ struct detail::ViewLoader {
             if (const auto* number = arguments.get<float>(name)) *field = decimal(*number);
         if (!arguments.valid) return std::nullopt;
         return Slider(*arguments.get<std::string>("label"), bind(std::get<Signal<float>>(**found)), range,
-                      {.node = std::move(props), .disabled = disabled(arguments)});
+                      {.node = std::move(props), .disabled = disabled(arguments), .continuous = continuous});
     }
     std::optional<Element> lower_tabs(const Node& node, Props&& props, Arguments& arguments, bool) {
         auto tabs = entries(node, "Tab");
