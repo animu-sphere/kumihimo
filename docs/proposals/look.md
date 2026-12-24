@@ -38,6 +38,46 @@ Each selected feature defines:
 
 These are extension points, not a requirement to redesign current `DrawRect` or the scalar CPU renderer before shipping a feature. Existing draw lists retain their documented behavior unless an explicit contract change says otherwise.
 
+## Smooth edges
+
+Rounded corners, circles and thin borders should look smooth in every widget without a widget asking for it. This is a contract of the shared primitives, not a change to any widget.
+
+### Where edges are hard today
+
+| Drawing | Edge today |
+| --- | --- |
+| Outlines and focus rings, vector paths, [shape clips](../architecture/rendering.md#implemented-shape-clipping) | Smooth, from the 4x4 sample coverage |
+| Fills | Smooth only with [`background_antialias`](../architecture/rendering.md#implemented-analytic-fills), which is off by default, so the default look's rounded fills are hard and only a few parts, such as a Switch's thumb, turn it on |
+| Borders | Always hard: `DrawBorder` tests the pixel center on both its outer and inner edge and has no smooth form |
+| Shadows without softness or blur, and the rounded box that bounds an inset shadow | Hard |
+
+The stair steps in a Button's corners therefore come from missing coverage, not from polygon approximation, a scaled-up target or wrong blending: shapes are already evaluated analytically at device resolution and blended in linear light. The work extends the coverage that exists instead of adding a second way to draw shapes.
+
+### Decisions
+
+- **Keep the 4x4 sample grid as the reference.** The CPU and Vulkan renderers already agree on it within declared tolerances. Derivative-width distance coverage (`fwidth`) approximates it, differs between devices and has no CPU equivalent, so it stays an [optional optimization](../roadmap/backlog.md#shape-and-vector-graphics) measured against the reference.
+- **Apply coverage once where shapes meet.** A border is painted over its own box's fill. If each attenuates the same edge pixel separately, the fill shows as a fringe outside the border and the pixel is covered too much. The fill, border and inset shadow of one box need one declared rule for their shared edge, which holds for translucent borders and keeps the fill visible beneath them as it is now.
+- **Keep geometry continuous.** Layout, hit testing, curves, transforms, scrolling and motion are never rounded to pixels, under the [continuous-coordinate policy](../architecture/rendering.md#implemented-continuous-coordinate-policy). Snapping, if chosen, is limited to straight axis-aligned edges at paint time.
+- **Spend samples only at edges.** Smooth fills become ordinary, so pixels wholly inside or outside a shape skip the grid with an exact test that leaves the result unchanged.
+- **No full-screen method.** FXAA blurs text and thin lines; supersampling the whole frame is only for making comparison images. Hardware MSAA waits for a mesh or path consumer that the sample grid cannot serve. Glyph rasterization does not change.
+
+### Open questions
+
+- **How smooth becomes the default.** Either the resolved default of `background_antialias` changes, or the widget looks set it. The first also smooths application boxes, but recordings omit the flag when it is false, so an older recording would play back with different pixels unless the encoding tells the two apart. Borders need the same answer, and preferably the same switch.
+- **Straight edges at fractional positions.** With coverage, a 1-unit border at scale 1.25 or on a half pixel spreads over two lighter pixels; with the pixel-center rule it stays crisp but its width varies. Compare coverage, the current rule and paint-time snapping in the edge scenarios before choosing. A snap needs a contract that says how painted edges relate to hit geometry and how neighboring boxes keep meeting.
+
+### Slices
+
+| Slice | Result |
+| --- | --- |
+| 1. Edge scenarios and baseline | [UI Kit](../guides/ui-kit.md) snapshot scenarios of rounded boxes and ordinary widgets at scales 1, 1.25, 1.5, 2 and 3, on light and dark, with before images and before timings from the [benchmark suite](../guides/development.md#performance-benchmark-suite) |
+| 2. Smooth fills | Rounded and elliptical fills are smooth by default, with the edge-only sampling that keeps their cost bounded |
+| 3. Smooth borders | Borders, their shared edge with the fill, inset shadows and shadows without softness; the rule for straight edges at fractional positions |
+
+The edge scenarios cover radii 0, 2, 4, 8, 16, a pill and a circle; borders of 0.5, 1, 2 and 4 units, unequal widths, and a border wider than the radius or the box; integer and fractional positions; translucent fills and borders; a focus ring; overlapping boxes; and nested rounded clips whose edges coincide.
+
+Continuous corners, gradient borders and other shapes are separate design choices in the [backlog](../roadmap/backlog.md#p0--styling-and-visual-quality) and do not wait for, or hold up, these slices.
+
 ## Candidate implementation slices
 
 ### A. Visual basics
